@@ -1003,9 +1003,18 @@ void ViewerImpl::reset()
 #else
     m_enabled_segments_count = 0;
     m_enabled_options_count = 0;
+    m_enabled_segments_reduced_count = 0;
+    m_enabled_segments_reduced_translucent_count = 0;
+    m_enabled_options_reduced_count = 0;
+    m_enabled_segments_reduced_tex_size = 0;
+    m_enabled_options_reduced_tex_size = 0;
 
     m_settings_used_for_ranges = std::nullopt;
 
+    delete_textures(m_enabled_options_reduced_tex_id);
+    delete_buffers(m_enabled_options_reduced_buf_id);
+    delete_textures(m_enabled_segments_reduced_tex_id);
+    delete_buffers(m_enabled_segments_reduced_buf_id);
     delete_textures(m_enabled_options_tex_id);
     delete_buffers(m_enabled_options_buf_id);
     delete_textures(m_enabled_segments_tex_id);
@@ -1220,6 +1229,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
 
     if (!m_layers.empty())
         m_layers.set_view_range(0, static_cast<uint32_t>(m_layers.count()) - 1);
+    m_layers.set_closed_layers(gcode_data.layers_closed);
 
     std::sort(m_options.begin(), m_options.end());
     m_options.erase(std::unique(m_options.begin(), m_options.end()), m_options.end());
@@ -1286,6 +1296,17 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         glsafe(glGenTextures(1, &m_enabled_options_tex_id));
         glsafe(glBindTexture(GL_TEXTURE_BUFFER, m_enabled_options_tex_id));
 
+        // create (but do not fill) the reduced counterparts of the two buffers above
+        glsafe(glGenBuffers(1, &m_enabled_segments_reduced_buf_id));
+        glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_segments_reduced_buf_id));
+        glsafe(glGenTextures(1, &m_enabled_segments_reduced_tex_id));
+        glsafe(glBindTexture(GL_TEXTURE_BUFFER, m_enabled_segments_reduced_tex_id));
+
+        glsafe(glGenBuffers(1, &m_enabled_options_reduced_buf_id));
+        glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_options_reduced_buf_id));
+        glsafe(glGenTextures(1, &m_enabled_options_reduced_tex_id));
+        glsafe(glBindTexture(GL_TEXTURE_BUFFER, m_enabled_options_reduced_tex_id));
+
         glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
         glsafe(glBindTexture(GL_TEXTURE_BUFFER, old_bound_texture));
 #endif // ENABLE_OPENGL_ES
@@ -1304,6 +1325,18 @@ void ViewerImpl::update_enabled_entities()
 
     std::vector<uint32_t> enabled_segments;
     std::vector<uint32_t> enabled_options;
+#ifndef ENABLE_OPENGL_ES
+    // the reduced set is filled by the same walk, so switching to it costs no rebuild. Whatever the
+    // mode leaves out, the layers at the bottom and top of the visible range are kept whole: they
+    // are the surfaces the range cuts open
+    const EReducedDetailMode reduced_mode = m_settings.reduced_detail_mode;
+    const bool build_reduced = reduced_mode != EReducedDetailMode::Off;
+    const bool hide_infill = m_settings.reduced_detail_hide_infill;
+    std::vector<uint32_t> enabled_segments_reduced;
+    std::vector<uint32_t> enabled_options_reduced;
+    const Interval& layers_range = m_layers.get_view_range();
+    const Interval whole_layers = build_reduced ? get_reduced_detail_whole_layers() : Interval{ 0, 0 };
+#endif // ENABLE_OPENGL_ES
     Interval range = m_view_range.get_visible();
 
     // when top layer only visualization is enabled, we need to render
@@ -1341,7 +1374,7 @@ void ViewerImpl::update_enabled_entities()
                 continue;
         }
         else if (v.is_extrusion()) {
-            if (!m_settings.extrusion_roles_visibility[size_t(v.role)])
+            if (!m_settings.role_drawn(v.role))
                 continue;
         }
         else
@@ -1351,6 +1384,15 @@ void ViewerImpl::update_enabled_entities()
             enabled_options.push_back(static_cast<uint32_t>(i));
         else
             enabled_segments.push_back(static_cast<uint32_t>(i));
+
+#ifndef ENABLE_OPENGL_ES
+        if (build_reduced) {
+            const bool end_layer = (v.layer_id >= layers_range[0] && v.layer_id <= whole_layers[0]) ||
+                                   (v.layer_id >= whole_layers[1] && v.layer_id <= layers_range[1]);
+            if (keep_in_reduced_set(reduced_mode, hide_infill, v, end_layer))
+                (v.is_option() ? enabled_options_reduced : enabled_segments_reduced).push_back(static_cast<uint32_t>(i));
+        }
+#endif // ENABLE_OPENGL_ES
     }
 
     // ORCA: so that each pass of render() draws only its own segments, in print order
@@ -1361,10 +1403,15 @@ void ViewerImpl::update_enabled_entities()
         m_enabled_translucent_segments_count += m_texture_data.get_enabled_translucent_segments_count(i);
     m_texture_data.set_enabled_options(enabled_options);
 #else
+    m_enabled_segments_reduced_translucent_count = 0;
     if (m_has_translucent_colors) {
         const auto is_opaque = [this](uint32_t id) { return m_vertices_colors[id][3] == 255; };
         const auto translucent_begin = std::stable_partition(enabled_segments.begin(), enabled_segments.end(), is_opaque);
         m_enabled_translucent_segments_count = static_cast<size_t>(std::distance(translucent_begin, enabled_segments.end()));
+        if (build_reduced) {
+            const auto reduced_translucent_begin = std::stable_partition(enabled_segments_reduced.begin(), enabled_segments_reduced.end(), is_opaque);
+            m_enabled_segments_reduced_translucent_count = static_cast<size_t>(std::distance(reduced_translucent_begin, enabled_segments_reduced.end()));
+        }
     }
 
     m_enabled_segments_count = enabled_segments.size();
@@ -1388,6 +1435,23 @@ void ViewerImpl::update_enabled_entities()
         glsafe(glBufferData(GL_TEXTURE_BUFFER, enabled_options.size() * sizeof(uint32_t), enabled_options.data(), GL_STATIC_DRAW));
     else
         glsafe(glBufferData(GL_TEXTURE_BUFFER, 0, nullptr, GL_STATIC_DRAW));
+
+    m_enabled_segments_reduced_count = enabled_segments_reduced.size();
+    m_enabled_options_reduced_count = enabled_options_reduced.size();
+    m_enabled_segments_reduced_tex_size = enabled_segments_reduced.size() * sizeof(uint32_t);
+    m_enabled_options_reduced_tex_size = enabled_options_reduced.size() * sizeof(uint32_t);
+
+    // uploaded even when nothing was built, so that the last reduced set is released as soon as
+    // the preference is switched off
+    assert(m_enabled_segments_reduced_buf_id > 0);
+    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_segments_reduced_buf_id));
+    glsafe(glBufferData(GL_TEXTURE_BUFFER, m_enabled_segments_reduced_tex_size,
+                        enabled_segments_reduced.empty() ? nullptr : enabled_segments_reduced.data(), GL_STATIC_DRAW));
+
+    assert(m_enabled_options_reduced_buf_id > 0);
+    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_options_reduced_buf_id));
+    glsafe(glBufferData(GL_TEXTURE_BUFFER, m_enabled_options_reduced_tex_size,
+                        enabled_options_reduced.empty() ? nullptr : enabled_options_reduced.data(), GL_STATIC_DRAW));
 
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
 #endif // ENABLE_OPENGL_ES
@@ -1549,7 +1613,46 @@ void ViewerImpl::set_tone(float exposure, float saturation)
 
 void ViewerImpl::set_view_type(EViewType type)
 {
+    const bool visibility_changed = m_settings.hide_overhang_supports &&
+        ((type == EViewType::Overhang) != (m_settings.view_type == EViewType::Overhang));
     m_settings.view_type = type;
+    if (visibility_changed) {
+        update_view_full_range();
+        m_settings.update_enabled_entities = true;
+    }
+    m_settings.update_colors = true;
+}
+
+void ViewerImpl::set_hide_overhang_supports(bool value)
+{
+    if (m_settings.hide_overhang_supports == value)
+        return;
+    m_settings.hide_overhang_supports = value;
+    if (m_settings.view_type == EViewType::Overhang) {
+        update_view_full_range();
+        m_settings.update_enabled_entities = true;
+        m_settings.update_colors = true;
+    }
+}
+
+// Orca: Changing overhang units only recolors existing vertices; metadata and geometry stay unchanged.
+void ViewerImpl::set_overhang_percentage(bool value)
+{
+    if (m_settings.overhang_percentage == value)
+        return;
+    m_settings.overhang_percentage = value;
+    m_settings.update_colors = true;
+}
+
+// Orca: Preserve bounds and palettes while switching both unit modes; only cached colors need rebuilding.
+void ViewerImpl::set_overhang_logarithmic(bool value)
+{
+    if (m_settings.overhang_logarithmic == value)
+        return;
+    m_settings.overhang_logarithmic = value;
+    const EColorRangeType type = value ? EColorRangeType::LogarithmicWithZero : EColorRangeType::Linear;
+    m_overhang_percentage_range.set_type(type);
+    m_overhang_degree_range.set_type(type);
     m_settings.update_colors = true;
 }
 
@@ -1605,6 +1708,23 @@ void ViewerImpl::set_dim_previous_layers_brightness(float value)
     if (m_settings.dim_previous_layers_brightness == value)
         return;
     m_settings.dim_previous_layers_brightness = value;
+}
+
+// Both decide which vertices land in the reduced set, so the sets are rebuilt.
+void ViewerImpl::set_reduced_detail_mode(EReducedDetailMode mode)
+{
+    if (m_settings.reduced_detail_mode == mode)
+        return;
+    m_settings.reduced_detail_mode = mode;
+    m_settings.update_enabled_entities = true;
+}
+
+void ViewerImpl::set_reduced_detail_hide_infill(bool value)
+{
+    if (m_settings.reduced_detail_hide_infill == value)
+        return;
+    m_settings.reduced_detail_hide_infill = value;
+    m_settings.update_enabled_entities = true;
 }
 
 std::vector<ETimeMode> ViewerImpl::get_time_modes() const
@@ -1731,6 +1851,59 @@ float ViewerImpl::get_estimated_time_at(size_t id) const
     return time;
 }
 
+std::optional<float> ViewerImpl::get_vertex_value(const PathVertex& v) const
+{
+    switch (m_settings.view_type)
+    {
+    case EViewType::Height:                   return v.height;
+    case EViewType::Width:                    return v.width;
+    case EViewType::Speed:                    return v.feedrate;
+    case EViewType::ActualSpeed:              return v.actual_feedrate;
+    case EViewType::FanSpeed:                 return v.fan_speed;
+    case EViewType::Temperature:              return v.temperature;
+    case EViewType::PressureAdvance:          return v.pressure_advance;
+    case EViewType::Acceleration:             return v.acceleration;
+    case EViewType::Jerk:                     return v.jerk;
+    // Orca: A line without overhang data has no grade, as in a view that grades none: it is greyed.
+    case EViewType::Overhang:                 return v.overhang_view_value(m_settings.overhang_percentage);
+    case EViewType::VolumetricFlowRate:       return v.volumetric_rate();
+    case EViewType::ActualVolumetricFlowRate: return v.actual_volumetric_rate();
+    case EViewType::LayerTimeLinear:
+    case EViewType::LayerTimeLogarithmic:     return m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
+    default:                                  return std::nullopt;
+    }
+}
+
+// The extrusion of the role that stands for the layers, or the vertex count. A view that grades
+// by a value takes the length-weighted median of it over the role's extrusions in up to
+// VERTEX_SAMPLE_LAYERS of the interval's layers that have the role, spread evenly over them, so
+// that neither the ramp a wall starts on nor one odd layer sets the colour, or, where none of
+// those has the role inside the box, in the first other layer that has; any other view takes the
+// first extrusion found, see sample_role_layers(). A layer's vertices lie between its first and
+// last ids, with those of other layers among them in a print by object. Only the extrusions that
+// end inside the box count, so that one object's walls can be told from another's on the same
+// layers.
+size_t ViewerImpl::find_extrusion_vertex(const Interval& layers, EGCodeExtrusionRole role, const XYBox& box) const
+{
+    if (m_layers.empty() || layers[0] > layers[1])
+        return m_vertices.size();
+    const Interval range = { layers[0], std::min(layers[1], m_layers.count() - 1) };
+    std::vector<std::pair<float, float>> samples;
+    std::vector<size_t> ids;
+    const auto value_of = [this](const PathVertex& v) { return get_vertex_value(v); };
+    const auto has_role = [this, role](size_t layer_id) { return m_layers.layer_has_role(layer_id, role); };
+    const auto sample_layer = [&](size_t layer_id) {
+        return collect_role_samples(m_vertices, m_layers.get_layer_vertex_range(layer_id),
+            static_cast<uint32_t>(layer_id), role, box, value_of, samples, ids);
+    };
+    const auto has_samples = [&samples]() { return !samples.empty(); };
+    const std::optional<size_t> first = sample_role_layers(range, VERTEX_SAMPLE_LAYERS, has_role, sample_layer,
+        has_samples);
+    if (first.has_value())
+        return *first;
+    return samples.empty() ? m_vertices.size() : ids[weighted_median_index(samples)];
+}
+
 Color ViewerImpl::get_vertex_color(const PathVertex& v) const
 {
     if (v.type == EMoveType::Noop)
@@ -1752,6 +1925,14 @@ Color ViewerImpl::get_vertex_color(const PathVertex& v) const
     case EViewType::Width:
     {
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) : m_width_range.get_color_at(v.width);
+    }
+    // Orca: Color the same metadata by percentage or its geometric angle, preserving travel colors.
+    case EViewType::Overhang:
+    {
+        if (v.is_travel())
+            return get_option_color(move_type_to_option(v.type));
+        const std::optional<float> value = v.overhang_view_value(m_settings.overhang_percentage);
+        return value ? get_color_range(EViewType::Overhang).get_color_at(*value) : NO_OVERHANG_COLOR;
     }
     case EViewType::Speed:
     {
@@ -1891,6 +2072,8 @@ const ColorRange& ViewerImpl::get_color_range(EViewType type) const
     {
     case EViewType::Height:                   { return m_height_range; }
     case EViewType::Width:                    { return m_width_range; }
+    // Orca: The legend and toolpaths must use the same fixed range for the selected units.
+    case EViewType::Overhang:                { return m_settings.overhang_percentage ? m_overhang_percentage_range : m_overhang_degree_range; }
     case EViewType::Speed:                    { return m_speed_range; }
     case EViewType::ActualSpeed:              { return m_actual_speed_range; }
     case EViewType::FanSpeed:                 { return m_fan_speed_range; }
@@ -1915,6 +2098,12 @@ void ViewerImpl::set_color_range_palette(EViewType type, const Palette& palette)
     {
     case EViewType::Height:                   { m_height_range.set_palette(palette);          break; }
     case EViewType::Width:                    { m_width_range.set_palette(palette);           break; }
+    case EViewType::Overhang:
+    {
+        m_overhang_percentage_range.set_palette(palette);
+        m_overhang_degree_range.set_palette(palette);
+        break;
+    }
     case EViewType::Speed:                    { m_speed_range.set_palette(palette);           break; }
     case EViewType::ActualSpeed:              { m_actual_speed_range.set_palette(palette);    break; }
     case EViewType::FanSpeed:                 { m_fan_speed_range.set_palette(palette);       break; }
@@ -1962,6 +2151,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_valid_lines_bitset.size_in_bytes_cpu();
     ret += m_height_range.size_in_bytes_cpu();
     ret += m_width_range.size_in_bytes_cpu();
+    ret += m_overhang_percentage_range.size_in_bytes_cpu();
+    ret += m_overhang_degree_range.size_in_bytes_cpu();
     ret += m_speed_range.size_in_bytes_cpu();
     ret += m_actual_speed_range.size_in_bytes_cpu();
     ret += m_fan_speed_range.size_in_bytes_cpu();
@@ -1974,7 +2165,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_jerk_range.size_in_bytes_cpu();
     ret += m_volumetric_rate_range.size_in_bytes_cpu();
     ret += m_actual_volumetric_rate_range.size_in_bytes_cpu();
-    for (size_t i = 0; i < COLOR_RANGE_TYPES_COUNT; ++i) {
+    // Orca: Count only the actual Layer Time ranges, independent of the available color scale types.
+    for (size_t i = 0; i < m_layer_time_range.size(); ++i) {
         ret += m_layer_time_range[i].size_in_bytes_cpu();
     }
     ret += STDVEC_MEMSIZE(m_tool_colors, ColorWithAlpha);
@@ -1999,6 +2191,8 @@ size_t ViewerImpl::get_used_gpu_memory() const
     ret += m_colors_tex_size;
     ret += m_enabled_segments_tex_size;
     ret += m_enabled_options_tex_size;
+    ret += m_enabled_segments_reduced_tex_size;
+    ret += m_enabled_options_reduced_tex_size;
     ret += m_translucent_targets.size_in_bytes();
 #endif // ENABLE_OPENGL_ES
     return ret;
@@ -2010,7 +2204,7 @@ static bool is_visible(const PathVertex& v, const Settings& settings)
     try
     {
         return (option_type == EOptionType::COUNT) ?
-            (v.type == EMoveType::Extrude) ? settings.extrusion_roles_visibility[size_t(v.role)] : false :
+            (v.type == EMoveType::Extrude) ? settings.role_drawn(v.role) : false :
             settings.options_visibility[size_t(option_type)];
     }
     catch (...)
@@ -2129,6 +2323,15 @@ void ViewerImpl::update_color_ranges()
         return;
 
     m_width_range.reset();
+    m_overhang_percentage_range.reset();
+    m_overhang_degree_range.reset();
+    // Orca: Seed absolute endpoints and midpoints so both legends remain stable across models.
+    m_overhang_percentage_range.update(0.0f);
+    m_overhang_percentage_range.update(50.0f);
+    m_overhang_percentage_range.update(100.0f);
+    m_overhang_degree_range.update(0.0f);
+    m_overhang_degree_range.update(45.0f);
+    m_overhang_degree_range.update(90.0f);
     m_height_range.reset();
     m_speed_range.reset();
     m_actual_speed_range.reset();
@@ -2233,7 +2436,8 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
 #ifdef ENABLE_OPENGL_ES
     if (m_texture_data.get_enabled_segments_count() == 0)
 #else
-    if (m_enabled_segments_count == 0)
+    const ActiveSet segments = active_segments();
+    if (segments.count == 0)
 #endif // ENABLE_OPENGL_ES
         return;
 
@@ -2366,10 +2570,10 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
     glsafe(glBindTexture(GL_TEXTURE_BUFFER, m_colors_tex_id));
     glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA8, m_colors_buf_id));
     glsafe(glActiveTexture(GL_TEXTURE3));
-    glsafe(glBindTexture(GL_TEXTURE_BUFFER, m_enabled_segments_tex_id));
-    glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, m_enabled_segments_buf_id));
+    glsafe(glBindTexture(GL_TEXTURE_BUFFER, segments.tex_id));
+    glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, segments.buf_id));
 
-    draw(m_enabled_segments_count, m_enabled_translucent_segments_count);
+    draw(segments.count, segments.translucent_count);
 #endif // ENABLE_OPENGL_ES
 
     if (curr_cull_face)
@@ -2404,7 +2608,8 @@ void ViewerImpl::render_options(const Mat4x4& view_matrix, const Mat4x4& project
 #ifdef ENABLE_OPENGL_ES
     if (m_texture_data.get_enabled_options_count() == 0)
 #else
-    if (m_enabled_options_count == 0)
+    const ActiveSet options = active_options();
+    if (options.count == 0)
 #endif // ENABLE_OPENGL_ES
         return;
 
@@ -2464,10 +2669,10 @@ void ViewerImpl::render_options(const Mat4x4& view_matrix, const Mat4x4& project
     glsafe(glBindTexture(GL_TEXTURE_BUFFER, m_colors_tex_id));
     glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA8, m_colors_buf_id));
     glsafe(glActiveTexture(GL_TEXTURE3));
-    glsafe(glBindTexture(GL_TEXTURE_BUFFER, m_enabled_options_tex_id));
-    glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, m_enabled_options_buf_id));
+    glsafe(glBindTexture(GL_TEXTURE_BUFFER, options.tex_id));
+    glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, options.buf_id));
 
-    m_option_template.render(m_enabled_options_count);
+    m_option_template.render(options.count);
 #endif // ENABLE_OPENGL_ES
 
     if (!curr_cull_face)
@@ -2568,7 +2773,11 @@ size_t ViewerImpl::TranslucentTargets::size_in_bytes() const
 void ViewerImpl::render_translucent(const Mat4x4& view_matrix, const Mat4x4& projection_matrix)
 {
     apply_pending_updates();
+#ifdef ENABLE_OPENGL_ES
     if (m_enabled_translucent_segments_count == 0)
+#else
+    if (active_segments().translucent_count == 0)
+#endif // ENABLE_OPENGL_ES
         return;
 
     const Mat4x4 inv_view_matrix = inverse(view_matrix);

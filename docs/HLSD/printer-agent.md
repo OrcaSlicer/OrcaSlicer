@@ -76,11 +76,15 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - print operations;
 - filament synchronization;
 - camera capability and local camera URL reporting;
+- optional device-scoped web interface URL reporting;
 - printer command methods.
 
 Concrete built-in implementations include the Bambu wrapper, the native Orca/Moonraker path, and
 other printer-agent implementations registered by the application. A printer agent may use either
 the cloud agent, a direct LAN connection, or both.
+
+The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
+Moonraker returns the connected host and scheme, including the connection port when present.
 
 ### `ICloudServiceAgent`
 
@@ -100,14 +104,8 @@ the active printer agent because a normal LAN agent represents one physical prin
 ## Agent registration and selection
 
 `NetworkAgentFactory` maintains the printer-agent registry. Each registry entry contains an agent ID,
-a display name, a factory function, and whether the native Device and Calibration tabs apply to the
-agent's printers. Built-in agents register during application initialization. Python printer-agent
-capabilities register dynamically and contribute an agent ID and factory entry.
-
-The tab flag is read from the registry rather than the live agent because the main window lays out its
-tabs before the newly selected preset's agent is installed. It defaults to true. An agent that clears
-it is one whose printers have their own web interface and nothing the Bambu-shaped Device and
-Calibration tabs can show; for those printers the web Device page takes the Device tab's place.
+a display name, and a factory function. Built-in agents register during application initialization.
+Python printer-agent capabilities register dynamically and contribute an agent ID and factory entry.
 
 The selected printer preset contains the printer-agent choice. If no explicit choice is stored, the
 application preserves the existing default behavior: Bambu presets select the Bambu agent and other
@@ -204,6 +202,15 @@ status is intentionally optional:
 The Python camera binding exposes HTTP, HTTPS, RTSP, and HTTP-snapshot modes. WebRTC remains a
 built-in C++ camera mode, but is not exposed as a Python mode because the current Python capability
 does not provide the corresponding cloud signaling-channel contract.
+
+### Device panel capabilities
+
+Agents can advertise `print.support_chamber_temp_display` alongside the numeric `print.chamber_temper`
+to display the measured chamber temperature, independently of target-temperature control. The Device
+panel also accepts the optional boolean `print.support_external_spool`. A value of false omits the
+external spool from the AMS panel; it defaults to true for compatibility with existing agents.
+As with other device capabilities, partial status updates retain the last reported value. Real AMS
+slots remain available in either case.
 
 ## Camera playback boundary
 

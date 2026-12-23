@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-ESD @Namma ANA 300HT",
+  "inherits": "Namma N-PETG-ESD @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "XLZi7HNifTa6qu0O",
+  "filament_id": "OF0fnvGC",
+  "instantiation": "true",
+  "overhang_fan_speed": ["60"],
+  "internal_bridge_fan_speed": ["35"],
+  "pressure_advance": ["0.033"],
+  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+}

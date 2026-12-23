@@ -836,6 +836,13 @@ int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int s
     return -1;
 }
 
+bool NetworkAgent::supports_ams_slot_refresh() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->supports_ams_slot_refresh();
+    return true;
+}
+
 int NetworkAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
@@ -1077,6 +1084,20 @@ FilamentSyncMode NetworkAgent::get_filament_sync_mode() const
     if (m_printer_agent)
         return m_printer_agent->get_filament_sync_mode();
     return FilamentSyncMode::none;
+}
+
+bool NetworkAgent::requires_upload_check() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->requires_upload_check();
+    return true;
+}
+
+bool NetworkAgent::needs_status_pull_before_ready() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->needs_status_pull_before_ready();
+    return false;
 }
 
 bool NetworkAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode)

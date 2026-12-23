@@ -181,6 +181,16 @@ if(WIN32)
             -DPYTHON_LAYOUT_ARCH=${_python_layout_arch}
             -P ${CMAKE_CURRENT_LIST_DIR}/stage_windows.cmake
     )
+    # CPython 3.12.13 raises the _winapi.CreateProcess audit event with PySys_Audit's "u" format
+    # for command_line although it is a Python object, so audit hooks received garbage instead of
+    # the command line and the plugin audit prompt named the wrong executable. Apply upstream's
+    # "uOu" fix (python/cpython#159237) until the pinned release carries it. The step tolerates
+    # an already patched tree, which a re-run after a stamp change can meet.
+    set(_python_patch_cmd
+        ${CMAKE_COMMAND}
+            "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/patch_winapi_audit.cmake"
+    )
 elseif(APPLE)
     # macOS configuration
     if(CMAKE_OSX_ARCHITECTURES)
@@ -234,8 +244,8 @@ elseif(APPLE)
              mkdir -p '${_python_build_python_dir}' && \
              cd '${_python_build_python_dir}' && \
              env \
-               CC='${CMAKE_C_COMPILER}' \
-               CXX='${CMAKE_CXX_COMPILER}' \
+               CC='${DEP_CC}' \
+               CXX='${DEP_CXX}' \
                CFLAGS='${_python_build_arch_flags}' \
                CXXFLAGS='${_python_build_arch_flags}' \
                LDFLAGS='${_python_build_ldflags}' \
@@ -250,8 +260,8 @@ elseif(APPLE)
              make -j${NPROC} python && \
              cd '<SOURCE_DIR>' && \
              env \
-               CC='${CMAKE_C_COMPILER}' \
-               CXX='${CMAKE_CXX_COMPILER}' \
+               CC='${DEP_CC}' \
+               CXX='${DEP_CXX}' \
                CFLAGS='${_python_arch_flags}' \
                CXXFLAGS='${_python_arch_flags}' \
                LDFLAGS='${_python_ldflags}' \
@@ -272,8 +282,8 @@ elseif(APPLE)
         set(_python_build_tgt --build=${_python_host_arch}-apple-darwin)
         set(_conf_cmd
             env
-            "CC=${CMAKE_C_COMPILER}"
-            "CXX=${CMAKE_CXX_COMPILER}"
+            "CC=${DEP_CC}"
+            "CXX=${DEP_CXX}"
             "CFLAGS=${_python_arch_flags}"
             "CXXFLAGS=${_python_arch_flags}"
             "LDFLAGS=${_python_ldflags}"
@@ -322,11 +332,20 @@ else()
     # the ELF, and the OLD_RPATH handed to relocate_linux.cmake must match it
     # exactly -- both derive from this one variable to make that structural.
     set(_python_prefix "${DESTDIR}/libpython")
+    set(_python_env "CC=${DEP_CC}" "CXX=${DEP_CXX}")
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+        # PGO needs llvm-profdata; distros ship it with clang but outside PATH.
+        execute_process(COMMAND ${CMAKE_C_COMPILER} -print-prog-name=llvm-profdata
+            OUTPUT_VARIABLE _llvm_profdata OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(IS_ABSOLUTE "${_llvm_profdata}" AND EXISTS "${_llvm_profdata}")
+            list(APPEND _python_env "LLVM_PROFDATA=${_llvm_profdata}")
+        endif()
+    endif()
     # The rpath points at libpython's real install dir, so the interpreter runs
     # in-tree pre-relocation -- and, critically, it reserves enough RUNPATH
     # bytes for the in-place $ORIGIN rewrite at install time (Flatpak's
     # DESTDIR is the short /app) -- see relocate_linux.cmake.
-    set(_conf_cmd ./configure
+    set(_conf_cmd env ${_python_env} ./configure
         --prefix=${_python_prefix}
         --enable-shared
         --enable-optimizations
@@ -351,6 +370,7 @@ ExternalProject_Add(dep_python3
     URL_HASH SHA256=${_python_sha256}
     DOWNLOAD_DIR ${DEP_DOWNLOAD_DIR}/python3
     BUILD_IN_SOURCE ON
+    PATCH_COMMAND ${_python_patch_cmd}
     CONFIGURE_COMMAND ${_conf_cmd}
     BUILD_COMMAND ${_build_cmd}
     INSTALL_COMMAND ${_install_cmd}

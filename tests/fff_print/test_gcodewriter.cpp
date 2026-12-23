@@ -7,6 +7,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Extruder.hpp"
 #include "libslic3r/Flow.hpp"
@@ -32,6 +33,7 @@
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/ModelArrange.hpp"
 
@@ -371,6 +373,52 @@ SCENARIO("z_hop lifts the nozzle when a lift is requested", "[GCodeWriter]") {
                 REQUIRE(gcode.empty());
             }
         }
+    }
+}
+
+TEST_CASE("Extra length on restart is primed only after a retraction", "[GCodeWriter][Regression]")
+{
+    const bool shared_extruder = GENERATE(false, true);
+    INFO("single_extruder_multi_material: " << shared_extruder);
+    GCodeWriter writer;
+    writer.config.single_extruder_multi_material.value = shared_extruder;
+    writer.config.use_relative_e_distances.value       = true;
+    writer.config.retract_restart_extra.values         = {2.};
+    writer.config.retract_before_wipe.values           = {0.};
+    writer.set_extruders(std::vector<unsigned int>{0});
+    writer.set_extruder(0);
+
+    SECTION("a zero retraction length retracts nothing, so nothing is primed") {
+        writer.config.retraction_length.values = {0.};
+        CHECK(writer.retract().empty());
+        CHECK(writer.unretract().empty());
+    }
+    SECTION("a retraction a wipe already finished still primes the extra length") {
+        writer.config.retraction_length.values = {0.8};
+        // The wipe retracts the whole length, so the retraction after it has nothing left to retract.
+        CHECK_FALSE(writer.retract(true, 0.8).empty());
+        CHECK(writer.retract().empty());
+        const std::string gcode = writer.unretract();
+        const size_t      e     = gcode.find(" E");
+        REQUIRE(e != std::string::npos);
+        CHECK_THAT(std::stod(gcode.substr(e + 2)), Catch::Matchers::WithinAbs(0.8 + 2., 1e-6));
+    }
+    SECTION("a zero toolchange retraction length primes no toolchange extra length") {
+        writer.config.retract_length_toolchange.values        = {0.};
+        writer.config.retract_restart_extra_toolchange.values = {0.5};
+        CHECK(writer.retract_for_toolchange().empty());
+        CHECK(writer.unretract().empty());
+    }
+    SECTION("a zero-length retraction after a toolchange keeps the toolchange extra length") {
+        writer.config.retraction_length.values                = {0.};
+        writer.config.retract_length_toolchange.values        = {1.};
+        writer.config.retract_restart_extra_toolchange.values = {0.5};
+        CHECK_FALSE(writer.retract_for_toolchange().empty());
+        CHECK(writer.retract().empty());
+        const std::string gcode = writer.unretract();
+        const size_t      e     = gcode.find(" E");
+        REQUIRE(e != std::string::npos);
+        CHECK_THAT(std::stod(gcode.substr(e + 2)), Catch::Matchers::WithinAbs(1. + 0.5, 1e-6));
     }
 }
 
@@ -964,7 +1012,7 @@ SCENARIO("Change blocks carry consecutive toolchange ordinals without a duplicat
 
         auto slice_to_gcode = [&]() {
             Print print;
-            print.is_BBL_printer() = true;
+            print.set_machine(Machine::from_bambu_flag(true));
             arrange_objects_on_test_bed(model, config);
             for (auto *mo : model.objects) {
                 mo->ensure_on_bed();
@@ -1025,7 +1073,7 @@ SCENARIO("Prime-tower visits without a filament change do not advance the toolch
         obj->layer_config_ranges[{6.0, 10.0}].assign_config(std::move(range_config));
 
         Print print;
-        print.is_BBL_printer() = true;
+        print.set_machine(Machine::from_bambu_flag(true));
         arrange_objects_on_test_bed(model, config);
         for (auto *mo : model.objects) {
             mo->ensure_on_bed();
@@ -1080,7 +1128,7 @@ static std::string slice_two_object_bbl(DynamicPrintConfig &config)
     obj2->config.set_key_value("extruder", new ConfigOptionInt(2));
 
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     arrange_objects_on_test_bed(model, config);
     for (auto *mo : model.objects) {
         mo->ensure_on_bed();
@@ -1237,14 +1285,14 @@ SCENARIO("set_pressure_advance emits Klipper form with optional EXTRUDER=extrude
             std::string out = writer.set_pressure_advance(0.05);
             THEN("Output contains SET_PRESSURE_ADVANCE ADVANCE=0.05 with no EXTRUDER qualifier") {
                 REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("SET_PRESSURE_ADVANCE"));
-                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("ADVANCE=0.05; Override"));
+                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("ADVANCE=0.05 ; Override"));
                 REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("EXTRUDER="));
             }
         }
         WHEN("set_pressure_advance is called with tool=0") {
             std::string out = writer.set_pressure_advance(0.04, 0);
             THEN("Output targets EXTRUDER=extruder (no trailing index)") {
-                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("EXTRUDER=extruder;"));
+                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("EXTRUDER=extruder ;"));
                 REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("EXTRUDER=extruder0"));
             }
         }
@@ -1620,15 +1668,7 @@ SCENARIO("Belt: the first travel does not lift through the uninitialised origin"
 SCENARIO("Belt: start-gcode prepare-stage moves keep their real Z", "[GCode][belt]")
 {
     // Belt printers are non-Bambu, so the G-code uses the "compatible" reserved
-    // tags ("TYPE:" for the extrusion role). The processor selects the tag table
-    // from the static s_IsBBLPrinter flag, so mirror the belt-printer setting here
-    // (saved/restored so test ordering stays unaffected).
-    struct BBLPrinterGuard {
-        bool prev = GCodeProcessor::s_IsBBLPrinter;
-        BBLPrinterGuard()  { GCodeProcessor::s_IsBBLPrinter = false; }
-        ~BBLPrinterGuard() { GCodeProcessor::s_IsBBLPrinter = prev; }
-    } bbl_guard;
-
+    // tags ("TYPE:" for the extrusion role) and the processor is set up the same way.
     GIVEN("A belt G-code whose start sequence travels to a high machine Z before the first extrusion") {
         // The leading "; belt_slice_rotation_angle = 45" header sets belt_tilt_angle
         // (parsed before the body), enabling the belt code path. ;TYPE:Custom before
@@ -1647,6 +1687,7 @@ SCENARIO("Belt: start-gcode prepare-stage moves keep their real Z", "[GCode][bel
             "G1 X46 Y0.3 Z50 E0.05\n";   // first extrusion, same Z as the approach
 
         GCodeProcessor processor;
+        processor.set_machine(Machine::from_bambu_flag(false));
         processor.process_buffer(gcode);
         const GCodeProcessorResult& result = processor.get_result();
 
@@ -2030,7 +2071,7 @@ TEST_CASE("Initial filament start G-code tolerates a list shorter than the filam
     obj->config.set_key_value("extruder", new ConfigOptionInt(2));
 
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     arrange_objects_on_test_bed(model, config);
     for (auto *mo : model.objects) {
         mo->ensure_on_bed();
@@ -2040,4 +2081,167 @@ TEST_CASE("Initial filament start G-code tolerates a list shorter than the filam
     print.validate();
 
     REQUIRE_NOTHROW(Slic3r::Test::gcode(print));
+}
+
+// Counts the travels (no E) that move in X or Y while lowering Z: each drags the nozzle down over the print.
+static int count_descending_travels(const std::string &gcode)
+{
+    int         descending_travels = 0;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&descending_travels](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.travel() && line.dist_Z(self) < -EPSILON && (line.dist_X(self) != 0.f || line.dist_Y(self) != 0.f)) {
+            UNSCOPED_INFO(line.raw());
+            ++descending_travels;
+        }
+    });
+    return descending_travels;
+}
+
+// Counts the travels made after the nozzle came straight down, before it printed or rose again:
+// the nozzle dropped from its lift short of the destination and crosses the print low. Moves before
+// the first extrusion come down from the start G-code and are not counted.
+static int count_travels_after_descent(const std::string &gcode)
+{
+    int         travels   = 0;
+    bool        printed   = false;
+    bool        descended = false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&travels, &printed, &descended](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (!line.cmd_is("G0") && !line.cmd_is("G1") && !line.cmd_is("G2") && !line.cmd_is("G3"))
+            return;
+        const bool xy = line.dist_X(self) != 0.f || line.dist_Y(self) != 0.f;
+        if (line.has(E) || line.dist_Z(self) > EPSILON) {
+            printed |= xy && line.extruding(self);
+            descended = false;
+        } else if (xy) {
+            if (descended) {
+                UNSCOPED_INFO(line.raw());
+                ++travels;
+            }
+            descended = false;
+        } else if (line.dist_Z(self) < -EPSILON) {
+            descended = printed;
+        }
+    });
+    return travels;
+}
+
+TEST_CASE("A lifted nozzle reaches its target height only after the travel back to the print", "[GCodeWriter]") {
+    // Two filaments on one nozzle with a prime tower: after each tool change the nozzle is
+    // lifted at the tower and travels back to the object.
+    const int         lift        = GENERATE(int(zhtNormal), int(zhtSlope), int(zhtSpiral), int(zhtAuto));
+    const std::string arc_fitting = GENERATE("disabled", "enabled");
+    CAPTURE(lift, arc_fitting);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"filament_self_index", "1,2"},
+        {"filament_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+        {"z_hop", "0.4"},
+        {"retract_lift_below", "0"},
+        {"enable_prime_tower", 1},
+        {"wipe_tower_x", "50"},
+        {"wipe_tower_y", "50"},
+        {"skirt_loops", 0},
+        {"brim_type", "no_brim"},
+        // A spiral lift is written as G2/G3 when arc fitting is on.
+        {"enable_arc_fitting", arc_fitting},
+    });
+    config.option<ConfigOptionEnumsGeneric>("z_hop_types", true)->values = {lift};
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "1"}}, {{"extruder", "2"}}};
+    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
+
+    CHECK(count_descending_travels(Test::gcode(print)) == 0);
+}
+
+TEST_CASE("A lifted nozzle keeps its height over a detour around a concave part", "[GCodeWriter]") {
+    // A Bambu Lab printer lifts at each layer change, and avoiding crossing walls detours the travel
+    // to the next layer's start around the notch of the L.
+    const int lift = GENERATE(int(zhtNormal), int(zhtSlope), int(zhtSpiral));
+    CAPTURE(lift);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"z_hop", "0.4"},
+        {"retract_lift_below", "0"},
+        {"retract_when_changing_layer", "1"},
+        {"reduce_crossing_wall", 1},
+        {"seam_position", "random"},
+        {"enable_arc_fitting", "disabled"},
+        {"skirt_loops", 0},
+        {"brim_type", "no_brim"},
+    });
+    config.option<ConfigOptionEnumsGeneric>("z_hop_types", true)->values = {lift};
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Test::init_print({TestMesh::L}, print, model, config);
+
+    const std::string gcode = Test::gcode(print);
+    CHECK(count_descending_travels(gcode) == 0);
+    CHECK(count_travels_after_descent(gcode) == 0);
+}
+
+TEST_CASE("A lifted nozzle keeps its height over an exclusion-volume detour", "[GCodeWriter]") {
+    // A collision volume stands between two parts, so the travel between them is rerouted around it.
+    // The retraction before that travel leaves its lift pending, and the scarf seam of the outer wall,
+    // printed first, gives the travel an explicit Z below the layer.
+    const int lift = GENERATE(int(zhtNormal), int(zhtSlope), int(zhtSpiral));
+    CAPTURE(lift);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"bed_exclude_volumes", "0..10;45x10,55x10,55x90,45x90"},
+        {"z_hop", "0.4"},
+        {"retract_lift_below", "0"},
+        {"seam_slope_type", "all"},
+        {"seam_slope_conditional", 0},
+        {"wall_sequence", "outer wall/inner wall"},
+        {"enable_arc_fitting", "disabled"},
+        {"skirt_loops", 0},
+        {"brim_type", "no_brim"},
+    });
+    config.option<ConfigOptionEnumsGeneric>("z_hop_types", true)->values = {lift};
+    std::vector<TriangleMesh> meshes;
+    for (const float x : {20.f, 70.f}) {
+        TriangleMesh mesh = make_cube(10., 10., 2.);
+        mesh.translate(x, 45.f, 0.f);
+        meshes.push_back(std::move(mesh));
+    }
+    Print print;
+    Model model;
+    Test::init_print(std::move(meshes), print, model, config, nullptr, false);
+
+    const std::string gcode = Test::gcode(print);
+    // Short unlifted travels still slope down to a scarf start, so only travels after a descent are checked.
+    CHECK(count_travels_after_descent(gcode) == 0);
+}
+
+TEST_CASE("A lifted travel that ends lower descends only at its destination", "[GCodeWriter]") {
+    // Reverse X maps the X and Z of a move together, so the descent re-emits X and Y.
+    const bool remap   = GENERATE(false, true);
+    // Forced: a layer change. Not forced: a destination below the layer, like a scarf seam start.
+    const bool force_z = GENERATE(false, true);
+    CAPTURE(remap, force_z);
+    GCodeWriter writer;
+    configure_lift_writer(writer);
+    if (remap) {
+        writer.set_axis_remap(6, 1, 2);
+        writer.set_build_volume_max(Vec3d(250.0, 250.0, 250.0));
+    }
+    // The whole output is parsed, so the reader starts from the position the writer is at.
+    std::string gcode = writer.travel_to_xyz(Vec3d(20.0, 20.0, 5.0));
+    gcode += writer.lazy_lift(LiftType::NormalLift);
+    gcode += writer.travel_to_xyz(Vec3d(30.0, 30.0, 5.0));
+    REQUIRE_THAT(writer.get_position().z(), Catch::Matchers::WithinAbs(5.4, EPSILON));
+
+    const double target_z = force_z ? 5.0 : 4.9;
+    gcode += writer.travel_to_xyz(Vec3d(40.0, 40.0, target_z), "", force_z);
+    INFO(gcode);
+    CHECK(count_descending_travels(gcode) == 0);
+    CHECK_THAT(writer.get_position().z(), Catch::Matchers::WithinAbs(target_z, EPSILON));
+
+    // Already above the destination, the descent is a single move.
+    writer.lazy_lift(LiftType::NormalLift);
+    writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z));
+    CHECK(count_g1(writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z), "", true)) == 1);
 }
