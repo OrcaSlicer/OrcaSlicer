@@ -39,27 +39,27 @@
 namespace Slic3r { namespace GUI {
 
 CalibMaxVolSpeed::CalibMaxVolSpeed()
-    : BuiltinCalibration("orca.calibration.max_volumetric", {CalibMode::Calib_Vol_speed_Tower}, false)
+    : BuiltinCalibration("orca.calibration.max_volumetric", false)
 {}
 wxDialog* CalibMaxVolSpeed::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
     return new MaxVolumetricSpeed_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
-CalibrationPrepareOutcome CalibMaxVolSpeed::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
+Ops::Outcome<Ops::Done> CalibMaxVolSpeed::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
 {
-    if (!supports_mode(params.mode))
-        return CalibrationPrepareOutcome::Failed;
+    if (params.mode != CalibMode::Calib_Vol_speed_Tower)
+        return calibration_wrong_mode_refusal();
     const auto calib_vol_speed_name = _L("Max volumetric speed test");
     if (plater.new_project(prompts, /*silent=*/false, calib_vol_speed_name) == wxID_CANCEL)
-        return CalibrationPrepareOutcome::Cancelled;
+        return calibration_cancelled_refusal();
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_filament_refusal();
     if (params.mode != CalibMode::Calib_Vol_speed_Tower)
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_wrong_mode_refusal();
     if (!plater.add_model(false, Slic3r::resources_dir() + "/calib/volumetric_speed/SpeedTestStructure.drc", prompts))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_model_not_loaded_refusal();
 
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto filament_config = &wxGetApp().preset_bundle->filaments.get_edited_preset().config;
@@ -132,7 +132,7 @@ CalibrationPrepareOutcome CalibMaxVolSpeed::prepare(Plater& plater, const Calib_
     new_params.step  = params.step / mm3_per_mm;
 
     plater._calib_set_active_print_params(new_params);
-    return CalibrationPrepareOutcome::Prepared;
+    return Ops::Done{};
 }
 
 }} // namespace Slic3r::GUI

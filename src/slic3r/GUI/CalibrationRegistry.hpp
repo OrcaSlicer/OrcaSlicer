@@ -52,11 +52,10 @@ struct CalibrationEntry
     // the text verbatim as UTF-8 (the menu escapes menu ampersands itself).
     bool        translate_metadata{true};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
-    // The workflow object this entry exposes. A project calibration carries this entry's defaults,
-    // check, preparation and desktop UI; a printer calibration builds the persistent page for
-    // CalibrationPanel; a device calibration builds, updates and activates the printer-connected modal
-    // dialog. The registry shares ownership of this interface object only; the object and its
-    // lifetime stay with its owner.
+    // The workflow object this entry exposes. A project calibration prepares the test and opens its
+    // desktop UI; a printer calibration builds the persistent page for CalibrationPanel; a device
+    // calibration builds, updates and activates the printer-connected modal dialog. The registry
+    // shares ownership of this interface object only; the object and its lifetime stay with its owner.
     CalibrationWorkflow workflow;
 
     // Stable namespaced identity and owner identity of the held workflow object. Empty when no
@@ -151,8 +150,6 @@ public:
 
     // The entry with `id`, or null. The handle keeps the entry alive after a later removal.
     CalibrationEntryHandle find(std::string_view id) const;
-    // The entry whose project calibration supports `mode`, or null when no entry does.
-    CalibrationEntryHandle find(CalibMode mode) const;
     // A snapshot of the entries in registration order. The snapshot and its handles stay valid if the
     // registry changes while the caller iterates it.
     std::vector<CalibrationEntryHandle> entries() const;
@@ -177,13 +174,6 @@ CalibrationRegistry& calibration_registry();
 // The registered project calibration with this exact stable id, or null. Only project entries carry
 // one. The returned owner keeps the calibration alive for the duration of the call or dispatch.
 std::shared_ptr<const ProjectCalibration> find_calibration(std::string_view id);
-// The registered project calibration that prepares `mode`, or null.
-std::shared_ptr<const ProjectCalibration> find_calibration(CalibMode mode);
-
-// The registered calibration's dialog defaults and parameter check, with the library's mode rules as
-// the fallback when no entry claims the mode. These are the routes the GUI dialogs and MCP use.
-Calib_Params calibration_default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden = false);
-CalibParamsError check_calibration_params(const Calib_Params& params, const DynamicPrintConfig& printer);
 
 // Resolves one calibration invocation by its stable id. Returns nothing when no registry entry has
 // `id`. The session holds the entry handle, so it stays usable if the entry is removed afterwards.

@@ -4,6 +4,7 @@
 
 #include "catch2/matchers/catch_matchers.hpp"
 #include "slic3r/GUI/CalibrationBuiltins.hpp"
+#include "slic3r/GUI/CalibrationBuiltinsHelpers.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
 
 #include "libslic3r/PrintConfig.hpp"
@@ -27,6 +28,8 @@ using Slic3r::Calib_Params;
 using Slic3r::CalibMode;
 using Slic3r::CalibParamsError;
 using Slic3r::DynamicPrintConfig;
+using Slic3r::calib_default_params;
+using Slic3r::check_calib_params;
 using Slic3r::GUI::Calibration;
 using Slic3r::GUI::CalibrationEntry;
 using Slic3r::GUI::CalibrationEntryHandle;
@@ -39,8 +42,6 @@ using Slic3r::GUI::DeviceCalibration;
 using Slic3r::GUI::PrinterCalibration;
 using Slic3r::GUI::ProjectCalibration;
 using Slic3r::GUI::activate_calibration_session;
-using Slic3r::GUI::calibration_default_params;
-using Slic3r::GUI::check_calibration_params;
 using Slic3r::GUI::find_calibration;
 using Slic3r::GUI::find_calibration_session;
 using Slic3r::GUI::run_calibration_wizard;
@@ -61,22 +62,9 @@ public:
 
     std::string_view id() const override { return m_id; }
     std::string_view provider() const override { return m_provider; }
-    bool supports_mode(CalibMode) const override
-    {
-        if (m_on_supports_mode)
-            m_on_supports_mode();
-        return m_supports_mode;
-    }
-    Calib_Params default_params(CalibMode mode, const DynamicPrintConfig&, bool) const override
-    {
-        Calib_Params params = m_defaults;
-        params.mode         = mode;
-        return params;
-    }
-    CalibParamsError check(const Calib_Params&, const DynamicPrintConfig&) const override { return m_check; }
-    Slic3r::GUI::CalibrationPrepareOutcome prepare(Slic3r::GUI::Plater&, const Calib_Params&,
-                                                  Slic3r::GUI::Ops::Prompts) const override
-    { return Slic3r::GUI::CalibrationPrepareOutcome::Failed; }
+    Slic3r::GUI::Ops::Outcome<Slic3r::GUI::Ops::Done> prepare(Slic3r::GUI::Plater&, const Calib_Params&,
+                                                              Slic3r::GUI::Ops::Prompts) const override
+    { return Slic3r::GUI::Ops::Done{}; }
     bool open_ui(wxWindow*, Slic3r::GUI::Plater*, const CalibrationEntryHandle& entry,
                  wxWeakRef<wxDialog>*) const override
     {
@@ -85,19 +73,11 @@ public:
         return bool(m_on_open);
     }
 
-    void set_supports_mode(bool value) { m_supports_mode = value; }
-    void set_default_params(const Calib_Params& params) { m_defaults = params; }
-    void set_check(CalibParamsError error) { m_check = error; }
-    void set_on_supports_mode(std::function<void()> callback) { m_on_supports_mode = std::move(callback); }
     void set_on_open(std::function<void(const CalibrationEntryHandle&)> callback) { m_on_open = std::move(callback); }
 
 private:
-    std::string           m_id;
-    std::string           m_provider;
-    bool                  m_supports_mode{false};
-    Calib_Params          m_defaults;
-    CalibParamsError      m_check{CalibParamsError::None};
-    std::function<void()>                              m_on_supports_mode;
+    std::string                                        m_id;
+    std::string                                        m_provider;
     std::function<void(const CalibrationEntryHandle&)> m_on_open;
 };
 
@@ -309,8 +289,6 @@ TEST_CASE("A calibration held for dispatch survives its entry's removal", "[Cali
     const std::string   id = "orca.calibration.test.dispatch";
 
     auto calibration = std::make_shared<TestCalibration>(id, "orca");
-    calibration->set_supports_mode(true);
-    calibration->set_on_supports_mode([&registry, &id] { registry.remove(id); });
 
     CalibrationEntry entry = test_entry(id);
     entry.workflow         = calibration;
@@ -320,26 +298,29 @@ TEST_CASE("A calibration held for dispatch survives its entry's removal", "[Cali
     const std::shared_ptr<const ProjectCalibration> held = calibration;
     calibration.reset();
 
-    CHECK(held->supports_mode(CalibMode::Calib_Temp_Tower));
+    CHECK(held->id() == std::string_view(id));
+    REQUIRE(registry.remove(id));
     CHECK(registry.find(id) == nullptr);
     CHECK(held->id() == std::string_view(id));
 }
 
-TEST_CASE("A mode lookup survives an entry removing itself from its predicate", "[CalibrationRegistry]")
+TEST_CASE("A non-CalibMode project calibration implements only prepare and open_ui", "[CalibrationRegistry]")
 {
     CalibrationRegistry registry;
-    const std::string   id = "orca.calibration.test.reentrant";
+    auto calibration = std::make_shared<TestCalibration>("example.custom", "custom-provider");
+    int  opens       = 0;
+    calibration->set_on_open([&opens](const CalibrationEntryHandle&) { ++opens; });
 
-    auto calibration = std::make_shared<TestCalibration>(id, "orca");
-    calibration->set_supports_mode(true);
-    calibration->set_on_supports_mode([&registry, &id] { registry.remove(id); });
-
-    CalibrationEntry entry = test_entry(id);
+    CalibrationEntry entry = test_entry("example.custom");
     entry.workflow         = calibration;
     REQUIRE(registry.add(std::move(entry)));
 
-    CHECK(registry.find(CalibMode::Calib_Temp_Tower) == nullptr);
-    CHECK(registry.find(id) == nullptr);
+    const CalibrationEntryHandle handle = registry.find("example.custom");
+    REQUIRE(handle != nullptr);
+    REQUIRE(handle->project_calibration() == calibration);
+    CHECK(registry.find("example.custom") == handle);
+    CHECK(run_calibration_wizard(handle, nullptr, nullptr));
+    CHECK(opens == 1);
 }
 
 TEST_CASE("A calibration entry snapshot survives reentrant removal", "[CalibrationRegistry]")
@@ -544,27 +525,12 @@ TEST_CASE("A calibration wizard dispatch uses its resolved registration", "[Cali
     CHECK(original_calls == 1);
 }
 
-TEST_CASE("Overlapping calibration providers keep their own defaults and checks", "[CalibrationRegistry]")
+TEST_CASE("Overlapping calibration providers keep their own entries and dispatch", "[CalibrationRegistry]")
 {
-    using Catch::Matchers::WithinAbs;
     CalibrationRegistry registry;
-    const CalibMode    mode = CalibMode::Calib_Temp_Tower;
 
     const auto first  = std::make_shared<TestCalibration>("orca.calibration.test.overlap.first", "first-provider");
     const auto second = std::make_shared<TestCalibration>("orca.calibration.test.overlap.second", "second-provider");
-    for (const std::shared_ptr<TestCalibration>& calibration : {first, second})
-        calibration->set_supports_mode(true);
-
-    Calib_Params first_defaults;
-    first_defaults.start = 210;
-    first_defaults.end   = 190;
-    first->set_default_params(first_defaults);
-    first->set_check(CalibParamsError::Range);
-    Calib_Params second_defaults;
-    second_defaults.start = 240;
-    second_defaults.end   = 200;
-    second->set_default_params(second_defaults);
-    second->set_check(CalibParamsError::None);
 
     CalibrationEntry first_entry  = test_entry(std::string(first->id()));
     first_entry.workflow          = first;
@@ -578,17 +544,8 @@ TEST_CASE("Overlapping calibration providers keep their own defaults and checks"
     REQUIRE(first_handle != nullptr);
     REQUIRE(second_handle != nullptr);
     CHECK(first_handle != second_handle);
-    CHECK(registry.find(mode) == first_handle);
-    REQUIRE(first_handle->project_calibration() != nullptr);
-    REQUIRE(second_handle->project_calibration() != nullptr);
-
-    const DynamicPrintConfig printer;
-    const Calib_Params first_params  = first_handle->project_calibration()->default_params(mode, printer);
-    const Calib_Params second_params = second_handle->project_calibration()->default_params(mode, printer);
-    CHECK_THAT(first_params.start, WithinAbs(210.0, 1e-9));
-    CHECK_THAT(second_params.start, WithinAbs(240.0, 1e-9));
-    CHECK(first_handle->project_calibration()->check(first_params, printer) == CalibParamsError::Range);
-    CHECK(second_handle->project_calibration()->check(second_params, printer) == CalibParamsError::None);
+    REQUIRE(first_handle->project_calibration() == first);
+    REQUIRE(second_handle->project_calibration() == second);
 
     int first_opens  = 0;
     int second_opens = 0;
@@ -601,17 +558,10 @@ TEST_CASE("Overlapping calibration providers keep their own defaults and checks"
 
 TEST_CASE("A calibration wizard keeps the selected entry when its open callback replaces it", "[CalibrationRegistry]")
 {
-    using Catch::Matchers::WithinAbs;
     CalibrationRegistry registry;
     const std::string   id = "orca.calibration.test.open.replaced";
 
     const auto selected = std::make_shared<TestCalibration>(id, "orca");
-    selected->set_supports_mode(true);
-    Calib_Params selected_defaults;
-    selected_defaults.start = 210;
-    selected_defaults.end   = 190;
-    selected->set_default_params(selected_defaults);
-    selected->set_check(CalibParamsError::Range);
     CalibrationEntry selected_entry = test_entry(id);
     selected_entry.workflow         = selected;
     REQUIRE(registry.add(std::move(selected_entry)));
@@ -620,12 +570,6 @@ TEST_CASE("A calibration wizard keeps the selected entry when its open callback 
     std::weak_ptr<const CalibrationEntry> weak_observed = selected_handle;
 
     const auto replacement = std::make_shared<TestCalibration>(id, "orca");
-    replacement->set_supports_mode(true);
-    Calib_Params replacement_defaults;
-    replacement_defaults.start = 240;
-    replacement_defaults.end   = 200;
-    replacement->set_default_params(replacement_defaults);
-    replacement->set_check(CalibParamsError::None);
     int replacement_opens = 0;
     replacement->set_on_open([&replacement_opens](const CalibrationEntryHandle&) { ++replacement_opens; });
 
@@ -643,10 +587,6 @@ TEST_CASE("A calibration wizard keeps the selected entry when its open callback 
         CHECK(opened->id() == std::string_view(id));
         REQUIRE(opened->project_calibration() != nullptr);
         CHECK(opened->project_calibration() == selected);
-        const DynamicPrintConfig printer;
-        const Calib_Params defaults = opened->project_calibration()->default_params(CalibMode::Calib_Temp_Tower, printer);
-        CHECK_THAT(defaults.start, WithinAbs(210.0, 1e-9));
-        CHECK(opened->project_calibration()->check(defaults, printer) == CalibParamsError::Range);
     });
 
     CHECK(run_calibration_wizard(selected_handle, nullptr, nullptr));
@@ -686,7 +626,7 @@ TEST_CASE("The calibration registry refuses a duplicate built-in id without chan
     CHECK(registry.find("orca.calibration.temperature") == temperature);
 }
 
-TEST_CASE("Pressure advance calibration accepts fine ranges through the shared interface", "[CalibrationRegistry]")
+TEST_CASE("Pressure advance calibration accepts fine ranges through the shared parameter rules", "[CalibrationRegistry]")
 {
     const DynamicPrintConfig printer = DynamicPrintConfig::full_print_config();
     for (CalibMode mode : {CalibMode::Calib_PA_Line, CalibMode::Calib_PA_Pattern}) {
@@ -695,11 +635,9 @@ TEST_CASE("Pressure advance calibration accepts fine ranges through the shared i
         params.start = 0.0;
         params.end   = 1.0;
         params.step  = 0.001;
-        const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(mode);
-        REQUIRE(calibration != nullptr);
-        CHECK(calibration->check(params, printer) == CalibParamsError::None);
-        CHECK(check_calibration_params(params, printer) == CalibParamsError::None);
+        CHECK(check_calib_params(params, printer) == CalibParamsError::None);
     }
+    CHECK(find_calibration("orca.calibration.pressure_advance") != nullptr);
 }
 
 TEST_CASE("A calibration entry reads its identity from its workflow", "[CalibrationRegistry]")
@@ -864,14 +802,18 @@ TEST_CASE("A hosted calibration requires a printer calibration with an identity"
     CHECK(registry.entries().front()->printer_calibration() != nullptr);
 }
 
-TEST_CASE("A hosted calibration does not match a project mode", "[CalibrationRegistry]")
+TEST_CASE("A hosted calibration is not a project calibration", "[CalibrationRegistry]")
 {
-    CalibrationRegistry registry;
-    REQUIRE(registry.add(test_hosted_entry("orca.calibration.test.hosted.flow")));
+    CalibrationRegistry&     registry = Slic3r::GUI::calibration_registry();
+    const std::string        id       = "orca.calibration.test.hosted.flow";
+    const ScopedRegistryEntry cleanup(registry, id);
+    REQUIRE(registry.add(test_hosted_entry(id)));
 
-    CHECK(registry.find("orca.calibration.test.hosted.flow") != nullptr);
-    CHECK(registry.find(CalibMode::Calib_Flow_Rate) == nullptr);
-    CHECK(registry.find(CalibMode::Calib_None) == nullptr);
+    const CalibrationEntryHandle entry = registry.find(id);
+    REQUIRE(entry != nullptr);
+    CHECK(entry->project_calibration() == nullptr);
+    CHECK(entry->printer_calibration() != nullptr);
+    CHECK(find_calibration(id) == nullptr);
 }
 
 TEST_CASE("The built-in calibration registry identifies the nine menu wizards by stable ids", "[CalibrationRegistry]")
@@ -1242,42 +1184,34 @@ TEST_CASE("Device activation retains the resolved registration through replaceme
 
 TEST_CASE("Each built-in desktop calibration exposes one object with the entry's identity", "[CalibrationRegistry]")
 {
-    struct Expected
-    {
-        const char* id;
-        CalibMode mode;
-    };
-    const Expected expected[] = {
-        {"orca.calibration.temperature", CalibMode::Calib_Temp_Tower},
-        {"orca.calibration.max_volumetric", CalibMode::Calib_Vol_speed_Tower},
-        {"orca.calibration.pressure_advance", CalibMode::Calib_PA_Tower},
-        {"orca.calibration.flow_ratio", CalibMode::Calib_Flow_Rate},
-        {"orca.calibration.retraction", CalibMode::Calib_Retraction_tower},
-        {"orca.calibration.cornering", CalibMode::Calib_Cornering},
-        {"orca.calibration.input_shaping.frequency", CalibMode::Calib_Input_shaping_freq},
-        {"orca.calibration.input_shaping.damping", CalibMode::Calib_Input_shaping_damp},
-        {"orca.calibration.vfa", CalibMode::Calib_VFA_Tower},
+    const char* const expected[] = {
+        "orca.calibration.temperature",
+        "orca.calibration.max_volumetric",
+        "orca.calibration.pressure_advance",
+        "orca.calibration.flow_ratio",
+        "orca.calibration.retraction",
+        "orca.calibration.cornering",
+        "orca.calibration.input_shaping.frequency",
+        "orca.calibration.input_shaping.damping",
+        "orca.calibration.vfa",
     };
 
     const CalibrationRegistry& registry = Slic3r::GUI::calibration_registry();
-    for (const Expected& item : expected) {
-        INFO(item.id);
-        const CalibrationEntryHandle entry = registry.find(item.id);
+    for (const char* id : expected) {
+        INFO(id);
+        const CalibrationEntryHandle entry = registry.find(id);
         REQUIRE(entry != nullptr);
         REQUIRE(entry->project_calibration() != nullptr);
-        CHECK(entry->project_calibration()->id() == std::string_view(item.id));
+        CHECK(entry->project_calibration()->id() == std::string_view(id));
         CHECK(entry->project_calibration()->provider() == entry->provider());
         CHECK(entry->project_calibration()->provider() == std::string_view("orca"));
-        CHECK(entry->project_calibration()->supports_mode(item.mode));
-        CHECK(find_calibration(item.id) == entry->project_calibration());
-        CHECK(find_calibration(item.mode) == entry->project_calibration());
+        CHECK(find_calibration(id) == entry->project_calibration());
     }
 
     CHECK(find_calibration("orca.calibration.unknown") == nullptr);
-    CHECK(find_calibration(CalibMode::Calib_None) == nullptr);
 }
 
-TEST_CASE("Each built-in desktop calibration is its concrete class with its exact modes", "[CalibrationRegistry]")
+TEST_CASE("Each built-in desktop calibration is its concrete class", "[CalibrationRegistry]")
 {
     struct Expected
     {
@@ -1320,63 +1254,41 @@ TEST_CASE("Each built-in desktop calibration is its concrete class with its exac
         CHECK((dynamic_cast<const Slic3r::GUI::CalibInputShapingFreq*>(&calibration) != nullptr) == item.input_shaping_freq);
         CHECK((dynamic_cast<const Slic3r::GUI::CalibInputShapingDamp*>(&calibration) != nullptr) == item.input_shaping_damp);
         CHECK((dynamic_cast<const Slic3r::GUI::CalibVFA*>(&calibration) != nullptr) == item.vfa);
-        CHECK(calibration.supports_mode(CalibMode::Calib_None) == false);
     }
-
-    const std::shared_ptr<const ProjectCalibration> pressure_advance = find_calibration("orca.calibration.pressure_advance");
-    REQUIRE(pressure_advance != nullptr);
-    CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Tower));
-    CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Line));
-    CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Pattern));
-    const std::shared_ptr<const ProjectCalibration> temperature = find_calibration("orca.calibration.temperature");
-    REQUIRE(temperature != nullptr);
-    CHECK(temperature->supports_mode(CalibMode::Calib_Temp_Tower));
-    CHECK_FALSE(temperature->supports_mode(CalibMode::Calib_Flow_Rate));
 }
 
-TEST_CASE("The pressure advance calibration owns its three modes only", "[CalibrationRegistry]")
-{
-    const std::shared_ptr<const ProjectCalibration> calibration = find_calibration("orca.calibration.pressure_advance");
-    REQUIRE(calibration != nullptr);
-    CHECK(calibration->supports_mode(CalibMode::Calib_PA_Tower));
-    CHECK(calibration->supports_mode(CalibMode::Calib_PA_Line));
-    CHECK(calibration->supports_mode(CalibMode::Calib_PA_Pattern));
-    CHECK_FALSE(calibration->supports_mode(CalibMode::Calib_Temp_Tower));
-    CHECK_FALSE(calibration->supports_mode(CalibMode::Calib_Flow_Rate));
-}
-
-TEST_CASE("The registered calibrations supply their dialog defaults", "[CalibrationRegistry]")
+TEST_CASE("The built-in calibration modes supply their dialog defaults", "[CalibrationRegistry]")
 {
     using Catch::Matchers::WithinAbs;
     const DynamicPrintConfig printer;
 
-    const Calib_Params temperature = calibration_default_params(CalibMode::Calib_Temp_Tower, printer);
+    const Calib_Params temperature = calib_default_params(CalibMode::Calib_Temp_Tower, printer);
     CHECK(temperature.mode == CalibMode::Calib_Temp_Tower);
     CHECK_THAT(temperature.start, WithinAbs(230.0, 1e-9));
     CHECK_THAT(temperature.end, WithinAbs(190.0, 1e-9));
 
-    const Calib_Params max_volumetric = calibration_default_params(CalibMode::Calib_Vol_speed_Tower, printer);
+    const Calib_Params max_volumetric = calib_default_params(CalibMode::Calib_Vol_speed_Tower, printer);
     CHECK(max_volumetric.mode == CalibMode::Calib_Vol_speed_Tower);
     CHECK_THAT(max_volumetric.start, WithinAbs(5.0, 1e-9));
     CHECK_THAT(max_volumetric.end, WithinAbs(20.0, 1e-9));
     CHECK_THAT(max_volumetric.step, WithinAbs(0.5, 1e-9));
 
-    const Calib_Params pa_tower = calibration_default_params(CalibMode::Calib_PA_Tower, printer);
+    const Calib_Params pa_tower = calib_default_params(CalibMode::Calib_PA_Tower, printer);
     CHECK(pa_tower.mode == CalibMode::Calib_PA_Tower);
     CHECK_THAT(pa_tower.end, WithinAbs(0.1, 1e-9));
     CHECK_THAT(pa_tower.step, WithinAbs(0.002, 1e-9));
     CHECK_FALSE(pa_tower.print_numbers);
 
-    const Calib_Params pa_pattern = calibration_default_params(CalibMode::Calib_PA_Pattern, printer);
+    const Calib_Params pa_pattern = calib_default_params(CalibMode::Calib_PA_Pattern, printer);
     CHECK_THAT(pa_pattern.end, WithinAbs(0.08, 1e-9));
     CHECK_THAT(pa_pattern.step, WithinAbs(0.005, 1e-9));
     CHECK(pa_pattern.print_numbers);
 
-    const Calib_Params pa_bowden = calibration_default_params(CalibMode::Calib_PA_Tower, printer, true);
+    const Calib_Params pa_bowden = calib_default_params(CalibMode::Calib_PA_Tower, printer, true);
     CHECK_THAT(pa_bowden.end, WithinAbs(1.0, 1e-9));
     CHECK_THAT(pa_bowden.step, WithinAbs(0.02, 1e-9));
 
-    const Calib_Params flow = calibration_default_params(CalibMode::Calib_Flow_Rate, printer);
+    const Calib_Params flow = calib_default_params(CalibMode::Calib_Flow_Rate, printer);
     CHECK(flow.mode == CalibMode::Calib_Flow_Rate);
     CHECK(flow.is_linear);
     CHECK(flow.pass == 1);
@@ -1386,51 +1298,92 @@ TEST_CASE("The registered calibrations supply their dialog defaults", "[Calibrat
     const Calib_Params raw;
     CHECK_FALSE(raw.is_linear);
 
-    const Calib_Params retraction = calibration_default_params(CalibMode::Calib_Retraction_tower, printer);
+    const Calib_Params retraction = calib_default_params(CalibMode::Calib_Retraction_tower, printer);
     CHECK_THAT(retraction.start, WithinAbs(0.0, 1e-9));
     CHECK_THAT(retraction.end, WithinAbs(2.0, 1e-9));
     CHECK_THAT(retraction.step, WithinAbs(0.1, 1e-9));
 
-    const Calib_Params frequency = calibration_default_params(CalibMode::Calib_Input_shaping_freq, printer);
+    const Calib_Params frequency = calib_default_params(CalibMode::Calib_Input_shaping_freq, printer);
     CHECK_THAT(frequency.freqStartX, WithinAbs(15.0, 1e-9));
     CHECK_THAT(frequency.freqEndX, WithinAbs(110.0, 1e-9));
     CHECK_THAT(frequency.start, WithinAbs(0.15, 1e-9));
 
-    const Calib_Params damping = calibration_default_params(CalibMode::Calib_Input_shaping_damp, printer);
+    const Calib_Params damping = calib_default_params(CalibMode::Calib_Input_shaping_damp, printer);
     CHECK_THAT(damping.freqStartX, WithinAbs(30.0, 1e-9));
     CHECK_THAT(damping.start, WithinAbs(0.0, 1e-9));
     CHECK_THAT(damping.end, WithinAbs(0.4, 1e-9));
 
-    const Calib_Params cornering = calibration_default_params(CalibMode::Calib_Cornering, printer);
+    const Calib_Params cornering = calib_default_params(CalibMode::Calib_Cornering, printer);
     CHECK_THAT(cornering.start, WithinAbs(1.0, 1e-9));
     CHECK_THAT(cornering.end, WithinAbs(15.0, 1e-9));
 
-    const Calib_Params vfa = calibration_default_params(CalibMode::Calib_VFA_Tower, printer);
+    const Calib_Params vfa = calib_default_params(CalibMode::Calib_VFA_Tower, printer);
     CHECK_THAT(vfa.start, WithinAbs(40.0, 1e-9));
     CHECK_THAT(vfa.end, WithinAbs(200.0, 1e-9));
     CHECK_THAT(vfa.step, WithinAbs(10.0, 1e-9));
 }
 
-TEST_CASE("The registered calibrations supply their dialog check", "[CalibrationRegistry]")
+TEST_CASE("The built-in calibration modes supply their dialog check", "[CalibrationRegistry]")
 {
     const DynamicPrintConfig printer;
 
-    Calib_Params temperature = calibration_default_params(CalibMode::Calib_Temp_Tower, printer);
-    CHECK(check_calibration_params(temperature, printer) == CalibParamsError::None);
+    Calib_Params temperature = calib_default_params(CalibMode::Calib_Temp_Tower, printer);
+    CHECK(check_calib_params(temperature, printer) == CalibParamsError::None);
     temperature.end = temperature.start;
-    CHECK(check_calibration_params(temperature, printer) == CalibParamsError::Range);
+    CHECK(check_calib_params(temperature, printer) == CalibParamsError::Range);
 
-    Calib_Params pattern = calibration_default_params(CalibMode::Calib_PA_Pattern, printer);
+    Calib_Params pattern = calib_default_params(CalibMode::Calib_PA_Pattern, printer);
     pattern.accelerations = {100.0};
     pattern.speeds        = {200.0};
-    CHECK(check_calibration_params(pattern, printer) == CalibParamsError::AccelBelowSpeed);
+    CHECK(check_calib_params(pattern, printer) == CalibParamsError::AccelBelowSpeed);
     pattern.accelerations = {300.0};
-    CHECK(check_calibration_params(pattern, printer) == CalibParamsError::None);
+    CHECK(check_calib_params(pattern, printer) == CalibParamsError::None);
 
-    // No registry entry claims this mode, so the library's rule remains the fallback.
+    // No test claims this mode, so the library's rule remains the fallback.
     const Calib_Params unsupported;
     CHECK(unsupported.mode == CalibMode::Calib_None);
-    CHECK(check_calibration_params(unsupported, printer) == CalibParamsError::None);
+    CHECK(check_calib_params(unsupported, printer) == CalibParamsError::None);
+}
+
+TEST_CASE("Built-in calibration preparation refusals carry reasons", "[CalibrationRegistry]")
+{
+    using Slic3r::GUI::Ops::Refusal;
+    using Slic3r::GUI::Ops::RefusalKind;
+
+    const Refusal wrong_mode = Slic3r::GUI::calibration_wrong_mode_refusal();
+    CHECK(wrong_mode.kind == RefusalKind::Precondition);
+    CHECK(std::string_view(wrong_mode.code) == std::string_view("wrong_mode"));
+    CHECK_FALSE(wrong_mode.english().empty());
+
+    const Refusal cancelled = Slic3r::GUI::calibration_cancelled_refusal();
+    CHECK(cancelled.kind == RefusalKind::Failed);
+    CHECK(std::string_view(cancelled.code) == std::string_view("cancelled"));
+    CHECK_FALSE(cancelled.english().empty());
+
+    const Refusal filament = Slic3r::GUI::calibration_filament_refusal();
+    CHECK(filament.kind == RefusalKind::Failed);
+    CHECK(std::string_view(filament.code) == std::string_view("filament_not_selected"));
+    CHECK_FALSE(filament.english().empty());
+
+    const Refusal model = Slic3r::GUI::calibration_model_not_loaded_refusal();
+    CHECK(model.kind == RefusalKind::Failed);
+    CHECK(std::string_view(model.code) == std::string_view("model_not_loaded"));
+    CHECK_FALSE(model.english().empty());
+
+    Calib_Params belt_params;
+    belt_params.start = 250.0;
+    belt_params.end   = 210.0;
+    const Refusal belt_model = Slic3r::GUI::calibration_belt_temperature_tower_refusal(belt_params);
+    CHECK(belt_model.kind == RefusalKind::Precondition);
+    CHECK(std::string_view(belt_model.code) == std::string_view("no_belt_model"));
+    CHECK(belt_model.english().find("250") != std::string::npos);
+    CHECK(belt_model.english().find("210") != std::string::npos);
+    CHECK_FALSE(belt_model.english().empty());
+
+    const Refusal belt_method = Slic3r::GUI::calibration_belt_pa_method_refusal();
+    CHECK(belt_method.kind == RefusalKind::Precondition);
+    CHECK(std::string_view(belt_method.code) == std::string_view("belt_method"));
+    CHECK_FALSE(belt_method.english().empty());
 }
 
 TEST_CASE("The calibration session boundary dispatches the dialog and hosted page targets by id", "[CalibrationRegistry]")

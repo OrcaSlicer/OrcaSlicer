@@ -33,31 +33,31 @@
 namespace Slic3r { namespace GUI {
 
 CalibCornering::CalibCornering()
-    : BuiltinCalibration("orca.calibration.cornering", {CalibMode::Calib_Cornering}, false)
+    : BuiltinCalibration("orca.calibration.cornering", false)
 {}
 wxDialog* CalibCornering::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
     return new Cornering_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
-CalibrationPrepareOutcome CalibCornering::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
+Ops::Outcome<Ops::Done> CalibCornering::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
 {
-    if (!supports_mode(params.mode))
-        return CalibrationPrepareOutcome::Failed;
+    if (params.mode != CalibMode::Calib_Cornering)
+        return calibration_wrong_mode_refusal();
     const auto Calib_Cornering = _L("Cornering test");
     if (plater.new_project(prompts, /*silent=*/false, Calib_Cornering) == wxID_CANCEL)
-        return CalibrationPrepareOutcome::Cancelled;
+        return calibration_cancelled_refusal();
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_filament_refusal();
     if (params.mode != CalibMode::Calib_Cornering)
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_wrong_mode_refusal();
 
     const std::string cornering_model_path = params.test_model == 0
         ? "/calib/input_shaping/ringing_tower.drc"
         : (params.test_model == 1 ? "/calib/input_shaping/fast_tower_test.drc" : "/calib/cornering/SCV-V2.drc");
     if (!plater.add_model(false, Slic3r::resources_dir() + cornering_model_path, prompts))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_model_not_loaded_refusal();
     if (params.test_model == 0)
         belt_calib_flip_ringing_tower(plater.model());
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
@@ -112,7 +112,7 @@ CalibrationPrepareOutcome CalibCornering::prepare(Plater& plater, const Calib_Pa
     plater._calib_assign_filament(params.filament_id);
     apply_belt_mode(plater);
     plater._calib_set_active_print_params(params);
-    return CalibrationPrepareOutcome::Prepared;
+    return Ops::Done{};
 }
 
 }} // namespace Slic3r::GUI

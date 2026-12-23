@@ -34,28 +34,28 @@
 namespace Slic3r { namespace GUI {
 
 CalibVFA::CalibVFA()
-    : BuiltinCalibration("orca.calibration.vfa", {CalibMode::Calib_VFA_Tower}, false)
+    : BuiltinCalibration("orca.calibration.vfa", false)
 {}
 wxDialog* CalibVFA::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
     return new VFA_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
-CalibrationPrepareOutcome CalibVFA::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
+Ops::Outcome<Ops::Done> CalibVFA::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
 {
-    if (!supports_mode(params.mode))
-        return CalibrationPrepareOutcome::Failed;
+    if (params.mode != CalibMode::Calib_VFA_Tower)
+        return calibration_wrong_mode_refusal();
     const auto calib_vfa_name = _L("VFA test");
     if (plater.new_project(prompts, /*silent=*/false, calib_vfa_name) == wxID_CANCEL)
-        return CalibrationPrepareOutcome::Cancelled;
+        return calibration_cancelled_refusal();
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_filament_refusal();
     if (params.mode != CalibMode::Calib_VFA_Tower)
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_wrong_mode_refusal();
 
     if (!plater.add_model(false, Slic3r::resources_dir() + "/calib/vfa/vfa.drc", prompts))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_model_not_loaded_refusal();
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto filament_config = &wxGetApp().preset_bundle->filaments.get_edited_preset().config;
     auto printer_config  = &wxGetApp().preset_bundle->printers.get_edited_preset().config;
@@ -129,7 +129,7 @@ CalibrationPrepareOutcome CalibVFA::prepare(Plater& plater, const Calib_Params& 
     Calib_Params calib_params = params;
     calib_params.vfa_layer_height = params.nozzle_based_resize ? layer_height : 0.0;
     plater._calib_set_active_print_params(calib_params);
-    return CalibrationPrepareOutcome::Prepared;
+    return Ops::Done{};
 }
 
 }} // namespace Slic3r::GUI

@@ -54,7 +54,7 @@ namespace {
 // is encoded in the object name ("temp_230") and applied per object by the
 // Calib_Temp_Tower handler at G-code time, replacing the per-layer-band ramp
 // that only makes sense for a monolithic upright tower.
-void prepare_temp_belt_sectioned(Plater& plater, const Calib_Params& params, double belt_angle_rad, Ops::Prompts prompts)
+bool prepare_temp_belt_sectioned(Plater& plater, const Calib_Params& params, double belt_angle_rad, Ops::Prompts prompts)
 {
     constexpr double base_temp_tower_nozzle_diameter = 0.4;
     constexpr double base_temp_tower_block_height = 10.0;
@@ -83,9 +83,9 @@ void prepare_temp_belt_sectioned(Plater& plater, const Calib_Params& params, dou
     for (int i = 0; i < n_blocks; ++i) {
         const long temp = start_temp - long(i) * base_temp_tower_temp_step;
         const size_t count_before = plater.model().objects.size();
-        plater.add_model(false, Slic3r::resources_dir() + "/calib/temperature_tower/temperature_tower.drc", prompts);
-        if (plater.model().objects.size() <= count_before)
-            break; // model failed to load — don't index into an empty list
+        if (!plater.add_model(false, Slic3r::resources_dir() + "/calib/temperature_tower/temperature_tower.drc", prompts) ||
+            plater.model().objects.size() <= count_before)
+            return false; // model failed to load — don't index into an empty list or finish a partial range
         // The cut replaces the object at the END of the list, so re-acquire
         // the index after every operation.
         size_t obj_idx = plater.model().objects.size() - 1;
@@ -145,22 +145,23 @@ void prepare_temp_belt_sectioned(Plater& plater, const Calib_Params& params, dou
     wxGetApp().get_tab(Preset::TYPE_FILAMENT)->reload_config();
 
     plater._calib_set_active_print_params(params);
+    return true;
 }
 
 } // namespace
 
 CalibTempTower::CalibTempTower()
-    : BuiltinCalibration("orca.calibration.temperature", {CalibMode::Calib_Temp_Tower}, false)
+    : BuiltinCalibration("orca.calibration.temperature", false)
 {}
 wxDialog* CalibTempTower::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
     return new Temp_Calibration_Dlg(parent, wxID_ANY, plater, entry);
 }
 
-CalibrationPrepareOutcome CalibTempTower::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
+Ops::Outcome<Ops::Done> CalibTempTower::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
 {
-    if (!supports_mode(params.mode))
-        return CalibrationPrepareOutcome::Failed;
+    if (params.mode != CalibMode::Calib_Temp_Tower)
+        return calibration_wrong_mode_refusal();
     constexpr double base_temp_tower_nozzle_diameter = 0.4;
     constexpr double base_temp_tower_block_height = 10.0;
     constexpr int base_temp_tower_temp_step = 5;
@@ -171,29 +172,18 @@ CalibrationPrepareOutcome CalibTempTower::prepare(Plater& plater, const Calib_Pa
     if (params.mode == CalibMode::Calib_Temp_Tower && params.test_model >= 1) {
         const auto &printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
         if (printer_config.has("belt_printer") && printer_config.opt_bool("belt_printer") &&
-            ! boost::filesystem::exists(belt_temp_tower_asset(params))) {
-            if (prompts == Ops::Prompts::Ask) {
-                MessageDialog dlg(static_cast<wxWindow *>(wxGetApp().mainframe),
-                                  format_wxstr(_L("No belt temperature tower is available for the range %1% to %2%℃. "
-                                                  "Use a range the tower models cover, for example 230 to 190."),
-                                               (int) lround(params.start), (int) lround(params.end)),
-                                  _L("Temperature tower"), wxICON_ERROR | wxOK);
-                dlg.ShowModal();
-            } else {
-                BOOST_LOG_TRIVIAL(warning) << "No belt temperature tower is available for the requested range; refusing the test";
-            }
-            return CalibrationPrepareOutcome::Failed;
-        }
+            ! boost::filesystem::exists(belt_temp_tower_asset(params)))
+            return calibration_belt_temperature_tower_refusal(params);
     }
 
     const auto calib_temp_name = _L("Nozzle temperature test");
     if (plater.new_project(prompts, /*silent=*/false, calib_temp_name) == wxID_CANCEL)
-        return CalibrationPrepareOutcome::Cancelled;
+        return calibration_cancelled_refusal();
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_filament_refusal();
     if (params.mode != CalibMode::Calib_Temp_Tower)
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_wrong_mode_refusal();
 
     // Belt printers build along the conveyor, not vertically — a tall tower cannot
     // be sliced. Instead lay a row of DISCRETE provini (one per temperature) along
@@ -212,9 +202,10 @@ CalibrationPrepareOutcome CalibTempTower::prepare(Plater& plater, const Calib_Pa
             if (params.test_model < 1) {
                 double belt_angle_rad = 0.; Vec3d belt_axis = Vec3d::UnitX();
                 belt_calib_rotation_params(belt_angle_rad, belt_axis);
-                prepare_temp_belt_sectioned(plater, params, std::abs(belt_angle_rad), prompts);
+                if (!prepare_temp_belt_sectioned(plater, params, std::abs(belt_angle_rad), prompts))
+                    return calibration_model_not_loaded_refusal();
                 plater._calib_assign_filament(params.filament_id);
-                return CalibrationPrepareOutcome::Prepared;
+                return Ops::Done{};
             }
             constexpr int    TEMP_STEP = 5;        // matches Temp_Calibration_Dlg
             // Shared geometry contract with the offline asset generator
@@ -247,9 +238,9 @@ CalibrationPrepareOutcome CalibTempTower::prepare(Plater& plater, const Calib_Pa
 
             const std::string asset = belt_temp_tower_asset(params);
             if (!boost::filesystem::exists(asset))   // refused above, before new_project()
-                return CalibrationPrepareOutcome::Failed;
+                return calibration_belt_temperature_tower_refusal(params);
             if (!plater.add_model(false, asset, prompts) || plater.model().objects.empty())
-                return CalibrationPrepareOutcome::Failed;
+                return calibration_model_not_loaded_refusal();
 
             // Place keel-first asset at the belt entry (designed Y = 0) so Z_gcode
             // starts at 0, centered laterally on the bed, resting on the conveyor.
@@ -284,12 +275,12 @@ CalibrationPrepareOutcome CalibTempTower::prepare(Plater& plater, const Calib_Pa
             plater.changed_objects({ 0 });
             wxGetApp().get_tab(Preset::TYPE_FILAMENT)->update_dirty();
             wxGetApp().get_tab(Preset::TYPE_FILAMENT)->reload_config();
-            return CalibrationPrepareOutcome::Prepared;
+            return Ops::Done{};
         }
     }
 
     if (!plater.add_model(false, Slic3r::resources_dir() + "/calib/temperature_tower/temperature_tower.drc", prompts))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_model_not_loaded_refusal();
     auto printer_config = &wxGetApp().preset_bundle->printers.get_edited_preset().config;
     auto filament_config = &wxGetApp().preset_bundle->filaments.get_edited_preset().config;
     auto start_temp = lround(params.start);
@@ -360,7 +351,7 @@ CalibrationPrepareOutcome CalibTempTower::prepare(Plater& plater, const Calib_Pa
 
     plater._calib_assign_filament(params.filament_id);
     plater._calib_set_active_print_params(params);
-    return CalibrationPrepareOutcome::Prepared;
+    return Ops::Done{};
 }
 
 }} // namespace Slic3r::GUI

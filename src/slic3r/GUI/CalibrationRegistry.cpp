@@ -180,18 +180,6 @@ CalibrationEntryHandle CalibrationRegistry::find(std::string_view id) const
     return nullptr;
 }
 
-CalibrationEntryHandle CalibrationRegistry::find(CalibMode mode) const
-{
-    // supports_mode() is virtual and may reenter the registry. Iterate a snapshot, and only return an
-    // entry that is still registered after its predicate ran.
-    for (const CalibrationEntryHandle& entry : entries()) {
-        const auto calibration = entry->project_calibration();
-        if (calibration != nullptr && calibration->supports_mode(mode) && find(entry->id()) == entry)
-            return entry;
-    }
-    return nullptr;
-}
-
 std::vector<CalibrationEntryHandle> CalibrationRegistry::entries() const
 {
     return std::vector<CalibrationEntryHandle>(m_entries.begin(), m_entries.end());
@@ -227,26 +215,6 @@ std::shared_ptr<const ProjectCalibration> find_calibration(std::string_view id)
 {
     const CalibrationEntryHandle entry = calibration_registry().find(id);
     return entry != nullptr ? entry->project_calibration() : nullptr;
-}
-
-std::shared_ptr<const ProjectCalibration> find_calibration(CalibMode mode)
-{
-    const CalibrationEntryHandle entry = calibration_registry().find(mode);
-    return entry != nullptr ? entry->project_calibration() : nullptr;
-}
-
-Calib_Params calibration_default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden)
-{
-    if (const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(mode))
-        return calibration->default_params(mode, printer, bowden);
-    return calib_default_params(mode, printer, bowden);
-}
-
-CalibParamsError check_calibration_params(const Calib_Params& params, const DynamicPrintConfig& printer)
-{
-    if (const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(params.mode))
-        return calibration->check(params, printer);
-    return check_calib_params(params, printer);
 }
 
 std::optional<CalibrationSession> find_calibration_session(const std::string& id)

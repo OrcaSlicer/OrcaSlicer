@@ -33,28 +33,28 @@
 namespace Slic3r { namespace GUI {
 
 CalibRetraction::CalibRetraction()
-    : BuiltinCalibration("orca.calibration.retraction", {CalibMode::Calib_Retraction_tower}, false)
+    : BuiltinCalibration("orca.calibration.retraction", false)
 {}
 wxDialog* CalibRetraction::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
     return new Retraction_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
-CalibrationPrepareOutcome CalibRetraction::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
+Ops::Outcome<Ops::Done> CalibRetraction::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
 {
-    if (!supports_mode(params.mode))
-        return CalibrationPrepareOutcome::Failed;
+    if (params.mode != CalibMode::Calib_Retraction_tower)
+        return calibration_wrong_mode_refusal();
     const auto calib_retraction_name = _L("Retraction");
     if (plater.new_project(prompts, /*silent=*/false, calib_retraction_name) == wxID_CANCEL)
-        return CalibrationPrepareOutcome::Cancelled;
+        return calibration_cancelled_refusal();
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_filament_refusal();
     if (params.mode != CalibMode::Calib_Retraction_tower)
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_wrong_mode_refusal();
 
     if (!plater.add_model(false, Slic3r::resources_dir() + "/calib/retraction/retraction_tower.drc", prompts))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_model_not_loaded_refusal();
 
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto filament_config = &wxGetApp().preset_bundle->filaments.get_edited_preset().config;
@@ -108,7 +108,7 @@ CalibrationPrepareOutcome CalibRetraction::prepare(Plater& plater, const Calib_P
     plater._calib_assign_filament(params.filament_id);
     apply_belt_mode(plater);
     plater._calib_set_active_print_params(params);
-    return CalibrationPrepareOutcome::Prepared;
+    return Ops::Done{};
 }
 
 }} // namespace Slic3r::GUI

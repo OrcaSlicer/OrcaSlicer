@@ -1,6 +1,8 @@
 #include "CalibrationBuiltinsHelpers.hpp"
 
 #include "GUI_App.hpp"
+#include "I18N.hpp"
+#include "Operations/Outcome.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
 
@@ -22,9 +24,48 @@
 #include <cstddef>
 #include <limits>
 #include <math.h>
+#include <string>
 #include <vector>
 
 namespace Slic3r { namespace GUI {
+
+Ops::Refusal calibration_wrong_mode_refusal()
+{
+    return {Ops::RefusalKind::Precondition, "wrong_mode",
+            L("The requested calibration does not prepare this test mode.")};
+}
+
+Ops::Refusal calibration_cancelled_refusal()
+{
+    return {Ops::RefusalKind::Failed, "cancelled", L("Calibration preparation was cancelled.")};
+}
+
+Ops::Refusal calibration_filament_refusal()
+{
+    return {Ops::RefusalKind::Failed, "filament_not_selected",
+            L("The calibration filament could not be selected.")};
+}
+
+Ops::Refusal calibration_model_not_loaded_refusal()
+{
+    return {Ops::RefusalKind::Failed, "model_not_loaded",
+            L("The calibration test model could not be loaded.")};
+}
+
+Ops::Refusal calibration_belt_temperature_tower_refusal(const Calib_Params& params)
+{
+    return {Ops::RefusalKind::Precondition, "no_belt_model",
+            L("No belt temperature tower is available for the range %1% to %2%℃. "
+              "Use a range the tower models cover, for example 230 to 190."),
+            {std::to_string((int) lround(params.start)), std::to_string((int) lround(params.end))}};
+}
+
+Ops::Refusal calibration_belt_pa_method_refusal()
+{
+    return {Ops::RefusalKind::Precondition, "belt_method",
+            L("PA Line and PA Pattern tests are not enabled yet on belt printers.\n"
+              "Please use the PA Tower method instead.")};
+}
 
 // Orca: a calibration print sets pressure advance explicitly to 0 on each extruder variant that
 // has it disabled, so the value stored in the printer does not skew the result. Variants with

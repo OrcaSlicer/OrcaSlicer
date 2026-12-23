@@ -2,12 +2,10 @@
 
 #include "slic3r/GUI/CalibrationInterface.hpp"
 
-#include <initializer_list>
 #include <libslic3r/calib.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <string>
 #include <string_view>
-#include <vector>
 
 class wxDialog;
 class wxWindow;
@@ -15,7 +13,6 @@ template<class T> class wxWeakRef;
 
 namespace Slic3r {
 
-class DynamicPrintConfig;
 class Model;
 
 namespace GUI {
@@ -23,18 +20,15 @@ namespace GUI {
 class Plater;
 class CalibrationRegistry;
 
-// Shared identity, mode and dialog mechanics for Orca's built-in desktop calibrations. Each built-in
+// Shared identity and dialog mechanics for Orca's built-in desktop calibrations. Each built-in
 // supplies its own preparation logic and selects its own dialog.
 class BuiltinCalibration : public ProjectCalibration
 {
 public:
-    BuiltinCalibration(std::string id, std::initializer_list<CalibMode> modes, bool requires_plater);
+    BuiltinCalibration(std::string id, bool requires_plater);
 
     std::string_view id() const override { return m_id; }
     std::string_view provider() const override;
-    bool supports_mode(CalibMode mode) const override;
-    Calib_Params default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden = false) const override;
-    CalibParamsError check(const Calib_Params& params, const DynamicPrintConfig& printer) const override;
     bool open_ui(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry,
                  wxWeakRef<wxDialog>* cached_dialog) const override;
 
@@ -42,9 +36,8 @@ protected:
     virtual wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const = 0;
 
 private:
-    std::string            m_id;
-    std::vector<CalibMode> m_modes;
-    bool                   m_requires_plater;
+    std::string m_id;
+    bool        m_requires_plater;
 };
 
 class CalibTempTower final : public BuiltinCalibration
@@ -52,7 +45,7 @@ class CalibTempTower final : public BuiltinCalibration
 public:
     CalibTempTower();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
@@ -63,7 +56,7 @@ class CalibMaxVolSpeed final : public BuiltinCalibration
 public:
     CalibMaxVolSpeed();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
@@ -74,7 +67,7 @@ class CalibPressureAdvanceTest final : public BuiltinCalibration
 public:
     CalibPressureAdvanceTest();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
@@ -85,7 +78,7 @@ class CalibFlowRate final : public BuiltinCalibration
 public:
     CalibFlowRate();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
@@ -96,7 +89,7 @@ class CalibRetraction final : public BuiltinCalibration
 public:
     CalibRetraction();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
@@ -107,7 +100,7 @@ class CalibCornering final : public BuiltinCalibration
 public:
     CalibCornering();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
@@ -118,7 +111,7 @@ class CalibInputShapingFreq final : public BuiltinCalibration
 public:
     CalibInputShapingFreq();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
@@ -129,7 +122,7 @@ class CalibInputShapingDamp final : public BuiltinCalibration
 public:
     CalibInputShapingDamp();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
@@ -140,7 +133,7 @@ class CalibVFA final : public BuiltinCalibration
 public:
     CalibVFA();
 
-    CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
+    Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;

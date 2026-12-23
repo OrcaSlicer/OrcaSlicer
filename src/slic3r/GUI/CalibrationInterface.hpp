@@ -47,13 +47,6 @@ enum class CalibrationSessionLifetime {
     Cached
 };
 
-// The result of a calibration's step in the host preparation pipeline.
-enum class CalibrationPrepareOutcome {
-    Cancelled,
-    Failed,
-    Prepared
-};
-
 // Shared identity of a calibration the registry can discover. Project and printer-connected
 // calibrations have separate workflow interfaces below.
 class Calibration
@@ -67,26 +60,16 @@ public:
     virtual std::string_view provider() const = 0;
 };
 
-// A project calibration the host can discover, ask for defaults, validate, prepare and activate.
-// The registry holds Orca's built-ins and accepts further registrations at runtime.
+// A project calibration the host can discover, prepare and activate. The registry holds Orca's
+// built-ins and accepts further registrations at runtime.
 class ProjectCalibration : public Calibration
 {
 public:
-    // Whether this calibration prepares `mode`. Pressure advance owns its three modes; every other
-    // built-in owns one.
-    virtual bool supports_mode(CalibMode mode) const = 0;
-
-    // The values its dialog opens with for `mode` and `printer`. `bowden` selects the pressure
-    // advance defaults; the other modes ignore it.
-    virtual Calib_Params default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden = false) const = 0;
-
-    // The first rule its dialog would reject for `params` on `printer`.
-    virtual CalibParamsError check(const Calib_Params& params, const DynamicPrintConfig& printer) const = 0;
-
     // Hands validated parameters to the calibration's preparation with the caller's prompts
     // unchanged. Preparation is the mutation step: it replaces the project with the test and may
-    // change presets and print state. Callers validate their parameters before this call.
-    virtual CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const = 0;
+    // change presets and print state. Callers validate their parameters before this call. A refusal
+    // says why the project was not prepared.
+    virtual Ops::Outcome<Ops::Done> prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const = 0;
 
     // Opens the calibration's UI for the registry entry that selected it. Its lifetime decides whether
     // the host reuses `cached_dialog`, the host-owned slot, which may be null; the implementation must

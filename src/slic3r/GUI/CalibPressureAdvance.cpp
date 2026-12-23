@@ -253,10 +253,10 @@ void prepare_pa_pattern(Plater& plater, const Calib_Params& params)
 
 void select_pa_added_objects(Plater& plater);
 
-void prepare_pa_tower(Plater& plater, const Calib_Params& params, Ops::Prompts prompts)
+bool prepare_pa_tower(Plater& plater, const Calib_Params& params, Ops::Prompts prompts)
 {
     if (!plater.add_model(false, Slic3r::resources_dir() + "/calib/pressure_advance/tower_with_seam.drc", prompts))
-        return;
+        return false;
 
     auto& print_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto printer_config = &wxGetApp().preset_bundle->printers.get_edited_preset().config;
@@ -302,6 +302,7 @@ void prepare_pa_tower(Plater& plater, const Calib_Params& params, Ops::Prompts p
 
     apply_belt_mode(plater);
     select_pa_added_objects(plater);
+    return true;
 }
 
 void select_pa_added_objects(Plater& plater)
@@ -325,41 +326,33 @@ void select_pa_added_objects(Plater& plater)
 } // namespace
 
 CalibPressureAdvanceTest::CalibPressureAdvanceTest()
-    : BuiltinCalibration("orca.calibration.pressure_advance",
-                         {CalibMode::Calib_PA_Tower, CalibMode::Calib_PA_Line, CalibMode::Calib_PA_Pattern}, false)
+    : BuiltinCalibration("orca.calibration.pressure_advance", false)
 {}
 wxDialog* CalibPressureAdvanceTest::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
     return new PA_Calibration_Dlg(parent, wxID_ANY, plater, entry);
 }
 
-CalibrationPrepareOutcome CalibPressureAdvanceTest::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
+Ops::Outcome<Ops::Done> CalibPressureAdvanceTest::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
 {
-    if (!supports_mode(params.mode))
-        return CalibrationPrepareOutcome::Failed;
+    if (params.mode != CalibMode::Calib_PA_Tower && params.mode != CalibMode::Calib_PA_Line &&
+        params.mode != CalibMode::Calib_PA_Pattern)
+        return calibration_wrong_mode_refusal();
     // ORCA-Belt: PA Line / PA Pattern have the belt plumbing in place
     // (belt kinematics in world-coordinates mode draws them on the belt surface)
     // but are not validated yet — keep them gated to the PA Tower for now.
     {
         double angle_rad = 0.;
         Vec3d  axis      = Vec3d::UnitX();
-        if (belt_calib_rotation_params(angle_rad, axis) && params.mode != CalibMode::Calib_PA_Tower) {
-            if (prompts == Ops::Prompts::Ask) {
-                MessageDialog msg_dlg(nullptr, _L("PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead."),
-                                      wxEmptyString, wxICON_WARNING | wxOK);
-                msg_dlg.ShowModal();
-            } else {
-                BOOST_LOG_TRIVIAL(warning) << "PA Line and PA Pattern are not enabled on belt printers; refusing the test";
-            }
-            return CalibrationPrepareOutcome::Failed;
-        }
+        if (belt_calib_rotation_params(angle_rad, axis) && params.mode != CalibMode::Calib_PA_Tower)
+            return calibration_belt_pa_method_refusal();
     }
     const auto calib_pa_name = _L("Pressure Advance Test");
     if (plater.new_project(prompts, /*silent=*/false, calib_pa_name) == wxID_CANCEL)
-        return CalibrationPrepareOutcome::Cancelled;
+        return calibration_cancelled_refusal();
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_filament_refusal();
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
     auto printer_config = &wxGetApp().preset_bundle->printers.get_edited_preset().config;
     print_config->set_key_value("overhang_reverse", new ConfigOptionBool(false));
@@ -369,19 +362,21 @@ CalibrationPrepareOutcome CalibPressureAdvanceTest::prepare(Plater& plater, cons
     printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
     switch (params.mode) {
         case CalibMode::Calib_PA_Line:
-            plater.add_model(false, Slic3r::resources_dir() + "/calib/pressure_advance/pressure_advance_test.drc", prompts);
+            if (!plater.add_model(false, Slic3r::resources_dir() + "/calib/pressure_advance/pressure_advance_test.drc", prompts))
+                return calibration_model_not_loaded_refusal();
             break;
         case CalibMode::Calib_PA_Pattern:
             prepare_pa_pattern(plater, params);
             break;
         case CalibMode::Calib_PA_Tower:
-            prepare_pa_tower(plater, params, prompts);
+            if (!prepare_pa_tower(plater, params, prompts))
+                return calibration_model_not_loaded_refusal();
             break;
         default: break;
     }
     plater._calib_assign_filament(params.filament_id);
     plater._calib_set_active_print_params(params);
-    return CalibrationPrepareOutcome::Prepared;
+    return Ops::Done{};
 }
 
 }} // namespace Slic3r::GUI

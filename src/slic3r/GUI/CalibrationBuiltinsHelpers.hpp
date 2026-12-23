@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Operations/Outcome.hpp"
+
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -47,5 +49,14 @@ void belt_calib_flip_ringing_tower(Model& model);
 // ORCA-Belt: counter-rotates the calibration objects, adds their support wedges and spaces them for
 // the active belt printer.
 void apply_belt_mode(Plater& plater);
+
+// Refusals shared by the built-in desktop calibrations' prepare() implementations and their
+// preflight callers.
+Ops::Refusal calibration_wrong_mode_refusal();
+Ops::Refusal calibration_cancelled_refusal();
+Ops::Refusal calibration_filament_refusal();
+Ops::Refusal calibration_model_not_loaded_refusal();
+Ops::Refusal calibration_belt_temperature_tower_refusal(const Calib_Params& params);
+Ops::Refusal calibration_belt_pa_method_refusal();
 
 }} // namespace Slic3r::GUI

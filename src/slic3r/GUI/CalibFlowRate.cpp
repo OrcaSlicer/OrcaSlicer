@@ -169,24 +169,24 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
 } // namespace
 
 CalibFlowRate::CalibFlowRate()
-    : BuiltinCalibration("orca.calibration.flow_ratio", {CalibMode::Calib_Flow_Rate}, true)
+    : BuiltinCalibration("orca.calibration.flow_ratio", true)
 {}
 wxDialog* CalibFlowRate::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
     return new FlowRateCalibrationDialog(parent, wxID_ANY, plater, entry);
 }
 
-CalibrationPrepareOutcome CalibFlowRate::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
+Ops::Outcome<Ops::Done> CalibFlowRate::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
 {
-    if (!supports_mode(params.mode))
-        return CalibrationPrepareOutcome::Failed;
+    if (params.mode != CalibMode::Calib_Flow_Rate)
+        return calibration_wrong_mode_refusal();
     const bool          is_linear   = params.is_linear;
     const int           pass        = params.pass;
     const InfillPattern pattern     = params.pattern;
     const int           filament_id = params.filament_id;
     const int           extruder_id = params.extruder_id;
     if (pass != 1 && pass != 2)
-        return CalibrationPrepareOutcome::Failed;
+        return Ops::Refusal{Ops::RefusalKind::Precondition, "invalid_pass", L("The flow calibration pass must be 1 or 2.")};
     wxString calib_name;
     if (is_linear) {
         calib_name = pass == 2 ? _L("Orca YOLO Flow Calibration - Perfectionist version") : _L("Orca YOLO Flow Calibration");
@@ -194,27 +194,30 @@ CalibrationPrepareOutcome CalibFlowRate::prepare(Plater& plater, const Calib_Par
         calib_name = wxString::Format(_L("Flowrate Test - Pass%d"), pass);
 
     if (plater.new_project(prompts, /*silent=*/false, calib_name) == wxID_CANCEL)
-        return CalibrationPrepareOutcome::Cancelled;
+        return calibration_cancelled_refusal();
 
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(filament_id))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_filament_refusal();
 
+    bool model_added = false;
     if (is_linear) {
         if (pass == 1)
-            plater.add_model(false,
+            model_added = plater.add_model(false,
                       (boost::filesystem::path(Slic3r::resources_dir()) / "calib" / "filament_flow" / "Orca-LinearFlow.3mf").string(), prompts);
         else
-            plater.add_model(false,
+            model_added = plater.add_model(false,
                       (boost::filesystem::path(Slic3r::resources_dir()) / "calib" / "filament_flow" / "Orca-LinearFlow_fine.3mf").string(), prompts);
     } else {
         if (pass == 1)
-            plater.add_model(false,
+            model_added = plater.add_model(false,
                       (boost::filesystem::path(Slic3r::resources_dir()) / "calib" / "filament_flow" / "flowrate-test-pass1.3mf").string(), prompts);
         else
-            plater.add_model(false,
+            model_added = plater.add_model(false,
                       (boost::filesystem::path(Slic3r::resources_dir()) / "calib" / "filament_flow" / "flowrate-test-pass2.3mf").string(), prompts);
     }
+    if (!model_added)
+        return calibration_model_not_loaded_refusal();
 
     // ORCA: pass the pattern
     adjust_settings_for_flowrate_calib(plater.model().objects, is_linear, pass, pattern, extruder_id);
@@ -229,7 +232,7 @@ CalibrationPrepareOutcome CalibFlowRate::prepare(Plater& plater, const Calib_Par
     const std::vector<size_t> object_idx(boost::counting_iterator<size_t>(0), boost::counting_iterator<size_t>(plater.model().objects.size()));
     plater.changed_objects(object_idx);
     plater._calib_set_flowrate_state(true);
-    return CalibrationPrepareOutcome::Prepared;
+    return Ops::Done{};
 }
 
 }} // namespace Slic3r::GUI

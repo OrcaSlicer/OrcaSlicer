@@ -38,17 +38,19 @@ way.
 
 ## Desktop calibrations
 
-`ProjectCalibration` provides supported modes, defaults, parameter checks,
-preparation and UI activation. Each built-in owns its preparation logic and
-selects its dialog. A shared built-in base supplies identity, mode matching,
-library defaults and dialog lifetime management.
+`ProjectCalibration` provides preparation and UI activation. Preparation returns
+`Ops::Outcome<Ops::Done>`, refusing with the reason the project was not prepared.
+Each built-in owns its preparation logic and selects its dialog. A shared built-in
+base supplies identity and dialog lifetime management. Dialog defaults and
+parameter checks come from `calib_default_params()` and `check_calib_params()`.
 
 The Calibration menu, native commands and automation use the registered
-project workflows. A dialog retains its selected registration for defaults,
-validation and preparation. `CalibMode` identifies the test performed, not
-the registration that owns the invocation. Multiple providers may support
-the same mode without redirecting an open dialog, even when its registration
-is removed or replaced.
+project workflows. Dialogs and MCP validate parameters through those library
+rules before preparation, and a dialog retains its selected registration for
+preparation. `CalibMode` identifies the test performed, not the registration
+that owns the invocation. Multiple providers may register calibrations for the
+same test without redirecting an open dialog, even when a registration is
+removed or replaced.
 
 Temperature, max flowrate, pressure advance, flow ratio, retraction and VFA
 reuse cached dialogs. Cornering and the two input shaping tests create fresh
@@ -58,10 +60,11 @@ registry refresh; an open modal dialog is retired after dispatch returns.
 
 Dialogs retain their input handling and pass settings through `Calib_Params`.
 Preparation replaces the project with the test, including its prompts and
-preset changes, and sets calibration parameters on the active plate's print
-for background slicing. `Plater` supplies shared operations such as filament
-selection, horizontal cutting and pressure-advance pattern G-code
-regeneration. Flow-rate calibration state lives on the plater and is cleared
+preset changes, sets calibration parameters on the active plate's print for
+background slicing, and returns a refusal with its reason when it does not run.
+`Plater` supplies shared operations such as filament selection, horizontal
+cutting and pressure-advance pattern G-code regeneration. Flow-rate calibration
+state lives on the plater and is cleared
 with the rest of the calibration state.
 
 Calibration geometry, settings and print-time behavior remain in their

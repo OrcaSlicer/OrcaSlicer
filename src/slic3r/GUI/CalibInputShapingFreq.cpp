@@ -33,28 +33,28 @@
 namespace Slic3r { namespace GUI {
 
 CalibInputShapingFreq::CalibInputShapingFreq()
-    : BuiltinCalibration("orca.calibration.input_shaping.frequency", {CalibMode::Calib_Input_shaping_freq}, false)
+    : BuiltinCalibration("orca.calibration.input_shaping.frequency", false)
 {}
 wxDialog* CalibInputShapingFreq::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
     return new Input_Shaping_Freq_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
-CalibrationPrepareOutcome CalibInputShapingFreq::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
+Ops::Outcome<Ops::Done> CalibInputShapingFreq::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
 {
-    if (!supports_mode(params.mode))
-        return CalibrationPrepareOutcome::Failed;
+    if (params.mode != CalibMode::Calib_Input_shaping_freq)
+        return calibration_wrong_mode_refusal();
     const auto calib_input_shaping_name = _L("Input shaping Frequency test");
     if (plater.new_project(prompts, /*silent=*/false, calib_input_shaping_name) == wxID_CANCEL)
-        return CalibrationPrepareOutcome::Cancelled;
+        return calibration_cancelled_refusal();
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_filament_refusal();
     if (params.mode != CalibMode::Calib_Input_shaping_freq)
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_wrong_mode_refusal();
 
     if (!plater.add_model(false, Slic3r::resources_dir() + (params.test_model < 1 ? "/calib/input_shaping/ringing_tower.drc" : "/calib/input_shaping/fast_tower_test.drc"), prompts))
-        return CalibrationPrepareOutcome::Failed;
+        return calibration_model_not_loaded_refusal();
     if (params.test_model < 1)
         belt_calib_flip_ringing_tower(plater.model());
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
@@ -112,7 +112,7 @@ CalibrationPrepareOutcome CalibInputShapingFreq::prepare(Plater& plater, const C
     plater._calib_assign_filament(params.filament_id);
     apply_belt_mode(plater);
     plater._calib_set_active_print_params(params);
-    return CalibrationPrepareOutcome::Prepared;
+    return Ops::Done{};
 }
 
 }} // namespace Slic3r::GUI
