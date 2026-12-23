@@ -1688,6 +1688,7 @@ private:
 
     //BBS: plate's origin
     Vec3d   m_origin {0, 0, 0};
+    Vec3d   m_applied_origin {0, 0, 0};
     // IMEX firmware-managed slice offset (plate-local primary-zone center, or zero).
     // Cache of update_imex_slice_offset(); nothing outside that function writes it.
     Vec2d   m_imex_slice_offset { Vec2d::Zero() };
