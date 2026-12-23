@@ -1567,6 +1567,7 @@ static std::vector<std::string> s_Preset_print_options{
     "mmu_segmented_region_depth_percent",
     "mmu_segmented_region_min_walls",
     "mmu_segmented_region_smooth_transition",
+    "mmu_segmented_region_base_filament",
     "mmu_segmented_region_interlocking_depth",
     "small_area_infill_flow_compensation",
     "small_area_infill_flow_compensation_model",

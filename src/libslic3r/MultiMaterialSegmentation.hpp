@@ -58,6 +58,8 @@ struct SegmentationDepthParams {
     int   min_walls          = 2;
     // Enable variable-slope dome Z-axis smoothing between adjacent layers.
     bool  smooth_transition  = true;
+    // Explicit base filament override (0 = follow object's own filament; 1..N = 1-based filament slot).
+    int   base_filament      = 0;
 };
 
 // Returns segmentation based on painting in segmentation gizmos.

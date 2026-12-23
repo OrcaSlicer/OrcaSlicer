@@ -3869,6 +3869,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("mmu_segmented_region_depth_percent", "multimaterial_settings_multicolor#paint-depth");
         optgroup->append_single_option_line("mmu_segmented_region_min_walls", "multimaterial_settings_multicolor#paint-minimum-wall-lines");
         optgroup->append_single_option_line("mmu_segmented_region_smooth_transition", "multimaterial_settings_multicolor#smooth-paint-depth-transition");
+        optgroup->append_single_option_line("mmu_segmented_region_base_filament", "multimaterial_settings_multicolor#paint-base-filament");
         optgroup->append_single_option_line("enable_mixed_color_sublayer", "multimaterial_settings_multicolor#mixed-color-sublayer");
 
         optgroup = page->new_optgroup(L("Filament for Features"), L"param_filament_for_features");

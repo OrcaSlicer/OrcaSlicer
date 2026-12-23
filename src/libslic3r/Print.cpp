@@ -718,8 +718,16 @@ std::vector<unsigned int> Print::object_extruders() const
 		for (const PrintRegion &region : object->all_regions())
         	region.collect_object_printing_extruders(*this, extruders);
 
-    for (const PrintObject* object : m_objects)
+    for (const PrintObject* object : m_objects) {
         append_model_object_extruders(*object->model_object(), extruders);
+        const PrintObjectConfig &cfg = object->config();
+        if (!cfg.interlocking_beam.value && cfg.mmu_segmented_region_depth_percent.value < 100. &&
+            cfg.mmu_segmented_region_base_filament.value > 0 && object->is_mm_painted()) {
+            const size_t base_idx = size_t(cfg.mmu_segmented_region_base_filament.value - 1);
+            if (base_idx < m_config.filament_diameter.size())
+                extruders.push_back(static_cast<unsigned int>(base_idx));
+        }
+    }
     sort_remove_duplicates(extruders);
     return extruders;
 }
@@ -2221,6 +2229,9 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
         if (volume->is_model_part())
             for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
                 extruders.push_back(static_cast<unsigned int>(filament_id));
+    if (!config.interlocking_beam.value && config.mmu_segmented_region_depth_percent.value < 100. &&
+        config.mmu_segmented_region_base_filament.value > 0)
+        extruders.push_back(static_cast<unsigned int>(config.mmu_segmented_region_base_filament.value - 1));
     return true;
 }
 

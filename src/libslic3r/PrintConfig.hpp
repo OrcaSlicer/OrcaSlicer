@@ -1440,6 +1440,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,             mmu_segmented_region_depth_percent))
     ((ConfigOptionInt,                 mmu_segmented_region_min_walls))
     ((ConfigOptionBool,                mmu_segmented_region_smooth_transition))
+    ((ConfigOptionInt,                 mmu_segmented_region_base_filament))
     ((ConfigOptionFloat,               mmu_segmented_region_interlocking_depth))
     ((ConfigOptionFloat,               raft_contact_distance))
     ((ConfigOptionFloat,               raft_expansion))

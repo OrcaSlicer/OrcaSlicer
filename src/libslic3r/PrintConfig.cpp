@@ -6168,6 +6168,18 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def           = this->add("mmu_segmented_region_base_filament", coInt);
+    def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
+    def->label    = L("Paint base filament");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("Base filament used to fill the interior core when Paint depth is below 100%. "
+                      "\"Follow object\" uses each object's own filament; selecting a specific filament overrides the interior base color "
+                      "(useful when a painted model's default object filament is not the desired interior base).");
+    def->category = L("Advanced");
+    def->min      = 0;
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def           = this->add("mmu_segmented_region_interlocking_depth", coFloat);
     def->label    = L("Interlocking depth of a segmented region");
     def->tooltip  = L("Interlocking depth of a segmented region. On every other layer, the segmented region "

@@ -603,3 +603,112 @@ TEST_CASE("Smooth paint depth transition clips wider source core to contracted n
     CHECK(span_mid < span_up);
     CHECK_THAT(span_up, Catch::Matchers::WithinAbs(3.0, 0.25));
 }
+
+TEST_CASE("Paint base filament overrides interior base color for painted models and dedicated filler slots", "[MultiMaterialSegmentation]")
+{
+    // Metadata check: comSimple, default 0 ("Follow object").
+    {
+        const ConfigOptionDef *def = print_config_def.get("mmu_segmented_region_base_filament");
+        REQUIRE(def != nullptr);
+        CHECK(def->mode == comSimple);
+        CHECK(def->default_value->getInt() == 0);
+    }
+
+    // Part A: Object default filament is Extruder 1 (e.g. dark), upper half +X painted Extruder 2 (e.g. skin),
+    // lower half 100% unpainted Extruder 1. Setting mmu_segmented_region_base_filament = 2 turns Extruder 2
+    // into the interior base on the upper half while dome-tapering cleanly into the unpainted lower half.
+    {
+        DynamicPrintConfig config = Test::multifilament_config(2, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "20"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "1"},
+            {"mmu_segmented_region_base_filament", "2"},
+            {"gcode_comments", "1"},
+        });
+
+        Print print;
+        Model model;
+        Test::init_print({make_z_split_box(20.f, 20.f, 12.f, 6.f)}, print, model, config);
+        ModelVolume &volume = *model.objects.front()->volumes.front();
+        const TriangleMesh &mesh  = volume.mesh();
+        const BoundingBoxf3 bbox  = mesh.bounding_box();
+        const double        z_mid = 0.5 * (bbox.min.z() + bbox.max.z());
+        const double        max_x = bbox.max.x();
+        TriangleSelector    selector(mesh);
+        for (int i = 0; i < int(mesh.its.indices.size()); ++i) {
+            double min_z = 1e9, max_z = -1e9;
+            bool   on_max_x = true;
+            for (int j = 0; j < 3; ++j) {
+                const Vec3f &v = mesh.its.vertices[mesh.its.indices[i][j]];
+                min_z    = std::min(min_z, double(v.z()));
+                max_z    = std::max(max_z, double(v.z()));
+                on_max_x = on_max_x && std::abs(double(v.x()) - max_x) < EPSILON;
+            }
+            if (max_z - min_z > EPSILON && min_z >= z_mid - EPSILON && on_max_x)
+                selector.set_facet(i, EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(volume.mmu_segmentation_facets.set(selector));
+        print.apply(model, config);
+
+        REQUIRE(print.objects().size() == 1);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 60);
+
+        const double upper_ext2 = layer_filament_area_mm2(object, 45, 2);
+        const double upper_ext1 = layer_filament_area_mm2(object, 45, 1);
+        const double seam_ext2  = layer_filament_area_mm2(object, 28, 2);
+        const double deep_ext2  = layer_filament_area_mm2(object, 5, 2);
+
+        // Upper half: Extruder 2 fills the interior core (~280+ mm^2); unpainted Extruder 1 shrinks to the outer ~2 mm shell.
+        CHECK(upper_ext2 > 260.0);
+        CHECK(upper_ext1 > 60.0);
+        CHECK(upper_ext1 < 140.0);
+        // Lower unpainted Extruder 1 half: Extruder 2 domes smoothly near z = 6 mm and vanishes deep inside.
+        CHECK(seam_ext2 > 50.0);
+        CHECK(seam_ext2 < upper_ext2);
+        CHECK(deep_ext2 == 0.0);
+    }
+
+    // Part B: Dedicated internal filler slot (Extruder 3 not painted on any facet) fills interior core safely.
+    {
+        DynamicPrintConfig config = Test::multifilament_config(3, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "20"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "0"},
+            {"mmu_segmented_region_base_filament", "3"},
+            {"gcode_comments", "1"},
+        });
+
+        Print print;
+        Model model;
+        Test::init_print({make_cube(20., 20., 4.)}, print, model, config);
+        paint_max_x_side(*model.objects.front()->volumes.front());
+        print.apply(model, config);
+
+        REQUIRE(print.objects().size() == 1);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 20);
+
+        const double core_ext3 = layer_filament_area_mm2(object, 10, 3);
+        const double rim_ext1  = layer_filament_area_mm2(object, 10, 1);
+        const double rim_ext2  = layer_filament_area_mm2(object, 10, 2);
+        CHECK(core_ext3 > 220.0);
+        CHECK(rim_ext1 > 50.0);
+        CHECK(rim_ext2 > 25.0);
+        CHECK(rim_ext2 < 60.0);
+    }
+}
