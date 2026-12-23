@@ -9,6 +9,7 @@
 
 #include <wx/dataview.h>
 #include <wx/gdicmn.h>
+#include <wx/mousestate.h>
 #include <wx/weakref.h>
 #include <wx/window.h>
 
@@ -135,7 +136,11 @@ public:
     UiInspector(ModalTracker& modals, std::function<uint64_t()> ui_generation)
         : m_modals(modals), m_ui_generation(std::move(ui_generation))
     {}
-    ~UiInspector() { capture_menus(false); }
+    ~UiInspector()
+    {
+        release_click_pointer();
+        capture_menus(false);
+    }
     UiInspector(const UiInspector&)            = delete;
     UiInspector& operator=(const UiInspector&) = delete;
 
@@ -289,11 +294,29 @@ private:
         bool        pressed = true;
     };
 
+    // The pointer a click on a widget holds on Windows on the point clicked, for code that reads where the mouse is,
+    // such as the search popups' Dismiss(). It lasts until the first idle with nothing queued, or kMenuWindowGrace,
+    // since wx there dismisses a popup that loses activation from an event it queues after the click; `before` is held
+    // again then.
+    struct ClickPointer
+    {
+        wxPoint                               pos;
+        std::optional<wxMouseState>           before;
+        std::chrono::steady_clock::time_point at;
+    };
+    void hold_click_pointer(const wxPoint& screen_pos);
+    // Holds the click's pointer again after a gesture inside the click let go of it (HeldKeys).
+    void keep_click_pointer() const;
+    // Whether SyntheticInput holds the last click's pointer still, with no gesture's in its place.
+    bool click_pointer_held() const;
+    void release_click_pointer();
+
     ModalTracker&              m_modals;
     // The UI generation refs carry, so that a ref into a rebuilt main window reads stale.
     std::function<uint64_t()>  m_ui_generation;
     RefTable<UiTarget>         m_refs;
     std::optional<HeldGesture> m_held;
+    std::optional<ClickPointer> m_click_pointer;
     std::optional<NaturalGesture> m_natural;
     uint64_t                   m_natural_ids = 0;
 
