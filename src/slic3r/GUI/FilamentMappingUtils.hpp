@@ -83,21 +83,20 @@ inline int filament_device_tool(const std::vector<int>& filament_map, const std:
     return tool >= 0 && tool < tool_count ? tool : -1;
 }
 
-// Whether automatic mapping offers a tool's external spool beside the units that feed it. Bambu offers
-// it only to a tool no AMS feeds; an OPCP printer feeds a filament from any slot that reaches its tool,
-// the tool's spool holder included (OPCP 06, Per-print filament mapping).
+// Whether automatic mapping offers a tool's external spool beside the units that feed it. A printer
+// feeds a filament from any slot that reaches its tool, the tool's spool holder included
+// (OPCP 06, Per-print filament mapping).
 inline bool auto_mapping_offers_external_spool(const MachineObject* obj, bool tool_has_ams)
 {
-    return !tool_has_ams || (obj && obj->is_opcp());
+    return !tool_has_ams || obj != nullptr;
 }
 
-// Whether the manual slot picker offers each filament only the slots that reach its tool. Bambu's
-// one- and two-tool printers keep their left and right panels; an OPCP printer filters at every tool
-// count, since a unit's lanes may reach different tools, and one that reports a single tool, more
-// than 15 included, prints with tool 0 (OPCP 06, Units and Slot identity).
+// Whether the manual slot picker offers each filament only the slots that reach its tool. A printer
+// filters at every tool count, since a unit's lanes may reach different tools, and one that reports
+// a single tool, more than 15 included, prints with tool 0 (OPCP 06, Units and Slot identity).
 inline bool manual_mapping_filters_by_tool(const MachineObject* obj, int tool_count, std::size_t display_nozzle_count)
 {
-    return (obj && obj->is_opcp()) || tool_count > 2 || display_nozzle_count > 2;
+    return obj != nullptr || tool_count > 2 || display_nozzle_count > 2;
 }
 
 // A user changes the per-filament slot assignment only when the picked AMS/slot

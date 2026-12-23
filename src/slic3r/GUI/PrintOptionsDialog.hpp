@@ -143,6 +143,8 @@ protected:
     SwitchBoard* open_door_switch_board;
     SwitchBoard* purify_air_switch_board{nullptr};
     MultiSwitchButton* m_smart_nozzle_blob_mode_switch{nullptr};
+    // Set while the dialog moves the switch itself, so the switch's handler sends no command.
+    bool             m_setting_smart_blob_mode{false};
     
     wxBoxSizer* m_ai_detections_sizer{nullptr};
     wxBoxSizer* m_ai_monitoring_sizer{nullptr};

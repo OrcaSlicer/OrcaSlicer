@@ -62,7 +62,6 @@ namespace Slic3r::GUI { struct SimpleEvent; }
 namespace Slic3r { namespace GUI {
 
     static const wxColour AMS_TRAY_DEFAULT_COL = wxColour(255, 255, 255);
-    wxDEFINE_EVENT(EVT_AMS_EXTRUSION_CALI, wxCommandEvent);
     wxDEFINE_EVENT(EVT_AMS_LOAD, SimpleEvent);
     wxDEFINE_EVENT(EVT_AMS_UNLOAD, SimpleEvent);
     wxDEFINE_EVENT(EVT_AMS_SETTINGS, SimpleEvent);
@@ -124,7 +123,7 @@ int generic_ams_preview_width(wxWindow *window, int lane_count)
 
 bool use_generic_ams_layout(AMSModel model)
 {
-    return model == AMSModel::GENERIC_AMS && !is_bbl_agent_selected_printer();
+    return model == AMSModel::GENERIC_AMS;
 }
 
 #define AMS_RACK_CANS_WINDOW_SIZE wxSize(FromDIP(264), FromDIP(300))
@@ -167,9 +166,9 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
     const auto bounded = ams->GetBindedExtruderSet();
     feeds.assign(bounded.begin(), bounded.end());
     // An OPCP unit with no manifest entry is bound to no extruder instead of the default 0.
-    const bool unbound_opcp = obj && obj->is_opcp() && bounded.empty();
+    const bool unbound_opcp = obj && bounded.empty();
     int topology_lane_count = 0;
-    if (obj && obj->is_opcp()) {
+    if (obj) {
         int aid = -1;
         try { aid = std::stoi(ams_id); } catch (...) {}
         if (const DevTopologyUnit* unit = aid >= 0 && obj->GetFilaSystem() ? obj->GetFilaSystem()->GetTopologyUnit(aid) : nullptr)
@@ -217,20 +216,15 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
         }
     }
     cans.clear();
-    // An OPCP unit lists only its configured slots, which may be any of its lanes (OPCP 06, Trays):
-    // draw those by id. Other units number their slots from 0.
+    // A unit lists only its configured slots, which may be any of its lanes (OPCP 06, Trays):
+    // draw those by id.
     std::vector<int> slot_ids;
-    if (obj && obj->is_opcp()) {
-        for (const auto& tray : ams->GetTrays()) {
-            try {
-                slot_ids.push_back(std::stoi(tray.first));
-            } catch (...) {}
-        }
-        std::sort(slot_ids.begin(), slot_ids.end());
-    } else {
-        for (int i = 0; i < static_cast<int>(ams->GetTrays().size()); i++)
-            slot_ids.push_back(i);
+    for (const auto& tray : ams->GetTrays()) {
+        try {
+            slot_ids.push_back(std::stoi(tray.first));
+        } catch (...) {}
     }
+    std::sort(slot_ids.begin(), slot_ids.end());
     for (const int i : slot_ids) {
         auto    it = ams->GetTrays().find(std::to_string(i));
         Caninfo info;
@@ -721,12 +715,12 @@ void AMSrefresh::paintEvent(wxPaintEvent &evt)
 
 void AMSrefresh::UpdateInfo(std::string ams_id, Caninfo info)
 {
-    // An OPCP unit offers its tag re-read only when it reads spool tags and the printer takes the
+    // A unit offers its tag re-read only when it reads spool tags and the printer takes the
     // command (OPCP 06, print.ams_get_rfid); without it the slot keeps its name and loses the button.
     // The manifest can change while the slot does not, so this is checked on every update.
     DeviceManager* devices      = wxGetApp().getDeviceManager();
     MachineObject* printer      = devices ? devices->get_selected_machine() : nullptr;
-    const bool     disable_mode = printer && printer->is_opcp() && !printer->opcp_unit_reads_tags(atoi(ams_id.c_str()));
+    const bool     disable_mode = printer && !printer->opcp_unit_reads_tags(atoi(ams_id.c_str()));
     if (disable_mode != m_disable_mode) {
         m_disable_mode = disable_mode;
         Refresh();
@@ -743,9 +737,9 @@ void AMSrefresh::UpdateInfo(std::string ams_id, Caninfo info)
     if (!m_ams_id.empty() && !m_can_id.empty()) {
         auto aid = atoi(m_ams_id.c_str());
         auto tid = atoi(m_can_id.c_str());
-        // An OPCP unit may have more than 4 lanes, so its slots are named by the unit's position,
+        // A unit may have more than 4 lanes, so its slots are named by the unit's position,
         // as the sidebar and the mapping popup name them.
-        const wxString position_label = printer && printer->is_opcp() ? printer->GetFilaSystem()->GetSlotLabelByPosition(aid, tid) : wxString();
+        const wxString position_label = printer ? printer->GetFilaSystem()->GetSlotLabelByPosition(aid, tid) : wxString();
         m_refresh_id = !position_label.empty() ? position_label : wxGetApp().transition_tridid(aid * 4 + tid);
     }
 
@@ -1221,9 +1215,8 @@ void AMSLib::render_reach_tag(wxDC& dc, const wxSize& libsize)
 
 void AMSLib::render_generic_text(wxDC &dc)
 {
-    // K/N is Bambu firmware's flow-dynamics calibration; agents with no printer-side
-    // records (OrcaSonar, Moonraker) must not show a synthesized value.
-    const bool k_supported = !m_obj || m_obj->supports_extrusion_cali();
+    // K/N comes from the printer's pressure-advance table; a printer that keeps none shows no value.
+    const bool k_supported = !m_obj || m_obj->selects_pa_entry();
     const bool show_kn = m_show_kn && k_supported;
     bool show_k_value = k_supported;
     if (!k_supported || m_info.material_name.empty()) {
@@ -1775,7 +1768,7 @@ void AMSLib::on_pass_road(bool pass)
 
 wxString unit_automation_name(MachineObject* printer, int ams_id)
 {
-    if (printer && printer->is_opcp())
+    if (printer)
         return printer->GetFilaSystem()->GetUnitLabelByPosition(ams_id);
     wxString label = wxGetApp().transition_tridid(ams_id * 4);
     while (!label.empty() && wxIsdigit(label.Last()))
@@ -1799,7 +1792,7 @@ wxString slot_automation_name(MachineObject* printer, const std::string& ams_id,
     const int aid   = atoi(ams_id.c_str());
     const int tid   = atoi(slot_id.c_str());
     const int tools = printer ? printer->GetExtderSystem()->GetTotalExtderCount() : 1;
-    if (printer && printer->is_opcp()) {
+    if (printer) {
         if (printer->is_opcp_spool_holder(aid)) {
             // TRN %d is a tool's number for an external spool holder label.
             return tools > 1 ? wxString::Format(_L("Ext T%d"), VIRTUAL_TRAY_MAIN_ID - aid) : _L("Ext");
@@ -1842,7 +1835,7 @@ void name_mapping_slot_for_automation(wxWindow* window, MachineObject* printer, 
 {
     // An AMS HT's id, 0x80 to 0x87, plus its one slot's is the tray id the picker draws by
     // transition_tridid.
-    const bool ams_ht = !(printer && printer->is_opcp()) && ams_id >= 0x80 && ams_id <= 0x87;
+    const bool ams_ht = !printer && ams_id >= 0x80 && ams_id <= 0x87;
     if (ams_ht)
         set_automation_name(window, wxGetApp().transition_tridid(ams_id + slot_id));
     else

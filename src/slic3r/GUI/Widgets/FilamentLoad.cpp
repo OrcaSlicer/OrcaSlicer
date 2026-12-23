@@ -222,10 +222,9 @@ void FilamentLoad::SetupSteps(MachineObject* obj_, bool has_fila_to_switch) {
     m_filament_load_steps->DeleteAllItems();
     m_filament_unload_steps->DeleteAllItems();
     m_filament_vt_load_steps->DeleteAllItems();
-    // Only an OPCP printer's unload page reads "Unloading"; the panel is shared by every printer.
     m_filament_unload_steps->SetHeading(wxString());
 
-    if (obj_ && obj_->is_opcp()) {
+    if (obj_) {
         SetupOpcpSteps(obj_, has_fila_to_switch);
         return;
     }

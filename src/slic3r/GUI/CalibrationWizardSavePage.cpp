@@ -93,11 +93,11 @@ static wxString get_default_name(wxString filament_name, CalibMode mode){
     return filament_name;
 }
 
-// A result's slot as the Device tab labels it. An OPCP result keys its slot by the slot's pair or a
+// A result's slot as the Device tab labels it. A result keys its slot by the slot's pair or a
 // spool holder's own id, as the sidebar's list does.
 static wxString get_tray_name_by_tray_id(const MachineObject* obj, int tray_id)
 {
-    if (obj && obj->is_opcp())
+    if (obj)
         return mapping_tray_label(obj, tray_id);
     wxString tray_name;
     if (tray_id == VIRTUAL_TRAY_MAIN_ID || tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
@@ -106,14 +106,6 @@ static wxString get_tray_name_by_tray_id(const MachineObject* obj, int tray_id)
     else {
         int  ams_id = tray_id / 4;
         int slot_id = tray_id % 4;
-        // decode through the printer's tray map, as Bambu Studio GetTrayNameByTrayId (rack AMS: 28+slot / 37+slot)
-        if (obj) {
-            auto tray_ams_slot_map = obj->GetFilaSystem()->GetTrayIndexMap();
-            if (auto it = tray_ams_slot_map.find(tray_id); it != tray_ams_slot_map.end()) {
-                ams_id  = it->second.first;
-                slot_id = it->second.second;
-            }
-        }
         if (ams_id >= 0 && ams_id < 26) {
             char prefix = 'A' + ams_id;
             char suffix = '0' + 1 + slot_id;
@@ -266,22 +258,9 @@ std::vector<std::pair<int, std::string>> CaliPASaveAutoPanel::default_naming(std
     return preset_names;
 }
 
-// The left and right grids are Bambu's two tools. An OPCP printer's results, for any number of tools,
-// go in the one grid, a column per slot.
-static bool uses_left_right_grids(const MachineObject* obj)
-{
-    return obj && obj->is_multi_extruders() && !obj->is_opcp();
-}
-
 void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cali_result, const std::vector<PACalibResult>& history_result)
 {
-    if (uses_left_right_grids(m_obj)) {
-        m_grid_panel->Hide();
-        m_multi_extruder_grid_panel->Show();
-        sync_cali_result_for_multi_extruder(cali_result, history_result);
-        return;
-    }
-
+    // The results, for any number of tools, go in the one grid, a column per slot.
     m_grid_panel->Show();
     m_multi_extruder_grid_panel->Hide();
 
@@ -509,10 +488,7 @@ bool CaliPASaveAutoPanel::get_result(std::vector<PACalibResult>& out_result) {
     bool is_valid = true;
     wxString err_msg;
     // Check if the input value is valid and save to m_calib_results
-    if (uses_left_right_grids(m_obj))
-        save_to_result_from_widgets(m_multi_extruder_grid_panel, &is_valid, &err_msg);
-    else
-        save_to_result_from_widgets(m_grid_panel, &is_valid, &err_msg);
+    save_to_result_from_widgets(m_grid_panel, &is_valid, &err_msg);
     if (is_valid) {
         out_result = m_calib_results;
         return true;
@@ -1005,11 +981,9 @@ bool CaliPASaveManualPanel::get_result(PACalibResult& out_result) {
             out_result.setting_id = m_obj->selected_cali_preset[0].setting_id;
             out_result.extruder_id = m_obj->selected_cali_preset[0].extruder_id;
             out_result.nozzle_volume_type    = m_obj->selected_cali_preset[0].nozzle_volume_type;
-            // An OPCP printer files the entry under its slot's pair (OPCP 05, print.extrusion_cali_set).
-            if (m_obj->is_opcp()) {
-                int tray_id = out_result.tray_id;
-                get_tray_ams_and_slot_id(m_obj, out_result.tray_id, out_result.ams_id, out_result.slot_id, tray_id);
-            }
+            // The printer files the entry under its slot's pair (OPCP 05, print.extrusion_cali_set).
+            int tray_id = out_result.tray_id;
+            get_tray_ams_and_slot_id(m_obj, out_result.tray_id, out_result.ams_id, out_result.slot_id, tray_id);
         }
         else {
             BOOST_LOG_TRIVIAL(trace) << "CaliPASaveManual: obj->selected_cali_preset is empty";
@@ -1334,8 +1308,8 @@ void CalibrationPASavePage::sync_cali_result(MachineObject* obj)
 }
 
 void CalibrationPASavePage::show_panels(CalibrationMethod method, const PrinterSeries printer_ser) {
-    // An OPCP printer's own calibration reports results per slot, as an X1-series printer's does.
-    if (printer_ser == PrinterSeries::SERIES_X1 || (curr_obj->is_opcp() && method == CalibrationMethod::CALI_METHOD_AUTO)) {
+    // The printer's own calibration reports results per slot, as an X1-series printer's does.
+    if (printer_ser == PrinterSeries::SERIES_X1 || method == CalibrationMethod::CALI_METHOD_AUTO) {
         if (method == CalibrationMethod::CALI_METHOD_MANUAL) {
             m_manual_panel->set_pa_cali_method(curr_obj->manual_pa_cali_method);
             m_manual_panel->Show();

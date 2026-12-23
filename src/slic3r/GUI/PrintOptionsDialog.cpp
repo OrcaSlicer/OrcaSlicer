@@ -247,7 +247,7 @@ PrintOptionsDialog::PrintOptionsDialog(wxWindow* parent)
     });
 
     m_smart_nozzle_blob_mode_switch->Bind(wxCUSTOMEVT_MULTISWITCH_SELECTION, [this](wxCommandEvent& evt) {
-        if (!obj || !obj->GetPrintOptions()) { evt.Skip(); return; }
+        if (m_setting_smart_blob_mode || !obj || !obj->GetPrintOptions()) { evt.Skip(); return; }
         int sel = m_smart_nozzle_blob_mode_switch->GetSelection();
         // UI: 0=Auto, 1=On, 2=Off -> protocol: 0=off, 1=on, 2=auto
         int mode_map[] = {2, 1, 0};
@@ -271,7 +271,9 @@ PrintOptionsDialog::PrintOptionsDialog(wxWindow* parent)
             dialog.AddButton(wxID_OK,     _L("Confirm"), false);
             if (dialog.ShowModal() != wxID_OK) {
                 // User cancelled: roll the switch back to Auto without sending the command.
+                m_setting_smart_blob_mode = true;
                 m_smart_nozzle_blob_mode_switch->SetSelection(0);
+                m_setting_smart_blob_mode = false;
                 update_smart_nozzle_blob_mode_desc(0);
                 evt.Skip();
                 return;
@@ -412,11 +414,11 @@ bool PrintOptionsDialog::has_options(MachineObject* obj)
            obj->is_support_nozzleclumping_detection || obj->is_support_airprinting_detection ||
            obj->is_support_build_plate_marker_detect || (config && config->SupportFirstLayerInspect()) ||
            obj->is_support_auto_recovery_step_loss || obj->is_support_prompt_sound ||
-           obj->is_support_filament_tangle_detect || (obj->is_opcp() && obj->is_support_nozzle_blob_detection) ||
+           obj->is_support_filament_tangle_detect || obj->is_support_nozzle_blob_detection ||
            detection_supported(PrintOptionEnum::Buildplate_Align_Detection) ||
            detection_supported(PrintOptionEnum::FOD_Check_Detection) ||
            detection_supported(PrintOptionEnum::Displacement_Detection) ||
-           (detection_supported(PrintOptionEnum::Smart_Nozzle_Blob_Detection) && !obj->is_opcp()) ||
+           detection_supported(PrintOptionEnum::Smart_Nozzle_Blob_Detection) ||
            detection_supported(PrintOptionEnum::Snapshot_Detection) ||
            detection_supported(PrintOptionEnum::Purify_Air_At_Print_End) ||
            (config && config->SupportSaveRemotePrintFileToStorage()) ||
@@ -514,9 +516,8 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
     else {
         m_filament_tangle_sizer->Show(false);
     }
-    // Only an OPCP printer shows the plain clumping switch, as its manifest's support_nozzle_blob_detect says; a
-    // Bambu printer's stays hidden.
-    if (obj_->is_opcp() && obj_->is_support_nozzle_blob_detection) {
+    // The plain clumping switch shows as the printer's manifest says, through support_nozzle_blob_detect.
+    if (obj_->is_support_nozzle_blob_detection) {
         m_nozzle_blob_sizer->Show(true);
     }
     else {
@@ -537,8 +538,7 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
     m_displacement_detection_sizer->Show(displacement_opt && displacement_opt->is_support_detect);
 
     auto* smart_blob_opt = print_opts ? print_opts->GetDetectionOption(PrintOptionEnum::Smart_Nozzle_Blob_Detection) : nullptr;
-    // OPCP has no smart clumping mode.
-    m_smartnozzle_sizer->Show(smart_blob_opt && smart_blob_opt->is_support_detect && !obj_->is_opcp());
+    m_smartnozzle_sizer->Show(smart_blob_opt && smart_blob_opt->is_support_detect);
 
     UpdateOptionSavePrintFileToStorage(obj_);
     UpdateOptionOpenDoorCheck(obj_);
@@ -549,12 +549,15 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
     if (plate_align_opt)   m_cb_plate_align->SetValue(plate_align_opt->current_detect_value == 1);
     if (fod_opt)           m_cb_fod_check->SetValue(fod_opt->current_detect_value == 1);
     if (displacement_opt)  m_cb_displacement_detection->SetValue(displacement_opt->current_detect_value == 1);
-    if (smart_blob_opt && smart_blob_opt->is_support_detect && !obj_->is_opcp()) {
+    if (smart_blob_opt && smart_blob_opt->is_support_detect) {
         // Protocol: 0=off, 1=on, 2=auto -> UI: 0=Auto, 1=On, 2=Off
         int mode   = smart_blob_opt->current_detect_value;
         int ui_map[] = {2, 1, 0};
         int ui_sel = (mode >= 0 && mode <= 2) ? ui_map[mode] : 0;
+        // Showing the printer's mode sends nothing back to it.
+        m_setting_smart_blob_mode = true;
         m_smart_nozzle_blob_mode_switch->SetSelection(ui_sel);
+        m_setting_smart_blob_mode = false;
         update_smart_nozzle_blob_mode_desc(ui_sel);
     }
 
@@ -686,14 +689,8 @@ void PrintOptionsDialog::update_purify_air_at_print_end(MachineObject *obj_)
     m_cb_purify_air_at_print_end->Enable();
     purify_air_switch_board->Enable();
 
-    // Orca: this codebase's AirDuctData has no IsExaustFanExit() helper, so the exhaust/chamber
-    //       fan is detected inline by scanning the air-duct parts for the chamber-fan id. An OPCP
-    //       printer says instead whether it can exhaust the air outside (support_air_purification 2).
-    bool has_exhaust_fan = obj_->is_opcp() && obj_->opcp_air_purification >= 2;
-    if (!obj_->is_opcp())
-        for (const auto& part : obj_->GetFan()->GetAirDuctData().parts) {
-            if (part.id == int(AIR_FUN::FAN_CHAMBER_0_IDX)) { has_exhaust_fan = true; break; }
-        }
+    // The printer says whether it can exhaust the air outside (support_air_purification 2).
+    const bool has_exhaust_fan = obj_->opcp_air_purification >= 2;
 
     if (has_exhaust_fan) {
         text_purify_air_context->SetLabel(_L("Purifies the chamber air as the print finishes, based on the selected mode."));
@@ -1429,62 +1426,11 @@ bool PrinterPartsDialog::Show(bool show)
         EnableEditing(false);
         assert(DevPrinterConfigUtil::get_printer_can_set_nozzle(obj->printer_type) == false);/*editing is not supported*/
 
-        if (obj->is_opcp()) {
-            single_panel->Hide();
-            multiple_panel->Hide();
-            opcp_panel->Show();
-            UpdateOpcpParts();
-            m_opcp_update_nozzle_button->Show(obj->is_support_refresh_nozzle);
-        } else if (obj->GetExtderSystem()->GetTotalExtderSize() <= 1) {
-            opcp_panel->Hide();
-            single_panel->Show();
-            multiple_panel->Hide();
-
-            auto type     = obj->GetExtderSystem()->GetNozzleType(MAIN_EXTRUDER_ID);
-            auto diameter = obj->GetExtderSystem()->GetNozzleDiameter(MAIN_EXTRUDER_ID);
-            nozzle_type_checkbox->SetValue(GetString(type));
-            nozzle_diameter_checkbox->SetValue(format_nozzle_diameter(diameter));
-
-            // nozzle flow type
-            nozzle_flow_type_label->Show(obj->is_nozzle_flow_type_supported());
-            nozzle_flow_type_checkbox->Show(obj->is_nozzle_flow_type_supported());
-            if (obj->is_nozzle_flow_type_supported())
-            {
-                auto flow_type = obj->GetExtderSystem()->GetNozzleFlowType(MAIN_EXTRUDER_ID);
-                nozzle_flow_type_checkbox->SetValue(GetString(flow_type));
-            }
-            if (obj->is_support_refresh_nozzle) {
-                m_single_update_nozzle_button->Show();
-            } else {
-                m_single_update_nozzle_button->Hide();
-            }
-        } else {
-            single_panel->Hide();
-            opcp_panel->Hide();
-            multiple_panel->Show();
-
-            //left
-            auto type      = obj->GetExtderSystem()->GetNozzleType(DEPUTY_EXTRUDER_ID);
-            auto diameter  = obj->GetExtderSystem()->GetNozzleDiameter(DEPUTY_EXTRUDER_ID);
-            auto flow_type = obj->GetExtderSystem()->GetNozzleFlowType(DEPUTY_EXTRUDER_ID);
-            multiple_left_nozzle_type_checkbox->SetValue(GetString(type));
-            multiple_left_nozzle_diameter_checkbox->SetValue(format_nozzle_diameter(diameter));
-            multiple_left_nozzle_flow_checkbox->SetValue(GetString(flow_type));
-
-            //right
-            type      = obj->GetExtderSystem()->GetNozzleType(MAIN_EXTRUDER_ID);
-            diameter  = obj->GetExtderSystem()->GetNozzleDiameter(MAIN_EXTRUDER_ID);
-            flow_type = obj->GetExtderSystem()->GetNozzleFlowType(MAIN_EXTRUDER_ID);
-            multiple_right_nozzle_type_checkbox->SetValue(GetString(type));
-            multiple_right_nozzle_diameter_checkbox->SetValue(format_nozzle_diameter(diameter));
-            multiple_right_nozzle_flow_checkbox->SetValue(GetString(flow_type));
-
-            if (obj->is_support_refresh_nozzle) {
-                m_multiple_update_nozzle_button->Show();
-            } else {
-                m_multiple_update_nozzle_button->Hide();
-            }
-        }
+        single_panel->Hide();
+        multiple_panel->Hide();
+        opcp_panel->Show();
+        UpdateOpcpParts();
+        m_opcp_update_nozzle_button->Show(obj->is_support_refresh_nozzle);
 
         GetSizer()->SetSizeHints(this);
         Layout();

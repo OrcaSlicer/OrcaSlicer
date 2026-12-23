@@ -441,24 +441,9 @@ public:
 
     [[nodiscard]] bool is_nozzle_flow_type_supported() const;
 
-    // True when the printer is connected through the Orca printer agent, which speaks OPCP. The
-    // translated BBL stream uses the same canonical report grammar through its own agent, so
-    // is_enable_np marks that canonical modern grammar while is_opcp stays tied to the Orca
-    // agent's command dialect. is_enable_ams_np stays a separate legacy capability flag and is not
-    // a report-grammar marker or a capacity limit.
+    // True when the printer is connected through the Orca printer agent. Every agent reports in OPCP, so
+    // this tells connections apart, never what a report means.
     [[nodiscard]] bool is_opcp() const;
-    // Whether the printer reports its tools, with each one's slots and loading state, in the per-tool
-    // device.extruder block: Bambu's multi-tool format or OPCP's.
-    [[nodiscard]] bool reports_tool_block() const { return is_enable_np || is_opcp(); }
-    [[nodiscard]] bool supports_per_tool_commands() const;
-    [[nodiscard]] bool supports_addressed_ams_commands() const;
-    // Whether a silent printer is sent the pushing.start probe. An OPCP printer publishes at least
-    // every 10 s (OPCP 02, Keep-alive and liveness), so it never is; another printer is until it
-    // reports support_mqtt_alive, in its status or its agent's features.
-    [[nodiscard]] bool probed_when_silent() const
-    {
-        return !is_opcp() && !is_support_mqtt_alive && !printer_supports_feature("support_mqtt_alive");
-    }
     // The agent this printer belongs to: its own, or for a machine saved before agent ids existed, the
     // agent that connects it now. Empty when neither is known.
     [[nodiscard]] std::string effective_printer_agent_id() const;
@@ -737,6 +722,10 @@ public:
     void parse_opcp_system_reply(const nlohmann::json& system);
     void parse_opcp_status(nlohmann::json& print, bool key_field_only);
     void parse_opcp_upgrade_state(nlohmann::json& print);
+    // Custom fields and flags: ones outside the OPCP specification that a printer sends for behaviour
+    // of its own.
+    void parse_custom_opcp_fields(const nlohmann::json& print);
+    void parse_custom_opcp_flags(const nlohmann::json& extensions);
     void parse_opcp_camera_state(nlohmann::json& print);
     void parse_opcp_print_reply(nlohmann::json& print, const std::string& command, bool key_field_only,
                                 OpcpReplyFeedback feedback);
@@ -846,9 +835,8 @@ public:
     // Whether the Device tab offers to switch tools: an OPCP printer takes print.select_extruder only
     // when its manifest says support_tool_select.
     [[nodiscard]] bool offers_tool_switch() const;
-    // Whether a slot's filament may be set while a job runs: an OPCP printer takes
-    // print.ams_filament_setting at any time once it reports support_filament_slots; another printer
-    // says so in its own flag.
+    // Whether a slot's filament may be set while a job runs, as the printer's agent says: an OPCP
+    // printer takes print.ams_filament_setting at any time once it reports support_filament_slots.
     [[nodiscard]] bool allows_slot_edit_while_printing() const;
     //supported features
 
@@ -1014,7 +1002,6 @@ public:
     // the printer answered "unsupported command" are offered again, since a new session may be
     // another firmware's.
     void start_status_session();
-    int command_pushing(std::string cmd);
     int command_clean_print_error(std::string task_id, uint32_t print_error);
     int command_clean_print_error_uiop(uint32_t print_error);
     // Whether an OPCP printer may be sent an error-dialog command for `error_code`: only while it
@@ -1162,29 +1149,17 @@ public:
     bool printer_supports_command(const char* command) const;
     bool printer_supports_feature(const char* feature) const;
     bool printer_uses_filament_mapping() const;
-    // The per-tray flow-dynamics K/N records are a Bambu firmware feature. Other
-    // agents have no printer-side calibration to read or write, so the AMS UI must
-    // not offer K/N for them.
-    bool supports_extrusion_cali() const;
     // Whether the slot dialog offers the entries of the printer's pressure-advance table and sends the
-    // one picked for a slot: a Bambu printer's, or an OPCP printer's while it keeps a table
-    // (cali_version, OPCP 05 print.extrusion_cali_sel).
-    [[nodiscard]] bool selects_pa_entry() const { return (supports_extrusion_cali() || is_opcp()) && cali_version >= 0; }
-    // Whether the job panel offers to skip objects of the job: a Bambu printer's when it says it can, an OPCP
-    // printer's while it can and the job is a sliced project, whose objects a plain G-code lacks. Whether
-    // the job's plate labels its objects is known only from the project, which the skip dialog reads
-    // (OPCP 07, Objects of a job).
+    // one picked for a slot: while the printer keeps a table (cali_version, OPCP 05 print.extrusion_cali_sel).
+    [[nodiscard]] bool selects_pa_entry() const { return cali_version >= 0; }
+    // Whether the job panel offers to skip objects of the job: while the printer can and the job is a sliced
+    // project, whose objects a plain G-code lacks. Whether the job's plate labels its objects is known only
+    // from the project, which the skip dialog reads (OPCP 07, Objects of a job).
     [[nodiscard]] bool offers_part_skip() const;
     // Whether an entry of a pressure-advance table is for the nozzle tool `extruder_id` holds
     // now: the entry's tool, diameter and flow. An entry that names no nozzle fits any flow, and
     // a nozzle that reports none takes an entry of any (OPCP 05, Calibration).
     [[nodiscard]] bool pa_entry_fits_tool(const PACalibResult& entry, int extruder_id) const;
-    // Whether this printer speaks Bambu's protocol and layout (AMS ids, external slots, nozzles,
-    // camera). With printer agents on, its own agent decides; otherwise, or while its agent is
-    // unknown, the printer preset's vendor does, as it always has.
-    bool is_bbl_agent_printer() const;
-    // Whether is_bbl_agent_printer() answers from this printer's own agent, not the preset.
-    bool knows_own_agent() const;
     // ams controls
     //int command_ams_switch(int tray_index, int old_temp = 210, int new_temp = 210);
     int command_ams_change_filament(bool load, std::string ams_id, std::string slot_id, int old_temp = 210, int new_temp = 210, std::optional<int> extruder_id = std::nullopt);
@@ -1199,7 +1174,6 @@ public:
     int command_ams_drying_stop();
     int command_start_extrusion_cali(int tray_index, int nozzle_temp, int bed_temp, float max_volumetric_speed, std::string setting_id = "");
     int command_stop_extrusion_cali();
-    int command_extrusion_cali_set(int tray_index, std::string setting_id, std::string name, float k, float n, int bed_temp = -1, int nozzle_temp = -1, float max_volumetric_speed = -1);
 
     // set printing speed
     int command_set_printing_speed(DevPrintingSpeedLevel lvl);
@@ -1237,7 +1211,6 @@ public:
     // Reads the table for the nozzle diameters of an OPCP printer not read yet, while its table is read by
     // diameter; nothing otherwise.
     int command_get_new_opcp_pa_diameters();
-    bool supports_full_pa_calib_table() const;
     int command_get_pa_calibration_result(float nozzle_diameter);
     int commnad_select_pa_calibration(const PACalibIndexInfo& pa_calib_info);
 
@@ -1246,9 +1219,8 @@ public:
     int command_get_flow_ratio_calibration_result(float nozzle_diameter);
 
     // camera control
-    // Whether the camera settings offer the recording switch: a printer with a camera, and an OPCP one
-    // only while it reports storage, which camera.ipcam_record_set needs (OPCP 05, Summary). A Bambu
-    // printer without storage is offered it and told to insert one.
+    // Whether the camera settings offer the recording switch: a printer with a camera, while it reports
+    // storage, which camera.ipcam_record_set needs (OPCP 05, Summary).
     [[nodiscard]] bool offers_camera_recording() const;
     int command_ipcam_record(bool on_off);
     int command_ipcam_timelapse(bool on_off);
@@ -1351,12 +1323,12 @@ public:
     DevAmsTray parse_vt_tray(nlohmann::json vtray);
 
     /**
-     * Give every live device extruder an external virtual tray slot (non-Bambu printers only).
+     * Give every live device extruder an external virtual tray slot.
      *
      * Slots are addressed by VIRTUAL_TRAY_MAIN_ID - extruder_id, so a slot already reported for an
      * extruder keeps its tray metadata and sparse/out-of-order reports never shift the slot ->
      * extruder association. Only missing topology slots are added, so the call is idempotent across
-     * refreshes. Bambu keeps its existing fixed pair reported through vir_slot/vt_tray.
+     * refreshes.
      */
     void ensure_external_virtual_tray_slots();
     // Virtual slot lookup by id (main, deputy and extra ids); nullptr when not reported.
@@ -1491,10 +1463,6 @@ private:
 // command whose refusal is told elsewhere or needs no notice, such as one the client sends by itself.
 wxString opcp_refusal_notice(const std::string& command, const std::string& reason);
 
-// obj->is_bbl_agent_printer(), or the printer preset's vendor when there is no printer.
-bool is_bbl_agent_printer(const MachineObject* obj);
-// is_bbl_agent_printer() of the printer the Device page shows.
-bool is_bbl_agent_selected_printer();
 
 // change the opacity
 void change_the_opacity(wxColour& colour);

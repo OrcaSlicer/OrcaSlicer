@@ -286,7 +286,9 @@ void MediaPlayCtrl::apply_camera_orientation()
 
 void MediaPlayCtrl::update_idle_image()
 {
-    if (is_bbl_agent_selected_printer())
+    // The idle picture follows the selected printer preset's vendor.
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (bundle && bundle->is_bbl_vendor())
         m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_bambu.png"));
     else
         m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_default.png"));

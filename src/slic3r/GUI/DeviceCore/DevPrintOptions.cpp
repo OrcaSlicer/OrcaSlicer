@@ -246,7 +246,7 @@ int DevPrintOptions::command_set_purify_air_at_print_end(PurifyAirAtPrintEndStat
         default: assert(0); return -1;
     }
     // An OPCP printer is sent only a level its manifest offers (OPCP 05, print.print_option).
-    if (obj->is_opcp() && (obj->opcp_air_purification < 1 || air_purification > obj->opcp_air_purification))
+    if ((obj->opcp_air_purification < 1 || air_purification > obj->opcp_air_purification))
         return -1;
     json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "air_purification", air_purification);
     return obj->publish_json(j);

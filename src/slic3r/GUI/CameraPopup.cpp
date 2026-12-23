@@ -420,8 +420,8 @@ void CameraPopup::reset_resolution_setting()
 
 void CameraPopup::update_timelapse_switch()
 {
-    // Timelapse is an OPCP camera setting: the printer says it supports it and has a camera.
-    const bool supported = m_obj && m_obj->is_opcp() && m_obj->is_support_timelapse && m_obj->has_ipcam;
+    // Timelapse is a camera setting: the printer says it supports it and has a camera.
+    const bool supported = m_obj && m_obj->is_support_timelapse && m_obj->has_ipcam;
     m_text_timelapse->Show(supported);
     m_switch_timelapse->Show(supported);
     if (supported)

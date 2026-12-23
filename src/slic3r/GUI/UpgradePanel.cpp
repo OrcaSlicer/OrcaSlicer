@@ -1308,8 +1308,7 @@ void MachineInfoPanel::update_amshub(MachineObject* obj)
 
 void MachineInfoPanel::update_extra_modules(MachineObject* obj)
 {
-    const std::vector<DevFirmwareVersionInfo> modules = obj && obj->is_opcp() ? obj->visible_extra_modules()
-                                                                               : std::vector<DevFirmwareVersionInfo>{};
+    const std::vector<DevFirmwareVersionInfo> modules = obj ? obj->visible_extra_modules() : std::vector<DevFirmwareVersionInfo>{};
     while (m_extra_module_rows.size() < modules.size()) {
         auto* row = new uiDeviceUpdateVersion(this, wxID_ANY);
         m_extra_modules_sizer->Add(row, 0, wxEXPAND, 0);
@@ -1612,19 +1611,9 @@ void MachineInfoPanel::confirm_upgrade(MachineObject* obj)
 void MachineInfoPanel::upgrade_firmware_internal() {
     if (!m_obj)
         return;
-    // An OPCP printer updates only to the version it offers, so a retry confirms that update again
+    // A printer updates only to the version it offers, so a retry confirms that update again
     // (OPCP 05, upgrade.upgrade_confirm).
-    if (m_obj->is_opcp()) {
-        confirm_upgrade(m_obj);
-        return;
-    }
-    if (panel_type == ptOtaPanel) {
-        m_obj->command_upgrade_firmware(m_ota_info);
-    } else if (panel_type == ptAmsPanel) {
-        m_obj->command_upgrade_firmware(m_ams_info);
-    } else if (panel_type == ptPushPanel) {
-        confirm_upgrade();
-    }
+    confirm_upgrade(m_obj);
 }
 
 void MachineInfoPanel::on_upgrade_firmware(wxCommandEvent &event)

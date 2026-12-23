@@ -25,10 +25,8 @@
 
 namespace Slic3r
 {
-    // Bambu keeps its fixed external pair (255 main/right, 254 deputy/left) and its two
-    // left/right flags. Every other printer addresses one external virtual tray per live
-    // extruder, so ids 255, 254, 253, ... are extruders 0, 1, 2, ... .
-    // is_bbl_agent_printer() tells the two apart.
+    // A printer addresses one external virtual tray per live extruder, so ids 255, 254, 253, ... are
+    // extruders 0, 1, 2, ... .
 
     // Extruder a virtual (external spool) tray id feeds: VIRTUAL_TRAY_MAIN_ID - tray_id.
     // Returns -1 for an empty, non-numeric or out-of-range id.
@@ -89,8 +87,6 @@ namespace Slic3r
     {
         if (result.empty()) return false;
 
-        const bool is_bbl_vendor = is_bbl_agent_printer(obj);
-
         for (int i = 0; i < result.size(); i++)
         {
             // invalid mapping result
@@ -107,12 +103,9 @@ namespace Slic3r
                 auto ams_item = obj->GetFilaSystem()->GetAmsById(result[i].ams_id);
                 if (ams_item == nullptr)
                 {
-                    // A virtual (external spool) tray is not an AMS unit. Bambu keeps its fixed pair;
-                    // a generic printer accepts whichever per-extruder slots it actually reported.
-                    const bool is_virtual_tray = is_bbl_vendor
-                        ? (result[i].ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) ||
-                           result[i].ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID))
-                        : _has_virtual_tray_slot(obj, result[i].ams_id);
+                    // A virtual (external spool) tray is not an AMS unit: the printer accepts whichever
+                    // per-extruder slots it reported.
+                    const bool is_virtual_tray = _has_virtual_tray_slot(obj, result[i].ams_id);
                     if (!is_virtual_tray)
                     {
                         result[i].tray_id = -1;
@@ -205,29 +198,18 @@ namespace Slic3r
         /////////////////////////
         // Step 1: collect filaments in machine
         std::map<int, FilamentInfo> tray_filaments; // tray_index : tray_color
-        bool  left_nozzle_has_ams = false, right_nozzle_has_ams = false;
 
-        const bool is_bbl_vendor = is_bbl_agent_printer(obj);
-        // Extruders whose AMS filament participates in this mapping. On a generic printer this
-        // carries the per-extruder "nozzle already has AMS" state that the legacy right/left flags
-        // express for Bambu, so the matching external spool can be suppressed.
+        // Extruders whose AMS filament participates in this mapping, so the matching external spool can
+        // be suppressed.
         std::set<int> generic_extruders_with_ams;
 
-        // An OPCP slot is keyed by its pair, and each lane is offered only for the tools it reaches.
-        const bool opcp = obj->is_opcp();
+        // A slot is keyed by its pair, and each lane is offered only for the tools it reaches.
         const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
         for (auto ams = ams_list.begin(); ams != ams_list.end(); ams++)
         {
             std::string ams_id = ams->second->GetAmsId();
             auto        ams_type = ams->second->GetAmsType();
             const int   ams_id_int = atoi(ams->first.c_str());
-            int         generic_tray_base = 0;
-            if (!is_bbl_vendor) {
-                for (const auto& other : ams_list) {
-                    if (atoi(other.first.c_str()) < ams_id_int)
-                        generic_tray_base += static_cast<int>(other.second->GetTrays().size());
-                }
-            }
             // GetAmsType() maps mixed -> AMS_LITE; recover the mixed type so N9 trays index at 24+slot.
             if (ams_type == DevAms::AMS_LITE && ams->second->IsAmsLiteMixed())
             {
@@ -237,41 +219,7 @@ namespace Slic3r
             {
                 int ams_id = ams_id_int;
                 int tray_id = atoi(tray->first.c_str());
-                int tray_index = 0;
-                if (opcp)
-                {
-                    tray_index = opcp_slot_key(ams_id, tray_id);
-                }
-                else if (!is_bbl_vendor)
-                {
-                    // Generic units can have different lane counts; index all lanes cumulatively,
-                    // matching the shared tray-index map and sidebar list builder.
-                    tray_index = generic_tray_base + tray_id;
-                }
-                else if (ams_type == DevAms::AMS || ams_type == DevAms::AMS_LITE || ams_type == DevAms::N3F)
-                {
-                    tray_index = ams_id * 4 + tray_id;
-                }
-                else if (ams_type == DevAms::AMS_LITE_MIXED)
-                {
-                    tray_index = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id;
-                }
-                else if (ams_type == DevAms::N3S)
-                {
-                    tray_index = ams_id + tray_id;
-                }
-                else if (ams_type == DevAms::ZMULTI_A)
-                {
-                    tray_index = 28 + tray_id; // rack AMS, as Bambu Studio
-                }
-                else if (ams_type == DevAms::ZMULTI_B)
-                {
-                    tray_index = 37 + tray_id;
-                }
-                else
-                {
-                    assert(0);
-                }
+                const int tray_index = opcp_slot_key(ams_id, tray_id);
 
                 // skip exclude id
                 for (int i = 0; i < exclude_id.size(); i++)
@@ -284,44 +232,23 @@ namespace Slic3r
                 if (tray->second->is_tray_info_ready())
                 {
                     _parse_tray_info(ams_id, tray_id, ams_type, *(tray->second), info);
-                    // Generic unit lanes use one cumulative index across variable-width units;
-                    // ams_id * 4 + slot_id is only valid for Bambu's fixed four-slot units.
-                    if (!is_bbl_vendor)
-                        info.id = tray_index;
+                    info.id = tray_index;
                 }
 
                 bool ams_valid = false;
-                if (is_bbl_vendor)
+                // A generic unit is bound to its own extruder, so it takes part whenever the
+                // request covers that extruder. A caller that maps one extruder at a time names
+                // it explicitly; otherwise the legacy side flags select the participating sides.
+                const bool ams_enabled = map_opt[MappingOption::USE_RIGHT_AMS] || map_opt[MappingOption::USE_LEFT_AMS];
+                for (int extruder_id : ams->second->GetLaneTools(tray_id))
                 {
-                    //first: left,nozzle=1,map=1   second: right,nozzle=0,map=2
-                    bool right_ams_valid = (ams->second->GetBindedExtruderSet().count(MAIN_EXTRUDER_ID) != 0) && map_opt[MappingOption::USE_RIGHT_AMS];
-                    bool left_ams_valid = (ams->second->GetBindedExtruderSet().count(DEPUTY_EXTRUDER_ID) != 0) && map_opt[MappingOption::USE_LEFT_AMS];
-                    if (right_ams_valid)
+                    const bool extruder_selected = only_extruder_id.has_value()
+                        ? extruder_id == *only_extruder_id
+                        : _generic_extruder_in_selected_side(extruder_id, map_opt[MappingOption::USE_RIGHT_AMS], map_opt[MappingOption::USE_LEFT_AMS]);
+                    if (extruder_selected && ams_enabled)
                     {
-                        right_nozzle_has_ams = true;
-                    }
-                    if (left_ams_valid)
-                    {
-                        left_nozzle_has_ams = true;
-                    }
-                    ams_valid = right_ams_valid || left_ams_valid;
-                }
-                else
-                {
-                    // A generic unit is bound to its own extruder, so it takes part whenever the
-                    // request covers that extruder. A caller that maps one extruder at a time names
-                    // it explicitly; otherwise the legacy side flags select the participating sides.
-                    const bool ams_enabled = map_opt[MappingOption::USE_RIGHT_AMS] || map_opt[MappingOption::USE_LEFT_AMS];
-                    for (int extruder_id : ams->second->GetLaneTools(tray_id))
-                    {
-                        const bool extruder_selected = only_extruder_id.has_value()
-                            ? extruder_id == *only_extruder_id
-                            : _generic_extruder_in_selected_side(extruder_id, map_opt[MappingOption::USE_RIGHT_AMS], map_opt[MappingOption::USE_LEFT_AMS]);
-                        if (extruder_selected && ams_enabled)
-                        {
-                            ams_valid = true;
-                            generic_extruders_with_ams.insert(extruder_id);
-                        }
+                        ams_valid = true;
+                        generic_extruders_with_ams.insert(extruder_id);
                     }
                 }
 
@@ -336,59 +263,32 @@ namespace Slic3r
         {
             for (auto tray : obj->vt_slot)
             {
-                // A synthetic topology filler is not a reported external spool, so it is never a
-                // mapping candidate. Bambu keeps its fixed reported pair; a canonical empty tray
-                // (including translated BBL) is not a mapping candidate either, while an explicit
-                // placeholder stays addressable for multi-machine mapping.
-                if ((!is_bbl_vendor && tray.is_slot_placeholder) ||
-                    (tray.is_empty && !tray.is_slot_placeholder))
+                // A synthetic topology filler is not a reported external spool, and an empty one has
+                // nothing to print, so neither is a mapping candidate.
+                if (tray.is_slot_placeholder || tray.is_empty)
                 {
                     continue;
                 }
-                if (is_bbl_vendor)
+                // Generic: every present virtual tray is the external spool of the extruder it
+                // addresses (VIRTUAL_TRAY_MAIN_ID - tray.id): 255 -> 0, 254 -> 1, ... . An
+                // explicit extruder filter selects only that extruder's spool; otherwise keep
+                // to the selected side when only one legacy flag is enabled. Drop the spool when
+                // its extruder already has AMS filament in this mapping and suppression is on.
+                const int extruder_id = _virtual_tray_extruder_id(tray.id);
+                if (extruder_id < 0)
                 {
-                    // Bambu keeps its fixed pair and the two left/right external flags.
-                    const bool right_ext_valid = (tray.id == std::to_string(VIRTUAL_TRAY_MAIN_ID) && map_opt[MappingOption::USE_RIGHT_EXT]);
-                    const bool left_ext_valid = (tray.id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) && map_opt[MappingOption::USE_LEFT_EXT]);
-                    if (!right_ext_valid && !left_ext_valid)
-                    {
-                        continue;
-                    }
-                    if (nozzle_has_ams_then_ignore_ext)
-                    {
-                        if (right_ext_valid && right_nozzle_has_ams)
-                        {
-                            continue;
-                        }
-                        if (left_ext_valid && left_nozzle_has_ams)
-                        {
-                            continue;
-                        }
-                    }
+                    continue;
                 }
-                else
+                const bool extruder_selected = only_extruder_id.has_value()
+                    ? extruder_id == *only_extruder_id
+                    : _generic_extruder_in_selected_side(extruder_id, map_opt[MappingOption::USE_RIGHT_EXT], map_opt[MappingOption::USE_LEFT_EXT]);
+                if (!extruder_selected)
                 {
-                    // Generic: every present virtual tray is the external spool of the extruder it
-                    // addresses (VIRTUAL_TRAY_MAIN_ID - tray.id): 255 -> 0, 254 -> 1, ... . An
-                    // explicit extruder filter selects only that extruder's spool; otherwise keep
-                    // to the selected side when only one legacy flag is enabled. Drop the spool when
-                    // its extruder already has AMS filament in this mapping and suppression is on.
-                    const int extruder_id = _virtual_tray_extruder_id(tray.id);
-                    if (extruder_id < 0)
-                    {
-                        continue;
-                    }
-                    const bool extruder_selected = only_extruder_id.has_value()
-                        ? extruder_id == *only_extruder_id
-                        : _generic_extruder_in_selected_side(extruder_id, map_opt[MappingOption::USE_RIGHT_EXT], map_opt[MappingOption::USE_LEFT_EXT]);
-                    if (!extruder_selected)
-                    {
-                        continue;
-                    }
-                    if (nozzle_has_ams_then_ignore_ext && generic_extruders_with_ams.count(extruder_id) != 0)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
+                if (nozzle_has_ams_then_ignore_ext && generic_extruders_with_ams.count(extruder_id) != 0)
+                {
+                    continue;
                 }
 
                 FilamentInfo info;

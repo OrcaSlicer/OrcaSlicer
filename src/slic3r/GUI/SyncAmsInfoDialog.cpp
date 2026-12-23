@@ -1450,8 +1450,6 @@ bool SyncAmsInfoDialog::get_ams_mapping_result(const MachineObject *obj, std::st
     if (m_ams_mapping_result.empty())
         return false;
 
-    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
-
     bool valid_mapping_result = true;
     int  invalid_count        = 0;
     for (int i = 0; i < m_ams_mapping_result.size(); i++) {
@@ -1518,11 +1516,6 @@ bool SyncAmsInfoDialog::get_ams_mapping_result(const MachineObject *obj, std::st
                     // convert #RRGGBB to RRGGBBAA
                     mapping_item["sourceColor"] = m_filaments[k].color;
                     mapping_item["targetColor"] = m_ams_mapping_result[k].color;
-                    // The legacy v0 mapping array encodes an external spool as -1, a BBL-firmware
-                    // contract. A generic printer keeps the virtual tray id (255 - extruder) so the
-                    // payload still says which extruder's external slot was mapped.
-                    if (is_bbl_vendor && (tray_id == VIRTUAL_TRAY_MAIN_ID || tray_id == VIRTUAL_TRAY_DEPUTY_ID)) { tray_id = -1; }
-
                     /*new ams mapping data*/
                     try {
                         if (m_ams_mapping_result[k].ams_id.empty() || m_ams_mapping_result[k].slot_id.empty()) { // invalid case

@@ -269,7 +269,7 @@ void HistoryWindow::sync_history_result(MachineObject* obj)
         else {
             m_calib_results_history = obj->pa_calib_tab;
         }
-        // The table can hold every nozzle diameter's entries; the window shows the one picked.
+        // The printer's table holds every nozzle diameter's entries; the window shows the one picked.
         {
             const long shown = std::lround(get_nozzle_value() * 100.0f);
             m_calib_results_history.erase(std::remove_if(m_calib_results_history.begin(), m_calib_results_history.end(),
@@ -887,9 +887,9 @@ NewCalibrationHistoryDialog::NewCalibrationHistoryDialog(wxWindow *parent, const
         flex_sizer->Add(m_comboBox_extruder);
     }
 
-    // OPCP only: a manual entry names the slot pair the printer files it under, so the user picks
+    // A manual entry names the slot pair the printer files it under, so the user picks
     // one of the slots present now instead of the default (0, 0).
-    if (curr_obj->is_opcp()) {
+    {
         Label *slot_title    = new Label(top_panel, _L("Slot"));
         m_comboBox_slot      = new ::ComboBox(top_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, NEW_HISTORY_DIALOG_INPUT_SIZE, 0, nullptr, wxCB_READONLY);
         build_slot_choices();
@@ -1005,7 +1005,7 @@ int NewCalibrationHistoryDialog::get_extruder_id(int extruder_index)
 void NewCalibrationHistoryDialog::build_slot_choices()
 {
     m_slot_choices.clear();
-    if (!curr_obj || !curr_obj->is_opcp())
+    if (!curr_obj)
         return;
 
     auto parse_id = [](const std::string &text, int &id) {
@@ -1187,9 +1187,9 @@ void NewCalibrationHistoryDialog::on_ok(wxCommandEvent &event)
     m_new_result.k_value  = k;
     m_new_result.tray_id = -1;
     m_new_result.cali_idx = -1;
-    // An OPCP entry is filed under the slot pair the printer keys its table by, never the default
+    // An entry is filed under the slot pair the printer keys its table by, never the default
     // (0, 0): an external holder is (255 - extruder, 0), a box lane its own pair.
-    if (curr_obj && curr_obj->is_opcp()) {
+    if (curr_obj) {
         const int selection = m_comboBox_slot ? m_comboBox_slot->GetSelection() : wxNOT_FOUND;
         if (selection == wxNOT_FOUND || selection >= static_cast<int>(m_slot_choices.size())) {
             MessageDialog msg_dlg(nullptr, _L("No filament slot is available for this printer."), wxEmptyString, wxICON_WARNING | wxOK);

@@ -716,8 +716,8 @@ bool SendMultiMachinePage::get_ams_mapping_result(std::string &mapping_array_str
             BOOST_LOG_TRIVIAL(error) << "get_ams_mapping_result, plater is nullptr";
         }
 
-        // An OPCP printer is told the tool that prints each mapped filament.
-        const int              tool_count = obj && obj->is_opcp() ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
+        // The printer is told the tool that prints each mapped filament.
+        const int              tool_count = obj ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
         const std::vector<int> tool_map   = tool_count > 1 ? device_tool_map(wxGetApp().preset_bundle->full_config()) : std::vector<int>();
         for (int i = 0; i < wxGetApp().preset_bundle->filament_presets.size(); i++) {
             int  tray_id = -1;
@@ -754,9 +754,9 @@ bool SendMultiMachinePage::get_ams_mapping_result(std::string &mapping_array_str
                         } else {
                             mapping_item_v1["ams_id"]  = std::stoi(m_ams_mapping_result[k].ams_id);
                             mapping_item_v1["slot_id"] = std::stoi(m_ams_mapping_result[k].slot_id);
-                            // An OPCP printer is told the tool that prints the filament (OPCP 06,
-                            // Per-print filament mapping); every other printer gets the pair alone.
-                            if (obj && obj->is_opcp()) {
+                            // The printer is told the tool that prints the filament (OPCP 06,
+                            // Per-print filament mapping).
+                            if (obj) {
                                 if (const int tool = filament_device_tool(filament_maps, tool_map, i, tool_count); tool >= 0)
                                     mapping_item_v1["extruder_id"] = tool;
                             }

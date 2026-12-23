@@ -5,7 +5,6 @@
 #include <optional>
 #include <variant>
 #include <cstdint>
-#include "ExtrusionCalibration.hpp"
 #include "MsgDialog.hpp"
 #include "GUI_App.hpp"
 #include "Operations/PrinterOps.hpp"
@@ -643,12 +642,10 @@ void AMSMaterialsSetting::update_filament_editing(bool is_printing)
         m_button_confirm->Show(true);
     }
 
-    // A third-party tray owns its temp range; BBL RFID trays keep the read-only preset values.
-    // Only the OrcaSonar agent accepts the temp fields, so other agents stay read-only.
-    const bool is_orca_agent = obj && obj->printer_agent_id == ORCA_PRINTER_AGENT_ID;
+    // A third-party tray owns its temp range; RFID trays keep the read-only preset values.
     const bool can_edit = !is_printing || obj->allows_slot_edit_while_printing();
-    m_input_nozzle_min->Enable(m_is_third && can_edit && is_orca_agent);
-    m_input_nozzle_max->Enable(m_is_third && can_edit && is_orca_agent);
+    m_input_nozzle_min->Enable(m_is_third && can_edit);
+    m_input_nozzle_max->Enable(m_is_third && can_edit);
 
     if (!m_is_third) {
         m_tip_readonly->SetLabelText(wxEmptyString);
@@ -693,8 +690,6 @@ void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
     ams_filament_id = "";
     ams_setting_id = "";
     m_filament_selection = -1;
-    wxString k_text = "0.000";
-    wxString n_text = "0.000";
     m_filament_type = "";
     long nozzle_temp_min_int = 0;
     long nozzle_temp_max_int = 0;
@@ -721,41 +716,16 @@ void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
                                                nozzle_temp_max_int);
         }
 
-        // set k / n value
-        if (obj->supports_extrusion_cali() && obj->cali_version <= -1 && obj->get_printer_series() == PrinterSeries::SERIES_P1P) {
-            // set extrusion cali ratio
-            int cali_tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id); // as Bambu Studio
-
-            double k = 0.0;
-            try {
-                k_text.ToDouble(&k);
-            }
-            catch (...) {
-                ;
-            }
-
-            double n = 0.0;
-            try {
-                n_text.ToDouble(&n);
-            }
-            catch (...) {
-                ;
-            }
-            obj->command_extrusion_cali_set(cali_tray_id, "", "", k, n);
-        }
-        else if (obj->supports_extrusion_cali()) {
+        // A cleared slot goes back to the default pressure-advance entry.
+        if (obj->selects_pa_entry()) {
             PACalibIndexInfo select_index_info;
             int tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id); // as Bambu Studio (rack AMS: 28+slot / 37+slot)
-            if (is_virtual_tray()) {
+            if (is_virtual_tray())
                 tray_id = ams_id;
-                if (obj->is_bbl_agent_printer() && !obj->supports_per_tool_commands()) {
-                    tray_id = VIRTUAL_TRAY_DEPUTY_ID;
-                }
-            }
             select_index_info.tray_id = tray_id;
             select_index_info.ams_id = ams_id;
             select_index_info.slot_id = slot_id;
-            select_index_info.nozzle_diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
+            select_index_info.nozzle_diameter = slot_nozzle_diameter();
             select_index_info.cali_idx = -1;
             select_index_info.filament_id     = selected_ams_id;
             CalibUtils::select_PA_calib_result(select_index_info);
@@ -981,43 +951,11 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
         }
     }
 
-    //reset param
-    wxString k_text = m_input_k_val->GetTextCtrl()->GetValue();
-    wxString n_text = m_input_n_val->GetTextCtrl()->GetValue();
-
-    if (obj->supports_extrusion_cali() && obj->cali_version <= -1 && (obj->get_printer_series() != PrinterSeries::SERIES_X1) && !ExtrusionCalibration::check_k_validation(k_text)) {
-        wxString k_tips = wxString::Format(_L("Please input a valid value (K in %.1f~%.1f)"), MIN_PA_K_VALUE, MAX_PA_K_VALUE);
-        wxString kn_tips = wxString::Format(_L("Please input a valid value (K in %.1f~%.1f, N in %.1f~%.1f)"), MIN_PA_K_VALUE, MAX_PA_K_VALUE, 0.6, 2.0);
-        MessageDialog msg_dlg(nullptr, k_tips, wxEmptyString, wxICON_WARNING | wxOK);
-        msg_dlg.ShowModal();
-        return;
-    }
-
-    // set k / n value
+    // set the pressure-advance entry
     if (is_virtual_tray()) {
-        double k = 0.0;
-        try {
-            k_text.ToDouble(&k);
-        }
-        catch (...) {
-            ;
-        }
-        double n = 0.0;
-        try {
-            n_text.ToDouble(&n);
-        }
-        catch (...) {
-            ;
-        }
-
-        auto vt_tray = ams_id;
-        if (obj->is_bbl_agent_printer() && !obj->supports_per_tool_commands()) {
-            vt_tray = VIRTUAL_TRAY_DEPUTY_ID;
-        }
-
         if (obj->selects_pa_entry()) {
             PACalibIndexInfo select_index_info;
-            select_index_info.tray_id = vt_tray;
+            select_index_info.tray_id = ams_id;
             select_index_info.ams_id = ams_id;
             select_index_info.slot_id = 0;
             select_index_info.nozzle_diameter = slot_nozzle_diameter();
@@ -1034,28 +972,9 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
 
             CalibUtils::select_PA_calib_result(select_index_info);
         }
-        else if (obj->supports_extrusion_cali()) {
-            obj->command_extrusion_cali_set(vt_tray, "", "", k, n);
-        }
     }
     else {
         int cali_tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id); // as Bambu Studio
-        double k = 0.0;
-        try {
-            k_text.ToDouble(&k);
-        }
-        catch (...) {
-            ;
-        }
-
-        double n = 0.0;
-        try {
-            n_text.ToDouble(&n);
-        }
-        catch (...) {
-            ;
-        }
-
         if (obj->selects_pa_entry()) {
             PACalibIndexInfo select_index_info;
             select_index_info.tray_id = cali_tray_id;
@@ -1074,9 +993,6 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
             }
 
             CalibUtils::select_PA_calib_result(select_index_info);
-        }
-        else if (obj->supports_extrusion_cali()) {
-            obj->command_extrusion_cali_set(cali_tray_id, "", "", k, n);
         }
     }
     Close();
@@ -1182,36 +1098,21 @@ bool AMSMaterialsSetting::is_virtual_tray()
 
 float AMSMaterialsSetting::slot_nozzle_diameter() const
 {
-    const int tool = obj->is_opcp() ? obj->get_extruder_id_by_ams_id(std::to_string(ams_id)) : 0;
+    const int tool = obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
     return obj->GetExtderSystem()->GetNozzleDiameter(tool);
 }
 
 void AMSMaterialsSetting::update_widgets()
 {
-    if (obj && obj->is_opcp()) {
-        // An OPCP printer's slot takes an entry of its pressure-advance table, picked while it keeps one;
+    if (obj) {
+        // A slot takes an entry of the printer's pressure-advance table, picked while it keeps one;
         // its K and N are set only through that table (OPCP 05, print.extrusion_cali_sel).
         m_panel_normal->Show();
         m_panel_kn->Show(obj->selects_pa_entry());
     }
-    else if (obj && !obj->supports_extrusion_cali()) {
-        // No printer-side K/N records: do not offer them.
-        m_panel_normal->Show();
-        m_panel_kn->Hide();
-    }
-    else if (obj && obj->get_printer_series() == PrinterSeries::SERIES_X1 && obj->cali_version <= -1) {
-        // Low version firmware does not display k value
-        m_panel_kn->Hide();
-    }
     else if(is_virtual_tray()) // virtual tray
     {
-        if (obj)
-            m_panel_normal->Show();
-        else
-            m_panel_normal->Hide();
-        m_panel_kn->Show();
-    } else if (obj && (obj->ams_support_virtual_tray || obj->cali_version >= 0)) {
-        m_panel_normal->Show();
+        m_panel_normal->Hide();
         m_panel_kn->Show();
     } else {
         m_panel_normal->Show();
@@ -1474,10 +1375,10 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
     // installed printer preset.
     const std::string filament_printer_model = resolve_filament_printer_model(obj->printer_type, preset_bundle);
 
-    // Orca: an OPCP printer may report a valid tray_type with an empty tray_info_idx (OPCP 06), so
+    // A printer may report a valid tray_type with an empty tray_info_idx (OPCP 06), so
     // no preset matches the empty id. Match the generic preset by type before the loop below, which
     // then fills the temperature range and selects it.
-    if (preset_bundle && obj->is_opcp() && ams_filament_id.empty() && !m_filament_type.empty()) {
+    if (preset_bundle && ams_filament_id.empty() && !m_filament_type.empty()) {
         std::string generic_name;
         if (auto generic = PresetBundle::find_generic_preset_for_type(preset_bundle->filaments, m_filament_type, generic_name);
             generic != preset_bundle->filaments.end()) {
@@ -1933,13 +1834,6 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
         dlg.ShowModal();
     }
 
-    NozzleFlowType nozzle_flow_type = obj->GetExtderSystem()->GetNozzleFlowType(extruder_id);
-    NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
-    if (nozzle_flow_type != NozzleFlowType::NONE_FLOWTYPE)
-    {
-        nozzle_volume_type = NozzleVolumeType(nozzle_flow_type - 1);
-    }
-
     if (obj->cali_version >= 0) {
         // add default item
         PACalibResult default_item;
@@ -1959,12 +1853,9 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
         std::vector<PACalibResult> cali_history = this->obj->pa_calib_tab;
         for (auto cali_item : cali_history) {
             if (cali_item.filament_id == ams_filament_id) {
-                // Every table holds entries by tool, diameter and flow; legacy entries without a
-                // nozzle label still carry their volume type.
-                if (!obj->pa_entry_fits_tool(cali_item, extruder_id) ||
-                    (!obj->is_opcp() && cali_item.nozzle_volume_type != nozzle_volume_type)) {
+                // The printer's table holds every tool's and diameter's entries.
+                if (!obj->pa_entry_fits_tool(cali_item, extruder_id))
                     continue;
-                }
                 items.push_back(from_u8(cali_item.name));
                 m_pa_profile_items.push_back(cali_item);
             }

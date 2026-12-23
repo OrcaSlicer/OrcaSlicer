@@ -56,7 +56,6 @@
 #include "PrintOptionsDialog.hpp"
 #include "SafetyOptionsDialog.hpp"
 #include "AMSMaterialsSetting.hpp"
-#include "ExtrusionCalibration.hpp"
 #include "ReleaseNote.hpp"
 #include "Widgets/SwitchButton.hpp"
 #include "Widgets/AxisCtrlButton.hpp"
@@ -761,7 +760,6 @@ protected:
     // The open G-code console (GcodeConsoleDialog), which closes itself when another printer is selected.
     wxWeakRef<wxDialog> m_console;
 
-    ExtrusionCalibration *m_extrusion_cali_dlg{nullptr};
     PartSkipDialog       *m_partskip_dlg{nullptr};
 
     wxString     m_request_url;
@@ -855,7 +853,6 @@ protected:
     void on_ams_setting_click(SimpleEvent& event);
     void on_filament_edit(wxCommandEvent &event);
     void on_ext_spool_edit(wxCommandEvent &event);
-    void on_filament_extrusion_cali(wxCommandEvent &event);
     void on_ams_refresh_rfid(wxCommandEvent &event);
     void on_ams_selected(wxCommandEvent &event);
     void on_ams_guide(wxCommandEvent &event);

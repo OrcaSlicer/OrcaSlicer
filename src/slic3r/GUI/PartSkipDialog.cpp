@@ -439,7 +439,7 @@ void PartSkipDialog::DownloadPartsFile()
     m_target_paths.push_back("Metadata/model_settings.config");
     m_target_paths.push_back("Metadata/slice_info.config");
 
-    if (m_obj && m_obj->is_opcp()) {
+    if (m_obj) {
         DownloadOpcpPartsFile();
         return;
     }

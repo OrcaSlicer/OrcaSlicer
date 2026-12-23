@@ -860,7 +860,6 @@ wxString ams_unit_label(MachineObject* printer, int ams_id, int position);
 // A list of toolheads as reach text, e.g. "T1, T3" with contiguous runs as "T1–T3".
 wxString tool_reach_text(const std::vector<int>& tools, const char* separator = ", ");
 
-wxDECLARE_EVENT(EVT_AMS_EXTRUSION_CALI, wxCommandEvent);
 wxDECLARE_EVENT(EVT_AMS_LOAD, SimpleEvent);
 wxDECLARE_EVENT(EVT_AMS_UNLOAD, SimpleEvent);
 wxDECLARE_EVENT(EVT_AMS_SETTINGS, SimpleEvent);

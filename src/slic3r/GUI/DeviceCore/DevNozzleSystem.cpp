@@ -181,58 +181,19 @@ DevFirmwareVersionInfo DevNozzle::GetFirmwareInfo() const
 
 // ---- DevNozzle: location ----------------------------------------------------------------------------
 
-static const MachineObject* rack_owner(const std::weak_ptr<DevNozzleRack>& nozzle_rack)
-{
-    auto rack = nozzle_rack.lock();
-    return rack && rack->GetNozzleSystem() ? rack->GetNozzleSystem()->GetOwner() : nullptr;
-}
-
 int DevNozzle::GetLogicExtruderId() const
 {
-    int total_ext_count = GetTotalExtruderCount();
-
-    const bool is_bbl_vendor = is_bbl_agent_printer(rack_owner(m_nozzle_rack));
-    if (is_bbl_vendor) {
-        if (total_ext_count == 1) {
-            return LOGIC_UNIQUE_EXTRUDER_ID;
-        } else if (total_ext_count == 2) {
-            if (AtLeftExtruder()) {
-                return LOGIC_L_EXTRUDER_ID;
-            } else if (AtRightExtruder()) {
-                return LOGIC_R_EXTRUDER_ID;
-            }
-        }
-
-        assert(0);
-        return LOGIC_UNIQUE_EXTRUDER_ID;
-    }
-
-    // For some reason, BBL's logical extruder ID is inverted:
-    // physical extruder id = 0 (MAIN_EXTRUDER_ID) vs logical extruder id = 1 (LOGIC_R_EXTRUDER_ID)
-    // Likely because logical id reads from left to right (left = 0, right = 1)
-    // For generic N extruders, this inversion does not apply.
-    if (IsOnRack()) return INVALID_EXTRUDER_ID;
-    return m_nozzle_id;
+    // The rack feeds tool 0.
+    const int  tool = IsOnRack() ? MAIN_EXTRUDER_ID : m_nozzle_id;
+    const auto rack = m_nozzle_rack.lock();
+    // Only a two-tool preset orders its extruders apart from the tools.
+    if (!rack || GetTotalExtruderCount() != 2)
+        return tool;
+    return rack->GetNozzleSystem()->GetOwner()->get_preset_extruder_index(tool);
 }
 
 int DevNozzle::GetExtruderId() const
 {
-    const bool is_bbl_vendor = is_bbl_agent_printer(rack_owner(m_nozzle_rack));
-    if (is_bbl_vendor) {
-        int total_ext_count = GetTotalExtruderCount();
-        if (total_ext_count == 1) {
-            return MAIN_EXTRUDER_ID;
-        } else if (total_ext_count == 2) {
-            if (AtRightExtruder()) {
-                return MAIN_EXTRUDER_ID;
-            } else if (AtLeftExtruder()) {
-                return DEPUTY_EXTRUDER_ID;
-            }
-        }
-    
-        return MAIN_EXTRUDER_ID;
-    }
-
     return m_nozzle_id;
 }
 

@@ -82,7 +82,7 @@ namespace Slic3r { namespace GUI {
 
 wxString mapping_tray_label(const MachineObject* obj, int tray_id)
 {
-    if (!obj || obj->is_bbl_agent_printer())
+    if (!obj)
         return wxGetApp().transition_tridid(tray_id);
 
     const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
@@ -1129,7 +1129,6 @@ std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(MachineObject* obj)
     if (!obj) return m_tray_data;
     const auto& amsList = obj->GetFilaSystem()->GetAmsList();
     const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
-    const bool generic = !obj->is_bbl_agent_printer();
     for (auto ams_iter = amsList.begin(); ams_iter != amsList.end(); ams_iter++) {
         BOOST_LOG_TRIVIAL(trace) << "ams_mapping ams id " << ams_iter->first.c_str();
 
@@ -1142,13 +1141,11 @@ std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(MachineObject* obj)
             TrayData    td;
 
             td.id = ams_indx * AMS_TOTAL_COUNT + atoi(tray_data->id.c_str());
-            if (generic) {
-                const auto slot = std::make_pair(ams_indx, atoi(tray_data->id.c_str()));
-                const auto found = std::find_if(tray_map.begin(), tray_map.end(),
-                    [&slot](const auto& entry) { return entry.second == slot; });
-                if (found == tray_map.end()) continue;
-                td.id = found->first;
-            }
+            const auto slot = std::make_pair(ams_indx, atoi(tray_data->id.c_str()));
+            const auto found = std::find_if(tray_map.begin(), tray_map.end(),
+                [&slot](const auto& entry) { return entry.second == slot; });
+            if (found == tray_map.end()) continue;
+            td.id = found->first;
 
             if (!tray_data->is_exists) {
                 td.type = EMPTY;

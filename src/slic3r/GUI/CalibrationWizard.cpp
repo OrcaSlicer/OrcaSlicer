@@ -742,9 +742,8 @@ void PressureAdvanceWizard::on_cali_start()
 
     //std::string error_message;
     wxString wx_err_string;
-    // An X1-series printer and an OPCP printer run the automatic calibration themselves on
-    // print.extrusion_cali (OPCP 05, print.extrusion_cali).
-    if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO && (curr_obj->get_printer_series() == PrinterSeries::SERIES_X1 || curr_obj->is_opcp())) {
+    // The printer runs the automatic calibration itself on print.extrusion_cali (OPCP 05, print.extrusion_cali).
+    if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO) {
         X1CCalibInfos calib_infos;
         for (auto &item : selected_filaments) {
             int   nozzle_temp          = -1;
@@ -996,8 +995,8 @@ void PressureAdvanceWizard::on_cali_save()
             return;
         }
 
-        if (curr_obj->is_opcp() && m_cali_method == CalibrationMethod::CALI_METHOD_AUTO) {
-            // An OPCP printer's own calibration reports a result per slot. A printer that keeps a table
+        if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO) {
+            // The printer's own calibration reports a result per slot. A printer that keeps a table
             // (cali_version) stores them; one that does not stores none, so the user is given the values
             // to set at the printer (OPCP 05, Calibration).
             std::vector<PACalibResult> new_pa_cali_results;
@@ -1073,8 +1072,8 @@ void PressureAdvanceWizard::on_cali_save()
                     return;
 
                 CalibUtils::set_PA_calib_result({new_pa_cali_result}, false);
-            } else if (curr_obj->is_opcp()) {
-                // An OPCP printer that reports no cali_version keeps no table and takes no single-slot
+            } else {
+                // A printer that reports no cali_version keeps no table and takes no single-slot
                 // result (OPCP 05, Calibration), so the user is given the value to set on the printer.
                 auto  save_page   = static_cast<CalibrationPASavePage *>(save_step->page);
                 float new_k_value = 0.0f;
@@ -1091,36 +1090,6 @@ void PressureAdvanceWizard::on_cali_save()
                 back_preset_info(curr_obj, true);
                 show_step(start_step);
                 return;
-            } else {
-                auto  save_page   = static_cast<CalibrationPASavePage *>(save_step->page);
-                float new_k_value = 0.0f;
-                float new_n_value = 0.0f;
-                if (!save_page->get_p1p_result(&new_k_value, &new_n_value)) {
-                    return;
-                }
-
-                float                  nozzle_dia  = 0.4;
-                BedType                plate_type  = BedType::btDefault;
-                CalibrationPresetPage *preset_page = (static_cast<CalibrationPresetPage *>(preset_step->page));
-                preset_page->get_preset_info(nozzle_dia, plate_type);
-                std::map<int, Preset *> selected_filaments = get_cached_selected_filament(curr_obj);
-                if (selected_filaments.empty()) {
-                    BOOST_LOG_TRIVIAL(error) << "CaliPreset: get selected filaments error";
-                    return;
-                }
-                int         tray_id    = selected_filaments.begin()->first;
-                std::string setting_id = selected_filaments.begin()->second->setting_id;
-
-                int   nozzle_temp          = -1;
-                int   bed_temp             = -1;
-                float max_volumetric_speed = -1;
-                if (!get_preset_info(selected_filaments.begin()->second->config, plate_type, nozzle_temp, bed_temp, max_volumetric_speed)) {
-                    BOOST_LOG_TRIVIAL(error) << "CaliPreset: get preset info error";
-                    return;
-                }
-
-                curr_obj->command_extrusion_cali_set(tray_id, setting_id, "", new_k_value, new_n_value, bed_temp, nozzle_temp, max_volumetric_speed);
-
             }
 
             MessageDialog msg_dlg(nullptr, _L("Flow Dynamics Calibration result has been saved to the printer."), wxEmptyString, wxOK);
