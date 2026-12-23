@@ -582,11 +582,20 @@ TEST_CASE("A loaded slot", "[MoonrakerOpcp]")
     two.colors_gradient = false;
     CHECK(reported_spool(two)["ctype"] == 1);
 
-    // Only an empty slot has no colour.
     AmsTrayData black = spool(0);
-    black.tray_color  = GENERATE("00000000", "#000000", "");
+    black.tray_color  = "#000000";
     CHECK(reported_spool(black)["tray_color"] == "000000FF");
     CHECK(reported_spool(black)["cols"] == json({"000000FF"}));
+
+    AmsTrayData unknown = spool(0);
+    unknown.tray_color  = "";
+    CHECK(reported_spool(unknown)["tray_color"] == "00000000");
+    CHECK(reported_spool(unknown)["cols"] == json({"00000000"}));
+    // Without a name, zeros would say that the slot is empty.
+    unknown.tray_type     = "";
+    unknown.tray_info_idx = GENERATE("", "__unknown__");
+    CHECK(reported_spool(unknown)["tray_color"] == "000000FF");
+    CHECK(reported_spool(unknown)["cols"] == json({"000000FF"}));
 
     AmsTrayData clear = spool(0);
     clear.tray_color  = "#FFFFFF80";

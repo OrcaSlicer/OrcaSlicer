@@ -388,11 +388,11 @@ void add_tools(json& print, const PrinterState& state)
     print["device"]["nozzle"]   = {{"info", std::move(nozzles)}};
 }
 
-// All zeros is how OPCP says a slot is empty, so a loaded black spool is reported with its alpha.
-std::string spool_color(const std::string& color)
+// All zeros is an unknown colour. On a spool without a name they would say that the slot is empty, so that one is black.
+std::string spool_color(const std::string& color, bool named)
 {
     const std::string value = normalize_color_value(color);
-    return value == "00000000" ? "000000FF" : value;
+    return value == "00000000" && !named ? "000000FF" : value;
 }
 
 // A tray of a unit or a spool holder; an empty one has OPCP's empty form.
@@ -403,15 +403,17 @@ json tray_json(const std::string& id, const AmsTrayData& tray)
     if (!tray.has_filament)
         return out;
 
-    const std::string color = spool_color(tray.tray_color);
+    const std::string preset = tray.tray_info_idx == UNKNOWN_FILAMENT_ID ? std::string() : tray.tray_info_idx;
+    const bool        named  = !tray.tray_type.empty() || !preset.empty();
+    const std::string color  = spool_color(tray.tray_color, named);
     out["tray_type"]        = tray.tray_type;
-    out["tray_info_idx"]    = tray.tray_info_idx == UNKNOWN_FILAMENT_ID ? std::string() : tray.tray_info_idx;
+    out["tray_info_idx"]    = preset;
     out["tray_color"]       = color;
     const bool multi        = tray.tray_colors.size() > 1;
     json       cols         = json::array();
     if (multi)
         for (const std::string& each : tray.tray_colors)
-            cols.push_back(spool_color(each));
+            cols.push_back(spool_color(each, named));
     else
         cols.push_back(color);
     out["cols"]  = std::move(cols);
