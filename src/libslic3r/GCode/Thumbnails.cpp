@@ -580,7 +580,11 @@ std::pair<GCodeThumbnailDefinitionsList, ThumbnailErrors> make_and_check_thumbna
                         errors = enum_bitmask(errors | ThumbnailError::InvalidExt);
                     }
 
-                    thumbnails_list.emplace_back(std::make_pair(format, point));
+                    std::string view_str;
+                    std::getline(iss, view_str, '/');
+                    boost::trim(view_str);
+
+                    thumbnails_list.push_back({format, point, boost::iequals(view_str, "top")});
                 }
                 else
                     errors = enum_bitmask(errors | ThumbnailError::OutOfRange);
@@ -604,6 +608,15 @@ std::pair<GCodeThumbnailDefinitionsList, ThumbnailErrors> make_and_check_thumbna
         return make_and_check_thumbnail_list(thumbnails_value->value);
 
     return {};
+}
+
+std::string to_config_string(const ThumbnailDefinition &thumbnail)
+{
+    const auto &extensions = ConfigOptionEnum<GCodeThumbnailsFormat>::get_enum_names();
+    std::string str = Slic3r::format("%1%x%2%/%3%", thumbnail.size.x(), thumbnail.size.y(), extensions[int(thumbnail.format)]);
+    if (thumbnail.top_view)
+        str += "/top";
+    return str;
 }
 
 std::string get_error_string(const ThumbnailErrors& errors)

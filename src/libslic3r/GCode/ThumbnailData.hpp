@@ -42,6 +42,8 @@ struct ThumbnailsParams
 	bool 			transparent_background;
     int             plate_id;
     bool            use_plate_box{true};
+    // Straight down, with the whole plate filling the picture, instead of the isometric view of the models.
+    bool            top_view{false};
 };
 
 typedef std::function<ThumbnailsList(const ThumbnailsParams&)> ThumbnailsGeneratorCallback;
