@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <cassert>
 #include "libslic3r/calib.hpp"
+#include <wx/app.h>
 #include <wx/string.h>
 #include "libslic3r/CommonDefs.hpp"
 #include <cstdlib>
