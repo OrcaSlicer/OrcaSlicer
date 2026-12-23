@@ -345,7 +345,6 @@ private:
     std::vector<FilamentInfo>           m_ams_mapping_result;
     std::unordered_map<int, int>        m_nozzle_mapping_result; // cached rack print-dispatch mapping: filament/group id -> physical nozzle pos
     std::vector<int>                    m_filaments_map;
-    ::ComboBox*                         m_nozzle_selector{nullptr};
     size_t                              m_display_nozzle_count{0};
     long                                m_manual_mapping_generation{0};
     // True once the user actually picked a different AMS/slot address for a used
@@ -355,7 +354,6 @@ private:
     // Printer that manual selection belongs to, so a same-printer refresh can
     // keep it while a switch to another printer drops it.
     std::string                         m_filament_mapping_printer_id;
-    Label*                              m_empty_nozzle_notice{nullptr};
     std::shared_ptr<BBLStatusBarPrint>  m_status_bar;
     std::unique_ptr<Worker>             m_worker;
 
@@ -558,8 +556,6 @@ public:
     bool can_hybrid_mapping(MachineObject* obj_) const;
     ShowType get_filament_mapping_show_type(MachineObject* obj_, int fila_logic_id) const;
     void update_material_item_pos(MachineObject* obj_);
-    void configure_nozzle_selector(size_t nozzle_count);
-    void update_nozzle_filter();
     const std::vector<int>& nozzle_display_map() const;
     // The device tool of each logical tool of the print being sent (device_tool_map).
     std::vector<int> print_device_tool_map() const;
