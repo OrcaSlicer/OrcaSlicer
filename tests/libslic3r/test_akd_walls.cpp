@@ -310,6 +310,29 @@ TEST_CASE("AKD joins a single line to the walls where a part gets wider", "[AkdW
     CHECK_THAT(line_end, WithinAbs(loop_end, 0.05));
 }
 
+TEST_CASE("AKD narrows a single line with the part", "[AkdWalls]")
+{
+    AkdWallsParams params = default_params();
+    params.outer.max = params.inner.max = GENERATE(597079, 657079);
+    CAPTURE(params.outer.max);
+    // A blade that grows from nothing to 5 mm. The exact points matter: the medial axis starts with a very short edge.
+    const Point    tip(-39312945, 0), end(39978540, 2477859);
+    const AkdWalls walls = generate_akd_walls({ ExPolygon({ end, tip, Point(end.x(), -end.y()) }) }, params);
+
+    size_t lines = 0;
+    for_each_wall(walls, [&](const Arachne::ExtrusionLine &line) {
+        if (line.is_closed)
+            return;
+        ++lines;
+        for (const Arachne::ExtrusionJunction &junction : line.junctions) {
+            const double thickness = 2. * unscaled(end.y()) * double(junction.p.x() - tip.x()) / double(end.x() - tip.x());
+            CAPTURE(thickness);
+            CHECK_THAT(unscaled(junction.w), WithinAbs(std::max(thickness, unscaled(params.outer.min)), 0.07));
+        }
+    });
+    CHECK(lines == 1);
+}
+
 TEST_CASE("AKD widens the walls in a sharp tip", "[AkdWalls]")
 {
     const double degrees = GENERATE(18., 25.);

@@ -1093,6 +1093,13 @@ bool is_tip_end(const ExPolygon &gap, const Polylines &seams, double max_length)
     return length < max_length && gap.area() < 0.7 * length * seams.front().length();
 }
 
+// Polyline::clip_end() leaves the widths of the points it removes.
+void shorten(ThickPolyline &line, double distance)
+{
+    line.clip_end(distance);
+    line.width.resize(2 * line.points.size() - 2);
+}
+
 // Next to a seam the medial axis bends into a corner. Leads the end of the line to the seam instead.
 void lead_to_seam(ThickPolyline &line, const Polylines &seams, double max_width)
 {
@@ -1108,7 +1115,7 @@ void lead_to_seam(ThickPolyline &line, const Polylines &seams, double max_width)
     if (seam == nullptr)
         return;
     const double width = std::min(seam->length(), *std::max_element(line.width.begin(), line.width.end()));
-    line.clip_end(std::clamp(0.75 * width - nearest, 0., 0.45 * line.length()));
+    shorten(line, std::clamp(0.75 * width - nearest, 0., 0.45 * line.length()));
     const Point target = seam->length() < 1.5 * max_width ? middle_of(*seam) : line.last_point().projection_onto(*seam);
     if (target == line.last_point())
         return;
@@ -1172,7 +1179,7 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
         const double   most   = 0.3 * middle.length();
         for (const bool free : { ends_free[i].second, ends_free[i].first }) {
             if (free)
-                middle.clip_end(std::min(most, 0.5 * *std::max_element(middle.width.begin(), middle.width.end())));
+                shorten(middle, std::min(most, 0.5 * *std::max_element(middle.width.begin(), middle.width.end())));
             middle.reverse();
         }
         ExtrusionLine &line = out.emplace_back(0, true);
