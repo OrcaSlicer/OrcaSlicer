@@ -998,7 +998,7 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
      m_sizer_ams->Add(m_right_marea_panel, 0, wxEXPAND | wxLEFT, FromDIP(10));
 
      m_sizer_ams_v->Add(m_reset_btn, 0, wxALIGN_RIGHT);
-     m_sizer_ams_v->Add(m_sizer_ams, 0, wxEXPAND | wxBOTTOM, FromDIP(30));
+     m_sizer_ams_v->Add(m_sizer_ams, 0, wxEXPAND | wxBOTTOM, FromDIP(4));
      m_sizer_ams_v->AddStretchSpacer();
      m_sizer_ams_v->Add(m_ams_tips_msg_panel, 0, wxEXPAND | wxBOTTOM, FromDIP(10)); // Orca: wxBOTTOM (REF uses the wxEdge enum by mistake)
 
@@ -1035,6 +1035,11 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
                   : popup_width;
               const int popup_total_width = viewport_width + frame_padding;
               wxSize popup_size(popup_total_width, popup_height);
+
+              // Keep the popup inside the dialog where it fits, so that it doesn't stick out past the dialog's right edge.
+              const wxRect win = wxGetTopLevelParent(m_parent_item)->GetScreenRect();
+              if (popup_total_width <= win.GetWidth())
+                  show_pos.x = std::max(win.GetLeft(), std::min(show_pos.x, win.GetRight() - popup_total_width));
 
               // Keep placement independent from content overflow. A tile anchor outside the
               // display bounds must not make the scroll viewport as wide as the display.
