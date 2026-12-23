@@ -308,3 +308,40 @@ TEST_CASE("AKD widens the walls in a sharp tip", "[AkdWalls]")
             widest = std::max(widest, unscaled(junction.w));
     CHECK(widest > 0.5);
 }
+
+TEST_CASE("AKD walls keep their width opposite a junction and around a bend", "[AkdWalls]")
+{
+    // Walls of 2.0 that meet as a T and as an L.
+    const bool       bend = GENERATE(false, true);
+    const ExPolygons part = bend ?
+        ExPolygons{ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., 0.), Point::new_scale(12., 2.), Point::new_scale(2., 2.),
+                                Point::new_scale(2., 12.), Point::new_scale(0., 12.) }) } :
+        ExPolygons{ ExPolygon({ Point::new_scale(-12., 0.), Point::new_scale(12., 0.), Point::new_scale(12., 2.), Point::new_scale(1., 2.),
+                                Point::new_scale(1., 12.), Point::new_scale(-1., 12.), Point::new_scale(-1., 2.), Point::new_scale(-12., 2.) }) };
+    CAPTURE(bend);
+    AkdWallsParams params = akd_params(2);
+    params.max_gap = scaled<coord_t>(0.6);
+    const AkdWalls walls = generate_akd_walls(part, params);
+
+    CHECK(area_mm2(walls.gaps) + area_mm2(walls.inner_area) < 0.05);
+    // The inner walls on the straight side.
+    for (const Arachne::ExtrusionLine &line : walls.walls.back())
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            if (unscaled(junction.p.y()) < 0.9)
+                CHECK_THAT(unscaled(junction.w), WithinAbs(0.6, 0.02));
+}
+
+TEST_CASE("AKD inner walls go on through a joint with a part that has none", "[AkdWalls]")
+{
+    // Three struts, one a little too thin for the inner walls.
+    const ExPolygons part = union_ex(Polygons{
+        Polygon({ Point::new_scale(-0.58, 0.), Point::new_scale(0.58, 0.), Point::new_scale(0.58, 12.), Point::new_scale(-0.58, 12.) }),
+        Polygon({ Point::new_scale(0.33, -0.56), Point::new_scale(10.72, -6.56), Point::new_scale(11.35, -5.46), Point::new_scale(0.33, 0.9) }),
+        Polygon({ Point::new_scale(-0.33, 0.9), Point::new_scale(-11.35, -5.46), Point::new_scale(-10.72, -6.56), Point::new_scale(0., -0.37), Point::new_scale(0.4, -0.6), Point::new_scale(0.4, 0.9) }) });
+    REQUIRE(part.size() == 1);
+    const AkdWalls walls = generate_akd_walls(part, akd_params(2));
+
+    REQUIRE(walls.walls.size() == 2);
+    CHECK(walls.walls.back().size() == 1);
+    CHECK(area_mm2(walls.gaps) < 0.1);
+}

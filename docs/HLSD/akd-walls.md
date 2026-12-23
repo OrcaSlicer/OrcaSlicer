@@ -76,6 +76,11 @@ calm:
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the
   thickness between them.
 - Widths are averaged over one spacing, so a wall bends to its new position.
+- Opposite a junction, or outside a bend, a wall sees along the other part, which looks like room for infill. Between two
+  thin parts such a side keeps their width, unless something faces it a little further on. Otherwise the wall would
+  bend back to nominal there and open a strip for gap infill.
+- Where the wall count changes at a corner, the width does too, for the same reason as below. Tapered around the corner,
+  the wall would leave the next one too little room to go on.
 - Where a thin part joins one with room for infill, its walls keep their width up to the corner, as a smaller one would
   open a gap between them, and are nominal right after it. The corner of the centerline is where the lines of both
   widths cross, and the wall has two junctions there, one for each width. At a corner flatter than 40 degrees that
@@ -85,6 +90,7 @@ calm:
   before they turn, by the depth of all the walls, so those facing them stay wide until there or up to their own corner.
 
 The centerline is then an offset of the contour by half the width at each vertex (`variable_offset_inner_ex()`), which
-takes a second width for the edge that leaves a corner.
+takes a second width for the edge that leaves a corner. In turn the widths of a wall are read along each of its edges,
+from the side of the area that the edge runs along.
 Where the two sides of a loop come closer than the minimum width, an opening removes them. Corners keep a high
 miter limit through this, since a rounded tip is material lost.
