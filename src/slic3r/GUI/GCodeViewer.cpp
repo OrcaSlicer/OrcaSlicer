@@ -1182,8 +1182,9 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
         const float text_bottom = text_y + text_height;
         const float row_bottom = last ? text_bottom + half_spacing :
             0.5f * (text_bottom + IM_FLOOR(text_bottom + style.ItemSpacing.y));
-        const ImRect row_bounds(ImVec2(pane_bounds.Min.x, row_top), ImVec2(text_right, row_bottom));
+        const ImRect row_bounds(ImVec2(pane_bounds.Min.x + style.WindowBorderSize, row_top), ImVec2(text_right, row_bottom));
         row_top = row_bottom;
+        const float rounding = 3.f * m_scale;
 
         // The row includes the side padding beyond ImGui's normal text clip rectangle.
         ImGui::PushClipRect(pane_bounds.Min, pane_bounds.Max, false);
@@ -1206,10 +1207,10 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
         if (sticky || id == m_selected_line_id) {
             ImVec4 color = ImGuiWrapper::COL_ORANGE_LIGHT;
             color.w = sticky && hovered ? 0.40f : (m_is_dark ? 0.25f : 0.18f);
-            ImGui::GetWindowDrawList()->AddRectFilled(row_bounds.Min, row_bounds.Max, ImGui::GetColorU32(color));
+            ImGui::GetWindowDrawList()->AddRectFilled(row_bounds.Min, row_bounds.Max, ImGui::GetColorU32(color), rounding);
         }
         if (id == curr_line_id)
-            ImGui::GetWindowDrawList()->AddRect(row_bounds.Min, row_bounds.Max, ImGui::GetColorU32(SELECTION_RECT_COLOR));
+            ImGui::GetWindowDrawList()->AddRect(row_bounds.Min, row_bounds.Max, ImGui::GetColorU32(SELECTION_RECT_COLOR), rounding);
         if (sticky)
             ImGui::RenderArrow(ImGui::GetWindowDrawList(),
                 ImVec2(text_right - style.WindowPadding.x - ImGui::GetFontSize(), text_y),
