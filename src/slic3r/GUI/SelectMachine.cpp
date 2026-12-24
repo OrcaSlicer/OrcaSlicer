@@ -6744,6 +6744,7 @@ void PrintOption::enable(bool en)
         m_printoption_item->enable(en);
 
         m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor(en ? "#363636" : "#6B6B6B"));
+        m_printoption_title->Refresh(); // wxStaticText does not repaint on a colour change
     }
 }
 
