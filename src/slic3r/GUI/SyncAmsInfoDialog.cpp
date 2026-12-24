@@ -1359,7 +1359,7 @@ bool SyncAmsInfoDialog::do_ams_mapping(MachineObject *obj_)
         std::string ams_array;
         std::string ams_array2;
         std::string mapping_info;
-        get_ams_mapping_result(obj_, ams_array, ams_array2, mapping_info);
+        get_ams_mapping_result(ams_array, ams_array2, mapping_info);
         sync_ams_mapping_result(m_ams_mapping_result);
         if (ams_array.empty()) {
             reset_ams_material();
@@ -1444,13 +1444,11 @@ void SyncAmsInfoDialog::show_thumbnail_page()
     m_pages->SetMaxSize(wxSize(SyncAmsInfoDialogWidth, -1));
 }
 
-bool SyncAmsInfoDialog::get_ams_mapping_result(const MachineObject *obj, std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info)
+bool SyncAmsInfoDialog::get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "m_ams_mapping_result.size:" << m_ams_mapping_result.empty();
     if (m_ams_mapping_result.empty())
         return false;
-
-    const bool is_bbl_vendor = is_bbl_agent_printer(obj);
 
     bool valid_mapping_result = true;
     int  invalid_count        = 0;
@@ -1518,11 +1516,6 @@ bool SyncAmsInfoDialog::get_ams_mapping_result(const MachineObject *obj, std::st
                     // convert #RRGGBB to RRGGBBAA
                     mapping_item["sourceColor"] = m_filaments[k].color;
                     mapping_item["targetColor"] = m_ams_mapping_result[k].color;
-                    // The legacy v0 mapping array encodes an external spool as -1, a BBL-firmware
-                    // contract. A generic printer keeps the virtual tray id (255 - extruder) so the
-                    // payload still says which extruder's external slot was mapped.
-                    if (is_bbl_vendor && (tray_id == VIRTUAL_TRAY_MAIN_ID || tray_id == VIRTUAL_TRAY_DEPUTY_ID)) { tray_id = -1; }
-
                     /*new ams mapping data*/
                     try {
                         if (m_ams_mapping_result[k].ams_id.empty() || m_ams_mapping_result[k].slot_id.empty()) { // invalid case

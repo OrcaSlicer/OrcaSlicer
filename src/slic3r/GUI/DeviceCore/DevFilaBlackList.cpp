@@ -15,7 +15,6 @@
 
 #include "DevFilaBlackList.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
-#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "DevFilaSystem.h"
 #include "DevManager.h"
@@ -341,8 +340,7 @@ void check_filaments_printable(const DevFilaBlacklist::CheckFilamentInfo& check_
     if (!physical_extruder_map_op) { return; }
 
     const std::optional<int> preset_extruder = DevFilaBlacklist::preset_extruder_index(
-        obj->effective_printer_agent_id(), physical_extruder_map_op->values,
-        obj->get_extruder_id_by_ams_id(std::to_string(check_info.ams_id)));
+        physical_extruder_map_op->values, obj->get_extruder_id_by_ams_id(std::to_string(check_info.ams_id)));
     if (!preset_extruder) { return; }
     const int extruder_idx = *preset_extruder;
 
@@ -400,10 +398,8 @@ void check_filaments_printable(const DevFilaBlacklist::CheckFilamentInfo& check_
     }
 }
 
-std::optional<int> DevFilaBlacklist::preset_extruder_index(const std::string& agent_id, const std::vector<int>& physical_extruder_map, int tool)
+std::optional<int> DevFilaBlacklist::preset_extruder_index(const std::vector<int>& physical_extruder_map, int tool)
 {
-    if (!agent_id.empty() && agent_id != BBL_PRINTER_AGENT_ID)
-        return std::nullopt;
     const auto it    = std::find(physical_extruder_map.begin(), physical_extruder_map.end(), tool);
     const int  index = it != physical_extruder_map.end() ? int(it - physical_extruder_map.begin()) : tool;
     if (index < 0 || index >= int(physical_extruder_map.size()))

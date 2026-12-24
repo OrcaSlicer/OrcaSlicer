@@ -5,14 +5,16 @@
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <pybind11/gil.h>
 #include <pybind11/pytypes.h>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "catch2/matchers/catch_matchers.hpp"
-#include "catch2/matchers/catch_matchers_floating_point.hpp"
+#include "catch2/matchers/catch_matchers_string.hpp"
 #include "python_test_support.hpp"
 
 #include <pybind11/embed.h>
@@ -60,54 +62,6 @@ private:
 
 } // namespace
 
-class MoonrakerParserProbe : public MoonrakerPrinterAgent
-{
-public:
-    using MoonrakerPrinterAgent::parse_nozzle_diameter;
-
-    explicit MoonrakerParserProbe(std::string log_dir) : MoonrakerPrinterAgent(std::move(log_dir)) {}
-};
-
-TEST_CASE("Moonraker parses nozzle diameter from configfile settings", "[MoonrakerPrinterAgent]")
-{
-    const auto response = nlohmann::json::parse(R"({
-        "result": {
-            "status": {
-                "configfile": {
-                    "settings": {
-                        "extruder": {
-                            "nozzle_diameter": 0.6
-                        }
-                    }
-                }
-            }
-        }
-    })");
-
-    CHECK_THAT(MoonrakerParserProbe::parse_nozzle_diameter(response), Catch::Matchers::WithinAbs(0.6f, 1e-4f));
-}
-
-TEST_CASE("Moonraker parses nozzle diameter from raw config and tolerates missing data", "[MoonrakerPrinterAgent]")
-{
-    const auto raw_config_response = nlohmann::json::parse(R"({
-        "result": {
-            "status": {
-                "configfile": {
-                    "config": {
-                        "extruder": {
-                            "nozzle_diameter": "0.8"
-                        }
-                    }
-                }
-            }
-        }
-    })");
-    const auto missing_response = nlohmann::json::object();
-
-    CHECK_THAT(MoonrakerParserProbe::parse_nozzle_diameter(raw_config_response), Catch::Matchers::WithinAbs(0.8f, 1e-4f));
-    CHECK_THAT(MoonrakerParserProbe::parse_nozzle_diameter(missing_response), Catch::Matchers::WithinAbs(0.0f, 1e-6f));
-}
-
 // why: an agent without a Bambu-dialect translation must refuse these commands before any network or wx path.
 TEST_CASE("default AMS commands report not supported", "[MoonrakerPrinterAgent]")
 {
@@ -116,15 +70,6 @@ TEST_CASE("default AMS commands report not supported", "[MoonrakerPrinterAgent]"
     CHECK(agent.command_ams_refresh_rfid("dev", 123, 1, 0, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(agent.command_ams_calibrate("dev", 1, 2, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(agent.command_ams_select_tray("dev", "123", 3, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-}
-
-TEST_CASE("Moonraker light name matching", "[MoonrakerPrinterAgent]")
-{
-    CHECK(moonraker_is_light_name("caselight"));
-    CHECK(moonraker_is_light_name("LED_STRIP"));
-    CHECK_FALSE(moonraker_is_light_name("beeper"));
-    CHECK(moonraker_is_light_name("FLASHLIGHT_SWITCH"));
-    CHECK(moonraker_is_light_name("MODLELIGHT_SWITCH"));
 }
 
 TEST_CASE("Moonraker webcam selection skips disabled webcams and prefers the first enabled one",
@@ -195,10 +140,10 @@ TEST_CASE("Moonraker webcam selection reports no webcam and malformed structure"
 // UNIT - handle_request's not-supported default.
 // The agent is the only thing that knows what it can translate, so an untranslated
 // command has to say so instead of returning success and letting the UI believe the
-// control worked. Guards the inverse too: the pushing namespace is genuinely
-// satisfied by the websocket status stream, and it re-fires from the keepalive timer
-// roughly once a second, so it must stay a success or it would raise a dialog on a
-// timer. Only branches that touch neither the network nor wx are exercised.
+// control worked. Guards the inverse too: a pushall asks for a report and a start is
+// satisfied by the websocket status stream. The keepalive timer repeats the pushall,
+// so it must stay a success or it would raise a dialog on a timer. Only branches that
+// touch neither the network nor wx are exercised.
 // ===========================================================================
 TEST_CASE("Moonraker reports untranslated commands as not supported", "[MoonrakerPrinterAgent]")
 {
@@ -409,6 +354,42 @@ TEST_CASE("an agent's destruction waits for a fetch started by its worker during
     destroyer.join();
     CHECK(g_deferred_destroy_returned.load());
     CHECK(g_deferred_fetch_running.load() == 0);
+}
+
+TEST_CASE("Only Y turns on a printer that is not CoreXY and Z goes out as given", "[PrinterAgent]")
+{
+    class RecordingAgent : public BBLPrinterAgent
+    {
+    public:
+        nlohmann::json print; // of the last command sent
+
+        int send_message_to_printer(std::string /*dev_id*/, std::string json_str, int /*qos*/, int /*flag*/) override
+        {
+            print = nlohmann::json::parse(json_str).at("print");
+            return BAMBU_NETWORK_SUCCESS;
+        }
+    };
+    RecordingAgent agent;
+
+    const auto [axis, is_core_xy, sign] = GENERATE(table<std::string, bool, int>({
+        {"Z", false, 1},
+        {"Z", true, 1},
+        {"Y", false, -1},
+        {"Y", true, 1},
+        {"X", false, 1},
+    }));
+    CAPTURE(axis, is_core_xy);
+    const std::string move = "G1 " + axis + (sign > 0 ? "10.0" : "-10.0") + " F900";
+
+    REQUIRE(agent.command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, true, 1, true) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.print.at("dir") == sign);
+
+    REQUIRE(agent.command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, false, 2, true) == BAMBU_NETWORK_SUCCESS);
+    CHECK_THAT(agent.print.at("param").get<std::string>(), Catch::Matchers::ContainsSubstring(move));
+
+    // What an agent sends that does not have a form of its own.
+    REQUIRE(agent.IPrinterAgent::command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, false, 3, true) == BAMBU_NETWORK_SUCCESS);
+    CHECK_THAT(agent.print.at("param").get<std::string>(), Catch::Matchers::ContainsSubstring(move));
 }
 
 // ===========================================================================

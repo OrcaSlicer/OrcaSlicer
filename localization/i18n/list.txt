@@ -132,7 +132,6 @@ src/slic3r/GUI/ActionRegistry.cpp
 src/slic3r/GUI/ActionReplayDialog.cpp
 src/slic3r/GUI/AgentActivityPanel.cpp
 src/slic3r/GUI/AMSMaterialsSetting.cpp
-src/slic3r/GUI/ExtrusionCalibration.cpp
 src/slic3r/GUI/AmsMappingPopup.cpp
 src/slic3r/GUI/AMSSetting.cpp
 src/slic3r/GUI/BBLTopbar.cpp

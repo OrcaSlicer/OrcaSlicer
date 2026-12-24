@@ -1292,7 +1292,8 @@ bool OrcaPrinterAgent::supports_feature(const std::string& dev_id, const std::st
     return read_capabilities(dev_id, [&feature](const OrcaDeviceCapabilities& capabilities) {
         if (feature == "fms")
             return capabilities.fms;
-        if (feature == "filament_slots")
+        // OPCP gates slot editing on support_filament_slots alone, so a print does not stop it.
+        if (feature == "filament_slots" || feature == "support_filament_setting_inprinting")
             return capabilities.filament_slots;
         if (feature == "filament_mapping")
             return capabilities.filament_mapping;

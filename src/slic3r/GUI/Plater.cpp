@@ -7294,15 +7294,11 @@ void Sidebar::on_bed_type_change(BedType bed_type)
  *
  * Return Value:
  * - Map key encoding:
- *   - Bambu virtual trays: 0x10000 + vt_tray.id for the leading slot, vt_tray.id for the others.
- *     Bambu's fixed pair is 255 (main) / 254 (secondary).
- *   - Bambu AMS trays: 0x10000 + (ams_id * 4 + slot_id) (main extruder), or (ams_id * 4 + slot_id) (secondary)
- *   - Generic (non-Bambu) trays carry no 0x10000 offset: every external slot keeps its own virtual
- *     tray id (255 -> extruder 0, 254 -> 1, ...), and their units are not four slots wide, so their
- *     trays index by a cumulative lane count across units instead of ams_id * 4 + slot_id
- *   - The 0x10000 flag indicates the main/right extruder (Bambu only)
- * - Map value: DynamicPrintConfig with filament properties (id, type, color, etc.). A generic
- *   (non-Bambu) value also carries device_tray_extruder_id, the device tool the slot belongs to.
+ *   - Virtual trays: their own virtual tray id (255 -> extruder 0, 254 -> 1, ...), plus 0x10000 for
+ *     the leading slot while a Bambu preset is selected
+ *   - AMS trays: opcp_slot_key(ams_id, slot_id)
+ * - Map value: DynamicPrintConfig with filament properties (id, type, color, etc.). Without a Bambu
+ *   preset it also carries device_tray_extruder_id, the device tool the slot belongs to.
  *
  * @param obj The MachineObject representing the connected printer (nullable)
  * @return Map of tray indices to filament configurations
@@ -7340,8 +7336,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         tray_config.set_key_value("filament_colour", new ConfigOptionStrings{into_u8(wxColour("#" + tray.color).GetAsString(wxC2S_HTML_SYNTAX))});
         tray_config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
         tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
-        tray_config.set_key_value("filament_exist", new ConfigOptionBools{tray.is_exists});
-        tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{tray.is_slot_placeholder});
+        tray.write_sync_flags(tray_config, is_bbl_vendor);
         // Transient (never persisted) per-extruder association of a generic slot, so the sync and
         // the slicing per-extruder grouping keep the real extruder instead of the legacy left/right
         // buckets. Bambu entries omit it and keep the legacy key-only convention. It is stripped
@@ -7405,84 +7400,23 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         }
     }
 
-    auto get_ams_name = [](int ams_id, int slot_id)->std::string {
-        if (ams_id >= 0 && ams_id < 64) { // includes rack AMS ids (0x10..), as Bambu Studio
-            char slot_name = slot_id + '1';
-            return std::string(1, 'A' + ams_id) + std::string(1, slot_name);
-        } else if (ams_id >= 128 && ams_id < 153) {
-            return "HT-" + std::string(1, 'A' + (ams_id - 128));
-        } else {
-            assert(false);
-        }
-        return std::string();
-    };
-
-    // An OPCP printer's slots are named by their unit's position, as the mapping popup and the
-    // Device tab name them, and each lane goes with a tool it reaches that the printer reports (OPCP
-    // 06, Units; OPCP 04, More than 15 tools). A lane whose tool is not known yet, or that reaches no
-    // reported tool, is left out rather than filed under the first tool.
-    const bool opcp = obj->is_opcp();
-
+    // Slots are named by their unit's position, as the mapping popup and the Device tab name them, and
+    // each lane goes with a tool it reaches that the printer reports (OPCP 06, Units; OPCP 04, More than
+    // 15 tools). A lane whose tool is not known yet, or that reaches no reported tool, is left out
+    // rather than filed under the first tool.
     auto list = obj->GetFilaSystem()->GetAmsList();
     for (auto ams : list) {
         int ams_id   = std::stoi(ams.first);
-        if (opcp) {
-            for (auto tray : ams.second->GetTrays()) {
-                const int  slot_id = std::stoi(tray.first);
-                const auto tool    = obj->opcp_sync_tool(ams_id, slot_id);
-                if (!tool)
-                    continue;
-                filament_ams_list.emplace(opcp_slot_key(ams_id, slot_id),
-                                          build_tray_config(*tray.second,
-                                                            obj->GetFilaSystem()->GetSlotLabelByPosition(ams_id, slot_id).ToStdString(),
-                                                            std::to_string(ams_id), std::to_string(slot_id), *tool));
-            }
-            continue;
-        }
-        // Only Bambu's left/right grouping uses the main-extruder key offset.
-        int extruder = is_bbl_vendor && !ams.second->GetExtruderId() ? 0x10000 : 0;
-        // Prefer the binding the device reports; a unit bound to several tools has no single
-        // association, so fall back to the installed extruder as before.
-        const auto bound_extruder = ams.second->GetUniqueBindedExtruderId();
-        const int  tray_extruder  = bound_extruder ? *bound_extruder : ams.second->GetExtruderId();
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": AMS unit %1% extruder %2% trays %3%")
-            % ams_id % tray_extruder % ams.second->GetTrays().size();
-        // Bambu units are four slots wide; a generic unit reports its own lane count and its trays
-        // carry a cumulative lane index. The AMS map is keyed by string id, so count preceding units
-        // numerically to keep this the same index the parser and the agent use.
-        int generic_tray_base = 0;
-        if (!is_bbl_vendor) {
-            for (const auto& other : list) {
-                if (std::stoi(other.first) < ams_id)
-                    generic_tray_base += static_cast<int>(other.second->GetTrays().size());
-            }
-        }
-        size_t inserted_trays = 0;
-        size_t rejected_trays = 0;
         for (auto tray : ams.second->GetTrays()) {
-            int  slot_id = std::stoi(tray.first);
-            const int tray_index = is_bbl_vendor ? ams_id * 4 + slot_id : generic_tray_base + slot_id;
-            const int key = extruder + tray_index;
-            auto inserted = filament_ams_list.emplace(key,
-                                      build_tray_config(*tray.second, get_ams_name(ams_id, slot_id), std::to_string(ams_id), std::to_string(slot_id),
-                                                        tray_extruder));
-            if (inserted.second) {
-                ++inserted_trays;
-            } else {
-                ++rejected_trays;
-                const auto &existing = inserted.first->second;
-                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": AMS insert collision key %1% incoming_ams %2% incoming_slot %3% incoming_extruder %4% existing_origin %5% existing_ams %6% existing_slot %7% existing_extruder %8% existing_type %9% existing_id %10%")
-                    % key % ams_id % slot_id % tray_extruder
-                    % (virtual_slot_keys.count(key) ? "virtual" : "ams")
-                    % existing.opt_string("ams_id", 0u)
-                    % existing.opt_string("slot_id", 0u)
-                    % (existing.has("device_tray_extruder_id") ? existing.opt_int("device_tray_extruder_id") : -1)
-                    % existing.opt_string("filament_type", 0u)
-                    % existing.opt_string("filament_id", 0u);
-            }
+            const int  slot_id = std::stoi(tray.first);
+            const auto tool    = obj->opcp_sync_tool(ams_id, slot_id);
+            if (!tool)
+                continue;
+            filament_ams_list.emplace(opcp_slot_key(ams_id, slot_id),
+                                      build_tray_config(*tray.second,
+                                                        obj->GetFilaSystem()->GetSlotLabelByPosition(ams_id, slot_id).ToStdString(),
+                                                        std::to_string(ams_id), std::to_string(slot_id), *tool));
         }
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": AMS unit %1% tray inserts accepted %2% rejected %3%")
-            % ams_id % inserted_trays % rejected_trays;
     }
 
     // Diagnostic: dump the final output map (origin, key, identity/data flags) so parser output can

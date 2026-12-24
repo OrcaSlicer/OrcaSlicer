@@ -54,6 +54,10 @@ private:
     bool             m_valid = false;
 };
 
+// Display position of the half clicked on the left/right tool switch, which sends 1 for its left
+// half and 0 for its right.
+inline int display_index_of_switch_half(int half) { return half == 0 ? 1 : 0; }
+
 inline ToolDisplayOrder::ToolDisplayOrder(std::vector<int> display_to_tool)
     : m_display_to_tool(std::move(display_to_tool))
 {

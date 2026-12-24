@@ -5,9 +5,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <initializer_list>
 #include <ios>
-#include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -22,18 +23,20 @@
 #include <libslic3r/AppConfig.hpp>
 #include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/DeviceCore/DevExtruderSystem.h>
+#include <slic3r/GUI/DeviceCore/DevFilaSystem.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceCore/DevSelectedPreset.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
-#include <slic3r/Utils/CrealityPrintAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/MoonrakerOpcp.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 
 #include "device_answers.hpp"
+#include "moonraker_agent_access.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -95,23 +98,13 @@ public:
 };
 
 // A Moonraker-family agent with the id of the agent it stands for. The Snapmaker and Creality agents
-// build their status message with this code and override none of what the device layer asks of the
-// live agent, so only the Creality unit reader, which is static, is called on its class.
+// build their reports with this code and override none of what the device layer asks of the live agent.
 class GenericAgent final : public MoonrakerPrinterAgent
 {
 public:
     explicit GenericAgent(std::string id) : MoonrakerPrinterAgent(""), m_id(std::move(id)) {}
     AgentInfo get_agent_info() override { return {m_id, "Recorded agent", "1.0", "recorded agent"}; }
-
-    using MoonrakerPrinterAgent::AmsTrayData;
-    using MoonrakerPrinterAgent::apply_ams_payload;
-    using MoonrakerPrinterAgent::collect_extruder_status;
-    using MoonrakerPrinterAgent::dispatch_status;
-    using MoonrakerPrinterAgent::make_ams_payload;
-    using MoonrakerPrinterAgent::make_external_slots;
-    using MoonrakerPrinterAgent::print_task_config_trays;
-    using MoonrakerPrinterAgent::resolve_preset_tray_ids;
-    using MoonrakerPrinterAgent::update_status_cache;
+    using MoonrakerPrinterAgent::build_external_payload;
 
 private:
     std::string m_id;
@@ -214,36 +207,21 @@ struct RecordedPrinter
     }
 
 private:
-    // The status message the agent builds from the printer's objects, then the units it reads.
+    // The spools the agent has read, then its report of them and the printer's objects.
     void play_generic(GenericAgent& generic)
     {
-        generic.update_status_cache(report.at("status"));
-        generic.dispatch_status(object->get_dev_id());
-
-        std::vector<GenericAgent::AmsTrayData> trays;
-        int                                    units = 0;
-        if (report.contains("snapmaker_filament_status")) {
-            // One direct spool per extruder, with no unit, and the tray ids resolved as the commit does.
-            int max_lane_index = 0;
-            REQUIRE(GenericAgent::print_task_config_trays(report.at("snapmaker_filament_status"), trays, max_lane_index));
-            GenericAgent::resolve_preset_tray_ids(trays);
-            GenericAgent::apply_ams_payload(object, "", false, generic.collect_extruder_status(), false, json::array(), 0, 0,
-                                            GenericAgent::make_external_slots(trays));
-            return;
+        // The recordings have no config, so each tool gets the nozzle its object names, or else the usual one.
+        const json&           status = report.at("status");
+        std::set<std::string> objects;
+        json                  settings = json::object();
+        for (const auto& item : status.items()) {
+            objects.insert(item.key());
+            if (item.key().rfind("extruder", 0) == 0)
+                settings[item.key()] = {{"nozzle_diameter", item.value().value("nozzle_diameter", 0.4)}};
         }
-        if (report.contains("cfs_boxs_info")) {
-            std::vector<CrealityPrintAgent::CFSSlot> slots;
-            std::string                              error;
-            REQUIRE(CrealityPrintAgent::parse_cfs_response(report.at("cfs_boxs_info").get<std::string>(), slots, units, error));
-            trays = CrealityPrintAgent::cfs_trays(slots, units, nullptr);
-        }
-        if (units == 0)
-            return;
-        // The pull-mode commit, with no presets to match the spools to and the agent's default storage state.
-        const auto payload = GenericAgent::make_ams_payload(units, static_cast<int>(trays.size()) - 1, trays,
-                                                            std::vector<std::string>(units));
-        GenericAgent::apply_ams_payload(object, "", false, generic.collect_extruder_status(), false, payload.ams_array,
-                                        payload.ams_exist_bits, payload.tray_exist_bits);
+        MoonrakerPrinterAgentTestAccess::describe(generic, std::move(objects), std::move(settings));
+        MoonrakerPrinterAgentTestAccess::store_spools(generic, report);
+        MoonrakerPrinterAgentTestAccess::report(generic, object->get_dev_id(), status);
     }
 };
 
@@ -301,57 +279,34 @@ void check_recorded_answers(const std::string& name)
 TEST_CASE("A repeated Moonraker full snapshot keeps reported external holders", "[DeviceManager][Moonraker]")
 {
     RecordedPrinter printer("moonraker-one-tool", false);
-    auto&           agent  = *static_cast<GenericAgent*>(printer.agent.get());
-    MachineObject&  object = *printer.object;
-    agent.update_status_cache(printer.report.at("status"));
+    auto*           agent = dynamic_cast<GenericAgent*>(printer.agent.get());
+    REQUIRE(agent != nullptr);
+    MachineObject& object = *printer.object;
+    printer.play();
 
-    // A reported id-only holder is unknown. The full snapshot carries the latest external-slot
-    // report, so two telemetry pushes leave it unknown rather than replacing it with a placeholder.
-    GenericAgent::apply_ams_payload(&object, "", false, agent.collect_extruder_status(), false, json::array(), 0, 0,
-                                    json::array({json{{"id", "255"}}}));
-    agent.dispatch_status(object.get_dev_id());
     REQUIRE(object.vt_slot.size() == 1);
-    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
-    CHECK_FALSE(object.vt_slot[0].is_empty);
-    agent.dispatch_status(object.get_dev_id());
-    REQUIRE(object.vt_slot.size() == 1);
-    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
-    CHECK_FALSE(object.vt_slot[0].is_empty);
-
-    // A reported empty holder stays empty and non-placeholder across pushes too.
-    GenericAgent::apply_ams_payload(&object, "", false, agent.collect_extruder_status(), false, json::array(), 0, 0,
-                                    json::array({json{{"id", "255"},
-                                                      {"tray_info_idx", ""},
-                                                      {"tray_type", ""},
-                                                      {"tray_color", "00000000"},
-                                                      {"tag_uid", "0000000000000000"}}}));
-    agent.dispatch_status(object.get_dev_id());
-    agent.dispatch_status(object.get_dev_id());
-    REQUIRE(object.vt_slot.size() == 1);
-    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
-    CHECK(object.vt_slot[0].is_empty);
-}
-
-TEST_CASE("Pull-mode external slot growth marks unreported slots synthetic", "[DeviceManager][Moonraker]")
-{
-    MachineObject object(nullptr, nullptr, "test", "pull-mode", "127.0.0.1");
-    const std::map<int, json> extruders{{0, json::object()}, {1, json::object()}};
-
-    // Tool 0's reported id-only holder stays unknown; tool 1 has no reported holder, so the grown
-    // slot is synthetic.
-    GenericAgent::apply_ams_payload(&object, "", false, extruders, false, json::array(), 0, 0,
-                                    json::array({json{{"id", "255"}}}));
-    REQUIRE(object.vt_slot.size() == 2);
-    CHECK(object.vt_slot[0].id == "255");
-    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
-    CHECK_FALSE(object.vt_slot[0].is_empty);
-    CHECK(object.vt_slot[1].id == "254");
-    CHECK(object.vt_slot[1].is_slot_placeholder);
-
-    // A refresh that reports no external holders leaves every extruder slot synthetic again.
-    GenericAgent::apply_ams_payload(&object, "", false, extruders, false, json::array(), 0, 0, json::array());
     CHECK(object.vt_slot[0].is_slot_placeholder);
-    CHECK(object.vt_slot[1].is_slot_placeholder);
+
+    // First report an unnamed spool, then a confirmed empty holder. Store each
+    // once and send two full reports without reading the filament again.
+    MoonrakerOpcp::AmsTrayData tray;
+    tray.extruder_id = 0;
+    for (const bool present : {true, false}) {
+        tray.has_filament = present;
+        agent->build_external_payload({tray}, true);
+
+        for (int i = 0; i < 2; ++i) {
+            CAPTURE(present, i);
+            const int pushes = object.m_push_count;
+            MoonrakerPrinterAgentTestAccess::report(*agent, object.get_dev_id(), printer.report.at("status"));
+            REQUIRE(object.m_push_count == pushes + 1);
+            REQUIRE(object.vt_slot.size() == 1);
+            CHECK(object.vt_slot[0].id == "255");
+            CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
+            CHECK(object.vt_slot[0].is_empty == !present);
+            CHECK_FALSE(object.vt_slot[0].is_tray_info_ready());
+        }
+    }
 }
 
 TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu translation", "[DeviceManager][answers]")
@@ -388,10 +343,8 @@ TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu trans
 
 TEST_CASE("The device layer's answers for each recorded printer are as stored", "[DeviceManager][answers]")
 {
-    // Moonraker, Snapmaker and Creality recordings are omitted until those agents are migrated to
-    // canonical OPCP; their fixtures are retained in tests/data/device_reports.
     const std::string name = GENERATE(as<std::string>{}, "opcp-one-tool-six-lane-box", "opcp-five-tools", "bambu-x1c-three-ams-and-ht",
                                       "bambu-p1s-ams", "bambu-a1-ams-lite", "bambu-h2d-ams-and-ht", "bambu-h2c-four-ams-and-ht",
-                                      "bambu-a2l-ams-lite-and-ht");
+                                      "bambu-a2l-ams-lite-and-ht", "moonraker-one-tool", "snapmaker-u1-four-tools", "creality-k2-pro-cfs");
     check_recorded_answers(name);
 }

@@ -607,9 +607,9 @@ int CalibrationPresetPage::get_extruder_id_by_tray_id(int tray_id)
         }
     }
 
-    int ams_id = -1, slot_id = -1, unused_tray_id = -1; // decoded from the printer's tray map
+    int ams_id = -1, slot_id = -1;
     if (curr_obj)
-        get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id, unused_tray_id);
+        get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id);
     if (m_ams_id_to_extruder_id_map.find(ams_id) != m_ams_id_to_extruder_id_map.end()) {
         return m_ams_id_to_extruder_id_map[ams_id];
     }
@@ -986,13 +986,13 @@ int CalibrationPresetPage::unit_slot_count(const std::string& ams_id) const
         if (!ams_id.empty())
             ams_id_int = std::stoi(ams_id);
     } catch (...) {}
-    // Every tool's spool holder is an external slot on an OPCP printer, 255 down (OPCP 06, Slot identity).
+    // Every tool's spool holder is an external slot, 255 down (OPCP 06, Slot identity).
     const bool spool_holder = ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) ||
-                              (curr_obj && curr_obj->is_opcp() && curr_obj->is_opcp_spool_holder(ams_id_int));
+                              (curr_obj && curr_obj->is_opcp_spool_holder(ams_id_int));
     if (spool_holder)
         return 1;
-    if (curr_obj && curr_obj->is_opcp()) {
-        // An OPCP unit has as many lanes as its topology gives it, from 1 to 64 (OPCP 06, Units).
+    if (curr_obj) {
+        // A unit has as many lanes as its topology gives it, from 1 to 64 (OPCP 06, Units).
         const DevTopologyUnit* unit = curr_obj->GetFilaSystem()->GetTopologyUnit(ams_id_int);
         return unit ? unit->lane_count : 4;
     }
@@ -1541,8 +1541,7 @@ bool CalibrationPresetPage::is_filament_in_blacklist(int tray_id, Preset* preset
 
     int ams_id;
     int slot_id;
-    int out_tray_id;
-    get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id, out_tray_id);
+    get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id);
 
     if (wxGetApp().app_config->get("skip_ams_blacklist_check") != "true") {
         DevFilaBlacklist::CheckFilamentInfo check_info;
@@ -2283,7 +2282,7 @@ void CalibrationPresetPage::sync_ams_info(MachineObject* obj)
 {
     if (!obj) return;
 
-    // keyed by tray id, as Bambu Studio sync_ams_info (rack AMS slots are 28+slot / 37+slot)
+    // keyed by tray id
     std::map<int, DynamicPrintConfig> full_filament_ams_list = CalibUtils::build_filament_ams_list(obj);
     for (auto &[key, tray_config] : full_filament_ams_list) {
         // main/deputy and extra virtual slots (e.g. H3C 247..253) are always selectable external spools
@@ -2687,20 +2686,10 @@ void CalibrationPresetPage::update_multi_extruder_filament_combobox(const std::s
 
     // main/deputy or an extra virtual slot (e.g. H3C 247..253)
     const bool is_vt_id = curr_obj ? curr_obj->is_vt_slot_id(ams_id) : devPrinterUtil::IsVirtualSlot(ams_id);
-    // Every tool's spool holder is an external slot on an OPCP printer, 255 down (OPCP 06, Slot identity).
+    // Every tool's spool holder is an external slot, 255 down (OPCP 06, Slot identity).
     const bool spool_holder = ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) ||
-                              (curr_obj && curr_obj->is_opcp() && curr_obj->is_opcp_spool_holder(ams_id_int));
+                              (curr_obj && curr_obj->is_opcp_spool_holder(ams_id_int));
     int item_size = unit_slot_count(ams_id);
-    if (curr_obj && !curr_obj->is_opcp()) {
-        item_size = is_vt_id ? 1 : 4;
-        if (!is_vt_id) {
-            if (auto ams_item = curr_obj->GetFilaSystem()->GetAmsById(ams_id))
-                item_size = ams_item->GetSlotCount();
-        }
-        if (ams_id_int >= 128 && ams_id_int < 153) { // N3S
-            item_size = 1;
-        }
-    }
     FilamentComboBoxList& pickers = nozzle_id == 0 ? m_main_filament_comboBox_list : m_deputy_filament_comboBox_list;
     ensure_filament_combobox_rows(m_multi_exutrder_filament_list_panel, nozzle_id == 0 ? m_main_ams_items_sizer : m_deputy_ams_items_sizer,
                                   pickers, nozzle_id == 0 ? CALI_TEMPLATE_SLOT_NUM : 0, item_size);
@@ -2765,20 +2754,10 @@ void CalibrationPresetPage::update_filament_combobox(std::string ams_id)
 
     // main/deputy or an extra virtual slot (e.g. H3C 247..253)
     const bool is_vt_id = curr_obj ? curr_obj->is_vt_slot_id(ams_id) : devPrinterUtil::IsVirtualSlot(ams_id);
-    // Every tool's spool holder is an external slot on an OPCP printer, 255 down (OPCP 06, Slot identity).
+    // Every tool's spool holder is an external slot, 255 down (OPCP 06, Slot identity).
     const bool spool_holder = ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) ||
-                              (curr_obj && curr_obj->is_opcp() && curr_obj->is_opcp_spool_holder(ams_id_int));
+                              (curr_obj && curr_obj->is_opcp_spool_holder(ams_id_int));
     int item_size = unit_slot_count(ams_id);
-    if (curr_obj && !curr_obj->is_opcp()) {
-        item_size = is_vt_id ? 1 : 4;
-        if (!is_vt_id) {
-            if (auto ams_item = curr_obj->GetFilaSystem()->GetAmsById(ams_id))
-                item_size = ams_item->GetSlotCount();
-        }
-        if (ams_id_int >= 128 && ams_id_int < 153) { // N3S
-            item_size = 1;
-        }
-    }
     ensure_filament_combobox_rows(m_filament_list_panel, m_filament_fgSizer, m_filament_comboBox_list, 0, item_size);
 
     for (int i = 0; i < int(m_filament_comboBox_list.size()); i++) {

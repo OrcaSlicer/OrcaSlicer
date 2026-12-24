@@ -480,13 +480,8 @@ void FanControlNew::command_control_fan()
     if (m_current_speed < 0 || m_current_speed > 10) { return; }
 
     if (m_obj) {
-        // An OPCP printer sets every fan with print.set_fan, as Bambu's multi-tool printers do.
-        if (m_obj->supports_per_tool_commands()) {
-            m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
-        } else {
-            int speed = floor(m_current_speed * float(25.5));
-            m_obj->GetFan()->command_control_fan(m_part_id, speed);
-        }
+        // Every fan is set with print.set_fan.
+        m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
         post_event();
     }
 }
@@ -850,8 +845,8 @@ void FanControlPopupNew::update_fan_data(MachineObject *obj)
         return;
     }
 
-    if (!obj->GetFan()->GetAirDuctData().modes.empty()) {
-        update_fan_data(obj->GetFan()->GetAirDuctData());
+    if (const AirDuctData data = obj->GetFan()->GetFanPanelData(); !data.modes.empty()) {
+        update_fan_data(data);
     } else {
         int cooling_fan_speed = round(obj->GetFan()->GetCoolingFanSpeed() / float(25.5));
         int big_fan1_speed    = round(obj->GetFan()->GetBigFan1Speed() / float(25.5));

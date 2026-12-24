@@ -6,11 +6,13 @@ agent implements those operations for a particular printer ecosystem. The agent 
 Bambu, Moonraker-based printers, built-in integrations, and Python-provided integrations to use the
 same application workflow without making the GUI understand every printer protocol.
 
-The current boundary is an adapter boundary around the existing application contract. In particular,
-some request fields and message payloads still use the Bambu-shaped representation that existing
-`MachineObject` and `DeviceManager` code consumes. The printer agent is responsible for translating
-that representation into the protocol spoken by its printer. `BBLPrinterAgent` accepts both the
-existing Bambu-shaped outbound payloads and supported OPCP-shaped commands. Its outgoing preparation
+The boundary carries one representation, the Orca Printing Communication Protocol (OPCP). The device layer
+builds OPCP commands and reads OPCP reports whatever the printer is, and each printer agent converts between
+OPCP and the protocol its printer speaks. OPCP has no command for a few functions, such as the nozzle rack;
+the device layer builds commands of its own for those, and a printer that does not know one refuses it.
+
+`BBLPrinterAgent` converts in both directions. `to_opcp_envelopes()` turns a Bambu printer's messages into
+OPCP ones before the device layer sees them. Its outgoing preparation, `translate_outgoing_document()`,
 translates deterministic fields (AMS load/unload and slot edit fields, calibration table rows and the
 top-level flow calibration slot, and Orca filament ids) to Bambu wire form, and resolves BBL
 calibration tray ids from the addressed printer's session topology where a canonical command omits
@@ -18,15 +20,11 @@ them. Explicit wire values, including -1 sentinels, are preserved; a calibration
 required context or topology is missing is rejected rather than sent partially translated. Stateless
 translation still removes negative table-row `cali_idx` values and rewrites filament ids even when
 tray resolution is deferred; only required tray resolution is skipped there or rejected on the send
-path. This is an intentional compatibility constraint of the current design; the interface is not yet
-a neutral printer protocol.
+path.
 
-The v1 dialect migration path is deliberately narrow. `DeviceManager` currently speaks the Bambu JSON
-dialect because that is the payload shape already used throughout the command and state workflow. The
-v1 `OrcaPrinterAgent` also accepts that Bambu dialect: its outgoing preparation keeps the payload
-unchanged after gating, its report path reads camera and manifest state but forwards the original
-report payload, and it adapts only the few typed commands OPCP needs, keeping the compatibility code in
-the agent rather than spreading it through `DeviceManager` or the agent interface.
+`OrcaPrinterAgent` has little to convert, because its printers speak OPCP themselves. Its outgoing
+preparation keeps the payload unchanged after gating, its report path reads camera and manifest state but
+forwards the original report payload, and it adapts only a few typed commands.
 
 On the wire, `OrcaPrinterAgent` speaks the Orca Printing Communication Protocol (OPCP), the protocol
 OrcaSlicer, printers and the OrcaCloud gateway use with each other. The agent speaks it with a printer
@@ -38,13 +36,6 @@ conformance traces are in `docs/OPCP/`, a git submodule of
 to move it to the latest specification. How the Orca agent speaks OPCP, from the requests it sends on its
 own and the payloads it rewrites to where it departs from the specification, is in
 [The Orca printer agent](orca-printer-agent.md).
-
-The eventual direction is for `DeviceManager` to produce an Orca JSON dialect. The Bambu agent already
-owns the deterministic outgoing OPCP field translation and the session-topology calibration tray
-resolution, and will own the full translation from Orca JSON to Bambu's protocol once the remaining
-fields move to the agent boundary. `OrcaPrinterAgent` already forwards most payloads unchanged; the
-remaining Bambu-shaped compatibility handling can then be removed without changing the command callers
-or the rest of the agent workflow.
 
 ## Components
 
@@ -159,10 +150,9 @@ current printer. With nothing connected, the Print dialog lists the preset's age
 and the Send dialog, with no remembered printer either, picks the first of them, so both default to the
 preset's agent when it has a printer online.
 
-The Device page draws a printer by its own agent (`MachineObject::is_bbl_agent_printer()`), not the
-preset's vendor, where the decision is about the printer's data, protocol or layout; the printer's own
-agent is used only with the setting on and a printer that names one. Decisions about the preset's own
-layout, such as how its extruders map to the printer's tools, still read the preset's vendor.
+The Device page draws a printer from what it reports and what its capability manifest offers, not from its
+agent or the preset's vendor. Decisions about the preset's own layout, such as how its extruders map to the
+printer's tools, still read the preset's vendor.
 
 With `use_printer_agents` on, the Print dialog (for the plate, not a file on the printer) and the
 Send to printer storage dialog decide with `print_gate()` (`DevSyncCompat.h`) from the printer's
@@ -261,12 +251,11 @@ connection at a time. Three places enforce it: `DeviceManager::set_selected_mach
 previous printer before it connects the new one, `NetworkAgent::set_printer_agent()` disconnects the
 outgoing agent whenever another one goes live, and `GUI_App::restart_networking()` disconnects a
 selected printer of another agent before the rebuild. `DeviceManager::get_print_target()` returns the
-printer Prepare prints to and syncs from, the connected printer. Four places assume the one connection:
+printer Prepare prints to and syncs from, the connected printer. Three places assume the one connection:
 
 - `DeviceManager::get_my_machine()` filters by the live agent;
 - `restart_networking()` disconnects `get_selected_machine()`, not every printer in `get_connected_machines()`;
-- `DeviceManager::record_user_last_machine()` and `last_connected_printers` store one `dev_id`, overwriting the last;
-- `is_bbl_agent_selected_printer()` reads the global selection, not the printer a widget shows.
+- `DeviceManager::record_user_last_machine()` and `last_connected_printers` store one `dev_id`, overwriting the last.
 
 Discovery is not tied to the active agent. See [Discovery](#discovery).
 
@@ -372,11 +361,12 @@ Device-layer requests leave through one funnel, `MachineObject::publish_json`. I
 a device whose connection type is `lan` and the cloud relay otherwise; a request never falls back from
 one path to the other. It refuses with `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` a request for a device whose
 owning agent is not the active one. In the other direction the agent hands messages to the device layer
-through its message callbacks, one for the LAN and one for the cloud relay, in the dialect the device
-layer reads: `MachineObject::parse_opcp_json` is the single report entry for both contracts and
-selects native OPCP or the compatible legacy stream once from the connection's identity. The agent
-may adapt a message on the way and may keep one to itself: the Orca agent forwards the printer's
-messages unchanged and keeps the Cloud relay's refusals to itself.
+through its message callbacks, one for the LAN and one for the cloud relay, as OPCP messages, which is
+all the device layer reads: `MachineObject::parse_json()` is the single entry for reports and replies.
+The agent may adapt a message on the way and may keep one to itself: the Orca agent forwards the
+printer's messages unchanged and keeps the Cloud relay's refusals to itself, the Bambu agent converts its
+printer's messages to OPCP, and the agents of Klipper printers write OPCP messages themselves
+([Klipper printers](#klipper-printers)).
 
 ### Error catalogues
 
@@ -411,8 +401,7 @@ up, and the access code as well when the printer-connected callback reports a cl
 Orca agent reports only the LAN event, so a printer it reaches through the Cloud receives none of these.
 
 The typed `command_*` methods are the application-facing convenience layer. The six generic defaults
-currently implemented by `IPrinterAgent` construct the existing JSON dialect and route through the
-same message path:
+currently implemented by `IPrinterAgent` build a command and route it through the same message path:
 
 | Method | Default operation |
 | --- | --- |
@@ -427,10 +416,11 @@ These are compatibility defaults for common printer workflows, not a guarantee t
 implements every command identically. An agent can override a method when its protocol needs another
 operation. For example, a Klipper configuration may use `BED_MESH_CALIBRATE` instead of `G29`.
 
-The device layer passes the printer's own `fun` capability bits as flags: `command_go_home()` receives
-bit 32 (homing by `back_to_center`), `command_set_bed()` bit 39 (bed temperature by `set_bed_temp`), and
-`command_axis_control()` bit 38, which the default ignores. An agent may decide from its own knowledge
-instead; the Orca agent ignores the bed flag and follows the printer's capability manifest.
+`command_go_home()`, `command_set_bed()` and `command_axis_control()` take a flag that says whether the
+printer has a command of its own for the operation. No report tells the device layer that, so it passes
+false, and an agent decides from its own knowledge; the Orca agent ignores the flags and follows the
+printer's capability manifest. The device page sets a nozzle temperature with `print.set_nozzle_temp`, which
+names the tool, and calls `command_set_nozzle()` nowhere.
 
 The remaining common command methods default to `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` because their
 existing behavior is vendor-specific or has no portable implementation:
@@ -445,11 +435,12 @@ The methods remain on the common interface so an agent that supports them can ov
 An agent refuses a request it cannot carry with one of two codes in the Orca range:
 `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` (−7010) when it has no translation for the command, and
 `ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE` (−7020) when a translation exists but this printer lacks the
-capability. The device layer turns either into a dialog that tells the user which of the two it is, so no
-list of unsupported commands is kept outside the agents. Before building the commands that load, unload,
-read or edit a filament slot, change the AMS settings, control the AMS, or stop drying automatically,
-the device layer also asks the owning agent `supports_command(dev_id, command)` and refuses locally with
-the same dialog. Which typed commands the Orca agent overrides, which requests it refuses and how it
+capability. The agents of Klipper printers report the second case in the command's reply instead
+([Commands](#commands)). The device layer turns either code into a dialog that tells the user which of the
+two it is, so no list of unsupported commands is kept outside the agents. Before building the commands that
+load, unload, read or edit a filament slot, change the AMS settings, control the AMS, or stop drying
+automatically, the device layer also asks the owning agent `supports_command(dev_id, command)` and refuses
+locally with the same dialog. Which typed commands the Orca agent overrides, which requests it refuses and how it
 rewrites the rest is in [The Orca printer agent](orca-printer-agent.md).
 
 `sequence_id` remains part of the command contract because `DeviceManager` creates and tracks it as
@@ -472,6 +463,99 @@ the agent's choice.
 
 A build with the `ORCA_PRINTER_COMM_LOG` option, which is on by default, records what every agent
 exchanges with printers and clouds; see [Printer communication capture](printer-comm-log.md).
+
+## Klipper printers
+
+The Moonraker agent reaches a Klipper printer through Moonraker, over HTTP and a websocket. The Creality,
+Snapmaker and Qidi agents derive from it. Creality and Qidi add their own way to read the filament and to
+start a print, Snapmaker its camera.
+
+A Klipper printer does not speak OPCP, so `MoonrakerOpcp` translates: Klipper's state into OPCP messages,
+and OPCP's commands into G-code or Moonraker calls. It is a set of plain functions over one struct,
+`PrinterState`, and has no network, lock, wx or `MachineObject`, so that it can be tested without a
+printer. The agent fills that struct and sends what the functions return. The printer's state reaches the
+device layer only in an OPCP message; discovery and the connect callbacks tell it of the printer and the
+connection.
+
+### Reports
+
+`PrinterState` holds the Klipper objects as last reported, the printer's object list and configuration,
+the slots of the last filament read, and what other requests told: storage, webcam, thumbnail, model and
+Moonraker's version. The agent subscribes to the objects over the websocket, and reads the object list and
+the configuration again before each subscription, since a restart of Klipper can change both.
+
+A report is the capability manifest, when it differs from the last one sent, and then a full
+`print.push_status`. The manifest comes unasked, and first because the status depends on it. A stream
+update, a filament read and a heartbeat only ask for a report. It is built on the main thread at the moment
+it is delivered, from the state of that moment, so an older report never follows a newer one. An agent
+without a queue function for the main thread builds it on the calling thread. A connection to another
+printer, a disconnect and the end of the agent invalidate the reports still queued.
+
+- **Tools** are numbered from 0 without gaps, in the order of Klipper's extruder numbers, so `extruder4` can
+  be tool 1. Commands and filament lanes are matched through Klipper's own names and numbers. OPCP's status
+  holds 15 tools, so a printer with more reports tool 0 alone, and only the topology lists them all.
+- **Errors** have one `print_error` code each: a cancelled print, a failed print, a Klipper that is shut down
+  or has a configuration error, and one that Moonraker cannot reach. Klipper's text is the `message`; a
+  cancel and a Klipper that cannot be reached have none. An error the user dismissed is reported as 0 until
+  it changes.
+- **While Klipper is away** the last readings stay. While it starts they are replaced by what it tells,
+  except by a temperature of 0 °C, which it reports until it has measured one. `homed_axes` is empty in both
+  cases, and with a configuration error. A Klipper that is shut down still tells its axes, and they are
+  reported as it tells them.
+- **A Klipper that goes away** is most often restarting. So a printer whose state is known is reported as
+  while Klipper starts: the job as last read and no error, also when Klipper was shut down before. That
+  Klipper cannot be reached is reported at the fourth subscription Moonraker refuses in one connection,
+  after about 8 s, and at the first when the printer's state was never read. It then stays until Klipper
+  answers, also through a new connection.
+- **Fans** are recognised by name, because Klipper lets the owner name them. The manifest offers the
+  auxiliary and the chamber fan only when one is found, and never a fan that Klipper runs by itself.
+
+### Filament
+
+The slots come from the first source that has any: the Creality CFS or the Qidi Box on those agents, then
+Moonraker's lane data (AFC, Happy Hare), Happy Hare's own object, Klipper's object for a CFS, and
+`print_task_config`, which tells of one spool per tool. Lane data with no filament loaded gives way to
+either object after it when that reports filament, and is used when neither does. The Qidi agent asks only
+for its Box. Every report carries the slots whole, as `ams` and `vir_slot` with a spool holder for each
+reported tool. An empty slot has OPCP's empty form. A holder the printer does not report carries its `id`
+and the synthetic `tray_slot_placeholder` marker. A box is named after its source, and the topology in
+the manifest says which tools it feeds.
+
+`FilamentSyncMode` says who starts a read:
+
+- **Subscription**, with `use_printer_agents` on: the status stream reads the filament in the background when
+  it connects and then about every 10 s. The slots are matched to presets and stored on the main thread,
+  which owns the presets, and a report follows.
+- **Pull**, with the setting off, and always on the Creality agent: the app calls `fetch_filament_info()`
+  and reads the device right after it returns, when a report through the message callback would not have
+  arrived. So before it returns, the agent hands its messages straight to `MachineObject::parse_json()`:
+  the version when the device has none, the manifest and the status. An ordinary report follows, so that an
+  older one still queued does not have the last word.
+
+A pull reads the filament, then the printer's status when the agent has none yet, and then hands its
+messages over. It does so whenever the printer answered any of its requests, be it with an error, or its
+filament was found: stock Creality firmware takes uploads and starts prints on its own ports and may not
+offer Moonraker's status, while the print and send dialogs wait for a report. When nothing answered,
+nothing is handed over, because any message marks the printer connected.
+
+The manifest is also handed over directly before a printer is reported connected, so that the dialogs a
+connection opens know its model and tools.
+
+### Commands
+
+`MoonrakerOpcp::command()` decides what a request does, from one table that `supports_command()` answers
+from as well, whatever the connected printer has. A command outside the table returns
+`ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED`. One in the table that this printer cannot carry out, such as a fan it
+lacks or extruding during a print, is answered with `result` −19 and a reason, and nothing is sent to the
+printer.
+
+The reply to a command that is sent waits for Moonraker's answer and carries Klipper's own text when it
+refuses. A command that went out whole but got no answer counts as accepted, since the printer may have run
+it. Pause, resume and stop go out one at a time, in order, to the printer they were given for, also after a
+disconnect or a switch to another printer. When the agent ends, those that still wait are not sent and are
+answered as when the printer cannot be reached. The emergency stop does not wait for them.
+
+A name the printer's owner chose goes into G-code only when it consists of letters, digits, `_`, `-` and `.`.
 
 ## Discovery
 
@@ -632,7 +716,7 @@ Model identity is separate from printer-agent ownership. `MachineObject::printer
 saved or preset-derived value, but `printer_model_advertised` marks whether the model was actually
 reported by the printer. Saved and manually supplied values are not proof of the connected model.
 Agents must provide a printer-reported model in binding and discovery responses, or leave it empty;
-Moonraker also accepts a model reported by `/server/info`.
+Moonraker also accepts a model reported by `/server/info`, which its capability manifest then names.
 
 `DevPrinterConfigUtil` resolves reported IDs and names using installed vendor models and legacy
 protocol aliases to obtain a canonical model ID; ambiguous aliases are not resolved. An empty report
@@ -644,11 +728,18 @@ is optional: the user is warned, but model compatibility does not block printing
 Send to such a printer are blocked when its agent differs from the preset's (see
 [Printing and sending to another agent's printer](#printing-and-sending-to-another-agents-printer)).
 
+A capability manifest that names no model makes no claim either, unless the agent answers
+`supports_feature(dev_id, "printer_identity")` with true. That says the agent has read the printer's own
+description, so the printer has no model to report, and `MachineObject::apply_capability_manifest()` clears
+the model, its advertised mark and the reported id. The agents of Klipper printers answer true for the
+connected printer once they have read `/server/info`: most Klipper printers name no model there, and the one
+taken from the preset must not pass for theirs. Every other built-in agent answers false.
+
 The agents resolve a reported model against the installed vendors and leave `printer_type` empty when
 none knows it, so `MachineObject::reported_printer_model` keeps the id as the printer reported it; such a
 printer counts as an unknown model, not an unidentified one. It is cleared whenever the model stops
-counting as advertised (a model taken from a preset, the Bambu C11 fallback, or a change of owning agent),
-so a stale report never offers a switch.
+counting as advertised (a model taken from a preset, the Bambu C11 fallback, such a manifest without a
+model, or a change of owning agent), so a stale report never offers a switch.
 
 With `use_printer_agents` off, model sync does not choose a printer or nozzle preset for an unknown
 model. With it on, a sync started by hand can switch to, or install, the printer's own preset and
@@ -732,8 +823,9 @@ frame, and gives up after 5 s without data on connect or read, so a stalled stre
 RTSP runs over TCP. A stream whose first frame is narrower than 320 px counts as a failure.
 
 The Bambu agent's printers take the Bambu camera path instead. It chooses LAN or remote streaming from
-the `ipcam` fields `MachineObject` parses (`liveview`, `rtsp_url`, `tutk_server`); no other agent's
-camera reads them.
+what the agent tells through `get_private_transport_state()`, which `MachineObject` reads after each report
+(`refresh_private_transport_state()`), and from the report's `ipcam.rtsp_url`. That state describes Bambu's
+own transports, so it is no part of the OPCP report, and other agents have none.
 
 Cloud URL and connection requests are routed through `NetworkAgent` to the cloud provider selected for
 the device. Local URL requests are routed to the active printer agent. The distinction keeps cloud
@@ -743,9 +835,7 @@ account services device-scoped while preserving the current one-LAN-agent/one-pr
 
 The printer-agent boundary intentionally preserves several existing application contracts:
 
-- Bambu-shaped JSON is still the shared command representation, with `BBLPrinterAgent` translating the
-  deterministic outgoing OPCP fields to Bambu wire form and resolving calibration tray ids from the
-  addressed printer's session topology;
+- OPCP is the shared representation of commands and reports, and only the agents know another one;
 - existing network status codes are reused, with Orca-specific unsupported/capability errors added
   in the Orca-reserved range;
 - `MachineObject` remains the shared device-state model;
@@ -753,10 +843,8 @@ The printer-agent boundary intentionally preserves several existing application 
 - Python plugins use the existing capability and pybind11 registration system.
 
 The agent abstraction is therefore responsible for containing vendor differences, not for pretending
-that all vendor protocols are identical. The planned Orca JSON dialect is the protocol-neutral command
-model for the `DeviceManager`/agent boundary. Once it is introduced, Bambu-specific translation remains
-inside the Bambu agent and the Orca agent's compatibility handling for the Bambu-shaped contract can be
-removed as a self-contained cleanup.
+that all vendor protocols are identical. A printer that lacks a function says so in its capability manifest,
+and the agent refuses the commands it cannot carry.
 
 ## Main implementation locations
 
@@ -765,6 +853,10 @@ removed as a self-contained cleanup.
   cloud camera contract
 - [`NetworkAgent`](../../src/slic3r/Utils/NetworkAgent.hpp) — façade and dispatch between active agents
 - [`NetworkAgentFactory`](../../src/slic3r/Utils/NetworkAgentFactory.hpp) — built-in and Python agent registry
+- [`MoonrakerPrinterAgent`](../../src/slic3r/Utils/MoonrakerPrinterAgent.cpp) — connection, status stream,
+  filament reads and delivery for Klipper printers
+- [`MoonrakerOpcp`](../../src/slic3r/Utils/MoonrakerOpcp.hpp) — Klipper's state as OPCP, and OPCP's commands
+  for Klipper
 - [`DeviceManager`](../../src/slic3r/GUI/DeviceCore/DevManager.cpp) — device ownership, filtering, and
   stale-response checks
 - [`PrinterAgentPluginCapability`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp)

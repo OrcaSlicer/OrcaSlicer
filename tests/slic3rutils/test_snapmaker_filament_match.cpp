@@ -457,8 +457,8 @@ TEST_CASE("Missing, short or malformed multi-colour records fall back to the sin
 }
 
 // Orca: an empty head and a loaded head that reports NONE name no preset. Both leave
-// tray_info_idx empty, which build_ams_payload turns into a placeholder, so the sync keeps the
-// project filament there instead of painting it in the firmware's default white.
+// tray_info_idx and the material empty, so the sync keeps the project filament there
+// instead of painting it in the firmware's default white.
 TEST_CASE("An empty or unnamed U1 toolhead names no preset", "[Snapmaker]")
 {
     const auto trays = parse(u1_status);

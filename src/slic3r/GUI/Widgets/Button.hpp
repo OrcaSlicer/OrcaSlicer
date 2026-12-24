@@ -39,6 +39,11 @@ enum class ButtonType {
     Expanded,  // Font14  Semi-Rounded  For full length buttons. ex. buttons in static box
 };
 
+enum class ButtonAccessibleRole {
+    Button,
+    RadioButton,
+};
+
 class Button : public StaticBox
 {
     wxTipWindow::Ref tipWindow;
@@ -53,6 +58,7 @@ class Button : public StaticBox
     bool pressedDown = false;
     bool m_selected  = true;
     bool canFocus    = true;
+    ButtonAccessibleRole m_accessible_role = ButtonAccessibleRole::Button;
     bool isCenter    = true;
     bool vertical    = false;
     bool m_show_indicator = false;
@@ -103,6 +109,9 @@ public:
     void EnableTooltipEvenDisabled(); // The tip will be shown even if the button is disabled
 
     void SetCanFocus(bool canFocus) override;
+
+    void SetAccessibleRole(ButtonAccessibleRole role);
+    ButtonAccessibleRole GetAccessibleRole() const { return m_accessible_role; }
 
     void SetValue(bool state);
 

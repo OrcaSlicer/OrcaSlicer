@@ -498,12 +498,10 @@ std::vector<int> AMSControl::FocusLaneReach(const std::string& ams_id, const std
     const int pos = info->can_position(slot_id);
     int slot = -1;
     try { slot = std::stoi(slot_id); } catch (...) {}
-    if (m_is_opcp) {
-        const bool has_can_tools = pos >= 0 && pos < static_cast<int>(info->cans.size()) && !info->cans[static_cast<size_t>(pos)].tool_ids.empty();
-        const bool has_lane_tools = slot >= 0 && slot < static_cast<int>(info->lane_tools.size()) && !info->lane_tools[static_cast<size_t>(slot)].empty();
-        if (!has_can_tools && !has_lane_tools && info->feeds.empty())
-            return {};
-    }
+    const bool has_can_tools = pos >= 0 && pos < static_cast<int>(info->cans.size()) && !info->cans[static_cast<size_t>(pos)].tool_ids.empty();
+    const bool has_lane_tools = slot >= 0 && slot < static_cast<int>(info->lane_tools.size()) && !info->lane_tools[static_cast<size_t>(slot)].empty();
+    if (!has_can_tools && !has_lane_tools && info->feeds.empty())
+        return {};
     if (pos >= 0 && pos < static_cast<int>(info->cans.size())) {
         const std::vector<int> tools = info->can_tools(info->cans[static_cast<size_t>(pos)]);
         if (!tools.empty())
@@ -520,16 +518,14 @@ std::vector<int> AMSControl::FocusUnitReach(const AMSinfo& info) const
 {
     if (is_focus_external_info(info.ams_id))
         return info.nozzle_id >= 0 ? std::vector<int>{info.nozzle_id} : std::vector<int>{};
-    if (m_is_opcp) {
-        bool bound = !info.feeds.empty();
-        for (const auto& tools : info.lane_tools)
-            if (!tools.empty()) { bound = true; break; }
-        if (!bound)
-            for (const Caninfo& can : info.cans)
-                if (!can.tool_ids.empty()) { bound = true; break; }
-        if (!bound)
-            return {};
-    }
+    bool bound = !info.feeds.empty();
+    for (const auto& tools : info.lane_tools)
+        if (!tools.empty()) { bound = true; break; }
+    if (!bound)
+        for (const Caninfo& can : info.cans)
+            if (!can.tool_ids.empty()) { bound = true; break; }
+    if (!bound)
+        return {};
     std::set<int> reach;
     for (const Caninfo& can : info.cans) {
         const std::vector<int> tools = info.can_tools(can);
@@ -1446,11 +1442,6 @@ void AMSControl::UpdateAms(const std::string   &series_name,
         // update item
         bool fresh = false;
 
-        const bool was_opcp = m_is_opcp;
-        m_is_opcp = obj && obj->is_opcp();
-        if (was_opcp != m_is_opcp)
-            fresh = true;
-
         // basic check
         if (m_ams_info.size() == ams_info.size() && m_total_ext_count == data.GetTotalExtderCount() && m_dev_id == dev_id && m_ext_info.size() == ext_info.size())
         {
@@ -1701,14 +1692,6 @@ void AMSControl::on_filament_load(wxCommandEvent &event)
         if (m_ams_info[i].ams_id == m_focus_unit_ams) { m_ams_info[i].current_action = AMSAction::AMS_ACTION_LOAD; }
     }
     post_event(SimpleEvent(EVT_AMS_LOAD));
-}
-
-void AMSControl::on_extrusion_cali(wxCommandEvent &event)
-{
-    for (auto i = 0; i < m_ams_info.size(); i++) {
-        if (m_ams_info[i].ams_id == m_focus_unit_ams) { m_ams_info[i].current_action = AMSAction::AMS_ACTION_CALI; }
-    }
-    post_event(SimpleEvent(EVT_AMS_EXTRUSION_CALI));
 }
 
 void AMSControl::on_filament_unload(wxCommandEvent &event)
