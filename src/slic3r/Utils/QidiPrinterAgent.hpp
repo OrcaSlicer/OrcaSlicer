@@ -5,6 +5,7 @@
 #include "MoonrakerPrinterAgent.hpp"
 #include "bambu_networking.hpp"
 
+#include <atomic>
 #include <map>
 #include <optional>
 #include <string>
@@ -27,6 +28,20 @@ public:
 
     // Override filament sync (Qidi-specific implementation)
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+
+    int connect_printer(const PrinterConnectionParams& params) override;
+    // Refuses to start while the printer is busy, then prints through the Moonraker base
+    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    std::vector<PrinterSendOption> get_send_options(const std::string& dev_id) const override;
+
+    // Whether a print may be started while Klipper's print_stats is in this state
+    static bool is_ready_to_print(const std::string& print_state);
+    // The G-code script sent before print start: the Box mapping from build_tool_slot_script(), then the bed leveling
+    // and polar cooler options. has_leveling_macros says whether the printer defines the G31 and G32 macros, and
+    // has_polar_cooler whether its firmware can drive a polar cooler, fitted or not
+    static std::string build_print_script(const PrintParams& params, bool has_leveling_macros, bool has_polar_cooler);
+    // The printer's own polar cooler setting from a notify_proc_stat_update, or nothing when the message has none
+    static std::optional<bool> polar_cooler_setting(const nlohmann::json& stats);
 
     // Builds the SAVE_VARIABLE lines that turn the printer's Use QIDI Box on or off for the print dialog's mapping
     // and make each T<n> macro load the Box slot picked for filament n.
@@ -60,11 +75,23 @@ public:
     static bool parse_external_spool(const nlohmann::json& status, ExternalSpool& spool);
 
 protected:
-    // Saves the Box slot picked for each filament in the print dialog, then starts the print through Moonraker
+    // Sends build_print_script() and the timelapse choice, then starts the print through Moonraker
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+    void add_print_capabilities(nlohmann::json& print) const override;
+    void on_proc_stats(const nlohmann::json& stats) override;
     std::string ams_unit_name(int ams_id) const override { return "Qidi Box " + std::to_string(ams_id + 1); }
 
 private:
+    bool set_timelapse_enabled(bool enabled, std::string& error) const;
+
+    // The printer's polar cooler setting, refreshed by the status stream and read from the UI thread. The cooler is an
+    // accessory the firmware can't detect, so this setting is the only sign of whether to offer it
+    std::atomic<bool> m_polar_cooler_enabled{false};
+    // Printer capabilities, refreshed by the filament sync and read from the UI thread
+    std::atomic<bool> m_polar_cooler{false};
+    std::atomic<bool> m_leveling_macros{false};
+    std::atomic<bool> m_timelapse{false};
+
     struct QidiFilamentDict
     {
         std::map<int, std::string> colors;

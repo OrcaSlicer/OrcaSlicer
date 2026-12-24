@@ -7,17 +7,22 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/I18N.hpp"
 
 #include "nlohmann/json.hpp"
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/join.hpp>
+#include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
+#include <algorithm>
 #include <cctype>
 #include "libslic3r/Preset.hpp"
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -77,7 +82,21 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
     {
         MoonrakerDeviceInfo info;
         if (fetch_device_info(device_info.base_url, device_info.api_key, info, error, {})) {
-            series_id = infer_series_id(info.model_id, info.dev_name);
+            series_id   = infer_series_id(info.model_id, info.dev_name);
+            m_timelapse = info.components.count("timelapse") != 0;
+        }
+    }
+    {
+        std::set<std::string> objects;
+        if (fetch_object_list(device_info.base_url, device_info.api_key, objects, error, {})) {
+            // Klipper keeps config section names as written, so match them case-insensitively
+            const auto has_object = [&objects](const std::string& name) {
+                return std::any_of(objects.begin(), objects.end(), [&name](const std::string& object) { return boost::iequals(object, name); });
+            };
+            m_polar_cooler    = has_object("output_pin polar_cooler");
+            m_leveling_macros = has_object("gcode_macro G31") && has_object("gcode_macro G32");
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << "QidiPrinterAgent::fetch_filament_info: Failed to fetch object list: " << error;
         }
     }
     if (series_id.empty()) {
@@ -166,10 +185,128 @@ std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapp
     return script;
 }
 
+std::string QidiPrinterAgent::build_print_script(const PrintParams& params, bool has_leveling_macros, bool has_polar_cooler)
+{
+    std::vector<std::string> lines;
+    if (std::string slots = build_tool_slot_script(params.ams_mapping, params.ams_mapping2); !slots.empty())
+        lines.push_back(std::move(slots));
+
+    // G31 and G32 choose whether the firmware's G29 builds a new mesh; PRINT_END resets the choice, so it is sent every print
+    if (has_leveling_macros)
+        lines.push_back(params.task_bed_leveling ? "G31" : "G32");
+
+    // PRINT_START runs the cooler from this saved variable, so it is cleared when the dialog did not offer the cooler
+    if (has_polar_cooler) {
+        const auto extra = nlohmann::json::parse(params.extra_options, nullptr, false);
+        const bool on    = extra.is_object() && extra.contains("polar_cooler") && extra["polar_cooler"] == true;
+        lines.push_back(std::string("SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE=") + (on ? "1" : "0"));
+    }
+
+    return boost::algorithm::join(lines, "\n");
+}
+
+bool QidiPrinterAgent::is_ready_to_print(const std::string& print_state)
+{
+    // Klipper keeps the last print's end state until the next print starts
+    return print_state == "standby" || print_state == "complete" || print_state == "cancelled" || print_state == "error";
+}
+
+int QidiPrinterAgent::connect_printer(const PrinterConnectionParams& params)
+{
+    // One agent serves every Qidi printer, so the previous printer's capabilities must not carry over
+    m_polar_cooler_enabled = false;
+    m_polar_cooler         = false;
+    m_leveling_macros      = false;
+    m_timelapse            = false;
+    return MoonrakerPrinterAgent::connect_printer(params);
+}
+
+int QidiPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+{
+    // The script sent before print start would change a print that is already running
+    nlohmann::json status;
+    std::string    error;
+    std::string    message;
+    if (!query_printer_status(device_info.base_url, device_info.api_key, status, error, {})) {
+        message = (boost::format(_u8L("Failed to read the printer state: %1%")) % error).str();
+    } else {
+        const std::string state = status.contains("print_stats") && status["print_stats"].is_object() ?
+                                      status["print_stats"].value("state", "") :
+                                      "";
+        if (state.empty())
+            message = _u8L("The printer is not ready. Check that Klipper is running.");
+        else if (!is_ready_to_print(state))
+            // TRN %1% is Klipper's print state, such as "printing" or "paused"
+            message = (boost::format(_u8L("The printer is busy (%1%).")) % state).str();
+    }
+    if (!message.empty()) {
+        BOOST_LOG_TRIVIAL(error) << "QidiPrinterAgent::start_local_print: " << message;
+        if (update_fn)
+            update_fn(PrintingStageERROR, BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED, message);
+        return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
+    }
+    return MoonrakerPrinterAgent::start_local_print(std::move(params), std::move(update_fn), std::move(cancel_fn));
+}
+
+std::vector<PrinterSendOption> QidiPrinterAgent::get_send_options(const std::string& /*dev_id*/) const
+{
+    if (!m_polar_cooler || !m_polar_cooler_enabled)
+        return {};
+    return {{"polar_cooler", _u8L("Enable Polar Cooler"), _u8L("Run the polar cooler fan during the print."), false}};
+}
+
+void QidiPrinterAgent::add_print_capabilities(nlohmann::json& print) const
+{
+    print["support_timelapse"] = m_timelapse.load();
+}
+
+std::optional<bool> QidiPrinterAgent::polar_cooler_setting(const nlohmann::json& stats)
+{
+    const auto items = stats.find("config_items");
+    if (items == stats.end() || !items->is_object())
+        return std::nullopt;
+    const auto setting = items->find("printing.polar_cooler");
+    if (setting == items->end())
+        return std::nullopt;
+    return *setting == "1";
+}
+
+void QidiPrinterAgent::on_proc_stats(const nlohmann::json& stats)
+{
+    if (const auto enabled = polar_cooler_setting(stats))
+        m_polar_cooler_enabled = *enabled;
+}
+
+bool QidiPrinterAgent::set_timelapse_enabled(bool enabled, std::string& error) const
+{
+    bool success = false;
+    auto http    = Http::post(join_url(device_info.base_url, std::string("/machine/timelapse/settings?enabled=") + (enabled ? "true" : "false")));
+    if (!device_info.api_key.empty())
+        http.header("X-Api-Key", device_info.api_key);
+    http.header("Content-Type", "application/json")
+        .set_post_body(std::string("{}"))
+        .timeout_connect(5)
+        .timeout_max(10)
+        .on_complete([&](std::string, unsigned status) {
+            success = status == 200;
+            if (!success)
+                error = "HTTP " + std::to_string(status);
+        })
+        .on_error([&](std::string, std::string err, unsigned status) { error = status > 0 ? err + " (HTTP " + std::to_string(status) + ")" : err; })
+        .perform_sync();
+    return success;
+}
+
 bool QidiPrinterAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
 {
-    const std::string script = build_tool_slot_script(params.ams_mapping, params.ams_mapping2);
+    const std::string script = build_print_script(params, m_leveling_macros, m_polar_cooler);
     if (!script.empty() && !send_gcode_sync(device_info.dev_id, script)) {
+        return false;
+    }
+
+    std::string error;
+    if (m_timelapse && !set_timelapse_enabled(params.task_record_timelapse, error)) {
+        BOOST_LOG_TRIVIAL(error) << "QidiPrinterAgent::print_uploaded_file: Failed to set timelapse: " << error;
         return false;
     }
 

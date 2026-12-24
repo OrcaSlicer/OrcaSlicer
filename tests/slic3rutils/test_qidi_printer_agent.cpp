@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -118,6 +119,89 @@ TEST_CASE("The print start of a 3MF names the plate to print", "[QidiPrinterAgen
     CHECK(QidiPrinterAgent::print_start_request(params, "Cube.gcode.3mf") ==
           nlohmann::json{{"filename", "Cube.gcode.3mf"}, {"plateindex", "2"}});
     CHECK(QidiPrinterAgent::print_start_request(params, "Cube.gcode") == nlohmann::json{{"filename", "Cube.gcode"}});
+}
+
+TEST_CASE("The print script saves the Box mapping before the print options", "[QidiPrinterAgent]")
+{
+    PrintParams params{};
+    params.ams_mapping       = "[3]";
+    params.ams_mapping2      = "[" + box_slot(0, 3) + "]";
+    params.task_bed_leveling = true;
+    params.extra_options     = R"({"polar_cooler": true})";
+
+    CHECK(QidiPrinterAgent::build_print_script(params, true, true) ==
+          "SAVE_VARIABLE VARIABLE=enable_box VALUE=1\n"
+          "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot3'\"\n"
+          "G31\n"
+          "SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE=1");
+}
+
+TEST_CASE("The print script picks the leveling macro from the dialog's Auto Bed Leveling", "[QidiPrinterAgent]")
+{
+    PrintParams params{};
+    params.task_bed_leveling = GENERATE(true, false);
+    CAPTURE(params.task_bed_leveling);
+
+    CHECK(QidiPrinterAgent::build_print_script(params, true, false) == (params.task_bed_leveling ? "G31" : "G32"));
+}
+
+TEST_CASE("The print script sends no leveling macro to a printer without G31 and G32", "[QidiPrinterAgent]")
+{
+    PrintParams params{};
+    params.task_bed_leveling = GENERATE(true, false);
+    CAPTURE(params.task_bed_leveling);
+
+    CHECK(QidiPrinterAgent::build_print_script(params, false, false).empty());
+}
+
+TEST_CASE("The print script sets the polar cooler to the dialog's choice", "[QidiPrinterAgent]")
+{
+    const bool  on = GENERATE(true, false);
+    PrintParams params{};
+    params.extra_options = std::string(R"({"polar_cooler": )") + (on ? "true" : "false") + "}";
+
+    CHECK(QidiPrinterAgent::build_print_script(params, false, true) ==
+          std::string("SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE=") + (on ? "1" : "0"));
+}
+
+TEST_CASE("The print script turns the polar cooler off when the dialog did not offer it", "[QidiPrinterAgent]")
+{
+    PrintParams params{};
+    params.extra_options = GENERATE(as<std::string>{}, "", "{}", "not json", R"({"polar_cooler": "yes"})");
+    CAPTURE(params.extra_options);
+
+    CHECK(QidiPrinterAgent::build_print_script(params, false, true) == "SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE=0");
+}
+
+TEST_CASE("The print script sets no polar cooler on a printer whose firmware can't drive one", "[QidiPrinterAgent]")
+{
+    PrintParams params{};
+    params.extra_options = R"({"polar_cooler": true})";
+
+    CHECK(QidiPrinterAgent::build_print_script(params, false, false).empty());
+}
+
+TEST_CASE("The polar cooler setting is read from the printer's config items", "[QidiPrinterAgent]")
+{
+    CHECK(QidiPrinterAgent::polar_cooler_setting({{"config_items", {{"printing.polar_cooler", "1"}}}}) == std::optional<bool>(true));
+    CHECK(QidiPrinterAgent::polar_cooler_setting({{"config_items", {{"printing.polar_cooler", "0"}}}}) == std::optional<bool>(false));
+}
+
+TEST_CASE("A message without the polar cooler setting leaves it unknown", "[QidiPrinterAgent]")
+{
+    const std::string stats = GENERATE(as<std::string>{}, "{}", R"({"config_items": null})", R"({"config_items": {"printing.cache": "1"}})");
+    CAPTURE(stats);
+
+    CHECK_FALSE(QidiPrinterAgent::polar_cooler_setting(nlohmann::json::parse(stats)).has_value());
+}
+
+TEST_CASE("A print starts only while Klipper is idle", "[QidiPrinterAgent]")
+{
+    const std::string idle = GENERATE(as<std::string>{}, "standby", "complete", "cancelled", "error");
+    CHECK(QidiPrinterAgent::is_ready_to_print(idle));
+
+    const std::string busy = GENERATE(as<std::string>{}, "printing", "paused", "");
+    CHECK_FALSE(QidiPrinterAgent::is_ready_to_print(busy));
 }
 
 TEST_CASE("A Box slot's filament name matches its per-printer preset", "[QidiPrinterAgent]")
