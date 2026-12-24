@@ -14,6 +14,8 @@
 
 class Button;
 class LabeledCheckBox;
+class wxChoice;
+class wxSearchCtrl;
 class wxTextCtrl;
 
 namespace Slic3r {
@@ -54,6 +56,12 @@ private:
     // takes the command; closes the window once another printer is selected.
     void update();
     void send();
+    // Clears the log in this window without touching the printer's console, so that only later entries show.
+    void clear_log();
+    // Writes the log anew for this window's printer.
+    void redraw();
+    // Whether an entry passes the search and the switches and filters.
+    bool matches_filter(const DevConsoleEntry& entry) const;
 
     // Brings the log up to date. While the person has scrolled up or selected text the new entries wait, so
     // that what they read or copy stays in place.
@@ -78,6 +86,10 @@ private:
     std::string      m_dev_id;
     wxTextCtrl*      m_log               = nullptr;
     wxTextCtrl*      m_input             = nullptr;
+    wxSearchCtrl*    m_search            = nullptr;
+    wxChoice*        m_level_filter      = nullptr;
+    wxChoice*        m_source_filter     = nullptr;
+    Button*          m_clear             = nullptr;
     Button*          m_send              = nullptr;
     LabeledCheckBox* m_show_source       = nullptr;
     LabeledCheckBox* m_hide_temperatures = nullptr;
@@ -104,10 +116,13 @@ private:
 
     // DevConsole::total() when the log was last brought up to date.
     std::size_t m_shown_total = 0;
+    // Entries before this number are hidden by Clear until the window closes.
+    std::size_t m_cleared_before = 0;
     // What each row of the log shows: the number of a console entry and which of its lines. A day's row has
     // those of the row below it.
     using Row = std::pair<std::size_t, std::size_t>;
     std::vector<Row> m_rows;
+    wxString m_search_query;
     // The local date of the last entry shown, as yyyymmdd.
     int m_last_day = 0;
 };

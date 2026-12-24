@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <wx/choice.h>
 #include <wx/colour.h>
 #include <wx/datetime.h>
 #include <wx/event.h>
@@ -23,6 +24,7 @@
 #include <wx/gdicmn.h>
 #include <wx/longlong.h>
 #include <wx/sizer.h>
+#include <wx/srchctrl.h>
 #include <wx/string.h>
 #include <wx/textctrl.h>
 #include <wx/types.h>
@@ -42,6 +44,11 @@ namespace {
 constexpr int kRefreshMs = 250;
 // The log is written anew once this many of its rows are of entries the console no longer keeps.
 constexpr std::size_t kSpareRows = 1000;
+// Kept for the app's lifetime so the switches and filters survive closing the window.
+bool s_show_source       = false;
+bool s_hide_temperatures = true;
+int  s_level_filter      = 0;
+int  s_source_filter     = 0;
 
 wxDateTime local_time(std::int64_t utc_ms) { return wxDateTime(wxLongLong(static_cast<wxLongLong_t>(utc_ms))); }
 
@@ -86,26 +93,75 @@ GcodeConsoleDialog::GcodeConsoleDialog(wxWindow* parent, MachineObject& printer)
     auto* sizer = new wxBoxSizer(wxVERTICAL);
 
     // Automation finds the console's controls by their names.
-    auto* switches = new wxBoxSizer(wxHORIZONTAL);
+    auto* search_sizer = new wxBoxSizer(wxHORIZONTAL);
+    // TRN A search field in the G-code console: it filters the log to the entries whose text contains what is typed.
+    m_search = new wxSearchCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
+    m_search->SetName("console_search");
+    m_search->SetDescriptiveText(_L("Search console"));
+    m_search->ShowCancelButton(true);
+    search_sizer->Add(m_search, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+
+    // TRN A button in the G-code console: it clears the log shown in this window, not the printer's own console.
+    m_clear = new Button(this, _L("Clear"));
+    m_clear->SetName("console_clear");
+    m_clear->SetToolTip(_L("Clear the log in this window. The printer keeps its own copy."));
+    m_clear->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    m_clear->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { clear_log(); });
+    search_sizer->Add(m_clear, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(search_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+
+    auto* filters = new wxBoxSizer(wxHORIZONTAL);
+    m_level_filter = new wxChoice(this, wxID_ANY);
+    m_level_filter->SetName("console_level_filter");
+    m_level_filter->SetToolTip(_L("Show only entries at this level."));
+    m_level_filter->Append(_L("All levels"));
+    m_level_filter->Append(_L("Errors only"));
+    m_level_filter->Append(_L("Warnings only"));
+    m_level_filter->SetSelection(s_level_filter);
+    filters->Add(m_level_filter, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+
+    m_source_filter = new wxChoice(this, wxID_ANY);
+    m_source_filter->SetName("console_source_filter");
+    m_source_filter->SetToolTip(_L("Show only entries from this source."));
+    m_source_filter->Append(_L("All sources"));
+    m_source_filter->Append(_L_CONTEXT("firmware", "Source of a console line"));
+    m_source_filter->Append(_L_CONTEXT("service", "Source of a console line"));
+    m_source_filter->Append(_L_CONTEXT("client", "Source of a console line"));
+    m_source_filter->SetSelection(s_source_filter);
+    filters->Add(m_source_filter, 0, wxALIGN_CENTER_VERTICAL);
+    filters->AddStretchSpacer();
+
     // TRN A switch in the G-code console: it adds a column that tells where each line comes from: "firmware",
     // "service" or "client".
     m_show_source = new LabeledCheckBox(this, _L("Show source"));
     m_show_source->SetName("console_show_source");
     m_show_source->SetToolTip(_L("Show where each line comes from: the printer's firmware, its own service, or a client that sent a command."));
+    m_show_source->SetValue(s_show_source);
     // TRN A switch in the G-code console: it hides the lines in which the printer reports its temperatures.
     m_hide_temperatures = new LabeledCheckBox(this, _L("Hide temperatures"));
     m_hide_temperatures->SetName("console_hide_temperatures");
     m_hide_temperatures->SetToolTip(_L("Hide the lines in which the printer reports its temperatures, such as its answer to M105."));
-    m_hide_temperatures->SetValue(true);
+    m_hide_temperatures->SetValue(s_hide_temperatures);
     for (LabeledCheckBox* box : {m_show_source, m_hide_temperatures})
         box->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
-            if (MachineObject* obj = this->printer())
-                redraw_log(obj->console());
+            s_show_source       = m_show_source->GetValue();
+            s_hide_temperatures = m_hide_temperatures->GetValue();
+            redraw();
         });
-    switches->AddStretchSpacer();
-    switches->Add(m_show_source, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(16));
-    switches->Add(m_hide_temperatures, 0, wxALIGN_CENTER_VERTICAL);
-    sizer->Add(switches, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+    filters->Add(m_show_source, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(16));
+    filters->Add(m_hide_temperatures, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(filters, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+
+    for (wxChoice* choice : {m_level_filter, m_source_filter})
+        choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+            s_level_filter  = m_level_filter->GetSelection();
+            s_source_filter = m_source_filter->GetSelection();
+            redraw();
+        });
+    m_search->Bind(wxEVT_COMMAND_TEXT_UPDATED, [this](wxCommandEvent&) {
+        m_search_query = m_search->GetValue().Lower();
+        redraw();
+    });
 
     m_log = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
     m_log->SetName("console_output");
@@ -134,7 +190,7 @@ GcodeConsoleDialog::GcodeConsoleDialog(wxWindow* parent, MachineObject& printer)
     sizer->Add(input_sizer, 0, wxEXPAND | wxALL, FromDIP(10));
 
     SetSizerAndFit(sizer);
-    SetSize(FromDIP(wxSize(700, 460)));
+    SetSize(FromDIP(wxSize(700, 500)));
     CenterOnParent();
 
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) {
@@ -193,6 +249,48 @@ void GcodeConsoleDialog::send()
     m_log->SetInsertionPointEnd();
     m_log->ShowPosition(m_log->GetLastPosition());
     update();
+}
+
+void GcodeConsoleDialog::clear_log()
+{
+    MachineObject* obj = printer();
+    if (obj == nullptr)
+        return;
+    m_cleared_before = obj->console().total();
+    redraw_log(obj->console());
+}
+
+void GcodeConsoleDialog::redraw()
+{
+    if (MachineObject* obj = printer())
+        redraw_log(obj->console());
+}
+
+bool GcodeConsoleDialog::matches_filter(const DevConsoleEntry& entry) const
+{
+    if (m_hide_temperatures->GetValue() && entry.is_temperature_report())
+        return false;
+    if (m_level_filter->GetSelection() == 1 && entry.level != DevConsoleEntry::Level::Error)
+        return false;
+    if (m_level_filter->GetSelection() == 2 && entry.level != DevConsoleEntry::Level::Warning)
+        return false;
+    using Origin = DevConsoleEntry::Origin;
+    switch (m_source_filter->GetSelection()) {
+    case 1:
+        if (entry.origin != Origin::Firmware)
+            return false;
+        break;
+    case 2:
+        if (entry.origin != Origin::Service)
+            return false;
+        break;
+    case 3:
+        if (entry.origin != Origin::Client && entry.origin != Origin::Sent)
+            return false;
+        break;
+    default: break;
+    }
+    return m_search_query.empty() || wxString::FromUTF8(entry.text).Lower().find(m_search_query) != wxString::npos;
 }
 
 void GcodeConsoleDialog::apply_theme()
@@ -303,7 +401,7 @@ void GcodeConsoleDialog::measure_columns()
 
 void GcodeConsoleDialog::append_entry(const DevConsoleEntry& entry, std::size_t number)
 {
-    if (m_hide_temperatures->GetValue() && entry.is_temperature_report())
+    if (number < m_cleared_before || !matches_filter(entry))
         return;
 
     const wxDateTime time = local_time(entry.time);
@@ -368,11 +466,11 @@ void GcodeConsoleDialog::on_dpi_changed(const wxRect& /*suggested_rect*/)
 {
     m_log->SetMinSize(wxSize(FromDIP(520), FromDIP(280)));
     m_input->SetMinSize(wxSize(-1, m_input->GetCharHeight() + FromDIP(12)));
+    m_clear->Rescale();
     m_send->Rescale();
     m_show_source->Rescale();
     m_hide_temperatures->Rescale();
-    if (MachineObject* obj = printer())
-        redraw_log(obj->console());
+    redraw();
     GetSizer()->SetSizeHints(this);
     Refresh();
 }

@@ -393,6 +393,10 @@ The console window belongs to one printer and closes when another is selected:
   or `T0:` and a number), and every line of an entry has to be one, since an answer can begin with a temperature.
   An entry at `error` or `warning` always shows, and so does a command. *Show source*, off at first, adds a column
   that tells what comes from the firmware, from the Printer's own service and from a client.
+- The level and source choices filter the log to entries at that `lvl` and from that `src`, and the search keeps
+  only entries whose text contains what is typed. *Clear* empties the window without touching the Printer's
+  console: entries already in the device's console stay hidden in that window, and only later entries show. The
+  switches and filters are kept for the app's lifetime; the search and *Clear* last for the window.
 - The window reads the console four times a second and draws what came in together, so its cost does not grow
   with the number of reports. While the user has scrolled up or selected text, new entries wait, so that the text
   they read or copy stays in place.
