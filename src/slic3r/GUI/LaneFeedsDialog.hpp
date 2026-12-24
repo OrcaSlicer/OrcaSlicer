@@ -3,6 +3,7 @@
 #include "GUI_Utils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <wx/gdicmn.h>
 #include <wx/string.h>
 
 #include <cstddef>
@@ -127,8 +128,9 @@ private:
     void     on_text_typed();
     void     update_hint();
     void     update_selection();
-    // Returns whether the card area grew.
+    // Fits the dialog to its content, unless the user resized it. Returns whether the card area grew.
     bool     fit_to_content();
+    void     wrap_hint(int width);
     void     paint_canvas(wxPaintEvent &event);
 
     LaneFeedsModel          m_model;
@@ -136,6 +138,8 @@ private:
     int                     m_selected_lane{-1};
     LaneFeed                m_selected_target; // toolhead 0 when no target is selected
     int                     m_card_width{0};
+    wxSize                  m_card_area;   // the size the dialog makes room for
+    wxSize                  m_fitted_size; // the client size fit_to_content() set last
 
     wxScrolledWindow       *m_scroll{nullptr};
     wxPanel                *m_canvas{nullptr};

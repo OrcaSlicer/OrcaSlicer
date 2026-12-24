@@ -216,7 +216,7 @@ wxString lane_feeds_summary(const std::string &text, const std::vector<int> &pos
 }
 
 LaneFeedsDialog::LaneFeedsDialog(wxWindow *parent, LaneFeedsModel model)
-    : DPIDialog(parent, wxID_ANY, _L("Toolhead each lane feeds"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
+    : DPIDialog(parent, wxID_ANY, _L("Toolhead each lane feeds"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX | wxRESIZE_BORDER)
     , m_model(std::move(model))
 {
     SetBackgroundColour(*wxWHITE);
@@ -288,6 +288,10 @@ LaneFeedsDialog::LaneFeedsDialog(wxWindow *parent, LaneFeedsModel model)
     build_canvas();
     update_lanes();
     SetSizer(sizer);
+    Bind(wxEVT_SIZE, [this](wxSizeEvent &event) {
+        wrap_hint(GetClientSize().x - FromDIP(24));
+        event.Skip();
+    });
     fit_to_content();
     CenterOnParent();
     wxGetApp().UpdateDlgDarkUI(this);
@@ -307,7 +311,8 @@ void LaneFeedsDialog::on_dpi_changed(const wxRect &)
     build_canvas();
     wxGetApp().UpdateDarkUIWin(m_scroll);
     m_scroll->SetScrollRate(FromDIP(10), FromDIP(10));
-    m_scroll->SetMinSize(wxSize(0, 0));
+    m_card_area   = wxSize();
+    m_fitted_size = GetClientSize();
     fit_to_content();
     Refresh();
 }
@@ -708,12 +713,25 @@ bool LaneFeedsDialog::fit_to_content()
     size.IncTo(FromDIP(wxSize(860, 360)));
     size.DecTo(most);
     // The card area never shrinks, so the buttons stay in place while lanes are removed.
-    size.IncTo(m_scroll->GetMinSize());
-    const bool   grows    = size != m_scroll->GetMinSize();
-    const wxSize old_size = GetSize();
-    m_scroll->SetMinSize(size);
-    m_hint->Wrap(size.x - (m_hint_warning->IsShown() ? m_hint_warning->GetBestSize().x + FromDIP(8) : 0));
-    GetSizer()->SetSizeHints(this);
+    size.IncTo(m_card_area);
+    const bool   is_fitted = !IsShown() || GetClientSize() == m_fitted_size;
+    const bool   grows     = is_fitted && size != m_card_area;
+    const wxSize old_size  = GetSize();
+    m_card_area            = size;
+
+    // SetSizeHints() would keep the user from making the dialog smaller than its content, which can scroll.
+    const wxSize least = FromDIP(wxSize(480, 240));
+    m_scroll->SetMinSize(least);
+    wrap_hint(least.x);
+    SetMinSize(GetSizer()->ComputeFittingWindowSize(this));
+    if (is_fitted) {
+        m_scroll->SetMinSize(size);
+        wrap_hint(size.x);
+        SetClientSize(GetSizer()->ComputeFittingClientSize(this));
+        m_fitted_size = GetClientSize();
+        m_scroll->SetMinSize(least);
+    }
+    wrap_hint(GetClientSize().x - FromDIP(24));
     Layout();
     m_scroll->FitInside();
     m_scroll->Layout();
@@ -722,6 +740,11 @@ bool LaneFeedsDialog::fit_to_content()
     if (GetSize() != old_size)
         Refresh();
     return grows;
+}
+
+void LaneFeedsDialog::wrap_hint(int width)
+{
+    m_hint->Wrap(width - (m_hint_warning->IsShown() ? m_hint_warning->GetBestSize().x + FromDIP(8) : 0));
 }
 
 void LaneFeedsDialog::paint_canvas(wxPaintEvent &)
