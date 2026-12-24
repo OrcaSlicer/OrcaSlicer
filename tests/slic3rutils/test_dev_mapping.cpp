@@ -14,6 +14,7 @@
 #endif
 
 #include <cstddef>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -21,6 +22,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "libslic3r/ProjectTask.hpp"
 #include <catch2/catch_message.hpp>
 
@@ -35,7 +37,10 @@
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
+#include "libslic3r/AppConfig.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/OrcaPrinterAgent.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -76,7 +81,8 @@ json opcp_tray(const std::string& id, const Lane& lane)
 // the external virtual slots.
 void feed_opcp(MachineObject& obj, int tool_count, const std::vector<Unit>& units, const std::vector<Lane>& holders = {})
 {
-    obj.printer_agent_id = ORCA_PRINTER_AGENT_ID;
+    if (obj.printer_agent_id.empty())
+        obj.printer_agent_id = ORCA_PRINTER_AGENT_ID;
 
     json topology = json::object();
     topology["tools"]          = json::array();
@@ -118,6 +124,65 @@ void feed_opcp(MachineObject& obj, int tool_count, const std::vector<Unit>& unit
         obj.vt_slot[static_cast<std::size_t>(VIRTUAL_TRAY_MAIN_ID - tray_id)] = tray;
     }
 }
+
+// A push_status report with `tool_count` tools and the given external virtual holders. Goes
+// through the real parse_json/status path so vt_slot is built by the parser, not assigned in tests.
+void report_external_slots(MachineObject& obj, const json& vir_slot, int tool_count = 1)
+{
+    json tools = json::array();
+    for (int id = 0; id < tool_count; ++id) {
+        const int holder = (VIRTUAL_TRAY_MAIN_ID - id) << 8;
+        tools.push_back({{"id", id}, {"temp", 25}, {"info", 8}, {"snow", holder}, {"star", holder}, {"spre", holder}, {"hnow", id}});
+    }
+    json print = {{"command", "push_status"},
+                  {"msg", 0},
+                  {"sequence_id", "32000"},
+                  {"gcode_state", "IDLE"},
+                  {"device", {{"extruder", {{"state", tool_count}, {"info", tools}}}}},
+                  {"vir_slot", vir_slot}};
+    REQUIRE(obj.parse_json("lan", json{{"print", print}}.dump()) == 0);
+}
+
+class TestPrinterAgent final : public OrcaPrinterAgent
+{
+public:
+    explicit TestPrinterAgent(std::string id)
+        : OrcaPrinterAgent(""), m_info{std::move(id), "Test agent", "1.0", "mapping test agent"}
+    {
+    }
+
+    AgentInfo get_agent_info() override { return m_info; }
+
+private:
+    AgentInfo m_info;
+};
+
+// A printer inserted through a real DeviceManager with cross-agent selection on, as the app does.
+// This gives the object its own agent, so is_bbl_agent_printer() follows printer_agent_id rather
+// than the absent app preset.
+struct DeviceManagerRig
+{
+    AppConfig                         config;
+    std::shared_ptr<TestPrinterAgent> agent;
+    NetworkAgent                      network;
+    DeviceManager                     manager;
+    MachineObject*                    object = nullptr;
+
+    explicit DeviceManagerRig(const std::string& agent_id)
+        : agent(std::make_shared<TestPrinterAgent>(agent_id))
+        , network(nullptr, agent)
+        , manager(&network, false, &config)
+    {
+        config.set_bool("use_printer_agents", true);
+        BBLocalMachine machine;
+        machine.dev_id   = "mapping-device";
+        machine.dev_name = "Mapping device";
+        machine.dev_ip   = "192.0.2.40";
+        object           = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+        REQUIRE(object != nullptr);
+        object->printer_agent_id = agent_id;
+    }
+};
 
 } // namespace
 
@@ -454,9 +519,12 @@ TEST_CASE("External spools map by their virtual tray id", "[DevMapping]")
 
 TEST_CASE("Mapping validation accepts only reported virtual slots", "[DevMapping]")
 {
-    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    DeviceManagerRig rig(ORCA_PRINTER_AGENT_ID);
+    MachineObject&   obj = *rig.object;
 
-    feed_opcp(obj, 3, {}, {{"PLA", "FFFFFFFF", "P0"}, {"ASA", "FFFFFFFF", "P1"}, {"ABS", "FFFFFFFF", "P2"}});
+    report_external_slots(obj, json::array({opcp_tray("255", {"PLA", "FFFFFFFF", "P0"}),
+                                            opcp_tray("254", {"ASA", "FFFFFFFF", "P1"}),
+                                            opcp_tray("253", {"ABS", "FFFFFFFF", "P2"})}), 3);
     REQUIRE(obj.vt_slot.size() == 3);
 
     FilamentInfo reported;
@@ -467,9 +535,11 @@ TEST_CASE("Mapping validation accepts only reported virtual slots", "[DevMapping
     {
         std::vector<FilamentInfo> result{reported};
         CHECK(DevMappingUtil::is_valid_mapping_result(&obj, result, false));
+        CHECK(DevMappingUtil::is_valid_mapping_result(&obj, result, false));
     }
 
-    // A virtual id the printer never reported is rejected and reset.
+    // A virtual id the printer never reported is rejected and fully cleared, so validating the
+    // same mapping result again keeps rejecting it instead of treating stale ids as unmapped.
     FilamentInfo missing;
     missing.id      = 1;
     missing.tray_id = 252;
@@ -479,6 +549,9 @@ TEST_CASE("Mapping validation accepts only reported virtual slots", "[DevMapping
         std::vector<FilamentInfo> result{missing};
         CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, result, false));
         CHECK(result[0].tray_id == -1);
+        CHECK(result[0].ams_id.empty());
+        CHECK(result[0].slot_id.empty());
+        CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, result, false));
     }
 }
 
@@ -644,4 +717,160 @@ TEST_CASE("An external spool is suppressed when its tool has unit filament", "[D
     REQUIRE(suppressed.size() == 1);
     CHECK(suppressed[0].ams_id == "2");
     CHECK(suppressed[0].tray_id == opcp_slot_key(2, 0));
+}
+
+TEST_CASE("A reported unknown external spool is usable for every printer agent while a confirmed empty one is not",
+          "[DevMapping]")
+{
+    const std::string agent_id = GENERATE(std::string(ORCA_PRINTER_AGENT_ID),
+                                          std::string(BBL_PRINTER_AGENT_ID),
+                                          std::string(MOONRAKER_PRINTER_AGENT_ID));
+    INFO("agent=" << agent_id);
+
+    DeviceManagerRig rig(agent_id);
+    MachineObject&   obj = *rig.object;
+
+    FilamentInfo fila;
+    fila.id    = 0;
+    fila.type  = "PLA";
+    fila.color = "#FF0000FF";
+    std::vector<bool> map_opt(4, false);
+    map_opt[MappingOption::USE_RIGHT_EXT] = true;
+
+    // A reported id-only external holder goes through the status parser and stays an unknown
+    // reported slot, not a placeholder: it is a mapping and validation candidate for every agent.
+    report_external_slots(obj, json::array({json{{"id", "255"}}}));
+    REQUIRE(obj.vt_slot.size() == 1);
+    CHECK(obj.vt_slot[0].id == "255");
+    CHECK_FALSE(obj.vt_slot[0].is_empty);
+    CHECK_FALSE(obj.vt_slot[0].is_slot_placeholder);
+    CHECK_FALSE(obj.vt_slot[0].is_tray_info_ready());
+
+    std::vector<FilamentInfo> result;
+    DevMappingUtil::ams_filament_mapping(&obj, {fila}, result, map_opt, {}, false);
+    REQUIRE(result.size() == 1);
+    CHECK(result[0].tray_id == 255);
+    CHECK(result[0].ams_id == "255");
+    CHECK(DevMappingUtil::is_valid_mapping_result(&obj, result, true));
+    CHECK(DevMappingUtil::is_valid_mapping_result(&obj, result, true));
+
+    // A reported external slot with explicit empty material data is a confirmed empty slot: it is
+    // neither a mapping candidate nor a valid target, and rejection clears every target id.
+    report_external_slots(obj, json::array({json{{"id", "255"},
+                                                 {"tray_info_idx", ""},
+                                                 {"tray_type", ""},
+                                                 {"tray_color", "00000000"},
+                                                 {"tag_uid", "0000000000000000"}}}));
+    REQUIRE(obj.vt_slot.size() == 1);
+    CHECK_FALSE(obj.vt_slot[0].is_slot_placeholder);
+    CHECK(obj.vt_slot[0].is_empty);
+
+    result.clear();
+    DevMappingUtil::ams_filament_mapping(&obj, {fila}, result, map_opt, {}, false);
+    REQUIRE(result.size() == 1);
+    CHECK(result[0].tray_id == -1);
+
+    FilamentInfo empty_target;
+    empty_target.id      = 0;
+    empty_target.tray_id = 255;
+    empty_target.ams_id  = "255";
+    empty_target.slot_id = "0";
+    std::vector<FilamentInfo> to_validate{empty_target};
+    CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, to_validate, true));
+    CHECK(to_validate[0].tray_id == -1);
+    CHECK(to_validate[0].ams_id.empty());
+    CHECK(to_validate[0].slot_id.empty());
+    CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, to_validate, true));
+}
+
+TEST_CASE("Mapping validation rejects a synthetic placeholder and clears the target every time", "[DevMapping]")
+{
+    const std::string agent_id = GENERATE(std::string(ORCA_PRINTER_AGENT_ID), std::string(MOONRAKER_PRINTER_AGENT_ID));
+    INFO("agent=" << agent_id);
+
+    DeviceManagerRig rig(agent_id);
+    MachineObject&   obj = *rig.object;
+    // Two tools, only tool 0's holder reported: the shared topology fills tool 1's slot as an
+    // omitted placeholder, which must not be a valid mapping target.
+    report_external_slots(obj, json::array({json{{"id", "255"}}}), 2);
+    REQUIRE(obj.vt_slot.size() == 2);
+    CHECK_FALSE(obj.vt_slot[0].is_slot_placeholder);
+    CHECK(obj.vt_slot[1].is_slot_placeholder);
+    CHECK(obj.vt_slot[1].id == "254");
+
+    FilamentInfo placeholder_target;
+    placeholder_target.id      = 0;
+    placeholder_target.tray_id = 254;
+    placeholder_target.ams_id  = "254";
+    placeholder_target.slot_id = "0";
+    std::vector<FilamentInfo> to_validate{placeholder_target};
+    CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, to_validate, true));
+    CHECK(to_validate[0].tray_id == -1);
+    CHECK(to_validate[0].ams_id.empty());
+    CHECK(to_validate[0].slot_id.empty());
+    CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, to_validate, true));
+}
+
+TEST_CASE("An unreported main external slot is excluded until the printer reports it", "[DevMapping]")
+{
+    const std::string agent_id = GENERATE(std::string(ORCA_PRINTER_AGENT_ID),
+                                          std::string(BBL_PRINTER_AGENT_ID),
+                                          std::string(MOONRAKER_PRINTER_AGENT_ID));
+    INFO("agent=" << agent_id);
+
+    DeviceManagerRig rig(agent_id);
+    MachineObject&   obj = *rig.object;
+
+    // The seeded slot 255 is synthetic topology, not a reported holder: it is neither an automatic
+    // mapping candidate nor a valid mapping target while the printer has not reported it.
+    REQUIRE(obj.vt_slot.size() == 1);
+    CHECK(obj.vt_slot[0].id == "255");
+    CHECK(obj.vt_slot[0].is_slot_placeholder);
+    CHECK_FALSE(obj.vt_slot[0].is_empty);
+
+    FilamentInfo fila;
+    fila.id    = 0;
+    fila.type  = "PLA";
+    fila.color = "#FF0000FF";
+    std::vector<bool> map_opt(4, false);
+    map_opt[MappingOption::USE_RIGHT_EXT] = true;
+    std::vector<FilamentInfo> result;
+    DevMappingUtil::ams_filament_mapping(&obj, {fila}, result, map_opt, {}, false);
+    REQUIRE(result.size() == 1);
+    CHECK(result[0].tray_id == -1);
+    CHECK(result[0].ams_id.empty());
+
+    FilamentInfo unreported_target;
+    unreported_target.id      = 0;
+    unreported_target.tray_id = 255;
+    unreported_target.ams_id  = "255";
+    unreported_target.slot_id = "0";
+    std::vector<FilamentInfo> to_validate{unreported_target};
+    CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, to_validate, true));
+    CHECK(to_validate[0].tray_id == -1);
+    CHECK(to_validate[0].ams_id.empty());
+    CHECK(to_validate[0].slot_id.empty());
+    CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, to_validate, true));
+
+    // An explicitly reported id-only holder is unknown, not synthetic: it stays pickable and is
+    // accepted by auto-mapping and validation.
+    report_external_slots(obj, json::array({json{{"id", "255"}}}));
+    REQUIRE(obj.vt_slot.size() == 1);
+    CHECK_FALSE(obj.vt_slot[0].is_slot_placeholder);
+    CHECK_FALSE(obj.vt_slot[0].is_empty);
+
+    result.clear();
+    DevMappingUtil::ams_filament_mapping(&obj, {fila}, result, map_opt, {}, false);
+    REQUIRE(result.size() == 1);
+    CHECK(result[0].tray_id == 255);
+    CHECK(result[0].ams_id == "255");
+    CHECK(DevMappingUtil::is_valid_mapping_result(&obj, result, true));
+
+    FilamentInfo reported_target;
+    reported_target.id      = 0;
+    reported_target.tray_id = 255;
+    reported_target.ams_id  = "255";
+    reported_target.slot_id = "0";
+    std::vector<FilamentInfo> report_check{reported_target};
+    CHECK(DevMappingUtil::is_valid_mapping_result(&obj, report_check, true));
 }

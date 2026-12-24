@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <ios>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -296,6 +297,62 @@ void check_recorded_answers(const std::string& name)
 }
 
 } // namespace
+
+TEST_CASE("A repeated Moonraker full snapshot keeps reported external holders", "[DeviceManager][Moonraker]")
+{
+    RecordedPrinter printer("moonraker-one-tool", false);
+    auto&           agent  = *static_cast<GenericAgent*>(printer.agent.get());
+    MachineObject&  object = *printer.object;
+    agent.update_status_cache(printer.report.at("status"));
+
+    // A reported id-only holder is unknown. The full snapshot carries the latest external-slot
+    // report, so two telemetry pushes leave it unknown rather than replacing it with a placeholder.
+    GenericAgent::apply_ams_payload(&object, "", false, agent.collect_extruder_status(), false, json::array(), 0, 0,
+                                    json::array({json{{"id", "255"}}}));
+    agent.dispatch_status(object.get_dev_id());
+    REQUIRE(object.vt_slot.size() == 1);
+    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
+    CHECK_FALSE(object.vt_slot[0].is_empty);
+    agent.dispatch_status(object.get_dev_id());
+    REQUIRE(object.vt_slot.size() == 1);
+    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
+    CHECK_FALSE(object.vt_slot[0].is_empty);
+
+    // A reported empty holder stays empty and non-placeholder across pushes too.
+    GenericAgent::apply_ams_payload(&object, "", false, agent.collect_extruder_status(), false, json::array(), 0, 0,
+                                    json::array({json{{"id", "255"},
+                                                      {"tray_info_idx", ""},
+                                                      {"tray_type", ""},
+                                                      {"tray_color", "00000000"},
+                                                      {"tag_uid", "0000000000000000"}}}));
+    agent.dispatch_status(object.get_dev_id());
+    agent.dispatch_status(object.get_dev_id());
+    REQUIRE(object.vt_slot.size() == 1);
+    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
+    CHECK(object.vt_slot[0].is_empty);
+}
+
+TEST_CASE("Pull-mode external slot growth marks unreported slots synthetic", "[DeviceManager][Moonraker]")
+{
+    MachineObject object(nullptr, nullptr, "test", "pull-mode", "127.0.0.1");
+    const std::map<int, json> extruders{{0, json::object()}, {1, json::object()}};
+
+    // Tool 0's reported id-only holder stays unknown; tool 1 has no reported holder, so the grown
+    // slot is synthetic.
+    GenericAgent::apply_ams_payload(&object, "", false, extruders, false, json::array(), 0, 0,
+                                    json::array({json{{"id", "255"}}}));
+    REQUIRE(object.vt_slot.size() == 2);
+    CHECK(object.vt_slot[0].id == "255");
+    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
+    CHECK_FALSE(object.vt_slot[0].is_empty);
+    CHECK(object.vt_slot[1].id == "254");
+    CHECK(object.vt_slot[1].is_slot_placeholder);
+
+    // A refresh that reports no external holders leaves every extruder slot synthetic again.
+    GenericAgent::apply_ams_payload(&object, "", false, extruders, false, json::array(), 0, 0, json::array());
+    CHECK(object.vt_slot[0].is_slot_placeholder);
+    CHECK(object.vt_slot[1].is_slot_placeholder);
+}
 
 TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu translation", "[DeviceManager][answers]")
 {

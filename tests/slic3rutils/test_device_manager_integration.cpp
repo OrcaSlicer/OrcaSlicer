@@ -3653,7 +3653,8 @@ std::vector<std::string> spool_holder_ids(const MachineObject& object, bool with
 }
 } // namespace
 
-TEST_CASE("A spool holder an OPCP report leaves out is gone, while Bambu's are kept", "[DeviceManager][OPCP]")
+TEST_CASE("A spool holder an OPCP report leaves out is gone while sparse reported holders keep placeholders",
+          "[DeviceManager][OPCP]")
 {
     SECTION("OPCP")
     {
@@ -3673,6 +3674,12 @@ TEST_CASE("A spool holder an OPCP report leaves out is gone, while Bambu's are k
         rig.report(1, vir_slots({255, 253}));
         CHECK(spool_holder_ids(*rig.object, true) == std::vector<std::string>{"255", "254", "253"});
         CHECK(spool_holder_ids(*rig.object) == std::vector<std::string>{"255", "253"});
+
+        // A holder reported with only its id is an unknown reported slot, not a placeholder hole.
+        rig.report(1, R"("vir_slot":[{"id":"255"}])");
+        REQUIRE(rig.object->vt_slot.size() == 1);
+        CHECK_FALSE(rig.object->vt_slot[0].is_slot_placeholder);
+        CHECK_FALSE(rig.object->vt_slot[0].is_empty);
     }
 }
 

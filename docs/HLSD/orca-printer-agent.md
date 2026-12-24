@@ -816,7 +816,9 @@ feeds a filament from any slot that reaches its tool, so a filament only a spool
 it; for the same reason the dialog never asks the user to swap an external spool by hand. The slot picker
 offers each filament its own tool's lanes and external slot, a lane only for the tools it reaches, whatever
 the tool count; a Printer that reports a single tool, one with more than 15 tools included, offers what
-reaches tool 0. A slot reported empty, or one whose filament the Printer has not reported, cannot be picked
+reaches tool 0. A box slot reported empty, or one whose filament the Printer has not reported, cannot be
+picked. A reported external spool holder without material data has unknown contents and stays pickable,
+while a confirmed empty external slot cannot be picked
 ([Empty, unknown and unconfigured slots](../OPCP/opcp/06-filament.md#empty-unknown-and-unconfigured-slots)).
 
 The Device tab, the print dialog and *Sync filaments* label an OPCP unit's slots by the unit's position,

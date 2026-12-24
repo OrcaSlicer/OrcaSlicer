@@ -179,7 +179,7 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],

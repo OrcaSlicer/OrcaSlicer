@@ -926,6 +926,8 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
     {
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
         status_cache = nlohmann::json::object();
+        if (external_slot_report)
+            external_slot_report->clear();
     }
     has_storage.store(false);
     ws_last_emit_ms.store(0);
@@ -966,6 +968,11 @@ int MoonrakerPrinterAgent::disconnect_printer()
     {
         std::lock_guard<std::mutex> lock(cmd_mutex);
         cmd_queue.clear();
+    }
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        if (external_slot_report)
+            external_slot_report->clear();
     }
     return BAMBU_NETWORK_SUCCESS;
 }
@@ -1269,6 +1276,12 @@ void MoonrakerPrinterAgent::run_ams_payload_commit(bool apply_inline, SubmitAmsP
     // is still running. Skip the mutation rather than touch MachineObject off the main thread.
 }
 
+void MoonrakerPrinterAgent::record_external_slot_report(const nlohmann::json& external_slots)
+{
+    if (external_slot_report && external_slots.is_array())
+        external_slot_report->set(external_slots);
+}
+
 void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays, bool apply_inline,
                                              ResolveAmsTrayIdsFn resolve_tray_ids, const AmsTrayData* external_spool)
 {
@@ -1278,9 +1291,10 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
         unit_names.push_back(ams_unit_name(ams_id));
     }
     const std::optional<AmsTrayData> external = external_spool ? std::optional<AmsTrayData>(*external_spool) : std::nullopt;
+    const auto report_state = external_slot_report;
 
     run_ams_payload_commit(apply_inline,
-        [trays, resolve_tray_ids, unit_names, ams_count, max_lane_index, external](
+        [trays, resolve_tray_ids, unit_names, ams_count, max_lane_index, external, report_state](
             const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
             const std::map<int, nlohmann::json>& extruder_status, bool storage) {
     // Resolve preset-dependent tray ids on the main thread, not on the background fetch thread
@@ -1295,11 +1309,13 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     const AmsPayload payload = make_ams_payload(ams_count, max_lane_index, resolved, unit_names);
     BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload: Parsed " << resolved.size() << " trays";
     // MachineObject always holds the main external spool, so it is replaced rather than added.
-    // An empty one keeps no filament, which the mapping dialog shows as an unknown spool.
+    // A reported empty external holder stays empty; one with unresolved material data stays unknown.
     nlohmann::json external_slots = nlohmann::json::array();
     if (ext) {
-        external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID), *ext));
+        external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID), *ext, true));
     }
+    if (report_state)
+        report_state->set(external_slots);
     submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage, payload.ams_array,
                        payload.ams_exist_bits, payload.tray_exist_bits, external_slots);
     });
@@ -1447,8 +1463,9 @@ void MoonrakerPrinterAgent::build_ams_payload_grouped(const std::vector<AmsTrayD
 void MoonrakerPrinterAgent::build_external_payload(const std::vector<AmsTrayData>& trays, bool apply_inline,
                                                    ResolveAmsTrayIdsFn resolve_tray_ids)
 {
+    const auto report_state = external_slot_report;
     run_ams_payload_commit(apply_inline,
-        [trays, resolve_tray_ids](const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
+        [trays, resolve_tray_ids, report_state](const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
                                   const std::map<int, nlohmann::json>& extruder_status, bool storage) {
         std::vector<AmsTrayData> resolved = trays;
         if (resolve_tray_ids)
@@ -1458,6 +1475,8 @@ void MoonrakerPrinterAgent::build_external_payload(const std::vector<AmsTrayData
 
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_external_payload: input trays " << resolved.size()
                                 << " external slots " << external_slots.size();
+        if (report_state)
+            report_state->set(external_slots);
         submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage,
                            nlohmann::json::array(), 0, 0, external_slots);
     });
@@ -1471,12 +1490,12 @@ nlohmann::json MoonrakerPrinterAgent::make_external_slots(const std::vector<AmsT
     for (const AmsTrayData& tray : resolved) {
         if (tray.extruder_id < 0 || tray.extruder_id > VIRTUAL_TRAY_MAIN_ID)
             continue;
-        external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID - tray.extruder_id), tray));
+        external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID - tray.extruder_id), tray, true));
     }
     return external_slots;
 }
 
-nlohmann::json MoonrakerPrinterAgent::make_ams_tray_json(const std::string& tray_id, const AmsTrayData& tray)
+nlohmann::json MoonrakerPrinterAgent::make_ams_tray_json(const std::string& tray_id, const AmsTrayData& tray, bool external)
 {
     nlohmann::json tray_json = nlohmann::json::object();
     tray_json["id"] = tray_id;
@@ -1508,15 +1527,20 @@ nlohmann::json MoonrakerPrinterAgent::make_ams_tray_json(const std::string& tray
         // A spool that resolved to no preset (the printer cannot name it, or no preset
         // of its type is installed) gives the project no filament, so the sync keeps
         // the project filament in that position as it does for an empty slot. The
-        // tray still exists, so the mapping dialog shows it in its colour.
-        if (tray.tray_info_idx.empty()) {
+        // tray still exists, so the mapping dialog shows it in its colour. An external
+        // holder with unresolved material data stays an unknown reported holder instead.
+        if (!external && tray.tray_info_idx.empty()) {
             tray_json["tray_slot_placeholder"] = "1";
         }
     } else {
         tray_json["tray_info_idx"] = "";
         tray_json["tray_type"] = "";
         tray_json["tray_color"] = "00000000";
-        tray_json["tray_slot_placeholder"] = "1";
+        // An external holder with no filament is a confirmed empty reported slot; only an
+        // AMS slot the printer omitted is synthesized as a placeholder.
+        if (!external) {
+            tray_json["tray_slot_placeholder"] = "1";
+        }
     }
 
     return tray_json;
@@ -1577,8 +1601,10 @@ void MoonrakerPrinterAgent::apply_ams_payload(MachineObject* obj, const std::str
     // DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
 
     // External spools reported by the filament sync, applied after ParseV1_0's placeholder pass
-    // and before the placeholder flags below so an empty reported tray is still marked synthetic.
-    if (external_slots.is_array()) {
+    // so a reported empty or unknown holder keeps the state the printer reported.
+    const bool has_external_report = external_slots.is_array();
+    std::set<std::string> reported_external_ids;
+    if (has_external_report) {
         for (const auto& tray_json : external_slots) {
             if (!tray_json.is_object() || !tray_json.contains("id") || !tray_json["id"].is_string())
                 continue;
@@ -1599,17 +1625,26 @@ void MoonrakerPrinterAgent::apply_ams_payload(MachineObject* obj, const std::str
             if (slot_index >= obj->vt_slot.size())
                 continue;
             DevAmsTray tray = obj->parse_vt_tray(tray_json);
-            tray.is_slot_placeholder = tray_json.contains("tray_slot_placeholder");
             obj->vt_slot[slot_index] = std::move(tray);
             obj->ams_support_virtual_tray = true;
+            reported_external_ids.insert(id_str);
+        }
+    }
+    // Keep the live Moonraker-family agent's full snapshot in step when this static apply path
+    // receives the report directly (the builder commit already captured the same shared state).
+    if (has_external_report && obj->get_agent()) {
+        if (auto agent = obj->get_agent()->get_printer_agent()) {
+            if (auto* moonraker = dynamic_cast<MoonrakerPrinterAgent*>(agent.get()))
+                moonraker->record_external_slot_report(external_slots);
         }
     }
 
     // ParseV1_0 handles only the AMS boxes, so grow the external-spool slots directly here too:
     // pull mode bypasses MachineObject::parse_json(), the only place the push-status vir_slot is
-    // applied. Each Moonraker extruder gets one empty native virtual tray (id = 255 - extruder_id),
-    // kept at its id-derived index so a non-contiguous extruder set does not shift slots. Slots that
-    // already carry reported spool metadata are left untouched (only missing slots are added).
+    // applied. Each Moonraker extruder gets one native virtual tray slot (id = 255 - extruder_id),
+    // kept at its id-derived index so a non-contiguous extruder set does not shift slots. grow only
+    // adds missing topology placeholders; a reported slot keeps its own state (loaded, empty or
+    // unknown), while an extruder slot the latest report leaves out is synthetic.
     for (const auto& entry : extruder_status) {
         const int extruder_id = entry.first;
         if (extruder_id < 0 || extruder_id > VIRTUAL_TRAY_MAIN_ID) {
@@ -1619,8 +1654,11 @@ void MoonrakerPrinterAgent::apply_ams_payload(MachineObject* obj, const std::str
         // it at vector index extruder_id. Append-only, so a reported spool and the extruder
         // association survive refreshes.
         grow_virtual_tray_slots(obj->vt_slot, static_cast<std::size_t>(VIRTUAL_TRAY_MAIN_ID - extruder_id));
-        auto& tray = obj->vt_slot[extruder_id];
-        tray.is_slot_placeholder = !tray.is_exists && tray.setting_id.empty() && tray.m_fila_type.empty();
+        const auto slot_index = static_cast<std::vector<DevAmsTray>::size_type>(extruder_id);
+        if (has_external_report && slot_index < obj->vt_slot.size() &&
+            reported_external_ids.count(obj->vt_slot[slot_index].id) == 0) {
+            obj->vt_slot[slot_index].is_slot_placeholder = true;
+        }
     }
     if (!extruder_status.empty()) {
         // A native virtual tray implies external-spool support, matching parse_vt_tray().
@@ -4464,11 +4502,16 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
         payload["print"]["fun"]  = "";
         payload["print"]["aux"]  = "";
         payload["print"]["stat"] = "";
-
-        // External spools are applied by the filament sync (submit_ams_payload) and empty topology
-        // slots are added by ensure_external_virtual_tray_slots() when the status is parsed. An
-        // id-only vir_slot entry here would overwrite a reported external spool on every push.
     }
+
+    // The full snapshot carries the latest external-slot report as its vir_slot group, so reported
+    // unknown/empty holders survive the next telemetry push instead of being replaced by topology
+    // placeholders. An empty or absent report omits the field, which withdraws any previous holders
+    // and lets the parser fill topology placeholders for the live tools.
+    nlohmann::json external_slots;
+    if (external_slot_report && external_slot_report->copy(external_slots) && external_slots.is_array() &&
+        !external_slots.empty())
+        payload["print"]["vir_slot"] = std::move(external_slots);
 
     if (status_cache.contains("heater_bed") && status_cache["heater_bed"].is_object()) {
         const auto& bed = status_cache["heater_bed"];

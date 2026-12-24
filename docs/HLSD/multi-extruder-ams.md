@@ -141,7 +141,20 @@ When a payload does report virtual trays, `vir_slot` entries are placed by their
 indices are filled with placeholders. Generic agent `external` entries are likewise placed by
 extruder id, so sparse or out-of-order reports do not shift a spool onto another toolhead. An empty
 placeholder represents the slot's existence, not a claim that the printer reported a loaded spool.
-Bambu keeps its fixed 255/254 virtual-tray pair and does not use generic slot synthesis.
+The slot 255 seeded when a machine is constructed or reset, and every slot grown from the extruder
+topology, is such a synthetic placeholder until a report fills it. Bambu keeps its fixed 255/254
+virtual-tray pair; the Bambu agent projects only the external holders its report carries, so it does
+not synthesize a holder for an unreported tool. An agent whose full snapshots also carry external
+holders (such as Moonraker's telemetry push) keeps its latest external-slot report in the snapshot so
+a reported unknown or empty holder is not cleared to a placeholder by the next push.
+
+An external spool holder is identified by its id and by what the printer reports about its contents.
+A holder with no material data is an unknown external slot: the UI shows `?` and the slot stays
+pickable and a mapping and validation candidate for every printer agent. An external slot the printer
+confirms empty is an empty slot: the UI shows it empty, it is not pickable, and automatic mapping and
+mapping validation exclude it. Automatic mapping and mapping validation also exclude a synthetic
+placeholder, so an unreported main slot is not accepted until the printer reports it; placeholders
+remain addressable for multi-machine mapping.
 
 The sidebar's device-filament sync list is not the full device topology: a non-Bambu external
 position is included only when the device reports filament data for it (a loaded flag, preset id, or

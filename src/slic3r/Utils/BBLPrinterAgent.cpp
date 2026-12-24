@@ -2593,8 +2593,16 @@ json project_tray(const json& raw_tray, bool external)
 
     // Every listed, non-unknown tray carries the required slot fields. A vendor tray entry with no
     // material fields, state 0 or explicit clear fields is an empty slot (configured, nothing
-    // loaded), not an unknown bare id; stale merged material fields must not survive it.
+    // loaded), not an unknown bare id; stale merged material fields must not survive it. An
+    // external spool holder cannot sense a spool, so empty material data there means unknown
+    // contents: only the id (and a valid RFID state) is reported.
     if (raw_effective_tray_is_empty(raw_tray, external)) {
+        if (external) {
+            if (const auto value = raw_string_field(raw_tray, "rfid_state");
+                value && (*value == "reading" || *value == "done"))
+                tray["rfid_state"] = *value;
+            return tray;
+        }
         tray["tray_type"]     = "";
         tray["tray_info_idx"] = "";
         tray["tray_color"]    = "00000000";
@@ -2931,12 +2939,8 @@ void project_slot_group(const json& raw, const json& cfg_bits, const json& raw_a
     }
     if (const auto vt_it = raw.find("vt_tray"); vt_it != raw.end() && vt_it->is_object())
         add_external_tray(project_tray(*vt_it, true), true);
-    // Level 5 reports one spool holder per tool, even when the vendor status omitted it.
-    for (int tool = 0; tool < tool_count; ++tool) {
-        const std::string id = std::to_string(255 - tool);
-        if (seen_ids.insert(id).second)
-            vir_slot.push_back(project_tray(json{{"id", id}}, true));
-    }
+    // Only holders the report actually carries become canonical vir_slot entries; an unreported
+    // external spool holder is not synthesized for every tool.
     print_out["vir_slot"] = std::move(vir_slot);
     (void) raw_ams_flags;
 }

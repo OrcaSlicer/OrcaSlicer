@@ -252,11 +252,21 @@ static std::optional<TrayData> sGetTrayData(const MachineObject* obj,
 
     // A canonical slot reported empty, a spool holder's included, is empty; one whose filament
     // the printer has not reported is not mapped either (OPCP 06, Empty, unknown and unconfigured
-    // slots). Placeholders stay addressable for multi-machine mapping.
-    const bool canonical_slot = obj && (obj->is_opcp() || obj->printer_agent_id == BBL_PRINTER_AGENT_ID);
-    if (canonical_slot)
+    // slots). Placeholders stay addressable for multi-machine mapping. An external spool holder
+    // reported without material data has unknown contents rather than an empty slot, so it stays
+    // pickable; a confirmed empty external slot is neither pickable nor mapped. Every payload is
+    // OPCP, so the canonical policy applies to any present payload regardless of printer agent.
+    const bool canonical_slot = obj != nullptr;
+    const bool external_slot  = ams_type == DevAmsType::EXT_SPOOL;
+    const bool empty_external = external_slot && tray->is_empty && !tray->is_slot_placeholder;
+    if (external_slot)
+        td.mappable = tray->is_slot_placeholder || !tray->is_empty;
+    else if (canonical_slot)
         td.mappable = tray->is_slot_placeholder || (!tray->is_empty && tray->is_tray_info_ready());
-    if ((ams_type != EXT_SPOOL && !tray->is_exists) || (canonical_slot && tray->is_empty)) {
+    if (empty_external)
+        td.mappable = false;
+    if ((ams_type != EXT_SPOOL && !tray->is_exists) ||
+        (canonical_slot && tray->is_empty) || empty_external) {
         td.type = EMPTY;
     } else {
         if (!tray->is_tray_info_ready()) {

@@ -57,6 +57,18 @@ void ingest_report(BBLPrinterAgent& bbl, const std::string& dev_id, const std::s
     }
 }
 
+json ingest_status_projection(BBLPrinterAgent& bbl, const std::string& dev_id, json print_fields)
+{
+    print_fields["command"] = "push_status";
+    print_fields["msg"]     = 0;
+    const auto result = bbl.ingest_opcp(dev_id, "lan", json{{"print", print_fields}}.dump());
+    REQUIRE(result.status == 0);
+    REQUIRE(result.accepted);
+    const auto projection = bbl.opcp_adapter()->projected_status(dev_id);
+    REQUIRE(projection.has_value());
+    return *projection;
+}
+
 } // namespace
 
 TEST_CASE("Bambu filament id map is one-to-one and leaves unmapped ids alone", "[BambuFilamentIds]")
@@ -669,4 +681,66 @@ TEST_CASE("Outgoing calibration resolution is scoped to the addressed printer",
     std::string p1s_payload = original;
     CHECK(bbl.prepare_outgoing_payload("dev-p1s", p1s_payload) < 0);
     CHECK(p1s_payload == original);
+}
+
+TEST_CASE("Material-less external slots project as unknown while AMS empty stays canonical",
+          "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent               bbl;
+
+    const json projection = ingest_status_projection(bbl, "dev-slots", json::parse(R"({
+        "printer_type": "O1D",
+        "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}},
+        "ams": {"ams": [{"id": "0", "tray": [
+            {"id": "0", "tray_type": "", "tray_info_idx": "", "tray_color": "00000000",
+             "nozzle_temp_min": "0", "nozzle_temp_max": "0", "tag_uid": "0000000000000000"}
+        ]}]},
+        "vir_slot": [{"id": "254", "tray_type": "", "tray_info_idx": "", "tray_color": "00000000",
+                      "nozzle_temp_min": "0", "nozzle_temp_max": "0", "tag_uid": "0000000000000000",
+                      "rfid_state": "reading"}],
+        "vt_tray": {"id": "255", "tray_type": "", "tray_info_idx": "", "tray_color": "00000000",
+                    "nozzle_temp_min": "0", "nozzle_temp_max": "0", "tag_uid": "0000000000000000"}
+    })"));
+
+    const json& empty_ams = projection.at("ams").at("ams").at(0).at("tray").at(0);
+    CHECK(empty_ams.at("tray_type") == "");
+    CHECK(empty_ams.at("tray_info_idx") == "");
+    CHECK(empty_ams.at("tray_color") == "00000000");
+    CHECK(empty_ams.at("nozzle_temp_min") == "0");
+    CHECK(empty_ams.at("nozzle_temp_max") == "0");
+    CHECK(empty_ams.at("tag_uid") == "0000000000000000");
+    CHECK(empty_ams.at("setting_id") == "");
+    CHECK_FALSE(empty_ams.contains("tray_slot_placeholder"));
+
+    const json& external = projection.at("vir_slot");
+    REQUIRE(external.size() == 2);
+    const json* rfid_slot  = nullptr;
+    const json* plain_slot = nullptr;
+    for (const json& slot : external) {
+        if (slot.at("id") == "254")
+            rfid_slot = &slot;
+        else if (slot.at("id") == "255")
+            plain_slot = &slot;
+    }
+    REQUIRE(rfid_slot != nullptr);
+    REQUIRE(plain_slot != nullptr);
+    CHECK(*rfid_slot == json{{"id", "254"}, {"rfid_state", "reading"}});
+    CHECK(*plain_slot == json{{"id", "255"}});
+
+    // A printer that reports no external holder gets no external slots: holders are not
+    // synthesized for tools the report does not mention.
+    const json no_external = ingest_status_projection(bbl, "dev-no-external", json::parse(R"({
+        "printer_type": "N2S",
+        "ams": {"ams": []}
+    })"));
+    CHECK(no_external.at("vir_slot") == json::array());
+
+    // A sparse report keeps only the holders it names; the unreported tool's holder is not added.
+    const json sparse = ingest_status_projection(bbl, "dev-sparse", json::parse(R"({
+        "printer_type": "O1D",
+        "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}},
+        "vir_slot": [{"id": "255"}]
+    })"));
+    CHECK(sparse.at("vir_slot") == json::array({json{{"id", "255"}}}));
 }

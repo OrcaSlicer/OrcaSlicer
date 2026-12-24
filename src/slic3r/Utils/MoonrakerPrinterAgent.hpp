@@ -337,6 +337,38 @@ protected:
     // external spool of its own extruder.
     static nlohmann::json make_external_slots(const std::vector<AmsTrayData>& trays);
 
+    // The latest external-slot report (canonical vir_slot entries) the filament sync published.
+    // The full push_status snapshot carries it so reported unknown/empty holders persist across
+    // telemetry pushes instead of being replaced by topology placeholders.
+    struct ExternalSlotReport
+    {
+        mutable std::mutex mutex;
+        nlohmann::json     slots;
+        bool               reported = false;
+
+        void set(const nlohmann::json& value)
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            slots    = value;
+            reported = true;
+        }
+        bool copy(nlohmann::json& out) const
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!reported)
+                return false;
+            out = slots;
+            return true;
+        }
+        void clear()
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            slots    = nlohmann::json();
+            reported = false;
+        }
+    };
+    void record_external_slot_report(const nlohmann::json& external_slots);
+
     // What submit_ams_payload does to the printer once it has found it: the units through the
     // parser, the external spools, a spool holder per extruder, and the pull-mode readiness state.
     static void apply_ams_payload(MachineObject* obj, const std::string& advertised_model, bool identity_fetched,
@@ -449,8 +481,9 @@ private:
     // GET a Moonraker path with the connection's API key and TLS settings and parse the JSON body.
     bool http_get_json(const ConnectionSettings& connection, const std::string& path, nlohmann::json& out) const;
 
-    // Build one BBL tray JSON object (placeholder when the tray has no filament).
-    static nlohmann::json make_ams_tray_json(const std::string& tray_id, const AmsTrayData& tray);
+    // Build one BBL tray JSON object. An external holder keeps its reported state: no filament is
+    // an empty holder and unresolved material data is unknown, neither a synthetic placeholder.
+    static nlohmann::json make_ams_tray_json(const std::string& tray_id, const AmsTrayData& tray, bool external = false);
 
     // Wrap the AMS boxes into the payload ParseV1_0 understands and apply the pull-mode
     // readiness state (printer_type, push counters, storage, module versions). Runs on the main
@@ -482,6 +515,9 @@ private:
 
     mutable std::recursive_mutex payload_mutex;
     nlohmann::json     status_cache;
+    // Shared with in-flight payload commits, which may outlive the agent, and read under
+    // payload_mutex by build_print_payload_locked() (its own mutex guards the latest report).
+    std::shared_ptr<ExternalSlotReport> external_slot_report = std::make_shared<ExternalSlotReport>();
     // note: guarded by payload_mutex; filled by refresh_thumbnail_url(), empty url = looked up, none found
     std::string        thumbnail_filename;
     std::string        thumbnail_url;
