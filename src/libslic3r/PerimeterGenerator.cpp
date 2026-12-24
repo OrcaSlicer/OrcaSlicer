@@ -170,6 +170,10 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
                 extrusion_mm3_per_mm = perimeter_generator.ext_mm3_per_mm();
                 extrusion_width = perimeter_generator.ext_perimeter_flow.width();
             }
+        } else if (int(loop.depth) == perimeter_generator.innermost_wall_depth) {
+            lower_polygons_series = &perimeter_generator.m_innermost_lower_polygons_series;
+            extrusion_mm3_per_mm = perimeter_generator.innermost_perimeter_flow.mm3_per_mm();
+            extrusion_width = perimeter_generator.innermost_perimeter_flow.width();
         } else {
             //BBS: normal perimeter
             lower_polygons_series = &perimeter_generator.m_lower_polygons_series;
@@ -820,6 +824,18 @@ static Polygons walls_footprint(const Arachne::VariableWidthLines &walls)
                 append(footprint, offset(Polyline(a.p, b.p), float(width) / 2.f));
         }
     return union_(footprint);
+}
+
+bool PerimeterGenerator::swaps_wall_widths() const
+{
+    // Odd layers as numbered in the GUI. alternate_extra_wall adds its wall to the even ones.
+    if (! config->alternate_wall_width || m_spiral_vase || layer_id % 2 != 0 || config->wall_loops < 2 ||
+        ext_perimeter_flow.width() == perimeter_flow.width())
+        return false;
+    // A layer with a single wall has no innermost wall to swap with.
+    if (layer_id == object_config->raft_layers && config->only_one_wall_first_layer && has_bottom_shell_layers(*config))
+        return false;
+    return upper_slices != nullptr || ! (config->only_one_wall_top && has_top_shell_layers(*config));
 }
 
 // ORCA: the classic generator's one wall threshold.
@@ -1542,7 +1558,6 @@ void PerimeterGenerator::process_classic()
     // which is the spacing between external and internal, which is not correct
     // and would make the collapsing (thus the details resolution) dependent on
     // internal flow which is unrelated.
-    coord_t min_spacing         = coord_t(perimeter_spacing      * (1 - INSET_OVERLAP_TOLERANCE));
     coord_t ext_min_spacing     = coord_t(ext_perimeter_spacing  * (1 - INSET_OVERLAP_TOLERANCE));
     bool    has_gap_fill 		= this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
     // ORCA: Use the smaller width as the lower bound to avoid overestimating safe overlap
@@ -1569,6 +1584,43 @@ void PerimeterGenerator::process_classic()
     Surfaces all_surfaces = this->slices->surfaces;
 
     process_no_bridge(all_surfaces, perimeter_spacing, ext_perimeter_width);
+
+    // ORCA: alternate_wall_width, decided for each island below. Swaps the outer wall's flow, and all derived from it
+    // above, with the innermost wall's.
+    const bool            swap_wall_widths = this->swaps_wall_widths();
+    bool                  widths_swapped   = false;
+    std::vector<Polygons> other_smaller_series;
+    this->innermost_perimeter_flow = this->perimeter_flow;
+    if (swap_wall_widths)
+        m_innermost_lower_polygons_series = m_lower_polygons_series;
+    // What precise_outer_wall adds between the outer wall and the next one.
+    const coord_t outer_wall_gap = ext_perimeter_spacing2 - (ext_perimeter_spacing + perimeter_spacing) / 2;
+    auto toggle_wall_widths = [&]() {
+        widths_swapped = ! widths_swapped;
+        std::swap(this->ext_perimeter_flow, this->innermost_perimeter_flow);
+        std::swap(m_external_lower_polygons_series, m_innermost_lower_polygons_series);
+        m_ext_mm3_per_mm        = this->ext_perimeter_flow.mm3_per_mm();
+        ext_perimeter_width     = this->ext_perimeter_flow.scaled_width();
+        ext_perimeter_spacing   = this->ext_perimeter_flow.scaled_spacing();
+        ext_perimeter_spacing2  = (ext_perimeter_spacing + perimeter_spacing) / 2 + outer_wall_gap;
+        ext_min_spacing         = coord_t(ext_perimeter_spacing * (1 - INSET_OVERLAP_TOLERANCE));
+        ext_min_spacing_smaller = coord_t(ext_perimeter_spacing * (1 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE));
+        this->smaller_ext_perimeter_flow = this->ext_perimeter_flow.with_width(SCALING_FACTOR *
+            (ext_perimeter_width - 0.5 * SMALLER_EXT_INSET_OVERLAP_TOLERANCE * ext_perimeter_spacing));
+        m_ext_mm3_per_mm_smaller_width = this->smaller_ext_perimeter_flow.mm3_per_mm();
+        std::swap(m_smaller_external_lower_polygons_series, other_smaller_series);
+        if (m_smaller_external_lower_polygons_series.empty())
+            m_smaller_external_lower_polygons_series = generate_lower_polygons_series(this->smaller_ext_perimeter_flow.width());
+    };
+    // Two outer walls of the wider width have to fit side by side: classic walls have a fixed width, so in narrower
+    // parts they would overlap or go missing. The tips of sharp corners, always too narrow, are let through by their area.
+    auto has_room_for_swapped_widths = [&](const ExPolygons &island) {
+        const Flow  &wider    = this->ext_perimeter_flow.width() > this->perimeter_flow.width() ? this->ext_perimeter_flow : this->perimeter_flow;
+        const double two_wide = double(wider.scaled_width()) + double(wider.scaled_spacing());
+        const ExPolygons narrow = diff_ex(island, opening_ex(island, float(two_wide / 2.)), ApplySafetyOffset::Yes);
+        return std::none_of(narrow.begin(), narrow.end(), [two_wide](const ExPolygon &part) { return part.area() > two_wide * two_wide; });
+    };
+
     // BBS: don't simplify too much which influence arc fitting when export gcode if arc_fitting is enabled
     double surface_simplify_resolution = (print_config->enable_arc_fitting.value == ArcFittingMode::Enabled && !this->has_fuzzy_skin) ? 0.2 * m_scaled_resolution : m_scaled_resolution;
     //BBS: reorder the surface to reduce the travel time
@@ -1597,6 +1649,19 @@ void PerimeterGenerator::process_classic()
             loop_number = 0;
 
         ExPolygons last        = union_ex(surface.expolygon.simplify_p(surface_simplify_resolution));
+        if (widths_swapped != (swap_wall_widths && loop_number > 0 && has_room_for_swapped_widths(last)))
+            toggle_wall_widths();
+        this->innermost_wall_depth = widths_swapped ? loop_number : -1;
+        // Spacing of the walls at the given depth, and the distance from the walls one level out.
+        auto wall_spacing = [&](int depth) {
+            return depth == 0                          ? ext_perimeter_spacing :
+                   depth == this->innermost_wall_depth ? this->innermost_perimeter_flow.scaled_spacing() :
+                                                         perimeter_spacing;
+        };
+        auto wall_distance = [&](int depth) {
+            return ! widths_swapped ? (depth == 1 ? ext_perimeter_spacing2 : perimeter_spacing) :
+                                      (wall_spacing(depth - 1) + wall_spacing(depth)) / 2 + (depth == 1 ? outer_wall_gap : 0);
+        };
         ExPolygons gaps;
         ExPolygons top_fills;
         ExPolygons fill_clip;
@@ -1672,7 +1737,10 @@ void PerimeterGenerator::process_classic()
                 } else {
                     //FIXME Is this offset correct if the line width of the inner perimeters differs
                     // from the line width of the infill?
-                    coord_t distance = (i == 1) ? ext_perimeter_spacing2 : perimeter_spacing;
+                    coord_t distance = wall_distance(i);
+                    const coord_t min_spacing = coord_t(wall_spacing(i) * (1 - INSET_OVERLAP_TOLERANCE));
+                    // The part of the distance this wall covers, the rest is the previous wall's.
+                    const double covered = widths_swapped ? 0.5 * wall_spacing(i) : 0.5 * distance;
                     //BBS
                     //offsets = this->config->thin_walls ?
                         // This path will ensure, that the perimeters do not overfill, as in
@@ -1700,8 +1768,8 @@ void PerimeterGenerator::process_classic()
                         // (but still long enough to escape the area threshold) that gap fill
                         // won't be able to fill but we'd still remove from infill area
                         append(gaps, diff_ex(
-                            offset(last,    - float(0.5 * distance)),
-                            offset(offsets,   float(0.5 * distance + 10))));  // safety offset
+                            offset(last,    - float(distance - covered)),
+                            offset(offsets,   float(covered + 10))));  // safety offset
                 }
                 if (offsets.empty() && offsets_with_smaller_width.empty()) {
                     // Store the number of loops actually generated.
@@ -1757,7 +1825,7 @@ void PerimeterGenerator::process_classic()
                     // Only Inner/Outer/Inner orders narrow wall holes apart.
                     const bool     narrow_holes_ordered = this->config->wall_sequence == WallSequence::InnerOuterInner;
                     const Polygons gap_fill_reach       = reach(0.5 * (ext_perimeter_spacing2 + gap_fill_min_width));
-                    const Polygons inner_wall_reach     = narrow_holes_ordered ? reach(ext_perimeter_spacing2 + min_spacing / 2.) : Polygons();
+                    const Polygons inner_wall_reach     = narrow_holes_ordered ? reach(wall_distance(1) + wall_spacing(1) * (1 - INSET_OVERLAP_TOLERANCE) / 2.) : Polygons();
                     for (PerimeterGeneratorLoop &hole : holes[0]) {
                         hole.is_thin_wall_hole   = out_of_reach(hole.polygon, gap_fill_reach);
                         hole.is_narrow_wall_hole = narrow_holes_ordered && out_of_reach(hole.polygon, inner_wall_reach);
@@ -1809,11 +1877,11 @@ void PerimeterGenerator::process_classic()
                 const BoundingBox top_region_bbox   = get_extents(one_wall_region).inflated(SCALED_EPSILON);
                 const double      grazing_tolerance = 2. * double(perimeter_width);
                 // The band a wall covers, taken around its centerline so the orientation of holes does not matter.
-                auto wall_band = [perimeter_spacing](const Polygon &poly) {
+                auto wall_band = [](const Polygon &poly, coord_t spacing) {
                     Polygon centerline = poly;
                     centerline.make_counter_clockwise();
-                    return diff(offset(centerline, float(perimeter_spacing) / 2.f),
-                                offset(centerline, -float(perimeter_spacing) / 2.f));
+                    return diff(offset(centerline, float(spacing) / 2.f),
+                                offset(centerline, -float(spacing) / 2.f));
                 };
                 Polygons dropped_wall_bands;
                 auto reduce_over_top = [&](PerimeterGeneratorLoops &loops) {
@@ -1827,10 +1895,10 @@ void PerimeterGenerator::process_classic()
                         // A wall wholly over the top goes. One that merely grazes it is kept whole, its footprint
                         // withheld from the top fill instead of slitting the loop open.
                         if (over < loop.polygon.length() - double(SCALED_EPSILON) && over < grazing_tolerance) {
-                            append(one_wall_kept_bands, wall_band(loop.polygon));
+                            append(one_wall_kept_bands, wall_band(loop.polygon, wall_spacing(loop.depth)));
                             return false;
                         }
-                        append(dropped_wall_bands, wall_band(loop.polygon));
+                        append(dropped_wall_bands, wall_band(loop.polygon, wall_spacing(loop.depth)));
                         return true;
                     }), loops.end());
                 };
@@ -2099,7 +2167,7 @@ void PerimeterGenerator::process_classic()
                 // one loop
                 ext_perimeter_spacing / 2 :
                 // two or more loops?
-                perimeter_spacing / 2;
+                wall_spacing(loop_number) / 2;
         
         // only apply infill overlap if we actually have one perimeter
         coord_t infill_peri_overlap = 0;
@@ -2720,6 +2788,12 @@ void PerimeterGenerator::process_arachne()
     m_mm3_per_mm = this->perimeter_flow.mm3_per_mm();
     coord_t perimeter_spacing = this->perimeter_flow.scaled_spacing();
 
+    // ORCA: alternate_wall_width, the outer and the innermost wall swap their widths on every other layer.
+    this->innermost_perimeter_flow = this->perimeter_flow;
+    if (this->swaps_wall_widths())
+        std::swap(this->ext_perimeter_flow, this->innermost_perimeter_flow);
+    const coord_t innermost_perimeter_spacing = this->innermost_perimeter_flow.scaled_spacing();
+
     // external perimeters
     m_ext_mm3_per_mm = this->ext_perimeter_flow.mm3_per_mm();
     coord_t ext_perimeter_width = this->ext_perimeter_flow.scaled_width();
@@ -2796,6 +2870,7 @@ void PerimeterGenerator::process_arachne()
             Arachne::WallToolPathsParams input_params = Arachne::make_paths_params(this->layer_id, *object_config, *print_config);
             // Set params is_top_or_bottom_layer for adjusting short-wall removal sensitivity.
             input_params.is_top_or_bottom_layer = (is_bottom_layer || is_topmost_layer) ? true : false;
+            input_params.innermost_bead_width   = innermost_perimeter_spacing;
 
             coord_t wall_0_inset = 0;
             if (apply_precise_outer_wall)
@@ -2946,7 +3021,7 @@ void PerimeterGenerator::process_arachne()
                     const Polygons inner_region        = to_polygons(offset_ex(reroute_over_top ? diff_ex(infill_contour, top_expolygons)
                                                                                                 : infill_contour,
                                                                               wall_0_inset));
-                    Arachne::WallToolPaths inner_wall_tool_paths(inner_region, perimeter_spacing, perimeter_spacing, coord_t(inner_loop_number + 1), 0, layer_height, input_params);
+                    Arachne::WallToolPaths inner_wall_tool_paths(inner_region, inner_loop_number > 0 ? perimeter_spacing : innermost_perimeter_spacing, perimeter_spacing, coord_t(inner_loop_number + 1), 0, layer_height, input_params);
                     std::vector<Arachne::VariableWidthLines> inner_perimeters = inner_wall_tool_paths.getToolPaths();
 
                     // A wall cut for a bottom surface can reach past it; the fill takes all it leaves.
@@ -3143,7 +3218,7 @@ void PerimeterGenerator::process_arachne()
                             + this->perimeter_flow.scaled_spacing()/2.0 );
                 
                     // For the intenal perimeter threshold, the distance is the internal perimeter spacing expanded by the factor to cover rounding errors.
-                    coord_t threshold_internal = this->perimeter_flow.scaled_spacing();
+                    coord_t threshold_internal = std::max(perimeter_spacing, (perimeter_spacing + innermost_perimeter_spacing) / 2);
                 
                     // Re-order extrusions based on distance
                     // Alorithm will aggresively optimise for the appearance of the outermost perimeter
@@ -3232,7 +3307,7 @@ void PerimeterGenerator::process_arachne()
                 result.has_loops = true;
             }
 
-            const coord_t spacing = (perimeters.size() == 1) ? ext_perimeter_spacing2 : perimeter_spacing;
+            const coord_t spacing = (perimeters.size() == 1) ? ext_perimeter_spacing2 : innermost_perimeter_spacing;
 
             if (offset_ex(infill_contour, -float(spacing / 2.)).empty())
                 infill_contour.clear(); // Infill region is too small, so let's filter it out.
@@ -3247,7 +3322,7 @@ void PerimeterGenerator::process_arachne()
                 // one loop
                 ext_perimeter_spacing :
                 // two or more loops?
-                perimeter_spacing;
+                innermost_perimeter_spacing;
             coord_t top_inset = inset;
         
             top_inset = coord_t(scale_(this->config->top_bottom_infill_wall_overlap.get_abs_value(unscale<double>(inset))));

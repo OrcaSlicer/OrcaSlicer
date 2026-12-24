@@ -7040,6 +7040,19 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
     
+    def = this->add("alternate_wall_width", coBool);
+    def->label = L("Alternate wall line widths");
+    def->category = L("Strength");
+    def->tooltip = L("Swaps the line widths of the outer wall and the innermost wall on every odd layer. The walls in between keep the inner wall line width, "
+                     "so the joints between the walls are offset from layer to layer and the walls interlock like bricks, while the total wall thickness stays the same.\n\n"
+                     "For example, with an outer wall of 0.4 mm and inner walls of 0.8 mm, odd layers print a 0.8 mm outer wall and a 0.4 mm innermost wall, "
+                     "and even layers print a 0.4 mm outer wall and 0.8 mm inner walls.\n\n"
+                     "This needs at least two walls and different line widths for the outer and inner walls. The joints are offset by the difference "
+                     "between the two widths, so inner walls about twice as wide as the outer wall interlock best.\n\n"
+                     "With the Classic wall generator, parts with areas too narrow for two of the wider walls keep their normal line widths.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");
     def->tooltip = L("If you want to process the output G-code through custom scripts, "

@@ -2660,3 +2660,222 @@ TEST_CASE("A modifier that changes only the small support perimeter speed leaves
         CHECK(wall_groups(*layer) == 1);
     }
 }
+
+namespace {
+
+const double narrow_wall_width = 0.4;
+const double wide_wall_width   = 0.8;
+
+DynamicPrintConfig alternate_wall_width_config(const char *wall_generator, int wall_loops, bool alternate)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "wall_generator",             wall_generator },
+        { "wall_loops",                 wall_loops },
+        { "alternate_wall_width",       alternate },
+        { "outer_wall_line_width",      narrow_wall_width },
+        { "inner_wall_line_width",      wide_wall_width },
+        { "initial_layer_line_width",   0 },
+        { "nozzle_diameter",            "0.4" },
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "wall_sequence",              "inner wall/outer wall" },
+        { "precise_outer_wall",         0 },
+        { "detect_thin_wall",           0 },
+        { "alternate_extra_wall",       0 },
+        { "only_one_wall_top",          0 },
+        { "only_one_wall_bottom",       0 },
+        { "only_one_wall_first_layer",  0 },
+        { "elefant_foot_compensation",  0 },
+        { "top_shell_layers",           0 },
+        { "bottom_shell_layers",        0 },
+        { "sparse_infill_density",      "15%" },
+        { "enable_arc_fitting",         0 },
+    });
+    return config;
+}
+
+struct WallLine {
+    double min_width;
+    double max_width;
+    // Distance of the centerline from the left side of the layer's outline.
+    double depth;
+};
+
+// The closed walls of a layer, from the outside in.
+std::vector<WallLine> wall_lines(const Layer &layer)
+{
+    const coord_t side = get_extents(layer.lslices).min.x();
+    std::vector<WallLine> lines;
+    for (const LayerRegion *region : layer.regions()) {
+        const ExtrusionEntityCollection walls = region->perimeters.flatten();
+        for (const ExtrusionEntity *entity : walls.entities)
+            if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity)) {
+                WallLine line { std::numeric_limits<double>::max(), 0., unscaled<double>(get_extents(loop->polygon()).min.x() - side) };
+                for (const ExtrusionPath &path : loop->paths) {
+                    line.min_width = std::min(line.min_width, double(path.width));
+                    line.max_width = std::max(line.max_width, double(path.width));
+                }
+                lines.push_back(line);
+            }
+    }
+    std::sort(lines.begin(), lines.end(), [](const WallLine &a, const WallLine &b) { return a.depth < b.depth; });
+    return lines;
+}
+
+double infill_area(const Layer &layer)
+{
+    double total = 0.;
+    for (const LayerRegion *region : layer.regions())
+        total += area(region->fill_no_overlap_expolygons);
+    return total * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+} // namespace
+
+TEST_CASE("Alternate wall widths swap the outer and the innermost wall on odd layers", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const int   wall_loops     = GENERATE(2, 3, 4);
+    const bool  precise        = GENERATE(false, true);
+    CAPTURE(wall_generator, wall_loops, precise);
+    DynamicPrintConfig config = alternate_wall_width_config(wall_generator, wall_loops, true);
+    config.set_deserialize_strict({ { "precise_outer_wall", precise } });
+    Print print;
+    init_and_process_print({ make_cube(20, 20, 2) }, print, config);
+
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 10);
+    // Spacing of a line is less than its width by this.
+    const double overlap     = 0.2 * (1. - 0.25 * PI);
+    // precise_outer_wall takes the overlap of the outer wall and the next one away, Arachne's one half of it.
+    const double overlap_ext = ! precise ? overlap : std::string(wall_generator) == "classic" ? 0. : overlap / 2.;
+    const double even_infill = infill_area(*layers[1]);
+    REQUIRE(even_infill > 0.);
+    for (size_t layer_idx = 0; layer_idx < layers.size(); ++ layer_idx) {
+        // Layers are numbered from 1.
+        const bool odd = layer_idx % 2 == 0;
+        CAPTURE(layer_idx, odd);
+        const std::vector<WallLine> lines = wall_lines(*layers[layer_idx]);
+        REQUIRE(lines.size() == size_t(wall_loops));
+        double depth = 0.;
+        double previous = 0.;
+        for (int wall = 0; wall < wall_loops; ++ wall) {
+            CAPTURE(wall);
+            const double width = wall == (odd ? wall_loops - 1 : 0) ? narrow_wall_width : wide_wall_width;
+            depth += wall == 0 ? width / 2. : (previous + width) / 2. - (wall == 1 ? overlap_ext : overlap);
+            previous = width;
+            CHECK_THAT(lines[wall].min_width, Catch::Matchers::WithinAbs(width, 0.01));
+            CHECK_THAT(lines[wall].max_width, Catch::Matchers::WithinAbs(width, 0.01));
+            CHECK_THAT(lines[wall].depth, Catch::Matchers::WithinAbs(depth, 0.01));
+        }
+        // The walls take the same room on every layer. 0.02 mm of difference along the 80 mm outline.
+        CHECK_THAT(infill_area(*layers[layer_idx]), Catch::Matchers::WithinAbs(even_infill, 1.6));
+    }
+}
+
+TEST_CASE("Alternate wall widths leave a single wall alone", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+    Print print;
+    init_and_process_print({ make_cube(20, 20, 2) }, print, alternate_wall_width_config(wall_generator, 1, true));
+    for (const Layer *layer : print.objects().front()->layers()) {
+        const std::vector<WallLine> lines = wall_lines(*layer);
+        REQUIRE(lines.size() == 1);
+        CHECK_THAT(lines.front().max_width, Catch::Matchers::WithinAbs(narrow_wall_width, 0.01));
+    }
+}
+
+TEST_CASE("Alternate wall widths swap beside a top surface with one wall", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const int   wall_loops     = GENERATE(2, 3);
+    CAPTURE(wall_generator, wall_loops);
+    DynamicPrintConfig config = alternate_wall_width_config(wall_generator, wall_loops, true);
+    config.set_deserialize_strict({ { "only_one_wall_top", 1 }, { "top_shell_layers", 3 } });
+    Print print;
+    // The base's top layer is the 25th one, an odd layer. The last layer has a single wall.
+    init_and_process_print({ step_with_ledge() }, print, config);
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 50);
+    REQUIRE_THAT(layers[24]->print_z, Catch::Matchers::WithinAbs(ledge_z, 1e-4));
+
+    const std::vector<WallLine> lines = wall_lines(*layers[24]);
+    REQUIRE_FALSE(lines.empty());
+    CHECK_THAT(lines.front().max_width, Catch::Matchers::WithinAbs(wide_wall_width, 0.01));
+
+    const std::vector<WallLine> below = wall_lines(*layers[22]);
+    REQUIRE(below.size() == size_t(wall_loops));
+    CHECK_THAT(below.front().max_width, Catch::Matchers::WithinAbs(wide_wall_width, 0.01));
+    CHECK_THAT(below.back().max_width, Catch::Matchers::WithinAbs(narrow_wall_width, 0.01));
+
+    const std::vector<WallLine> last = wall_lines(*layers.back());
+    REQUIRE(last.size() == 1);
+    CHECK_THAT(last.front().max_width, Catch::Matchers::WithinAbs(narrow_wall_width, 0.01));
+}
+
+// Classic walls have a fixed width: two of the wide ones do not fit into a 1 mm part, and none into a 0.6 mm one.
+TEST_CASE("Alternate wall widths keep the walls of narrow parts", "[Perimeters]")
+{
+    const double thickness = GENERATE(0.6, 1.0);
+    CAPTURE(thickness);
+    std::vector<std::vector<WallLine>> lines[2];
+    for (bool alternate : { false, true }) {
+        Print print;
+        init_and_process_print({ make_cube(thickness, 20, 2) }, print, alternate_wall_width_config("classic", 3, alternate));
+        for (const Layer *layer : print.objects().front()->layers())
+            lines[alternate].push_back(wall_lines(*layer));
+    }
+    REQUIRE(lines[0].size() == 10);
+    REQUIRE(lines[1].size() == lines[0].size());
+    for (size_t layer_idx = 0; layer_idx < lines[0].size(); ++ layer_idx) {
+        CAPTURE(layer_idx);
+        REQUIRE_FALSE(lines[0][layer_idx].empty());
+        REQUIRE(lines[1][layer_idx].size() == lines[0][layer_idx].size());
+        CHECK_THAT(lines[1][layer_idx].front().max_width, Catch::Matchers::WithinAbs(lines[0][layer_idx].front().max_width, 1e-4));
+    }
+}
+
+TEST_CASE("Arachne fills walls of any thickness with alternate wall widths", "[Perimeters]")
+{
+    // From one bead to past the full count of three walls a side.
+    const double thickness = GENERATE(range(0.5, 5.0, 0.15));
+    CAPTURE(thickness);
+    // How much of what is left to no infill the walls fill, on the first and on the second layer.
+    auto coverage = [thickness](bool alternate, double outer_width) {
+        DynamicPrintConfig config = alternate_wall_width_config("arachne", 3, alternate);
+        config.set_deserialize_strict({ { "outer_wall_line_width", outer_width } });
+        Print print;
+        init_and_process_print({ make_cube(thickness, 20, 0.4) }, print, config);
+        std::vector<double> filled;
+        for (const Layer *layer : print.objects().front()->layers()) {
+            double volume = 0.;
+            for (const LayerRegion *region : layer->regions())
+                volume += region->perimeters.total_volume();
+            filled.push_back(volume / 0.2 / (thickness * 20. - infill_area(*layer)));
+        }
+        return filled;
+    };
+    const std::vector<double> alternate = coverage(true, narrow_wall_width);
+    const std::vector<double> narrow    = coverage(false, narrow_wall_width);
+    const std::vector<double> wide      = coverage(false, wide_wall_width);
+    REQUIRE(alternate.size() == 2);
+    REQUIRE(narrow.size() == 2);
+    REQUIRE(wide.size() == 2);
+    // The odd layer has the wide outer wall. It fills as well as walls that all are that wide.
+    CHECK(alternate[0] > wide[0] - 0.005);
+    CHECK(alternate[0] < 1.);
+    CHECK_THAT(alternate[1], Catch::Matchers::WithinAbs(narrow[1], 1e-4));
+}
+
+TEST_CASE("Regions with other alternate wall widths settings get walls of their own", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model);
+    const PrintRegionConfig &config = print.objects().front()->printing_region(0).config();
+    PrintRegionConfig changed = config;
+    changed.alternate_wall_width.value = ! config.alternate_wall_width.value;
+    CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+}

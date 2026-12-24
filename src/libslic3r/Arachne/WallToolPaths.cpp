@@ -527,6 +527,9 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
     const float external_perimeter_extrusion_width = Flow::rounded_rectangle_extrusion_width_from_spacing(unscale<float>(bead_width_0), float(this->layer_height));
     const float perimeter_extrusion_width          = Flow::rounded_rectangle_extrusion_width_from_spacing(unscale<float>(bead_width_x), float(this->layer_height));
 
+    const coord_t innermost_bead_width      = m_params.innermost_bead_width > 0 ? m_params.innermost_bead_width : bead_width_x;
+    const float   innermost_extrusion_width = Flow::rounded_rectangle_extrusion_width_from_spacing(unscale<float>(innermost_bead_width), float(this->layer_height));
+
     const coord_t wall_transition_length = scaled<coord_t>(this->m_params.wall_transition_length);
 	
 	const double wall_split_middle_threshold = std::clamp(2. * unscaled<double>(this->min_bead_width) / external_perimeter_extrusion_width - 1., 0.01, 0.99); // For an uneven nr. of lines: When to split the middle wall into two.
@@ -547,7 +550,11 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
             wall_add_middle_threshold,
             max_bead_count,
             wall_0_inset,
-            wall_distribution_count
+            wall_distribution_count,
+            0.5,
+            innermost_bead_width,
+            std::clamp(2. * unscaled<double>(this->min_bead_width) / innermost_extrusion_width - 1., 0.01, 0.99),
+            std::clamp(unscaled<double>(this->min_bead_width) / innermost_extrusion_width, 0.01, 0.99)
         );
     const coord_t transition_filter_dist   = scaled<coord_t>(100.f);
     const coord_t allowed_filter_deviation = wall_transition_filter_deviation;
