@@ -17,6 +17,11 @@ datadir's login in its own token file, opens its main window 1600 x 900 at the t
 default printer, the Generic Klipper Printer 0.4 nozzle, and leaves a reused datadir's conf as it is, returning
 whether it seeded. launch(), with the binary, the display, the process and the calls stubbed out, records every
 preference preferences_get lists in mcp-baseline.json in a datadir it seeds, and nothing in one that had a conf.
+find_binary() accepts an explicit binary file (and a .app bundle directory on macOS), exits when an explicit path
+does not exist rather than falling back to another binary, ignores directories, and on macOS falls back to
+/Applications or ~/Applications after local build trees. vendor_printer() reports when a profiles directory holds
+only a binary .opc cache without its JSON index. _remove_stale_discovery() removes a leftover mcp/server.json only
+when it names the stopped pid.
 ORCA_MCP_CALL_LOG gets a line per call, and reply_budget_s() reads ORCA_MCP_REPLY_BUDGET_MS as the app does. Exits 0
 when every check passes.
 The folders the checks make are removed when they end. The checks are asserts, so a Python that runs with its
@@ -356,12 +361,87 @@ def check_launch_baseline():
        "nothing in one that had a conf")
 
 
+def check_find_binary():
+    def exited(fn, *needles):
+        try:
+            fn()
+        except SystemExit as e:
+            msg = str(e)
+            for needle in needles:
+                assert needle in msg, f"{needle!r} not in {msg!r}"
+            return
+        raise AssertionError("no SystemExit raised")
+
+    folder = scratch("orca-bin-")
+    exe = os.path.join(folder, "orca-slicer")
+    open(exe, "w").close()
+    assert same_path(orca_mcp.find_binary(exe), exe)
+
+    # An explicit missing path or non-.app directory exits instead of falling back to another binary.
+    missing = os.path.join(folder, "missing-orca")
+    exited(lambda: orca_mcp.find_binary(missing), missing)
+    exited(lambda: orca_mcp.find_binary(folder), folder)
+    ok("find_binary() returns an explicit binary and exits when an explicit path is missing or a directory")
+
+    # macOS .app bundle handling and /Applications fallback (tested with sys.platform mocked so it runs on every OS).
+    bundle = os.path.join(folder, "OrcaSlicer.app")
+    bundle_exe = os.path.join(bundle, "Contents", "MacOS", "OrcaSlicer")
+    os.makedirs(os.path.dirname(bundle_exe))
+    open(bundle_exe, "w").close()
+    empty_bundle = os.path.join(folder, "Broken.app")
+    os.makedirs(empty_bundle)
+    with mock.patch.object(orca_mcp.sys, "platform", "darwin"):
+        assert same_path(orca_mcp.find_binary(bundle), bundle_exe)
+        assert same_path(orca_mcp.find_binary(bundle + os.sep), bundle_exe)
+        exited(lambda: orca_mcp.find_binary(empty_bundle), empty_bundle)
+    ok("find_binary() resolves a macOS .app bundle passed to --bin and rejects a bundle without its binary")
+
+    fake_home = scratch("orca-bin-home-")
+    home_exe = os.path.join(fake_home, "Applications", "OrcaSlicer.app", "Contents", "MacOS", "OrcaSlicer")
+    os.makedirs(os.path.dirname(home_exe))
+    open(home_exe, "w").close()
+    fake_repo = scratch("orca-bin-repo-")
+    fake_file = os.path.join(fake_repo, "tools", "mcp", "orca_mcp.py")
+    os.makedirs(os.path.dirname(fake_file))
+    system_app_exe = os.path.join("/Applications", "OrcaSlicer.app", "Contents", "MacOS", "OrcaSlicer")
+    real_isfile = os.path.isfile
+    with mock.patch.object(orca_mcp.sys, "platform", "darwin"), \
+            mock.patch.object(orca_mcp, "__file__", fake_file), \
+            mock.patch.object(orca_mcp.shutil, "which", lambda _name: None), \
+            mock.patch.dict(os.environ, {"HOME": fake_home, "USERPROFILE": fake_home}), \
+            mock.patch.object(orca_mcp.os.path, "isfile",
+                              lambda p: False if p == system_app_exe else real_isfile(p)):
+        # No local build and no /Applications install -> falls back to ~/Applications.
+        assert same_path(orca_mcp.find_binary(None), home_exe)
+        # A local build bundle takes precedence over ~/Applications.
+        build_exe = os.path.join(fake_repo, "build", "src", "Release", "OrcaSlicer.app", "Contents", "MacOS", "OrcaSlicer")
+        os.makedirs(os.path.dirname(build_exe))
+        open(build_exe, "w").close()
+        assert same_path(orca_mcp.find_binary(None), build_exe)
+    ok("find_binary() on macOS prefers a local build bundle and falls back to ~/Applications when none exists")
+
+    # Binary .opc-only profiles directory (as in installed app bundles) gets a clear message from vendor_printer().
+    opc_profiles = scratch("orca-opc-")
+    open(os.path.join(opc_profiles, "BBL.opc"), "wb").close()
+    exited(lambda: orca_mcp.vendor_printer("BBL", "Bambu Lab H2C", "0.4", profiles=opc_profiles), "BBL.opc", ".json")
+    ok("vendor_printer() reports clearly when a profiles folder has only a binary .opc cache")
+
+    # Stale discovery cleanup removes server.json only when its pid matches the stopped app.
+    stale_dir, stale_path = datadir_with(json.dumps({"port": 13619, "pid": 4242, "token": "t"}), "orca-stale-own-")
+    orca_mcp._remove_stale_discovery(stale_dir, 9999)
+    assert os.path.exists(stale_path), "removed server.json of another pid"
+    orca_mcp._remove_stale_discovery(stale_dir, 4242)
+    assert not os.path.exists(stale_path), "kept stale server.json of the stopped pid"
+    ok("_remove_stale_discovery() removes server.json only when it names the stopped pid")
+
+
 def main():
     global _ROOT
     if not asserts_live():
         return 1
     with tempfile.TemporaryDirectory(prefix="orca-attach-") as root:
         _ROOT = root
+        check_find_binary()
         check_seed_datadir()
         check_launch_baseline()
         check_default_datadir()
