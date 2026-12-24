@@ -1379,17 +1379,19 @@ bool raw_tray_record_confirms_empty(const json& record)
     return true; // bare {id:...} tray entry in a vendor empty-slot record
 }
 
-bool raw_effective_tray_is_empty(const json& tray, bool external)
+bool raw_tray_explicit_empty(const json& tray)
 {
     if (!tray.is_object())
         return false;
-    if (!external)
-        if (const auto state = raw_tray_state_value(tray, 0, std::numeric_limits<int>::max()))
-            if (*state == 0)
-                return true;
+    if (const auto state = raw_tray_state_value(tray, 0, std::numeric_limits<int>::max()))
+        if (*state == 0)
+            return true;
+    if (raw_tray_has_explicit_empty_fields(tray))
+        return true;
     const auto type = raw_string_field(tray, "tray_type");
     const auto info = raw_string_field(tray, "tray_info_idx");
-    return (!type || type->empty()) && (!info || info->empty());
+    return tray.contains("tray_type") && tray.contains("tray_info_idx") && type && type->empty() && info &&
+           info->empty();
 }
 
 void clear_raw_tray_material_fields(json& tray)
@@ -2591,18 +2593,35 @@ json project_tray(const json& raw_tray, bool external)
         return json();
     tray["id"] = *id;
 
-    // Every listed, non-unknown tray carries the required slot fields. A vendor tray entry with no
-    // material fields, state 0 or explicit clear fields is an empty slot (configured, nothing
-    // loaded), not an unknown bare id; stale merged material fields must not survive it. An
-    // external spool holder cannot sense a spool, so empty material data there means unknown
-    // contents: only the id (and a valid RFID state) is reported.
-    if (raw_effective_tray_is_empty(raw_tray, external)) {
-        if (external) {
+    const auto raw_type = raw_string_field(raw_tray, "tray_type");
+    const auto raw_info = raw_string_field(raw_tray, "tray_info_idx");
+    const bool material_less = (!raw_type || raw_type->empty()) && (!raw_info || raw_info->empty());
+
+    // A canonical empty slot carries the required slot fields: state 0 forces it even over stale
+    // merged material, and a material-less record with explicit clear fields is one too. A bare
+    // material-less record with no explicit empty signal is an unknown id instead. An external
+    // spool holder cannot sense a spool, so empty material data there always means unknown
+    // contents: only the id (plus RFID state and a placeholder marker) is reported.
+    bool canonical_empty = false;
+    if (external) {
+        if (material_less) {
             if (const auto value = raw_string_field(raw_tray, "rfid_state");
                 value && (*value == "reading" || *value == "done"))
                 tray["rfid_state"] = *value;
+            if (const auto placeholder_it = raw_tray.find("tray_slot_placeholder");
+                placeholder_it != raw_tray.end())
+                tray["tray_slot_placeholder"] = *placeholder_it;
             return tray;
         }
+    } else if (const auto state = raw_tray_state_value(raw_tray, 0, std::numeric_limits<int>::max());
+               state && *state == 0) {
+        canonical_empty = true;
+    } else if (material_less) {
+        if (!raw_tray_explicit_empty(raw_tray))
+            return tray;
+        canonical_empty = true;
+    }
+    if (canonical_empty) {
         tray["tray_type"]     = "";
         tray["tray_info_idx"] = "";
         tray["tray_color"]    = "00000000";
@@ -2619,12 +2638,10 @@ json project_tray(const json& raw_tray, bool external)
         return tray;
     }
 
-    tray["tray_type"]     = raw_string_field(raw_tray, "tray_type").value_or("");
-    tray["tray_info_idx"] = raw_string_field(raw_tray, "tray_info_idx").value_or("");
+    tray["tray_type"]     = raw_type.value_or("");
+    tray["tray_info_idx"] = raw_info.value_or("");
     if (auto color = raw_string_field(raw_tray, "tray_color"); color && is_hex_digits_of_length(*color, 8))
         tray["tray_color"] = *color;
-    else
-        tray["tray_color"] = "00000000";
     for (const char* key : {"nozzle_temp_min", "nozzle_temp_max"}) {
         if (const auto value = raw_string_field(raw_tray, key); value && is_decimal_string(*value))
             tray[key] = *value;
@@ -2885,26 +2902,25 @@ void project_slot_group(const json& raw, const json& cfg_bits, const json& raw_a
             ams["backup_groups"] = std::move(groups);
         }
     }
-    ams["ams"] = std::move(units);
-
-    auto read_bool_ams = [&](const char* key) -> std::optional<bool> {
-        if (has_ams_object) {
+    if (has_ams_object) {
+        ams["ams"] = std::move(units);
+        auto read_bool_ams = [&](const char* key) -> std::optional<bool> {
             if (const auto value = raw_bool_field(*raw_ams_it, key))
                 return value;
-        }
-        return std::nullopt;
-    };
-    if (const auto value = first_bool({read_bool_ams("insert_flag"),
-                                       cfg ? std::optional<bool>(cfg->bit(0) != 0) : std::nullopt}))
-        ams["insert_flag"] = *value;
-    if (const auto value = first_bool({read_bool_ams("power_on_flag"),
-                                       cfg ? std::optional<bool>(cfg->bit(1) != 0) : std::nullopt}))
-        ams["power_on_flag"] = *value;
-    if (const auto value = first_bool({read_bool_ams("calibrate_remain_flag"),
-                                       cfg ? std::optional<bool>(cfg->bit(17) != 0) : std::nullopt,
-                                       home ? std::optional<bool>(bit_value(*home, 7) != 0) : std::nullopt}))
-        ams["calibrate_remain_flag"] = *value;
-    print_out["ams"] = std::move(ams);
+            return std::nullopt;
+        };
+        if (const auto value = first_bool({read_bool_ams("insert_flag"),
+                                           cfg ? std::optional<bool>(cfg->bit(0) != 0) : std::nullopt}))
+            ams["insert_flag"] = *value;
+        if (const auto value = first_bool({read_bool_ams("power_on_flag"),
+                                           cfg ? std::optional<bool>(cfg->bit(1) != 0) : std::nullopt}))
+            ams["power_on_flag"] = *value;
+        if (const auto value = first_bool({read_bool_ams("calibrate_remain_flag"),
+                                           cfg ? std::optional<bool>(cfg->bit(17) != 0) : std::nullopt,
+                                           home ? std::optional<bool>(bit_value(*home, 7) != 0) : std::nullopt}))
+            ams["calibrate_remain_flag"] = *value;
+        print_out["ams"] = std::move(ams);
+    }
 
     const int tool_count = infer_raw_tool_count(raw);
     json vir_slot = json::array();
@@ -2937,8 +2953,13 @@ void project_slot_group(const json& raw, const json& cfg_bits, const json& raw_a
         for (const json& raw_tray : *vir_it)
             add_external_tray(project_tray(raw_tray, true), false);
     }
-    if (const auto vt_it = raw.find("vt_tray"); vt_it != raw.end() && vt_it->is_object())
-        add_external_tray(project_tray(*vt_it, true), true);
+    if (const auto vt_it = raw.find("vt_tray"); vt_it != raw.end() && vt_it->is_object()) {
+        // Bambu's vt_tray is always the tool-0 spool holder, however its vendor id is numbered
+        // (or absent in legacy reports).
+        json vt_tray = *vt_it;
+        vt_tray["id"] = "255";
+        add_external_tray(project_tray(vt_tray, true), true);
+    }
     // Only holders the report actually carries become canonical vir_slot entries; an unreported
     // external spool holder is not synthesized for every tool.
     print_out["vir_slot"] = std::move(vir_slot);

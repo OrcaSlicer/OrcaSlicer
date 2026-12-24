@@ -694,7 +694,11 @@ TEST_CASE("Material-less external slots project as unknown while AMS empty stays
         "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}},
         "ams": {"ams": [{"id": "0", "tray": [
             {"id": "0", "tray_type": "", "tray_info_idx": "", "tray_color": "00000000",
-             "nozzle_temp_min": "0", "nozzle_temp_max": "0", "tag_uid": "0000000000000000"}
+             "nozzle_temp_min": "0", "nozzle_temp_max": "0", "tag_uid": "0000000000000000"},
+            {"id": "1"},
+            {"id": "2", "state": 0},
+            {"id": "3", "state": 0, "tray_type": "PLA", "tray_info_idx": "GFA00",
+             "tray_color": "FF0000FF"}
         ]}]},
         "vir_slot": [{"id": "254", "tray_type": "", "tray_info_idx": "", "tray_color": "00000000",
                       "nozzle_temp_min": "0", "nozzle_temp_max": "0", "tag_uid": "0000000000000000",
@@ -703,7 +707,8 @@ TEST_CASE("Material-less external slots project as unknown while AMS empty stays
                     "nozzle_temp_min": "0", "nozzle_temp_max": "0", "tag_uid": "0000000000000000"}
     })"));
 
-    const json& empty_ams = projection.at("ams").at("ams").at(0).at("tray").at(0);
+    const json& unit_trays = projection.at("ams").at("ams").at(0).at("tray");
+    const json& empty_ams = unit_trays.at(0);
     CHECK(empty_ams.at("tray_type") == "");
     CHECK(empty_ams.at("tray_info_idx") == "");
     CHECK(empty_ams.at("tray_color") == "00000000");
@@ -712,6 +717,21 @@ TEST_CASE("Material-less external slots project as unknown while AMS empty stays
     CHECK(empty_ams.at("tag_uid") == "0000000000000000");
     CHECK(empty_ams.at("setting_id") == "");
     CHECK_FALSE(empty_ams.contains("tray_slot_placeholder"));
+
+    // A bare material-less AMS record with no explicit empty signal is an unknown id, not an
+    // empty slot. State 0 is an explicit empty signal and keeps the canonical empty record.
+    CHECK(unit_trays.at(1) == json{{"id", "1"}});
+    CHECK(unit_trays.at(2).at("tray_type") == "");
+    CHECK(unit_trays.at(2).at("tray_info_idx") == "");
+    CHECK(unit_trays.at(2).at("tray_color") == "00000000");
+    CHECK(unit_trays.at(2).at("nozzle_temp_min") == "0");
+    CHECK(unit_trays.at(2).at("nozzle_temp_max") == "0");
+    CHECK(unit_trays.at(2).at("tag_uid") == "0000000000000000");
+    CHECK(unit_trays.at(2).at("setting_id") == "");
+    CHECK(unit_trays.at(3).at("tray_type") == "");
+    CHECK(unit_trays.at(3).at("tray_info_idx") == "");
+    CHECK(unit_trays.at(3).at("tray_color") == "00000000");
+    CHECK(unit_trays.at(3).at("setting_id") == "");
 
     const json& external = projection.at("vir_slot");
     REQUIRE(external.size() == 2);
@@ -735,12 +755,84 @@ TEST_CASE("Material-less external slots project as unknown while AMS empty stays
         "ams": {"ams": []}
     })"));
     CHECK(no_external.at("vir_slot") == json::array());
+    CHECK(no_external.contains("ams"));
 
-    // A sparse report keeps only the holders it names; the unreported tool's holder is not added.
+    // A sparse report keeps only the holders it names; the unreported tool's holder is not added,
+    // and no empty ams container is invented for a report that did not carry one.
     const json sparse = ingest_status_projection(bbl, "dev-sparse", json::parse(R"({
         "printer_type": "O1D",
         "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}},
         "vir_slot": [{"id": "255"}]
     })"));
     CHECK(sparse.at("vir_slot") == json::array({json{{"id", "255"}}}));
+    CHECK_FALSE(sparse.contains("ams"));
+}
+
+TEST_CASE("External material-less slots keep the placeholder marker and vt_tray keeps its holder",
+          "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent               bbl;
+
+    const json projection = ingest_status_projection(bbl, "dev-external", json::parse(R"({
+        "printer_type": "O1D",
+        "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}},
+        "vir_slot": [
+            {"id": "254", "tray_slot_placeholder": "1", "rfid_state": "done"},
+            {"id": "239", "tray_type": "PLA", "tray_info_idx": "GFA00", "tray_color": "FF0000FF"}
+        ],
+        "vt_tray": {"tray_type": "PLA", "tray_info_idx": "GFA00", "tray_color": "FF0000FF",
+                    "nozzle_temp_min": "190", "nozzle_temp_max": "220",
+                    "tag_uid": "0000000000000000"}
+    })"));
+
+    const json& external = projection.at("vir_slot");
+    REQUIRE(external.size() == 2);
+    const json* placeholder_slot = nullptr;
+    const json* main_slot        = nullptr;
+    for (const json& slot : external) {
+        if (slot.at("id") == "254")
+            placeholder_slot = &slot;
+        else if (slot.at("id") == "255")
+            main_slot = &slot;
+    }
+    REQUIRE(placeholder_slot != nullptr);
+    REQUIRE(main_slot != nullptr);
+    CHECK(*placeholder_slot == json{{"id", "254"}, {"rfid_state", "done"}, {"tray_slot_placeholder", "1"}});
+    CHECK(main_slot->at("tray_type") == "PLA");
+    CHECK(main_slot->at("tray_info_idx") == "GFA00");
+    CHECK(main_slot->at("tray_color") == "FF0000FF");
+    CHECK_FALSE(main_slot->contains("tray_slot_placeholder"));
+
+    // A legacy vt_tray id outside the canonical external range is still the tool-0 holder.
+    const json legacy = ingest_status_projection(bbl, "dev-legacy-vt", json::parse(R"({
+        "printer_type": "O1D",
+        "vt_tray": {"id": "12", "tray_type": "PLA", "tray_info_idx": "GFA00",
+                    "tray_color": "FF0000FF"}
+    })"));
+    REQUIRE(legacy.at("vir_slot").size() == 1);
+    CHECK(legacy.at("vir_slot").at(0).at("id") == "255");
+    CHECK(legacy.at("vir_slot").at(0).at("tray_type") == "PLA");
+}
+
+TEST_CASE("Populated projected trays omit missing or invalid color so they are not ready",
+          "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent               bbl;
+
+    const json projection = ingest_status_projection(bbl, "dev-color", json::parse(R"({
+        "printer_type": "O1D",
+        "ams": {"ams": [{"id": "0", "tray": [
+            {"id": "0", "tray_type": "PLA", "tray_info_idx": "GFA00"},
+            {"id": "1", "tray_type": "PLA", "tray_info_idx": "GFA00", "tray_color": "NOTHEX!!"},
+            {"id": "2", "tray_type": "PLA", "tray_info_idx": "GFA00", "tray_color": "FF0000FF"}
+        ]}]}
+    })"));
+
+    const json& trays = projection.at("ams").at("ams").at(0).at("tray");
+    REQUIRE(trays.size() == 3);
+    CHECK_FALSE(trays.at(0).contains("tray_color"));
+    CHECK_FALSE(trays.at(1).contains("tray_color"));
+    CHECK(trays.at(2).at("tray_color") == "FF0000FF");
 }
