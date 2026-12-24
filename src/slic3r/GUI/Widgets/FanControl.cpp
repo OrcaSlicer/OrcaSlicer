@@ -23,6 +23,7 @@
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
 #include <map>
+#include <set>
 #include <wx/simplebook.h>
 #include <wx/dcgraph.h>
 #include <wx/string.h>
@@ -478,9 +479,14 @@ void FanControlNew::msw_rescale()
 void FanControlNew::command_control_fan()
 {
     if (m_current_speed < 0 || m_current_speed > 10) { return; }
+    if (!is_fixed_fan_index(m_part_id)) {
+        BOOST_LOG_TRIVIAL(warning) << "FanControlNew: refusing fan command for non-fixed fan " << m_part_id;
+        return;
+    }
 
     if (m_obj) {
-        // An OPCP printer sets every fan with print.set_fan, as Bambu's multi-tool printers do.
+        // An OPCP printer sets every fixed fan with print.set_fan, as Bambu's multi-tool printers
+        // do. Non-standard airflow actuators are not set_fan indices.
         if (m_obj->supports_per_tool_commands()) {
             m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
         } else {
@@ -537,8 +543,12 @@ void FanControlNew::on_swith_fan(bool on)
 void FanControlNew::update_mode()
 {
     int cur_mode = m_mode_id;
-    if (cur_mode < 0) {
+    // Fixed fans keep their own canonical controls in every airflow mode and are not governed by
+    // mode part policies.
+    if (cur_mode < 0 || is_fixed_fan_index(m_part_id)) {
+        m_show_mode = 0;
         m_static_status_name->Hide();
+        m_switch_button->Show();
         m_fan_operate->Show();
     } else {
         auto mode = m_fan_data.modes[cur_mode];
@@ -707,25 +717,41 @@ FanControlPopupNew::FanControlPopupNew(wxWindow* parent, MachineObject* obj, con
     Bind(EVT_FAN_CHANGED, &FanControlPopupNew::on_fan_changed, this);
 }
 
-void FanControlPopupNew::CreateDuct()
+void FanControlPopupNew::RefreshModeButtons()
 {
+    const bool can_control_airflow = m_obj && m_obj->GetFan()->GetSupportAirduct();
+    const std::size_t wanted_count = can_control_airflow ? m_data.modes.size() : 0;
+    bool              same         = m_mode_switch_btns.size() == wanted_count;
+    if (same && can_control_airflow) {
+        for (const auto& mode : m_data.modes) {
+            if (m_mode_switch_btns.find(mode.first) == m_mode_switch_btns.end()) {
+                same = false;
+                break;
+            }
+        }
+    }
+    if (same)
+        return;
+
     m_radio_btn_sizer->Clear(true);
-    //m_radio_btn_sizer->SetCols(m_data.modes.size());
-
     m_mode_switch_btns.clear();
-    auto iter = m_data.modes.begin();
-    while (iter != m_data.modes.end()) {
-
-        int mode_id = iter->second.id;
+    if (!can_control_airflow)
+        return;
+    for (const auto& mode : m_data.modes) {
+        int mode_id = mode.second.id;
         const wxString& text = wxString::Format("%s", radio_btn_name[AIR_DUCT(mode_id)]);
-        if (text.empty()) { BOOST_LOG_TRIVIAL(error) << "FanControlPopupNew::CreateDuct: radio_btn_name is empty";}
+        if (text.empty()) { BOOST_LOG_TRIVIAL(error) << "FanControlPopupNew::RefreshModeButtons: radio_btn_name is empty";}
 
         SendModeSwitchButton *radio_btn = new SendModeSwitchButton(this, text, m_data.curren_mode == mode_id);
         radio_btn->Bind(wxEVT_LEFT_DOWN, &FanControlPopupNew::on_mode_changed, this);
         m_mode_switch_btns[mode_id] = radio_btn;
         m_radio_btn_sizer->Add(radio_btn, wxALL, FromDIP(5));
-        iter++;
     }
+}
+
+void FanControlPopupNew::CreateDuct()
+{
+    RefreshModeButtons();
 
     //tips
     UpdateParts();
@@ -760,8 +786,52 @@ void FanControlPopupNew::CreateDuct()
     }
 }
 
+std::vector<int> FanControlPopupNew::UpdateFixedFans()
+{
+    std::vector<int> shown;
+    if (!m_obj)
+        return shown;
+
+    DevFan* fan = m_obj->GetFan();
+    const bool has_manifest = fan->HasManifestFans();
+    const bool show_part    = fan->CurrentToolPartFan();
+    const bool show_aux     = has_manifest ? fan->ManifestAuxFan() : fan->GetSupportAuxFanData();
+    const bool show_chamber = has_manifest ? fan->ManifestChamberFan() : fan->GetSupportChamberFan();
+    const int  cooling_speed = static_cast<int>(std::round(fan->GetCoolingFanSpeed() / 25.5f));
+    const int  big_fan1_speed = static_cast<int>(std::round(fan->GetBigFan1Speed() / 25.5f));
+    const int  big_fan2_speed = static_cast<int>(std::round(fan->GetBigFan2Speed() / 25.5f));
+    const auto add_fixed_fan = [this, &shown](AIR_FUN id, bool show, int speed) {
+        const int part_id = static_cast<int>(id);
+        if (!show) {
+            if (auto it = m_fan_control_list.find(part_id); it != m_fan_control_list.end() && it->second)
+                it->second->Hide();
+            return;
+        }
+        shown.push_back(part_id);
+        auto fan_control = m_fan_control_list[part_id];
+        if (!fan_control) {
+            fan_control = new FanControlNew(this, m_data, -1, part_id, wxID_ANY, wxDefaultPosition, wxDefaultSize);
+            m_fan_control_list[part_id] = fan_control;
+            m_sizer_fanControl->Add(fan_control, 0, wxALIGN_CENTER);
+        }
+        fan_control->Show();
+        fan_control->set_machine_obj(m_obj);
+        fan_control->set_name(get_fan_func_name(m_data.curren_mode, m_data.m_sub_mode, id));
+        fan_control->update_fan_data(m_data);
+        fan_control->set_mode_id(-1);
+        fan_control->update_mode();
+        fan_control->set_fan_speed_percent(speed);
+    };
+    add_fixed_fan(AIR_FUN::FAN_COOLING_0_AIRDOOR, show_part, cooling_speed);
+    add_fixed_fan(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, show_aux, big_fan1_speed);
+    add_fixed_fan(AIR_FUN::FAN_CHAMBER_0_IDX, show_chamber, big_fan2_speed);
+    return shown;
+}
+
 void FanControlPopupNew::UpdateParts()
 {
+    RefreshModeButtons();
+
     auto text = label_text[AIR_DUCT(m_data.curren_mode)];
     if (m_mode_text->GetLabelText() != text)
     {
@@ -770,8 +840,15 @@ void FanControlPopupNew::UpdateParts()
     }
 
     UpdatePartSubMode();
+    std::set<int> active_ids;
     for (const auto& part : m_data.parts) {
-
+        // Non-standard airflow actuators (filter, damper, controller, recirculation, other) are
+        // reported as airflow state, not fixed fans. print.set_fan addresses only fixed fans 1-3,
+        // so do not create speed controls for parts that cannot be commanded. Fixed fan controls
+        // are composed by UpdateFixedFans below.
+        if (!is_fixed_fan_index(part.id))
+            continue;
+        active_ids.insert(part.id);
         auto part_id = part.id;
         auto part_name = get_fan_func_name(m_data.curren_mode, m_data.m_sub_mode, AIR_FUN(part_id));
 
@@ -783,11 +860,22 @@ void FanControlPopupNew::UpdateParts()
             m_sizer_fanControl->Add(fan_control, 0, wxALIGN_CENTER);
         }
 
+        fan_control->Show();
         fan_control->set_machine_obj(m_obj);
         fan_control->set_name(part_name);
         fan_control->update_fan_data(m_data);
         fan_control->set_mode_id(m_data.curren_mode);
         fan_control->update_mode();
+    }
+
+    // Fixed fans are canonical controls (print.set_fan indices 1, 2, 3), not airflow parts. Compose
+    // them separately so they remain usable while an airflow mode is selected, and hide any withdrawn
+    // fan or airflow part.
+    const std::vector<int> fixed_ids = UpdateFixedFans();
+    active_ids.insert(fixed_ids.begin(), fixed_ids.end());
+    for (auto& fan_it : m_fan_control_list) {
+        if (fan_it.second && active_ids.count(fan_it.first) == 0)
+            fan_it.second->Hide();
     }
 
     for (const auto& btn_iter : m_mode_switch_btns) {
@@ -805,7 +893,8 @@ void FanControlPopupNew::UpdateParts()
 void FanControlPopupNew::UpdatePartSubMode()
 {
     // Submode for cooling filter
-    if (AIR_DUCT(m_data.curren_mode) == AIR_DUCT::AIR_DUCT_COOLING_FILT && m_data.IsSupportCoolingFilter()) {
+    if (m_obj && m_obj->GetFan()->GetSupportAirduct() &&
+        AIR_DUCT(m_data.curren_mode) == AIR_DUCT::AIR_DUCT_COOLING_FILT && m_data.IsSupportCoolingFilter()) {
         if (!m_cooling_filter_switch_panel) {
             m_cooling_filter_switch_panel = new FanControlNewSwitchPanel(m_sub_mode_panel, _L_CONTEXT("Filter", "air_duct"), _L("Enabling filtration redirects the right fan to filter gas, which may reduce cooling performance."));
             m_cooling_filter_switch_panel->Bind(EVT_FANCTRL_SWITCH, [this] (wxCommandEvent& evt) 
@@ -817,7 +906,8 @@ void FanControlPopupNew::UpdatePartSubMode()
                   }
 
                   int submode = m_cooling_filter_switch_panel->IsSwitchOn() ? 1 : 0;
-                  command_control_air_duct(m_data.curren_mode, submode);
+                  if (!command_control_air_duct(m_data.curren_mode, submode))
+                      UpdatePartSubMode();
                 });
 
             m_sub_mode_sizer->Add(m_cooling_filter_switch_panel, 0, wxALL | wxEXPAND, FromDIP(5));
@@ -850,8 +940,18 @@ void FanControlPopupNew::update_fan_data(MachineObject *obj)
         return;
     }
 
-    if (!obj->GetFan()->GetAirDuctData().modes.empty()) {
-        update_fan_data(obj->GetFan()->GetAirDuctData());
+    const AirDuctData data = obj->GetFan()->GetAirDuctData();
+    if (!data.modes.empty()) {
+        if (m_data == data) {
+            // Fixed fan controls and the manifest's airflow permission live on the printer object,
+            // not only in AirDuctData; refresh them when only those changed.
+            RefreshModeButtons();
+            UpdateFixedFans();
+            Layout();
+            Fit();
+        } else {
+            update_fan_data(data);
+        }
     } else {
         int cooling_fan_speed = round(obj->GetFan()->GetCoolingFanSpeed() / float(25.5));
         int big_fan1_speed    = round(obj->GetFan()->GetBigFan1Speed() / float(25.5));
@@ -859,6 +959,9 @@ void FanControlPopupNew::update_fan_data(MachineObject *obj)
         update_fan_data(AIR_FUN::FAN_COOLING_0_AIRDOOR, cooling_fan_speed);
         update_fan_data(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, big_fan1_speed);
         update_fan_data(AIR_FUN::FAN_CHAMBER_0_IDX, big_fan2_speed);
+        UpdateFixedFans();
+        Layout();
+        Fit();
     }
 }
 
@@ -914,6 +1017,8 @@ void FanControlPopupNew::on_left_down(wxMouseEvent& evt)
 
     for (auto fan_it : m_fan_control_list){
         auto fan     = fan_it.second;
+        if (!fan || !fan->IsShown())
+            continue;
         auto win_pos = fan->m_switch_button->ClientToScreen(wxPoint(0, 0));
         auto size    = fan->m_switch_button->GetSize();
         if (mouse_pos.x > win_pos.x && mouse_pos.x < (win_pos.x + fan->m_switch_button->GetSize().x) && mouse_pos.y > win_pos.y &&
@@ -947,17 +1052,19 @@ void FanControlPopupNew::on_show(wxShowEvent& evt)
     wxGetApp().UpdateDlgDarkUI(this);
 }
 
-void FanControlPopupNew::command_control_air_duct(int mode_id, int submode)
+bool FanControlPopupNew::command_control_air_duct(int mode_id, int submode)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", control air duct, id = " << mode_id;
-    if (m_obj) {
-        m_obj->GetFan()->command_control_air_duct(mode_id, submode, [](const json& reply) {});
-
-        m_air_duct_time_out = time_out;
-        m_data.curren_mode = mode_id;
-        m_data.m_sub_mode = submode;
-        this->UpdateParts();
-    }
+    if (!m_obj || !m_obj->GetFan()->GetSupportAirduct())
+        return false;
+    const int rc = m_obj->GetFan()->command_control_air_duct(mode_id, submode, [](const json& reply) {});
+    if (rc != 0)
+        return false;
+    m_air_duct_time_out = time_out;
+    m_data.curren_mode = mode_id;
+    m_data.m_sub_mode = submode;
+    this->UpdateParts();
+    return true;
 }
 
 void FanControlPopupNew::msw_rescale()
@@ -989,20 +1096,22 @@ void FanControlPopupNew::on_mode_changed(const wxMouseEvent &event)
     }
 
     /* update buttons*/
-    for (const auto& btn_iter : m_mode_switch_btns)
-    {
-        if (btn_iter.second->GetId() == event.GetId())
-        {
-            if (!btn_iter.second->isSelected())
-            {
-                btn_iter.second->setSelected(true);
-                command_control_air_duct(btn_iter.first);
-            }
+    int requested_mode = -1;
+    for (const auto& btn_iter : m_mode_switch_btns) {
+        if (btn_iter.second->GetId() == event.GetId()) {
+            requested_mode = btn_iter.first;
+            break;
         }
-        else
-        {
-            btn_iter.second->setSelected(false);
-        }
+    }
+    if (requested_mode < 0)
+        return;
+    auto requested = m_mode_switch_btns.find(requested_mode);
+    if (requested != m_mode_switch_btns.end() && !requested->second->isSelected()) {
+        if (!command_control_air_duct(requested_mode))
+            return;
+    }
+    for (const auto& btn_iter : m_mode_switch_btns) {
+        btn_iter.second->setSelected(btn_iter.first == requested_mode);
     }
 
     Layout();

@@ -515,6 +515,19 @@ stays ready ([Version reporting](../OPCP/opcp/04-status-reporting.md#version-rep
   status](../OPCP/opcp/04-status-reporting.md#nozzle-status)). The rows are read-only: the dialog asks the
   user to change nozzle settings on the Printer, and its *Refresh* sends `print.refresh_nozzle` while the
   Printer reports `support_refresh_nozzle`.
+- The translated Bambu status projects flat nozzle reports as canonical `material` and `flow_class` fields
+  beside the four-character `type`: canonical material names map to `material`, while legacy `flag3` flow
+  bits (`bit_value(flag3, 10, 3)`) `0` and `1` map to `standard` and `high_flow` and the matching `S`/`H`
+  type code. Other flow values omit `flow_class` and use a material-only type; an absent `flag3` also leaves
+  the flow unreported. Valid raw nested `device.nozzle.info[]` `material` and `flow_class` fields pass
+  through, and the emitted `type` is normalized so it neither contradicts explicit fields nor asserts flow
+  when only material is known. When normalization cannot keep the original type's flow, or the original is
+  `tpu_high_flow`/`e3d_high_flow`, the derived canonical `flow_class` is emitted; explicit `flow_class` is
+  preserved verbatim. The OPCP nozzle parser validates those fields, lets them override the type code,
+  starts canonical entries with unknown flow so material-only types do not inherit standard, treats `null`
+  as unknown without inference, and counts a non-null `flow_class` toward flow-type support. Material-only
+  types without a `flow_class` and unfamiliar non-empty `flow_class` values stay unknown but act as flow
+  wildcards in matching and Send nozzle validation; explicit `null`, `N/A` and invalid types still block.
 
 ### The error dialog
 
@@ -628,6 +641,7 @@ calibration and AMS firmware exceptions and hold timers.
 | `support_chamber_temp_edit` | Manifest, status | Editable chamber target within the range |
 | `support_aux_fan` | Manifest | The auxiliary fan control |
 | `support_chamber_fan` | Manifest | The chamber fan control |
+| `support_airflow_control`, `support_cooling_filter` | Manifest | Airflow mode controls and the cooling-filter toggle. A translated Bambu manifest derives `support_airflow_control` from advertised modes and `support_cooling_filter` from legacy fun bit 46; an explicit native manifest value wins |
 | `support_timelapse` | Manifest, status | Timelapse indicator beside the camera; the print dialog's *Timelapse* option, and the timelapse storage check before a print ([A LAN print](#a-lan-print)) |
 | `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect`, `support_auto_recovery_step_loss` | Manifest, status | Their *Print Options* switches. The *Print Options* button shows while the dialog has any option to show. A status `xcam` without `buildplate_marker_detector` clears the marker flag |
 | `support_prompt_sound`, `support_filament_tangle_detect` | Manifest, status | Their *Print Options* switches |
@@ -660,7 +674,10 @@ when the manifest's flag for each, above, is `true`, and the part-cooling fan un
 listed tools or past T14 is ignored.
 
 The manifest's `capabilities.airduct` is not read for an OPCP Printer, while a status `device.airduct`
-additive block keeps its airflow modes and legacy fun bit 46 keeps cooling-filter support. After a
+additive block keeps its airflow modes and projects the cooling `subMode` (`1` filter on, `0` off) as
+`device.airflow.cooling_filter_enabled`, omitting it in other modes or when `subMode` is absent or
+invalid. A translated Bambu manifest derives `support_cooling_filter` from legacy fun bit 46, unless
+an explicit native manifest flag overrides it. After a
 print, while the Printer reports stage `66`, the stage text reads "Purifying the chamber air" and,
 when the manifest reports `support_air_purification` `1` or more, offers to stop the purification.
 

@@ -11,14 +11,15 @@ some request fields and message payloads still use the Bambu-shaped representati
 `MachineObject` and `DeviceManager` code consumes. The printer agent is responsible for translating
 that representation into the protocol spoken by its printer. `BBLPrinterAgent` accepts both the
 existing Bambu-shaped outbound payloads and supported OPCP-shaped commands. Its outgoing preparation
-translates deterministic fields (AMS load/unload and slot edit fields, calibration table rows and the
-top-level flow calibration slot, and Orca filament ids) to Bambu wire form, and resolves BBL
-calibration tray ids from the addressed printer's session topology where a canonical command omits
-them. Explicit wire values, including -1 sentinels, are preserved; a calibration payload whose
-required context or topology is missing is rejected rather than sent partially translated. Stateless
-translation still removes negative table-row `cali_idx` values and rewrites filament ids even when
-tray resolution is deferred; only required tray resolution is skipped there or rejected on the send
-path. This is an intentional compatibility constraint of the current design; the interface is not yet
+translates deterministic fields (AMS load/unload and slot edit fields, airflow mode changes,
+calibration table rows and the top-level flow calibration slot, and Orca filament ids) to Bambu wire
+form, and resolves BBL calibration tray ids from the addressed printer's session topology where a
+canonical command omits them. Explicit wire values, including -1 sentinels, are preserved; a
+calibration payload whose required context or topology is missing, and an airflow request whose
+filter selection is outside cooling mode, non-boolean, or unsupported by the printer's manifest, is
+rejected rather than sent partially translated. Stateless translation still removes negative
+table-row `cali_idx` values and rewrites filament ids even when tray resolution is deferred; only
+required tray resolution is skipped there or rejected on the send path. This is an intentional compatibility constraint of the current design; the interface is not yet
 a neutral printer protocol.
 
 The v1 dialect migration path is deliberately narrow. `DeviceManager` currently speaks the Bambu JSON

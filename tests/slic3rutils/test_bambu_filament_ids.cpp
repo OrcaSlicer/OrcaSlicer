@@ -2,7 +2,10 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
+#include <map>
+#include <set>
 #include <string>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -55,6 +58,31 @@ void ingest_report(BBLPrinterAgent& bbl, const std::string& dev_id, const std::s
         REQUIRE(result.status == 0);
         REQUIRE(result.accepted);
     }
+}
+
+json ingest_status_projection(BBLPrinterAgent& bbl, const std::string& dev_id, json print_fields)
+{
+    print_fields["command"] = "push_status";
+    print_fields["msg"]     = 0;
+    const auto result = bbl.ingest_opcp(dev_id, "lan", json{{"print", print_fields}}.dump());
+    REQUIRE(result.status == 0);
+    REQUIRE(result.accepted);
+    const auto projection = bbl.opcp_adapter()->projected_status(dev_id);
+    REQUIRE(projection.has_value());
+    return *projection;
+}
+
+json manifest_flags(const BBLPrinterAgent& bbl, const std::string& dev_id)
+{
+    const auto manifest = bbl.opcp_adapter()->manifest(dev_id);
+    REQUIRE(manifest.has_value());
+    return manifest->at("capabilities").at("flags");
+}
+
+bool flag_is_true(const json& flags, const char* key)
+{
+    const auto it = flags.find(key);
+    return it != flags.end() && it->is_boolean() && it->get<bool>();
 }
 
 } // namespace
@@ -669,4 +697,564 @@ TEST_CASE("Outgoing calibration resolution is scoped to the addressed printer",
     std::string p1s_payload = original;
     CHECK(bbl.prepare_outgoing_payload("dev-p1s", p1s_payload) < 0);
     CHECK(p1s_payload == original);
+}
+
+TEST_CASE("Outbound airflow commands translate to the legacy air duct form", "[BambuFilamentIds][BambuOutbound]")
+{
+    const auto [mode, expected_id] = GENERATE(table<std::string, int>({
+        {"cooling", 0},
+        {"heating", 1},
+        {"exhaust", 2},
+        {"full_cooling", 3},
+    }));
+    INFO("mode=" << mode);
+
+    json print{{"command", "set_airflow"}, {"sequence_id", "42"}, {"mode", mode}};
+    const json out = json::parse(BBLPrinterAgent::from_orca_payload(json{{"print", print}}.dump())).at("print");
+    CHECK(out.at("command") == "set_airduct");
+    CHECK(out.at("modeId") == expected_id);
+    CHECK(out.at("submode") == -1);
+    CHECK(out.at("sequence_id") == "42");
+    CHECK_FALSE(out.contains("mode"));
+    CHECK_FALSE(out.contains("cooling_filter_enabled"));
+
+    json enabled = print;
+    enabled["cooling_filter_enabled"] = true;
+    const std::string enabled_text = json{{"print", enabled}}.dump();
+    if (mode == "cooling") {
+        const json enabled_out = json::parse(BBLPrinterAgent::from_orca_payload(enabled_text)).at("print");
+        CHECK(enabled_out.at("command") == "set_airduct");
+        CHECK(enabled_out.at("modeId") == 0);
+        CHECK(enabled_out.at("submode") == 1);
+        CHECK(enabled_out.at("sequence_id") == "42");
+        CHECK_FALSE(enabled_out.contains("cooling_filter_enabled"));
+
+        json disabled = print;
+        disabled["cooling_filter_enabled"] = false;
+        const json disabled_out =
+            json::parse(BBLPrinterAgent::from_orca_payload(json{{"print", disabled}}.dump())).at("print");
+        CHECK(disabled_out.at("submode") == 0);
+    } else {
+        // Filter selection is invalid outside cooling mode: leave the request untranslated.
+        CHECK(BBLPrinterAgent::from_orca_payload(enabled_text) == enabled_text);
+    }
+
+    // A command that cannot name a legacy mode is left untouched.
+    const std::string bad_mode = R"({"print":{"command":"set_airflow","mode":"warm","sequence_id":"43"}})";
+    CHECK(BBLPrinterAgent::from_orca_payload(bad_mode) == bad_mode);
+    const std::string missing_mode = R"({"print":{"command":"set_airflow","sequence_id":"44"}})";
+    CHECK(BBLPrinterAgent::from_orca_payload(missing_mode) == missing_mode);
+    const std::string bad_filter = R"({"print":{"command":"set_airflow","mode":"cooling","cooling_filter_enabled":"yes","sequence_id":"45"}})";
+    CHECK(BBLPrinterAgent::from_orca_payload(bad_filter) == bad_filter);
+
+    // The printer's legacy air-duct ack translates back to the canonical command and keeps the
+    // normalized outcome fields, in both the stateless and session reply paths.
+    const std::string ack =
+        R"({"print":{"command":"set_airduct","sequence_id":46,"modeId":0,"submode":1,"result":0}})";
+    const json stateless_ack = json::parse(BBLPrinterAgent::to_orca_payload(ack)).at("print");
+    CHECK(stateless_ack.at("command") == "set_airflow");
+    CHECK_FALSE(stateless_ack.contains("modeId"));
+    CHECK_FALSE(stateless_ack.contains("submode"));
+    CHECK(stateless_ack.at("sequence_id") == "46");
+    CHECK(stateless_ack.at("result") == 0);
+
+    const std::string failed_ack =
+        R"({"print":{"command":"set_airduct","sequence_id":47,"modeId":1,"submode":-1,"result":"fail","reason":"unsupported","err_code":1234}})";
+    const json failed_out = json::parse(BBLPrinterAgent::to_orca_payload(failed_ack)).at("print");
+    CHECK(failed_out.at("command") == "set_airflow");
+    CHECK_FALSE(failed_out.contains("modeId"));
+    CHECK_FALSE(failed_out.contains("submode"));
+    CHECK(failed_out.at("sequence_id") == "47");
+    CHECK(failed_out.at("result") == -1);
+    CHECK(failed_out.at("reason") == "unsupported");
+    CHECK(failed_out.at("err_code") == 1234);
+
+    BBLPrinterAgent bbl;
+    const auto      session_result = bbl.ingest_opcp("dev-ack", "lan", ack);
+    REQUIRE(session_result.envelopes.size() == 1);
+    const json session_ack = json::parse(session_result.envelopes.front()).at("print");
+    CHECK(session_ack == stateless_ack);
+}
+
+TEST_CASE("Outgoing airflow preparation rejects invalid and unsupported filter requests",
+          "[BambuFilamentIds][BambuOutbound]")
+{
+    BBLPrinterAgent bbl;
+
+    // A mode change that carries no filter request needs no manifest context.
+    std::string heating = R"({"print":{"command":"set_airflow","mode":"heating","sequence_id":"50"}})";
+    REQUIRE(bbl.prepare_outgoing_payload("dev-h2c", heating) == 0);
+    const json heating_out = json::parse(heating).at("print");
+    CHECK(heating_out.at("command") == "set_airduct");
+    CHECK(heating_out.at("modeId") == 1);
+    CHECK(heating_out.at("submode") == -1);
+
+    // Filter selection outside cooling mode or with a non-boolean value is rejected before sending.
+    const std::string non_cooling =
+        R"({"print":{"command":"set_airflow","mode":"heating","cooling_filter_enabled":true,"sequence_id":"51"}})";
+    std::string payload = non_cooling;
+    CHECK(bbl.prepare_outgoing_payload("dev-h2c", payload) < 0);
+    CHECK(payload == non_cooling);
+
+    const std::string non_bool =
+        R"({"print":{"command":"set_airflow","mode":"cooling","cooling_filter_enabled":"yes","sequence_id":"52"}})";
+    payload = non_bool;
+    CHECK(bbl.prepare_outgoing_payload("dev-h2c", payload) < 0);
+    CHECK(payload == non_bool);
+
+    // Without a manifest flag or translated status fun bit, an explicit filter request is rejected
+    // rather than forwarded.
+    const std::string cooling_filter =
+        R"({"print":{"command":"set_airflow","mode":"cooling","cooling_filter_enabled":true,"sequence_id":"53"}})";
+    payload = cooling_filter;
+    CHECK(bbl.prepare_outgoing_payload("dev-h2c", payload) < 0);
+    CHECK(payload == cooling_filter);
+
+    const auto manifest_reply = bbl.ingest_opcp(
+        "dev-h2c", "lan",
+        json{{"info",
+              {{"command", "get_capabilities"},
+               {"result", 0},
+               {"capabilities", {{"flags", {{"support_cooling_filter", true}}}}}}}}.dump());
+    REQUIRE(manifest_reply.accepted);
+    payload = cooling_filter;
+    REQUIRE(bbl.prepare_outgoing_payload("dev-h2c", payload) == 0);
+    const json enabled_out = json::parse(payload).at("print");
+    CHECK(enabled_out.at("command") == "set_airduct");
+    CHECK(enabled_out.at("modeId") == 0);
+    CHECK(enabled_out.at("submode") == 1);
+    CHECK_FALSE(enabled_out.contains("cooling_filter_enabled"));
+
+    const std::string filter_off =
+        R"({"print":{"command":"set_airflow","mode":"cooling","cooling_filter_enabled":false,"sequence_id":"54"}})";
+    payload = filter_off;
+    REQUIRE(bbl.prepare_outgoing_payload("dev-h2c", payload) == 0);
+    CHECK(json::parse(payload).at("print").at("submode") == 0);
+}
+
+TEST_CASE("Translated H2C cooling filter support sends set_airflow filter changes",
+          "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent               bbl;
+    ingest_report(bbl, "dev-h2c", "bambu-h2c-four-ams-and-ht");
+
+    const auto ctx = bbl.opcp_adapter()->outgoing_context("dev-h2c");
+    CHECK(ctx.cooling_filter_supported);
+
+    const std::string cooling_filter =
+        R"({"print":{"command":"set_airflow","mode":"cooling","cooling_filter_enabled":true,"sequence_id":"60"}})";
+    std::string payload = cooling_filter;
+    REQUIRE(bbl.prepare_outgoing_payload("dev-h2c", payload) == 0);
+    const json enabled_out = json::parse(payload).at("print");
+    CHECK(enabled_out.at("command") == "set_airduct");
+    CHECK(enabled_out.at("modeId") == 0);
+    CHECK(enabled_out.at("submode") == 1);
+    CHECK_FALSE(enabled_out.contains("cooling_filter_enabled"));
+
+    const std::string filter_off =
+        R"({"print":{"command":"set_airflow","mode":"cooling","cooling_filter_enabled":false,"sequence_id":"61"}})";
+    payload = filter_off;
+    REQUIRE(bbl.prepare_outgoing_payload("dev-h2c", payload) == 0);
+    const json disabled_out = json::parse(payload).at("print");
+    CHECK(disabled_out.at("command") == "set_airduct");
+    CHECK(disabled_out.at("modeId") == 0);
+    CHECK(disabled_out.at("submode") == 0);
+
+    const std::string heating_filter =
+        R"({"print":{"command":"set_airflow","mode":"heating","cooling_filter_enabled":true,"sequence_id":"62"}})";
+    payload = heating_filter;
+    CHECK(bbl.prepare_outgoing_payload("dev-h2c", payload) < 0);
+    CHECK(payload == heating_filter);
+
+    const std::string exhaust_filter =
+        R"({"print":{"command":"set_airflow","mode":"exhaust","cooling_filter_enabled":false,"sequence_id":"63"}})";
+    payload = exhaust_filter;
+    CHECK(bbl.prepare_outgoing_payload("dev-h2c", payload) < 0);
+    CHECK(payload == exhaust_filter);
+}
+
+TEST_CASE("Explicit native manifest flags win over derived BBL capability defaults",
+          "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent               bbl;
+
+    const auto manifest_reply = bbl.ingest_opcp(
+        "dev-native-flags", "lan",
+        json{{"info",
+              {{"command", "get_capabilities"},
+               {"result", 0},
+               {"capabilities",
+                {{"flags",
+                  {{"support_airflow_control", false},
+                   {"support_consistency_recovery", false},
+                   {"support_cooling_filter", true}}}}}}}}.dump());
+    REQUIRE(manifest_reply.accepted);
+
+    ingest_status_projection(bbl, "dev-native-flags", json::parse(R"({
+        "printer_type": "O1D",
+        "fun": "400000000000",
+        "device": {"airduct": {
+            "modeCur": 0,
+            "modeList": [{"modeId": 0, "ctrl": [], "off": []}],
+            "parts": [{"id": 16, "func": 0, "state": 0, "range": 6553600}]
+        }}
+    })"));
+
+    const json flags = manifest_flags(bbl, "dev-native-flags");
+    CHECK(flags.at("support_airflow_control") == false);
+    CHECK(flags.at("support_consistency_recovery") == false);
+    CHECK(flags.at("support_cooling_filter") == true);
+
+    // An explicit native false also wins over raw capability fields and the legacy fun bit.
+    const auto native_false_reply = bbl.ingest_opcp(
+        "dev-native-filter-off", "lan",
+        json{{"info",
+              {{"command", "get_capabilities"},
+               {"result", 0},
+               {"capabilities", {{"flags", {{"support_cooling_filter", false}}}}}}}}.dump());
+    REQUIRE(native_false_reply.accepted);
+    ingest_status_projection(bbl, "dev-native-filter-off", json::parse(R"({
+        "printer_type": "O1D",
+        "fun": "400000000000",
+        "support_cooling_filter": true,
+        "device": {"airduct": {
+            "modeCur": 0,
+            "modeList": [{"modeId": 0, "ctrl": [], "off": []}],
+            "parts": [{"id": 16, "func": 0, "state": 0, "range": 6553600}]
+        }}
+    })"));
+    CHECK(manifest_flags(bbl, "dev-native-filter-off").at("support_cooling_filter") == false);
+
+    // Without a native manifest flag, status seeds the derived BBL flags.
+    ingest_status_projection(bbl, "dev-status-filter", json{{"printer_type", "O1D"}, {"support_cooling_filter", true}});
+    CHECK(flag_is_true(manifest_flags(bbl, "dev-status-filter"), "support_cooling_filter"));
+}
+
+TEST_CASE("Legacy air ducts project canonical airflow modes and advertise airflow control",
+          "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+
+    BBLPrinterAgent h2d;
+    ingest_report(h2d, "dev-h2d", "bambu-h2d-ams-and-ht");
+    const auto h2d_projection = h2d.opcp_adapter()->projected_status("dev-h2d");
+    REQUIRE(h2d_projection.has_value());
+    const json& h2d_airflow = h2d_projection->at("device").at("airflow");
+    CHECK(h2d_airflow.at("mode") == "heating");
+    CHECK_FALSE(h2d_airflow.contains("cooling_filter_enabled"));
+    REQUIRE(h2d_airflow.contains("modes"));
+    // The fixed fans (packed part indices 1-3) stay canonical fan controls, while packed part 6 is
+    // the non-fixed recirculation fan and is preserved with its cooling-mode off policy reference.
+    REQUIRE(h2d_airflow.contains("parts"));
+    REQUIRE(h2d_airflow.at("parts").size() == 1);
+    CHECK(h2d_airflow.at("parts").at(0).at("id") == "part-0");
+    CHECK(h2d_airflow.at("parts").at(0).at("kind") == "fan");
+    CHECK(h2d_airflow.at("parts").at(0).at("function") == "recirculation");
+    CHECK(h2d_airflow.at("parts").at(0).at("state_percent") == 100);
+    const json& h2d_modes = h2d_airflow.at("modes");
+    REQUIRE(h2d_modes.size() == 3);
+
+    std::map<std::string, json> modes_by_name;
+    for (const json& mode : h2d_modes) {
+        const std::string name = mode.at("mode").get<std::string>();
+        CHECK(modes_by_name.emplace(name, mode).second);
+        CHECK(mode.at("manual_parts").is_array());
+        CHECK(mode.at("off_parts").is_array());
+        CHECK(mode.at("manual_parts").empty());
+    }
+    CHECK(modes_by_name.size() == 3);
+    CHECK(modes_by_name.count("cooling") == 1);
+    CHECK(modes_by_name.count("heating") == 1);
+    CHECK(modes_by_name.count("exhaust") == 1);
+    CHECK(modes_by_name.at("cooling").at("off_parts") == json::array({"part-0"}));
+    CHECK(modes_by_name.at("heating").at("off_parts").empty());
+    CHECK(modes_by_name.at("exhaust").at("off_parts").empty());
+
+    const json h2d_flags = manifest_flags(h2d, "dev-h2d");
+    CHECK(h2d_flags.at("support_consistency_recovery") == true);
+    CHECK(h2d_flags.at("support_airflow_control") == true);
+    CHECK_FALSE(flag_is_true(h2d_flags, "support_cooling_filter"));
+
+    BBLPrinterAgent h2c;
+    ingest_report(h2c, "dev-h2c", "bambu-h2c-four-ams-and-ht");
+    const auto h2c_projection = h2c.opcp_adapter()->projected_status("dev-h2c");
+    REQUIRE(h2c_projection.has_value());
+    const json& h2c_airflow = h2c_projection->at("device").at("airflow");
+    CHECK(h2c_airflow.at("mode") == "cooling");
+    CHECK(h2c_airflow.at("cooling_filter_enabled") == false);
+    REQUIRE(h2c_airflow.contains("parts"));
+    REQUIRE(h2c_airflow.at("parts").size() == 1);
+    CHECK(h2c_airflow.at("parts").at(0).at("id") == "part-0");
+    CHECK(h2c_airflow.at("parts").at(0).at("kind") == "fan");
+    CHECK(h2c_airflow.at("parts").at(0).at("function") == "recirculation");
+    CHECK(h2c_airflow.at("parts").at(0).at("state_percent") == 0);
+    REQUIRE(h2c_airflow.contains("modes"));
+    REQUIRE(h2c_airflow.at("modes").size() == 3);
+    std::map<std::string, json> h2c_modes_by_name;
+    for (const json& mode : h2c_airflow.at("modes")) {
+        const std::string name = mode.at("mode").get<std::string>();
+        CHECK(h2c_modes_by_name.emplace(name, mode).second);
+        CHECK(mode.at("manual_parts").empty());
+        CHECK(mode.at("off_parts").is_array());
+    }
+    CHECK(h2c_modes_by_name.size() == 3);
+    CHECK(h2c_modes_by_name.at("cooling").at("off_parts") == json::array({"part-0"}));
+    CHECK(h2c_modes_by_name.at("heating").at("off_parts").empty());
+    CHECK(h2c_modes_by_name.at("exhaust").at("off_parts").empty());
+    CHECK(flag_is_true(manifest_flags(h2c, "dev-h2c"), "support_airflow_control"));
+    // The H2C can exhaust outside, so its manifest offers the exhaust purification choice.
+    CHECK(manifest_flags(h2c, "dev-h2c").at("support_air_purification") == 2);
+    // The H2C's fun bit 46 advertises cooling-filter support, with filter-off readback from subMode.
+    CHECK(flag_is_true(manifest_flags(h2c, "dev-h2c"), "support_cooling_filter"));
+
+    // Non-standard actuator functions are projected, while fixed-fan references in the same mode
+    // policies are dropped from the canonical parts and mode lists.
+    BBLPrinterAgent actuator;
+    const json actuator_airflow =
+        ingest_status_projection(actuator, "dev-actuator", json::parse(R"({
+            "printer_type": "O1D",
+            "device": {"airduct": {
+                "modeCur": 0,
+                "modeList": [
+                    {"modeId": 0, "ctrl": [16, 80], "off": [97]},
+                    {"modeId": 1, "ctrl": [16], "off": [80]}
+                ],
+                "parts": [
+                    {"id": 16, "func": 0, "state": 0, "range": 6553600},
+                    {"id": 80, "func": 11, "state": 50, "range": 6553600},
+                    {"id": 97, "func": 12, "state": 100, "range": 6553600}
+                ]
+            }}
+        })")).at("device").at("airflow");
+    REQUIRE(actuator_airflow.at("parts").size() == 2);
+    CHECK(actuator_airflow.at("parts").at(0).at("function") == "filter");
+    CHECK(actuator_airflow.at("parts").at(1).at("function") == "chamber_damper");
+    REQUIRE(actuator_airflow.at("modes").size() == 2);
+    const json& cooling_mode = actuator_airflow.at("modes").at(0);
+    CHECK(cooling_mode.at("mode") == "cooling");
+    CHECK(cooling_mode.at("manual_parts") == json::array({"part-0"}));
+    CHECK(cooling_mode.at("off_parts") == json::array({"part-1"}));
+    const json& heating_mode = actuator_airflow.at("modes").at(1);
+    CHECK(heating_mode.at("mode") == "heating");
+    CHECK(heating_mode.at("manual_parts").empty());
+    CHECK(heating_mode.at("off_parts") == json::array({"part-0"}));
+
+    BBLPrinterAgent a2l;
+    ingest_report(a2l, "dev-a2l", "bambu-a2l-ams-lite-and-ht");
+    const auto a2l_projection = a2l.opcp_adapter()->projected_status("dev-a2l");
+    REQUIRE(a2l_projection.has_value());
+    bool a2l_has_modes = false;
+    if (const auto device_it = a2l_projection->find("device");
+        device_it != a2l_projection->end() && device_it->is_object()) {
+        if (const auto airflow_it = device_it->find("airflow");
+            airflow_it != device_it->end() && airflow_it->is_object()) {
+            const auto modes_it = airflow_it->find("modes");
+            a2l_has_modes = modes_it != airflow_it->end() && modes_it->is_array() && !modes_it->empty();
+        }
+    }
+    CHECK_FALSE(a2l_has_modes);
+    const json a2l_flags = manifest_flags(a2l, "dev-a2l");
+    CHECK(a2l_flags.at("support_consistency_recovery") == true);
+    CHECK_FALSE(flag_is_true(a2l_flags, "support_airflow_control"));
+}
+
+TEST_CASE("Legacy airduct subMode projects cooling-filter readback only in cooling mode",
+          "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent               bbl;
+
+    const auto project = [&bbl](const std::string& dev_id, int mode_cur, const json& submode) {
+        json device = json::parse(R"({
+            "airduct": {
+                "modeCur": 0,
+                "modeList": [{"modeId": 0, "ctrl": [], "off": []}],
+                "parts": [{"id": 16, "func": 0, "state": 0, "range": 6553600}]
+            }
+        })");
+        device["airduct"]["modeCur"] = mode_cur;
+        if (!submode.is_null())
+            device["airduct"]["subMode"] = submode;
+        return ingest_status_projection(bbl, dev_id, json{{"printer_type", "O1D"}, {"device", device}})
+            .at("device")
+            .at("airflow");
+    };
+
+    CHECK(project("dev-submode-on", 0, 1).at("cooling_filter_enabled") == true);
+    CHECK(project("dev-submode-off", 0, 0).at("cooling_filter_enabled") == false);
+    CHECK_FALSE(project("dev-submode-heating", 1, 1).contains("cooling_filter_enabled"));
+    CHECK_FALSE(project("dev-submode-exhaust", 2, 0).contains("cooling_filter_enabled"));
+    CHECK_FALSE(project("dev-submode-absent", 0, json()).contains("cooling_filter_enabled"));
+    CHECK_FALSE(project("dev-submode-invalid", 0, 2).contains("cooling_filter_enabled"));
+    CHECK_FALSE(project("dev-submode-string", 0, "1").contains("cooling_filter_enabled"));
+}
+
+TEST_CASE("Flat Bambu nozzle reports derive material and flow nozzle ids", "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+
+    BBLPrinterAgent a1;
+    ingest_report(a1, "dev-a1", "bambu-a1-ams-lite");
+    const auto a1_projection = a1.opcp_adapter()->projected_status("dev-a1");
+    REQUIRE(a1_projection.has_value());
+    const json& a1_nozzles = a1_projection->at("device").at("nozzle").at("info");
+    REQUIRE(!a1_nozzles.empty());
+    CHECK(a1_nozzles.at(0).at("type") == "HS00");
+    CHECK(a1_nozzles.at(0).at("material") == "stainless_steel");
+    CHECK(a1_nozzles.at(0).at("flow_class") == "standard");
+
+    BBLPrinterAgent p1s;
+    ingest_report(p1s, "dev-p1s", "bambu-p1s-ams");
+    const auto p1s_projection = p1s.opcp_adapter()->projected_status("dev-p1s");
+    REQUIRE(p1s_projection.has_value());
+    const json& p1s_nozzles = p1s_projection->at("device").at("nozzle").at("info");
+    REQUIRE(!p1s_nozzles.empty());
+    CHECK(p1s_nozzles.at(0).at("type") == "HS00");
+    CHECK(p1s_nozzles.at(0).at("material") == "stainless_steel");
+    CHECK(p1s_nozzles.at(0).at("flow_class") == "standard");
+
+    BBLPrinterAgent bbl;
+    const auto nozzle = [&bbl](const char* dev_id, const json& fields, const char* printer_type = "N2S") {
+        json print = fields;
+        print["printer_type"] = printer_type;
+        const json projection = ingest_status_projection(bbl, dev_id, print);
+        return projection.at("device").at("nozzle").at("info").at(0);
+    };
+    const json high_flow =
+        nozzle("dev-hf", json{{"nozzle_type", "stainless_steel"}, {"nozzle_diameter", "0.4"}, {"flag3", 1 << 10}});
+    CHECK(high_flow.at("type") == "HH00");
+    CHECK(high_flow.at("material") == "stainless_steel");
+    CHECK(high_flow.at("flow_class") == "high_flow");
+    const json p1s_high_flow =
+        nozzle("dev-p1s-hf", json{{"nozzle_type", "stainless_steel"}, {"nozzle_diameter", "0.4"}, {"flag3", 1 << 10}}, "C12");
+    CHECK(p1s_high_flow.at("type") == "HH00");
+    CHECK(p1s_high_flow.at("material") == "stainless_steel");
+    CHECK(p1s_high_flow.at("flow_class") == "high_flow");
+    const json hardened =
+        nozzle("dev-hardened", json{{"nozzle_type", "hardened_steel"}, {"nozzle_diameter", "0.4"}, {"flag3", 0}});
+    CHECK(hardened.at("type") == "HS01");
+    CHECK(hardened.at("material") == "hardened_steel");
+    CHECK(hardened.at("flow_class") == "standard");
+    const json tungsten =
+        nozzle("dev-tungsten", json{{"nozzle_type", "tungsten_carbide"}, {"nozzle_diameter", "0.4"}, {"flag3", 0}});
+    CHECK(tungsten.at("type") == "HS05");
+    CHECK(tungsten.at("material") == "tungsten_carbide");
+    CHECK(tungsten.at("flow_class") == "standard");
+    const json brass =
+        nozzle("dev-brass", json{{"nozzle_type", "brass"}, {"nozzle_diameter", "0.4"}, {"flag3", 1 << 10}});
+    CHECK(brass.at("type") == "brass");
+    CHECK(brass.at("material") == "brass");
+    CHECK(brass.at("flow_class") == "high_flow");
+    const json no_flag =
+        nozzle("dev-no-flag", json{{"nozzle_type", "stainless_steel"}, {"nozzle_diameter", "0.4"}});
+    CHECK(no_flag.at("type") == "stainless_steel");
+    CHECK(no_flag.at("material") == "stainless_steel");
+    CHECK_FALSE(no_flag.contains("flow_class"));
+    const json unknown_flow =
+        nozzle("dev-unknown-flow", json{{"nozzle_type", "stainless_steel"}, {"nozzle_diameter", "0.4"}, {"flag3", 2 << 10}});
+    CHECK(unknown_flow.at("type") == "stainless_steel");
+    CHECK(unknown_flow.at("material") == "stainless_steel");
+    CHECK_FALSE(unknown_flow.contains("flow_class"));
+    const json e3d =
+        nozzle("dev-e3d", json{{"nozzle_type", "E3D"}, {"nozzle_diameter", "0.4"}, {"flag3", 0}});
+    CHECK(e3d.at("type") == "N/A");
+    CHECK_FALSE(e3d.contains("material"));
+    CHECK(e3d.at("flow_class") == "standard");
+}
+
+TEST_CASE("Nested Bambu nozzle reports preserve canonical fields and normalize the type",
+          "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent               bbl;
+    json                          print = {
+        {"printer_type", "N2S"},
+        {"nozzle_temper", 25},
+        {"nozzle_target_temper", 0},
+        {"device", {{"nozzle", {{"info", json::array({
+            {{"id", 0}, {"diameter", 0.4}, {"type", "HS01"}, {"material", "hardened_steel"}, {"flow_class", "tpu_high_flow"}},
+            {{"id", 1}, {"diameter", 0.4}, {"type", "HS01"}, {"material", "stainless_steel"}, {"flow_class", "high_flow"}},
+            {{"id", 2}, {"diameter", 0.4}, {"type", "HS01"}, {"material", "brass"}, {"flow_class", "high_flow"}},
+            {{"id", 3}, {"diameter", 0.4}, {"type", "HH01"}, {"material", nullptr}, {"flow_class", nullptr}},
+            {{"id", 4}, {"diameter", 0.4}, {"type", "HA00"}},
+            {{"id", 5}, {"diameter", 0.4}, {"type", "HS01"}, {"material", "titanium"}, {"flow_class", "low_flow"}},
+            {{"id", 6}, {"diameter", 0.4}, {"type", "HH01"}, {"material", nullptr}},
+            {{"id", 7}, {"diameter", 0.4}, {"type", "HU01"}, {"material", "hardened_steel"}},
+            {{"id", 8}, {"diameter", 0.4}, {"type", "HB01"}, {"material", "hardened_steel"}},
+            {{"id", 9}, {"diameter", 0.4}, {"type", "HS01"}, {"material", "brass"}},
+            {{"id", 10}, {"diameter", 0.4}, {"type", "HS01"}, {"flow_class", "high_flow"}},
+        })}}}}}};
+    const json projection = ingest_status_projection(bbl, "dev-nested", print);
+    const json& info = projection.at("device").at("nozzle").at("info");
+    REQUIRE(info.size() == 11);
+    CHECK(info.at(0).at("type") == "HH01");
+    CHECK(info.at(0).at("material") == "hardened_steel");
+    CHECK(info.at(0).at("flow_class") == "tpu_high_flow");
+    CHECK(info.at(1).at("type") == "HH00");
+    CHECK(info.at(1).at("material") == "stainless_steel");
+    CHECK(info.at(1).at("flow_class") == "high_flow");
+    CHECK(info.at(2).at("type") == "brass");
+    CHECK(info.at(2).at("material") == "brass");
+    CHECK(info.at(2).at("flow_class") == "high_flow");
+    CHECK(info.at(3).at("type") == "N/A");
+    REQUIRE(info.at(3).contains("material"));
+    REQUIRE(info.at(3).contains("flow_class"));
+    CHECK(info.at(3).at("material").is_null());
+    CHECK(info.at(3).at("flow_class").is_null());
+    CHECK(info.at(4).at("type") == "HA00");
+    CHECK_FALSE(info.at(4).contains("material"));
+    CHECK_FALSE(info.at(4).contains("flow_class"));
+    CHECK(info.at(5).at("type") == "N/A");
+    CHECK(info.at(5).at("material") == "titanium");
+    CHECK(info.at(5).at("flow_class") == "low_flow");
+    CHECK(info.at(6).at("type") == "N/A");
+    REQUIRE(info.at(6).contains("material"));
+    CHECK(info.at(6).at("material").is_null());
+    CHECK(info.at(6).at("flow_class") == "high_flow");
+    CHECK(info.at(7).at("type") == "HH01");
+    CHECK(info.at(7).at("material") == "hardened_steel");
+    CHECK(info.at(7).at("flow_class") == "tpu_high_flow");
+    CHECK(info.at(8).at("type") == "HH01");
+    CHECK(info.at(8).at("material") == "hardened_steel");
+    CHECK(info.at(8).at("flow_class") == "e3d_high_flow");
+    CHECK(info.at(9).at("type") == "brass");
+    CHECK(info.at(9).at("material") == "brass");
+    CHECK(info.at(9).at("flow_class") == "standard");
+    CHECK(info.at(10).at("type") == "HH01");
+    CHECK_FALSE(info.at(10).contains("material"));
+    CHECK(info.at(10).at("flow_class") == "high_flow");
+}
+
+TEST_CASE("Chamber temperatures are projected only for printers with a chamber sensor",
+          "[BambuFilamentIds][BambuProjection]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+
+    BBLPrinterAgent bbl;
+    const auto omit_chamber = [&bbl](const char* dev_id, const char* fixture) {
+        ingest_report(bbl, dev_id, fixture);
+        const auto projection = bbl.opcp_adapter()->projected_status(dev_id);
+        REQUIRE(projection.has_value());
+        CHECK_FALSE(projection->contains("chamber_temper"));
+        CHECK_FALSE(projection->contains("ctt"));
+    };
+    omit_chamber("dev-a1", "bambu-a1-ams-lite");
+    omit_chamber("dev-a2l", "bambu-a2l-ams-lite-and-ht");
+    omit_chamber("dev-p1s", "bambu-p1s-ams");
+
+    BBLPrinterAgent h2d;
+    ingest_report(h2d, "dev-h2d", "bambu-h2d-ams-and-ht");
+    const auto h2d_projection = h2d.opcp_adapter()->projected_status("dev-h2d");
+    REQUIRE(h2d_projection.has_value());
+    CHECK(h2d_projection->at("chamber_temper") == 48);
+    CHECK(h2d_projection->at("ctt") == 60);
+
+    BBLPrinterAgent x1;
+    ingest_report(x1, "dev-x1", "bambu-x1c-three-ams-and-ht");
+    const auto x1_projection = x1.opcp_adapter()->projected_status("dev-x1");
+    REQUIRE(x1_projection.has_value());
+    CHECK(x1_projection->at("chamber_temper") == 25);
+    CHECK(x1_projection->at("ctt") == 0);
 }

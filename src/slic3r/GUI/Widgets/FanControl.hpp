@@ -258,6 +258,8 @@ private:
 
     void  CreateDuct();
           
+    void  RefreshModeButtons();
+    std::vector<int> UpdateFixedFans();
     void  UpdateParts();
     void  UpdatePartSubMode();
           
@@ -272,7 +274,7 @@ private:
     void  on_show(wxShowEvent& evt);
     void  paintEvent(wxPaintEvent& evt);
 
-    void  command_control_air_duct(int mode_id, int submode = -1);
+    bool  command_control_air_duct(int mode_id, int submode = -1);
 
 public:
     void  update_fan_data(MachineObject *obj);

@@ -36,7 +36,6 @@
 #include "DeviceCore/DevConfig.h"
 #include "DeviceCore/DevExtruderSystem.h"
 #include "DeviceCore/DevNozzleSystem.h"
-#include "DeviceCore/DevFan.h"
 #include "DeviceCore/DevPrintOptions.h"
 
 static const wxColour STATIC_BOX_LINE_COL = wxColour(238, 238, 238);
@@ -686,14 +685,9 @@ void PrintOptionsDialog::update_purify_air_at_print_end(MachineObject *obj_)
     m_cb_purify_air_at_print_end->Enable();
     purify_air_switch_board->Enable();
 
-    // Orca: this codebase's AirDuctData has no IsExaustFanExit() helper, so the exhaust/chamber
-    //       fan is detected inline by scanning the air-duct parts for the chamber-fan id. An OPCP
-    //       printer says instead whether it can exhaust the air outside (support_air_purification 2).
-    bool has_exhaust_fan = obj_->is_opcp() && obj_->opcp_air_purification >= 2;
-    if (!obj_->is_opcp())
-        for (const auto& part : obj_->GetFan()->GetAirDuctData().parts) {
-            if (part.id == int(AIR_FUN::FAN_CHAMBER_0_IDX)) { has_exhaust_fan = true; break; }
-        }
+    // A printer whose manifest advertises support_air_purification 2 can exhaust the air outside;
+    // this applies to native OPCP printers and to translated Bambu manifests alike.
+    const bool has_exhaust_fan = obj_->opcp_air_purification >= 2;
 
     if (has_exhaust_fan) {
         text_purify_air_context->SetLabel(_L("Purifies the chamber air as the print finishes, based on the selected mode."));
