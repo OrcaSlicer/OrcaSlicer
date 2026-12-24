@@ -6215,15 +6215,13 @@ void Sidebar::on_bed_type_change(BedType bed_type)
     if (p->combo_printer_bed == nullptr)
         return;
 
-    for (size_t i = 0; i < m_cur_combox_bed_types.size(); ++i) {
-        if (m_cur_combox_bed_types[i] == bed_type) {
-            p->combo_printer_bed->SetSelection(int(i));
-            return;
-        }
-    }
+    if (m_cur_combox_bed_types.empty())
+        return;
 
-    if (!m_cur_combox_bed_types.empty())
-        p->combo_printer_bed->SetSelection(0);
+    const auto it = std::find(m_cur_combox_bed_types.begin(), m_cur_combox_bed_types.end(), bed_type);
+    p->combo_printer_bed->SetSelection(it == m_cur_combox_bed_types.end() ? 0 : int(it - m_cur_combox_bed_types.begin()));
+    // SetSelection() sends no event, so the picture is changed here.
+    p->image_printer_bed->SetBitmap(create_scaled_bitmap(get_cur_select_bed_image(), this, PRINTER_THUMBNAIL_SIZE.GetHeight()));
 }
 
 /**
