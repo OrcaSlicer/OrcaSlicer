@@ -100,6 +100,9 @@ void DropDown::Invalidate(bool clear)
     }
     assert(selection < (int) items.size());
     need_sync = true;
+    // The sub-list shows the same items, so its selection must not outlive them either.
+    if (subDropDown)
+        subDropDown->Invalidate(clear);
 }
 
 void DropDown::SetSelection(int n)
