@@ -1188,6 +1188,25 @@ void CalibUtils::set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &
     set_flush_volumes_matrix(config_matrix, flush_matrix_vec, -1, extruder_count);
 }
 
+// as Bambu Studio: the rack template is only for a printer with one extruder
+static bool uses_rack_auto_pa_template(MachineObject &obj)
+{
+    return !obj.is_multi_extruders() && obj.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
+}
+
+std::string CalibUtils::get_auto_pa_template_path(MachineObject &obj)
+{
+    const std::string dir = Slic3r::resources_dir() + "/calib/pressure_advance/";
+    if (obj.is_multi_extruders())
+        return dir + "auto_pa_line_dual.3mf";
+    return dir + (uses_rack_auto_pa_template(obj) ? "auto_pa_line_single_all.3mf" : "auto_pa_line_single.3mf");
+}
+
+int CalibUtils::get_auto_pa_object_num(MachineObject &obj)
+{
+    return uses_rack_auto_pa_template(obj) ? 34 : 4;
+}
+
 bool CalibUtils::calib_generic_auto_pa_cali(const std::vector<CalibInfo> &selected_calib_infos, wxString &error_message)
 {
     // One order for everything built from the filaments (presets, colors, IDs, the hotend and AMS maps):
@@ -1214,14 +1233,8 @@ bool CalibUtils::calib_generic_auto_pa_cali(const std::vector<CalibInfo> &select
     if (params.mode != CalibMode::Calib_Auto_PA_Line)
         return false;
 
-    Model       model;
-    std::string input_file;
-    if (obj_->is_multi_extruders())
-        input_file = Slic3r::resources_dir() + "/calib/pressure_advance/auto_pa_line_dual.3mf";
-    else
-        input_file = Slic3r::resources_dir() + "/calib/pressure_advance/auto_pa_line_single.3mf";
-
-    read_model_from_file(input_file, model);
+    Model model;
+    read_model_from_file(get_auto_pa_template_path(*obj_), model);
 
     // a rack AMS offers more slots than the template has objects: refuse rather than index past them
     for (const CalibInfo &calib_info : calib_infos) {

@@ -106,3 +106,22 @@ TEST_CASE("A calibration is refused for a hotend pulled from its dock", "[CalibU
     CHECK_FALSE(CalibUtils::check_printable_status_before_cali(&obj, info, error));
     CHECK_FALSE(error.empty());
 }
+
+TEST_CASE("The auto Flow Dynamics template has an object for each slot of a rack AMS", "[CalibUtils][H3C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    auto          object_count = [&obj] {
+        return Model::read_from_file(CalibUtils::get_auto_pa_template_path(obj), nullptr, nullptr,
+                                     LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances).objects.size();
+    };
+    CHECK(CalibUtils::get_auto_pa_object_num(obj) == 4);
+    CHECK(object_count() == 4);
+
+    DevNozzleSystemParser::ParseV2_0(nlohmann::json::parse(R"({
+        "holder": { "info": 1, "info2": 16355, "pos": 2, "stat": 0 },
+        "nozzle": { "exist": 65536, "hc": 511, "info": [ {"addr_id": 0, "id": 16, "diameter": 0.4, "type": "HS01", "stat": 160} ] }
+    })"), obj.GetNozzleSystem());
+    REQUIRE(obj.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+    CHECK(CalibUtils::get_auto_pa_object_num(obj) == 34);
+    CHECK(object_count() == 34);
+}

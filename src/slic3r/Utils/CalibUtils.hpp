@@ -86,6 +86,11 @@ public:
     // calib_info sorted by object index: filament n prints the n-th selected object.
     static void set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &calib_info, DynamicPrintConfig &full_config, Model &model);
 
+    // The auto PA template for the printer, and how many of its objects each extruder has. Every slot of a
+    // direct-connected rack's AMS feeds its own hotend of the one extruder, so its template has one for each.
+    static std::string get_auto_pa_template_path(MachineObject &obj);
+    static int         get_auto_pa_object_num(MachineObject &obj);
+
     static bool calib_generic_auto_pa_cali(const std::vector<CalibInfo> &calib_info, wxString & error_message);
 
     // printer slots keyed by tray id (DevFilaSystem::GetTrayIdByAmsSlotId), as Bambu Studio CalibUtils

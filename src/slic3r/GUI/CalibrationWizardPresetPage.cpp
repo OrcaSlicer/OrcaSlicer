@@ -71,7 +71,7 @@ namespace Slic3r { namespace GUI {
 static int PA_LINE = 0;
 static int PA_PATTERN = 1;
 
-// the auto PA templates have 4 objects per extruder; slots past them take a free one (get_index_by_tray_id)
+// slots past these take a free object of the auto PA template (get_index_by_tray_id)
 #define CALI_TEMPLATE_SLOT_NUM 4
 
 CaliPresetCaliStagePanel::CaliPresetCaliStagePanel(
@@ -2544,9 +2544,10 @@ int CalibrationPresetPage::get_index_by_tray_id(int tray_id)
 {
     std::vector<FilamentComboBox*> fcb_list = get_selected_filament_combobox();
 
-    // Rack AMS slots past the 4 template objects have no fixed object (index -1): give each the lowest
+    // Rack AMS slots past the first 4 have no fixed object (index -1): give each the lowest
     // object of its extruder group that no other selected filament uses, in list order, like Bambu
     // Studio's running counter in assign_rack_model_indices(). -1 when the group is full.
+    const int     object_num = curr_obj ? CalibUtils::get_auto_pa_object_num(*curr_obj) : CALI_TEMPLATE_SLOT_NUM;
     std::set<int> used;
     for (auto fcb : fcb_list) {
         if (fcb->get_index() >= 0)
@@ -2558,7 +2559,7 @@ int CalibrationPresetPage::get_index_by_tray_id(int tray_id)
             const bool is_main = curr_obj && curr_obj->is_multi_extruders() &&
                                  std::find(m_main_filament_comboBox_list.begin(), m_main_filament_comboBox_list.end(), fcb) != m_main_filament_comboBox_list.end();
             const int  base    = is_main ? CALI_TEMPLATE_SLOT_NUM : 0;
-            for (int i = base; i < base + CALI_TEMPLATE_SLOT_NUM; ++i) {
+            for (int i = base; i < base + object_num; ++i) {
                 if (used.insert(i).second) {
                     index = i;
                     break;
