@@ -2911,6 +2911,9 @@ void MainFrame::on_dpi_changed(const wxRect& suggested_rect)
     m_filament_group_btn->Rescale(); // ORCA
     m_print_option_btn->Rescale();
 
+    if (m_project_tabs != nullptr)
+        m_project_tabs->msw_rescale();
+
     // update Plater
     wxGetApp().plater()->msw_rescale();
 
@@ -2985,6 +2988,9 @@ void MainFrame::on_sys_color_changed()
     // BBS
     m_tabpanel->Rescale();
     m_param_panel->msw_rescale();
+
+    if (m_project_tabs != nullptr)
+        m_project_tabs->Refresh();
 
     // update Plater
     wxGetApp().plater()->sys_color_changed();

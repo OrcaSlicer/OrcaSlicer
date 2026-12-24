@@ -8,6 +8,8 @@
 
 #include <vector>
 
+#include "wxExtensions.hpp"
+
 class wxDC;
 
 namespace Slic3r { namespace GUI {
@@ -22,13 +24,15 @@ public:
 
     // Repaints if a project's name, printer or unsaved state changed.
     void update();
+    void msw_rescale();
 
 private:
     struct Tab
     {
         wxString title;
         wxString printer;
-        bool     operator==(const Tab& other) const { return title == other.title && printer == other.printer; }
+        bool     dirty;
+        bool     operator==(const Tab& other) const { return title == other.title && printer == other.printer && dirty == other.dirty; }
     };
     struct Hit
     {
@@ -49,6 +53,7 @@ private:
     std::vector<Tab> m_tabs;
     int              m_active{0};
     Hit              m_hovered;
+    ScalableBitmap   m_icon;
 };
 
 }} // namespace Slic3r::GUI
