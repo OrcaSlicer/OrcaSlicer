@@ -1,7 +1,9 @@
 #ifndef slic3r_SupportComparison_hpp_
 #define slic3r_SupportComparison_hpp_
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,8 @@ struct SupportVariantResult
     double      support_weight{ 0. };
     // mm2 of the model facing a support across the support gap, above and below it: what may need cleaning up.
     double      contact_area{ 0. };
+    // The part of the overhangs that has a support under it or is short enough to bridge, 0 to 1.
+    double      overhangs_held{ 0. };
 };
 
 // The supports a config asks for, with the default style resolved to the one it prints.
@@ -55,6 +59,14 @@ bool follows_support_variant(const ModelConfig &object_config);
 // Area of the model that a print's supports touch, in mm2. The print must have been processed.
 double support_contact_area(const Print &print);
 
+// The part of the overhangs of a print's objects that supports hold up or that is short enough to bridge, 0 to 1.
+// The print must have been processed.
+double support_overhangs_held(const Print &print);
+
+// The variant to recommend: the quickest of those that hold up nearly as much of the overhangs as any does, which can be
+// no supports. None if nothing could be sliced.
+std::optional<size_t> best_support_variant(const std::vector<SupportVariant> &variants, const std::vector<SupportVariantResult> &results);
+
 // Slices the plate of a print once with each variant, in a print of its own: the source isn't changed.
 class SupportComparison
 {
@@ -65,7 +77,8 @@ public:
 
     // Slices with one variant. Steps shared with the variant before it aren't repeated, so keep the types together.
     // Throws CanceledException once cancel() was called.
-    SupportVariantResult slice(const SupportVariant &variant);
+    // `progress` is told how much is done, 0 to 1, from the threads that slice.
+    SupportVariantResult slice(const SupportVariant &variant, const std::function<void(double)> &progress = {});
     // Stops slice(), from any thread, for good.
     void                 cancel();
 

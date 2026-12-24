@@ -13,6 +13,9 @@
 
 class Button;
 class Label;
+class ProgressBar;
+class StaticBox;
+class wxBoxSizer;
 
 namespace Slic3r { namespace GUI {
 
@@ -29,9 +32,11 @@ public:
     const std::optional<SupportVariant> &chosen() const { return m_chosen; }
 
 private:
-    enum Column { Time, Filament, Support, Contact, ColumnCount };
+    enum Column { Time, Filament, Support, Held, Contact, ColumnCount };
     struct Row
     {
+        StaticBox                          *box{ nullptr };
+        Label                              *name{ nullptr };
         std::array<Label *, ColumnCount>    cells{};
         Button                             *use{ nullptr };
         std::optional<SupportVariantResult> result;
@@ -40,7 +45,9 @@ private:
     void run();
     void show_started(size_t row);
     void show_result(size_t row, const SupportVariantResult &result);
+    void show_progress(double done);
     void show_finished();
+    void highlight(Row &row);
     void stop();
     void on_dpi_changed(const wxRect &suggested_rect) override;
 
@@ -48,7 +55,10 @@ private:
     std::vector<SupportVariant>        m_variants;
     std::vector<Row>                   m_rows;
     Label                             *m_status{ nullptr };
+    ProgressBar                       *m_progress{ nullptr };
     std::optional<SupportVariant>      m_chosen;
+    // In thousandths of the bar, so the worker only reports what can be seen.
+    int                                m_reported{ 0 };
     std::atomic<bool>                  m_stop{ false };
     std::thread                        m_thread;
 };

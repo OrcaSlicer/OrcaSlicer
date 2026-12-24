@@ -1,7 +1,6 @@
 #include "SupportComparisonDialog.hpp"
 
-#include <algorithm>
-#include <limits>
+#include <utility>
 
 #include <wx/sizer.h>
 
@@ -11,13 +10,17 @@
 #include "Widgets/Button.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include "Widgets/Label.hpp"
-#include "Widgets/StaticLine.hpp"
+#include "Widgets/ProgressBar.hpp"
+#include "Widgets/StateColor.hpp"
+#include "Widgets/StaticBox.hpp"
 #include "format.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/Utils.hpp"
 
 namespace Slic3r { namespace GUI {
+
+static constexpr int PROGRESS_STEPS = 1000;
 
 static wxString variant_name(const SupportVariant &variant)
 {
@@ -44,45 +47,67 @@ SupportComparisonDialog::SupportComparisonDialog(wxWindow *parent, std::unique_p
     SetBackgroundColour(*wxWHITE);
     SetFont(Label::Body_14);
 
-    auto *grid = new wxFlexGridSizer(ColumnCount + 2, FromDIP(8), FromDIP(20));
-    grid->AddGrowableCol(0);
-    const auto add_header = [this, grid](const wxString &text, const wxString &tip) {
+    // Rows are boxes of their own, so that one can be highlighted; fixed widths line their columns up.
+    const int  name_width = FromDIP(190), cell_width = FromDIP(100), use_width = FromDIP(70);
+    auto      *table      = new wxBoxSizer(wxVERTICAL);
+    auto      *headers    = new wxBoxSizer(wxHORIZONTAL);
+    const auto add_header = [this, headers](const wxString &text, const wxString &tip, int width) {
         auto *label = new Label(this, Label::Head_14, text);
+        label->SetMinSize(wxSize(width, -1));
         if (! tip.empty())
             label->SetToolTip(tip);
-        grid->Add(label, 0, wxALIGN_CENTER_VERTICAL);
+        headers->Add(label, 0, wxALIGN_CENTER_VERTICAL);
     };
-    add_header(_L("Support style"), "");
-    add_header(_L("Print time"), "");
-    add_header(_L("Filament"), _L("All the filament the plate uses, supports included."));
-    add_header(_L("Support"), _L("The part of the filament that goes into supports."));
-    add_header(_L("Contact area"), _L("How much of the model's surface supports touch. A smaller area usually leaves fewer marks to clean up."));
-    grid->AddSpacer(0);
+    headers->AddSpacer(FromDIP(12));
+    add_header(_L("Support style"), "", name_width);
+    add_header(_L("Print time"), "", cell_width);
+    add_header(_L("Filament"), _L("All the filament the plate uses, supports included."), cell_width);
+    add_header(_L("Support"), _L("The part of the filament that goes into supports."), cell_width);
+    add_header(_L("Overhangs held"), _L("How much of the overhangs has a support under it, or is short enough to bridge."), cell_width + FromDIP(20));
+    add_header(_L("Contact area"), _L("How much of the model's surface supports touch. A smaller area usually leaves fewer marks to clean up."), cell_width);
+    table->Add(headers, 0, wxBOTTOM, FromDIP(6));
 
     for (size_t i = 0; i < m_variants.size(); ++ i) {
-        const bool is_current = current && *current == m_variants[i];
-        const wxString name   = variant_name(m_variants[i]);
+        Row           &row        = m_rows[i];
+        const bool     is_current = current && *current == m_variants[i];
+        const wxString name       = variant_name(m_variants[i]);
+        row.box = new StaticBox(this);
+        row.box->SetCornerRadius(FromDIP(6));
+        row.box->SetBorderWidth(0);
+        row.box->SetBackgroundColor(wxColour("#FFFFFF"));
+        auto *line = new wxBoxSizer(wxHORIZONTAL);
+        line->AddSpacer(FromDIP(12));
         // TRN %1% is a support style, such as "Tree Slim", that the plate is set to now.
-        grid->Add(new Label(this, Label::Body_14, is_current ? format_wxstr(_L("%1% (current)"), name) : name), 0, wxALIGN_CENTER_VERTICAL);
-        for (Label *&cell : m_rows[i].cells) {
-            cell = new Label(this, Label::Body_14, wxString::FromUTF8("\u2013"));
-            cell->SetMinSize(wxSize(FromDIP(90), -1));
-            grid->Add(cell, 0, wxALIGN_CENTER_VERTICAL);
+        row.name = new Label(row.box, Label::Body_14, is_current ? format_wxstr(_L("%1% (current)"), name) : name);
+        row.name->SetMinSize(wxSize(name_width, -1));
+        line->Add(row.name, 0, wxALIGN_CENTER_VERTICAL);
+        for (size_t column = 0; column < ColumnCount; ++ column) {
+            row.cells[column] = new Label(row.box, Label::Body_14, wxString::FromUTF8("\u2013"));
+            row.cells[column]->SetMinSize(wxSize(column == Held ? cell_width + FromDIP(20) : cell_width, -1));
+            line->Add(row.cells[column], 0, wxALIGN_CENTER_VERTICAL);
         }
-        m_rows[i].use = new Button(this, _L("Use"));
-        m_rows[i].use->SetStyle(ButtonStyle::Regular, ButtonType::Window);
-        m_rows[i].use->Enable(false);
-        m_rows[i].use->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent &) {
+        row.use = new Button(row.box, _L("Use"));
+        row.use->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+        row.use->SetMinSize(wxSize(use_width, row.use->GetMinSize().y));
+        row.use->Enable(false);
+        row.use->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent &) {
             m_chosen = m_variants[i];
             stop();
             EndModal(wxID_OK);
         });
-        grid->Add(m_rows[i].use, 0, wxALIGN_CENTER_VERTICAL);
+        line->Add(row.use, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM | wxRIGHT, FromDIP(5));
+        row.box->SetSizer(line);
+        table->Add(row.box, 0, wxEXPAND | wxBOTTOM, FromDIP(2));
     }
 
+    m_progress = new ProgressBar(this, wxID_ANY, PROGRESS_STEPS);
+    m_progress->SetHeight(FromDIP(8));
+    m_progress->SetMaxSize(wxSize(-1, FromDIP(8)));
+    m_progress->SetProgressForedColour(StateColor::darkModeColorFor(wxColour("#DFDFDF")));
+    m_progress->SetDoubleBuffered(true);
     m_status = new Label(this, Label::Body_13, " ");
     auto *note_label = new Label(this, Label::Body_13, note);
-    note_label->Wrap(FromDIP(620));
+    note_label->Wrap(FromDIP(680));
 
     auto *buttons = new DialogButtons(this, { "Cancel" });
     const auto cancel = [this](auto &) {
@@ -93,7 +118,8 @@ SupportComparisonDialog::SupportComparisonDialog(wxWindow *parent, std::unique_p
     Bind(wxEVT_CLOSE_WINDOW, [cancel](wxCloseEvent &event) { cancel(event); });
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
-    sizer->Add(grid, 1, wxEXPAND | wxALL, FromDIP(20));
+    sizer->Add(table, 1, wxEXPAND | wxALL, FromDIP(20));
+    sizer->Add(m_progress, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(20));
     sizer->Add(m_status, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
     sizer->Add(note_label, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(20));
     sizer->Add(buttons, 0, wxEXPAND);
@@ -113,7 +139,15 @@ void SupportComparisonDialog::run()
     try {
         for (size_t i = 0; i < m_variants.size() && ! m_stop; ++ i) {
             CallAfter([this, i]() { show_started(i); });
-            const SupportVariantResult result = m_comparison->slice(m_variants[i]);
+            const auto progress = [this, i](double done) {
+                const int step = int((double(i) + done) / double(m_variants.size()) * PROGRESS_STEPS);
+                if (step <= m_reported)
+                    return;
+                m_reported = step;
+                CallAfter([this, step]() { m_progress->SetValue(step); });
+            };
+            const SupportVariantResult result = m_comparison->slice(m_variants[i], progress);
+            progress(1.);
             CallAfter([this, i, result]() { show_result(i, result); });
         }
     } catch (const CanceledException &) {
@@ -135,6 +169,7 @@ void SupportComparisonDialog::show_started(size_t row)
 {
     // TRN %1% is a support style, such as "Tree Slim"; %2% of %3% counts the styles.
     m_status->SetLabel(format_wxstr(_L("Slicing: %1% (%2% of %3%)"), variant_name(m_variants[row]), row + 1, m_variants.size()));
+    m_rows[row].cells[Time]->SetLabel(_L("Slicing..."));
 }
 
 void SupportComparisonDialog::show_result(size_t row, const SupportVariantResult &result)
@@ -149,6 +184,7 @@ void SupportComparisonDialog::show_result(size_t row, const SupportVariantResult
         shown.cells[Time]->SetLabel(from_u8(short_time(get_time_dhms(float(result.print_time)))));
         shown.cells[Filament]->SetLabel(wxString::Format("%.1f g", result.total_weight));
         shown.cells[Support]->SetLabel(wxString::Format("%.1f g", result.support_weight));
+        shown.cells[Held]->SetLabel(wxString::Format("%.0f%%", 100. * result.overhangs_held));
         shown.cells[Contact]->SetLabel(wxString::Format(wxString::FromUTF8("%.1f cm\u00B2"), result.contact_area * 0.01));
         shown.use->Enable(true);
     }
@@ -157,21 +193,37 @@ void SupportComparisonDialog::show_result(size_t row, const SupportVariantResult
 
 void SupportComparisonDialog::show_finished()
 {
-    m_status->SetLabel(_L("The lowest of each column with supports is in bold."));
-    const std::array<double SupportVariantResult::*, ColumnCount> values = { &SupportVariantResult::print_time, &SupportVariantResult::total_weight,
-                                                                             &SupportVariantResult::support_weight, &SupportVariantResult::contact_area };
-    for (size_t column = 0; column < ColumnCount; ++ column) {
-        Label *lowest = nullptr;
-        double value  = std::numeric_limits<double>::max();
-        for (size_t i = 0; i < m_rows.size(); ++ i)
-            if (const Row &row = m_rows[i]; m_variants[i].enabled && row.result && row.result->error.empty() && (*row.result).*values[column] < value) {
-                value  = (*row.result).*values[column];
-                lowest = row.cells[column];
-            }
-        if (lowest != nullptr)
-            lowest->SetFont(Label::Head_14);
-    }
+    m_progress->SetValue(PROGRESS_STEPS);
+    std::vector<SupportVariantResult> results;
+    for (const Row &row : m_rows)
+        results.push_back(row.result.value_or(SupportVariantResult{ "?" }));
+    const std::optional<size_t> best = best_support_variant(m_variants, results);
+    if (best) {
+        highlight(m_rows[*best]);
+        const wxString name = variant_name(m_variants[*best]);
+        m_status->SetLabel(m_variants[*best].enabled ?
+            // TRN %1% is a support style, such as "Tree Slim".
+            format_wxstr(_L("Best: %1%. The quickest to print of those that hold about as much of the overhangs as any can."), name) :
+            format_wxstr(_L("Best: %1%. Supports would hold hardly any more of the overhangs."), name));
+    } else
+        m_status->SetLabel(" ");
     Layout();
+}
+
+void SupportComparisonDialog::highlight(Row &row)
+{
+    row.box->SetBackgroundColor(wxColour("#009688")); // which the box makes darker in dark mode
+    const wxColour background = StateColor::darkModeColorFor(wxColour("#009688"));
+    const auto show = [&background](Label *label) {
+        label->SetFont(Label::Head_14);
+        label->SetBackgroundColour(background);
+        label->SetForegroundColour(*wxWHITE);
+    };
+    show(row.name);
+    for (Label *cell : row.cells)
+        show(cell);
+    row.use->SetBackgroundColour(background); // shows at its corners
+    row.box->Refresh();
 }
 
 void SupportComparisonDialog::on_dpi_changed(const wxRect &)

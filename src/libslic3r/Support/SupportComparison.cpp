@@ -1,7 +1,10 @@
 #include "SupportComparison.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <set>
+#include <utility>
 
 #include <boost/filesystem.hpp>
 #include <tbb/blocked_range.h>
@@ -9,12 +12,16 @@
 
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Utils.hpp"
 
 namespace Slic3r {
+
+// How much of the time goes to slicing, before the G-code is written.
+static constexpr double SLICING_SHARE = 0.6;
 
 SupportVariant support_variant(const ConfigBase &config)
 {
@@ -108,6 +115,61 @@ double support_contact_area(const Print &print)
     return area;
 }
 
+double support_overhangs_held(const Print &print)
+{
+    using Areas = std::pair<double, double>; // of the overhangs, and of what is held
+    // How far past its edge a support holds.
+    const float reach = float(scale_(1.));
+    Areas       areas{ 0., 0. };
+    for (const PrintObject *object : print.objects()) {
+        const auto  &layers  = object->layers();
+        const auto  &support = object->support_layers();
+        const double above   = object->slicing_parameters().gap_support_object;
+        // Between supports, or the object itself, what is no wider than this is bridged. Tree supports leave such gaps.
+        const float  bridge  = float(scale_(std::max(object->config().max_bridge_length.value, 5.)));
+        const double angle   = object->config().support_threshold_angle.value > 0 ? object->config().support_threshold_angle.value : 30.;
+        if (layers.size() < 2)
+            continue;
+        const Areas object_areas = tbb::parallel_reduce(tbb::blocked_range<size_t>(1, layers.size()), Areas{ 0., 0. },
+            [&](const tbb::blocked_range<size_t> &range, Areas sum) {
+                for (size_t i = range.begin(); i < range.end(); ++ i) {
+                    const Layer     &layer     = *layers[i];
+                    const float      step      = float(scale_(layer.height / std::tan(Geometry::deg2rad(std::min(angle, 89.)))));
+                    const ExPolygons overhangs = diff_ex(layer.lslices, offset_ex(layers[i - 1]->lslices, step));
+                    if (overhangs.empty())
+                        continue;
+                    sum.first += area(overhangs);
+                    Polygons under;
+                    for (const SupportLayer *support_layer : support)
+                        if (std::abs(layer.bottom_z() - (support_layer->print_z + above)) < 0.5 * layer.height)
+                            polygons_append(under, support_layer->support_fills.polygons_covered_by_width(float(SCALED_EPSILON)));
+                    ExPolygons holding = layers[i - 1]->lslices;
+                    append(holding, offset_ex(union_ex(under), reach));
+                    sum.second += area(intersection_ex(overhangs, closing_ex(union_ex(holding), 0.5f * bridge)));
+                }
+                return sum;
+            }, [](const Areas &a, const Areas &b) { return Areas{ a.first + b.first, a.second + b.second }; });
+        areas.first  += object_areas.first * double(object->instances().size());
+        areas.second += object_areas.second * double(object->instances().size());
+    }
+    return areas.first > 0. ? areas.second / areas.first : 1.;
+}
+
+std::optional<size_t> best_support_variant(const std::vector<SupportVariant> &variants, const std::vector<SupportVariantResult> &results)
+{
+    const size_t count          = std::min(variants.size(), results.size());
+    double       most_held = 0.;
+    for (size_t i = 0; i < count; ++ i)
+        if (results[i].error.empty())
+            most_held = std::max(most_held, results[i].overhangs_held);
+    std::optional<size_t> best;
+    for (size_t i = 0; i < count; ++ i)
+        if (results[i].error.empty() && results[i].overhangs_held >= most_held - 0.05)
+            if (! best || std::make_pair(results[i].print_time, results[i].total_weight) < std::make_pair(results[*best].print_time, results[*best].total_weight))
+                best = i;
+    return best;
+}
+
 SupportComparison::SupportComparison(const Print &source, const DynamicPrintConfig &config)
     : m_model(std::make_unique<Model>(source.model())), m_print(std::make_unique<Print>()), m_config(config)
 {
@@ -130,7 +192,7 @@ SupportComparison::~SupportComparison() = default;
 
 void SupportComparison::cancel() { m_print->cancel(); }
 
-SupportVariantResult SupportComparison::slice(const SupportVariant &variant)
+SupportVariantResult SupportComparison::slice(const SupportVariant &variant, const std::function<void(double)> &progress)
 {
     SupportVariantResult result;
     // Generated G-code is only read for its statistics.
@@ -148,7 +210,30 @@ SupportVariantResult SupportComparison::slice(const SupportVariant &variant)
             result.error = invalid.string;
             return result;
         }
+        // Steps report a fixed percentage up to 80, and G-code reports that for every layer.
+        std::atomic<bool> exporting{ false };
+        size_t            exported = 0, layers = 1;
+        double            done     = 0.;
+        if (progress)
+            m_print->set_status_callback([&](const PrintBase::SlicingStatus &status) {
+                if (status.percent < 0)
+                    return;
+                const double now = exporting ? SLICING_SHARE + (1. - SLICING_SHARE) * std::min(1., double(exported ++) / double(layers)) :
+                                               SLICING_SHARE * std::min(1., status.percent / 80.);
+                if (now > done)
+                    progress(done = now);
+            });
+        const ScopeGuard silence([this]() { m_print->set_status_silent(); });
         m_print->process();
+        std::set<coord_t> heights;
+        for (const PrintObject *object : m_print->objects()) {
+            for (const Layer *layer : object->layers())
+                heights.insert(scaled(layer->print_z));
+            for (const SupportLayer *layer : object->support_layers())
+                heights.insert(scaled(layer->print_z));
+        }
+        layers    = std::max<size_t>(1, heights.size());
+        exporting = true;
         GCodeProcessorResult gcode;
         m_print->export_gcode(path.string(), &gcode, nullptr);
 
@@ -158,7 +243,8 @@ SupportVariantResult SupportComparison::slice(const SupportVariant &variant)
         for (const auto &[filament, volume] : statistics.support_volumes_per_extruder)
             if (filament < gcode.filament_densities.size())
                 result.support_weight += volume * gcode.filament_densities[filament] * 0.001;
-        result.contact_area = support_contact_area(*m_print);
+        result.contact_area   = support_contact_area(*m_print);
+        result.overhangs_held = support_overhangs_held(*m_print);
     } catch (const CanceledException &) {
         throw;
     } catch (const std::exception &e) {

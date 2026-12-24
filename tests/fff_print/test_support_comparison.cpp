@@ -79,11 +79,15 @@ TEST_CASE("Comparing supports slices each type", "[SupportComparison]")
             unsupported_weight = result.total_weight;
             CHECK(result.support_weight == 0.);
             CHECK(result.contact_area == 0.);
+            CHECK(result.overhangs_held == 0.);
         } else {
             CHECK(result.support_weight > 0.);
             CHECK(result.print_time > unsupported_time);
             CHECK(result.total_weight > unsupported_weight);
             CHECK(result.contact_area > 0.);
+            // Trees leave out more of the flat top than can be bridged from its rim to the leg.
+            CHECK(result.overhangs_held > (is_tree(variant.type) ? 0.2 : 0.95));
+            CHECK(result.overhangs_held <= 1.);
         }
     }
     // The source print is left alone.
@@ -167,4 +171,77 @@ TEST_CASE("A cancelled comparison stops", "[SupportComparison]")
     SupportComparison comparison(print, config);
     comparison.cancel();
     CHECK_THROWS_AS(comparison.slice({ true, stNormalAuto, smsGrid }), CanceledException);
+}
+
+TEST_CASE("Comparing supports reports its progress", "[SupportComparison]")
+{
+    const DynamicPrintConfig config = comparison_config();
+    Print print;
+    Model model;
+    init_print({ table() }, print, model, config);
+
+    SupportComparison comparison(print, config);
+    for (const SupportVariant &variant : support_variants(config)) {
+        CAPTURE(variant.enabled, int(variant.type), int(variant.style));
+        std::vector<double> reported;
+        REQUIRE(comparison.slice(variant, [&reported](double done) { reported.push_back(done); }).error == "");
+        REQUIRE(reported.size() > 10);
+        CHECK(std::is_sorted(reported.begin(), reported.end()));
+        CHECK(reported.front() >= 0.);
+        CHECK(reported.back() > 0.9);
+        CHECK(reported.back() <= 1.);
+    }
+}
+
+TEST_CASE("The best support variant is the quickest that holds enough", "[SupportComparison]")
+{
+    const std::vector<SupportVariant> variants = { { false, stNormalAuto, smsGrid }, { true, stNormalAuto, smsGrid }, { true, stNormalAuto, smsSnug },
+                                                   { true, stTreeAuto, smsTreeSlim } };
+    // Print time, total weight, support weight, overhangs held.
+    const auto result = [](double time, double total, double support, double held) {
+        SupportVariantResult out;
+        out.print_time     = time;
+        out.total_weight   = total;
+        out.support_weight = support;
+        out.overhangs_held = held;
+        return out;
+    };
+    std::vector<SupportVariantResult> results = { result(100., 10., 0., 0.), result(200., 20., 8., 0.95), result(150., 15., 4., 0.92), result(120., 13., 2., 0.3) };
+
+    CHECK(best_support_variant(variants, results) == 2);
+    results[2].print_time = 200.; // as quick as the grid, with less filament
+    CHECK(best_support_variant(variants, results) == 2);
+    results[2].error = "failed";
+    CHECK(best_support_variant(variants, results) == 1);
+    // Without supports, when they would hold hardly any more.
+    results[0].overhangs_held = 0.93;
+    CHECK(best_support_variant(variants, results) == 0);
+    for (SupportVariantResult &failed : results)
+        failed.error = "failed";
+    CHECK_FALSE(best_support_variant(variants, results).has_value());
+    CHECK_FALSE(best_support_variant(variants, {}).has_value());
+}
+
+TEST_CASE("Overhangs short enough to bridge count as held without supports", "[SupportComparison]")
+{
+    // Two walls 8 or 30 mm apart with a slab across them.
+    const double gap = GENERATE(8., 30.);
+    CAPTURE(gap);
+    TriangleMesh mesh = make_cube(5., 20., 10.);
+    TriangleMesh wall = make_cube(5., 20., 10.);
+    wall.translate(float(5. + gap), 0.f, 0.f);
+    TriangleMesh slab = make_cube(10. + gap, 20., 2.);
+    slab.translate(0.f, 0.f, 10.f);
+    mesh.merge(wall);
+    mesh.merge(slab);
+    DynamicPrintConfig config = comparison_config();
+    config.set_deserialize_strict("max_bridge_length", "10");
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config);
+    print.process();
+    if (gap < 10.)
+        CHECK(support_overhangs_held(print) > 0.95);
+    else
+        CHECK(support_overhangs_held(print) < 0.05);
 }
