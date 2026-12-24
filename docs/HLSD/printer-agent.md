@@ -219,6 +219,21 @@ the wxWidgets view that renders it. `MediaPlayCtrl` selects and tears down the a
 the wx parent owns the child window or renderer. This is important because a web view, native media
 control, and frame-based/WebRTC renderer have different wx window-lifetime requirements.
 
+The Camera header offers theatre mode and pop-out. Theatre mode uses the dashboard width and
+limits the player's height to leave the next printer pane visible. It follows the available space
+when the main app enters or leaves fullscreen.
+
+On native Status pages the video and playback controls move together into a separate frame.
+A custom camera page follows the visibility of the window containing the player. Switching away
+from Device keeps a visible pop-out playing. Docking into a hidden Device tab unloads the page.
+
+On web dashboards the camera opens in a related child web view. The printer dashboard stays mounted
+and its Camera header provides a dock action. On collapsible camera cards, expanding the card
+also returns the feed and closes the pop-out. A WebRTC preview shares the active media stream.
+MJPEG images and camera iframes move into the visible document so the browser continues painting
+them while Device is hidden. A browser may reconnect these sources on a document change.
+Docking or closing the window restores the player to its original position and layout.
+
 Cloud URL and signaling requests are routed through `NetworkAgent` to the cloud provider selected for
 the device. Local URL requests are routed to the active printer agent. The distinction keeps cloud
 account services device-scoped while preserving the current one-LAN-agent/one-printer model.

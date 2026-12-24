@@ -77,6 +77,7 @@ class DevExtderSystem;
 namespace GUI {
 
 // Previous definitions
+class CameraView;
 class MessageDialog;
 class wgtDeviceNozzleRack;
 class wgtDeviceRackFilament;
@@ -468,6 +469,8 @@ protected:
 
     /* title panel */
     wxPanel *       media_ctrl_panel;
+    std::unique_ptr<CameraView> m_camera_view;
+    wxString camera_window_title() const;
     wxPanel *       m_panel_monitoring_title;
     wxPanel *       m_panel_printing_title;
     wxPanel *       m_panel_control_title;
@@ -649,7 +652,7 @@ public:
 
     MachineObject* obj{nullptr};
     void init_bitmaps();
-    wxBoxSizer *create_monitoring_page();
+    wxBoxSizer *create_monitoring_page(wxBoxSizer& columns);
     wxBoxSizer *create_machine_control_page(wxWindow *parent);
 
     wxBoxSizer *create_temp_axis_group(wxWindow *parent);
@@ -678,6 +681,7 @@ public:
 private:
     void on_ams_rack_switch(wxCommandEvent& event);
     void show_custom_camera(const std::string& url);
+    void bind_camera_window();
     void refresh_custom_camera_load();
     void on_custom_camera_show_hide(wxShowEvent& event);
     void on_custom_camera_iconize(wxIconizeEvent& event);
