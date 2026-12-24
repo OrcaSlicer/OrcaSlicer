@@ -873,7 +873,7 @@ void PresetUpdater::priv::sync_plugins(std::string http_url, std::string plugin_
         return;
     }
     std::string curr_version = use_legacy_plugin ? BAMBU_NETWORK_AGENT_VERSION_LEGACY : get_latest_network_version();
-    std::string using_version = curr_version.substr(0, 9) + "00";
+    std::string using_version = network_plugin_query_version(curr_version);
     auto cache_plugin_folder = cache_path / "plugins";
 
     // Orca: drop leftovers from the old flat ota/ cache layout (pre ota/plugins) so the
@@ -899,21 +899,31 @@ void PresetUpdater::priv::sync_plugins(std::string http_url, std::string plugin_
     get_cached_plugins_version(cached_version, force_upgrade);
     if (!cached_version.empty()) {
         bool need_delete_cache = false;
-        Semver current_semver = curr_version;
+        // Use the 4-component series query version (AA.BB.CC.00) so Semver::patch()/100 extracts
+        // CC consistently; a bare 3-component series ("02.08.04") parses with patch()==CC (not CC*100).
+        Semver target_semver = using_version;
         Semver cached_semver = cached_version;
 
-        int curent_patch_cc = current_semver.patch()/100;
+        int target_patch_cc = target_semver.patch()/100;
         int cached_patch_cc = cached_semver.patch()/100;
-        int curent_patch_dd = current_semver.patch()%100;
+        int current_patch_dd = use_legacy_plugin ? Semver(curr_version).patch()%100 : 0;
+        if (auto installed_semver = Semver::parse(plugin_version);
+            installed_semver
+            && installed_semver->maj() == target_semver.maj()
+            && installed_semver->min() == target_semver.min()
+            && installed_semver->patch()/100 == target_patch_cc)
+        {
+            current_patch_dd = std::max(current_patch_dd, installed_semver->patch()%100);
+        }
         int cached_patch_dd = cached_semver.patch()%100;
-        if ((cached_semver.maj() != current_semver.maj())
-            || (cached_semver.min() != current_semver.min())
-            || (curent_patch_cc != cached_patch_cc))
+        if ((cached_semver.maj() != target_semver.maj())
+            || (cached_semver.min() != target_semver.min())
+            || (target_patch_cc != cached_patch_cc))
         {
             need_delete_cache = true;
             BOOST_LOG_TRIVIAL(info) << boost::format("cached plugins version %1% not match with current %2%")%cached_version%curr_version;
         }
-        else if (cached_patch_dd <= curent_patch_dd) {
+        else if (cached_patch_dd <= current_patch_dd) {
             need_delete_cache = true;
             BOOST_LOG_TRIVIAL(info) << boost::format("cached plugins version %1% not newer than current %2%")%cached_version%curr_version;
         }

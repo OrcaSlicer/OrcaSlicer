@@ -457,6 +457,18 @@ inline std::string network_plugin_series(const std::string& version) {
     return version.size() >= 8 ? version.substr(0, 8) : version;
 }
 
+// The AA.BB.CC.00 query string expected by the cloud plug-in endpoint and 4-component Semver
+// comparisons. Handles both 3-component series ("02.08.04") and 4-component builds
+// ("02.08.04.53", or BAMBU_NETWORK_AGENT_VERSION_LEGACY).
+inline std::string network_plugin_query_version(const std::string& version) {
+    if (version.empty())
+        return {};
+    if (version == BAMBU_NETWORK_AGENT_VERSION_LEGACY)
+        return version.size() >= 9 ? version.substr(0, 9) + "00" : version;
+    const std::string series = network_plugin_series(version);
+    return series.size() == 8 ? series + ".00" : series;
+}
+
 // Index of the whitelist entry that can load this version: an exact match, or a build of the same
 // AA.BB.CC series as a non-legacy entry (the ABI is stable within a series, and the OTA sync only
 // installs same-series updates). Legacy matches exactly only - a sibling build of that series

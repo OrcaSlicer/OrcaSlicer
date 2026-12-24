@@ -1386,10 +1386,8 @@ std::string GUI_App::get_plugin_url(std::string name, std::string country_code)
     }
 
     // The cloud endpoint is series-keyed and serves the series' newest build: AA.BB.CC.00.
-    // Build it from the series so an 8-char series string (02.08.01) works too.
-    std::string using_version = use_legacy_network_plugin()
-        ? curr_version.substr(0, 9) + "00"
-        : network_plugin_series(curr_version) + ".00";
+    // Build it from the series so an 8-char series string (02.08.04) works too.
+    std::string using_version = network_plugin_query_version(curr_version);
     if (name == "cameratools")
         using_version = curr_version.substr(0, 6) + "00.00";
     url += (boost::format("?slicer/%1%/cloud=%2%") % name % using_version).str();
