@@ -57,7 +57,6 @@ protected:
     int         m_total_ext_count = 1;
     // Orca: selected lane's device tool; used as the explicit OPCP load target. -1 until selected.
     int         m_selected_tool = -1;
-    bool        m_is_opcp = false;
     SwitcherImage *m_switcher{nullptr};       // Orca: filament-switch routing glyph (hidden unless a switch is installed)
 
     // Orca: "AMS not initialized" warning banner, materialized lazily only when a switch needs it (see show_switcher_status)
@@ -195,7 +194,6 @@ public:
     void on_filament_unload(wxCommandEvent &event);
     void auto_refill(wxCommandEvent& event);
     void on_ams_setting_click(wxMouseEvent &event);
-    void on_extrusion_cali(wxCommandEvent &event);
     void on_topology_click(wxCommandEvent &event);
     void on_ams_setting_click(wxCommandEvent &event);
     void on_clibration_again_click(wxMouseEvent &event);

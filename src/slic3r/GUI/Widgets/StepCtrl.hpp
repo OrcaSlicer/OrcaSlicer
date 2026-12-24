@@ -121,7 +121,6 @@ class FilamentStepIndicator : public StepCtrlBase
 {
     ScalableBitmap bmp_ok;
     //wxBitmap bmp_extruder;
-    wxString m_slot_information = "";
     wxString m_heading; // the title above the steps; "Loading" while empty
 
 public:
@@ -134,7 +133,6 @@ public:
     virtual void Rescale();
 
     void SelectNext();
-    void SetSlotInformation(wxString slot);
     void SetHeading(const wxString& heading);
 private:
     void doRender(wxDC& dc) override;

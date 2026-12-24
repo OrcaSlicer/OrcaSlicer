@@ -438,8 +438,9 @@ public:
     {
         (void) supports_mqtt_axis_control;
 
+        // Z comes with its sign in G-code coordinates already.
         double value = input_val;
-        if (!is_core_xy && (axis == "Y" || axis == "Z"))
+        if (!is_core_xy && axis == "Y")
             value = -input_val;
 
         std::string value_str = (boost::format("%.1f") % (value * unit)).str();

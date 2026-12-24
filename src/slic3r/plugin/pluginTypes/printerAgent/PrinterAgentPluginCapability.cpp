@@ -302,7 +302,7 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              py::arg("supports_mqtt_axis_control"), py::arg("sequence_id"), py::arg("lan_mode"),
              "Jog one axis. axis is \"X\", \"Y\", \"Z\" or \"E\"; the move is input_val * unit millimeters,\n"
              "negative to go back; speed is the feed rate in mm/min; is_core_xy says whether the printer is\n"
-             "CoreXY. The default sends a relative G1 move (G0 after M83 for E), inverting Y and Z moves when\n"
+             "CoreXY. The default sends a relative G1 move (G0 after M83 for E), inverting Y moves when\n"
              "is_core_xy is False, and returns -1 for any other axis.")
         .def("start_discovery", &PrinterAgentPluginCapability::start_discovery, py::arg("start"), py::arg("sending"),
              "Required. Called with start=True when OrcaSlicer starts looking for printers and start=False when\n"

@@ -13,6 +13,8 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/DeviceCore/DevConfig.cpp
     GUI/DeviceCore/DevConfigUtil.h
     GUI/DeviceCore/DevConfigUtil.cpp
+    GUI/DeviceCore/DevConsole.h
+    GUI/DeviceCore/DevConsole.cpp
     GUI/DeviceCore/DevCtrl.h
     GUI/DeviceCore/DevCtrl.cpp
     GUI/DeviceCore/DevDefs.h

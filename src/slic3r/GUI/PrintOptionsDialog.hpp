@@ -34,31 +34,7 @@ class PrinterPartsDialog : public DPIDialog
 protected:
     MachineObject* obj{ nullptr };
 
-    ComboBox* nozzle_type_checkbox;
-    ComboBox* nozzle_diameter_checkbox;
-
-    Label*    nozzle_flow_type_label;
-    ComboBox* nozzle_flow_type_checkbox;
-    Label    *change_nozzle_tips;
-    Button* m_wiki_link;
-    Button* m_single_update_nozzle_button;
-    Button* m_multiple_update_nozzle_button;
-
-    ComboBox* multiple_left_nozzle_type_checkbox;
-    ComboBox *multiple_left_nozzle_diameter_checkbox;
-    ComboBox *multiple_left_nozzle_flow_checkbox;
-
-    ComboBox *multiple_right_nozzle_type_checkbox;
-    ComboBox *multiple_right_nozzle_diameter_checkbox;
-    ComboBox *multiple_right_nozzle_flow_checkbox;
-
-    Label *multiple_change_nozzle_tips;
-    Button* multiple_wiki_link;
-
-    wxPanel *single_panel;
-    wxPanel *multiple_panel;
-
-    // An OPCP printer's parts: a row for each tool's nozzle and one for each spare nozzle it lists,
+    // The printer's parts: a row for each tool's nozzle and one for each spare nozzle it lists,
     // whatever its tool count (OPCP 04, Nozzle status).
     wxPanel*                           opcp_panel;
     wxFlexGridSizer*                   opcp_grid;
@@ -75,9 +51,7 @@ public:
     void UpdateNozzleInfo();
 
 private:
-    void  EnableEditing(bool enable);
     void  UpdateOpcpParts();
-    void  OnWikiClicked(wxMouseEvent& e);
     void  OnNozzleRefresh(wxCommandEvent& e);
 
     wxString GetString(NozzleType nozzle_type) const;
@@ -143,6 +117,8 @@ protected:
     SwitchBoard* open_door_switch_board;
     SwitchBoard* purify_air_switch_board{nullptr};
     MultiSwitchButton* m_smart_nozzle_blob_mode_switch{nullptr};
+    // Set while the dialog moves the switch itself, so the switch's handler sends no command.
+    bool             m_setting_smart_blob_mode{false};
     
     wxBoxSizer* m_ai_detections_sizer{nullptr};
     wxBoxSizer* m_ai_monitoring_sizer{nullptr};

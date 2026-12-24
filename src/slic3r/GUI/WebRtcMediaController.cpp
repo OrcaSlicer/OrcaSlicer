@@ -212,7 +212,7 @@ void WebRtcMediaController::decode_loop()
         if (!woke && !m_has_frame && !m_paused) {
             lock.unlock();
             BOOST_LOG_TRIVIAL(info) << "WebRTC: waiting for frames";
-            if (++stall_polls >= 8) { // ~16 s with no frame -> give up so the UI can retry
+            if (++stall_polls >= 20) { // ~40 s with no frame, covering the 30 s connection deadline
                 report({Status::Failed, Status::TIMEOUT});
                 lock.lock();
                 break;

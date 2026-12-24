@@ -14,6 +14,7 @@
 #endif
 
 #include <cstddef>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -21,6 +22,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <catch2/catch_message.hpp>
 
@@ -479,6 +483,89 @@ TEST_CASE("Mapping validation accepts only reported virtual slots", "[DevMapping
         std::vector<FilamentInfo> result{missing};
         CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, result, false));
         CHECK(result[0].tray_id == -1);
+    }
+}
+
+TEST_CASE("An empty slot keeps the project's filament on a printer that is not Bambu's", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    json unnamed             = opcp_tray("1", {"PETG", "FF0000FF", ""});
+    unnamed["tray_info_idx"] = "";
+    const json trays = json::array({opcp_tray("0", {}), unnamed, json{{"id", "2"}, {"tray_slot_placeholder", "1"}}});
+    const json print = {{"ams", {{"ams", json::array({json{{"id", "0"}, {"tray", trays}}})}}}};
+    DevFilaSystemParser::ParseOpcp(print, &obj, obj.GetFilaSystem().get(), false);
+
+    const DevAmsTray* empty = obj.GetFilaSystem()->GetAmsTray("0", "0");
+    REQUIRE(empty != nullptr);
+    CHECK_FALSE(empty->has_spool());
+    CHECK(empty->keeps_project_filament(false));
+    CHECK_FALSE(empty->keeps_project_filament(true));
+
+    const DevAmsTray* petg = obj.GetFilaSystem()->GetAmsTray("0", "1");
+    REQUIRE(petg != nullptr);
+    CHECK(petg->has_spool());
+    CHECK_FALSE(petg->keeps_project_filament(false));
+    CHECK_FALSE(petg->keeps_project_filament(true));
+
+    const DevAmsTray* placeholder = obj.GetFilaSystem()->GetAmsTray("0", "2");
+    REQUIRE(placeholder != nullptr);
+    CHECK(placeholder->keeps_project_filament(true));
+}
+
+TEST_CASE("An empty box slot between loaded ones keeps its position in a filament sync", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    feed_opcp(obj, 1, {{0, {0}, {{"PETG", "FF0000FF", ""}, {}, {"PLA", "0000FFFF", ""}}}});
+
+    PresetBundle bundle;
+    bundle.set_num_filaments(3, std::string("#111111"));
+    for (int slot = 0; slot < 3; ++slot) {
+        const DevAmsTray* tray = obj.GetFilaSystem()->GetAmsTray("0", std::to_string(slot));
+        REQUIRE(tray != nullptr);
+        DynamicPrintConfig config;
+        config.set_key_value("filament_id", new ConfigOptionStrings{tray->setting_id});
+        config.set_key_value("filament_type", new ConfigOptionStrings{tray->m_fila_type});
+        config.set_key_value("filament_colour", new ConfigOptionStrings{"#" + tray->color.substr(0, 6)});
+        config.set_key_value("filament_colour_type", new ConfigOptionStrings{"1"});
+        config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
+        config.set_key_value("ams_id", new ConfigOptionStrings{"0"});
+        config.set_key_value("slot_id", new ConfigOptionStrings{std::to_string(slot)});
+        tray->write_sync_flags(config, false);
+        bundle.filament_ams_list.emplace(slot, std::move(config));
+    }
+
+    std::vector<std::pair<DynamicPrintConfig*, std::string>> unknowns;
+    std::map<int, AMSMapInfo>                                maps;
+    MergeFilamentInfo                                        merge_info;
+    CHECK(bundle.sync_ams_list(unknowns, false, maps, true, merge_info, false) == 3);
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values ==
+          std::vector<std::string>{"#FF0000", "#111111", "#0000FF"});
+}
+
+TEST_CASE("A filament cannot be mapped to an empty slot", "[DevMapping]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    feed_opcp(obj, 1, {{0, {0}, {{}, {"PLA", "FF0000FF", ""}}}});
+
+    FilamentInfo empty;
+    empty.id      = 0;
+    empty.tray_id = opcp_slot_key(0, 0);
+    empty.ams_id  = "0";
+    empty.slot_id = "0";
+    {
+        std::vector<FilamentInfo> result{empty};
+        CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, result, true));
+        CHECK(result[0].tray_id == -1);
+    }
+
+    FilamentInfo loaded = empty;
+    loaded.tray_id      = opcp_slot_key(0, 1);
+    loaded.slot_id      = "1";
+    {
+        std::vector<FilamentInfo> result{loaded};
+        CHECK(DevMappingUtil::is_valid_mapping_result(&obj, result, true));
     }
 }
 

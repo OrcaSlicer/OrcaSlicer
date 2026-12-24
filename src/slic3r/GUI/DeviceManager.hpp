@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
-#include <deque>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -33,6 +32,7 @@
 
 #include "DeviceCore/DevDefs.h"
 #include "DeviceCore/DevConfigUtil.h"
+#include "DeviceCore/DevConsole.h"
 #include "DeviceCore/DevFirmware.h"
 #include "DeviceCore/DevCalib.h" // Orca: adopt DeviceCore split (defines DevCalib, CalibStatus, ManualPaCaliMethod)
 #include "DeviceErrorDialog.hpp"
@@ -46,11 +46,8 @@
 
 #define DISCONNECT_TIMEOUT      30000.f     // milliseconds
 #define PUSHINFO_TIMEOUT        15000.f     // milliseconds
-#define TIMEOUT_FOR_STRAT       20000.f     // milliseconds
 #define TIMEOUT_FOR_KEEPALIVE   5* 60 * 1000.f     // milliseconds
 #define REQUEST_PUSH_MIN_TIME   3000.f     // milliseconds
-#define REQUEST_START_MIN_TIME  15000.f     // milliseconds
-#define EXTRUSION_OMIT_TIME     20000.f     // milliseconds
 #define HOLD_TIMEOUT            10000.f     // milliseconds
 
 #define BED_TEMP_LIMIT          120
@@ -361,7 +358,6 @@ public:
     std::chrono::system_clock::time_point   last_keep_alive;    /* last received print data from machine */
     std::chrono::system_clock::time_point   last_push_time;     /* last received print push from machine */
     std::chrono::system_clock::time_point   last_request_push;  /* last received print push from machine */
-    std::chrono::system_clock::time_point   last_request_start; /* last received print push from machine */
 
     bool device_cert_installed = false;
 
@@ -374,7 +370,6 @@ public:
     long long tray_exist_bits = 0;
     long long tray_is_bbl_bits = 0;
     long long tray_read_done_bits = 0;
-    long long tray_reading_bits = 0;
     bool  ams_air_print_status { false };
     time_t ams_air_print_hold_start = 0; // when the user last changed it: an OPCP report waits 3 s to change it back
     /** Whether this printer supports virtual trays (external/manual filament loading).
@@ -387,13 +382,8 @@ public:
     int   ams_version = 0;
 
     int extrusion_cali_hold_count = 0;
-    std::chrono::system_clock::time_point last_extrusion_cali_start_time;
     int extrusion_cali_set_tray_id = -1;
     std::chrono::system_clock::time_point extrusion_cali_set_hold_start;
-    std::string  extrusion_cali_filament_name;
-
-    bool is_in_extrusion_cali();
-    bool is_extrusion_cali_finished();
 
     /* AMS */
     DevAms*     get_curr_Ams();
@@ -410,7 +400,6 @@ public:
     // parse amsStatusMain and ams_status_sub
     void _parse_ams_status(int ams_status);
 
-    bool is_target_slot_unload() const;
     bool can_unload_filament();
 
     void get_ams_colors(std::vector<wxColour>& ams_colors);
@@ -420,6 +409,9 @@ public:
     // Physical display order is distinct from the preset's logical-to-physical map.
     int display_index_for_device_tool(int tool_id) const;
     int device_tool_for_display_index(int display_index) const;
+    // The tool the Device tab's nozzle temperature row `row` shows: two tools stand left then right, any
+    // other number in tool order. -1 when the order of two tools is unresolved.
+    int tool_of_nozzle_row(int row) const;
     // The name the Device tab's tool buttons give tool `tool` on a printer with more than two tools:
     // "T1" for tool 0.
     static wxString tool_display_name(int tool);
@@ -441,24 +433,9 @@ public:
 
     [[nodiscard]] bool is_nozzle_flow_type_supported() const;
 
-    // True when the printer is connected through the Orca printer agent, which speaks OPCP. The
-    // translated BBL stream uses the same canonical report grammar through its own agent, so
-    // is_enable_np marks that canonical modern grammar while is_opcp stays tied to the Orca
-    // agent's command dialect. is_enable_ams_np stays a separate legacy capability flag and is not
-    // a report-grammar marker or a capacity limit.
+    // True when the printer is connected through the Orca printer agent. Every agent reports in OPCP, so
+    // this tells connections apart, never what a report means.
     [[nodiscard]] bool is_opcp() const;
-    // Whether the printer reports its tools, with each one's slots and loading state, in the per-tool
-    // device.extruder block: Bambu's multi-tool format or OPCP's.
-    [[nodiscard]] bool reports_tool_block() const { return is_enable_np || is_opcp(); }
-    [[nodiscard]] bool supports_per_tool_commands() const;
-    [[nodiscard]] bool supports_addressed_ams_commands() const;
-    // Whether a silent printer is sent the pushing.start probe. An OPCP printer publishes at least
-    // every 10 s (OPCP 02, Keep-alive and liveness), so it never is; another printer is until it
-    // reports support_mqtt_alive, in its status or its agent's features.
-    [[nodiscard]] bool probed_when_silent() const
-    {
-        return !is_opcp() && !is_support_mqtt_alive && !printer_supports_feature("support_mqtt_alive");
-    }
     // The agent this printer belongs to: its own, or for a machine saved before agent ids existed, the
     // agent that connects it now. Empty when neither is known.
     [[nodiscard]] std::string effective_printer_agent_id() const;
@@ -485,7 +462,6 @@ public:
     // range: from a spool holder both its own, from a box slot the current tool's slot and the target;
     // both -1 when a slot they come from has no range (OPCP 06, print.ams_change_filament).
     [[nodiscard]] std::pair<int, int> opcp_load_temp_hints(int ams_id, int slot_id);
-    [[nodiscard]] wxString get_nozzle_replace_url() const;
 
     /*online*/
     bool   online_rfid;
@@ -667,13 +643,11 @@ public:
     int                        pa_tab_whole_read { -1 };
     bool                       pa_tab_by_diameter { false };
     std::set<long>             pa_tab_diameters;
-    // Full-table extrusion_cali_get filters, keyed by the request sequence id so concurrent reads do
-    // not overwrite each other. -1 diameter / -1 extruder means no filter on that field.
+    // extrusion_cali_get filters, keyed by the request sequence id so concurrent reads do not overwrite
+    // each other. A diameter of -1 means no filter.
     struct PaTabFilter
     {
         float nozzle_diameter = -1.0f;
-        bool  use_extruder_id = false;
-        int   extruder_id     = -1;
     };
     std::map<int, PaTabFilter> pa_tab_filters;
     std::vector<PACalibResult> pa_calib_tab;
@@ -708,8 +682,6 @@ public:
 
     bool is_axis_at_home(std::string axis);
 
-    bool is_filament_at_extruder();
-
     wxString get_curr_stage();
     int get_curr_stage_idx();
     int get_stage_remaining_seconds() const { return stage_remaining_seconds; }
@@ -718,18 +690,10 @@ public:
     bool is_calibration_running();
     bool is_calibration_done();
 
-    // The console's log: what it sent and the refusals the replies brought, oldest first. It keeps
-    // the latest kConsoleLogLines lines; console_lines_logged counts every line ever logged, so the
-    // console window can tell which lines it has yet to show.
-    struct ConsoleLine
-    {
-        enum class Kind { Sent, Error };
-        Kind        kind = Kind::Sent;
-        std::string text;
-    };
-    static constexpr std::size_t kConsoleLogLines = 2000;
-    std::deque<ConsoleLine>      console_log;
-    std::size_t                  console_lines_logged = 0;
+    // What an OPCP printer prints, with the commands sent from its console and their refusals.
+    const DevConsole& console() const { return m_console; }
+    // Hides the console history shown so far in this app without touching the printer.
+    void clear_console() { m_console.clear(); }
 
     void parse_state_changed_event();
     void parse_opcp_printer_state(const nlohmann::json& print);
@@ -756,9 +720,11 @@ public:
                                            float default_diameter, float default_k, float default_n);
     void parse_opcp_camera_reply(nlohmann::json& camera);
     void parse_opcp_upgrade_reply(nlohmann::json& upgrade);
-    // A print.gcode_line reply to the console's request: a refusal goes to the log.
+    // Moves the console entries out of a status report into the console. True when the report is a diff
+    // that held nothing else.
+    bool take_opcp_console(nlohmann::json& print, bool full_snapshot);
+    // A print.gcode_line reply to the console's request: a refusal goes to the console.
     void parse_opcp_console_reply(const nlohmann::json& print);
-    void log_console(ConsoleLine::Kind kind, const std::string& text);
 
     /* printing status */
     std::string print_status;      /* enum string: FINISH, SLICING, RUNNING, PAUSE, INIT, FAILED */
@@ -847,16 +813,15 @@ public:
 
     /*target from Studio-SwitchBoard, default to INVALID_NOZZLE_ID if no switching control from PC*/
     int targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
-    // Whether a job keeps the Device tab from switching tools. An OPCP printer refuses a switch while a
-    // job is in progress, paused included (OPCP 05, print.select_extruder); another printer takes one
-    // while its job is paused.
+    // Whether a job keeps the Device tab from switching tools. A printer refuses a switch while a job is
+    // in progress, paused included, because a job that resumes on another tool is spoiled
+    // (OPCP 05, print.select_extruder).
     [[nodiscard]] bool job_blocks_tool_switch();
     // Whether the Device tab offers to switch tools: an OPCP printer takes print.select_extruder only
     // when its manifest says support_tool_select.
     [[nodiscard]] bool offers_tool_switch() const;
-    // Whether a slot's filament may be set while a job runs: an OPCP printer takes
-    // print.ams_filament_setting at any time once it reports support_filament_slots; another printer
-    // says so in its own flag.
+    // Whether a slot's filament may be set while a job runs, as the printer's agent says: an OPCP
+    // printer takes print.ams_filament_setting at any time once it reports support_filament_slots.
     [[nodiscard]] bool allows_slot_edit_while_printing() const;
     //supported features
 
@@ -880,7 +845,6 @@ public:
     bool is_support_1080dpi {false};
     bool is_support_cloud_print_only {false};
     bool is_support_command_ams_switch{false};
-    bool is_support_mqtt_alive {false};
     bool is_support_tunnel_mqtt{false};
     bool is_support_motor_noise_cali{false};
     bool is_support_wait_sending_finish{false};
@@ -901,7 +865,6 @@ public:
     bool is_support_remote_liveview{false};
     bool is_support_remote_file_transfer{false};
     bool is_support_model_download{false};
-    bool is_support_filament_setting_inprinting{false};
     bool is_support_internal_timelapse { false };
     bool m_support_mqtt_homing { false };
     bool is_support_brtc{false};
@@ -1022,7 +985,6 @@ public:
     // the printer answered "unsupported command" are offered again, since a new session may be
     // another firmware's.
     void start_status_session();
-    int command_pushing(std::string cmd);
     int command_clean_print_error(std::string task_id, uint32_t print_error);
     int command_clean_print_error_uiop(uint32_t print_error);
     // Whether an OPCP printer may be sent an error-dialog command for `error_code`: only while it
@@ -1043,7 +1005,6 @@ public:
     /* command upgrade */
     int command_upgrade_confirm();
     int command_consistency_upgrade_confirm();
-    int command_upgrade_firmware(FirmwareInfo info);
     int command_upgrade_module(std::string url, std::string module_type, std::string version);
 
     /* control apis */
@@ -1159,7 +1120,6 @@ public:
     /* temp*/
     bool m_support_mqtt_bet_ctrl = false;
     int command_set_bed(int temp);
-    int command_set_nozzle(int temp);
     int command_set_nozzle_new(int nozzle_id, int temp);
     int command_refresh_nozzle();
     int command_set_chamber(int temp);
@@ -1170,29 +1130,17 @@ public:
     bool printer_supports_command(const char* command) const;
     bool printer_supports_feature(const char* feature) const;
     bool printer_uses_filament_mapping() const;
-    // The per-tray flow-dynamics K/N records are a Bambu firmware feature. Other
-    // agents have no printer-side calibration to read or write, so the AMS UI must
-    // not offer K/N for them.
-    bool supports_extrusion_cali() const;
     // Whether the slot dialog offers the entries of the printer's pressure-advance table and sends the
-    // one picked for a slot: a Bambu printer's, or an OPCP printer's while it keeps a table
-    // (cali_version, OPCP 05 print.extrusion_cali_sel).
-    [[nodiscard]] bool selects_pa_entry() const { return (supports_extrusion_cali() || is_opcp()) && cali_version >= 0; }
-    // Whether the job panel offers to skip objects of the job: a Bambu printer's when it says it can, an OPCP
-    // printer's while it can and the job is a sliced project, whose objects a plain G-code lacks. Whether
-    // the job's plate labels its objects is known only from the project, which the skip dialog reads
-    // (OPCP 07, Objects of a job).
+    // one picked for a slot: while the printer keeps a table (cali_version, OPCP 05 print.extrusion_cali_sel).
+    [[nodiscard]] bool selects_pa_entry() const { return cali_version >= 0; }
+    // Whether the job panel offers to skip objects of the job: while the printer can and the job is a sliced
+    // project, whose objects a plain G-code lacks. Whether the job's plate labels its objects is known only
+    // from the project, which the skip dialog reads (OPCP 07, Objects of a job).
     [[nodiscard]] bool offers_part_skip() const;
     // Whether an entry of a pressure-advance table is for the nozzle tool `extruder_id` holds
     // now: the entry's tool, diameter and flow. An entry that names no nozzle fits any flow, and
     // a nozzle that reports none takes an entry of any (OPCP 05, Calibration).
     [[nodiscard]] bool pa_entry_fits_tool(const PACalibResult& entry, int extruder_id) const;
-    // Whether this printer speaks Bambu's protocol and layout (AMS ids, external slots, nozzles,
-    // camera). With printer agents on, its own agent decides; otherwise, or while its agent is
-    // unknown, the printer preset's vendor does, as it always has.
-    bool is_bbl_agent_printer() const;
-    // Whether is_bbl_agent_printer() answers from this printer's own agent, not the preset.
-    bool knows_own_agent() const;
     // ams controls
     //int command_ams_switch(int tray_index, int old_temp = 210, int new_temp = 210);
     int command_ams_change_filament(bool load, std::string ams_id, std::string slot_id, int old_temp = 210, int new_temp = 210, std::optional<int> extruder_id = std::nullopt);
@@ -1201,13 +1149,9 @@ public:
     int command_ams_air_print_detect(bool air_print_detect);
     int command_ams_calibrate(int ams_id);
     int command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type, int nozzle_temp_min, int nozzle_temp_max, const std::vector<std::string>& tray_colors = {}, int tray_ctype = 2);
-    int command_ams_select_tray(std::string tray_id);
     int command_ams_refresh_rfid(int ams_id, int slot_id);
     int command_ams_control(std::string action);
     int command_ams_drying_stop();
-    int command_start_extrusion_cali(int tray_index, int nozzle_temp, int bed_temp, float max_volumetric_speed, std::string setting_id = "");
-    int command_stop_extrusion_cali();
-    int command_extrusion_cali_set(int tray_index, std::string setting_id, std::string name, float k, float n, int bed_temp = -1, int nozzle_temp = -1, float max_volumetric_speed = -1);
 
     // set printing speed
     int command_set_printing_speed(DevPrintingSpeedLevel lvl);
@@ -1237,7 +1181,6 @@ public:
     int command_start_pa_calibration(const X1CCalibInfos& pa_data, int mode = 0);  // 0: automatic mode; 1: manual mode. default: automatic mode
     int command_set_pa_calibration(const std::vector<PACalibResult>& pa_calib_values, bool is_auto_cali);
     int command_delete_pa_calibration(const PACalibIndexInfo& pa_calib);
-    int command_get_pa_calibration_tab(const PACalibExtruderInfo& calib_info);
     // Reads an OPCP printer's whole pressure-advance table: one extrusion_cali_get for every filament
     // of each distinct nozzle diameter it lists in device.nozzle, or of tool 0's while it lists none.
     // Each reply holds one diameter's entries, and the replies of one read merge into pa_calib_tab.
@@ -1245,7 +1188,6 @@ public:
     // Reads the table for the nozzle diameters of an OPCP printer not read yet, while its table is read by
     // diameter; nothing otherwise.
     int command_get_new_opcp_pa_diameters();
-    bool supports_full_pa_calib_table() const;
     int command_get_pa_calibration_result(float nozzle_diameter);
     int commnad_select_pa_calibration(const PACalibIndexInfo& pa_calib_info);
 
@@ -1254,9 +1196,8 @@ public:
     int command_get_flow_ratio_calibration_result(float nozzle_diameter);
 
     // camera control
-    // Whether the camera settings offer the recording switch: a printer with a camera, and an OPCP one
-    // only while it reports storage, which camera.ipcam_record_set needs (OPCP 05, Summary). A Bambu
-    // printer without storage is offered it and told to insert one.
+    // Whether the camera settings offer the recording switch: a printer with a camera, while it reports
+    // storage, which camera.ipcam_record_set needs (OPCP 05, Summary).
     [[nodiscard]] bool offers_camera_recording() const;
     int command_ipcam_record(bool on_off);
     int command_ipcam_timelapse(bool on_off);
@@ -1319,7 +1260,6 @@ public:
     // A printer's OPCP report or reply, accepted and reconstructed from the connection's native
     // OPCP stream. This is the single production entry.
     int parse_json(const std::string& tunnel, std::string payload, bool key_field_only = false);
-    int publish_gcode(std::string gcode_str);
     void update_device_cert_state(bool ready);
 
     static std::string setting_id_to_type(std::string setting_id, std::string tray_type);
@@ -1338,8 +1278,6 @@ public:
     bool is_firmware_info_valid();
 
     /*for more extruder*/
-    bool                        is_enable_np{ false };
-    bool                        is_enable_ams_np{ false };
     bool                        is_support_fila_change_abort{ false }; // filament-change Stop button
     bool                        is_support_ext_change_assist_old{ false }; // A/P-series multi-color external change assist
 
@@ -1359,12 +1297,12 @@ public:
     DevAmsTray parse_vt_tray(nlohmann::json vtray);
 
     /**
-     * Give every live device extruder an external virtual tray slot (non-Bambu printers only).
+     * Give every live device extruder an external virtual tray slot.
      *
      * Slots are addressed by VIRTUAL_TRAY_MAIN_ID - extruder_id, so a slot already reported for an
      * extruder keeps its tray metadata and sparse/out-of-order reports never shift the slot ->
      * extruder association. Only missing topology slots are added, so the call is idempotent across
-     * refreshes. Bambu keeps its existing fixed pair reported through vir_slot/vt_tray.
+     * refreshes.
      */
     void ensure_external_virtual_tray_slots();
     // Virtual slot lookup by id (main, deputy and extra ids); nullptr when not reported.
@@ -1466,6 +1404,7 @@ private:
     // The commands ("print.motors_off") the printer answered -19 "unsupported command" in this session.
     std::set<std::string> m_opcp_unsupported_commands;
     OpcpNoticeState m_opcp_notices;
+    DevConsole m_console;
     // Whether a native OPCP manifest has been accepted in this session; manifest-only gates stay
     // owned by it once present.
     bool m_opcp_manifest_received = false;
@@ -1498,10 +1437,6 @@ private:
 // command whose refusal is told elsewhere or needs no notice, such as one the client sends by itself.
 wxString opcp_refusal_notice(const std::string& command, const std::string& reason);
 
-// obj->is_bbl_agent_printer(), or the printer preset's vendor when there is no printer.
-bool is_bbl_agent_printer(const MachineObject* obj);
-// is_bbl_agent_printer() of the printer the Device page shows.
-bool is_bbl_agent_selected_printer();
 
 // change the opacity
 void change_the_opacity(wxColour& colour);

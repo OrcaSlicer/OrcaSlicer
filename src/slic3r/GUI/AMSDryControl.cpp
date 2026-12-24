@@ -1300,9 +1300,9 @@ void AMSDryCtrWin::OnFilamentSelectionChanged(wxCommandEvent& event)
                                                                   : info.filament_dev_ams_drying_temperature_on_idle[preset_type]);
         const int hours = static_cast<int>(m_printer_status.m_is_printing ? info.filament_dev_ams_drying_time_on_print[preset_type]
                                                                          : info.filament_dev_ams_drying_time_on_idle[preset_type]);
-        // An OPCP unit borrows another model's presets, so the suggestion is held within its own range.
+        // A unit borrows another model's presets, so the suggestion is held within its own range.
         const auto range = dev_ams->GetDryTempRange();
-        if (range && fila_system->GetOwner() && fila_system->GetOwner()->is_opcp())
+        if (range && fila_system->GetOwner())
             temp = std::clamp(temp, range->first, range->second);
         m_temperature_input->SetValue(std::to_string(temp));
         m_time_input->SetValue(std::to_string(hours));

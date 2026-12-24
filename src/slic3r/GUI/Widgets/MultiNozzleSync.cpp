@@ -957,19 +957,16 @@ void MultiNozzleStatusTable::UpdateRackInfo(std::weak_ptr<DevNozzleRack> rack)
         auto nozzle_rack = rack.lock();
         if (!nozzle_rack)
             return;
+        const MachineObject* obj = nozzle_rack->GetNozzleSystem()->GetOwner();
         auto nozzles_in_extruder = nozzle_rack->GetNozzleSystem()->GetExtNozzles();
         bool has_right = false;
         for (auto& elem : nozzles_in_extruder) {
             auto& nozzle = elem.second;
 
-            int extruder_id{};
-            if (is_bbl_agent_printer(nozzle_rack->GetNozzleSystem()->GetOwner())) {
-                extruder_id = nozzle.AtLeftExtruder() ? 0 : 1;
-                if (nozzle.AtRightExtruder())
-                    has_right = true;
-            }
-            else
-                extruder_id = nozzle.GetExtruderId();
+            // The badge draws display position 0 on the left and 1 on the right.
+            const int extruder_id = obj->display_index_for_device_tool(nozzle.GetExtruderId());
+            if (extruder_id == RightExtruderIdx)
+                has_right = true;
 
             NozzleVolumeType volume_type = DevNozzle::ToNozzleVolumeType(nozzle.m_nozzle_flow);
 

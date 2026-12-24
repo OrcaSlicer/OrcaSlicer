@@ -7,6 +7,7 @@
 #include <fstream>
 #include <ios>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -26,7 +27,6 @@
 #include <slic3r/GUI/DeviceCore/DevSelectedPreset.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
-#include <slic3r/Utils/CrealityPrintAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <slic3r/Utils/NetworkAgent.hpp>
@@ -34,6 +34,7 @@
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 
 #include "device_answers.hpp"
+#include "moonraker_agent_access.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -95,23 +96,12 @@ public:
 };
 
 // A Moonraker-family agent with the id of the agent it stands for. The Snapmaker and Creality agents
-// build their status message with this code and override none of what the device layer asks of the
-// live agent, so only the Creality unit reader, which is static, is called on its class.
+// build their reports with this code and override none of what the device layer asks of the live agent.
 class GenericAgent final : public MoonrakerPrinterAgent
 {
 public:
     explicit GenericAgent(std::string id) : MoonrakerPrinterAgent(""), m_id(std::move(id)) {}
     AgentInfo get_agent_info() override { return {m_id, "Recorded agent", "1.0", "recorded agent"}; }
-
-    using MoonrakerPrinterAgent::AmsTrayData;
-    using MoonrakerPrinterAgent::apply_ams_payload;
-    using MoonrakerPrinterAgent::collect_extruder_status;
-    using MoonrakerPrinterAgent::dispatch_status;
-    using MoonrakerPrinterAgent::make_ams_payload;
-    using MoonrakerPrinterAgent::make_external_slots;
-    using MoonrakerPrinterAgent::print_task_config_trays;
-    using MoonrakerPrinterAgent::resolve_preset_tray_ids;
-    using MoonrakerPrinterAgent::update_status_cache;
 
 private:
     std::string m_id;
@@ -214,36 +204,21 @@ struct RecordedPrinter
     }
 
 private:
-    // The status message the agent builds from the printer's objects, then the units it reads.
+    // The spools the agent has read, then its report of them and the printer's objects.
     void play_generic(GenericAgent& generic)
     {
-        generic.update_status_cache(report.at("status"));
-        generic.dispatch_status(object->get_dev_id());
-
-        std::vector<GenericAgent::AmsTrayData> trays;
-        int                                    units = 0;
-        if (report.contains("snapmaker_filament_status")) {
-            // One direct spool per extruder, with no unit, and the tray ids resolved as the commit does.
-            int max_lane_index = 0;
-            REQUIRE(GenericAgent::print_task_config_trays(report.at("snapmaker_filament_status"), trays, max_lane_index));
-            GenericAgent::resolve_preset_tray_ids(trays);
-            GenericAgent::apply_ams_payload(object, "", false, generic.collect_extruder_status(), false, json::array(), 0, 0,
-                                            GenericAgent::make_external_slots(trays));
-            return;
+        // The recordings have no config, so each tool gets the nozzle its object names, or else the usual one.
+        const json&           status = report.at("status");
+        std::set<std::string> objects;
+        json                  settings = json::object();
+        for (const auto& item : status.items()) {
+            objects.insert(item.key());
+            if (item.key().rfind("extruder", 0) == 0)
+                settings[item.key()] = {{"nozzle_diameter", item.value().value("nozzle_diameter", 0.4)}};
         }
-        if (report.contains("cfs_boxs_info")) {
-            std::vector<CrealityPrintAgent::CFSSlot> slots;
-            std::string                              error;
-            REQUIRE(CrealityPrintAgent::parse_cfs_response(report.at("cfs_boxs_info").get<std::string>(), slots, units, error));
-            trays = CrealityPrintAgent::cfs_trays(slots, units, nullptr);
-        }
-        if (units == 0)
-            return;
-        // The pull-mode commit, with no presets to match the spools to and the agent's default storage state.
-        const auto payload = GenericAgent::make_ams_payload(units, static_cast<int>(trays.size()) - 1, trays,
-                                                            std::vector<std::string>(units));
-        GenericAgent::apply_ams_payload(object, "", false, generic.collect_extruder_status(), false, payload.ams_array,
-                                        payload.ams_exist_bits, payload.tray_exist_bits);
+        MoonrakerPrinterAgentTestAccess::describe(generic, std::move(objects), std::move(settings));
+        MoonrakerPrinterAgentTestAccess::store_spools(generic, report);
+        MoonrakerPrinterAgentTestAccess::report(generic, object->get_dev_id(), status);
     }
 };
 
@@ -384,10 +359,8 @@ TEST_CASE("A converted H2C keeps its recirculation part and cooling off policy w
 
 TEST_CASE("The device layer's answers for each recorded printer are as stored", "[DeviceManager][answers]")
 {
-    // Moonraker, Snapmaker and Creality recordings are omitted until those agents are migrated to
-    // canonical OPCP; their fixtures are retained in tests/data/device_reports.
     const std::string name = GENERATE(as<std::string>{}, "opcp-one-tool-six-lane-box", "opcp-five-tools", "bambu-x1c-three-ams-and-ht",
                                       "bambu-p1s-ams", "bambu-a1-ams-lite", "bambu-h2d-ams-and-ht", "bambu-h2c-four-ams-and-ht",
-                                      "bambu-a2l-ams-lite-and-ht");
+                                      "bambu-a2l-ams-lite-and-ht", "moonraker-one-tool", "snapmaker-u1-four-tools", "creality-k2-pro-cfs");
     check_recorded_answers(name);
 }

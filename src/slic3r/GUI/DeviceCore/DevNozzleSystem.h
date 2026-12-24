@@ -97,10 +97,7 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
        std::string GetFilamentColor() const { return m_filament_clr; }
 
        // location
-       bool AtLeftExtruder() const;
-       bool AtRightExtruder() const;
-
-       int  GetLogicExtruderId() const;// warning: logical extruder id
+       int  GetLogicExtruderId() const;// warning: logical extruder id, the printer preset's extruder index
        int  GetExtruderId() const;// warning: physical extruder id
 
        /* holder nozzle */

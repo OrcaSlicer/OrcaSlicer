@@ -485,14 +485,9 @@ void FanControlNew::command_control_fan()
     }
 
     if (m_obj) {
-        // An OPCP printer sets every fixed fan with print.set_fan, as Bambu's multi-tool printers
-        // do. Non-standard airflow actuators are not set_fan indices.
-        if (m_obj->supports_per_tool_commands()) {
-            m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
-        } else {
-            int speed = floor(m_current_speed * float(25.5));
-            m_obj->GetFan()->command_control_fan(m_part_id, speed);
-        }
+        // Every fixed fan is set with print.set_fan. Non-standard airflow actuators are not
+        // set_fan indices.
+        m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
         post_event();
     }
 }
@@ -755,77 +750,6 @@ void FanControlPopupNew::CreateDuct()
 
     //tips
     UpdateParts();
-
-    //update data
-    if (!m_data.modes.empty())
-    {
-        for (const auto& part : m_data.parts)
-        {
-            auto part_id    = part.id;
-            auto part_state = part.state;
-
-            auto it = m_fan_control_list.find(part_id);
-            if (it != m_fan_control_list.end())
-            {
-                auto fan_control = m_fan_control_list[part_id];
-                fan_control->set_fan_speed_percent(part_state / 10);
-            }
-        }
-    }
-    else
-    {
-        if (m_obj)
-        {
-            int cooling_fan_speed = round(m_obj->GetFan()->GetCoolingFanSpeed() / float(25.5));
-            int big_fan1_speed = round(m_obj->GetFan()->GetBigFan1Speed() / float(25.5));
-            int big_fan2_speed = round(m_obj->GetFan()->GetBigFan2Speed() / float(25.5));
-            update_fan_data(AIR_FUN::FAN_COOLING_0_AIRDOOR, cooling_fan_speed);
-            update_fan_data(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, big_fan1_speed);
-            update_fan_data(AIR_FUN::FAN_CHAMBER_0_IDX, big_fan2_speed);
-        }
-    }
-}
-
-std::vector<int> FanControlPopupNew::UpdateFixedFans()
-{
-    std::vector<int> shown;
-    if (!m_obj)
-        return shown;
-
-    DevFan* fan = m_obj->GetFan();
-    const bool has_manifest = fan->HasManifestFans();
-    const bool show_part    = fan->CurrentToolPartFan();
-    const bool show_aux     = has_manifest ? fan->ManifestAuxFan() : fan->GetSupportAuxFanData();
-    const bool show_chamber = has_manifest ? fan->ManifestChamberFan() : fan->GetSupportChamberFan();
-    const int  cooling_speed = static_cast<int>(std::round(fan->GetCoolingFanSpeed() / 25.5f));
-    const int  big_fan1_speed = static_cast<int>(std::round(fan->GetBigFan1Speed() / 25.5f));
-    const int  big_fan2_speed = static_cast<int>(std::round(fan->GetBigFan2Speed() / 25.5f));
-    const auto add_fixed_fan = [this, &shown](AIR_FUN id, bool show, int speed) {
-        const int part_id = static_cast<int>(id);
-        if (!show) {
-            if (auto it = m_fan_control_list.find(part_id); it != m_fan_control_list.end() && it->second)
-                it->second->Hide();
-            return;
-        }
-        shown.push_back(part_id);
-        auto fan_control = m_fan_control_list[part_id];
-        if (!fan_control) {
-            fan_control = new FanControlNew(this, m_data, -1, part_id, wxID_ANY, wxDefaultPosition, wxDefaultSize);
-            m_fan_control_list[part_id] = fan_control;
-            m_sizer_fanControl->Add(fan_control, 0, wxALIGN_CENTER);
-        }
-        fan_control->Show();
-        fan_control->set_machine_obj(m_obj);
-        fan_control->set_name(get_fan_func_name(m_data.curren_mode, m_data.m_sub_mode, id));
-        fan_control->update_fan_data(m_data);
-        fan_control->set_mode_id(-1);
-        fan_control->update_mode();
-        fan_control->set_fan_speed_percent(speed);
-    };
-    add_fixed_fan(AIR_FUN::FAN_COOLING_0_AIRDOOR, show_part, cooling_speed);
-    add_fixed_fan(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, show_aux, big_fan1_speed);
-    add_fixed_fan(AIR_FUN::FAN_CHAMBER_0_IDX, show_chamber, big_fan2_speed);
-    return shown;
 }
 
 void FanControlPopupNew::UpdateParts()
@@ -844,8 +768,7 @@ void FanControlPopupNew::UpdateParts()
     for (const auto& part : m_data.parts) {
         // Non-standard airflow actuators (filter, damper, controller, recirculation, other) are
         // reported as airflow state, not fixed fans. print.set_fan addresses only fixed fans 1-3,
-        // so do not create speed controls for parts that cannot be commanded. Fixed fan controls
-        // are composed by UpdateFixedFans below.
+        // so do not create speed controls for parts that cannot be commanded.
         if (!is_fixed_fan_index(part.id))
             continue;
         active_ids.insert(part.id);
@@ -866,13 +789,10 @@ void FanControlPopupNew::UpdateParts()
         fan_control->update_fan_data(m_data);
         fan_control->set_mode_id(m_data.curren_mode);
         fan_control->update_mode();
+        fan_control->set_fan_speed_percent(part.state / 10);
     }
 
-    // Fixed fans are canonical controls (print.set_fan indices 1, 2, 3), not airflow parts. Compose
-    // them separately so they remain usable while an airflow mode is selected, and hide any withdrawn
-    // fan or airflow part.
-    const std::vector<int> fixed_ids = UpdateFixedFans();
-    active_ids.insert(fixed_ids.begin(), fixed_ids.end());
+    // Hide any withdrawn fixed fan.
     for (auto& fan_it : m_fan_control_list) {
         if (fan_it.second && active_ids.count(fan_it.first) == 0)
             fan_it.second->Hide();
@@ -940,64 +860,23 @@ void FanControlPopupNew::update_fan_data(MachineObject *obj)
         return;
     }
 
-    const AirDuctData data = obj->GetFan()->GetAirDuctData();
-    if (!data.modes.empty()) {
-        if (m_data == data) {
-            // Fixed fan controls and the manifest's airflow permission live on the printer object,
-            // not only in AirDuctData; refresh them when only those changed.
-            RefreshModeButtons();
-            UpdateFixedFans();
-            Layout();
-            Fit();
-        } else {
-            update_fan_data(data);
-        }
-    } else {
-        int cooling_fan_speed = round(obj->GetFan()->GetCoolingFanSpeed() / float(25.5));
-        int big_fan1_speed    = round(obj->GetFan()->GetBigFan1Speed() / float(25.5));
-        int big_fan2_speed    = round(obj->GetFan()->GetBigFan2Speed() / float(25.5));
-        update_fan_data(AIR_FUN::FAN_COOLING_0_AIRDOOR, cooling_fan_speed);
-        update_fan_data(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, big_fan1_speed);
-        update_fan_data(AIR_FUN::FAN_CHAMBER_0_IDX, big_fan2_speed);
-        UpdateFixedFans();
-        Layout();
-        Fit();
-    }
+    const AirDuctData data = obj->GetFan()->GetFanPanelData();
+    update_fan_data(data);
 }
 
 void FanControlPopupNew::update_fan_data(const AirDuctData &data)
 {
-    if (m_data == data) { return; }
+    if (m_data == data) {
+        // The manifest's airflow permission lives on the printer object, not only in AirDuctData;
+        // refresh the mode buttons when only that changed.
+        RefreshModeButtons();
+        Layout();
+        Fit();
+        return;
+    }
 
     m_data = data;
-    for (const auto& part : m_data.parts) {
-        auto part_id    = part.id;
-        auto part_state = part.state;
-
-        auto it = m_fan_control_list.find(part_id);
-        if (it != m_fan_control_list.end()) {
-            auto fan_control = m_fan_control_list[part_id];
-            fan_control->set_fan_speed_percent(part_state / 10);
-        }
-    }
-
     UpdateParts();
-}
-
-void FanControlPopupNew::update_fan_data(AIR_FUN id, int speed)
-{
-    for (auto& part : m_data.parts) {
-        auto part_id    = part.id;
-        if (id == part_id) {
-            part.state = speed;
-            auto it = m_fan_control_list.find(part_id);
-            if (it != m_fan_control_list.end()) {
-                auto fan_control = m_fan_control_list[part_id];
-                fan_control->update_mode();
-                fan_control->set_fan_speed_percent(speed);
-            }
-        }
-    }
 }
 
 void FanControlPopupNew::on_left_down(wxMouseEvent& evt)

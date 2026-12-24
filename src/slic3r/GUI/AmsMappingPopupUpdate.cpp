@@ -160,37 +160,23 @@ void AmsMapingPopup::update(MachineObject* obj,
             m_right_marea_panel->Show();
             m_right_extra_slot->Show();
             m_right_split_ext_sizer->Show(true);
-            m_left_tips->SetLabel(m_left_tip_text);
             m_right_tips->SetLabel(m_right_tip_text);
             set_sizer_title(m_left_split_ams_sizer, _L("Left AMS"));
             set_sizer_title(m_right_split_ams_sizer, _L("Right AMS"));
-            if (m_show_type == ShowType::LEFT) {
-                m_left_marea_panel->Enable(true);
-                m_left_extra_slot->Enable(true);
-                m_right_marea_panel->Enable(false);
-                m_right_extra_slot->Enable(false);
-                if (m_use_in_sync_dialog) {
-                    m_left_tips->SetLabel(m_single_tip_text);
-                    m_right_tips->SetLabel("");
-                }
-            } else if (m_show_type == ShowType::RIGHT) {
+            if (m_show_type == ShowType::RIGHT) {
                 m_left_marea_panel->Enable(false);
                 m_left_extra_slot->Enable(false);
                 m_right_marea_panel->Enable(true);
                 m_right_extra_slot->Enable(true);
-                if (m_use_in_sync_dialog) {
-                    // m_right_tips->SetLabel(m_single_tip_text);
-                    m_left_tips->SetLabel("");
-                }
+                // m_right_tips->SetLabel(m_single_tip_text);
+                m_left_tips->SetLabel("");
             } else if (m_show_type == ShowType::LEFT_AND_RIGHT) {
                 m_left_marea_panel->Enable(true);
                 m_left_extra_slot->Enable(true);
                 m_right_marea_panel->Enable(true);
                 m_right_extra_slot->Enable(true);
-                if (m_use_in_sync_dialog) {
-                    m_left_tips->SetLabel(m_single_tip_text);
-                    m_right_tips->SetLabel("");
-                }
+                m_left_tips->SetLabel(m_single_tip_text);
+                m_right_tips->SetLabel("");
             } else if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
                 m_left_marea_panel->Show(false);
                 m_left_extra_slot->Show(false);
@@ -213,8 +199,7 @@ void AmsMapingPopup::update(MachineObject* obj,
 
 // Orca: the kept fila model has no tray-level ams_type; the owning AMS type is passed in
 // (DevAms::GetAmsType() for AMS trays, DevAmsType::EXT_SPOOL for the virtual/ext slots).
-static std::optional<TrayData> sGetTrayData(const MachineObject* obj,
-                                            DevAmsTray* tray,
+static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
                                             const std::string& ams_id_str,
                                             DevAmsType ams_type)
 {
@@ -230,33 +215,19 @@ static std::optional<TrayData> sGetTrayData(const MachineObject* obj,
 
     TrayData td;
     td.ams_id = ams_id;
+    // The caller gives a unit's slot its id.
     if (ams_type != DevAmsType::EXT_SPOOL) {
         td.slot_id = tray_id;
     } else {
         td.slot_id = 0;
-    }
-
-    if (ams_type == DevAmsType::AMS ||
-        ams_type == DevAmsType::AMS_LITE ||
-        ams_type == DevAmsType::N3F) {
-        td.id = ams_id * 4 + tray_id;
-    } else if (ams_type == DevAmsType::N3S) {
-        td.id = ams_id + tray_id;
-    } else if (ams_type == DevAmsType::ZMULTI_A) {
-        td.id = 28 + tray_id; // as Bambu Studio DevAms::GetTrayId
-    } else if (ams_type == DevAmsType::ZMULTI_B) {
-        td.id = 37 + tray_id;
-    } else if(ams_type == DevAmsType::EXT_SPOOL){
         td.id = tray_id;
     }
 
-    // A canonical slot reported empty, a spool holder's included, is empty; one whose filament
-    // the printer has not reported is not mapped either (OPCP 06, Empty, unknown and unconfigured
-    // slots). Placeholders stay addressable for multi-machine mapping.
-    const bool canonical_slot = obj && (obj->is_opcp() || obj->printer_agent_id == BBL_PRINTER_AGENT_ID);
-    if (canonical_slot)
-        td.mappable = tray->is_slot_placeholder || (!tray->is_empty && tray->is_tray_info_ready());
-    if ((ams_type != EXT_SPOOL && !tray->is_exists) || (canonical_slot && tray->is_empty)) {
+    // A slot reported empty, a spool holder's included, is empty; one whose filament the printer
+    // has not reported is not mapped either (OPCP 06, Empty, unknown and unconfigured slots).
+    // Placeholders stay addressable for multi-machine mapping.
+    td.mappable = tray->is_slot_placeholder || (!tray->is_empty && tray->is_tray_info_ready());
+    if ((ams_type != EXT_SPOOL && !tray->is_exists) || tray->is_empty) {
         td.type = EMPTY;
     } else {
         if (!tray->is_tray_info_ready()) {
@@ -328,8 +299,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
     const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
     const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
-    const bool generic = !obj->is_bbl_agent_printer();
-    // An OPCP printer offers each lane only for the tools it reaches.
+    // Each lane is offered only for the tools it reaches.
     for (auto ams_iter = ams_list.begin(); ams_iter != ams_list.end(); ams_iter++) {
         const auto& extruder_set = ams_iter->second->GetBindedExtruderSet();
         if (extruder_set.size() <= 0) {
@@ -386,16 +356,14 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         for (tray_iter = ams_group->GetTrays().cbegin(); tray_iter != ams_group->GetTrays().cend(); tray_iter++) {
             if (m_tool_filter && ams_group->GetLaneTools(atoi(tray_iter->first.c_str())).count(*m_tool_filter) == 0)
                 continue;
-            auto td_opt = sGetTrayData(obj, tray_iter->second, ams_group->GetAmsId(), ams_type);
+            auto td_opt = sGetTrayData(tray_iter->second, ams_group->GetAmsId(), ams_type);
             if (td_opt.has_value()) {
-                if (generic) {
-                    const auto slot = std::make_pair(td_opt->ams_id, td_opt->slot_id);
-                    const auto found = std::find_if(tray_map.begin(), tray_map.end(),
-                        [&slot](const auto& entry) { return entry.second == slot; });
-                    if (found == tray_map.end()) continue;
-                    td_opt->id = found->first;
-                    td_opt->label = mapping_tray_label(obj, td_opt->id);
-                }
+                const auto slot = std::make_pair(td_opt->ams_id, td_opt->slot_id);
+                const auto found = std::find_if(tray_map.begin(), tray_map.end(),
+                    [&slot](const auto& entry) { return entry.second == slot; });
+                if (found == tray_map.end()) continue;
+                td_opt->id = found->first;
+                td_opt->label = mapping_tray_label(obj, td_opt->id);
                 tray_datas.push_back(td_opt.value());
             }
         }
@@ -451,7 +419,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
         std::vector<TrayData> tray_datas;
         for (auto& vt_tray : obj->vt_slot) {
-            const auto& td_opt = sGetTrayData(obj, &vt_tray, vt_tray.id, DevAmsType::EXT_SPOOL);
+            const auto& td_opt = sGetTrayData(&vt_tray, vt_tray.id, DevAmsType::EXT_SPOOL);
             if (td_opt.has_value()) { tray_datas.push_back(td_opt.value()); }
         }
 
@@ -464,14 +432,13 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
     for (int i = obj->vt_slot.size() - 1; i >= 0 && !vt_slots_listed; i--) {
         DevAmsTray* tray_data = &obj->vt_slot[i];
-        const auto& td_opt = sGetTrayData(obj, tray_data, tray_data->id, DevAmsType::EXT_SPOOL);
+        const auto& td_opt = sGetTrayData(tray_data, tray_data->id, DevAmsType::EXT_SPOOL);
         if (!td_opt.has_value()) {
             continue;
         }
         if (m_tool_filter) {
             if (*m_tool_filter < 0 || tray_data->is_slot_placeholder ||
                 td_opt->ams_id != VIRTUAL_TRAY_MAIN_ID - *m_tool_filter ||
-                (!generic && td_opt->ams_id != VIRTUAL_TRAY_MAIN_ID && td_opt->ams_id != VIRTUAL_TRAY_DEPUTY_ID) ||
                 switch_blocks_external_spool(obj, *m_tool_filter))
                 continue;
             auto sizer_mapping_list = new wxBoxSizer(wxHORIZONTAL);
@@ -680,12 +647,7 @@ void AmsMapingPopup::update_title(MachineObject* obj)
     size_t nozzle_nums = full_config.option<ConfigOptionFloatsNullable>("nozzle_diameter")->values.size();
     if (nozzle_nums > 1) {
         m_split_line_panel->Show();
-        if (m_show_type == ShowType::LEFT) {
-            wxString nozzle_name = obj ? _L(DevPrinterConfigUtil::get_toolhead_display_name(
-                obj->printer_type, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)) : _L("left nozzle");
-            m_title_text->SetLabelText(wxString::Format(_L("Please select the filament installed on the %s."), nozzle_name));
-            return;
-        } else if (m_show_type == ShowType::RIGHT) {
+        if (m_show_type == ShowType::RIGHT) {
             wxString nozzle_name = obj ? _L(DevPrinterConfigUtil::get_toolhead_display_name(
                 obj->printer_type, MAIN_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)) : _L("right nozzle");
             m_title_text->SetLabelText(wxString::Format(_L("Please select the filament installed on the %s."), nozzle_name));
@@ -815,35 +777,11 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
         bool can_pick_the_item = true;
         std::optional<wxString> item_tooltip_msg;
         // check filament area
-        if (m_use_in_sync_dialog) {
-            if (can_pick_the_item) {
-                if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
-                    can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id);
-                    if (!can_pick_the_item) {
-                        item_tooltip_msg = _L(
-                            "External spools are not supported since Filament Track Switch has been installed. If you want to use an external spool, please uninstall it.");
-                    }
-                }
-            }
-        }
-        else {
-            if (can_pick_the_item) {
-                // LEFT_AND_RIGHT — the fallback when a filament has no entry in the
-                // nozzle map — keeps both panels pickable.
-                auto parent = container->GetParent();
-                if (parent == m_left_marea_panel) {
-                    can_pick_the_item = (m_show_type == ShowType::LEFT || m_show_type == ShowType::LEFT_AND_RIGHT);
-                } else if (parent == m_right_marea_panel) {
-                    if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
-                        can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id);
-                        if (!can_pick_the_item) {
-                            item_tooltip_msg = _L(
-                                "External spools are not supported since Filament Track Switch has been installed. If you want to use an external spool, please uninstall it.");
-                        }
-                    } else if (m_show_type != ShowType::RIGHT && m_show_type != ShowType::LEFT_AND_RIGHT) {
-                        can_pick_the_item = false;
-                    }
-                }
+        if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
+            can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id);
+            if (!can_pick_the_item) {
+                item_tooltip_msg = _L(
+                    "External spools are not supported since Filament Track Switch has been installed. If you want to use an external spool, please uninstall it.");
             }
         }
 

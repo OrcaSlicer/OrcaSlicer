@@ -64,7 +64,8 @@ public:
         if (childId != wxACC_SELF)
             return wxACC_NOT_IMPLEMENTED;
 
-        *role = wxROLE_SYSTEM_PUSHBUTTON;
+        *role = m_btn->GetAccessibleRole() == ButtonAccessibleRole::RadioButton ? wxROLE_SYSTEM_RADIOBUTTON
+                                                                                : wxROLE_SYSTEM_PUSHBUTTON;
         return wxACC_OK;
     }
 
@@ -92,8 +93,12 @@ public:
             st |= wxACC_STATE_SYSTEM_FOCUSABLE;
         if (m_btn->HasFocus())
             st |= wxACC_STATE_SYSTEM_FOCUSED;
-        if (m_btn->GetValue())
-            st |= wxACC_STATE_SYSTEM_PRESSED;
+        if (m_btn->GetValue()) {
+            if (m_btn->GetAccessibleRole() == ButtonAccessibleRole::RadioButton)
+                st |= wxACC_STATE_SYSTEM_CHECKED;
+            else
+                st |= wxACC_STATE_SYSTEM_PRESSED;
+        }
 
         *state = st;
         return wxACC_OK;
@@ -267,11 +272,25 @@ void Button::SetCanFocus(bool canFocus)
     this->canFocus = canFocus;
 }
 
+void Button::SetAccessibleRole(ButtonAccessibleRole role)
+{
+    if (m_accessible_role == role)
+        return;
+    m_accessible_role = role;
+#ifdef __WXOSX__
+    applyAccessibility();
+#endif
+}
+
 void Button::SetValue(bool state)
 {
     if (GetValue() == state)
         return;
     state_handler.set_state(state ? StateHandler::Checked : 0, StateHandler::Checked);
+#ifdef __WXOSX__
+    if (m_accessible_role == ButtonAccessibleRole::RadioButton)
+        applyAccessibility();
+#endif
 }
 
 bool Button::GetValue() const { return state_handler.states() & StateHandler::Checked; }
@@ -638,9 +657,11 @@ void Button::DoEnable(bool enable)
 void Button::applyAccessibility()
 {
     Slic3r::GUI::Accessibility::Descriptor desc;
-    desc.role  = Slic3r::GUI::Accessibility::Role::Button;
-    desc.name  = GetLabel();
-    desc.press = [this] { Click(); };
+    desc.role    = m_accessible_role == ButtonAccessibleRole::RadioButton ? Slic3r::GUI::Accessibility::Role::RadioButton
+                                                                          : Slic3r::GUI::Accessibility::Role::Button;
+    desc.name    = GetLabel();
+    desc.checked = GetValue();
+    desc.press   = [this] { Click(); };
     Slic3r::GUI::Accessibility::apply(this, desc);
 }
 #endif

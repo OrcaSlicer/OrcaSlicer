@@ -1,13 +1,15 @@
+#include <algorithm>
 #include <boost/log/trivial.hpp>
-#include <boost/format.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include "DevFan.h"
 #include "DevExtruderSystem.h"
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 #include <wx/app.h>
 #include "slic3r/GUI/DeviceManager.hpp"
@@ -73,20 +75,31 @@ void Slic3r::DevFan::PrepareFanControls()
     // composed separately by the fan panel from the manifest/status fan flags and speeds.
     if (m_airflow_reported)
         return;
-    if (m_owner && m_owner->is_opcp()) {
-        const DevExtderSystem* tools = m_owner->GetExtderSystem();
-        converse_to_duct(ToolPartFan(tools ? tools->GetCurrentExtderId() : 0), ManifestAuxFan(), ManifestChamberFan());
-    } else if (m_air_duct_data.modes.empty()) {
-        converse_to_duct(true, GetSupportAuxFanData(), GetSupportChamberFan());
-    }
+    converse_to_duct(CurrentToolPartFan(), ManifestAuxFan(), ManifestChamberFan());
 }
 
-// Old protocol
-int Slic3r::DevFan::command_control_fan(int fan_type, int val)
+Slic3r::AirDuctData Slic3r::DevFan::GetFanPanelData() const
 {
-    // Orca: strip analytics telemetry
-    std::string gcode = (boost::format("M106 P%1% S%2% \n") % (int) fan_type % (val)).str();
-    return m_owner->publish_gcode(gcode);
+    AirDuctData data = m_air_duct_data;
+    std::vector<AirParts> parts;
+    const auto add_fan = [&data, &parts](AIR_FUN fan, int speed) {
+        // In steps of 10 %, as the panel shows a speed.
+        const int percent = static_cast<int>(std::round(speed / 25.5f)) * 10;
+        parts.push_back(AirParts{int(AirDuctType::AIR_FAN_TYPE), fan, fan, percent, 0, 100});
+        for (auto& [id, mode] : data.modes)
+            mode.ctrl.push_back(fan);
+    };
+    if (CurrentToolPartFan())
+        add_fan(AIR_FUN::FAN_COOLING_0_AIRDOOR, data.fixed_cooling_speed);
+    if (ManifestAuxFan())
+        add_fan(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, data.fixed_aux_speed);
+    if (ManifestChamberFan())
+        add_fan(AIR_FUN::FAN_CHAMBER_0_IDX, data.fixed_chamber_speed);
+    // Non-standard airflow actuators stay reported as parts beside the fixed fans.
+    std::copy_if(data.parts.begin(), data.parts.end(), std::back_inserter(parts),
+                 [](const AirParts& part) { return !is_fixed_fan_index(part.id); });
+    data.parts = std::move(parts);
+    return data;
 }
 
 // New protocol

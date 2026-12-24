@@ -2001,14 +2001,15 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
             return std::nullopt;
         return it->get<bool>();
     };
-    // BBL firmware always allowed consistency confirmation; under OPCP that is this manifest flag,
-    // so an explicit native manifest value wins and only an absent/unknown one defaults to true.
-    if (const auto native = native_flag_bool("support_consistency_recovery"))
-        flags["support_consistency_recovery"] = *native;
-    else if (const auto value = raw_or_profile_bool("support_consistency_recovery"))
-        flags["support_consistency_recovery"] = *value;
-    else
-        flags["support_consistency_recovery"] = true;
+    // BBL firmware always allowed consistency confirmation; under OPCP that is this manifest flag.
+    // An explicit native or status value wins, then a reported boolean consistency_request, then the profile.
+    const auto upgrade_it = raw.find("upgrade_state");
+    const bool reports_repair = upgrade_it != raw.end() && raw_bool_field(*upgrade_it, "consistency_request").has_value();
+    set_bool("support_consistency_recovery",
+             first_bool({native_flag_bool("support_consistency_recovery"),
+                         raw_bool("support_consistency_recovery"),
+                         reports_repair ? std::optional<bool>(true) : std::nullopt,
+                         profile_bool("support_consistency_recovery")}));
     // Airflow control follows an advertised mode policy, never a parts-only report, unless the
     // native manifest already gave an explicit value.
     if (const auto native = native_flag_bool("support_airflow_control"))
@@ -7833,9 +7834,10 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
 
     if (supports_mqtt_axis_control) {
         int dir = input_val > 0 ? 1 : -1;
-        // i3-arch printers move the bed for Y/Z, so the on-screen direction is
-        // reversed -- same negation the g-code fallback below applies.
-        if (!is_core_xy && (axis == "Y" || axis == "Z")) {
+        // i3-arch printers move the bed for Y, so the on-screen direction is
+        // reversed -- same negation the g-code fallback below applies. Z comes
+        // with its sign in G-code coordinates already.
+        if (!is_core_xy && axis == "Y") {
             dir = -dir;
         }
 
@@ -7847,7 +7849,7 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
     }
 
     double value = input_val;
-    if (!is_core_xy && (axis == "Y" || axis == "Z")) {
+    if (!is_core_xy && axis == "Y") {
         value = -1.0 * input_val;
     }
 

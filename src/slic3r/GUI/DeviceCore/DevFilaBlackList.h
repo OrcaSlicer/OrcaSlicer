@@ -66,12 +66,10 @@ public:
     static bool load_filaments_blacklist_config();
     static CheckResult check_filaments_in_blacklist(const CheckFilamentInfo& info);
     // The extruder whose bits of a filament preset's filament_printable mask and extruder compatibility describe
-    // the printer's tool `tool`, or none when they say nothing about it. Only Bambu's presets describe their
-    // extruders that way, one for each entry of the printer preset's physical_extruder_map, so another agent's
-    // printer, such as an OPCP tool changer, has none, and neither has a tool outside the map. A machine saved
-    // before agent ids existed (`agent_id` empty) is Bambu's.
-    static std::optional<int> preset_extruder_index(const std::string& agent_id, const std::vector<int>& physical_extruder_map,
-                                                    int tool);
+    // the printer's tool `tool`, or none when they say nothing about it. A preset describes its extruders that
+    // way with one entry of its physical_extruder_map for each, so a preset without the map has none, and
+    // neither has a tool outside the map.
+    static std::optional<int> preset_extruder_index(const std::vector<int>& physical_extruder_map, int tool);
 
 public:
     static nlohmann::json filaments_blacklist;

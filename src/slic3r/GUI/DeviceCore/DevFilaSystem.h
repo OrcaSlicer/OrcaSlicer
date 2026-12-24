@@ -24,6 +24,7 @@
 
 namespace Slic3r
 {
+class DynamicPrintConfig;
 class MachineObject;
 struct DevFilamentDryingPreset;
 
@@ -109,6 +110,12 @@ public:
     // getter
     bool is_tray_info_ready() const;
     bool is_unset_third_filament() const;
+    // A listed slot is present even when empty, so is_exists alone does not mean loaded.
+    bool has_spool() const { return is_exists && !is_empty; }
+    // Whether a filament sync leaves the project's filament at this slot's position.
+    bool keeps_project_filament(bool is_bbl_vendor) const;
+    // Writes both answers into the slot's config, as PresetBundle::sync_ams_list() reads them.
+    void write_sync_flags(DynamicPrintConfig& slot_config, bool is_bbl_vendor) const;
 
     wxColour    get_color()  const { return decode_color(color); };
 
@@ -162,7 +169,6 @@ public:
     static constexpr AmsType AMS_LITE = DevAmsType::AMS_LITE;
     static constexpr AmsType N3F = DevAmsType::N3F;
     static constexpr AmsType N3S = DevAmsType::N3S;
-    static constexpr AmsType AMS_LITE_MIXED = DevAmsType::AMS_LITE_MIXED;
     static constexpr AmsType ZMULTI_A = DevAmsType::ZMULTI_A;
     static constexpr AmsType ZMULTI_B = DevAmsType::ZMULTI_B;
 
@@ -232,15 +238,10 @@ public:
 
     void     SetAmsType(int type) { m_ams_type = (AmsType)type; }
     void     SetAmsType(AmsType type) { m_ams_type = type; }
-    // AMS-Lite-mixed (N9) is a variant of AMS-Lite: report AMS_LITE to generic callers so all
-    // existing AMS_LITE handling applies. Mixed-specific code uses IsAmsLiteMixed().
-    AmsType  GetAmsType() const { return m_ams_type == AMS_LITE_MIXED ? AMS_LITE : m_ams_type; }
+    AmsType  GetAmsType() const { return m_ams_type; }
 
     // exist or not
     bool  IsExist() const { return m_exist; }
-
-    // AMS-Lite-mixed for N9 (A2L)
-    bool  IsAmsLiteMixed() const { return m_ams_type == AMS_LITE_MIXED; }
 
     // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
@@ -250,8 +251,6 @@ public:
 
     // slots
     int   GetSlotCount() const;
-    // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
-    int   GetTrayId(int slot_id) const;
     DevAmsTray* GetTray(const std::string& tray_id) const;
     const std::map<std::string, DevAmsTray*>& GetTrays() const { return m_trays; }
 
@@ -465,10 +464,10 @@ public:
     DevAmsTray* GetAmsTray(const std::string& ams_id, const std::string& tray_id) const;
     void        CollectAmsColors(std::vector<wxColour>& ams_colors) const;
 
-    // Map a linear tray index -> {ams_id, slot_id}. Includes virtual external-spool trays,
-    // N3S single-slot units, and the A2L/N9 AMS-Lite-mixed layout (trays 24-27).
+    // Map a slot's key -> {ams_id, slot_id}: a spool holder's virtual tray id, or opcp_slot_key() of a
+    // unit's slot.
     std::map<int, DevAmsSlotId> GetTrayIndexMap();
-    // reverse of GetTrayIndexMap (as Bambu Studio): rack AMS slots give 28+slot / 37+slot; -1 when not found
+    // reverse of GetTrayIndexMap; -1 when not found
     int GetTrayIdByAmsSlotId(int ams_id, int slot_id);
 
     // extruder
@@ -567,7 +566,7 @@ public:
                           bool consume_tray_holds = true);
 
 private:
-    static void ParseOpcpTrays(const nlohmann::json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id,
+    static void ParseOpcpTrays(const nlohmann::json& trays_json, DevAms* curr_ams, const std::string& ams_id,
                                int lane_count, bool consume_tray_holds = true);
 };
 

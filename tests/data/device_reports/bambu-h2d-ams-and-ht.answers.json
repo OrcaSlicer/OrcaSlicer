@@ -3,34 +3,28 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    }
   ],
   "helpers": {
    "allows_slot_edit_while_printing": false,
    "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
+   "checks_timelapse_storage": true,
    "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": true,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true,
-   "supports_extrusion_cali": true
+   "shows_chamber_temp": true
   },
-  "is_bbl_agent_printer": true,
-  "is_opcp": false,
-  "knows_own_agent": false,
   "nozzles": [
    {
     "extruder": 0,
@@ -59,10 +53,6 @@
     0,
     1
    ],
-   "128": [
-    128,
-    0
-   ],
    "2": [
     0,
     2
@@ -78,6 +68,10 @@
    "3": [
     0,
     3
+   ],
+   "32768": [
+    128,
+    0
    ]
   },
   "units": [
@@ -122,44 +116,38 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    }
   ],
   "helpers": {
    "allows_slot_edit_while_printing": false,
    "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
+   "checks_timelapse_storage": true,
    "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": true,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true,
-   "supports_extrusion_cali": true
+   "shows_chamber_temp": true
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": false,
-  "knows_own_agent": false,
   "nozzles": [
    {
     "extruder": 0,
     "id": 0,
-    "logic_extruder": 0
+    "logic_extruder": 1
    },
    {
     "extruder": 1,
     "id": 1,
-    "logic_extruder": 1
+    "logic_extruder": 0
    }
   ],
   "tools": {
@@ -194,7 +182,7 @@
     0,
     3
    ],
-   "4": [
+   "32768": [
     128,
     0
    ]
@@ -253,32 +241,26 @@
   "helpers": {
    "allows_slot_edit_while_printing": false,
    "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
+   "checks_timelapse_storage": true,
    "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": true,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true,
-   "supports_extrusion_cali": true
+   "shows_chamber_temp": true
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": false,
-  "knows_own_agent": false,
   "nozzles": [
    {
     "extruder": 0,
     "id": 0,
-    "logic_extruder": 0
+    "logic_extruder": 1
    },
    {
     "extruder": 1,
     "id": 1,
-    "logic_extruder": 1
+    "logic_extruder": 0
    }
   ],
   "tools": {
@@ -313,7 +295,7 @@
     0,
     3
    ],
-   "4": [
+   "32768": [
     128,
     0
    ]
@@ -361,34 +343,28 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    }
   ],
   "helpers": {
    "allows_slot_edit_while_printing": false,
    "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
+   "checks_timelapse_storage": true,
    "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": true,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true,
-   "supports_extrusion_cali": true
+   "shows_chamber_temp": true
   },
-  "is_bbl_agent_printer": true,
-  "is_opcp": false,
-  "knows_own_agent": true,
   "nozzles": [
    {
     "extruder": 0,
@@ -417,10 +393,6 @@
     0,
     1
    ],
-   "128": [
-    128,
-    0
-   ],
    "2": [
     0,
     2
@@ -436,6 +408,10 @@
    "3": [
     0,
     3
+   ],
+   "32768": [
+    128,
+    0
    ]
   },
   "units": [
@@ -480,34 +456,28 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    }
   ],
   "helpers": {
    "allows_slot_edit_while_printing": false,
    "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
+   "checks_timelapse_storage": true,
    "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": true,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true,
-   "supports_extrusion_cali": true
+   "shows_chamber_temp": true
   },
-  "is_bbl_agent_printer": true,
-  "is_opcp": false,
-  "knows_own_agent": true,
   "nozzles": [
    {
     "extruder": 0,
@@ -536,10 +506,6 @@
     0,
     1
    ],
-   "128": [
-    128,
-    0
-   ],
    "2": [
     0,
     2
@@ -555,6 +521,10 @@
    "3": [
     0,
     3
+   ],
+   "32768": [
+    128,
+    0
    ]
   },
   "units": [
@@ -599,34 +569,28 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    }
   ],
   "helpers": {
    "allows_slot_edit_while_printing": false,
    "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
+   "checks_timelapse_storage": true,
    "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": true,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true,
-   "supports_extrusion_cali": true
+   "shows_chamber_temp": true
   },
-  "is_bbl_agent_printer": true,
-  "is_opcp": false,
-  "knows_own_agent": true,
   "nozzles": [
    {
     "extruder": 0,
@@ -655,10 +619,6 @@
     0,
     1
    ],
-   "128": [
-    128,
-    0
-   ],
    "2": [
     0,
     2
@@ -674,6 +634,10 @@
    "3": [
     0,
     3
+   ],
+   "32768": [
+    128,
+    0
    ]
   },
   "units": [

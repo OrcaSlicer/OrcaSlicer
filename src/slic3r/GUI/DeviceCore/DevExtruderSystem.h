@@ -171,7 +171,6 @@ public:
     std::string GetCurrentAmsId() const;
     std::string GetCurrentSlotId() const;
     std::string GetTargetAmsId() const;
-    std::string GetTargetSlotId() const;
 
     // filament
     bool IsBusyLoading() const { return m_current_busy_for_loading; }

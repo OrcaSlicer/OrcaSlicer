@@ -269,7 +269,7 @@ void HistoryWindow::sync_history_result(MachineObject* obj)
         else {
             m_calib_results_history = obj->pa_calib_tab;
         }
-        // The table can hold every nozzle diameter's entries; the window shows the one picked.
+        // The printer's table holds every nozzle diameter's entries; the window shows the one picked.
         {
             const long shown = std::lround(get_nozzle_value() * 100.0f);
             m_calib_results_history.erase(std::remove_if(m_calib_results_history.begin(), m_calib_results_history.end(),
@@ -382,14 +382,8 @@ void HistoryWindow::reqeust_history_result(MachineObject* obj)
         sync_history_data();
 
         float nozzle_value = get_nozzle_value();
-        int extruder_id = get_extruder_id();
         if (nozzle_value > 0) {
-            PACalibExtruderInfo cali_info;
-            cali_info.nozzle_diameter        = nozzle_value;
-            cali_info.extruder_id            = extruder_id;
-            cali_info.use_nozzle_volume_type = false;
-            cali_info.use_extruder_id        = true;
-            CalibUtils::emit_get_PA_calib_infos(cali_info);
+            CalibUtils::emit_get_PA_calib_infos();
             m_tips->SetLabel(_L("Refreshing the previous Flow Dynamics Calibration records"));
             BOOST_LOG_TRIVIAL(info) << "request calib history";
         }
@@ -505,10 +499,8 @@ void HistoryWindow::sync_history_data() {
             m_history_data_panel->Fit();
             // The delete names the entry's own tool and nozzle, as the printer filed it.
             PACalibIndexInfo cali_info;
-            cali_info.tray_id            = result.tray_id;
             cali_info.cali_idx           = result.cali_idx;
             cali_info.extruder_id        = result.extruder_id;
-            cali_info.nozzle_volume_type = result.nozzle_volume_type;
             cali_info.nozzle_id          = result.nozzle_id;
             cali_info.nozzle_diameter    = result.nozzle_diameter;
             cali_info.filament_id        = result.filament_id;
@@ -887,9 +879,9 @@ NewCalibrationHistoryDialog::NewCalibrationHistoryDialog(wxWindow *parent, const
         flex_sizer->Add(m_comboBox_extruder);
     }
 
-    // OPCP only: a manual entry names the slot pair the printer files it under, so the user picks
+    // A manual entry names the slot pair the printer files it under, so the user picks
     // one of the slots present now instead of the default (0, 0).
-    if (curr_obj->is_opcp()) {
+    {
         Label *slot_title    = new Label(top_panel, _L("Slot"));
         m_comboBox_slot      = new ::ComboBox(top_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, NEW_HISTORY_DIALOG_INPUT_SIZE, 0, nullptr, wxCB_READONLY);
         build_slot_choices();
@@ -1005,14 +997,14 @@ int NewCalibrationHistoryDialog::get_extruder_id(int extruder_index)
 void NewCalibrationHistoryDialog::build_slot_choices()
 {
     m_slot_choices.clear();
-    if (!curr_obj || !curr_obj->is_opcp())
+    if (!curr_obj)
         return;
 
     auto parse_id = [](const std::string &text, int &id) {
         try { id = std::stoi(text); return true; } catch (...) { return false; }
     };
 
-    // Box units: every lane the printer reports as present, named by its (ams_id, slot_id) pair.
+    // Box units: every lane that holds a spool, named by its (ams_id, slot_id) pair.
     if (auto fila = curr_obj->GetFilaSystem()) {
         for (const auto &[ams_id_str, unit] : fila->GetAmsList()) {
             if (!unit)
@@ -1022,7 +1014,7 @@ void NewCalibrationHistoryDialog::build_slot_choices()
                 continue;
             const std::set<int> &tools = unit->GetBindedExtruderSet();
             for (const auto &[slot_id_str, tray] : unit->GetTrays()) {
-                if (!tray || !tray->is_exists)
+                if (!tray || !tray->has_spool())
                     continue;
                 int slot_id = 0;
                 if (!parse_id(slot_id_str, slot_id))
@@ -1187,9 +1179,9 @@ void NewCalibrationHistoryDialog::on_ok(wxCommandEvent &event)
     m_new_result.k_value  = k;
     m_new_result.tray_id = -1;
     m_new_result.cali_idx = -1;
-    // An OPCP entry is filed under the slot pair the printer keys its table by, never the default
+    // An entry is filed under the slot pair the printer keys its table by, never the default
     // (0, 0): an external holder is (255 - extruder, 0), a box lane its own pair.
-    if (curr_obj && curr_obj->is_opcp()) {
+    if (curr_obj) {
         const int selection = m_comboBox_slot ? m_comboBox_slot->GetSelection() : wxNOT_FOUND;
         if (selection == wxNOT_FOUND || selection >= static_cast<int>(m_slot_choices.size())) {
             MessageDialog msg_dlg(nullptr, _L("No filament slot is available for this printer."), wxEmptyString, wxICON_WARNING | wxOK);

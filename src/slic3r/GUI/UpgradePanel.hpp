@@ -249,20 +249,9 @@ public:
     void on_consisitency_upgrade_firmware(wxCommandEvent &event);
 
     MachineObject *m_obj{nullptr};
-    FirmwareInfo  m_ota_info;
     FirmwareInfo  m_ams_info;
 
     bool is_upgrading = false;
-
-    enum PanelType {
-        ptUndef,
-        ptPushPanel,
-        ptOtaPanel,
-        ptAmsPanel,
-    };
-    // The panel's Update button confirms the update the printer offers (on_upgrade_firmware calls
-    // confirm_upgrade), which is the push panel's flow; nothing sets another type.
-    PanelType panel_type{ptPushPanel};
 
 private:
     void createAirPumpWidgets(wxBoxSizer* main_left_sizer);

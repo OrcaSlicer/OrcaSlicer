@@ -69,8 +69,9 @@ namespace {
 NSString* role_string(Role role)
 {
     switch (role) {
-    case Role::Button:   return NSAccessibilityButtonRole;
-    case Role::Checkbox: return NSAccessibilityCheckBoxRole;
+    case Role::Button:      return NSAccessibilityButtonRole;
+    case Role::Checkbox:    return NSAccessibilityCheckBoxRole;
+    case Role::RadioButton: return NSAccessibilityRadioButtonRole;
     }
     return NSAccessibilityUnknownRole;
 }
@@ -116,6 +117,8 @@ void apply(wxWindow* win, const Descriptor& desc)
     install_press_action();
 
     [view setAccessibilityRole:role_string(desc.role)];
+    if (desc.role == Role::RadioButton)
+        [view setAccessibilityValue:[NSNumber numberWithInt:desc.checked ? 1 : 0]];
 
     // wxWindow::IsEnabled() includes disabled ancestors; kept current by re-calling
     // apply() from the widget's DoEnable() (wx cascades DoEnable to children).

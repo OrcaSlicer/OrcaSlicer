@@ -259,12 +259,10 @@ private:
     void  CreateDuct();
           
     void  RefreshModeButtons();
-    std::vector<int> UpdateFixedFans();
     void  UpdateParts();
     void  UpdatePartSubMode();
           
     void  update_fan_data(const AirDuctData& data);
-    void  update_fan_data(AIR_FUN id, int speed);
 
     void  on_mode_changed(const wxMouseEvent& event);
     void  on_fan_changed(const wxCommandEvent& event);

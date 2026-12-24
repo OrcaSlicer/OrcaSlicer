@@ -137,7 +137,6 @@ public:
     struct X1CCalibInfo
     {
         int         extruder_id = 0;
-        int         tray_id;
         int         ams_id = 0;
         int         slot_id = 0;
         int         bed_temp;
@@ -210,8 +209,6 @@ public:
 struct PACalibIndexInfo
 {
     int         extruder_id = 0;
-    NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
-    int         tray_id = 0;
     int         ams_id = 0;
     int         slot_id = 0;
     int         cali_idx = -1; // -1 means default
@@ -225,17 +222,8 @@ struct PACalibIndexInfo
 
 struct PACalibExtruderInfo
 {
-    int              extruder_id = 0;
-    NozzleVolumeType nozzle_volume_type;
-    int              nozzle_pos_id = -1; //-1 means no nozzle pos
     float            nozzle_diameter = 0.0f;
-    std::string      nozzle_sn;
     std::string      filament_id = "";
-    bool             use_extruder_id{true};
-    bool             use_nozzle_volume_type{true};
-    // Automatic whole-table refresh (cali_version change): keep the shared table unfiltered by
-    // the representative diameter/tool passed for the request.
-    bool             full_table_unfiltered{false};
 };
 
 struct PACalibTabInfo
