@@ -5812,13 +5812,12 @@ void StatusPanel::on_show_console(wxCommandEvent& /*event*/)
 
 void StatusPanel::update_opcp_controls(MachineObject* obj)
 {
-    const bool stop    = obj->offers_command("print.emergency_stop");
-    // Nothing tells whether a printer reports its console, so every OPCP printer has one, even a printer that
-    // takes no G-code.
-    const bool console = obj->is_opcp();
+    const bool stop = obj->offers_command("print.emergency_stop");
     // Show() tells whether it changed anything, and both must run.
-    const bool stop_changed    = m_emergency_stop_btn->Show(stop);
-    const bool console_changed = m_console_btn->Show(console);
+    const bool stop_changed = m_emergency_stop_btn->Show(stop);
+    // Nothing tells whether a printer reports its console, so every printer has one, even a printer that
+    // takes no G-code.
+    const bool console_changed = m_console_btn->Show();
     if (stop_changed || console_changed)
         m_panel_control_title->Layout();
     if (m_motors_off_btn->Show(obj->offers_command("print.motors_off")))
