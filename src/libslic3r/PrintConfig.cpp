@@ -9117,9 +9117,9 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloat(2.));
 
     def = this->add("tree_support_initial_layer_diameter", coFloat);
-    def->label = L("Initial Layer Diameter");
+    def->label = L("First Layer Diameter");
     def->category = L("Support");
-    // TRN PrintSettings: "Organic supports" > "Initial Layer Diameter"
+    // TRN PrintSettings: "Organic supports" > "First Layer Diameter"
     def->tooltip = L("The diameter every branch of organic supports tries to reach on the build plate. "
                      "Branches widen towards it near the bed, which improves bed adhesion but takes more space on the bed. "
                      "A tree widens towards it only until its base is as wide as the tree is tall. "

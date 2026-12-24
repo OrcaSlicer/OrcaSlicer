@@ -40715,18 +40715,32 @@ msgstr ""
 "ABSのような反りやすい素材を印刷する場合、ヒートベッドの温度を適切に上げることで、反りが発生する確率を下げることができることをご存知ですか？"
 
 # AI Translated
-#. TRN %1% is the object name; %2% lists the heights of the lowest unsupported islands in millimetres, ending in
-#. ", ..." when there are more: it ends the message, with no full stop after it.
+#. TRN %1% is the object name. A sentence listing the heights of these parts follows.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them. Consider a filled base pattern, such as Rectilinear, instead of a hollow one. The lowest of them start at Z (mm): %2%"
-msgstr "オブジェクト%1%のオーガニックサポートには、下に何もない状態で印刷される部分があるようです。内部が空洞のパターンではなく、「直線」などの内部を充填する基本パターンの使用を検討してください。最も低い部分の開始Z高さ（mm）：%2%"
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "オブジェクト%1%のオーガニックサポートには、下に何もない状態で印刷される部分があるようです。「直線」などの内部を充填する基本パターンを使うと、その一部を支えられる場合があります。"
 
 # AI Translated
-msgid "Initial Layer Diameter"
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the
+#. lowest heights in millimetres; %2% is the number of all such places, at these heights and higher up. It ends
+#. the message, with no full stop after it.
+#, boost-format
+msgid "The lowest of them start at Z (mm): %1%, ... (total places: %2%)"
+msgstr "最も低い部分の開始Z高さ（mm）：%1%, ...（全箇所数：%2%）"
+
+# AI Translated
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists all
+#. of their heights in millimetres. It ends the message, with no full stop after it.
+#, boost-format
+msgid "They start at Z (mm): %1%"
+msgstr "開始Z高さ（mm）：%1%"
+
+# AI Translated
+msgid "First Layer Diameter"
 msgstr "1層目の直径"
 
 # AI Translated
-#. TRN PrintSettings: "Organic supports" > "Initial Layer Diameter"
+#. TRN PrintSettings: "Organic supports" > "First Layer Diameter"
 msgid "The diameter every branch of organic supports tries to reach on the build plate. Branches widen towards it near the bed, which improves bed adhesion but takes more space on the bed. A tree widens towards it only until its base is as wide as the tree is tall. A value not larger than the branch diameter turns this widening off. For small models, 2 to 3 mm is recommended."
 msgstr "オーガニックサポートの各枝がベッド上で目標とする直径です。枝はベッド付近でこの直径に向かって広がり、ベッドへの密着性が向上しますが、ベッド上でより広いスペースが必要になります。ツリーは底部の幅がツリーの高さと同じになるまでしか広がりません。枝の直径以下の値にすると、この広がりが無効になります。小さいモデルには2～3 mmを推奨します。"
 
@@ -40738,6 +40752,14 @@ msgstr "幹の直径"
 #. TRN PrintSettings: "Organic supports" > "Trunk Diameter"
 msgid "The diameter of the widest branches of organic supports, their bases on the build plate included. A thicker trunk is sturdier, a thinner trunk takes up less space on the bed. A value smaller than the branch diameter keeps every branch at the branch diameter. 0 means no limit."
 msgstr "オーガニックサポートの最も太い枝の直径で、ベッド上の底部も含みます。幹が太いほど頑丈になり、細いほどベッド上で必要なスペースが少なくなります。枝の直径より小さい値にすると、すべての枝の直径が設定された枝の直径に保たれます。0は制限なしを意味します。"
+
+# AI Translated
+msgid "Select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "「基本パターン間隔」を編集するには、「デフォルト」と「中空」以外の基本パターンを選択してください。"
+
+# AI Translated
+msgid "Add raft layers or select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "「基本パターン間隔」を編集するには、ラフト層を追加するか、「デフォルト」と「中空」以外の基本パターンを選択してください。"
 
 #~ msgid "Show options when importing STEP file"
 #~ msgstr "STEPファイルインポート時にオプションを表示"

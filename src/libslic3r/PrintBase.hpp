@@ -4,6 +4,7 @@
 #include "Config.hpp"
 #include "Polygon.hpp"
 #include "libslic3r.h"
+#include <algorithm>
 #include <exception>
 #include <cstddef>
 #include <cassert>
@@ -20,7 +21,7 @@
 #include "Model.hpp"
 #include "PlaceholderParser.hpp"
 #include "PrintConfig.hpp"
-#include <algorithm>
+
 namespace Slic3r {
 
 enum StringExceptionType {

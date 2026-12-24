@@ -44328,3 +44328,50 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Distribúe as cores entre os valores pequenos para que destaquen os voadizos leves, mentres que os máis pronunciados comparten as últimas cores."
+
+# AI Translated
+#. TRN %1% is the object name. A sentence listing the heights of these parts follows.
+#, possible-boost-format
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them. A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Parece que os soportes orgánicos do obxecto %1% teñen partes que se imprimen sen nada debaixo. Un patrón da base con recheo, como Rectilíneo, pode soster algunhas delas."
+
+# AI Translated
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the
+#. lowest heights in millimetres; %2% is the number of all such places, at these heights and higher up. It ends
+#. the message, with no full stop after it.
+#, possible-boost-format
+msgid "The lowest of them start at Z (mm): %1%, ... (total places: %2%)"
+msgstr "As máis baixas comezan en Z (mm): %1%, ... (lugares en total: %2%)"
+
+# AI Translated
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists all
+#. of their heights in millimetres. It ends the message, with no full stop after it.
+#, possible-boost-format
+msgid "They start at Z (mm): %1%"
+msgstr "Comezan en Z (mm): %1%"
+
+# AI Translated
+msgid "First Layer Diameter"
+msgstr "Diámetro da primeira capa"
+
+# AI Translated
+#. TRN PrintSettings: "Organic supports" > "First Layer Diameter"
+msgid "The diameter every branch of organic supports tries to reach on the build plate. Branches widen towards it near the bed, which improves bed adhesion but takes more space on the bed. A tree widens towards it only until its base is as wide as the tree is tall. A value not larger than the branch diameter turns this widening off. For small models, 2 to 3 mm is recommended."
+msgstr "O diámetro que cada rama dos soportes orgánicos intenta acadar na cama de impresión. As ramas ensánchanse cara a el preto da cama, o que mellora a adherencia á cama pero ocupa máis espazo nela. Unha árbore só se ensancha cara a el ata que a súa base é tan ancha como alta é a árbore. Un valor non maior ca o diámetro das ramas desactiva este ensanchamento. Para modelos pequenos recoméndanse de 2 a 3 mm."
+
+# AI Translated
+msgid "Trunk Diameter"
+msgstr "Diámetro do tronco"
+
+# AI Translated
+#. TRN PrintSettings: "Organic supports" > "Trunk Diameter"
+msgid "The diameter of the widest branches of organic supports, their bases on the build plate included. A thicker trunk is sturdier, a thinner trunk takes up less space on the bed. A value smaller than the branch diameter keeps every branch at the branch diameter. 0 means no limit."
+msgstr "O diámetro das ramas máis anchas dos soportes orgánicos, incluídas as súas bases na cama de impresión. Un tronco máis groso é máis resistente e un máis fino ocupa menos espazo na cama. Un valor menor ca o diámetro das ramas mantén todas as ramas co diámetro das ramas. 0 significa sen límite."
+
+# AI Translated
+msgid "Select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "Seleccione un patrón da base distinto de Predeterminado ou Oco para editar o espazamento do patrón da base."
+
+# AI Translated
+msgid "Add raft layers or select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "Engada capas de balsa ou seleccione un patrón da base distinto de Predeterminado ou Oco para editar o espazamento do patrón da base."

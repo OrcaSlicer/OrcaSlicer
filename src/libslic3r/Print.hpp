@@ -553,9 +553,9 @@ public:
     void         clear_shared_object();
     void         copy_layers_from_shared_object();
     void         copy_layers_overhang_from_shared_object();
-    // The heights the Organic support warning lists, see organic_update_support_warning(). An object sharing the layers
-    // of another takes them over on every slice, see organic_update_shared_support_warning(), with its own heights or
-    // with those of the other object.
+    // The height of each place the Organic support warning counts, see organic_update_support_warning(). An object
+    // sharing the layers of another takes them over on every slice, see organic_update_shared_support_warning(), with
+    // its own heights or with those of the other object.
     struct OrganicSupportHeights {
         std::vector<coordf_t> heights;
         // Of an object sharing the layers of another: that object, and the timestamp of its support step when found.

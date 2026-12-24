@@ -135,7 +135,7 @@ public:
 	// beside it, would not hold that, see organic_fill_first_layer().
 	Polygons lone_feet;
 	// Organic, with the number of walls chosen by the area of a body: the bodies that get a second wall, standing on the
-	// bed, the first layer or a second wall below, see organic_mark_double_walls().
+	// bed, the first layer, no body or a second wall below, see organic_mark_double_walls().
 	Polygons double_walls;
 	// Organic: the part originating from a bottom interface, retained when top and bottom regions share one layer.
 	Polygons bottom_interface_polygons;

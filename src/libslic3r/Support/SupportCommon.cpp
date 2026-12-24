@@ -304,14 +304,12 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             [&bottom_contacts, &top_contacts, &top_interface_layers, &top_base_interface_layers, &intermediate_layers, &insert_layer,
              num_top_interface_layers, num_bottom_interface_layers, num_top_base_interface_layers, num_bottom_base_interface_layers,
              num_top_interface_layers_only, num_bottom_interface_layers_only,
-             snug_supports, organic_tree, &interface_layers,
+             snug_supports, &interface_layers,
              &base_interface_layers](const tbb::blocked_range<int>& range) {
                 // Gather the top / bottom contact layers intersecting with num_interface_layers resp. num_interface_layers_only intermediate layers above / below
                 // this intermediate layer.
                 // Index of the first top contact layer intersecting the current intermediate layer.
                 auto idx_top_contact_first        = -1;
-                // Index of the first top contact layer at the top of the current intermediate layer or above it.
-                auto idx_top_contact_same         = -1;
                 // Index of the first bottom contact layer intersecting the current intermediate layer.
                 auto idx_bottom_contact_first     = -1;
                 // Index of the first top interface layer intersecting the current intermediate layer.
@@ -380,8 +378,6 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     };
                     SupportGeneratorLayer *top_interface_layer      = resolve_same_layer(top_interface_layers, idx_top_interface_first, intermediate_layer.print_z);
                     SupportGeneratorLayer *top_base_interface_layer = resolve_same_layer(top_base_interface_layers, idx_top_base_interface_first, intermediate_layer.print_z);
-                    const SupportGeneratorLayer *top_contact_layer  = organic_tree ?
-                        resolve_same_layer(top_contacts, idx_top_contact_same, intermediate_layer.print_z) : nullptr;
                     SupportGeneratorLayer *interface_layer          = nullptr;
                     if (! polygons_bottom_contact_projected_interface.empty() || ! polygons_top_contact_projected_interface.empty() ||
                         (top_interface_layer && ! top_interface_layer->polygons.empty())) {
@@ -393,15 +389,6 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     if (! polygons_bottom_contact_projected_base.empty() || ! polygons_top_contact_projected_base.empty() ||
                         (top_base_interface_layer && ! top_base_interface_layer->polygons.empty())) {
                         const Polygons *subtract = interface_layer ? &interface_layer->polygons : nullptr;
-                        // The body of an Organic support is not trimmed by the top contact of its own layer, which
-                        // prints there itself, with the interface material.
-                        Polygons taken;
-                        if (top_contact_layer) {
-                            if (subtract)
-                                taken = *subtract;
-                            append(taken, top_contact_layer->polygons);
-                            subtract = &taken;
-                        }
                         base_interface_layers[idx_intermediate_layer] = insert_layer(
                             intermediate_layer, polygons_bottom_contact_projected_base, std::move(polygons_top_contact_projected_base), top_base_interface_layer,
                             subtract, SupporLayerType::Base);
@@ -422,11 +409,36 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             else {
                 SupportGeneratorLayersPtr out(in1.size() + in2.size(), nullptr);
                 std::merge(in1.begin(), in1.end(), in2.begin(), in2.end(), out.begin(), [](auto* l, auto* r) { return l->print_z < r->print_z; });
+                // A layer of the Organic roofs that took the interface of a body of its height is in both.
+                out.erase(std::unique(out.begin(), out.end()), out.end());
                 return out;
             }
         };
         interface_layers      = merge_remove_empty(interface_layers,      top_interface_layers);
         base_interface_layers = merge_remove_empty(base_interface_layers, top_base_interface_layers);
+        if (organic_tree && ! base_interface_layers.empty()) {
+            // The top contacts and the interfaces print with the interface material where they lie. The body of their
+            // layer, not trimmed by the contacts, may have given a base interface there, and one given with the roofs
+            // is not trimmed above where its layer has no body.
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, base_interface_layers.size()),
+                [&](const tbb::blocked_range<size_t> &range) {
+                for (size_t i = range.begin(); i < range.end(); ++ i) {
+                    SupportGeneratorLayer &layer = *base_interface_layers[i];
+                    Polygons               taken;
+                    const auto take_from = [&layer, &taken](const SupportGeneratorLayersPtr &others) {
+                        int idx = idx_higher_or_equal(others, -1, [&layer](const SupportGeneratorLayer *other) {
+                            return other->print_z > layer.print_z - EPSILON; });
+                        for (; idx < int(others.size()) && others[idx]->print_z < layer.print_z + EPSILON; ++ idx)
+                            append(taken, others[idx]->polygons);
+                    };
+                    take_from(top_contacts);
+                    take_from(interface_layers);
+                    if (! taken.empty())
+                        layer.polygons = diff(layer.polygons, taken);
+                }
+            });
+            remove_empty_layers(base_interface_layers);
+        }
         BOOST_LOG_TRIVIAL(debug) << "PrintObjectSupportMaterial::generate_interface_layers() in parallel - end";
     }
 
@@ -1823,14 +1835,9 @@ void generate_support_toolpaths(
                         filler, density, role, flow, support_params, support_layer_id == 0, support_layer_id == 0);
             }
             if (organic_hollow && tree_layer != nullptr && ! tree_layer->inner_trees.empty()) {
-                Polygons trees = tree_layer->inner_trees;
-                if (support_layer_id >= slicing_params.base_raft_layers && support_params.zero_gap_interface_top &&
-                    ! support_params.can_merge_support_regions)
-                    trees = diff(trees, offset(diff(raft_layer.polygons, tree_polygons), std::max(
-                        support_params.support_material_flow.scaled_width(), support_params.support_material_interface_flow.scaled_width())));
                 Polygons printed;
                 organic_append_beads(printed, support_layer.support_fills.entities);
-                organic_generate_inner_tree_paths(support_layer.support_fills.entities, trees, printed,
+                organic_generate_inner_tree_paths(support_layer.support_fills.entities, tree_layer->inner_trees, printed,
                     support_params.support_material_flow.with_height(float(raft_layer.height)), &tree_paths);
             }
         }
@@ -1991,30 +1998,6 @@ void generate_support_toolpaths(
                 }
             }
 
-            // Orca: For organic trees the support-material regions are generated from
-            // expanded wall polygons. With zero top Z gap and separate interface material,
-            // that expansion can overlap same-layer interface-material regions, so trim
-            // the support-material regions from those interface footprints here.
-            Polygons interface_keepout;
-            if (organic_tree && support_params.zero_gap_interface_top && !support_params.can_merge_support_regions &&
-                (!base_layer.empty() || !base_interface_layer.empty())) {
-                Polygons interface_polygons;
-                if (!top_contact_layer.empty())
-                    polygons_append(interface_polygons, top_contact_layer.polygons_to_extrude());
-                if (!interface_layer.empty())
-                    polygons_append(interface_polygons, interface_layer.polygons_to_extrude());
-                if (!interface_polygons.empty()) {
-                    const coord_t trim_margin = std::max(
-                        support_params.support_material_flow.scaled_width(),
-                        support_params.support_material_interface_flow.scaled_width());
-                    interface_keepout = offset(interface_polygons, trim_margin);
-                    if (!base_layer.empty())
-                        base_layer.set_polygons_to_extrude(diff(base_layer.polygons_to_extrude(), interface_keepout));
-                    if (!base_interface_layer.empty())
-                        base_interface_layer.set_polygons_to_extrude(diff(base_interface_layer.polygons_to_extrude(), interface_keepout));
-                }
-            }
-
 #if 0
             if ( ! interface_layer.empty() && ! base_layer.empty()) {
                 // turn base support into interface when it's contained in our holes
@@ -2031,17 +2014,24 @@ void generate_support_toolpaths(
             // interface. Offsetting the two regions separately leaves a notch at
             // every intersection of their boundary with the outside contour.
             // Only dense regions with equal, non-bridging flows on the same
-            // physical slab can share a shell. Sparse interfaces must retain
-            // their gaps instead of acquiring a dense wall from the base.
+            // physical slab can share a shell, whatever filament prints them:
+            // a wall of the body along the edge of an interface inside it
+            // would hang, as the trees inside the body are grown for none.
+            // Sparse interfaces must retain their gaps instead of acquiring
+            // a dense wall from the base: the walls of a hollow body are cut
+            // at them and left out.
             const bool hollow_tree = organic_tree &&
                 (config.support_base_pattern == smpNone || config.support_base_pattern == smpDefault);
             bool common_shell = organic_tree && (hollow_tree || support_params.with_sheath) && !raft_layer && !base_layer.empty() &&
                 base_layer.layer->bottom_z > EPSILON && !base_layer.layer->bridging &&
-                support_params.can_merge_support_regions && !config.support_interface_loop_pattern.value &&
+                !config.support_interface_loop_pattern.value &&
                 is_approx(support_params.support_material_flow.width(), support_params.support_material_interface_flow.width());
             boost::container::static_vector<SupportGeneratorLayerExtruded*, 3> shell_interfaces;
             Polygons interface_regions;
             Polygons separate_regions;
+            // The sparse interfaces the walls of a hollow body are cut at.
+            boost::container::static_vector<SupportGeneratorLayerExtruded*, 3> sparse_interfaces;
+            Polygons sparse_regions;
             Polygons shell_coverage;
             // The solid parts of a shell, filled once the interfaces sharing it are, see below.
             Polygons shell_solid;
@@ -2051,19 +2041,29 @@ void generate_support_toolpaths(
                     const double density = item == &base_interface_layer ? base_interface_density :
                         item->layer->layer_type == SupporLayerType::BottomInterface ?
                             support_params.bottom_interface_density : support_params.top_interface_density;
-                    if (common_shell && base_layer.could_merge(*item) && !item->layer->bridging && density >= 1.)
+                    const bool sharing = common_shell && base_layer.could_merge(*item) && !item->layer->bridging;
+                    if (sharing && density >= 1.)
                         shell_interfaces.push_back(item);
-                    else
+                    else if (sharing && hollow_tree) {
+                        sparse_interfaces.push_back(item);
+                        polygons_append(sparse_regions, item->polygons_to_extrude());
+                    } else
                         polygons_append(separate_regions, item->polygons_to_extrude());
                 }
             }
-            common_shell = common_shell && !shell_interfaces.empty();
+            common_shell = common_shell && (!shell_interfaces.empty() || !sparse_regions.empty());
             if (common_shell) {
                 const Flow flow = support_params.support_material_flow.with_height(float(base_layer.layer->height));
                 Polygons shell_region = diff(base_layer.polygons_to_extrude(), union_(separate_regions));
                 if (hollow_tree)
                     shell_region = organic_split_solid_islands(shell_region, base_layer.layer->solid_polygons, flow.scaled_width(),
                         shell_solid, base_layer.layer);
+                if (! sparse_regions.empty()) {
+                    sparse_regions = union_(sparse_regions);
+                    // A hair wider, as the shared regions are widened by one where the solid parts are filled: cut
+                    // right at the edge, the parts would keep a hair along it.
+                    shell_solid    = diff(shell_solid, offset(sparse_regions, float(SCALED_EPSILON)));
+                }
                 ExtrusionEntityCollection shell;
                 if (hollow_tree)
                     tree_supports_generate_paths(shell.entities, shell_region, flow, support_params,
@@ -2074,6 +2074,24 @@ void generate_support_toolpaths(
                         extrusion_entities_append_paths(shell.entities, draw_perimeters(body, 0.15 * flow.scaled_spacing()),
                             ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height());
                 shell_coverage = union_(shell.polygons_covered_by_spacing());
+                // An island of a sparse interface lying in a wall is left to the wall. Where another filament prints
+                // the interface, not one that may touch the model, as the base would stick to it: a contact, or an
+                // interface over the model, which a layer may hold beside the interfaces under a contact. If only one
+                // of the two has the default filament, they may well print with different ones.
+                const bool own_filament = config.support_filament.value != config.support_interface_filament.value;
+                for (SupportGeneratorLayerExtruded *item : sparse_interfaces) {
+                    if (own_filament && (item->layer->layer_type == SupporLayerType::TopContact ||
+                                         item->layer->layer_type == SupporLayerType::BottomInterface))
+                        continue;
+                    Polygons in_walls = organic_islands_in_walls(item->polygons_to_extrude(), shell,
+                        own_filament ? item->layer->bottom_interface_polygons : Polygons(), flow.scaled_width());
+                    if (in_walls.empty())
+                        continue;
+                    in_walls = offset(in_walls, float(SCALED_EPSILON));
+                    item->set_polygons_to_extrude(diff(item->polygons_to_extrude(), in_walls));
+                    sparse_regions    = diff(sparse_regions, in_walls);
+                    interface_regions = diff(interface_regions, in_walls);
+                }
                 // What of a path of the shell runs under each interface sharing it, and the rest.
                 struct ShellPieces
                 {
@@ -2086,6 +2104,12 @@ void generate_support_toolpaths(
                     bool                     under = false;
                     for_each_extrusion_path(*entity, [&](const ExtrusionPath &path) {
                         ShellPieces &piece = pieces.emplace_back(ShellPieces{ &path, {}, { path.as_polyline() } });
+                        if (! sparse_regions.empty()) {
+                            auto [axis_inside, axis_outside] = organic_split_wall_axis(path.as_polyline(),
+                                sparse_regions, flow.scaled_width());
+                            under         = under || ! axis_inside.empty();
+                            piece.outside = std::move(axis_outside);
+                        }
                         for (const SupportGeneratorLayerExtruded *item : shell_interfaces) {
                             Polylines inside, outside;
                             for (const Polyline &axis : piece.outside) {
@@ -2343,12 +2367,11 @@ void generate_support_toolpaths(
                         for (const SupportGeneratorLayerExtruded *item : { &base_layer, &top_contact_layer, &interface_layer, &base_interface_layer })
                             organic_append_beads(printed, item->extrusions);
                         // A tree grows in a hole of the body as in its inside, see organic_grow_trees_inside_hollow_bodies(),
-                        // unless an interface of this layer lies there, or within the margin the base keeps off an
-                        // interface of another material.
+                        // unless an interface of this layer lies there.
                         Polygons outline;
                         for (const ExPolygon &part : union_ex(base_layer.layer->polygons))
                             outline.push_back(part.contour);
-                        Polygons tree_space = diff(outline, union_(base_layer.layer->polygons, union_(interface_regions, interface_keepout)));
+                        Polygons tree_space = diff(outline, union_(base_layer.layer->polygons, interface_regions));
                         append(tree_space, base_layer.polygons_to_extrude());
                         // A shell shared with an interface takes the band of its walls off the area of the base, see above. A
                         // tree fuses with those walls all the same, as with walls of its own: cut short of them, one a line

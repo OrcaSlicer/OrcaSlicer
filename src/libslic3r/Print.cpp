@@ -4377,7 +4377,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                     last = diagnostic_ordering.last_extruder();
                 }
                 if (organic_support_needs_final_check(object))
-                    append(organic_support_heights[&object],
+                    organic_add_copy_heights(organic_support_heights[&object],
                         floating_support_islands(object, organic_sliver_area(object), diagnostic_ordering));
                 previous = &object;
             }

@@ -1489,8 +1489,6 @@ SupportLayerPtrs::iterator PrintObject::insert_support_layer(SupportLayerPtrs::i
     return m_support_layers.insert(pos, new SupportLayer(id, interface_id, this, height, print_z, slice_z));
 }
 
-// Called by Print::apply().
-// This method only accepts PrintObjectConfig and PrintRegionConfig option keys.
 // Whether a flow ratio reached or left zero, for any nozzle it has a value for.
 static bool flow_ratio_zero_changed(const ConfigOption *before, const ConfigOption *after)
 {
@@ -1506,6 +1504,8 @@ static bool flow_ratio_zero_changed(const ConfigOption *before, const ConfigOpti
     return zeros(before) != zeros(after);
 }
 
+// Called by Print::apply().
+// This method only accepts PrintObjectConfig and PrintRegionConfig option keys.
 bool PrintObject::invalidate_state_by_config_options(
     const ConfigOptionResolver &old_config, const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys)
 {
@@ -1790,10 +1790,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "sparse_infill_flow_ratio") {
             steps.emplace_back(posInfill);
             // A sparse infill delivering nothing is no footing of Organic support, as with the other flow ratios below.
-            if (opt_key == "sparse_infill_flow_ratio" && ! m_config.support_on_build_plate_only &&
-                flow_ratio_zero_changed(old_config.option(opt_key), new_config.option(opt_key)) &&
-                this->has_support_material() && is_tree(m_config.support_type) && m_config.support_style != smsTreeSlim &&
-                m_config.support_style != smsTreeStrong && m_config.support_style != smsTreeHybrid)
+            if (opt_key == "sparse_infill_flow_ratio" && this->organic_support_may_stand_on_model() &&
+                flow_ratio_zero_changed(old_config.option(opt_key), new_config.option(opt_key)))
                 steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
@@ -1982,8 +1980,8 @@ bool PrintObject::invalidate_state_by_config_options(
                    opt_key == "scarf_angle_threshold" || opt_key == "scarf_overhang_threshold" || opt_key == "seam_slope_start_height" ||
                    opt_key == "seam_slope_entire_loop" || opt_key == "seam_slope_min_length" || opt_key == "seam_slope_steps" ||
                    opt_key == "seam_slope_inner_walls") && (slope_starts_at_zero(old_config) || slope_starts_at_zero(new_config))));
-            if ((support_flow_changed || model_flow_changed) && this->has_support_material() && is_tree(m_config.support_type) &&
-                m_config.support_style != smsTreeSlim && m_config.support_style != smsTreeStrong && m_config.support_style != smsTreeHybrid)
+            if ((support_flow_changed || model_flow_changed) && this->has_support_material() &&
+                is_tree_organic(m_config.support_type, m_config.support_style))
                 steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "brim_filament_id") {
             // The belt brim is built with the supports and takes its line width from the brim filament's nozzle.
@@ -2026,9 +2024,8 @@ bool PrintObject::invalidate_state_by_config_options(
 
 bool PrintObject::organic_support_may_stand_on_model() const
 {
-    return this->has_support_material() && ! m_config.support_on_build_plate_only && is_tree(m_config.support_type) &&
-        m_config.support_style != smsTreeSlim && m_config.support_style != smsTreeStrong &&
-        m_config.support_style != smsTreeHybrid;
+    return this->has_support_material() && ! m_config.support_on_build_plate_only &&
+        is_tree_organic(m_config.support_type, m_config.support_style);
 }
 
 bool PrintObject::support_reads_top_nozzle() const
@@ -2049,8 +2046,8 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
 	bool invalidated = Inherited::invalidate_step(step);
 
     // Organic cleanup and warnings use the model's printed footing. Regenerate support when that
-    // material changes; the other tree styles do not depend on model extrusion paths, nor does a cleanup that never
-    // read them, where all the support stood on support or the bed.
+    // material changes; the other tree styles depend on the walls only, see supports_depend_on_walls(), and so does a
+    // cleanup that never read the footing, where all the support stood on support or the bed.
     if ((step == posPerimeters || step == posPrepareInfill || step == posInfill || step == posIroning || step == posContouring) &&
         m_organic_support_read_model && this->organic_support_may_stand_on_model()) {
         // As invalidate_step(posSupportMaterial), which would also invalidate the slicing parameters, here unchanged.

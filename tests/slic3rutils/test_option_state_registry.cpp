@@ -177,3 +177,23 @@ TEST_CASE("Tree supports of every style but Slim, Strong and Hybrid leave a holl
         {"support_base_pattern", "default"}, {"raft_layers", 0}});
     CHECK(Slic3r::GUI::ConfigManipulation::base_pattern_spacing_used(config, false) == !organic);
 }
+
+TEST_CASE("The spacing of the base pattern is used where Organic supports or a raft print its lines", "[OptionStateRegistry]")
+{
+    struct Row { const char *name; bool support; const char *pattern; int raft_layers; bool belt; bool used; };
+    const Row row = GENERATE(
+        Row{"hollow by default", true, "default", 0, false, false},
+        Row{"hollow by choice", true, "hollow", 0, false, false},
+        Row{"filled with lines", true, "rectilinear", 0, false, true},
+        Row{"hollow on a raft of lines", true, "hollow", 1, false, true},
+        Row{"hollow on a belt, which prints no raft", true, "hollow", 1, true, false},
+        Row{"filled with lines on a belt", true, "rectilinear", 0, true, true},
+        Row{"no support", false, "rectilinear", 0, false, false},
+        Row{"a raft alone", false, "default", 1, false, true},
+        Row{"a raft alone on a belt", false, "default", 1, true, false});
+    CAPTURE(row.name);
+    Slic3r::DynamicPrintConfig config = Slic3r::DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"enable_support", row.support ? 1 : 0}, {"support_type", "tree(auto)"},
+        {"support_style", "organic"}, {"support_base_pattern", row.pattern}, {"raft_layers", row.raft_layers}});
+    CHECK(Slic3r::GUI::ConfigManipulation::base_pattern_spacing_used(config, row.belt) == row.used);
+}

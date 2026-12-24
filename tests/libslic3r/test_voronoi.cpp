@@ -2176,8 +2176,8 @@ TEST_CASE("Intersecting Voronoi edges", "[Voronoi]")
 //    REQUIRE(!has_intersecting_edges(poly, vd));
 }
 
-// An outline that touches itself, its second vertex on its last edge, as clipping leaves at times: the diagram built on it is
-// repaired by rotating the input.
+// An outline that touches itself, its second vertex on its last edge, as clipping leaves at times: the diagram built on
+// it is invalid at first, and rotating the input repairs it. MedialAxis finds no axis of it.
 static const Polygon voronoi_repaired_outline = { { 12422041, 13038614 }, { 12490981, 12976999 }, { 12448278, 12956176 },
     { 12447084, 12955371 }, { 12635126, 12828508 }, { 12683495, 12804941 } };
 
@@ -2205,7 +2205,7 @@ TEST_CASE("A Voronoi diagram built again describes only the new input", "[Vorono
     }
 }
 
-TEST_CASE("The medial axis of an outline with vertices nanometres apart or on another edge is built", "[Voronoi][Regression]")
+TEST_CASE("Looking for the medial axis of an outline with vertices nanometres apart or on another edge does not throw", "[Voronoi][Regression]")
 {
     const Polygon outline = GENERATE(Polygon({ { 11767989, 9972921 }, { 11778117, 9966979 }, { 11778119, 9966978 } }),
         voronoi_repaired_outline);

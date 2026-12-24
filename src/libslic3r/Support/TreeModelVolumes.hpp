@@ -146,6 +146,11 @@ public:
      */
     const Polygons& getWallRestriction(coord_t radius, LayerIndex layer_idx, bool min_xy_dist) const;
     /*!
+     * \brief The support blockers by layer from the first, with the areas of the bed kept free of support, all of which
+     * the collision holds as it holds the model.
+     */
+    const std::vector<Polygons>& getSupportBlockers() const { return m_anti_overhang; }
+    /*!
      * \brief Round \p radius upwards to either a multiple of m_radius_sample_resolution or a exponentially increasing value
      *
      *	It also adds the difference between the minimum xy distance and the regular one.

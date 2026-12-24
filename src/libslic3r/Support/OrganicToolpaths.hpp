@@ -69,15 +69,19 @@ Polylines organic_interface_gap_paths(const ExPolygon &region, const Polygons &m
 
 // The area a bead of the scaled width covers around its axis, with round ends.
 Polygons organic_bead(const Polyline &axis, double width);
+// And of the paths thick_polyline_to_multi_path() makes of a middle, to within .05 mm of their widths.
+Polygons organic_bead(const ThickPolyline &middle);
 
 // The beads along the middle of the parts of Organic bodies the walls do not go round, with the widths they are printed
 // with, their spacing: a wall cannot go round a part narrower than two lines without running back over its own bead.
 // axis_regions are the regions half a line inside the bodies, which the first walls go round, and are left the parts of
-// them the walls go round. A bead is a line wide at least where the body is a line wide, and on a strip narrower than
-// a line it is wider than the strip by strip_widening at most, and as wide as the strip if strip_widening is not
-// positive.
+// them the walls go round. A bead is as wide as the part, but on a strip narrower than a line wider than the strip by
+// strip_widening at most, up to a line, if that is positive.
 ThickPolylines organic_body_middles(const Polygons &bodies, ExPolygons &axis_regions, coord_t width,
     coordf_t strip_widening);
+// Of the middles of one part, drop those shorter than their beads are wide that lie in what the longer ones print. What
+// the dropped ones leave uncovered has an area smaller than bare, all of them together.
+void organic_drop_covered_branches(ThickPolylines &middles, double bare);
 
 // Polygons with their bounding boxes, to clip a part only against those near it: a layer of support has thousands of
 // parts, the loops of the trees inside its bodies, and clipping each against all the material of the layer would make
@@ -97,21 +101,29 @@ struct NearPolygons
     bool touch(const Polygons &part) const;
 };
 
-// The outlines of the islands of a sparse roof its pattern laid no path on, half a line inside them. The lines of the
-// pattern stand on one grid for the whole layer, and an island narrower than their spacing, such as the disc of a
-// single tip, may lie between them. An outline shorter than a line is a dot and is left out.
+// The outlines of the islands of a sparse roof its pattern laid no path on, a little less than half a line inside them.
+// The lines of the pattern stand on one grid for the whole layer, and an island narrower than their spacing, such as
+// the disc of a single tip, may lie between them. An outline shorter than a line is a dot and is left out.
 Polylines organic_missed_outlines(const ExPolygons &islands, const ExtrusionEntityCollection &pattern,
     const Flow &flow);
 
 // The parts of a wall axis outside the axes already covered by fill, without dashes: covered
-// stretches shorter than the bead width stay in the wall, and interior uncovered pieces shorter
-// than it are left to the fill. The parts of a loop that meet at its seam are one piece.
+// stretches shorter than the bead width stay in the wall, but not the whole of an axis that short,
+// and interior uncovered pieces shorter than it are left to the fill. The parts of a loop that meet
+// at its seam are one piece.
 Polylines organic_uncovered_wall_parts(const Polyline &axis, const Polygons &covered_axes, coord_t width);
 
 // The parts of a wall axis inside and outside region. A stretch shorter than min_length between two
 // parts on the other side joins them, so that the wall does not change its role for a dot. The
 // parts of a loop that meet at its seam are one piece.
 std::pair<Polylines, Polylines> organic_split_wall_axis(const Polyline &axis, const Polygons &region, coord_t min_length);
+
+// The islands of a sparse interface that a wall of the body, width wide, covers and runs on past: no wider than a line
+// and a half, however long, and covered to within a quarter of a line. Printed by itself such an island breaks the wall
+// for a bead in its place. One that holds the whole of a wall, as the tip of a thin branch does, is no such island, and
+// one that shares area with keep is left out.
+Polygons organic_islands_in_walls(const Polygons &islands, const ExtrusionEntityCollection &walls, const Polygons &keep,
+    coord_t width);
 
 // The outlines of footing near box, to be offset by delta with join as the whole of footing is offset farther inside
 // the box than the offset reaches from an outline, delta or mitered DefaultMiterLimit times delta: each edge of them
@@ -193,9 +205,15 @@ bool organic_support_final_check_ends_with_flushing(const PrintObject &object);
 // the tool plan picks, and stands where any nozzle delivers material on it.
 bool organic_flushing_changes_top_footing(const PrintObject &object);
 // The warning that the Organic support of object stands on nothing in places, naming the object and the first heights
-// of PrintObject::organic_support_heights(), or none where it keeps none.
+// of PrintObject::organic_support_heights(), and how many places there are where it has more heights, or none where it
+// keeps none.
 std::string organic_support_warning_message(const PrintObject &object);
+// heights holds a height for each place that stands on nothing.
 void organic_update_support_warning(PrintObject &object, std::vector<coordf_t> heights);
+// Adds the heights found for one copy of an object to those found for others, both going up. The copies share the
+// support: a place counts once, however many of them it stands on nothing over, so of the copies the one with the most
+// places at a height counts there.
+void organic_add_copy_heights(std::vector<coordf_t> &heights, const std::vector<coordf_t> &copy_heights);
 // The warning of an Organic support loaded with its object, which keeps none: what stands on nothing is found again as
 // generating the support finds it, after dropping its crumbs.
 void organic_update_loaded_support_warning(PrintObject &object);
@@ -233,12 +251,14 @@ double organic_sliver_area(const PrintObject &object);
 // Drop the crumbs of the support of an object, the islands of its extrusions smaller than max_area standing on nothing,
 // as floating_support_islands() finds them, going up so that a crumb standing on a crumb goes too. Bed-only base
 // appendages that carry no contact before joining rooted support can also be dropped, and so can the dots of a hollow
-// base, base paths no longer than they are wide, whose axis lies over nothing. Returning unloaded walls are shortened while
-// preserving wall continuity. Returns the number of removed islands, dots and trimmed paths. With floating,
+// base, base paths no longer than they are wide, whose axis lies over nothing, and its stubs, base paths up to three
+// times as long that hang loose beside a wall where nothing needs them. Returning unloaded walls are shortened while
+// preserving wall continuity. Returns the number of removed islands, dots, stubs and trimmed paths. With floating,
 // also appends what is left standing on nothing as floating_support_islands(object, max_area) would find it, without
 // going over the layers again. With read_model, also tells whether it looked for the paths of the model near the support,
 // which it does only where some support stands on no support below and the model lies near it: else other paths of the
-// model, which keep within its slices, cannot change what it does.
+// model, which keep within its slices, cannot change what it does. Where they may not, contoured in Z, fuzzy or of the
+// sacrificial layer over a counterbore, any look at the model counts.
 size_t remove_floating_support_crumbs(PrintObject &object, double max_area, std::vector<coordf_t> *floating = nullptr,
     bool *read_model = nullptr);
 
@@ -248,10 +268,10 @@ size_t remove_floating_support_crumbs(PrintObject &object, double max_area, std:
 Polylines organic_splice_loops_into_walls(Polylines &walls, Polylines loops, coord_t width);
 
 // Organic, with a hollow base and the number of walls chosen by the area of a body: going up, mark the bodies of the base
-// layers that get a second wall in SupportGeneratorLayer::double_walls, those large enough on the bed or the first layer
-// and those whose second wall lies on a second wall below. A body's area alone flickers around the threshold from layer
-// to layer, and a second wall over a body of one wall below prints in the air. throw_on_cancel, if set, is called at
-// each layer.
+// layers that get a second wall in SupportGeneratorLayer::double_walls, those large enough on the bed, the first layer
+// or no body at all, as on the model, and those whose second wall lies on a second wall below. A body's area alone
+// flickers around the threshold from layer to layer, and a second wall over a body of one wall below prints in the air.
+// throw_on_cancel, if set, is called at each layer.
 void organic_mark_double_walls(const SupportGeneratorLayersPtr &base_layers, const SupportParameters &support_params,
     const std::function<void()> &throw_on_cancel = {});
 

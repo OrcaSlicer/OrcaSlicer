@@ -14308,6 +14308,15 @@ void Plater::priv::actualize_slicing_warnings(const PrintBase &print)
     }
     ids.emplace_back(print.id());
     std::sort(ids.begin(), ids.end());
+    // Of the Organic warnings of the other plates, those still open are closed below. Forget them, so that
+    // restore_organic_support_warnings() shows them again, but not the ones the user closed.
+    const int organic_warning = PrintStateBase::SlicingOrganicSupportWarning;
+    current_warnings.erase(std::remove_if(current_warnings.begin(), current_warnings.end(),
+        [this, &ids, organic_warning](const auto &entry) {
+            const ObjectID id(entry.second);
+            return entry.first.message_id == organic_warning && ! std::binary_search(ids.begin(), ids.end(), id) &&
+                notification_manager->has_slicing_warning_notification(id, organic_warning);
+        }), current_warnings.end());
     notification_manager->remove_slicing_warnings_of_released_objects(ids);
     notification_manager->set_all_slicing_warnings_gray(true);
     restore_organic_support_warnings();
@@ -14346,6 +14355,15 @@ void Plater::priv::restore_organic_support_warnings()
             ++it;
     }
     for (const auto &status : statuses) {
+        // Listed with the same words but not open: the user closed it. clear_warnings() empties the list with the
+        // notifications, so a new slice shows it again.
+        const bool listed = std::any_of(current_warnings.begin(), current_warnings.end(), [&status](const auto &entry) {
+            return entry.second == status.warning_object_id.id && entry.first.message == status.text &&
+                entry.first.message_id == PrintStateBase::SlicingOrganicSupportWarning;
+        });
+        if (listed && ! notification_manager->has_slicing_warning_notification(status.warning_object_id,
+                PrintStateBase::SlicingOrganicSupportWarning))
+            continue;
         SlicingStatusEvent event(EVT_SLICING_UPDATE, 0, status);
         on_slicing_update(event);
     }
