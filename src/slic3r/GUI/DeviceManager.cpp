@@ -127,15 +127,6 @@ float string_to_float(const std::string& str_value) {
     return value;
 }
 
-int get_tray_id_by_ams_id_and_slot_id(int ams_id, int slot_id)
-{
-    if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-        return ams_id;
-    } else {
-        return ams_id * 4 + slot_id;
-    }
-}
-
 namespace {
 
 // Stringing-prone filament IDs per nozzle-diameter bucket.
@@ -4730,9 +4721,16 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                     pa_calib_result.confidence = 0;
                                 }
 
-                                if (this->is_support_new_auto_cali_method)
-                                    pa_calib_result.tray_id = get_tray_id_by_ams_id_and_slot_id(pa_calib_result.ams_id, pa_calib_result.slot_id);
-                                else
+                                if (this->is_support_new_auto_cali_method) {
+                                    const auto id = std::to_string(pa_calib_result.ams_id);
+                                    const auto* ams = m_fila_system->GetAmsById(id);
+                                    if (is_vt_slot_id(id))
+                                        pa_calib_result.tray_id = pa_calib_result.ams_id;
+                                    else if (ams && ams->IsRackAms())
+                                        pa_calib_result.tray_id = ams->GetTrayId(pa_calib_result.slot_id);
+                                    else
+                                        pa_calib_result.tray_id = pa_calib_result.ams_id * 4 + pa_calib_result.slot_id;
+                                } else
                                     pa_calib_result.tray_id = (*it)["tray_id"].get<int>();
 
                                 if (check_pa_result_validation(pa_calib_result))

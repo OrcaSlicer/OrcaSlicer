@@ -369,7 +369,10 @@ int DevFilaSystem::GetExtruderIdByAmsId(const std::string& ams_id) const
     {
         return it->second->GetExtruderId();
     }
-    else if (stoi(ams_id) == VIRTUAL_TRAY_MAIN_ID)
+    if (m_owner && m_owner->GetNozzleSystem()->IsRackOnSoleExtruder() && m_owner->get_vt_slot(ams_id))
+        return MAIN_EXTRUDER_ID;
+
+    if (stoi(ams_id) == VIRTUAL_TRAY_MAIN_ID)
     {
         return MAIN_EXTRUDER_ID;
     }

@@ -542,6 +542,47 @@ TEST_CASE("A direct-connected rack on a printer with two extruders does not hold
     CHECK(obj.GetNozzleSystem()->GetRackLogicExtruderId() == LOGIC_R_EXTRUDER_ID);
 }
 
+TEST_CASE("External spools on a single-extruder rack share its extruder", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    parse_device_report(obj, json::parse(k_rack_docked_report));
+    REQUIRE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+    obj.vt_slot.emplace_back("254");
+    obj.vt_slot.emplace_back("248");
+    CHECK(obj.GetFilaSystem()->GetExtruderIdByAmsId("254") == MAIN_EXTRUDER_ID);
+    CHECK(obj.GetFilaSystem()->GetExtruderIdByAmsId("248") == MAIN_EXTRUDER_ID);
+
+    MachineObject dual(nullptr, nullptr, "test", "dual", "127.0.0.1");
+    dual.vt_slot.emplace_back("254");
+    CHECK(dual.GetFilaSystem()->GetExtruderIdByAmsId("254") == DEPUTY_EXTRUDER_ID);
+}
+
+TEST_CASE("Adjacent rack AMS units keep distinct tray addresses above bit 31", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    const auto report = json::parse(R"({"ams":{"ams_exist_bits":"6000","tray_exist_bits":"203000000000","ams":[
+        {"id":"32","info":"240002006","tray":[{"id":"4"},{"id":"8"}]},
+        {"id":"33","info":"240002007","tray":[{"id":"0"},{"id":"8"}]}]}})");
+    auto system = obj.GetFilaSystem();
+    DevFilaSystemParser::ParseV1_0(report, &obj, system.get(), false);
+    const auto* first = system->GetAmsById("32");
+    const auto* second = system->GetAmsById("33");
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    CHECK(first->GetTrayId(4) == 32);
+    CHECK(first->GetTrayId(8) == 36);
+    CHECK(second->GetTrayId(0) == 37);
+    CHECK(second->GetTrayId(8) == 45);
+    REQUIRE(first->GetTray("4") != nullptr);
+    REQUIRE(first->GetTray("8") != nullptr);
+    REQUIRE(second->GetTray("0") != nullptr);
+    REQUIRE(second->GetTray("8") != nullptr);
+    CHECK_FALSE(first->GetTray("4")->is_exists);
+    CHECK(first->GetTray("8")->is_exists);
+    CHECK(second->GetTray("0")->is_exists);
+    CHECK(second->GetTray("8")->is_exists);
+}
+
 TEST_CASE("The slots of a rack AMS have tray ids of their own", "[DevFilaSystem]")
 {
     // The send dialog labels a rack AMS tray by its slot: it looks the tray id up in the tray index map.
