@@ -54,6 +54,7 @@ private:
     size_t             count = 0;
     wxString           group;
     bool               need_sync  = false;
+    int                measured_parent_width = -1; // The list is as wide as its parent, see messureSize()
     int                selection  = -1;
     int                hover_item = -1;
 
