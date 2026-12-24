@@ -527,3 +527,61 @@ TEST_CASE("Arachne removes a near-square island's short bead unless asked to kee
     const coord_t         side = scaled<coord_t>(0.9);
     CHECK(setup.printed_lines(rectangle(side, side + side / 20)).empty());
 }
+
+namespace {
+Polygons single_wall_inner_contour(const Polygons &outline, float angle)
+{
+    constexpr float layer_height = 0.08f;
+    const coord_t   spacing      = scaled<coord_t>(Flow::rounded_rectangle_extrusion_spacing(0.42f, layer_height));
+
+    WallToolPathsParams params;
+    params.min_bead_width                   = 0.34f;
+    params.min_feature_size                 = 0.1f;
+    params.wall_transition_length           = 0.4f;
+    params.wall_transition_filter_deviation = 0.1f;
+    params.wall_transition_angle            = angle;
+    params.is_top_or_bottom_layer           = true;
+
+    WallToolPaths walls(outline, spacing, spacing, 1, 0, layer_height, params);
+    return walls.getInnerContour();
+}
+
+} // anonymous namespace
+
+TEST_CASE("Arachne closes the inner contour where a pair of walls fills the gap", "[Arachne][Regression]")
+{
+    const Polygons outline{
+        Polygon{{10000000, 9000000}, {8800000, 8550000}, {8000000, 10000000}, {7900000, 8850000}, {5000000, 8500000}, {8000000, 0}},
+        Polygon{{7000000, 7000000}, {7850000, 7700000}, {7900000, 7600000}}};
+
+    const Polygons inner = single_wall_inner_contour(outline, 10.f);
+    CHECK(contains(inner, Point::new_scale(7.5, 5.)));
+    CHECK_FALSE(contains(inner, Point::new_scale(7.58, 7.43)));
+}
+
+TEST_CASE("Arachne preserves infill around a hole near a concave boundary", "[Arachne][Regression]")
+{
+    const Polygon outer{
+        {7445394, 8896517}, {7593404, 10000000}, {5000000, 10000000}, {5000000, 8514146}, {5108408, 8490490},
+        {5157385, 8460046}, {5177213, 8404095}, {5158427, 8349326}, {5000000, 8150293}, {5000000, 4000000},
+        {10000000, 4000000}, {10000000, 8850235}, {9909884, 8817097}, {9660783, 8817097}, {9544672, 8858294},
+        {9481522, 8963419}, {9352619, 9620020}, {9331103, 9655520}, {9271066, 9664020}, {9240885, 9635980},
+        {8994687, 9100159}, {8793607, 8532623}, {8207350, 9752238}, {8170190, 9775740}, {8144693, 9766190},
+        {8131072, 9739788}, {8042564, 8931246}, {7972385, 8853384}, {7922543, 8835177}, {7540868, 8768932},
+        {7467605, 8814691}};
+    Polygon hole{
+        {8074911, 5995194}, {7808769, 5996667}, {7398643, 6086636}, {6859772, 6317528}, {6154649, 6738030},
+        {6099767, 6813318}, {6110526, 6907800}, {6321560, 7095082}, {6509037, 7230483}, {6902769, 7457081},
+        {7322590, 7625254}, {7769226, 7735317}, {7838471, 7723778}, {7885370, 7669797}, {7887097, 7598566},
+        {7796983, 7463580}, {7705120, 7262161}, {7683909, 7165210}, {7684029, 6975634}, {7733417, 6794022},
+        {7823152, 6620243}, {7943617, 6454892}, {8240849, 6150324}, {8265756, 6101578}, {8251402, 6046652},
+        {8205246, 6016107}};
+
+    const auto [angle, shift] = GENERATE(table<float, double>({{10.f, 0.}, {20.f, 0.}, {10.f, -0.05}}));
+    CAPTURE(angle, shift);
+    hole.translate(Point::new_scale(0., shift));
+    const Polygons inner = single_wall_inner_contour({outer, hole}, angle);
+    CHECK(contains(inner, Point::new_scale(7.5, 5.)));
+    CHECK(contains(inner, Point::new_scale(6.5, 8.3)));
+    CHECK_FALSE(contains(inner, Point::new_scale(7., 6.8)));
+}
