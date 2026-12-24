@@ -1253,7 +1253,7 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
 
         // render comment
         if (!line.comment.empty()) {
-            if (!line.command.empty())
+            if (!line.command.empty() || !line.parameters.empty()) // ORCA
                 ImGui::SameLine(0.0f, 0.0f);
             ImGui::PushStyleColor(ImGuiCol_Text, COMMENT_COLOR);
             imgui.text(line.comment);
