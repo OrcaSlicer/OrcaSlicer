@@ -1147,7 +1147,10 @@ On the LAN the agent takes the first `ipcam.streams` entry whose mode it knows (
 and a diff without it changes nothing ([`streams` entries](../OPCP/opcp/08-camera.md#streams-entries)).
 Playback starts when the user presses play and stops when the view is hidden or stopped or the URL or mode
 changes; a failed stream is not reopened on its own. A snapshot stream that loads no frame for 5 s stops
-and shows the failure instead of staying on "Playing...". The camera's orientation comes from the same
+and shows the failure instead of staying on "Playing...". A stream that cannot be opened or read, or whose
+URL has no scheme, stops with "Failed to load the camera stream."; when the agent advertises no playable
+stream, the camera view shows "No camera stream is available from this printer." and disables its play
+button. The camera's orientation comes from the same
 reports: `ipcam.flip_h`, `flip_v` and `rotation` are read per printer, a full snapshot that carries
 `ipcam` resets the three, and a diff applies only the keys it carries
 ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). The view turns each frame clockwise
@@ -1184,11 +1187,12 @@ A printer selected through the Cloud always plays over WebRTC, on the connection
   itself when the download ends.
 - A refused sign-in ends the view with "OrcaCloud refused access to the camera." and no retry of its own. The
   camera never signs the user out.
+- No frame within about 40 s after the start, or after a pause, ends the view with "The printer's camera is
+  not sending any video." and no retry of its own; pressing play tries again.
 - A failed view is retried on its own, waiting 5 s longer after each failure in a row, unless the printer
-  is busy, its camera is turned off or the sign-in was refused.
+  is busy, its camera is turned off, the sign-in was refused or no video arrived.
   The app-config key `liveview`/`auto_retry` set to `false` turns the retries off.
-- At most four frames wait for decoding, and frames under 33 ms apart are skipped. No frame within about 16 s
-  after the start, or after a pause, fails the view.
+- At most four frames wait for decoding, and frames under 33 ms apart are skipped.
 
 ## OrcaCloud
 
