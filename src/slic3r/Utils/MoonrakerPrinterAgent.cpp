@@ -2846,8 +2846,8 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
 
     // Estimated from the slicer's estimate and display_status.progress, which M73 sets, when both are known; else from
     // the time spent printing and the file progress, as the web frontends do. total_duration less print_duration is
-    // the time spent paused or preparing, not the time left. The file progress runs well ahead of the time on a file
-    // whose start is long moves, as a purge line, so the estimate is preferred.
+    // the time spent paused or preparing, not the time left. A purge counts as time spent printing while the file
+    // progress stands still, which would make the time left climb, so the estimate is preferred.
     if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("print_duration") &&
         status_cache["print_stats"]["print_duration"].is_number() && status_cache.contains("virtual_sdcard") &&
         status_cache["virtual_sdcard"].contains("progress") && status_cache["virtual_sdcard"]["progress"].is_number()) {
