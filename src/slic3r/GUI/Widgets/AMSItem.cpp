@@ -532,10 +532,14 @@ void AMSrefresh::UpdateInfo(std::string ams_id, Caninfo info)
     m_info   = info;
 
     if (!m_ams_id.empty() && !m_can_id.empty()) {
+        DeviceManager* dev = wxGetApp().getDeviceManager();
+        MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+        const DevAms*  ams = obj ? obj->GetFilaSystem()->GetAmsById(m_ams_id) : nullptr;
         auto aid = atoi(m_ams_id.c_str());
         auto tid = atoi(m_can_id.c_str());
-        auto tray_id = aid * 4 + tid;
-        m_refresh_id = wxGetApp().transition_tridid(tray_id);
+        // A rack AMS has tray ids of its own.
+        auto tray_id = ams && ams->IsRackAms() ? ams->GetTrayId(tid) : aid * 4 + tid;
+        m_refresh_id = wxGetApp().transition_tridid(tray_id, obj);
     }
 
     Refresh();
@@ -4143,7 +4147,7 @@ wxString FeedDirectionDialog::calcTrayName(MachineObject* obj, const std::string
         return wxString();
     }
 
-    return wxGetApp().transition_tridid(tray_id);
+    return wxGetApp().transition_tridid(tray_id, obj);
 }
 
 void FeedDirectionDialog::SetExtruderMapping(MachineObject* obj,

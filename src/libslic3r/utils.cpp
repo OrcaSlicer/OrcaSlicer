@@ -526,24 +526,30 @@ void set_log_path_and_level(const std::string& file, unsigned int level)
 
 	//BBS log file at C:\\Users\\[yourname]\\AppData\\Roaming\\OrcaSlicer\\log\\[log_filename].log
 	auto log_folder = boost::filesystem::path(g_data_dir) / "log";
-	if (!boost::filesystem::exists(log_folder)) {
-		boost::filesystem::create_directory(log_folder);
+	boost::system::error_code log_folder_ec;
+	if (!boost::filesystem::exists(log_folder, log_folder_ec)) {
+		boost::filesystem::create_directories(log_folder, log_folder_ec);
 	}
-	auto full_path = (log_folder / file).make_preferred();
-
-	g_log_sink = boost::log::add_file_log(
-		keywords::file_name = full_path.string() + ".%N",
-		keywords::rotation_size = 100 * 1024 * 1024,
-		keywords::format =
-		(
-			expr::stream
-			<< "[" << expr::attr< logging::trivial::severity_level >("Severity") << "]\t"
-			<< expr::format_date_time< boost::posix_time::ptime >("TimeStamp", "%Y-%m-%d %H:%M:%S.%f")
-			<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
-			<< ":" << expr::smessage
-		),
-		keywords::auto_flush = true
-	);
+	if (log_folder_ec) {
+		BOOST_LOG_TRIVIAL(error) << "cannot create the log directory " << log_folder.string() << ": " << log_folder_ec.message();
+	} else {
+		auto full_path = (log_folder / file).make_preferred();
+		g_log_sink = boost::log::add_file_log(
+			keywords::file_name = full_path.string() + ".%N",
+			keywords::rotation_size = 100 * 1024 * 1024,
+			keywords::format =
+			(
+				expr::stream
+				<< "[" << expr::attr< logging::trivial::severity_level >("Severity") << "]\t"
+				<< expr::format_date_time< boost::posix_time::ptime >("TimeStamp", "%Y-%m-%d %H:%M:%S.%f")
+				<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
+				<< ":" << expr::smessage
+			),
+			keywords::auto_flush = true
+		);
+		// Drop a record the file cannot take instead of throwing out of the logging call.
+		g_log_sink->set_exception_handler([] {});
+	}
 
 	shutdown_console_logging();
 
@@ -560,6 +566,7 @@ void set_log_path_and_level(const std::string& file, unsigned int level)
 		<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
 		<< ": " << expr::smessage
 	);
+	g_console_log_sink->set_exception_handler([] {});
 	boost::log::core::get()->add_sink(g_console_log_sink);
 #endif
 

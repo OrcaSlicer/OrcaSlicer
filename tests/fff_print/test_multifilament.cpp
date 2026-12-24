@@ -2807,6 +2807,34 @@ TEST_CASE("A report that changes who assigns the tools slices the objects again"
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
 }
 
+TEST_CASE("lane_feeds makes a toolchanger follow filament_map and flush per toolhead, and slices the objects again", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/4, /*filaments=*/5);
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    print.process();
+    CHECK_FALSE(print.filament_map_assigns_tools());
+    CHECK_FALSE(print.flushes_per_toolhead());
+
+    DynamicPrintConfig wired = print.full_print_config();
+    wired.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
+    print.apply(model, wired);
+    CHECK(print.filament_map_assigns_tools());
+    CHECK(print.flushes_per_toolhead());
+    CHECK(print.topology()->own_lanes(0) == 2);
+    // The lanes pick the tools, and nothing reports that the printer takes a filament_mapping.
+    CHECK_FALSE(print.takes_filament_mapping());
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+
+    // Without the setting the lanes no longer pick the tools.
+    wired.set_deserialize_strict("lane_feeds", "");
+    print.apply(model, wired);
+    CHECK_FALSE(print.takes_filament_mapping());
+    CHECK_FALSE(print.filament_map_assigns_tools());
+    CHECK_FALSE(print.flushes_per_toolhead());
+}
+
 TEST_CASE("A printer change that changes who assigns the tools slices the objects again", "[MultiFilament]")
 {
     // The same two tools with and without Bambu's identity, so no setting differs.

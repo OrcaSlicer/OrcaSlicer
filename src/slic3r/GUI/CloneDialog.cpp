@@ -82,8 +82,10 @@ CloneDialog::CloneDialog(wxWindow *parent)
     });
 
     dlg_btns->GetOK()->Bind(wxEVT_BUTTON, [this, dlg_btns, v_sizer](wxCommandEvent &e) {
+        // On macOS Disable() doesn't fire wxEVT_KILL_FOCUS, so commit the typed count here.
+        m_count_spin->SetValue(m_count_spin->GetTextCtrl()->GetValue());
 
-        m_count_spin->Disable(); // also ensures input box value applied with wxEVT_KILL_FOCUS
+        m_count_spin->Disable();
         m_arrange_cb->Disable();
 
         m_count = m_count_spin->GetValue();
