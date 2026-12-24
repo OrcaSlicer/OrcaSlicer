@@ -19,6 +19,7 @@
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include <wx/panel.h>
 #include <wx/scrolwin.h>
+#include <wx/settings.h>
 #include <vector>
 #include <utility>
 #include <unordered_set>
@@ -29,6 +30,9 @@
 #include <map>
 #include <wx/sizer.h>
 #include "libslic3r/PrintConfig.hpp"
+#ifdef __WXGTK__
+#include <gtk/gtk.h>
+#endif
 #include <wx/anybutton.h>
 #include "slic3r/GUI/wxExtensions.hpp"
 #include <boost/log/trivial.hpp>
@@ -347,6 +351,10 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
     auto results_window = new wxScrolledWindow(m_grid_panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL);
     results_window->SetBackgroundColour(*wxWHITE);
     results_window->SetScrollRate(COLUMN_GAP, 0);
+#ifdef __WXGTK__
+    // GTK hides an overlay scroll bar until the mouse is over it, so results outside the view are easy to miss.
+    gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(results_window->m_widget), FALSE);
+#endif
     auto results_sizer = new wxBoxSizer(wxHORIZONTAL);
 
     m_is_all_failed = true;
@@ -473,9 +481,14 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
     }
 
     results_window->SetSizer(results_sizer);
-    const wxSize results_size = results_sizer->CalcMin();
+    wxSize results_size = results_sizer->CalcMin();
     const int results_max_width = MIN_CALIBRATION_PAGE_WIDTH - grid_sizer->CalcMin().GetWidth();
-    results_window->SetMinSize({ std::min(results_size.GetWidth(), results_max_width), results_size.GetHeight() });
+    if (results_size.GetWidth() > results_max_width) {
+        // the scroll bar and the gap above it take their height from the window, which would squash the fields
+        results_size.SetWidth(results_max_width);
+        results_size.IncBy(0, std::max(0, wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, results_window)) + FromDIP(5));
+    }
+    results_window->SetMinSize(results_size);
     grid_sizer->Add(results_window);
 
     m_grid_panel->SetSizer(grid_sizer, true);
