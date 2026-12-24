@@ -375,7 +375,7 @@ void LaneFeedsDialog::build_canvas()
         text_width = std::max(text_width, m_canvas->GetTextExtent(feed_name(feed)).x);
     m_canvas->SetFont(Label::Head_13);
     const int title_width = m_canvas->GetTextExtent(format_wxstr(_L("Lane %1%"), MAXIMUM_EXTRUDER_NUMBER)).x;
-    m_card_width          = std::max(text_width + FromDIP(48), title_width + FromDIP(40));
+    m_card_width          = std::max(text_width + FromDIP(48), title_width + FromDIP(12));
 
     auto *root = new wxBoxSizer(wxVERTICAL);
     m_lane_row = new wxBoxSizer(wxHORIZONTAL);
@@ -429,9 +429,9 @@ void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
             sizer->Add(icon, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, FromDIP(4));
         }
         sizer->Add(new Label(card.box, Label::Head_13, name), 0, wxALIGN_CENTER_HORIZONTAL);
-        card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+        card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE);
         card.lanes->SetForegroundColour(DIMMED_TEXT_COLOR);
-        card.lanes->SetMinSize(wxSize(m_card_width - FromDIP(8), card.lanes->GetTextExtent("0").y));
+        card.lanes->SetMinSize(wxSize(m_card_width - FromDIP(4), card.lanes->GetTextExtent("0").y));
         sizer->Add(card.lanes, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP | wxBOTTOM, FromDIP(4));
         sizer->AddSpacer(FromDIP(4));
         card.box->SetSizer(sizer);
@@ -502,15 +502,13 @@ void LaneFeedsDialog::add_lane_card()
     for (const LaneFeed &feed : m_choices)
         card.feed->Append(feed_name(feed));
 
-    auto *title = new wxBoxSizer(wxHORIZONTAL);
-    title->Add(card.title, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
-    title->Add(card.remove, 0, wxALIGN_CENTER_VERTICAL);
-    auto *feed_row = new wxBoxSizer(wxHORIZONTAL);
-    feed_row->Add(card.warning, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
-    feed_row->Add(card.feed, 1);
+    auto *remove_row = new wxBoxSizer(wxHORIZONTAL);
+    remove_row->Add(card.warning, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+    remove_row->Add(card.remove, 0, wxALIGN_CENTER_VERTICAL);
     auto *sizer = new wxBoxSizer(wxVERTICAL);
-    sizer->Add(title, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
-    sizer->Add(feed_row, 0, wxEXPAND | wxALL, FromDIP(6));
+    sizer->Add(card.title, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(6));
+    sizer->Add(remove_row, 0, wxALIGN_CENTER_HORIZONTAL);
+    sizer->Add(card.feed, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(6));
     card.box->SetSizer(sizer);
     card.box->SetMinSize(wxSize(m_card_width, sizer->GetMinSize().y));
 
@@ -628,7 +626,9 @@ void LaneFeedsDialog::update_cards()
                 numbers.push_back(int(i) + 1);
         // TRN %1% is a list of lane numbers, such as "1-4, 7".
         const wxString text = numbers.empty() ? wxString() : format_wxstr(_L_PLURAL("Lane %1%", "Lanes %1%", int(numbers.size())), lane_numbers_text(numbers));
-        card.lanes->SetLabel(text);
+        const int      count = int(numbers.size());
+        const bool     fits  = card.lanes->GetTextExtent(text).x <= card.lanes->GetMinSize().x;
+        card.lanes->SetLabel(fits ? text : format_wxstr(_L_PLURAL("%1% lane", "%1% lanes", count), count));
         if (text.empty())
             card.lanes->UnsetToolTip();
         else
@@ -710,7 +710,7 @@ bool LaneFeedsDialog::fit_to_content()
     wxSize       size = content;
     if (content.x > most.x)
         size.y += wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, this);
-    size.IncTo(FromDIP(wxSize(860, 360)));
+    size.IncTo(FromDIP(wxSize(880, 360)));
     size.DecTo(most);
     // The card area never shrinks, so the buttons stay in place while lanes are removed.
     size.IncTo(m_card_area);
