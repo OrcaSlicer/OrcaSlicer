@@ -2933,6 +2933,10 @@ void TreeSupport::drop_nodes()
     const double angle = config.tree_support_branch_angle.value * M_PI / 180.;
     const int wall_count = std::max(1, config.tree_support_wall_count.value);
     double tan_angle = tan(angle); // when nodes are thick, they can move further. this is the max angle
+    // Branches steer towards their neighbours at the preferred angle, and avoid the model at the full
+    // branch angle. 0, or anything at or above the branch angle, merges at the full branch angle.
+    const double preferred_angle = config.tree_support_preferred_branch_angle.value * M_PI / 180.;
+    const double tan_angle_merge = (preferred_angle > 0 && preferred_angle < angle) ? tan(preferred_angle) : tan_angle;
     const coordf_t max_move_distance = (angle < M_PI / 2) ? (coordf_t)(tan_angle * layer_height)*wall_count : std::numeric_limits<coordf_t>::max();
     const double max_move_distance2 = max_move_distance * max_move_distance;
     const size_t tip_layers = base_radius / layer_height; //The number of layers to be shrinking the circle to create a tip. This produces a 45 degree angle.
@@ -2951,6 +2955,10 @@ void TreeSupport::drop_nodes()
         double move_dist = node->max_move_dist;
         if (power == 2) move_dist = SQ(move_dist);
         return move_dist;
+    };
+    // The distance a node moves in one layer while it steers towards its neighbours.
+    auto get_merge_move_dist = [&get_max_move_dist, tan_angle_merge](const SupportNode *node) {
+        return std::min(get_max_move_dist(node), tan_angle_merge * node->height);
     };
 
     std::vector<LayerHeightData> &layer_heights = m_ts_data->layer_heights;
@@ -3331,7 +3339,7 @@ void TreeSupport::drop_nodes()
 
                         coordf_t branch_bottom_radius = calc_radius(node.dist_mm_to_top + node.print_z);
                         coordf_t neighbour_bottom_radius = calc_radius(neighbour_node->dist_mm_to_top + neighbour_node->print_z);
-                        double max_converge_distance = tan_angle * (p_node->print_z - DO_NOT_MOVER_UNDER_MM) + std::max(branch_bottom_radius, neighbour_bottom_radius);
+                        double max_converge_distance = tan_angle_merge * (p_node->print_z - DO_NOT_MOVER_UNDER_MM) + std::max(branch_bottom_radius, neighbour_bottom_radius);
                         if (dist2_to_neighbor > max_converge_distance * max_converge_distance) continue;
 
                         if (is_line_cut_by_contour(node.position, neighbour)) continue;
@@ -3345,10 +3353,11 @@ void TreeSupport::drop_nodes()
                     if (!is_strong)
                         move_to_neighbor_center = sum_direction;
                     else {
-                        if (vsize2_with_unscale(sum_direction) <= get_max_move_dist(p_node, 2)) {
+                        const double merge_move_dist = get_merge_move_dist(p_node);
+                        if (vsize2_with_unscale(sum_direction) <= SQ(merge_move_dist)) {
                             move_to_neighbor_center = sum_direction;
                         } else {
-                            move_to_neighbor_center = normal(sum_direction, scale_(get_max_move_dist(p_node)));
+                            move_to_neighbor_center = normal(sum_direction, scale_(merge_move_dist));
                         }
                     }
                 }
@@ -3400,7 +3409,7 @@ void TreeSupport::drop_nodes()
                 else if (dist2_to_outer > 0)
                     movement = normal(direction_to_outer, scale_(get_max_move_dist(&node)));
                 else
-                    movement = normal(move_to_neighbor_center, scale_(get_max_move_dist(&node)));
+                    movement = normal(move_to_neighbor_center, scale_(get_merge_move_dist(&node)));
 
                 next_layer_vertex += movement;
 
