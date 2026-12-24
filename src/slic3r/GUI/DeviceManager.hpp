@@ -827,9 +827,9 @@ public:
 
     /*target from Studio-SwitchBoard, default to INVALID_NOZZLE_ID if no switching control from PC*/
     int targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
-    // Whether a job keeps the Device tab from switching tools. An OPCP printer refuses a switch while a
-    // job is in progress, paused included (OPCP 05, print.select_extruder); another printer takes one
-    // while its job is paused.
+    // Whether a job keeps the Device tab from switching tools. A printer refuses a switch while a job is
+    // in progress, paused included, because a job that resumes on another tool is spoiled
+    // (OPCP 05, print.select_extruder).
     [[nodiscard]] bool job_blocks_tool_switch();
     // Whether the Device tab offers to switch tools: an OPCP printer takes print.select_extruder only
     // when its manifest says support_tool_select.

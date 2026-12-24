@@ -5706,7 +5706,7 @@ void StatusPanel::on_nozzle_selected(wxCommandEvent &event)
                 m_generic_nozzle_selector->SetSelection(current_selection);
             return;
         }
-        /*Enable switch head while printing is paused STUDIO-9789*/
+        // A job in progress blocks the switch, paused included.
         if (obj->job_blocks_tool_switch() ||
             obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE || nozzle_change_in_progress) {
             MessageDialog dlg(nullptr, _L("The printer is busy with another print job."), _L("Error"), wxICON_WARNING | wxOK);
