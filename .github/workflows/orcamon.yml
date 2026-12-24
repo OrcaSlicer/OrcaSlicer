@@ -48,12 +48,16 @@ permissions: {}
 
 jobs:
   gate:
+    # Of the comments, only /bot orcamon commands and the reporter's own on an open issue: the bot comes
+    # back when the reporter gives it something new to test, or needs its help.
     if: >-
       github.repository == 'OrcaSlicer/OrcaSlicer' &&
-      (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/bot orcamon'))
+      (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/bot orcamon') ||
+      (github.event.comment.user.id == github.event.issue.user.id && github.event.issue.state == 'open' &&
+      !github.event.issue.pull_request))
     runs-on: [self-hosted, orcamon]
     permissions:
-      issues: write   # why an issue isn't for the bot, and 👀 on a command
+      issues: write   # why an issue isn't for the bot, and 👀 on a comment
     timeout-minutes: 15
     outputs:
       run: ${{ steps.gate.outputs.run }}
