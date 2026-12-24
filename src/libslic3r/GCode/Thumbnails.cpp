@@ -8,6 +8,8 @@
 #include "libslic3r/I18N.hpp"
 
 #include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <qoi/qoi.h>
 #include <cstdlib>
 #include <cstring>
