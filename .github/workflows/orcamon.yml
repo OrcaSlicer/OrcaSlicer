@@ -78,8 +78,9 @@ jobs:
     runs-on: [self-hosted, orcamon, "${{ needs.gate.outputs.os }}"]
     # One run per issue at a time. A request that comes while one waits replaces it, and the run that
     # starts handles every request no run has handled yet, so nothing is lost.
+    # A job the gate gives no run has a group of its own, so that it can't take the place of one that waits.
     concurrency:
-      group: orcamon-${{ github.event.issue.number || inputs.issue }}
+      group: orcamon-${{ needs.gate.outputs.run == 'true' && (github.event.issue.number || inputs.issue) || github.run_id }}
     permissions:
       actions: read   # the issue's conversation, from the last run's artifact
       issues: write   # the comment, labels and reactions
