@@ -25,7 +25,7 @@
 		"0x255"
 	],
 	"printable_height": "260",
-	"thumbnails": "230x110/PNG, 512x512/PNG",
+	"thumbnails": "230x110/PNG, 512x512/PNG/top",
 	"thumbnails_format": "PNG",
 	"adaptive_bed_mesh_margin": "0",
 	"auxiliary_fan": "0",
