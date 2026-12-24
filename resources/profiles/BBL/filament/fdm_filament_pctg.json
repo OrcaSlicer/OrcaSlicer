@@ -42,7 +42,8 @@
     ],
     "filament_dev_ams_drying_ams_limitations": [
         "1",
-        "0"
+        "0",
+        "2"
     ],
     "filament_dev_chamber_drying_time": [
         "12"

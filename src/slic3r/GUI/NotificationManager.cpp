@@ -2556,6 +2556,11 @@ void NotificationManager::push_preview_slow_render_notification(int fps, const s
 	push_notification_data(std::make_unique<NotificationManager::PreviewSlowRenderNotification>(data, m_id_provider, m_evt_handler, mode), 0);
 }
 
+void NotificationManager::push_lane_layout_advice_notification(const std::string& text)
+{
+	push_notification_data({ NotificationType::LaneLayoutAdvice, NotificationLevel::ImportantNotificationLevel, 0, text }, 0);
+}
+
 void NotificationManager::push_orca_sync_conflict_notification(const std::string& text,
 	int conflict_code,
 	std::function<bool(wxEvtHandler*)> pull_callback,
@@ -3640,11 +3645,6 @@ void NotificationManager::bbl_show_slice_emptylayer_notification(const std::stri
     auto notification = std::make_unique<NotificationManager::PopNotification>(data, m_id_provider, m_evt_handler);
     notification->set_Multiline(true);
     push_notification_data(std::move(notification), 0);
-}
-
-void NotificationManager::bbl_show_app_newversion_notification()
-{
-	push_notification(NotificationType::NewAppAvailable);
 }
 
 void NotificationManager::bbl_show_need_support_on_notification()

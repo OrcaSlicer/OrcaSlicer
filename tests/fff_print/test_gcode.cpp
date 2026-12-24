@@ -39,6 +39,7 @@
 #include <set>
 #include <map>
 #include <math.h>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -148,7 +149,9 @@ TEST_CASE("The pressure advance pattern defines its objects with the flavor's ow
 {
     const std::string flavor  = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"}});
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"},
+                                   {"machine_start_gcode", ";PRINT_AREA {first_layer_print_min[0]},{first_layer_print_min[1]} "
+                                                           "{first_layer_print_max[0]},{first_layer_print_max[1]}"}});
     Print print;
     Model model;
     const BoundingBoxf bed{config.option<ConfigOptionPoints>("printable_area")->values};
@@ -165,13 +168,26 @@ TEST_CASE("The pressure advance pattern defines its objects with the flavor's ow
     REQUIRE(end != std::string::npos);
     const std::string executable_block = gcode.substr(0, end);
 
-    size_t             klipper_defines = 0, named_objects = 0;
-    std::string        longest_m486;
-    std::istringstream lines(executable_block);
+    size_t                             klipper_defines = 0, named_objects = 0;
+    std::string                        longest_m486;
+    std::map<std::string, std::string> define_lines_by_name;
+    std::set<std::string>              started_names, ended_names;
+    std::istringstream                 lines(executable_block);
     for (std::string line; std::getline(lines, line);) {
-        if (line.rfind("EXCLUDE_OBJECT_DEFINE", 0) == 0)
+        // The start and stop markers write nothing after the name.
+        const auto rest_after = [&line](std::string_view prefix) -> std::optional<std::string> {
+            if (line.compare(0, prefix.size(), prefix) != 0)
+                return std::nullopt;
+            return line.substr(prefix.size());
+        };
+        if (const auto defined = rest_after("EXCLUDE_OBJECT_DEFINE NAME=")) {
+            define_lines_by_name.emplace(defined->substr(0, defined->find(' ')), line);
             ++klipper_defines;
-        else if (line.rfind("M486", 0) == 0) {
+        } else if (const auto started = rest_after("EXCLUDE_OBJECT_START NAME=")) {
+            started_names.insert(*started);
+        } else if (const auto ended = rest_after("EXCLUDE_OBJECT_END NAME=")) {
+            ended_names.insert(*ended);
+        } else if (line.rfind("M486", 0) == 0) {
             // The start and stop markers write only M486 S.
             if (line.find(" A") != std::string::npos)
                 ++named_objects;
@@ -192,12 +208,51 @@ TEST_CASE("The pressure advance pattern defines its objects with the flavor's ow
 
     CAPTURE(flavor);
     if (flavor == "klipper") {
-        CHECK(executable_block.find("EXCLUDE_OBJECT_DEFINE NAME=Orca-PA-Calibration-Test ") != std::string::npos);
-        CHECK(klipper_defines == 1);
-        for (const Label &label : labels) {
-            CAPTURE(label.name);
-            CHECK(executable_block.find("EXCLUDE_OBJECT_START NAME=" + label.name + "\n") != std::string::npos);
-            CHECK(executable_block.find("EXCLUDE_OBJECT_END NAME=" + label.name + "\n") != std::string::npos);
+        const auto join = [](const std::set<std::string> &names) {
+            std::string joined;
+            for (const std::string &name : names)
+                joined += (joined.empty() ? "" : ", ") + name;
+            return joined;
+        };
+        std::set<std::string> expected, defined_names;
+        for (const Label &label : labels)
+            expected.insert(label.name);
+        for (const auto &define : define_lines_by_name)
+            defined_names.insert(define.first);
+        // Klipper keys the definition, the start and the stop on one name, so a definition no marker
+        // uses cancels nothing.
+        CAPTURE(join(expected), join(defined_names), join(started_names), join(ended_names));
+        CHECK(defined_names == expected);
+        CHECK(started_names == expected);
+        CHECK(ended_names == expected);
+        // Catches a name defined twice, which Klipper lists twice and the set above collapses.
+        CHECK(klipper_defines == labels.size());
+        CHECK(executable_block.find("Orca-PA-Calibration-Test") == std::string::npos);
+        // Klipper registers an object from its start marker on its own, so a definition adds
+        // something only when it comes first and has an outline.
+        CHECK(executable_block.find("EXCLUDE_OBJECT_DEFINE") < executable_block.find("EXCLUDE_OBJECT_START"));
+        const auto bounds_after = [](const std::string &text, const std::string &key) {
+            BoundingBoxf bounds;
+            const size_t at = text.find(key);
+            if (at == std::string::npos)
+                return bounds;
+            const std::string points = text.substr(at, text.find('\n', at) - at);
+            const std::regex  point(R"((-?[\d.]+),(-?[\d.]+))");
+            for (std::sregex_iterator it(points.begin(), points.end(), point), last; it != last; ++it)
+                bounds.merge(Vec2d(std::stod((*it)[1]), std::stod((*it)[2])));
+            return bounds;
+        };
+        const BoundingBoxf print_area = bounds_after(executable_block, ";PRINT_AREA ");
+        REQUIRE(print_area.defined);
+        for (const auto &define : define_lines_by_name) {
+            const std::string &definition = define.second;
+            CAPTURE(definition);
+            CHECK(definition.find(" CENTER=") != std::string::npos);
+            // Adaptive bed mesh and purge macros read the outlines to find where the print is.
+            const BoundingBoxf outline = bounds_after(definition, " POLYGON=");
+            CHECK(outline.defined);
+            CHECK(outline.contains(print_area.min));
+            CHECK(outline.contains(print_area.max));
         }
         CHECK(executable_block.find("M486") == std::string::npos);
     } else {
@@ -1475,4 +1530,48 @@ TEST_CASE("First-layer bounds survive replay and assignment but not reset", "[GC
     CHECK_THAT(moved.first_layer_print_bbox->max.y(), Catch::Matchers::WithinAbs(expected.max.y(), 1e-9));
     moved.reset();
     CHECK_FALSE(moved.first_layer_print_bbox.has_value());
+}
+
+// The small support perimeter settings change the speed of supports, which belong to the object, so an object's own
+// values apply to its supports.
+TEST_CASE("An object's small support perimeter settings set the speed of its supports", "[GCode]")
+{
+    // A raft under a 20 mm cube is all support. The print leaves small support perimeters off. The object counts every
+    // support extrusion as small, since 2π × 1000 mm is far longer than any of them, and prints it at 7 mm/s instead of
+    // the 40 mm/s support speed. Cooling, the volumetric limit, volumetric speeds and support ironing would change the
+    // speed or the extrusions on their own, so they are off.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "raft_layers",                       3 },
+        { "layer_height",                      0.2 },
+        { "initial_layer_print_height",        0.2 },
+        { "support_speed",                     "40" },
+        { "support_interface_speed",           "40" },
+        { "small_support_perimeter_threshold", "0" },
+        { "small_support_perimeter_speed",     "20" },
+        { "slow_down_for_layer_cooling",       "0" },
+        { "slow_down_layers",                  0 },
+        { "filament_max_volumetric_speed",     "100" },
+        { "enable_volumetric_speeds",          0 },
+        { "support_ironing",                   0 },
+        { "skirt_loops",                       0 },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(20) }, config,
+        { { { "small_support_perimeter_threshold", "1000" }, { "small_support_perimeter_speed", "7" } } });
+
+    // The first layer prints at the first layer speeds, so the support extrusions above it are the ones to check.
+    std::vector<double> feed_rates;
+    bool support = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
+            support = comment.find("Support") != std::string_view::npos;
+        if (support && line.extruding(self) && line.dist_XY(self) > 0. && self.z() > 0.21)
+            feed_rates.push_back(line.new_F(self));
+    });
+
+    REQUIRE(! feed_rates.empty());
+    for (const double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
 }

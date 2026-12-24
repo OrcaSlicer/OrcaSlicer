@@ -44,6 +44,9 @@
 #include <vector>
 #include <utility>
 #include <tuple>
+#include <cstring>
+
+#include "SupportGridInternal.hpp"
 
 #define SUPPORT_USE_AGG_RASTERIZER
 
@@ -233,54 +236,132 @@ static std::vector<unsigned char> rasterize_polygons(const Vec2i32 &grid_size, c
     return data;
 }
 // Grid has to have the boundary pixels unset.
-static Polygons contours_simplified(const Vec2i32 &grid_size, const double pixel_size, Point left_bottom, const std::vector<unsigned char> &grid, coord_t offset, bool fill_holes)
+Polygons SupportGridInternal::contours_simplified(const Vec2i32 &grid_size, const double pixel_size, Point left_bottom, const std::vector<unsigned char> &grid, coord_t offset, bool fill_holes)
 {
     assert(std::abs(2 * offset) < pixel_size - 10);
 
     // Fill in empty cells, which have a left / right neighbor filled.
     // Fill in empty cells, which have the top / bottom neighbor filled.
+    const int W = grid_size.x();
+    const int H = grid_size.y();
     std::vector<unsigned char>        cell_inside_data;
     const std::vector<unsigned char> &cell_inside = fill_holes ? cell_inside_data : grid;
     if (fill_holes) {
         cell_inside_data = grid;
-        for (int r = 1; r + 1 < grid_size.y(); ++ r) {
-            for (int c = 1; c + 1 < grid_size.x(); ++ c) {
-                int addr = r * grid_size.x() + c;
-                if ((grid[addr - 1] != 0 && grid[addr + 1] != 0) ||
-                    (grid[addr - grid_size.x()] != 0 && grid[addr + grid_size.x()] != 0))
-                    cell_inside_data[addr] = true;
+        const unsigned char *src = grid.data();
+        unsigned char       *dst = cell_inside_data.data();
+        for (int r = 1; r + 1 < H; ++ r) {
+            const unsigned char *row_m = src + r * W;
+            const unsigned char *row_u = row_m - W;
+            const unsigned char *row_d = row_m + W;
+            unsigned char       *out_r = dst + r * W;
+            int c = 1;
+            for (; c + 8 <= W - 1; ) {
+                uint64_t v_cur, v_u, v_d;
+                std::memcpy(&v_cur, row_m + c, 8);
+                std::memcpy(&v_u,   row_u + c, 8);
+                std::memcpy(&v_d,   row_d + c, 8);
+                if (v_cur == 0 && (v_u == 0 || v_d == 0) && row_m[c - 1] == 0 && row_m[c + 8] == 0) {
+                    c += 8;
+                    continue;
+                }
+                for (int k = 0; k < 8; ++ k, ++ c) {
+                    if (! row_m[c] && ((row_m[c - 1] && row_m[c + 1]) || (row_u[c] && row_d[c])))
+                        out_r[c] = 1;
+                }
+            }
+            for (; c + 1 < W; ++ c) {
+                if (! row_m[c] && ((row_m[c - 1] && row_m[c + 1]) || (row_u[c] && row_d[c])))
+                    out_r[c] = 1;
             }
         }
     }
 
-    // 1) Collect the lines.
+    // 1) Collect the lines (skipping 8-byte uniform empty/solid spans).
     std::vector<Line> lines;
-    std::vector<std::pair<Point, int>> start_point_to_line_idx;
-    for (int r = 1; r < grid_size.y(); ++ r) {
-        for (int c = 1; c < grid_size.x(); ++ c) {
-            int  addr    = r * grid_size.x() + c;
-            bool left    = cell_inside[addr - 1] != 0;
-            bool top     = cell_inside[addr - grid_size.x()] != 0;
-            bool current = cell_inside[addr] != 0;
-            if (left != current) {
-                lines.push_back(
-                    left ? 
-                        Line(Point(c, r+1), Point(c, r  )) : 
-                        Line(Point(c, r  ), Point(c, r+1)));
-                start_point_to_line_idx.emplace_back(lines.back().a, int(lines.size()) - 1);
+    lines.reserve(size_t(W + H) * 4);
+    const unsigned char *ci = cell_inside.data();
+    for (int r = 1; r < H; ++ r) {
+        const unsigned char *row_c = ci + r * W;
+        const unsigned char *row_t = row_c - W;
+        int c = 1;
+        for (; c + 8 <= W; ) {
+            uint64_t vc, vt;
+            std::memcpy(&vc, row_c + c, 8);
+            std::memcpy(&vt, row_t + c, 8);
+            if (vc == 0 && vt == 0 && row_c[c - 1] == 0) {
+                c += 8;
+                continue;
             }
-            if (top != current) {
-                lines.push_back(
-                    top ? 
-                        Line(Point(c  , r), Point(c+1, r)) :
-                        Line(Point(c+1, r), Point(c  , r))); 
-                start_point_to_line_idx.emplace_back(lines.back().a, int(lines.size()) - 1);
+            if ((vc == 0x0101010101010101ULL || vc == 0xFFFFFFFFFFFFFFFFULL) &&
+                (vt == 0x0101010101010101ULL || vt == 0xFFFFFFFFFFFFFFFFULL) &&
+                row_c[c - 1] != 0) {
+                c += 8;
+                continue;
+            }
+            for (int k = 0; k < 8; ++ k, ++ c) {
+                const bool left    = row_c[c - 1] != 0;
+                const bool top     = row_t[c] != 0;
+                const bool current = row_c[c] != 0;
+                if (left != current)
+                    lines.push_back(left ? Line(Point(c, r + 1), Point(c, r)) : Line(Point(c, r), Point(c, r + 1)));
+                if (top != current)
+                    lines.push_back(top ? Line(Point(c, r), Point(c + 1, r)) : Line(Point(c + 1, r), Point(c, r)));
             }
         }
+        for (; c < W; ++ c) {
+            const bool left    = row_c[c - 1] != 0;
+            const bool top     = row_t[c] != 0;
+            const bool current = row_c[c] != 0;
+            if (left != current)
+                lines.push_back(left ? Line(Point(c, r + 1), Point(c, r)) : Line(Point(c, r), Point(c, r + 1)));
+            if (top != current)
+                lines.push_back(top ? Line(Point(c, r), Point(c + 1, r)) : Line(Point(c + 1, r), Point(c, r)));
+        }
     }
-    std::sort(start_point_to_line_idx.begin(), start_point_to_line_idx.end(), [](const auto &l, const auto &r){ return l.first < r.first; });
 
-    // 2) Chain the lines.
+    if (lines.empty())
+        return {};
+
+    // O(1) open-addressed vertex->outgoing-edge hash table (at most 2 outgoing edges per grid vertex).
+    size_t cap = 64;
+    while (cap < lines.size() * 2)
+        cap <<= 1;
+    const size_t mask = cap - 1;
+    struct VtxSlot {
+        uint64_t key;
+        int      e0;
+        int      e1;
+    };
+    std::vector<VtxSlot> vtx_map(cap, VtxSlot{ 0, -1, -1 });
+    auto pack_key = [](const Point &p) -> uint64_t {
+        return (uint64_t(uint32_t(p.x())) << 32) | uint64_t(uint32_t(p.y()));
+    };
+    auto hash_key = [](uint64_t k) -> size_t {
+        k ^= k >> 33;
+        k *= 0xff51afd7ed558ccdULL;
+        k ^= k >> 33;
+        return size_t(k);
+    };
+    for (int i = 0; i < int(lines.size()); ++ i) {
+        const uint64_t k = pack_key(lines[i].a);
+        size_t pos = hash_key(k) & mask;
+        for (;;) {
+            VtxSlot &s = vtx_map[pos];
+            if (s.e0 < 0) {
+                s.key = k;
+                s.e0  = i;
+                break;
+            }
+            if (s.key == k) {
+                s.e1 = i;
+                break;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    // 2) Chain the lines using O(1) adjacency lookup.
     std::vector<char> line_processed(lines.size(), false);
     Polygons out;
     for (int i_candidate = 0; i_candidate < int(lines.size()); ++ i_candidate) {
@@ -291,31 +372,36 @@ static Polygons contours_simplified(const Vec2i32 &grid_size, const double pixel
         poly.points.push_back(lines[i_candidate].b);
         int i_line_current = i_candidate;
         for (;;) {
-            auto line_range = std::equal_range(std::begin(start_point_to_line_idx), std::end(start_point_to_line_idx), 
-                std::make_pair(lines[i_line_current].b, 0), [](const auto& l, const auto& r) { return l.first < r.first; });
-            // The interval has to be non empty, there shall be at least one line continuing the current one.
-            assert(line_range.first != line_range.second);
+            const uint64_t k = pack_key(lines[i_line_current].b);
+            size_t pos = hash_key(k) & mask;
+            while (vtx_map[pos].e0 >= 0 && vtx_map[pos].key != k)
+                pos = (pos + 1) & mask;
+            const VtxSlot &slot = vtx_map[pos];
+            assert(slot.e0 >= 0);
+            int cands[2] = { slot.e0, slot.e1 };
+            int ncands = (slot.e1 >= 0) ? 2 : 1;
             int i_next = -1;
-            for (auto it = line_range.first; it != line_range.second; ++ it) {
-                if (it->second == i_candidate) {
+            for (int ci_idx = 0; ci_idx < ncands; ++ ci_idx) {
+                const int idx = cands[ci_idx];
+                if (idx == i_candidate) {
                     // closing the loop.
                     goto end_of_poly;
                 }
-                if (line_processed[it->second])
+                if (line_processed[idx])
                     continue;
                 if (i_next == -1) {
-                    i_next = it->second;
+                    i_next = idx;
                 } else {
                     // This is a corner, where two lines meet exactly. Pick the line, which encloses a smallest angle with
                     // the current edge.
                     const Line &line_current = lines[i_line_current];
-                    const Line &line_next = lines[it->second];
+                    const Line &line_next = lines[idx];
                     const Vector v1 = line_current.vector();
                     const Vector v2 = line_next.vector();
                     int64_t cross = int64_t(v1(0)) * int64_t(v2(1)) - int64_t(v2(0)) * int64_t(v1(1));
                     if (cross > 0) {
                         // This has to be a convex right angle. There is no better next line.
-                        i_next = it->second;
+                        i_next = idx;
                         break;
                     }
                 }
@@ -353,7 +439,7 @@ static Polygons contours_simplified(const Vec2i32 &grid_size, const double pixel
                 p(1) += (v(0) < 0) ? - offset : offset;
                 p(0) += (v(1) > 0) ? - offset : offset;
                 pts.push_back(p);
-            } 
+            }
         }
         poly.points = std::move(pts);
     }
@@ -772,8 +858,8 @@ public:
             assert(m_grid_size.y() >= grid_size_raw.y());
             m_grid2 = rasterize_polygons(m_grid_size, m_pixel_size, m_bbox.min, *m_support_polygons);
 
-            seed_fill_block(m_grid2, m_grid_size,
-                dilate_trimming_region(rasterize_polygons(m_grid_size, m_pixel_size, m_bbox.min, *m_trimming_polygons), m_grid_size),
+            SupportGridInternal::seed_fill_block(m_grid2, m_grid_size,
+                SupportGridInternal::dilate_trimming_region(rasterize_polygons(m_grid_size, m_pixel_size, m_bbox.min, *m_trimming_polygons), m_grid_size),
                 grid_blocks, oversampling);
 
     #ifdef SLIC3R_DEBUG
@@ -832,7 +918,7 @@ public:
         case smsGrid:
         {
     #ifdef SUPPORT_USE_AGG_RASTERIZER
-            Polygons support_polygons_simplified = contours_simplified(m_grid_size, m_pixel_size, m_bbox.min, m_grid2, offset_in_grid, fill_holes);
+            Polygons support_polygons_simplified = SupportGridInternal::contours_simplified(m_grid_size, m_pixel_size, m_bbox.min, m_grid2, offset_in_grid, fill_holes);
     #else // SUPPORT_USE_AGG_RASTERIZER
             // Generate islands, so each island may be tested for overlap with island_samples.
             assert(std::abs(2 * offset_in_grid) < m_grid.resolution());
@@ -1054,70 +1140,6 @@ private:
     SupportGridPattern() {}
     SupportGridPattern& operator=(const SupportGridPattern &rhs);
 
-#ifdef SUPPORT_USE_AGG_RASTERIZER
-    // Dilate the trimming region (unmask the boundary pixels).
-    static std::vector<unsigned char> dilate_trimming_region(const std::vector<unsigned char> &trimming, const Vec2i32 &grid_size)
-    {
-        std::vector<unsigned char> dilated(trimming.size(), 0);
-        for (int r = 1; r + 1 < grid_size.y(); ++ r)
-            for (int c = 1; c + 1 < grid_size.x(); ++ c) {
-                //int addr = c + r * m_grid_size.x();
-                // 4-neighborhood is not sufficient.
-                // dilated[addr] = trimming[addr] != 0 && trimming[addr - 1] != 0 && trimming[addr + 1] != 0 && trimming[addr - m_grid_size.x()] != 0 && trimming[addr + m_grid_size.x()] != 0;
-                // 8-neighborhood
-                int addr = c + (r - 1) * grid_size.x();
-                bool b = trimming[addr - 1] != 0 && trimming[addr] != 0 && trimming[addr + 1] != 0;
-                addr += grid_size.x();
-                b = b && trimming[addr - 1] != 0 && trimming[addr] != 0 && trimming[addr + 1] != 0;
-                addr += grid_size.x();
-                b = b && trimming[addr - 1] != 0 && trimming[addr] != 0 && trimming[addr + 1] != 0;
-                dilated[addr - grid_size.x()] = b;
-            }
-        return dilated;
-    }
-
-    // Seed fill each of the (oversampling x oversampling) block up to the dilated trimming region.
-    static void seed_fill_block(std::vector<unsigned char> &grid, Vec2i32 grid_size, const std::vector<unsigned char> &trimming,const Vec2i32 &grid_blocks, int oversampling)
-    {
-        int size      = oversampling;
-        int stride    = grid_size.x();
-        for (int block_r = 0; block_r < grid_blocks.y(); ++ block_r)
-            for (int block_c = 0; block_c < grid_blocks.x(); ++ block_c) {
-                // Propagate the support pixels over the macro cell up to the trimming mask.
-                int                  addr      = block_c * size + 1 + (block_r * size + 1) * stride;
-                unsigned char       *grid_data = grid.data() + addr;
-                const unsigned char *mask_data = trimming.data() + addr;
-                // Top to bottom propagation.
-                #define PROPAGATION_STEP(offset) \
-                    do { \
-                        int addr = r * stride + c; \
-                        int addr2 = addr + offset; \
-                        if (grid_data[addr2] && ! mask_data[addr] && ! mask_data[addr2]) \
-                            grid_data[addr] = 1; \
-                    } while (0);
-                for (int r = 0; r < size; ++ r) {
-                    if (r > 0)
-                        for (int c = 0; c < size; ++ c)
-                            PROPAGATION_STEP(- stride);
-                    for (int c = 1; c < size; ++ c)
-                        PROPAGATION_STEP(- 1);
-                    for (int c = size - 2; c >= 0; -- c)
-                        PROPAGATION_STEP(+ 1);
-                }
-                // Bottom to top propagation.
-                for (int r = size - 2; r >= 0; -- r) {
-                    for (int c = 0; c < size; ++ c)
-                        PROPAGATION_STEP(+ stride);
-                    for (int c = 1; c < size; ++ c)
-                        PROPAGATION_STEP(- 1);
-                    for (int c = size - 2; c >= 0; -- c)
-                        PROPAGATION_STEP(+ 1);
-                }
-                #undef PROPAGATION_STEP
-            }
-    }
-#endif // SUPPORT_USE_AGG_RASTERIZER
-
 #if 0
     // Get some internal point of an expolygon, to be used as a representative
     // sample to test, whether this island is inside another island.
@@ -1154,7 +1176,7 @@ private:
             if (expoly.contour.points.size() > 2) {
                 #if 0
                     pts.push_back(island_sample(expoly));
-                #else 
+                #else
                     Polygons polygons = offset(expoly, - 20.f);
                     for (const Polygon &poly : polygons)
                         if (! poly.points.empty()) {
@@ -1171,7 +1193,7 @@ private:
         // Sort the points lexicographically, so a binary search could be used to locate points inside a bounding box.
         std::sort(pts.begin(), pts.end());
         return pts;
-    } 
+    }
 
     SupportMaterialStyle    m_style;
     const Polygons         *m_support_polygons;
@@ -1201,6 +1223,105 @@ private:
     Polygons                m_trimming_polygons_deserialized;
 #endif /* SLIC3R_DEBUG */
 };
+
+#ifdef SUPPORT_USE_AGG_RASTERIZER
+namespace SupportGridInternal {
+
+    // Dilate the trimming region (unmask the boundary pixels) via separable 3-tap H+V erosion.
+    std::vector<unsigned char> dilate_trimming_region(const std::vector<unsigned char> &trimming, const Vec2i32 &grid_size)
+    {
+        const int W = grid_size.x();
+        const int H = grid_size.y();
+        std::vector<unsigned char> dilated(trimming.size(), 0);
+        if (W < 3 || H < 3)
+            return dilated;
+        std::vector<unsigned char> horiz(trimming.size(), 0);
+        const unsigned char *src = trimming.data();
+        unsigned char       *hbuf = horiz.data();
+        unsigned char       *dst = dilated.data();
+        for (int r = 0; r < H; ++ r) {
+            const unsigned char *row = src + r * W;
+            unsigned char       *hrow = hbuf + r * W;
+            for (int c = 1; c + 1 < W; ++ c)
+                hrow[c] = (row[c - 1] != 0 && row[c] != 0 && row[c + 1] != 0) ? 1 : 0;
+        }
+        for (int r = 1; r + 1 < H; ++ r) {
+            const unsigned char *hm = hbuf + (r - 1) * W;
+            const unsigned char *hc = hbuf + r * W;
+            const unsigned char *hp = hbuf + (r + 1) * W;
+            unsigned char       *drow = dst + r * W;
+            for (int c = 1; c + 1 < W; ++ c)
+                drow[c] = hm[c] & hc[c] & hp[c];
+        }
+        return dilated;
+    }
+
+    // Seed fill each of the (oversampling x oversampling) block up to the dilated trimming region.
+    void seed_fill_block(std::vector<unsigned char> &grid, Vec2i32 grid_size, const std::vector<unsigned char> &trimming, const Vec2i32 &grid_blocks, int oversampling)
+    {
+        if (oversampling == 1)
+            return; // A single pixel has no neighbors within its block.
+
+        int size      = oversampling;
+        int stride    = grid_size.x();
+        for (int block_r = 0; block_r < grid_blocks.y(); ++ block_r)
+            for (int block_c = 0; block_c < grid_blocks.x(); ++ block_c) {
+                // Propagate the support pixels over the macro cell up to the trimming mask.
+                int                  addr      = block_c * size + 1 + (block_r * size + 1) * stride;
+                unsigned char       *grid_data = grid.data() + addr;
+                const unsigned char *mask_data = trimming.data() + addr;
+
+                // Fast check: skip empty blocks (no support pixels) and memset unmasked active blocks.
+                unsigned char any_grid = 0;
+                unsigned char any_mask = 0;
+                for (int r = 0; r < size; ++ r) {
+                    const unsigned char *gr = grid_data + r * stride;
+                    const unsigned char *mr = mask_data + r * stride;
+                    for (int c = 0; c < size; ++ c) {
+                        any_grid |= gr[c];
+                        any_mask |= mr[c];
+                    }
+                }
+                if (! any_grid)
+                    continue;
+                if (! any_mask) {
+                    for (int r = 0; r < size; ++ r)
+                        std::memset(grid_data + r * stride, 1, size_t(size));
+                    continue;
+                }
+
+                // Top to bottom propagation.
+                #define PROPAGATION_STEP(offset) \
+                    do { \
+                        int addr = r * stride + c; \
+                        int addr2 = addr + offset; \
+                        if (grid_data[addr2] && ! mask_data[addr] && ! mask_data[addr2]) \
+                            grid_data[addr] = 1; \
+                    } while (0);
+                for (int r = 0; r < size; ++ r) {
+                    if (r > 0)
+                        for (int c = 0; c < size; ++ c)
+                            PROPAGATION_STEP(- stride);
+                    for (int c = 1; c < size; ++ c)
+                        PROPAGATION_STEP(- 1);
+                    for (int c = size - 2; c >= 0; -- c)
+                        PROPAGATION_STEP(+ 1);
+                }
+                // Bottom to top propagation.
+                for (int r = size - 2; r >= 0; -- r) {
+                    for (int c = 0; c < size; ++ c)
+                        PROPAGATION_STEP(+ stride);
+                    for (int c = 1; c < size; ++ c)
+                        PROPAGATION_STEP(- 1);
+                    for (int c = size - 2; c >= 0; -- c)
+                        PROPAGATION_STEP(+ 1);
+                }
+                #undef PROPAGATION_STEP
+            }
+    }
+
+} // namespace SupportGridInternal
+#endif
 
 namespace SupportMaterialInternal {
     static inline bool has_bridging_perimeters(const ExtrusionLoop &loop)

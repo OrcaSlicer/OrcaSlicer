@@ -5,7 +5,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <Standard_TypeDef.hxx>
 #include <algorithm>
 #include <TopAbs_ShapeEnum.hxx>
@@ -9494,8 +9493,9 @@ static double thread_ring(const char* designation, double length)
 TEST_CASE("A bore takes the same thread wherever the part sits on the bed", "[CadDocument][thread]")
 {
     using Catch::Matchers::WithinRel;
-    // The M5 hex standoff of the cad_features replay: 8 mm across flats, 15 long, bored with M5's tap drill, with the
-    // design's origin, which the Design tab puts at the bed's centre, at `origin`.
+    // An M5 hex standoff, 8 mm across flats, bored with M5's tap drill, with the design's origin, which the Design tab
+    // puts at the bed's centre, at `origin`. Its 6 mm length is 7.5 turns, and a groove ending on a half turn fails
+    // at almost any position, the origin included, where other lengths fail only at a few.
     auto tapped_standoff = [](const Vec3d& origin) {
         CadDocument doc;
         doc.modeling_origin = origin;
@@ -9504,18 +9504,19 @@ TEST_CASE("A bore takes the same thread wherever the part sits on the bed", "[Ca
         SketchProfile hex;
         hex.points = {{4.618802, 0}, {2.309401, 4}, {-2.309401, 4}, {-4.618802, 0}, {-2.309401, -4}, {2.309401, -4}};
         hex.closed = true;
-        doc.add_extrude(doc.add_sketch_profile(hex, xy, "Sketch"), 15.0, false, BooleanMode::New, "Extrude");
-        doc.add_hole(find_thread_standard("M5")->minor_diameter_mm(), 15.0, true, 0, 0, xy, "Hole");
+        doc.add_extrude(doc.add_sketch_profile(hex, xy, "Sketch"), 6.0, false, BooleanMode::New, "Extrude");
+        doc.add_hole(find_thread_standard("M5")->minor_diameter_mm(), 6.0, true, 0, 0, xy, "Hole");
         return tap_the_bore(doc, "M5");
     };
     const double at_origin = tapped_standoff(Vec3d::Zero());
-    CHECK(at_origin > 0.1 * thread_ring("M5", 15.0));
-    CHECK(at_origin < 0.5 * thread_ring("M5", 15.0));
+    CHECK(at_origin > 0.1 * thread_ring("M5", 6.0));
+    CHECK(at_origin < 0.5 * thread_ring("M5", 6.0));
     // Centres where OCCT, cutting a groove whose faces wind round several turns of the thread, loses part of the
     // groove's intersection with the bore wall, and the cut removes nothing. (125, 125) is the middle of a 250 mm bed.
-    const Vec3d centre = GENERATE(Vec3d(125, 125, 0), Vec3d(118, 118, 0), Vec3d(122.5, 122.5, 0), Vec3d(130.5, 130.5, 0),
-                                  Vec3d(131.51, 119.07, 0));
-    CHECK_THAT(tapped_standoff(centre), WithinRel(at_origin, 1e-3));
+    for (const Vec3d& centre : {Vec3d(125, 125, 0), Vec3d(118, 118, 0), Vec3d(131.51, 119.07, 0)}) {
+        CAPTURE(centre.x(), centre.y());
+        CHECK_THAT(tapped_standoff(centre), WithinRel(at_origin, 1e-3));
+    }
 }
 
 TEST_CASE("A blind hole takes a thread along its whole depth", "[CadDocument][thread]")

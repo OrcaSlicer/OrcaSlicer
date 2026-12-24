@@ -274,6 +274,39 @@ TEST_CASE("get_extruder_nozzle_volume_count reads the per-extruder volume-type l
         REQUIRE(config.get_extruder_nozzle_volume_count(1, nozzle_volume_types) == 1);
         REQUIRE(nozzle_volume_types[0] == std::vector<NozzleVolumeType>{nvtStandard});
     }
+
+    SECTION("a one-tool hotend rack counts the hotends at its rack positions, whatever the stats say") {
+        DynamicPrintConfig config;
+        config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4};
+        config.option<ConfigOptionBool>("handle_hotend_as_extruder", true)->value = true;
+        config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {9};
+        config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type", true)->values = {
+            nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtTPU285, nvtStandard};
+        config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {nvtHybrid};
+        config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = {"Standard#9"};
+        REQUIRE(config.get_extruder_nozzle_volume_count(1, nozzle_volume_types) == 2);
+        REQUIRE(nozzle_volume_types[0] == std::vector<NozzleVolumeType>({nvtStandard, nvtTPU285}));
+
+        // The rack the project saved has no TPU285 hotend.
+        config.option<ConfigOptionInts>("extruder_nozzle_count", true)->values = {2};
+        config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type", true)->values = {nvtStandard, nvtHighFlow};
+        config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = {0.4, 0.4};
+        config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 1};
+        nozzle_volume_types.clear();
+        REQUIRE(config.get_extruder_nozzle_volume_count(1, nozzle_volume_types) == 2);
+        REQUIRE(nozzle_volume_types[0] == std::vector<NozzleVolumeType>({nvtStandard, nvtHighFlow}));
+    }
+
+    SECTION("a one-tool hotend rack whose positions share one declared type keeps that type") {
+        DynamicPrintConfig config;
+        config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4};
+        config.option<ConfigOptionBool>("handle_hotend_as_extruder", true)->value = true;
+        config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {9};
+        config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type", true)->values = {nvtHighFlow};
+        config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {nvtHybrid};
+        REQUIRE(config.get_extruder_nozzle_volume_count(1, nozzle_volume_types) == 1);
+        REQUIRE(nozzle_volume_types[0] == std::vector<NozzleVolumeType>({nvtHighFlow}));
+    }
 }
 
 TEST_CASE("A Hybrid extruder with no reported nozzles keeps a settings column per declared type", "[Config]")

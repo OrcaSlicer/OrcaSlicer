@@ -691,6 +691,49 @@ TEST_CASE("A plate's G-code statistics are stored next to its G-code", "[3mf]")
         CHECK(stored == plate.statistics);
 }
 
+TEST_CASE("A rack hotend's own diameter is stored in slice_info", "[3mf][MultiNozzle]")
+{
+    Model        model;
+    ModelObject* object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    ScopedTemporaryDir backup_dir("orca_rack_diameter_src");
+    model.set_backup_path(backup_dir.string());
+
+    // One extruder with a nine-hotend rack, configured as 0.4, and a filament sliced for a 0.6 hotend in it.
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    cfg.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    cfg.set_deserialize_strict("nozzle_diameter", "0.4");
+    FilamentInfo filament;
+    filament.id              = 0;
+    filament.type            = "PETG";
+    filament.color           = "#C0C0C0";
+    filament.used_for_object = true;
+    filament.nozzle_diameter = 0.6;
+
+    PlateData plate;
+    plate.plate_index     = 0;
+    plate.is_sliced_valid = true;
+    plate.slice_filaments_info.push_back(filament);
+    ScopedTemporaryFile file(".3mf");
+    const std::string   path = file.string();
+    StoreParams         sp;
+    sp.path     = path.c_str();
+    sp.model    = &model;
+    sp.config   = &cfg;
+    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+
+    std::string slice_info;
+    REQUIRE(read_cad_recipe_entry(path, slice_info, "Metadata/slice_info.config"));
+    std::smatch filament_tag;
+    REQUIRE(std::regex_search(slice_info, filament_tag,
+                              std::regex("<filament id=\"1\"[^>]* nozzle_diameter=\"([0-9.]+)\"[^>]*/>")));
+    INFO(filament_tag.str());
+    CHECK_THAT(std::stod(filament_tag[1].str()), Catch::Matchers::WithinAbs(0.6, 1e-9));
+}
+
 TEST_CASE("A project with a plate id below 1 fails to load", "[3mf][Regression]")
 {
     const int plate_id = GENERATE(0, -1);

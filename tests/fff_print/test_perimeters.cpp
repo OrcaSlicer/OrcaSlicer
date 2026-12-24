@@ -1606,6 +1606,30 @@ TEST_CASE("Loops waiting for the infill are extruded after it", "[Perimeters]")
     CHECK(ceiling_roles(false) == std::vector<std::string>{ "perimeter", "infill" });
 }
 
+TEST_CASE("Infill first reaches the first layer only when enabled for it", "[Perimeters]")
+{
+    const bool first_layer_infill_first = GENERATE(false, true);
+    CAPTURE(first_layer_infill_first);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "is_infill_first",            true },
+        { "first_layer_infill_first",   first_layer_infill_first },
+        { "gcode_comments",             true },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20.) }, print, model, config);
+    const std::string gc = gcode(print);
+
+    const std::vector<std::string> infill_first = { "infill", "perimeter" };
+    const std::vector<std::string> walls_first  = { "perimeter", "infill" };
+    CHECK(role_sequence(layer_gcode(gc, 0.2), { "perimeter", "infill" }) == (first_layer_infill_first ? infill_first : walls_first));
+    CHECK(role_sequence(layer_gcode(gc, 0.4), { "perimeter", "infill" }) == infill_first);
+}
+
 namespace {
 
 // The rib spans z=[0,5] and the slab z=[5,6], so this is the slab's first layer - the only one whose
@@ -2602,5 +2626,37 @@ TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters]
                 has_walls = true;
         CAPTURE(layer->print_z);
         CHECK(has_walls);
+    }
+}
+
+// The small support perimeter speed changes only the speed of supports, so a modifier that sets it and nothing else
+// leaves the walls of the part shared.
+TEST_CASE("A modifier that changes only the small support perimeter speed leaves the walls shared", "[Perimeters]")
+{
+    // A 30 x 30 x 4 mm box at 0.2 mm layers, with a modifier over x from 15 past its side at 30.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",                  0.2 },
+        { "initial_layer_print_height",    0.2 },
+        { "wall_loops",                    2 },
+        { "small_support_perimeter_speed", "20" },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(30, 30, 4) }, print, model, config, nullptr, false);
+    TriangleMesh modifier = make_cube(20, 40, 10);
+    modifier.translate(15, -5, -2);
+    DynamicPrintConfig modifier_config;
+    modifier_config.set_deserialize_strict({ { "small_support_perimeter_speed", "7" } });
+    model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+        ->config.apply(modifier_config);
+    print.apply(model, config);
+    print.process();
+
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 20);
+    for (const Layer *layer : layers) {
+        CAPTURE(layer->print_z);
+        CHECK(wall_groups(*layer) == 1);
     }
 }

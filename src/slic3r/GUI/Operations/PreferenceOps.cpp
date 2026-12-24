@@ -22,10 +22,16 @@
 #include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem/directory.hpp>
+#include <boost/filesystem/file_status.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/log/trivial.hpp>
+#include <boost/system/error_code.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -124,11 +130,19 @@ private:
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
 #endif
 
-#ifdef _WIN32
-// The Microsoft Store package declares its file associations in its manifest, so the dialog shows a link to Windows'
-// settings in place of the checkboxes.
+// A Store package cannot be updated from here and declares its file associations in its manifest. The channel setting
+// is hidden too, because the Store ships only stable releases.
 bool not_in_store_package() { return !is_running_in_msix(); }
-#endif
+
+// The environment map choices: disable, then each environment map (env_map_files()) by its file name, stored, and its
+// name without the extension, shown.
+Choices env_map_choices()
+{
+    Choices choices{{SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED, L("Disabled")}};
+    for (const boost::filesystem::path& file : env_map_files())
+        choices.emplace_back(file.filename().string(), file.stem().string());
+    return choices;
+}
 
 std::vector<Preference> build_table()
 {
@@ -484,9 +498,19 @@ std::vector<Preference> build_table()
              {L("Renders cast shadows on the plate, other objects, and each object onto itself in realistic view.\n"
                 "Static: the light stays fixed in the world, so the shadows are only recomputed when the scene changes.\n"
                 "Orbit: the light turns with the camera, recomputing the shadows every frame the camera moves.")});
+    t.choice(SETTING_OPENGL_REALISTIC_ENV_MAP, L("Environment map"), env_map_choices(),
+             {L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
+                "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
+                "Requires Phong shading, and looks best with Smooth normals on.\n"
+                "To add your own images, copy them to the env_maps folder inside the configuration folder (Help > Show "
+                "Configuration Folder) and restart OrcaSlicer. Use equirectangular PNG or JPG images, ideally about twice as wide "
+                "as they are high, with the sky at the top and left and right edges that meet.")});
     t.checkbox(SETTING_OPENGL_REALISTIC_GLOSS, L("Glossy toolpaths"),
                {L("Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
                   "Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view.")});
+    t.checkbox(SETTING_OPENGL_REALISTIC_TEXTURED_BED, L("Textured bed"),
+               {L("Draws the bed in realistic view as a build sheet with a fine grain, lit as the objects are.\n"
+                  "Off, the bed keeps the plain look of the normal view.")});
 
     //// GRAPHICS > Outline
     t.section(kGraphics, L("Outline"));
@@ -554,7 +578,14 @@ std::vector<Preference> build_table()
 
     //// ONLINE > Update & sync
     t.section(kOnline, L("Update & sync"));
-    t.checkbox("check_stable_update_only", L("Check for stable updates only"));
+    // Ordered by risk: Stable, Pre-Release. The stored value is the key, never the index.
+    Preference& update_channel = t.choice("update_channel", L("Update channel"),
+                                          {{"stable", L("Stable")}, {"prerelease", L("Pre-Release")}},
+                                          {L("Choose which releases Orca Slicer offers as updates.")});
+    update_channel.shown       = not_in_store_package;
+    // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+    update_channel.refused = L(
+        "%1%: changing the update channel checks for updates; an update already downloaded is ignored and removed later.");
     t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"));
     t.choice("sync_ams_filament_mode", L("Filament sync mode"), {{"0", L("Filament & Color")}, {"1", L("Color only")}},
              {L("Choose whether sync updates both filament preset and color, or only color.")});
@@ -769,6 +800,13 @@ json preference_value(const Preference& p, const std::string& stored)
     return stored;
 }
 
+bool same_preference_text(const std::string& key, const std::string& a, const std::string& b)
+{
+    if (key == "update_channel")
+        return update_channel_from_key(a) == update_channel_from_key(b);
+    return a == b;
+}
+
 std::optional<Refusal> check_preferences(const std::vector<Preference>& table, const std::map<std::string, json>& values)
 {
     for (const auto& [key, value] : values) {
@@ -806,11 +844,20 @@ Outcome<PreferenceChanges> set_preferences(const std::map<std::string, json>& va
         const std::string after = preference_text(p, value);
         std::string       before;
         const bool        stored = config.get("app", key, before);
-        if (stored && preference_value(p, before) == preference_value(p, after)) {
+        // Compare by effect for a choice, as the dialog's combobox does: "" and "stable"
+        // name the same channel, and storing one over the other is not a change.
+        const bool effectively_same = p.kind == PreferenceKind::Choice
+                                          ? same_preference_text(key, before, after)
+                                          : preference_value(p, before) == preference_value(p, after);
+        if (stored && effectively_same) {
             changes.unchanged.push_back(key);
             continue;
         }
         config.set(key, after);
+        // The skip names a version of the channel the caller left; the dialog clears it
+        // where the net change is known, and this is the same decision for a scripted change.
+        if (key == "update_channel" && update_channel_from_key(before) != update_channel_from_key(after))
+            config.set("skip_version", "");
         changes.changed.push_back({key, stored ? before : p.fallback, after, stored});
     }
     if (changes.changed.empty())
@@ -861,6 +908,13 @@ void apply_preference(const std::string& key)
                 canvas->request_extra_frame();
             }
         }
+    } else if (key == SETTING_OPENGL_REALISTIC_ENV_MAP) {
+        // Shown at once, also under the open Preferences dialog, whose closing would redraw it only then.
+        if (Plater* plater = wxGetApp().plater())
+            if (GLCanvas3D* canvas = plater->get_current_canvas3D()) {
+                canvas->set_as_dirty();
+                canvas->request_extra_frame();
+            }
     } else if (key == "preview_translucent_filaments") {
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {
@@ -959,8 +1013,36 @@ const std::vector<std::string>& canvas_preferences()
         SETTING_OPENGL_FXAA_ENABLED,       SETTING_OPENGL_FPS_CAP,           SETTING_OPENGL_SHOW_FPS_OVERLAY,
         SETTING_OPENGL_SHOW_RENDER_TIMINGS, SETTING_OPENGL_SCENE_CACHE,       SETTING_OPENGL_SKIP_IDENTICAL_FRAMES,
         SETTING_OPENGL_REALISTIC_SHADOWS,   SETTING_OPENGL_REALISTIC_GLOSS,   SETTING_OPENGL_OUTLINE_PERSISTENT,
-        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR};
+        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP,
+        SETTING_OPENGL_REALISTIC_TEXTURED_BED};
     return keys;
+}
+
+std::vector<boost::filesystem::path> env_map_files()
+{
+    namespace fs = boost::filesystem;
+    std::vector<fs::path> files;
+    for (const std::string& dir : {resources_dir(), data_dir()}) {
+        std::vector<fs::path>     found;
+        boost::system::error_code ec;
+        for (fs::directory_iterator it(fs::path(dir) / "env_maps", ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string         ext = it->path().extension().string();
+            boost::system::error_code status_ec; // an entry that cannot be read, such as a looping link, is left out
+            if ((boost::iequals(ext, ".png") || boost::iequals(ext, ".jpg") || boost::iequals(ext, ".jpeg")) &&
+                fs::is_regular_file(it->status(status_ec)))
+                found.push_back(it->path());
+        }
+        std::sort(found.begin(), found.end());
+        for (const fs::path& file : found) {
+            const auto same_name = std::find_if(files.begin(), files.end(),
+                                                [&file](const fs::path& other) { return other.filename() == file.filename(); });
+            if (same_name != files.end())
+                *same_name = file;
+            else
+                files.push_back(file);
+        }
+    }
+    return files;
 }
 
 bool mcp_switch_shown()
