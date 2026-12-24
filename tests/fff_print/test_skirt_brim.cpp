@@ -294,6 +294,53 @@ TEST_CASE("Uncombined neighboring brims precede their respective objects", "[Ski
           std::vector<std::string>{ "brim", "perimeter", "brim", "perimeter" });
 }
 
+TEST_CASE("Uncombined brims stay clear of neighboring objects and their brims", "[SkirtBrim]")
+{
+    // Two cubes 3 mm apart, closer than their 5 mm brims reach, and a third one far away.
+    std::vector<TriangleMesh> meshes;
+    for (const float x : { 40.f, 63.f, 140.f }) {
+        meshes.push_back(cube(20));
+        meshes.back().translate(x, 80.f, 0.f);
+    }
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "skirt_loops",   0 },
+        { "brim_type",     "outer_only" },
+        { "brim_width",    5 },
+        { "combine_brims", 0 },
+    });
+    Print print;
+    Model model;
+    init_print(std::move(meshes), print, model, config, nullptr, /*arrange=*/false);
+    print.process();
+
+    const Vec3d plate_origin = print.get_plate_origin();
+    std::vector<Polygons> slices;
+    std::vector<Polygons> brims;
+    for (const PrintObject *object : print.objects()) {
+        Point shift = object->instances().front().shift_without_plate_offset();
+        shift += Point(scaled(plate_origin.x()), scaled(plate_origin.y()));
+        slices.push_back(to_polygons(object->layers().front()->lslices));
+        for (Polygon &slice : slices.back())
+            slice.translate(shift);
+        brims.push_back(print.get_brimMap().at(object->id()).polygons_covered_by_width());
+    }
+
+    const double mm2 = SCALING_FACTOR * SCALING_FACTOR;
+    REQUIRE(brims.size() == 3);
+    for (size_t i = 0; i < brims.size(); ++i) {
+        REQUIRE(area(brims[i]) > 0);
+        for (size_t j = 0; j < brims.size(); ++j) {
+            if (i == j)
+                continue;
+            INFO("brim " << i << ", neighbor " << j);
+            // Lines are a little wider than their spacing, so the outermost ones reach slightly over.
+            CHECK(area(intersection(brims[i], slices[j])) * mm2 < 1.);
+            CHECK(area(intersection(brims[i], brims[j])) * mm2 < 1.);
+        }
+    }
+}
+
 TEST_CASE("Combine brims merges neighboring object instances", "[SkirtBrim]")
 {
     Print print;

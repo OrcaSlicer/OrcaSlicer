@@ -1723,6 +1723,7 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
     }
 
     Polygons convex_hulls_other;
+    std::vector<BoundingBox> other_bboxes;
     // Orca: check convex hull intersection for each instance individually
     for (auto& inst : print_instances_ordered) {
         Polygons current_instance_hulls;
@@ -1752,7 +1753,13 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
             return {message + "\n", inst->model_instance};
         }
 
-        if (!intersection(convex_hulls_other, current_instance_hulls).empty()) {
+        // Only hulls whose boxes overlap can intersect.
+        const BoundingBox current_bbox = get_extents(current_instance_hulls);
+        Polygons          nearby_hulls;
+        for (size_t i = 0; i < convex_hulls_other.size(); ++i)
+            if (other_bboxes[i].overlap(current_bbox))
+                nearby_hulls.emplace_back(convex_hulls_other[i]);
+        if (!intersection(nearby_hulls, current_instance_hulls).empty()) {
             if (warning) {
                 if (warning->string.empty()) {
                     warning->string = (boost::format(L("%1% is too close to others, and collisions may be caused.")) % inst->model_instance->get_object()->name).str();
@@ -1768,6 +1775,7 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
                 warning->type = STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
             }
         }
+        append(other_bboxes, get_extents_vector(current_instance_hulls));
         append(convex_hulls_other, current_instance_hulls);
     }
 
