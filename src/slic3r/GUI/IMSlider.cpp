@@ -393,12 +393,13 @@ void IMSlider::add_custom_gcode(std::string custom_gcode, int tick)
         tick = m_selection == ssLower ? m_lower_value : m_higher_value;
     }
 
-    const auto it = m_ticks.ticks.find(TickCode{ tick });
+    const auto     it = m_ticks.find_last(tick, Custom);
+    const TickCode code{ tick, Custom, std::max<int>(1, m_only_extruder), "", custom_gcode };
 
-    if (it != m_ticks.ticks.end()) {
-        m_ticks.ticks.erase(it);
-    }
-    m_ticks.ticks.emplace(TickCode{ tick, Custom, std::max<int>(1, m_only_extruder), "", custom_gcode });
+    if (it != m_ticks.ticks.end())
+        m_ticks.replace_tick(it, code);
+    else
+        m_ticks.ticks.emplace(code);
 
     post_ticks_changed_event(Custom);
 }
@@ -418,7 +419,8 @@ bool IMSlider::add_code_as_tick(Type type, int selected_extruder, int tick)
     if (type == ColorChange && gcode(ColorChange).empty()) GUI::wxGetApp().plater()->get_notification_manager()->push_notification(GUI::NotificationType::EmptyColorChangeCode);
 
     const int  extruder = selected_extruder > 0 ? selected_extruder : std::max<int>(1, m_only_extruder);
-    const auto it       = m_ticks.ticks.find(TickCode{tick});
+    // a filament change takes the place of the layer's filament change, not of another code there
+    const auto it       = type == ToolChange || type == ColorChange ? m_ticks.find_last(tick, type) : m_ticks.ticks.find(TickCode{tick});
 
     if (it == m_ticks.ticks.end()) {
         // try to add tick
@@ -435,7 +437,9 @@ bool IMSlider::add_code_as_tick(Type type, int selected_extruder, int tick)
 
 void IMSlider::delete_tick(const TickCode& tick) {
     Type t = tick.type; // Avoid Use-After-Free issue, which resets the tick.type to 0
-    m_ticks.ticks.erase(tick);
+    const auto [first, last] = m_ticks.ticks.equal_range(tick);
+    if (const auto it = std::find(first, last, tick); it != last)
+        m_ticks.ticks.erase(it);
     post_ticks_changed_event(t);
 }
 
@@ -652,7 +656,7 @@ void IMSlider::draw_colored_band(const ImRect& groove, const ImRect& slideable_r
     draw_main_band(band_clr);
 
     static float tick_pos;
-    std::set<TickCode>::const_iterator tick_it = m_ticks.ticks.begin();
+    std::multiset<TickCode>::const_iterator tick_it = m_ticks.ticks.begin();
     while (tick_it != m_ticks.ticks.end())
     {
         //get position from tick
@@ -741,8 +745,17 @@ void IMSlider::draw_ticks(const ImRect& slideable_region) {
         int v_max = GetMaxValue();
         return get_pos_from_value(v_min, v_max, tick, slideable_region);
     };
+    //draw the label blocks of a layer's codes in their order, the first at the tick and the others below it
+    auto draw_label_blocks = [&](int tick)
+    {
+        ImVec2 label_block_anchor = ImVec2(slideable_region.GetCenter().x - tick_offset.y, get_tick_pos(tick));
+        for (auto it = m_ticks.ticks.lower_bound(TickCode{tick}); it != m_ticks.ticks.end() && it->tick == tick; ++it) {
+            draw_custom_label_block(label_block_anchor, it->type);
+            label_block_anchor.y += ImGui::GetTextLineHeight() + 6.0f * m_scale;
+        }
+    };
 
-    std::set<TickCode>::const_iterator tick_it = m_ticks.ticks.begin();
+    std::multiset<TickCode>::const_iterator tick_it = m_ticks.ticks.begin();
     while (tick_it != m_ticks.ticks.end())
     {
         float tick_pos = get_tick_pos(tick_it->tick);
@@ -790,26 +803,28 @@ void IMSlider::draw_ticks(const ImRect& slideable_region) {
             button_with_pos(custom_icon_id, icon_size, icon_pos);
         }
 
-        //draw label block
-        ImVec2 label_block_anchor = ImVec2(slideable_region.GetCenter().x - tick_offset.y, tick_pos);
-        draw_custom_label_block(label_block_anchor, tick_it->type);
-
-        ++tick_it;
+        //draw label blocks, once for the layer
+        const int tick = tick_it->tick;
+        if (++tick_it == m_ticks.ticks.end() || tick_it->tick != tick)
+            draw_label_blocks(tick);
     }
 
     tick_it = GetSelection() == ssHigher ? m_ticks.ticks.find(TickCode{this->GetHigherValue()}) :
               GetSelection() == ssLower  ? m_ticks.ticks.find(TickCode{this->GetLowerValue()}) :
                                            m_ticks.ticks.end();
     if (tick_it != m_ticks.ticks.end()) {
-        //draw label block again, to keep it in front
-        ImVec2 label_block_anchor = ImVec2(slideable_region.GetCenter().x - tick_offset.y, get_tick_pos(tick_it->tick));
-        draw_custom_label_block(label_block_anchor, tick_it->type);
+        //draw label blocks again, to keep them in front
+        draw_label_blocks(tick_it->tick);
 
         // draw delete icon
         ImVec2      icon_pos       = ImVec2(slideable_region.GetCenter().x + icon_offset.x, get_tick_pos(tick_it->tick) - icon_offset.y);
         button_with_pos(m_delete_icon_id, icon_size, icon_pos);
         if (ImGui::IsMouseHoveringRect(icon_pos, icon_pos + icon_size)) {
-            if (context.IO.MouseClicked[0]) {
+            if (m_ticks.ticks.count(*tick_it) > 1) {
+                // let the menu ask which one to delete. Open it on release: its items act on a release over them
+                if (context.IO.MouseReleased[0] && ImRect(icon_pos, icon_pos + icon_size).Contains(context.IO.MouseClickedPos[0]))
+                    m_show_menu = true;
+            } else if (context.IO.MouseClicked[0]) {
                 // delete tick
                 delete_tick(*tick_it);
             }
@@ -1495,9 +1510,9 @@ void IMSlider::render_menu() {
         m_ticks.ticks.end();
     std::string custom_code;
     if (tick_it != m_ticks.ticks.end()) {
-        if (tick_it->type == CustomGCode::Custom)
-            custom_code = tick_it->extra;
-        render_edit_menu(*tick_it);
+        if (const auto it = m_ticks.find_last(tick_it->tick, Custom); it != m_ticks.ticks.end())
+            custom_code = it->extra;
+        render_edit_menu(tick_it->tick);
     }
     else {
         render_add_menu();
@@ -1567,61 +1582,74 @@ void IMSlider::render_add_menu()
     }
 }
 
-void IMSlider::render_edit_menu(const TickCode& tick)
+void IMSlider::render_edit_menu(int tick)
 {
     if (m_show_menu) {
         ImGui::OpenPopup("slider_edit_menu_popup");
         m_show_menu = false;
     }
     if (ImGui::BeginPopup("slider_edit_menu_popup", ImGuiWindowFlags_NoMove)) {
-        switch (tick.type)
-        {
-        case CustomGCode::PausePrint:
-            if (menu_item_with_icon(_u8L("Delete Pause").c_str(), "")) {
-                delete_tick(tick);
-            }
-            break;
-        case CustomGCode::Template:
-            if (!gcode(Template).empty()) {
-                if (menu_item_with_icon(_u8L("Delete Custom Template").c_str(), "")) {
-                    delete_tick(tick);
-                }
-            }
-            break;
-        case CustomGCode::Custom:
-            if (menu_item_with_icon(_u8L("Edit Custom G-code").c_str(), "")) {
-                m_show_custom_gcode_window = true;
-            }
-            if (menu_item_with_icon(_u8L("Delete Custom G-code").c_str(), "")) {
-                delete_tick(tick);
-            }
-            break;
-        case CustomGCode::ToolChange: {
-            int extruder_num = m_extruder_colors.size();
-            if (extruder_num > 1) {
-                if (!m_can_change_color) {
-                    begin_menu(_u8L("Change Filament").c_str(), false);
-                }
-                else if (begin_menu(_u8L("Change Filament").c_str())) {
-                    for (int i = 0; i < extruder_num; i++) {
-                        ColorRGBA rgba = decode_color_to_float_array(m_extruder_colors[i]);
-                        ImU32     icon_clr = ImGuiWrapper::to_ImU32(rgba);
-                        if (menu_item_with_icon(into_u8(wxString::Format(_L("Filament %d"), i + 1)).c_str(), "", ImVec2(14, 14) * m_scale, icon_clr)) add_code_as_tick(ToolChange, i + 1);
-                    }
-                    end_menu();
-                }
-                if (menu_item_with_icon(_u8L("Delete Filament Change").c_str(), "")) {
-                    delete_tick(tick);
-                }
-            }
-            break;
-        }
-        case CustomGCode::ColorChange:
-        case CustomGCode::Unknown:
-        default:
-            break;
+        const auto [first, last] = m_ticks.ticks.equal_range(TickCode{tick});
+        const std::vector<TickCode> codes(first, last); // a copy, as an item can delete its code
+        for (auto it = codes.begin(); it != codes.end(); ++it) {
+            // editing changes the last code of a type, so only that one offers it
+            const bool can_edit = std::none_of(it + 1, codes.end(), [it](const TickCode& code) { return code.type == it->type; });
+            ImGui::PushID(int(it - codes.begin()));
+            render_edit_menu_items(*it, can_edit);
+            ImGui::PopID();
         }
         ImGui::EndPopup();
+    }
+}
+
+void IMSlider::render_edit_menu_items(const TickCode& tick, bool can_edit)
+{
+    switch (tick.type)
+    {
+    case CustomGCode::PausePrint:
+        if (menu_item_with_icon(_u8L("Delete Pause").c_str(), "")) {
+            delete_tick(tick);
+        }
+        break;
+    case CustomGCode::Template:
+        if (!gcode(Template).empty()) {
+            if (menu_item_with_icon(_u8L("Delete Custom Template").c_str(), "")) {
+                delete_tick(tick);
+            }
+        }
+        break;
+    case CustomGCode::Custom:
+        if (can_edit && menu_item_with_icon(_u8L("Edit Custom G-code").c_str(), "")) {
+            m_show_custom_gcode_window = true;
+        }
+        if (menu_item_with_icon(_u8L("Delete Custom G-code").c_str(), "")) {
+            delete_tick(tick);
+        }
+        break;
+    case CustomGCode::ToolChange: {
+        int extruder_num = m_extruder_colors.size();
+        if (extruder_num > 1) {
+            if (can_edit && !m_can_change_color) {
+                begin_menu(_u8L("Change Filament").c_str(), false);
+            }
+            else if (can_edit && begin_menu(_u8L("Change Filament").c_str())) {
+                for (int i = 0; i < extruder_num; i++) {
+                    ColorRGBA rgba = decode_color_to_float_array(m_extruder_colors[i]);
+                    ImU32     icon_clr = ImGuiWrapper::to_ImU32(rgba);
+                    if (menu_item_with_icon(into_u8(wxString::Format(_L("Filament %d"), i + 1)).c_str(), "", ImVec2(14, 14) * m_scale, icon_clr)) add_code_as_tick(ToolChange, i + 1);
+                }
+                end_menu();
+            }
+            if (menu_item_with_icon(_u8L("Delete Filament Change").c_str(), "")) {
+                delete_tick(tick);
+            }
+        }
+        break;
+    }
+    case CustomGCode::ColorChange:
+    case CustomGCode::Unknown:
+    default:
+        break;
     }
 }
 
@@ -1809,7 +1837,7 @@ float IMSlider::get_pos_from_value(int v_min, int v_max, int value, const ImRect
     return handle_pos;
 }
 
-std::string IMSlider::get_color_for_tool_change_tick(std::set<TickCode>::const_iterator it) const
+std::string IMSlider::get_color_for_tool_change_tick(std::multiset<TickCode>::const_iterator it) const
 {
     const int current_extruder = it->extruder == 0 ? std::max<int>(m_only_extruder, 1) : it->extruder;
 

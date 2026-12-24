@@ -1834,19 +1834,65 @@ TEST_CASE("layer G-codes are edited on the layer slider as its menus edit them",
     slider.SetExtruderColors({"#FFFFFF"});
     refused({{"add", {{{"layer", 4}, {"type", "change_filament"}, {"filament", 1}}}}}, "change_filament needs two or more filaments", 1);
 
-    // Why the occupant is checked: the slider's add switches a pause to a filament change. And without a
+    // Why the occupant is checked: the slider's add puts a filament change next to a pause. And without a
     // layer the menus' edits act on the active thumb.
     slider.SetExtruderColors({"#FFFFFF", "#000000"});
     REQUIRE(edit({{"add", {{{"layer", 2}, {"type", "pause"}}}}}));
     hand_over();
     CHECK(slider.add_code_as_tick(CustomGCode::ToolChange, 2, 1));
-    CHECK(hand_over()[0].type == CustomGCode::ToolChange);
+    codes = hand_over();
+    REQUIRE(codes.size() == 2);
+    CHECK(codes[0].type == CustomGCode::PausePrint);
+    CHECK(codes[1].type == CustomGCode::ToolChange);
     CHECK_FALSE(slider.add_code_as_tick(CustomGCode::PausePrint, -1, 1));
     slider.SetHigherValue(6);
     CHECK(slider.add_code_as_tick(CustomGCode::PausePrint));
     codes = hand_over();
-    REQUIRE(codes.size() == 2);
-    CHECK_THAT(codes[1].print_z, WithinAbs(1.4, 1e-9));
+    REQUIRE(codes.size() == 3);
+    CHECK_THAT(codes[2].print_z, WithinAbs(1.4, 1e-9));
+}
+
+TEST_CASE("layer G-code edits reach every code of a layer that holds two", "[Mcp][Scene][Layers]")
+{
+    // The slider adds one code to a layer, but a project can hold two there: here a pause and a filament change on layer 5.
+    IMSlider slider(0, 9, 0, 9);
+    slider.SetSliderValues({0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0});
+    slider.SetExtruderColors({"#FFFFFF", "#000000"});
+    slider.SetModeAndOnlyExtruder(true, 1, true);
+    const std::vector<CustomGCode::Item> stored{{0.4, CustomGCode::PausePrint, 1, "", ""},
+                                                {1.0, CustomGCode::PausePrint, 1, "", ""},
+                                                {1.0, CustomGCode::ToolChange, 2, "#000000", ""}};
+    slider.SetTicksValues({CustomGCode::MultiAsSingle, stored});
+    const auto edit = [&slider](const json& args) { return Mcp::edit_layer_gcode(slider, args, 2, false, {}); };
+    const auto codes = [&slider] { return slider.GetTicksValues().gcodes; };
+
+    SECTION("clear")
+    {
+        CHECK(edit({{"clear", true}}));
+        CHECK(codes().empty());
+    }
+    SECTION("remove")
+    {
+        CHECK(edit({{"remove", {{{"layer", 5}}}}}));
+        CHECK(codes() == std::vector<CustomGCode::Item>{stored[0]});
+    }
+    SECTION("an edit on another layer keeps both")
+    {
+        CHECK(edit({{"remove", {{{"layer", 2}}}}}));
+        CHECK(codes() == std::vector<CustomGCode::Item>{stored[1], stored[2]});
+    }
+    SECTION("add replaces the code of its type and keeps the other")
+    {
+        CHECK(edit({{"add", {{{"layer", 5}, {"type", "change_filament"}, {"filament", 1}}}}}));
+        CHECK(codes() == std::vector<CustomGCode::Item>{stored[0], stored[1], {1.0, CustomGCode::ToolChange, 1, "#FFFFFF", ""}});
+        CHECK_FALSE(edit({{"add", {{{"layer", 5}, {"type", "pause"}}}}}));
+    }
+    SECTION("a code of a third type is refused, and a layer is listed once")
+    {
+        CHECK_THROWS_WITH(edit({{"add", {{{"layer", 5}, {"type", "custom"}, {"gcode", "M117"}}}}}), ContainsSubstring("layer 5 has a pause code"));
+        CHECK_THROWS_WITH(edit({{"remove", {{{"layer", 9}}}}}), ContainsSubstring("No code on layer 9 (codes on layers 2, 5)"));
+        CHECK(codes() == stored);
+    }
 }
 
 // The gizmo commands, each with the place its name gives it.

@@ -967,22 +967,30 @@ bool edit_layer_gcode(IMSlider& slider, const json& args, int filaments, bool ha
             throw ToolFailure("z " + mm(z) + " is above the top layer (" + mm(slider.GetMaxValueD()) + " mm)");
         return tick;
     };
-    const auto listed = [](const std::map<int, TickCode>& codes) {
+    // By layer and place in the layer: the menus add one code to a layer, but a project can hold more there.
+    using LayerCodes  = std::map<std::pair<int, int>, TickCode>;
+    const auto listed = [](const LayerCodes& codes) {
         std::string text;
-        for (const auto& entry : codes)
-            text += (text.empty() ? "" : ", ") + std::to_string(entry.first + 1);
+        for (const auto& [place, code] : codes)
+            if (place.second == 0)
+                text += (text.empty() ? "" : ", ") + std::to_string(code.tick + 1);
         return codes.empty() ? std::string("no codes") : (codes.size() == 1 ? "a code on layer " : "codes on layers ") + text;
     };
 
     // Everything is checked on a copy first, so a refused call leaves the slider as it was.
-    std::map<int, TickCode> before;
-    for (const TickCode& code : slider.GetTicks())
-        before.emplace(code.tick, code);
-    std::map<int, TickCode> after = arg_bool(args, "clear", false) ? std::map<int, TickCode>() : before;
+    LayerCodes before;
+    for (const TickCode& code : slider.GetTicks()) {
+        const bool first = before.empty() || before.rbegin()->first.first != code.tick;
+        before.emplace(std::pair(code.tick, first ? 0 : before.rbegin()->first.second + 1), code);
+    }
+    LayerCodes after = arg_bool(args, "clear", false) ? LayerCodes() : before;
+    const auto on_layer = [&after](int tick) { return std::pair(after.lower_bound({tick, 0}), after.lower_bound({tick + 1, 0})); };
     for (const json& item : args.value("remove", json::array())) {
-        const int tick = item_tick(item);
-        if (after.erase(tick) == 0)
+        const int  tick          = item_tick(item);
+        const auto [first, last] = on_layer(tick);
+        if (first == last)
             throw ToolFailure("No code on " + layer(tick) + " (" + listed(after) + ")");
+        after.erase(first, last);
     }
     std::set<int> added;
     for (const json& item : args.value("add", json::array())) {
@@ -1019,11 +1027,17 @@ bool edit_layer_gcode(IMSlider& slider, const json& args, int filaments, bool ha
             if (code.extruder < 1 || code.extruder > slots)
                 throw ToolFailure("filament must be 1.." + std::to_string(slots));
         }
-        // One code per layer, as the slider's menus allow: on a layer with a code they only edit it.
-        if (const auto it = after.find(tick); it != after.end() && it->second.type != type)
-            throw ToolFailure(layer(tick) + " has a " + custom_gcode_type_name(it->second.type) + " code; remove it first (remove: [{layer: " +
+        // One code per layer, as the slider's menus allow: on a layer with a code they only edit it, the last
+        // of its type when a project has more there.
+        const auto [first, last] = on_layer(tick);
+        auto edited              = last;
+        for (auto it = first; it != last; ++it)
+            if (it->second.type == type)
+                edited = it;
+        if (first != last && edited == last)
+            throw ToolFailure(layer(tick) + " has a " + custom_gcode_type_name(first->second.type) + " code; remove it first (remove: [{layer: " +
                               std::to_string(tick + 1) + "}])");
-        after[tick] = code;
+        after[edited != last ? edited->first : std::pair(tick, 0)] = code;
     }
 
     // Then the menus' own edits: Delete, Add, Edit Custom G-code and Change Filament on a filament change.
@@ -1038,8 +1052,8 @@ bool edit_layer_gcode(IMSlider& slider, const json& args, int filaments, bool ha
     // The plater invalidates the plate's slice on the type of the last edit, which must not be a colour
     // change's when other codes changed too.
     CustomGCode::Type event = CustomGCode::Unknown;
-    for (const auto& [tick, code] : before) {
-        const auto it = after.find(tick);
+    for (const auto& [place, code] : before) {
+        const auto it = after.find(place);
         if (it == after.end() || (!same(code, it->second) && !edited_in_place(code, it->second))) {
             slider.delete_tick(code);
             changed = true;
@@ -1047,13 +1061,13 @@ bool edit_layer_gcode(IMSlider& slider, const json& args, int filaments, bool ha
                 event = code.type;
         }
     }
-    for (const auto& [tick, code] : after) {
-        if (const auto it = before.find(tick); it != before.end() && same(it->second, code))
+    for (const auto& [place, code] : after) {
+        if (const auto it = before.find(place); it != before.end() && same(it->second, code))
             continue;
         if (code.type == CustomGCode::Custom)
-            slider.add_custom_gcode(code.extra, tick);
-        else if (!slider.add_code_as_tick(code.type, code.type == CustomGCode::ToolChange ? code.extruder : -1, tick))
-            throw ToolFailure(std::string("The layer slider refused the ") + custom_gcode_type_name(code.type) + " on " + layer(tick) +
+            slider.add_custom_gcode(code.extra, code.tick);
+        else if (!slider.add_code_as_tick(code.type, code.type == CustomGCode::ToolChange ? code.extruder : -1, code.tick))
+            throw ToolFailure(std::string("The layer slider refused the ") + custom_gcode_type_name(code.type) + " on " + layer(code.tick) +
                               (changed ? "; the codes before it changed (plate_list lists them)" : ""));
         changed = true;
         event   = code.type;
@@ -1976,7 +1990,7 @@ void register_plate_tools(CommandCatalog& catalog)
                                                          {"gcode", prop("string", "custom: the G-code.")}},
                                                         {"type"}),
                                           "Codes to add, each with layer or z.")},
-                       {"remove", array_prop(object_schema({{"layer", layer}, {"z", z}}), "Codes to remove, by layer or z.")},
+                       {"remove", array_prop(object_schema({{"layer", layer}, {"z", z}}), "Layers to remove every code from, by layer or z.")},
                        {"clear", prop("boolean", "Remove every code on the plate first.")}}),
         [](const json& args, ToolContext& ctx) {
             // A setting changed just before is applied by an update scheduled a moment later, which may
