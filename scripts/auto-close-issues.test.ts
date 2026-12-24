@@ -12,11 +12,22 @@ const CANT_REPRODUCE = "bot_cant_reproduce";
 const NEED_INFO = "Need more information";
 
 const AUTHOR = 1;
+const SOMEONE_ELSE = 2;
+const ORCAMON = 99;
+const OTHER_BOT = 98;
+
+// What happened to a comment afterwards: a reaction (orcamon's unless `by` names another account), and an edit.
+interface Later {
+  reaction?: "eyes" | "rocket";
+  by?: number;
+  reactedDaysAgo?: number;
+  editedDaysAgo?: number;
+}
 
 interface Case {
   labels?: string[];
-  // [who wrote it, days ago, text], oldest first
-  comments: ["bot" | "person", number, string][];
+  // [who wrote it ("person" is the issue's author), days ago, text, what happened to it later], oldest first
+  comments: ["bot" | "person" | "other", number, string, Later?][];
   thumbsDown?: boolean; // the author's, on every comment
   editedDaysAgo?: number;
   reopenedDaysAgo?: number;
@@ -43,9 +54,19 @@ afterEach(() => {
 
 // Runs the script on one issue. Returns what it was closed with, or null when it stayed open.
 async function run(issue: Case): Promise<{ state_reason: string; comment: string } | null> {
-  const comments = issue.comments.map(([who, days, body], i) => ({
-    id: i, body, created_at: daysAgo(days), user: { type: who === "bot" ? "Bot" : "User", id: who === "bot" ? 99 : AUTHOR },
+  const comments = issue.comments.map(([who, days, body, later], i) => ({
+    id: i, body, created_at: daysAgo(days), updated_at: daysAgo(later?.editedDaysAgo ?? days),
+    user: { type: who === "bot" ? "Bot" : "User", id: { bot: ORCAMON, person: AUTHOR, other: SOMEONE_ELSE }[who] },
   }));
+  const reactions = (id: number) => {
+    const [, days, , later] = issue.comments[id];
+    return [
+      ...(issue.thumbsDown ? [{ user: { id: AUTHOR }, content: "-1", created_at: daysAgo(days) }] : []),
+      ...(later?.reaction
+        ? [{ user: { id: later.by ?? ORCAMON }, content: later.reaction, created_at: daysAgo(later.reactedDaysAgo ?? days) }]
+        : []),
+    ];
+  };
   const writes: Record<string, any> = {};
   globalThis.fetch = (async (url: string, init: { method: string; body?: string }) => {
     const { pathname, searchParams } = new URL(url);
@@ -67,7 +88,8 @@ async function run(issue: Case): Promise<{ state_reason: string; comment: string
         labels: (issue.labels ?? []).map(name => ({ name })) }]);
     }
     if (path === "/issues/5/comments") return firstPage(comments);
-    if (path.endsWith("/reactions")) return Response.json(issue.thumbsDown ? [{ user: { id: AUTHOR }, content: "-1" }] : []);
+    const reacted = path.match(/^\/issues\/comments\/(\d+)\/reactions$/);
+    if (reacted) return Response.json(reactions(Number(reacted[1])));
     throw new Error(`unexpected request: ${init.method} ${url}`);
   }) as unknown as typeof fetch;
 
@@ -83,7 +105,17 @@ const notReproduced: Case = { labels: [CANT_REPRODUCE], comments: [["bot", 4, NO
 test("closes an issue that didn't answer orcamon for 7 days", async () => {
   const closed = await run(waiting);
   expect(closed?.state_reason).toBe("not_planned");
-  expect(closed?.comment).toContain("nobody replied within 7 days");
+  expect(closed?.comment).toContain("it didn't arrive within 7 days");
+});
+
+// orcamon's gate read the comment and found nothing to act on.
+const nothing: Later = { reaction: "eyes" };
+
+test("closes an issue whose author replied to orcamon, but with nothing it could act on", async () => {
+  const closed = await run({
+    ...waiting, comments: [["bot", 20, NEEDS_INFO], ["person", 15, "Thanks!", nothing], ["person", 8, "Still broken", nothing]],
+  });
+  expect(closed?.comment).toContain("it didn't arrive within 7 days");
 });
 
 test("closes an issue orcamon could not reproduce after 3 days", async () => {
@@ -101,6 +133,33 @@ const staysOpen: Record<string, Case> = {
   "orcamon could not reproduce it less than 3 days ago": { ...notReproduced, comments: [["bot", 2, NOT_REPRODUCED]] },
   "someone replied": { ...waiting, comments: [["bot", 8, NEEDS_INFO], ["person", 7.5, "Here it is"]] },
   "the author objected with 👎": { ...waiting, thumbsDown: true },
+  "the author objected with 👎, and replied with nothing": {
+    ...waiting, thumbsDown: true, comments: [["bot", 20, NEEDS_INFO], ["person", 8, "No.", nothing]],
+  },
+  "the author announced the file less than 7 days ago": {
+    ...waiting, comments: [["bot", 20, NEEDS_INFO], ["person", 6, "I'll upload it tonight", nothing]],
+  },
+  "orcamon started a run on the author's reply": {
+    ...waiting, comments: [["bot", 20, NEEDS_INFO], ["person", 10, "Here it is", { reaction: "rocket" }]],
+  },
+  "the author added to the reply after orcamon read it": {
+    ...waiting, comments: [["bot", 20, NEEDS_INFO], ["person", 10, "Soon. Edit: here it is", { ...nothing, reactedDaysAgo: 10, editedDaysAgo: 9 }]],
+  },
+  "the 👀 on the author's reply is the author's own": {
+    ...waiting, comments: [["bot", 20, NEEDS_INFO], ["person", 10, "Here it is", { ...nothing, by: AUTHOR }]],
+  },
+  "the 👀 on the author's reply is another bot's": {
+    ...waiting, comments: [["bot", 20, NEEDS_INFO], ["person", 10, "Here it is", { ...nothing, by: OTHER_BOT }]],
+  },
+  "someone else replied, after the author's reply with nothing": {
+    ...waiting, comments: [["bot", 20, NEEDS_INFO], ["person", 10, "Thanks!", nothing], ["other", 9, "Same here, file attached"]],
+  },
+  "someone else's reply has orcamon's 👀": {
+    ...waiting, comments: [["bot", 20, NEEDS_INFO], ["other", 10, "Same here", nothing]],
+  },
+  "the author replied to a result orcamon could not reproduce, whatever orcamon found in it": {
+    ...notReproduced, comments: [["bot", 10, NOT_REPRODUCED], ["person", 9, "It does happen", nothing]],
+  },
   "the issue was edited since": { ...waiting, editedDaysAgo: 5 },
   "the issue was edited since orcamon could not reproduce it": { ...notReproduced, editedDaysAgo: 3.5 },
   "a maintainer reopened it": { ...waiting, reopenedDaysAgo: 0.5 },

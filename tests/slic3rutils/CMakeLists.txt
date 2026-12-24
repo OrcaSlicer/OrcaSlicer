@@ -103,6 +103,7 @@ add_executable(${_TEST_NAME}_tests
     test_object_list.cpp
     test_geometry_import.cpp
     test_multi_nozzle_sync.cpp
+    test_wipe_tower_dialog.cpp
     ../fff_print/test_helpers.cpp
     )
 

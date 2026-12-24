@@ -23,12 +23,15 @@ sequence for each layer. The first of these that applies wins:
 2. A range of the plate's "Other layers filament sequence" that holds the layer. Where ranges
    overlap, the later one wins.
 3. Cyclic ordering, on every layer but the first unless `toolchange_cyclic_first_layer` is on.
+   `toolchange_cyclic_reduce_purge` changes the order inside a layer where several lanes feed one
+   toolhead, see [Cyclic](#cyclic).
 4. Otherwise, the order with the least flushing.
 
 A fixed sequence is used as it is, across the extruder groups described below.
 
-Changing `toolchange_ordering`, `toolchange_cyclic_order`, `toolchange_cyclic_first_layer` or a
-plate's sequences plans the prime tower and the skirt and brim again, without slicing again.
+Changing `toolchange_ordering`, `toolchange_cyclic_order`, `toolchange_cyclic_first_layer`,
+`toolchange_cyclic_reduce_purge` or a plate's sequences plans the prime tower and the skirt and
+brim again, without slicing again.
 
 ## Default: least flushing
 
@@ -58,8 +61,20 @@ Cyclic ordering prints each layer's filaments in one fixed sequence: ascending f
 or `toolchange_cyclic_order`, 1-based filament numbers separated by commas. Entries that are out of
 range, repeated or not numbers are dropped, and filaments the sequence leaves out follow it in
 ascending order. Most layers then start with a tool change, which flushes more but gives each
-layer more time to cool. The settings tab shows the two cyclic options only while Cyclic is
-selected.
+layer more time to cool.
+
+`toolchange_cyclic_reduce_purge` is for printers where several lanes feed one toolhead, see
+[machine-topology.md](machine-topology.md). The toolheads still print in the same order on every
+layer. A toolhead that prints several of its filaments on a layer starts with the one it already
+holds.
+
+Example: filaments 1 and 2 share a toolhead. Without the setting every layer prints 1 then 2, so
+the toolhead changes lane twice a layer. With it the layers print 1 then 2, 2 then 1, and so on, so
+it changes lane once a layer. Filaments 1 and 2 then do not print at the same point of every layer,
+which can show as banding on them. On other printers the setting does nothing.
+
+The settings tab shows the cyclic options only while Cyclic is selected. It shows
+`toolchange_cyclic_reduce_purge` only when `lane_feeds` also puts several lanes on one toolhead.
 
 ## The first layer
 
@@ -74,8 +89,8 @@ anchored parts loose. Filaments that print no walls there follow.
 The plate's "First layer filament sequence" (`first_layer_print_sequence`) replaces that order
 when it names at least as many filaments as the layer uses. `toolchange_cyclic_first_layer`
 replaces either with the cyclic sequence, for prints that need the same sequence on every layer.
-This first layer is not reordered for flushing. It is printed slowly and hot, so the cooling time
-Cyclic gains does not help it either.
+This first layer is not reordered for flushing, not even with `toolchange_cyclic_reduce_purge`. It
+is printed slowly and hot, so the cooling time Cyclic gains does not help it either.
 
 ## Plate sequences
 
@@ -90,7 +105,8 @@ number of groups. A count that does not divide the values counts as no custom se
 - A dedicated prime tower filament (`wipe_tower_filament`) joins every layer with a prime tower
   partition, and the layers are ordered again.
 - After each reorder, `enforce_mixed_component_order` keeps the component filaments of a mixed
-  colour in their order within the layer.
+  colour in their order within the layer. The orders that the lane layout advice compares keep it
+  too.
 - Printing by object builds one ordering for each object.
 
 ## Walls, infill and flushing
