@@ -69,25 +69,58 @@ TEST_CASE("A text that is no valid list shows no lanes and is replaced by the fi
 TEST_CASE("A typed list replaces the lanes and keeps its spaces", "[LaneFeedsDialog]")
 {
     LaneFeedsModel model(GENERATE(as<std::string>{}, "", "2,2", "1,2,9"), THREE_TOOLHEADS, ONE_LANE_EACH);
-    CHECK(model.set_text("3, 1"));
+    model.set_text("3, 1");
     CHECK(model.source() == LaneFeedsModel::Source::List);
     CHECK(model.lanes() == std::vector<LaneFeed>{{3, 0}, {1, 0}});
     CHECK(model.text() == "3, 1");
 }
 
-TEST_CASE("A typed text that is no valid list changes nothing", "[LaneFeedsDialog]")
+TEST_CASE("A typed entry that can't be read leaves only its own lane without a toolhead", "[LaneFeedsDialog]")
 {
-    LaneFeedsModel model("2,1", THREE_TOOLHEADS, ONE_LANE_EACH);
-    CHECK_FALSE(model.set_text(GENERATE(as<std::string>{}, "2,1,", "2,4", "2:1", "x")));
-    CHECK(model.lanes() == std::vector<LaneFeed>{{2, 0}, {1, 0}});
-    CHECK(model.text() == "2,1");
+    LaneFeedsModel model("1,2,3,2", THREE_TOOLHEADS, ONE_LANE_EACH);
+    const std::string entry = GENERATE(as<std::string>{}, "21", "", "2:1", "x");
+    CAPTURE(entry);
+    model.set_text("1,2,3," + entry);
+    CHECK(model.source() == LaneFeedsModel::Source::Invalid);
+    CHECK(model.lanes() == std::vector<LaneFeed>{{1, 0}, {2, 0}, {3, 0}, {0, 0}});
+    CHECK(model.text() == "1,2,3," + entry);
+
+    SECTION("picking a toolhead for the lane makes the list valid") {
+        model.set(3, {3, 0});
+        CHECK(model.source() == LaneFeedsModel::Source::List);
+        CHECK(model.text() == "1,2,3,3");
+    }
+    SECTION("removing the lane makes the list valid") {
+        model.remove(3);
+        CHECK(model.source() == LaneFeedsModel::Source::List);
+        CHECK(model.text() == "1,2,3");
+    }
+    SECTION("editing the other lanes keeps the entry") {
+        model.remove(0);
+        model.set(0, {1, 0});
+        model.add();
+        CHECK(model.source() == LaneFeedsModel::Source::Invalid);
+        CHECK(model.text() == "1,3," + entry + ",1");
+    }
+}
+
+TEST_CASE("A typed list over the filament limit is not valid and shows lanes up to the limit", "[LaneFeedsDialog]")
+{
+    LaneFeedsModel model("", THREE_TOOLHEADS, ONE_LANE_EACH);
+    std::string    text = "1";
+    for (size_t i = 0; i < MAXIMUM_EXTRUDER_NUMBER; ++i)
+        text += ",1";
+    model.set_text(text);
+    CHECK(model.source() == LaneFeedsModel::Source::Invalid);
+    CHECK(model.lanes().size() == MAXIMUM_EXTRUDER_NUMBER);
 }
 
 TEST_CASE("Typing the original text again brings it back, even when it can't be read", "[LaneFeedsDialog]")
 {
     LaneFeedsModel model("1,2,9", THREE_TOOLHEADS, ONE_LANE_EACH);
-    REQUIRE(model.set_text("1,2"));
-    CHECK(model.set_text("1,2,9"));
+    model.set_text("1,2");
+    REQUIRE(model.source() == LaneFeedsModel::Source::List);
+    model.set_text("1,2,9");
     CHECK(model.source() == LaneFeedsModel::Source::Unreadable);
     CHECK(model.text() == "1,2,9");
 }
@@ -95,7 +128,7 @@ TEST_CASE("Typing the original text again brings it back, even when it can't be 
 TEST_CASE("Clearing the text goes back to the default", "[LaneFeedsDialog]")
 {
     LaneFeedsModel model("2,1", THREE_TOOLHEADS, ONE_LANE_EACH);
-    CHECK(model.set_text(GENERATE(as<std::string>{}, "", "  ")));
+    model.set_text(GENERATE(as<std::string>{}, "", "  "));
     CHECK(model.source() == LaneFeedsModel::Source::Default);
     CHECK(model.lanes() == ONE_LANE_EACH);
     CHECK(model.text().empty());

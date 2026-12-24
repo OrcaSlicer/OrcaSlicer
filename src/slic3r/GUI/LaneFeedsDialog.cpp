@@ -43,6 +43,10 @@
 #include <wx/window.h>
 #include <wx/wupdlock.h>
 
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/join.hpp>
+#include <boost/algorithm/string/split.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
@@ -75,10 +79,10 @@ public:
 LaneFeedsModel::LaneFeedsModel(std::string text, std::vector<int> positions_of_toolhead, std::vector<LaneFeed> default_lanes)
     : m_positions(std::move(positions_of_toolhead)), m_default_lanes(std::move(default_lanes)), m_original_text(text)
 {
-    read(std::move(text));
+    read(std::move(text), Source::Unreadable);
 }
 
-void LaneFeedsModel::read(std::string text)
+void LaneFeedsModel::read(std::string text, Source source_if_invalid)
 {
     m_text = std::move(text);
     if (m_text.find_first_not_of(" \t\r\n") == std::string::npos) {
@@ -87,14 +91,30 @@ void LaneFeedsModel::read(std::string text)
         return;
     }
     m_lanes  = parse_lane_feed_list(m_text, m_positions);
-    m_source = m_lanes.empty() ? Source::Unreadable : Source::List;
+    m_source = m_lanes.empty() ? source_if_invalid : Source::List;
+    if (m_source != Source::Invalid)
+        return;
+    std::vector<std::string> texts;
+    boost::split(texts, m_text, boost::is_any_of(","));
+    texts.resize(std::min(texts.size(), MAXIMUM_EXTRUDER_NUMBER));
+    for (const std::string &entry : texts) {
+        const std::vector<LaneFeed> lane = parse_lane_feed_list(entry, m_positions);
+        m_lanes.push_back(lane.empty() ? LaneFeed() : lane.front());
+    }
 }
 
-void LaneFeedsModel::write()
+std::vector<std::string> LaneFeedsModel::entries() const
 {
-    m_text   = lane_feed_list_text(m_lanes);
-    m_source = Source::List;
+    std::vector<std::string> texts;
+    boost::split(texts, m_text, boost::is_any_of(","));
+    texts.resize(m_lanes.size());
+    for (size_t i = 0; i < m_lanes.size(); ++i)
+        if (m_lanes[i].toolhead > 0)
+            texts[i] = lane_feed_list_text({m_lanes[i]});
+    return texts;
 }
+
+void LaneFeedsModel::write(const std::vector<std::string> &entries) { read(boost::join(entries, ","), Source::Invalid); }
 
 bool LaneFeedsModel::can_add() const { return m_lanes.size() < MAXIMUM_EXTRUDER_NUMBER; }
 
@@ -104,8 +124,9 @@ void LaneFeedsModel::add()
         return;
     LaneFeed lane;
     lane.toolhead = 1;
-    m_lanes.push_back(lane);
-    write();
+    std::vector<std::string> texts = entries();
+    texts.push_back(lane_feed_list_text({lane}));
+    write(texts);
 }
 
 void LaneFeedsModel::remove(size_t lane)
@@ -116,32 +137,28 @@ void LaneFeedsModel::remove(size_t lane)
         reset();
         return;
     }
-    m_lanes.erase(m_lanes.begin() + lane);
-    write();
+    std::vector<std::string> texts = entries();
+    texts.erase(texts.begin() + lane);
+    write(texts);
 }
 
 void LaneFeedsModel::set(size_t lane, const LaneFeed &feed)
 {
     if (lane >= m_lanes.size() || m_lanes[lane] == feed)
         return;
-    m_lanes[lane] = feed;
-    write();
+    std::vector<std::string> texts = entries();
+    texts[lane] = lane_feed_list_text({feed});
+    write(texts);
 }
 
-void LaneFeedsModel::reset() { read({}); }
+void LaneFeedsModel::reset() { read({}, Source::Default); }
 
-bool LaneFeedsModel::set_text(const std::string &text)
+void LaneFeedsModel::set_text(const std::string &text)
 {
-    if (text != m_original_text) {
-        if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
-            reset();
-            return true;
-        }
-        if (parse_lane_feed_list(text, m_positions).empty())
-            return false;
-    }
-    read(text);
-    return true;
+    if (text != m_original_text && text.find_first_not_of(" \t\r\n") == std::string::npos)
+        reset();
+    else
+        read(text, text == m_original_text ? Source::Unreadable : Source::Invalid);
 }
 
 std::string lane_numbers_text(const std::vector<int> &lanes)
@@ -388,9 +405,11 @@ void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
 
         auto *sizer = new wxBoxSizer(wxVERTICAL);
         sizer->AddSpacer(FromDIP(8));
-        if (!in_rack)
-            sizer->Add(new wxStaticBitmap(card.box, wxID_ANY, create_scaled_bitmap("single_nozzle_n", card.box, 40)), 0,
-                       wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, FromDIP(4));
+        if (!in_rack) {
+            auto *icon = new wxStaticBitmap(card.box, wxID_ANY, create_scaled_bitmap("single_nozzle_n", card.box, 40));
+            icon->SetBackgroundColour(CARD_COLOR);
+            sizer->Add(icon, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, FromDIP(4));
+        }
         sizer->Add(new Label(card.box, Label::Head_13, name), 0, wxALIGN_CENTER_HORIZONTAL);
         card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
         card.lanes->SetForegroundColour(DIMMED_TEXT_COLOR);
@@ -439,8 +458,11 @@ void LaneFeedsDialog::add_lane_card()
     card.box = new CardBox(m_canvas);
     card.box->SetBackgroundColor(StateColor(CARD_COLOR));
     card.box->SetCornerRadius(FromDIP(6));
-    card.title  = new Label(card.box, Label::Head_13, format_wxstr(_L("Lane %1%"), lane + 1));
-    card.remove = new Button(card.box, wxString(), "im_text_search_close", 0, 12);
+    card.title   = new Label(card.box, Label::Head_13, format_wxstr(_L("Lane %1%"), lane + 1));
+    card.warning = new wxStaticBitmap(card.box, wxID_ANY, create_scaled_bitmap("obj_warning", card.box, 16));
+    card.warning->SetBackgroundColour(CARD_COLOR);
+    card.warning->SetToolTip(_L("The entry for this lane can't be read."));
+    card.remove  = new Button(card.box, wxString(), "im_text_search_close", 0, 12);
     card.remove->SetStyle(ButtonStyle::Regular, ButtonType::Icon);
     card.remove->SetPaddingSize(FromDIP(wxSize(3, 3)));
     card.remove->SetMinSize(FromDIP(wxSize(20, 20)));
@@ -459,6 +481,7 @@ void LaneFeedsDialog::add_lane_card()
 
     auto *title = new wxBoxSizer(wxHORIZONTAL);
     title->Add(card.title, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+    title->Add(card.warning, 0, wxALIGN_CENTER_VERTICAL);
     title->Add(card.remove, 0, wxALIGN_CENTER_VERTICAL);
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(title, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
@@ -524,7 +547,7 @@ void LaneFeedsDialog::update_lanes()
     // ChangeValue() moves the cursor of a user who is typing.
     if (into_u8(m_text_input->GetTextCtrl()->GetValue()) != m_model.text())
         m_text_input->GetTextCtrl()->ChangeValue(from_u8(m_model.text()));
-    update_hint(true);
+    update_hint();
     update_cards();
     if (fit_to_content() && IsShown())
         CenterOnParent();
@@ -545,7 +568,10 @@ void LaneFeedsDialog::update_cards()
 
     for (size_t i = 0; i < lanes.size(); ++i) {
         const auto choice = std::find(m_choices.begin(), m_choices.end(), lanes[i]);
-        m_lane_cards[i].feed->SetSelection(int(std::distance(m_choices.begin(), choice)));
+        const bool can_be_read = choice != m_choices.end();
+        m_lane_cards[i].feed->SetSelection(can_be_read ? int(std::distance(m_choices.begin(), choice)) : -1);
+        m_lane_cards[i].warning->Show(!can_be_read);
+        m_lane_cards[i].box->Layout();
         m_lane_cards[i].box->SetBorderStyle(is_default ? wxPENSTYLE_SHORT_DASH : wxPENSTYLE_SOLID);
         m_lane_cards[i].title->SetForegroundColour(StateColor::darkModeColorFor(is_default ? DIMMED_TEXT_COLOR : TEXT_COLOR));
         m_lane_cards[i].title->Refresh();
@@ -583,21 +609,16 @@ void LaneFeedsDialog::update_cards()
 
 void LaneFeedsDialog::on_text_typed()
 {
-    const bool is_valid = m_model.set_text(into_u8(m_text_input->GetTextCtrl()->GetValue()));
-    if (is_valid) {
-        m_selected_lane = -1;
-        update_lanes();
-    } else {
-        update_hint(false);
-        fit_to_content();
-    }
+    m_model.set_text(into_u8(m_text_input->GetTextCtrl()->GetValue()));
+    m_selected_lane = -1;
+    update_lanes();
 }
 
-void LaneFeedsDialog::update_hint(bool typed_text_is_valid)
+void LaneFeedsDialog::update_hint()
 {
     const LaneFeedsModel::Source source = m_model.source();
     wxString                     hint;
-    if (!typed_text_is_valid) {
+    if (source == LaneFeedsModel::Source::Invalid) {
         const std::vector<LaneFeed> examples(m_choices.begin(), m_choices.begin() + std::min<size_t>(m_choices.size(), 3));
         // TRN %1% is an example of a list, such as "1,2,3".
         hint = format_wxstr(_L("This list can't be read. For each lane, enter what it feeds, separated by commas, such as %1%."),
@@ -612,8 +633,10 @@ void LaneFeedsDialog::update_hint(bool typed_text_is_valid)
     else
         hint = _L("Pick the toolhead each lane feeds. Filament 1 prints from lane 1, filament 2 from lane 2 and so on.");
     m_hint->SetLabel(hint);
-    m_hint_warning->Show(!typed_text_is_valid);
-    m_ok->Enable(typed_text_is_valid);
+    // The end of a wxWindowUpdateLocker doesn't repaint the dialog, where the hint moves aside for the icon.
+    if (m_hint_warning->Show(source == LaneFeedsModel::Source::Invalid))
+        Refresh();
+    m_ok->Enable(source != LaneFeedsModel::Source::Invalid);
 }
 
 void LaneFeedsDialog::update_selection()
@@ -690,6 +713,8 @@ void LaneFeedsDialog::paint_canvas(wxPaintEvent &)
 
     std::vector<ConnectionLine> lines;
     for (size_t i = 0; i < lanes.size(); ++i) {
+        if (lanes[i].toolhead == 0)
+            continue;
         const wxRect lane = m_lane_cards[i].box->GetRect();
         wxRect       target;
         for (const TargetCard &card : m_target_cards)

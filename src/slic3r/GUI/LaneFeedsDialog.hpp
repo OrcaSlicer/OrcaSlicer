@@ -32,7 +32,8 @@ public:
     enum class Source {
         Default,    // the text is empty, and the lanes are the ones an empty text stands for
         List,       // the lanes are the text's
-        Unreadable, // the text is no valid list, so there are no lanes
+        Unreadable, // the original text is no valid list, so there are no lanes
+        Invalid,    // the typed text is no valid list, and a lane whose entry can't be read has toolhead 0
     };
 
     LaneFeedsModel(std::string text, std::vector<int> positions_of_toolhead, std::vector<LaneFeed> default_lanes);
@@ -50,12 +51,13 @@ public:
     void remove(size_t lane);
     void set(size_t lane, const LaneFeed &feed);
     void reset();
-    // Takes a typed text, or changes nothing and returns false when it is no valid list, not blank and not the original text.
-    bool set_text(const std::string &text);
+    void set_text(const std::string &text);
 
 private:
-    void read(std::string text);
-    void write();
+    void read(std::string text, Source source_if_invalid);
+    // The text of each lane.
+    std::vector<std::string> entries() const;
+    void write(const std::vector<std::string> &entries);
 
     std::vector<int>      m_positions;
     std::vector<LaneFeed> m_default_lanes;
@@ -86,10 +88,11 @@ protected:
 private:
     struct LaneCard
     {
-        StaticBox  *box{nullptr};
-        ::Label    *title{nullptr};
-        ::Button   *remove{nullptr};
-        ::ComboBox *feed{nullptr};
+        StaticBox      *box{nullptr};
+        ::Label        *title{nullptr};
+        wxStaticBitmap *warning{nullptr}; // shown when the lane's entry can't be read
+        ::Button       *remove{nullptr};
+        ::ComboBox     *feed{nullptr};
     };
     // A toolhead with one nozzle, or one hotend of a rack.
     struct TargetCard
@@ -111,12 +114,12 @@ private:
     void     add_lane_card();
     void     select_lane(int lane);
     void     scroll_to_lane(size_t lane);
-    // Shows the model's text and lanes in place of what the user typed.
+    // Shows the model's text and lanes.
     void     update_lanes();
     // Shows the model's lanes, adding and removing cards as needed.
     void     update_cards();
     void     on_text_typed();
-    void     update_hint(bool typed_text_is_valid);
+    void     update_hint();
     void     update_selection();
     // Returns whether the card area grew.
     bool     fit_to_content();
