@@ -7410,9 +7410,10 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
 
     if (supports_mqtt_axis_control) {
         int dir = input_val > 0 ? 1 : -1;
-        // i3-arch printers move the bed for Y/Z, so the on-screen direction is
-        // reversed -- same negation the g-code fallback below applies.
-        if (!is_core_xy && (axis == "Y" || axis == "Z")) {
+        // i3-arch printers move the bed for Y, so the on-screen direction is
+        // reversed -- same negation the g-code fallback below applies. Z comes
+        // with its sign in G-code coordinates already.
+        if (!is_core_xy && axis == "Y") {
             dir = -dir;
         }
 
@@ -7424,7 +7425,7 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
     }
 
     double value = input_val;
-    if (!is_core_xy && (axis == "Y" || axis == "Z")) {
+    if (!is_core_xy && axis == "Y") {
         value = -1.0 * input_val;
     }
 
