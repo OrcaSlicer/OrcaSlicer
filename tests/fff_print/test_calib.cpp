@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <sstream>
@@ -14,8 +15,10 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -91,7 +94,81 @@ std::vector<Move> extrusions_of_type(const std::string &gcode, const std::string
     return out;
 }
 
+DynamicPrintConfig klipper_pattern_config(double acceleration, int machine_limit)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", "klipper"},
+        {"default_acceleration", 0},
+        {"inner_wall_acceleration", 0},
+        {"outer_wall_acceleration", acceleration},
+        {"emit_machine_limits_to_gcode", false},
+        {"machine_max_acceleration_x", machine_limit},
+        {"machine_max_acceleration_y", machine_limit},
+        {"machine_max_acceleration_extruding", machine_limit},
+    });
+    return config;
+}
+
+void check_pattern_acceleration(const std::string &layer, int expected)
+{
+    const std::string command = "SET_VELOCITY_LIMIT ACCEL=";
+    const auto        last    = layer.rfind(command);
+    if (expected == 0) {
+        CHECK(last == std::string::npos);
+        CHECK(layer.find("M204 ") == std::string::npos);
+    } else {
+        REQUIRE(last != std::string::npos);
+        CHECK(std::stoi(layer.substr(last + command.size())) == expected);
+    }
+}
+
 } // namespace
+
+TEST_CASE("The PA pattern respects the requested Klipper acceleration", "[Calib][Regression]")
+{
+    // The writer takes whole mm/s², so 0.5 also leaves acceleration to the firmware.
+    const double acceleration = GENERATE(0., 0.5, 1500.);
+    CAPTURE(acceleration);
+    const auto         config = klipper_pattern_config(acceleration, 3000);
+    const Model        model  = Test::model("pattern", Test::cube(20));
+    const ModelObject &object = *model.objects.front();
+    const Vec3d        origin(0., 0., 0.);
+    const Calib_Params params = calib_default_params(CalibMode::Calib_PA_Pattern, config);
+    CalibPressureAdvancePattern pattern(params, config, false, object, origin);
+    const auto info = pattern.generate_custom_gcodes(config, false, object, origin);
+
+    REQUIRE(info.gcodes.size() > 1);
+    for (size_t i = 0; i < info.gcodes.size(); ++i) {
+        CAPTURE(i);
+        const std::string &layer = info.gcodes[i].extra;
+        REQUIRE(layer.find("SET_PRESSURE_ADVANCE ") != std::string::npos);
+        if (i > 0 || acceleration < 1.)
+            check_pattern_acceleration(layer, int(acceleration));
+    }
+}
+
+TEST_CASE("Regenerating a PA pattern reissues the machine-limited acceleration", "[Calib][Regression]")
+{
+    // The temporary 1499 and requested 1500 both clamp to the same value.
+    constexpr int limit = 1000;
+    constexpr std::array<int, 4> requests = {1500, 0, 1500, 1500};
+
+    auto               config = klipper_pattern_config(requests[0], limit);
+    const Model        model  = Test::model("pattern", Test::cube(20));
+    const ModelObject &object = *model.objects.front();
+    const Vec3d        origin(0., 0., 0.);
+    const Calib_Params params = calib_default_params(CalibMode::Calib_PA_Pattern, config);
+    CalibPressureAdvancePattern pattern(params, config, false, object, origin);
+
+    for (size_t i = 0; i < requests.size(); ++i) {
+        CAPTURE(i, requests[i]);
+        config.opt_float("outer_wall_acceleration", 0) = requests[i];
+        const auto info = pattern.generate_custom_gcodes(config, false, object, origin);
+        REQUIRE(info.gcodes.size() > 1);
+        check_pattern_acceleration(info.gcodes[1].extra, std::min(requests[i], limit));
+    }
+}
 
 TEST_CASE("The PA line test prints with the speed and extrusion of the filament assigned to it", "[Calib]")
 {
