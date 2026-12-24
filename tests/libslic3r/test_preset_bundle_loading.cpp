@@ -10447,3 +10447,49 @@ TEST_CASE("An orphan beside a chain is reported exactly once", "[Preset][Bundle]
     CHECK(orphan_reports == 1);
     CHECK(orphan_substitutions == 1);
 }
+
+TEST_CASE("Open projects take turns without losing their presets or unsaved changes", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir dir;
+    ScopedDataDir      data(dir.path());
+    PresetBundle       bundle;
+    bundle.update_user_presets_directory(DEFAULT_USER_FOLDER_NAME);
+
+    // The first project brings its own presets, which leaving it removes from the library.
+    bundle.load_config_model("first.3mf", sender_config(2));
+    bundle.prints.get_edited_preset().config.opt_float("layer_height") = 0.12;
+    bundle.prints.update_dirty();
+    const size_t                     first_presets   = project_preset_count(bundle);
+    const std::string                first_printer   = bundle.printers.get_selected_preset_name();
+    const std::vector<std::string>   first_filaments = bundle.filament_presets;
+    const DynamicPrintConfig         first_config    = bundle.full_config(false);
+    const PresetBundle::ProjectState first           = bundle.project_state();
+    REQUIRE(first_presets > 0);
+    REQUIRE(first_filaments.size() == 2);
+
+    // The second one uses the presets of the library.
+    bundle.reset_project_embedded_presets();
+    add_inmemory_preset(bundle.prints, "My Process");
+    REQUIRE(bundle.prints.select_preset_by_name("My Process", true));
+    bundle.set_num_filaments(1);
+    const std::string                second_printer = bundle.printers.get_selected_preset_name();
+    const DynamicPrintConfig         second_config  = bundle.full_config(false);
+    const PresetBundle::ProjectState second         = bundle.project_state();
+    REQUIRE(second_printer != first_printer);
+
+    for (int round = 0; round < 2; ++round) {
+        CAPTURE(round);
+        bundle.restore_project_state(first);
+        CHECK(project_preset_count(bundle) == first_presets);
+        CHECK(bundle.printers.get_selected_preset_name() == first_printer);
+        CHECK(bundle.filament_presets == first_filaments);
+        CHECK(bundle.prints.get_edited_preset().is_dirty);
+        CHECK(bundle.full_config(false).diff(first_config) == t_config_option_keys{});
+
+        bundle.restore_project_state(second);
+        CHECK(project_preset_count(bundle) == 0);
+        CHECK(bundle.printers.get_selected_preset_name() == second_printer);
+        CHECK(bundle.prints.get_selected_preset_name() == "My Process");
+        CHECK(bundle.full_config(false).diff(second_config) == t_config_option_keys{});
+    }
+}

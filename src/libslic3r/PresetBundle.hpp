@@ -428,6 +428,25 @@ public:
     std::optional<Selection> selection() const;
     void                     restore_selection(const Selection &selection);
 
+    // The printer, process and filaments of a project, with their unsaved changes and the presets the
+    // project brought along, so that several open projects can take turns.
+    struct ProjectState
+    {
+        struct Collection
+        {
+            std::string         selected;
+            DynamicPrintConfig  edited;
+            DynamicPrintConfig  saved;
+            std::vector<Preset> embedded;
+        };
+        Collection                      prints, filaments, printers;
+        std::vector<std::string>        filament_presets;
+        DynamicPrintConfig              project_config;
+        std::vector<std::map<int, int>> extruder_ams_counts;
+    };
+    ProjectState project_state() const;
+    void         restore_project_state(const ProjectState &state);
+
     //BBS: find printer model
     std::string get_texture_for_printer_model(std::string model_name);
     std::string get_stl_model_for_printer_model(std::string model_name);

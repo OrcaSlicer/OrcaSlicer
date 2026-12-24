@@ -8152,6 +8152,40 @@ struct Plater::priv
     wxString get_export_gcode_filename(const wxString& extension = wxEmptyString, bool only_filename = false, bool export_all = false) const;
     void set_project_filename(const wxString& filename);
 
+    // An open project. Its contents are here only while another project is shown.
+    struct Project
+    {
+        // Declared before the plates, whose slices are deleted first.
+        Slic3r::Model                            model;
+        std::unique_ptr<PartPlateList::PlateSet> plates;
+        PresetBundle::ProjectState               presets;
+        Slic3r::UndoRedo::Stack                  undo_redo;
+        ProjectDirtyStateManager                 dirty_state;
+        BBLProject                               project;
+        Camera                                   camera;
+        wxString                                 name;
+        boost::filesystem::path                  folder;
+        std::string                              preview_only_filename;
+        std::string                              printer;
+        size_t                                   saved_timestamp{0};
+        size_t                                   backup_timestamp{0};
+        bool                                     other_changes{false};
+        bool                                     other_changes_backup{false};
+        bool                                     only_gcode{false};
+        bool                                     exported_file{false};
+        bool                                     dirty{false};
+        // As close_with_confirm() sees it, which is not quite what the title shows.
+        bool                                     unsaved{false};
+    };
+    std::vector<std::unique_ptr<Project>> projects;
+    size_t                                active_project{0};
+    // Why the shown project cannot be left now, or empty.
+    wxString why_project_is_busy();
+    // Moves the shown project into its entry and leaves an empty one in its place.
+    void     stash_project();
+    // Shows a stashed project in place of the empty one stash_project() left.
+    void     restore_project(size_t index);
+
     //BBS store bbs project name
     wxString get_project_name();
     void set_project_name(const wxString& project_name);
@@ -8301,6 +8335,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     //BBS :partplatelist construction
     , partplate_list(this->q, &model)
 {
+    projects.push_back(std::make_unique<Project>());
     m_is_dark = wxGetApp().app_config->get("dark_color_mode") == "1";
 
     m_aui_mgr.init(q);
@@ -15468,6 +15503,7 @@ void Plater::priv::set_project_name(const wxString& project_name)
 {
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << __LINE__ << " project is:" << project_name;
     m_project_name = project_name;
+    wxGetApp().mainframe->update_project_tabs();
     //update topbar title
 #ifdef __APPLE__
     wxGetApp().mainframe->SetTitle(m_project_name);
@@ -15481,6 +15517,7 @@ void Plater::priv::set_project_name(const wxString& project_name)
 
 void Plater::priv::update_title_dirty_status()
 {
+    wxGetApp().mainframe->update_project_tabs();
     if (m_project_name.empty())
         return;
 
@@ -15497,6 +15534,225 @@ void Plater::priv::update_title_dirty_status()
     wxGetApp().mainframe->SetTitle(title + " - OrcaSlicer");
     wxGetApp().mainframe->topbar()->SetTitle(title);
 #endif    
+}
+
+wxString Plater::priv::why_project_is_busy()
+{
+    if (q->is_loading_project())
+        return _L("A project is still loading.");
+    if (m_is_slicing || background_process.running() || background_process.is_export_scheduled())
+        return _L("This project is being sliced. Wait for it to finish, or cancel it, before changing to another project.");
+    if (!m_worker.is_idle())
+        return _L("This project is busy. Wait for the current job to finish before changing to another project.");
+    if (view3D->get_canvas3d()->get_gizmos_manager().is_in_editing_mode(true))
+        return _L("Finish or cancel the current edit before changing to another project.");
+    return {};
+}
+
+void Plater::priv::stash_project()
+{
+    SuppressSnapshots suppress_snapshots(q);
+    Project& stashed = *projects[active_project];
+    background_process_timer.Stop();
+    auto_reslice_timer.Stop();
+    auto_reslice_pending = false;
+
+    // A gizmo, the selection and the object list all point into the model that is about to move.
+    if (view3D->is_layers_editing_enabled())
+        view3D->get_canvas3d()->force_main_toolbar_left_action(view3D->get_canvas3d()->get_main_toolbar_item_id("layersediting"));
+    view3D->get_canvas3d()->reset_all_gizmos();
+    assemble_view->get_canvas3d()->reset_all_gizmos();
+    sidebar->obj_list()->unselect_objects();
+    view3D->get_canvas3d()->get_selection().clear();
+    assemble_view->get_canvas3d()->get_selection().clear();
+
+    stashed.presets               = wxGetApp().preset_bundle->project_state();
+    stashed.printer               = stashed.presets.printers.selected;
+    stashed.dirty                 = is_project_dirty();
+    stashed.unsaved               = !q->up_to_date(false, false);
+    stashed.dirty_state           = dirty_state;
+    stashed.other_changes         = Slic3r::has_other_changes(false);
+    stashed.other_changes_backup  = Slic3r::has_other_changes(true);
+    stashed.saved_timestamp       = m_saved_timestamp;
+    stashed.backup_timestamp      = m_backup_timestamp;
+    stashed.name                  = std::exchange(m_project_name, wxString());
+    stashed.folder                = std::exchange(m_project_folder, boost::filesystem::path());
+    stashed.preview_only_filename = std::exchange(q->m_preview_only_filename, std::string());
+    stashed.only_gcode            = std::exchange(q->m_only_gcode, false);
+    stashed.exported_file         = std::exchange(q->m_exported_file, false);
+    stashed.project               = project;
+    stashed.camera                = camera;
+    stashed.undo_redo.swap(m_undo_redo_stack_main);
+    m_undo_redo_stack_main.clear();
+    project.reset();
+
+    clear_warnings();
+    notification_manager->clear_all();
+    reset_gcode_toolpaths();
+    view3D->get_canvas3d()->reset_sequential_print_clearance();
+
+    // The slicing process and the preview point at the print of the current plate.
+    background_process.stop();
+    stashed.plates = partplate_list.take_plates();
+    partplate_list.update_slice_context_to_current_plate(background_process);
+    preview->update_gcode_result(partplate_list.get_current_slice_result());
+
+    stashed.model = std::move(model);
+    // Also a new id, which names the folder of the automatic backup.
+    model = Slic3r::Model();
+#ifdef SLIC3R_CAD
+    // Rebuilt from the model's recipe when the Design tab is shown.
+    if (DesignPanel* design = DesignPanel::if_built())
+        design->clear_document();
+#endif
+    sidebar->obj_list()->update_after_undo_redo();
+}
+
+void Plater::priv::restore_project(size_t index)
+{
+    SuppressSnapshots suppress_snapshots(q);
+    active_project    = index;
+    Project& restored = *projects[index];
+    PresetBundle& bundle = *wxGetApp().preset_bundle;
+
+    // The printer changes while the empty project is shown, so that no slice is invalidated on the way.
+    bundle.restore_project_state(restored.presets);
+    wxGetApp().load_current_presets(false, false);
+    // Loading the presets into the interface resizes and resets some of the project's own settings.
+    bundle.filament_presets = restored.presets.filament_presets;
+    bundle.project_config   = restored.presets.project_config;
+    q->update_filament_colors_in_full_config();
+    if (const auto* bed_type = bundle.project_config.option<ConfigOptionEnum<BedType>>("curr_bed_type"))
+        q->on_bed_type_change(bed_type->value);
+    sidebar->update_presets(Preset::TYPE_FILAMENT);
+    background_process_timer.Stop();
+
+    model = std::move(restored.model);
+    partplate_list.put_plates(*restored.plates);
+    restored.plates.reset();
+    partplate_list.update_slice_context_to_current_plate(background_process);
+    preview->update_gcode_result(partplate_list.get_current_slice_result());
+
+    q->m_only_gcode            = restored.only_gcode;
+    q->m_exported_file         = restored.exported_file;
+    q->m_preview_only_filename = restored.preview_only_filename;
+    project                    = restored.project;
+    m_project_folder           = restored.folder;
+    camera                     = restored.camera;
+    m_undo_redo_stack_main.swap(restored.undo_redo);
+    restored.undo_redo.clear();
+
+    sidebar->obj_list()->update_after_undo_redo();
+    update((unsigned int) UpdateParams::FORCE_BACKGROUND_PROCESSING_UPDATE | (unsigned int) UpdateParams::POSTPONE_VALIDATION_ERROR_MESSAGE);
+    if (is_preview_shown())
+        preview->reload_print();
+    q->enable_sidebar(!q->m_only_gcode);
+
+    // Last, as every step above can mark the project as changed.
+    m_saved_timestamp  = restored.saved_timestamp;
+    m_backup_timestamp = restored.backup_timestamp;
+    dirty_state        = restored.dirty_state;
+    // put_other_changes() sets both flags.
+    Slic3r::put_other_changes();
+    if (!restored.other_changes)
+        Slic3r::clear_other_changes(false);
+    if (!restored.other_changes_backup)
+        Slic3r::clear_other_changes(true);
+    set_project_name(restored.name);
+    update_title_dirty_status();
+    q->invalid_all_plate_thumbnails();
+    set_current_canvas_as_dirty();
+}
+
+std::vector<Plater::ProjectTab> Plater::project_tabs() const
+{
+    std::vector<ProjectTab> tabs;
+    for (size_t i = 0; i < p->projects.size(); ++i) {
+        const priv::Project& project = *p->projects[i];
+        if (i == p->active_project)
+            tabs.push_back({p->get_project_name(), from_u8(wxGetApp().preset_bundle->printers.get_selected_preset_name()), p->is_project_dirty()});
+        else
+            tabs.push_back({project.name, from_u8(project.printer), project.dirty});
+    }
+    return tabs;
+}
+
+int Plater::active_project_tab() const { return int(p->active_project); }
+
+static bool leave_project(Plater* plater, const wxString& busy)
+{
+    if (busy.empty())
+        return true;
+    MessageDialog(plater, busy, wxString(SLIC3R_APP_FULL_NAME), wxOK | wxICON_INFORMATION).ShowModal();
+    return false;
+}
+
+bool Plater::select_project_tab(int index)
+{
+    if (index < 0 || index >= int(p->projects.size()))
+        return false;
+    if (index == active_project_tab())
+        return true;
+    if (!leave_project(this, p->why_project_is_busy()))
+        return false;
+    wxBusyCursor busy;
+    p->stash_project();
+    p->restore_project(size_t(index));
+    return true;
+}
+
+bool Plater::new_project_tab()
+{
+    if (!leave_project(this, p->why_project_is_busy()))
+        return false;
+    p->stash_project();
+    p->projects.push_back(std::make_unique<priv::Project>());
+    p->active_project = p->projects.size() - 1;
+    // The same printer and presets, without the unsaved changes: those stay with the project they were made in.
+    PresetBundle& bundle = *wxGetApp().preset_bundle;
+    bundle.printers.discard_current_changes();
+    bundle.prints.discard_current_changes();
+    bundle.filaments.discard_current_changes();
+    new_project(Ops::Prompts::Skip);
+    return true;
+}
+
+bool Plater::close_project_tab(int index)
+{
+    if (!select_project_tab(index) || !leave_project(this, p->why_project_is_busy()))
+        return false;
+    if (p->projects.size() == 1)
+        return new_project() != wxID_CANCEL;
+    std::function<void()> close_project;
+    if (close_with_confirm({}, &close_project) == wxID_CANCEL)
+        return false;
+    p->stash_project();
+    p->projects.erase(p->projects.begin() + index);
+    p->restore_project(std::min(size_t(index), p->projects.size() - 1));
+    return true;
+}
+
+bool Plater::confirm_close_all_projects(const std::function<bool(bool)>& second_check)
+{
+    // Nothing is closed until every project has been asked about, so that Cancel keeps them all.
+    std::function<void()> close_project;
+    for (int i = int(p->projects.size()) - 1; i >= 0; --i) {
+        if (i != active_project_tab() && !p->projects[i]->unsaved)
+            continue;
+        if (!select_project_tab(i) || close_with_confirm(second_check, &close_project) == wxID_CANCEL)
+            return false;
+    }
+    if (close_project)
+        close_project();
+    return true;
+}
+
+void Plater::discard_other_projects()
+{
+    std::unique_ptr<priv::Project> shown = std::move(p->projects[p->active_project]);
+    p->projects.clear();
+    p->projects.push_back(std::move(shown));
+    p->active_project = 0;
 }
 
 void Plater::priv::set_project_filename(const wxString& filename)
