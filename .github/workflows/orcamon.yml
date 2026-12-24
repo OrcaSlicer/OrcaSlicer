@@ -48,8 +48,8 @@ permissions: {}
 
 jobs:
   gate:
-    # Of the comments, only /bot orcamon commands and the reporter's own on an open issue: the bot comes
-    # back when the reporter gives it something new to test, or needs its help.
+    # Of the comments, only /bot orcamon commands and the reporter's own on an open issue. The gate decides
+    # whether what the reporter wrote calls for the bot to act.
     if: >-
       github.repository == 'OrcaSlicer/OrcaSlicer' &&
       (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/bot orcamon') ||
