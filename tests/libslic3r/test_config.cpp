@@ -2412,3 +2412,30 @@ TEST_CASE("resize_flush_volumes_matrix keeps the pairs and nozzles the old layou
         CHECK(matrix() == std::vector<double>{ 0, 123, 456, 0 });
     }
 }
+
+TEST_CASE("Filaments are decoupled from tools on a toolchanger", "[Config]") {
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4}));
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    REQUIRE(decouples_filaments_from_tools(config));
+
+    SECTION("a single tool") {
+        config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+    }
+    SECTION("single extruder multi material") {
+        config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+    }
+    SECTION("a Bambu printer") {
+        config.set_key_value("printer_model", new ConfigOptionString("Bambu Lab H2D"));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+    }
+    SECTION("lanes that pick the tools") {
+        config.set_key_value("lane_feeds", new ConfigOptionString("1,1,2"));
+        CHECK_FALSE(decouples_filaments_from_tools(config));
+    }
+    SECTION("a filament map that assigns the tools") {
+        CHECK_FALSE(decouples_filaments_from_tools(config, /*filament_map_assigns_tools=*/true));
+    }
+}

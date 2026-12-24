@@ -2838,6 +2838,9 @@ public:
     // state is considered changed from perspective of the undo/redo stack.
     void         reset() { m_data.clear(); touch(); }
 
+    // Orca: for a copy derived deterministically from rhs, so it doesn't read as changed.
+    void         mirror_timestamp_of(const ModelConfig &rhs) { m_timestamp = rhs.m_timestamp; }
+
     void         assign_config(const ModelConfig &rhs) {
         if (m_timestamp != rhs.m_timestamp) {
             m_data      = rhs.m_data;
@@ -3030,6 +3033,16 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+// True for a toolchanger whose filament n prints on tool n: two or more nozzles, not
+// single_extruder_multi_material, and a filament_map that does not assign the tools. Its project
+// filaments are numbered to tools per plate.
+bool decouples_filaments_from_tools(const ConfigBase& printer_config, bool filament_map_assigns_tools);
+// The same for a printer config no Print has applied yet, with no printer report: the Bambu family
+// groups its filaments onto its nozzles, and the lanes pick the tools where lane_feeds says so.
+bool decouples_filaments_from_tools(const DynamicPrintConfig& printer_config);
+// Sets filament_map, filament_volume_map and filament_nozzle_map so filament i prints on extruder i,
+// and a filament past the nozzle count on master_extruder_id.
+void apply_identity_filament_maps(DynamicPrintConfig& config);
 
 // One entry of lane_feeds, with the toolhead the lane feeds and the position on it, both 1-based, and position 0 for an
 // entry that names none.

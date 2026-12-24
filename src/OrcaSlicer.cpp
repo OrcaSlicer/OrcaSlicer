@@ -149,6 +149,7 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/GCodeStatistics.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/FilamentCompaction.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ProjectTask.hpp"
@@ -6850,7 +6851,8 @@ int CLI::run(int argc, char **argv)
                                 }
                             }
 
-                            if (new_extruder_count > 1) {
+                            // The printer routes logical tools itself; Print::apply pins the maps.
+                            if (new_extruder_count > 1 && !decouples_filaments_from_tools(m_print_config)) {
                                 std::vector<std::vector<int>> unprintable_filament_vec;
                                 for (const std::set<int>& filamnt_ids : unprintable_filament_ids) {
                                     unprintable_filament_vec.emplace_back(std::vector<int>(filamnt_ids.begin(), filamnt_ids.end()));
@@ -7192,6 +7194,15 @@ int CLI::run(int argc, char **argv)
                                 continue;
                             m_sliced_machine = Machine::from_bambu_flag(is_bbl_vendor_preset);
                             try {
+                                // Orca: FilamentRenumberRequired asks for one more apply.
+                                const auto process_plate = [&](auto &&...args) {
+                                    try {
+                                        print->process(args...);
+                                    } catch (const FilamentRenumberRequired &) {
+                                        print->apply(model, new_print_config);
+                                        print->process(args...);
+                                    }
+                                };
                                 std::string outfile_final;
                                 BOOST_LOG_TRIVIAL(info) << "start Print::process for partplate "<<index+1 << std::endl;
 #if defined(__linux__) || defined(__LINUX__)
@@ -7234,7 +7245,7 @@ int CLI::run(int argc, char **argv)
                                     if (ret) {
                                         BOOST_LOG_TRIVIAL(warning) << "plate "<< index+1<< ": load Slicing data error, ret=" << ret;
                                         BOOST_LOG_TRIVIAL(warning) << "plate "<< index+1<< ": switch normal slicing";
-                                        print->process();
+                                        process_plate();
                                     }
                                     else {
                                         BOOST_LOG_TRIVIAL(info) << "plate "<< index+1<< ": load cached data success, go on.";
@@ -7244,12 +7255,12 @@ int CLI::run(int argc, char **argv)
                                             cli_status_callback(slicing_status);
                                         }
 #endif
-                                        print->process(nullptr, true);
+                                        process_plate(nullptr, true);
                                         BOOST_LOG_TRIVIAL(info) << "plate "<< index+1<< ": finished print::process.";
                                     }
                                 }
                                 else {
-                                    print->process(&time_using_cache);
+                                    process_plate(&time_using_cache);
                                     BOOST_LOG_TRIVIAL(info) << "print::process: first time_using_cache is " << time_using_cache << " secs.";
                                 }
                                 // An exported project keeps the position the tower was sliced at.
