@@ -3485,13 +3485,9 @@ bool CreatePrinterPresetDialog::validate_input_valid()
                               , wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info")
                               , wxYES | wxYES_DEFAULT | wxNO | wxCENTRE);
             if (dlg.ShowModal() == wxID_YES){
-                auto bundle = wxGetApp().preset_bundle;
-                bundle->printers.select_preset_by_name(preset->name, true);
-                bundle->update_compatible(PresetSelectCompatibleType::Always);
-                wxGetApp().load_current_presets();
-                wxGetApp().mainframe->update_side_preset_ui();
-                wxGetApp().sidebar().update_ui_from_settings();
-                wxGetApp().sidebar().update_all_preset_comboboxes();
+                // Tab::select_preset() passes over a hidden preset.
+                preset->is_visible = true;
+                m_existing_preset  = preset->name;
                 EndModal(wxID_CANCEL);
             }
             return false;

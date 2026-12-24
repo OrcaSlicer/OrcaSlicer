@@ -107,6 +107,9 @@ public:
     CreatePrinterPresetDialog(wxWindow *parent);
     ~CreatePrinterPresetDialog();
 
+    // The system preset the user chose to select in place of creating a printer, empty otherwise.
+    const std::string &existing_preset() const { return m_existing_preset; }
+
 protected:
     void on_dpi_changed(const wxRect &suggested_rect) override;
 
@@ -174,6 +177,7 @@ private:
     };
 
     CreatePrinterType                                  m_create_type;
+    std::string                                        m_existing_preset;
     std::vector<std::pair<RadioBox *, wxString>>       m_create_type_btns;
     std::vector<std::pair<RadioBox *, wxString>>       m_create_presets_btns;
     std::vector<std::pair<::CheckBox *, Preset *>>           m_filament_preset;
