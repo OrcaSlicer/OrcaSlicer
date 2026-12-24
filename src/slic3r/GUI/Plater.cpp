@@ -8162,6 +8162,7 @@ struct Plater::priv
         BBLProject                               project;
         Camera                                   camera;
         wxString                                 name;
+        wxString                                 title;
         boost::filesystem::path                  folder;
         std::string                              preview_only_filename;
         std::string                              printer;
@@ -8183,10 +8184,12 @@ struct Plater::priv
     void     stash_project();
     // Shows a stashed project in place of the empty one stash_project() left.
     void     restore_project(size_t index);
+    void     rename_project(size_t index, const wxString& name);
 
     //BBS store bbs project name
-    wxString get_project_name();
+    wxString get_project_name() const;
     void set_project_name(const wxString& project_name);
+    void show_project_name();
     void update_title_dirty_status();
 
     // Call after plater and Canvas#D is initialized
@@ -8231,6 +8234,8 @@ private:
 
     /* display project name */
     wxString                    m_project_name;
+    // Given by the user to the tab, shown and used for exports in place of m_project_name, which names the project file.
+    wxString                    m_project_title;
 
     Slic3r::UndoRedo::Stack 	m_undo_redo_stack_main;
     Slic3r::UndoRedo::Stack 	m_undo_redo_stack_gizmos;
@@ -11229,7 +11234,8 @@ fs::path Plater::priv::get_export_file_path(GUI::FileType file_type)
     fs::path output_file;
     if (file_type == FT_3MF)
         // for 3mf take the path from the project filename, if any
-        output_file = into_path(get_project_filename(".3mf"));
+        output_file = m_project_title.empty() || m_project_folder.empty() ? into_path(get_project_filename(".3mf")) :
+                                                                            m_project_folder / into_path(m_project_title + ".3mf");
     else if (file_type == FT_STL) {
         if (obj_idx > 0 && obj_idx < this->model.objects.size() && selection.is_single_full_object()) {
             output_file = this->model.objects[obj_idx]->get_export_filename();
@@ -15454,6 +15460,7 @@ wxString Plater::priv::get_project_filename(const wxString& extension) const
 
 wxString Plater::priv::get_export_gcode_filename(const wxString& extension, bool only_filename, bool export_all) const
 {
+    const wxString project_name = get_project_name();
     std::string plate_index_str;
     auto plate_name = partplate_list.get_curr_plate()->get_plate_name();
     if (!plate_name.empty())
@@ -15464,66 +15471,75 @@ wxString Plater::priv::get_export_gcode_filename(const wxString& extension, bool
     if (!m_project_folder.empty()) {
         if (!only_filename) {
             if (export_all) {
-                auto full_filename = m_project_folder / std::string((m_project_name + extension).mb_str(wxConvUTF8));
+                auto full_filename = m_project_folder / std::string((project_name + extension).mb_str(wxConvUTF8));
                 return from_path(full_filename);
             } else {
-                auto full_filename = m_project_folder / std::string((m_project_name + from_u8(plate_index_str) + extension).mb_str(wxConvUTF8));
+                auto full_filename = m_project_folder / std::string((project_name + from_u8(plate_index_str) + extension).mb_str(wxConvUTF8));
                 return from_path(full_filename);
             }
         } else {
             if (export_all)
-                return m_project_name + extension;
+                return project_name + extension;
             else
-                return m_project_name + from_u8(plate_index_str) + extension;
+                return project_name + from_u8(plate_index_str) + extension;
         }
     } else {
         if (only_filename) {
-            if(!model.objects.empty() && m_project_name == _L("Untitled"))
+            if(!model.objects.empty() && project_name == _L("Untitled"))
                 return wxString(fs::path(model.objects.front()->name).replace_extension().c_str()) + from_u8(plate_index_str) + extension;
 
             if (export_all)
-                return m_project_name + extension;
+                return project_name + extension;
             else
-                return m_project_name + from_u8(plate_index_str) + extension;
+                return project_name + from_u8(plate_index_str) + extension;
         }
         else
             return "";
     }
 }
 
-wxString Plater::priv::get_project_name()
+wxString Plater::priv::get_project_name() const
 {
-    return m_project_name;
+    return m_project_title.empty() ? m_project_name : m_project_title;
 }
 
 //BBS
 void Plater::priv::set_project_name(const wxString& project_name)
 {
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << __LINE__ << " project is:" << project_name;
+    if (m_project_name != project_name)
+        m_project_title.clear();
     m_project_name = project_name;
+    show_project_name();
+}
+
+void Plater::priv::show_project_name()
+{
+    const wxString project_name = get_project_name();
     wxGetApp().mainframe->update_project_tabs();
     //update topbar title
 #ifdef __APPLE__
-    wxGetApp().mainframe->SetTitle(m_project_name);
-    if (!m_project_name.IsEmpty())
+    wxGetApp().mainframe->SetTitle(project_name);
+    if (!project_name.IsEmpty())
         wxGetApp().mainframe->update_title_colour_after_set_title();
 #else
-    wxGetApp().mainframe->SetTitle(m_project_name + " - OrcaSlicer");
-    wxGetApp().mainframe->topbar()->SetTitle(m_project_name);
+    wxGetApp().mainframe->SetTitle(project_name + " - OrcaSlicer");
+    wxGetApp().mainframe->topbar()->SetTitle(project_name);
 #endif
 }
 
 void Plater::priv::update_title_dirty_status()
 {
     wxGetApp().mainframe->update_project_tabs();
-    if (m_project_name.empty())
+    const wxString project_name = get_project_name();
+    if (project_name.empty())
         return;
 
     wxString title;
     if (is_project_dirty())
-        title = "*" + m_project_name;
+        title = "*" + project_name;
     else
-        title = m_project_name;
+        title = project_name;
 
 #ifdef __APPLE__
     wxGetApp().mainframe->SetTitle(title);
@@ -15574,6 +15590,7 @@ void Plater::priv::stash_project()
     stashed.saved_timestamp       = m_saved_timestamp;
     stashed.backup_timestamp      = m_backup_timestamp;
     stashed.name                  = std::exchange(m_project_name, wxString());
+    stashed.title                 = std::exchange(m_project_title, wxString());
     stashed.folder                = std::exchange(m_project_folder, boost::filesystem::path());
     stashed.preview_only_filename = std::exchange(q->m_preview_only_filename, std::string());
     stashed.only_gcode            = std::exchange(q->m_only_gcode, false);
@@ -15657,9 +15674,27 @@ void Plater::priv::restore_project(size_t index)
     if (!restored.other_changes_backup)
         Slic3r::clear_other_changes(true);
     set_project_name(restored.name);
+    m_project_title = restored.title;
     update_title_dirty_status();
     q->invalid_all_plate_thumbnails();
     set_current_canvas_as_dirty();
+}
+
+void Plater::priv::rename_project(size_t index, const wxString& name)
+{
+    const bool      active = index == active_project;
+    const wxString& file   = active ? m_project_name : projects[index]->name;
+    wxString&       title  = active ? m_project_title : projects[index]->title;
+    // It becomes part of file names.
+    title = from_u8(sanitize_filename(into_u8(name)));
+    title.Trim().Trim(false);
+    if (title == file)
+        title.clear();
+    if (active) {
+        show_project_name();
+        update_title_dirty_status();
+    } else
+        wxGetApp().mainframe->update_project_tabs();
 }
 
 std::vector<Plater::ProjectTab> Plater::project_tabs() const
@@ -15670,7 +15705,7 @@ std::vector<Plater::ProjectTab> Plater::project_tabs() const
         if (i == p->active_project)
             tabs.push_back({p->get_project_name(), from_u8(wxGetApp().preset_bundle->printers.get_selected_preset_name()), p->is_project_dirty()});
         else
-            tabs.push_back({project.name, from_u8(project.printer), project.dirty});
+            tabs.push_back({project.title.empty() ? project.name : project.title, from_u8(project.printer), project.dirty});
     }
     return tabs;
 }
@@ -15730,6 +15765,12 @@ bool Plater::close_project_tab(int index)
     return true;
 }
 
+void Plater::rename_project_tab(int index, const wxString& name)
+{
+    if (index >= 0 && index < int(p->projects.size()))
+        p->rename_project(size_t(index), name);
+}
+
 bool Plater::confirm_close_all_projects(const std::function<bool(bool)>& second_check)
 {
     // Nothing is closed until every project has been asked about, so that Cancel keeps them all.
@@ -15770,6 +15811,8 @@ void Plater::priv::set_project_filename(const wxString& filename)
     //}
     full_path.replace_extension("");
 
+    if (m_project_folder != full_path.parent_path())
+        m_project_title.clear();
     m_project_folder = full_path.parent_path();
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << __LINE__ << " project folder is:" << m_project_folder.string();
 

@@ -1321,6 +1321,8 @@ public:
     bool                    select_project_tab(int index);
     bool                    new_project_tab();
     bool                    close_project_tab(int index);
+    // Changes the name shown and used for exports, not the project file. An empty name brings the file's back.
+    void                    rename_project_tab(int index, const wxString& name);
     // Asks about the unsaved changes of every open project. False if the user cancelled.
     bool                    confirm_close_all_projects(const std::function<bool(bool)>& second_check);
     // Frees the projects that are not shown, without asking.

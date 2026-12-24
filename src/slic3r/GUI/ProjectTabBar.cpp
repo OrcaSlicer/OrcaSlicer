@@ -7,7 +7,9 @@
 #include <wx/dcbuffer.h>
 #include <wx/dcgraph.h>
 #include <wx/event.h>
+#include <wx/menu.h>
 #include <wx/settings.h>
+#include <wx/textctrl.h>
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
@@ -24,10 +26,21 @@ ProjectTabBar::ProjectTabBar(wxWindow* parent, Plater* plater) : wxPanel(parent,
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     SetMinSize(wxSize(-1, FromDIP(36)));
     Bind(wxEVT_PAINT, [this](wxPaintEvent&) { on_paint(); });
-    Bind(wxEVT_SIZE, [this](wxSizeEvent& evt) { Refresh(); evt.Skip(); });
+    Bind(wxEVT_SIZE, [this](wxSizeEvent& evt) { place_editor(); Refresh(); evt.Skip(); });
     Bind(wxEVT_MOTION, [this](wxMouseEvent& evt) { set_hovered(hit_test(evt.GetPosition())); });
     Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent&) { set_hovered({}); });
     Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& evt) { on_click(hit_test(evt.GetPosition())); });
+    Bind(wxEVT_LEFT_DCLICK, [this](wxMouseEvent& evt) {
+        const Hit hit = hit_test(evt.GetPosition());
+        // Later, as the first click may still have to switch to the project.
+        if (hit.part == Hit::Body)
+            CallAfter([this, hit]() { start_rename(hit.index); });
+    });
+    Bind(wxEVT_RIGHT_UP, [this](wxMouseEvent& evt) {
+        const Hit hit = hit_test(evt.GetPosition());
+        if (hit.index >= 0)
+            show_menu(hit.index);
+    });
     Bind(wxEVT_MIDDLE_DOWN, [this](wxMouseEvent& evt) {
         Hit hit = hit_test(evt.GetPosition());
         if (hit.part == Hit::Body)
@@ -44,6 +57,9 @@ void ProjectTabBar::update()
     const int active = m_plater->active_project_tab();
     if (tabs == m_tabs && active == m_active)
         return;
+    // The tabs may have moved under the name being edited.
+    if (tabs.size() != m_tabs.size())
+        finish_rename(false);
     m_tabs   = std::move(tabs);
     m_active = active;
     Refresh();
@@ -53,7 +69,74 @@ void ProjectTabBar::msw_rescale()
 {
     SetMinSize(wxSize(-1, FromDIP(36)));
     m_icon.msw_rescale();
+    place_editor();
     Refresh();
+}
+
+void ProjectTabBar::show_menu(int index)
+{
+    wxMenu menu;
+    append_menu_item(&menu, wxID_ANY, _L("Rename"), "", [this, index](wxCommandEvent&) { CallAfter([this, index]() { start_rename(index); }); });
+    append_menu_item(&menu, wxID_ANY, _L("Close"), "", [this, index](wxCommandEvent&) { on_click({Hit::Close, index}); });
+    PopupMenu(&menu);
+}
+
+void ProjectTabBar::start_rename(int index)
+{
+    finish_rename(true);
+    if (index < 0 || index >= int(m_tabs.size()))
+        return;
+    m_renamed = index;
+    m_editor  = new wxTextCtrl(this, wxID_ANY, m_tabs[index].title, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER | wxBORDER_NONE);
+    m_editor->SetFont(Label::Body_13);
+    m_editor->SetBackgroundColour(themed("#FFFFFF"));
+    m_editor->SetForegroundColour(themed("#262E30"));
+    // Later, as the editor must not be destroyed inside its own event. By then another name may be being edited.
+    const auto finish = [this, editor = m_editor](bool keep) {
+        CallAfter([this, editor, keep]() {
+            if (m_editor == editor)
+                finish_rename(keep);
+        });
+    };
+    m_editor->Bind(wxEVT_TEXT_ENTER, [finish](wxCommandEvent&) { finish(true); });
+    m_editor->Bind(wxEVT_KILL_FOCUS, [finish](wxFocusEvent& evt) {
+        evt.Skip();
+        finish(true);
+    });
+    m_editor->Bind(wxEVT_CHAR_HOOK, [finish](wxKeyEvent& evt) {
+        if (evt.GetKeyCode() == WXK_ESCAPE)
+            finish(false);
+        else
+            evt.Skip();
+    });
+    place_editor();
+    m_editor->SetFocus();
+    m_editor->SelectAll();
+}
+
+void ProjectTabBar::finish_rename(bool keep)
+{
+    if (m_editor == nullptr)
+        return;
+    // Hiding it can take the focus away, which would come back here.
+    wxTextCtrl* editor = std::exchange(m_editor, nullptr);
+    const int   index  = std::exchange(m_renamed, -1);
+    const wxString name = editor->GetValue();
+    editor->Hide();
+    editor->Destroy();
+    if (keep && name != m_tabs[index].title)
+        m_plater->rename_project_tab(index, name);
+    Refresh();
+}
+
+void ProjectTabBar::place_editor()
+{
+    if (m_editor == nullptr)
+        return;
+    const wxRect tab    = tab_rect(m_renamed);
+    const int    left   = tab.x + FromDIP(10) + m_icon.GetBmpSize().x + FromDIP(4);
+    const int    height = std::min(m_editor->GetBestSize().y, tab.height - FromDIP(4));
+    m_editor->SetSize(left, tab.y + (tab.height - height) / 2, std::max(FromDIP(40), close_rect(m_renamed).x - FromDIP(6) - left), height);
 }
 
 wxRect ProjectTabBar::tab_rect(int index) const
@@ -96,7 +179,8 @@ void ProjectTabBar::set_hovered(const Hit& hit)
     else if (hit.part == Hit::Close)
         SetToolTip(_L("Close this project"));
     else if (hit.part == Hit::Body)
-        SetToolTip(m_tabs[hit.index].title + "\n" + m_tabs[hit.index].printer + (m_tabs[hit.index].dirty ? "\n" + _L("Unsaved changes") : wxString()));
+        SetToolTip(m_tabs[hit.index].title + "\n" + m_tabs[hit.index].printer + (m_tabs[hit.index].dirty ? "\n" + _L("Unsaved changes") : wxString()) +
+                   "\n" + _L("Double-click to rename"));
     else
         UnsetToolTip();
     Refresh();
@@ -106,6 +190,7 @@ void ProjectTabBar::on_click(const Hit& hit)
 {
     // Later, as a switch can open a dialog, which must not run inside the mouse event.
     CallAfter([this, hit]() {
+        finish_rename(true);
         switch (hit.part) {
         case Hit::Body: m_plater->select_project_tab(hit.index); break;
         case Hit::Close: m_plater->close_project_tab(hit.index); break;

@@ -10,7 +10,7 @@
 
 #include "wxExtensions.hpp"
 
-class wxDC;
+class wxTextCtrl;
 
 namespace Slic3r { namespace GUI {
 
@@ -48,12 +48,19 @@ private:
     void   set_hovered(const Hit& hit);
     void   on_paint();
     void   on_click(const Hit& hit);
+    void   show_menu(int index);
+    // Edits the name in place. Enter or a click elsewhere keeps it, Esc drops it.
+    void   start_rename(int index);
+    void   finish_rename(bool keep);
+    void   place_editor();
 
     Plater*          m_plater;
     std::vector<Tab> m_tabs;
     int              m_active{0};
     Hit              m_hovered;
     ScalableBitmap   m_icon;
+    wxTextCtrl*      m_editor{nullptr};
+    int              m_renamed{-1};
 };
 
 }} // namespace Slic3r::GUI
