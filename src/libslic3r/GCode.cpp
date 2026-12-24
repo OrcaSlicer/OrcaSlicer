@@ -27,6 +27,7 @@
 #include "PrintBase.hpp"
 #include "ConnectedBodies.hpp"
 #include "PrintConfig.hpp"
+#include "LaneLayout.hpp"
 #include "enum_bitmask.hpp"
 #include "libslic3r.h"
 #include "I18N.hpp"
@@ -210,7 +211,6 @@ LiftType lift_type_in_place(ZHopType z_hop_type)
 #define L(s) (s)
 #define _(s) Slic3r::I18N::translate(s)
 
-static const float g_min_purge_volume = 100.f;
 static const float g_purge_volume_one_time = 135.f;
 static const int g_max_flush_count = 4;
 static const size_t g_max_label_object = 64;
@@ -11793,6 +11793,13 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     int old_filament_temp, old_filament_e_feedrate;
 
     float filament_area = float((M_PI / 4.f) * pow(m_config.filament_diameter.get_at(new_filament_id), 2));
+    // Flush volume for a toolhead whose filament from before the print is unknown.
+    auto flush_volume_from_unknown_filament = [&]() -> float {
+        if (m_print == nullptr || !m_print->flushes_per_toolhead())
+            return 0.f;
+        return float(lane_flush_volume_from_unknown_filament(m_config, new_extruder_id, new_filament_id));
+    };
+
     //BBS: add handling for filament change in start gcode
     int old_filament_id = -1;
     int old_extruder_id = -1;
@@ -11820,7 +11827,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             //calc flush volume between the same extruder id
             int old_filament_id_in_new_extruder = m_writer.filament(new_extruder_id) != nullptr ? m_writer.filament(new_extruder_id)->id() : -1;
             if (old_filament_id_in_new_extruder == -1)
-                wipe_volume = 0;
+                wipe_volume = flush_volume_from_unknown_filament();
             else {
                 size_t flush_idx = size_t(old_filament_id_in_new_extruder) * number_of_extruders + new_filament_id;
                 wipe_volume = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
@@ -11842,7 +11849,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         old_retract_length = 0.f;
         old_retract_length_toolchange = 0.f;
         old_filament_temp = 0;
-        wipe_volume = 0.f;
+        // The first tool of the print.
+        wipe_volume = std::max(0.f, flush_volume_from_unknown_filament() - float(m_config.grab_length.get_at(new_extruder_id) * 2.4));
         old_filament_e_feedrate = 200;
     }
     float wipe_length = wipe_volume / filament_area;
@@ -12166,43 +12174,46 @@ std::string GCode::set_object_info(Print *print) {
     if (print->is_BBL_printer() ||
         (gflavor != gcfKlipper && !labels_objects_with_m486(gflavor)))
         return "";
-    std::ostringstream gcode;
-    // Only Klipper understands EXCLUDE_OBJECT_DEFINE.
-    if (print->calib_mode() == CalibMode::Calib_PA_Pattern && gflavor == gcfKlipper) {
+    // PA_Line draws its own pattern instead of the objects, so they never start or stop and a
+    // definition would name an object the printer never sees.
+    if (print->calib_mode() == CalibMode::Calib_PA_Line)
+        return "";
+    // PA_Pattern draws its pattern outside the objects, and Klipper's adaptive bed mesh and purge
+    // macros read the outlines to find the print, so every outline covers the pattern's area.
+    const bool is_pa_pattern = print->calib_mode() == CalibMode::Calib_PA_Pattern;
+    Polygon    pattern_area;
+    if (is_pa_pattern) {
         BoundingBoxf bbox_bed(print->config().printable_area.values);
         bbox_bed.offset(-25.0);
-        Polygon polygon_bed;
-        polygon_bed.append(Point(bbox_bed.min.x(), bbox_bed.min.y()));
-        polygon_bed.append(Point(bbox_bed.max.x(), bbox_bed.min.y()));
-        polygon_bed.append(Point(bbox_bed.max.x(), bbox_bed.max.y()));
-        polygon_bed.append(Point(bbox_bed.min.x(), bbox_bed.max.y()));
-        gcode << "EXCLUDE_OBJECT_DEFINE NAME="
-              << "Orca-PA-Calibration-Test"
-              << " CENTER=" << 0 << "," << 0 << " POLYGON=" << polygon_to_string(polygon_bed, print, true) << "\n";
-    } else if (print->calib_mode() == CalibMode::Calib_PA_Line) {
-        // PA_Line has only one object, no EXCLUDE_OBJECT_DEFINE needed
-    } else {
-        for (PrintObject* object : print->objects()) {
-            for (PrintInstance& inst : object->instances()) {
-                // Outlines are in plate coordinates. On a belt printer that is the frame after
-                // the slicing rotation has been undone and before the G-code axis remap and
-                // machine-frame shear: where the object stands on the belt, which is what an
-                // object picker shows. Klipper cancels by name, so nothing depends on more.
-                auto bbox      = inst.get_bounding_box();
-                auto center    = print->translate_to_print_space(Vec2d(bbox.center().x(), bbox.center().y()));
-                const std::string &inst_name = instance_name(inst);
-                if (gflavor == gcfKlipper) {
-                    gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
-                          << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";
-                } else if (labels_objects_with_m486(gflavor)) {
-                    gcode << "M486 S" << std::to_string(inst.unique_id);
-                    if (gflavor == gcfRepRapFirmware)
-                        gcode << " A"
-                              << "\"" << inst_name << "\"";
-                    else
-                        gcode << "\nM486 A" << inst_name;
-                    gcode << "\nM486 S-1\n";
-                }
+        pattern_area.append(Point(bbox_bed.min.x(), bbox_bed.min.y()));
+        pattern_area.append(Point(bbox_bed.max.x(), bbox_bed.min.y()));
+        pattern_area.append(Point(bbox_bed.max.x(), bbox_bed.max.y()));
+        pattern_area.append(Point(bbox_bed.min.x(), bbox_bed.max.y()));
+    }
+    std::ostringstream gcode;
+    for (PrintObject* object : print->objects()) {
+        for (PrintInstance& inst : object->instances()) {
+            // Outlines are in plate coordinates. On a belt printer that is the frame after
+            // the slicing rotation has been undone and before the G-code axis remap and
+            // machine-frame shear: where the object stands on the belt, which is what an
+            // object picker shows. Klipper cancels by name, so nothing depends on more.
+            auto bbox      = inst.get_bounding_box();
+            auto center    = print->translate_to_print_space(Vec2d(bbox.center().x(), bbox.center().y()));
+            const std::string &inst_name = instance_name(inst);
+            if (gflavor == gcfKlipper) {
+                gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
+                      << " POLYGON="
+                      << (is_pa_pattern ? polygon_to_string(pattern_area, print, true) :
+                                          polygon_to_string(inst.get_convex_hull_2d(), print))
+                      << "\n";
+            } else if (labels_objects_with_m486(gflavor)) {
+                gcode << "M486 S" << std::to_string(inst.unique_id);
+                if (gflavor == gcfRepRapFirmware)
+                    gcode << " A"
+                          << "\"" << inst_name << "\"";
+                else
+                    gcode << "\nM486 A" << inst_name;
+                gcode << "\nM486 S-1\n";
             }
         }
     }

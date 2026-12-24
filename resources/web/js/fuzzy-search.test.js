@@ -12,6 +12,13 @@ assert.equal(FoldChar("é"), "e");
 assert.equal(Norm("É", false), "e");
 assert.equal(Norm("É", true), "E");
 
+// Dashes fold to the hyphen a keyboard types, so "10-25" finds a label written with an en dash.
+for (const dash of "\u2010\u2011\u2012\u2013\u2014\u2015")
+  assert.equal(FoldChar(dash), "-");
+assert.deepEqual(FuzzyRangesNorm(NormText("10\u201325%", false), NormText("10-25", false)), [[0, 5]]);
+assert.deepEqual(FuzzyRanges("10\u201325%", "10-25", false), [[0, 5]]);
+assert.deepEqual(WholeWordRanges("10\u201325%", "10-25", false), [[0, 5]]);
+
 // FuzzyRanges: ordered subsequence, ranges in ORIGINAL coordinates, adjacent runs merged.
 assert.deepEqual(FuzzyRanges("Auto Arrange", "aa", false), [[0, 1], [5, 6]]);
 assert.deepEqual(FuzzyRanges("Measure", "eas", false), [[1, 4]]); // contiguous run merges to one range

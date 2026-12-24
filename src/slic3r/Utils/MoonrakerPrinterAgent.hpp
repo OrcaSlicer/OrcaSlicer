@@ -3,6 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 
 #include <functional>
@@ -22,6 +23,7 @@ namespace Slic3r {
 class AppConfig;
 class ICloudServiceAgent;
 class PresetBundle;
+class PresetCollection;
 }
 
 namespace Slic3r {
@@ -78,6 +80,7 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    std::vector<MachineTopology::MaterialUnit> material_units() const override;
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);
@@ -86,6 +89,9 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
+    // Reads the filament slots from lane_data alone. False when no lane there holds filament.
+    bool fetch_lane_filament_info();
+
     struct MoonrakerDeviceInfo
     {
         std::string dev_id;
@@ -126,8 +132,15 @@ protected:
         std::string tray_info_idx;       // Filament ID (optional)
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
+        int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
         int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
     };
+
+    // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
+    // material among `filaments` when given. False when the response lists no lane.
+    static bool parse_lane_data(const nlohmann::json& json, const PresetCollection* filaments, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // Keeps the extruder of each lane for material_units(), which reports no unit without lanes.
+    void store_lane_extruders(const std::vector<AmsTrayData>& lanes);
 
     // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
     // spool (vt_slot), so the print dialog can map filaments to it; without one the external spool is left as it is.
@@ -254,6 +267,9 @@ private:
 
     mutable std::recursive_mutex payload_mutex;
     nlohmann::json     status_cache;
+
+    mutable std::mutex lane_extruder_indices_mutex;
+    std::vector<int>   lane_extruder_indices; // From the last lane_data read; empty when another source supplied the filaments
 
     std::atomic<int>       next_jsonrpc_id{1};
     std::set<std::string>  available_objects;  // Track for feature detection
