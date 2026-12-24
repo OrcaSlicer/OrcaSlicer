@@ -18,7 +18,8 @@ facets, texture layers, text and SVG parts, brim ears, parts made or removed, po
 undo is read before any redo, and what a person keeps is read again from a saved project, once for each thing the
 project file stores. It also tests the canvas input those gizmos rely on: a press held across gestures and released
 by a gesture that fails, a toolbar item that a selection has just enabled, model points on a negative part and seen
-from below the bed; and that auto-answer rules run the Transfer and Discard buttons of the preset prompt.
+from below the bed, and a drag after the real pointer has left the view; and that auto-answer rules run the Transfer
+and Discard buttons of the preset prompt.
 
 **Starts from:** `start(c)`, the Generic Klipper Printer, compared with `{printer: KLIPPER, process: KLIPPER_STD,
 filaments: [GENERIC_PLA]}`: nothing the test drives is a Bambu Lab printer's own, and the brim ears' default radius
@@ -413,6 +414,8 @@ start reads back, make it.
 | 11 | `mouse_gesture {at: {object: 0, part: 1, spot: "top"}}` | | `selection()` is [0]: a click on the negative part lands on its object |
 | 12 | the camera at `bottom` and fitted, `object_select {none: true}`, `mouse_gesture {at: {object: 0, spot: "bottom"}}` | not refused | `selection()` is [0]: from below the bed hides nothing |
 | 13 | `object_select {none: true}`, `mouse_gesture {action: "move", at: {object: 0, part: 1, spot: "top"}}` | refused, its words "is in front of the point" | `selection()` still empty, the cube and its parts as after 0 and its profile as after 9, and the camera did not move during the step (`app_state.camera` reads as it did after `object_select`): the check runs for a negative part, and from below the cube hides its top |
+| 14 | Windows only: the camera at `top`, then `view_set {look_at: [100, 100, 20], zoom: 8}`; `WM_MOUSEMOVE` and `WM_MOUSELEAVE` sent to the 3D view, as Windows does when the real pointer crosses it, each handled before the next step; then `mouse_gesture {action: "drag", steps: 1, check: "point"}` from the world point [93, 100, 20], on the cube beside the negative part, to [113, 100, 20], off the cube | the cube at (120, 100, 10) within 0.5 mm, a pixel being 0.125 mm | `selection()` is [0]. One step, since a view that has lost the pointer forgets the cube under the press before the first move of the drag, and only a move still over the cube finds it again |
+| 15 | Windows only: the two messages again, then the same drag with `natural_frames` from [113, 100, 20] to [93, 100, 20] | the cube at (100, 100, 10) within 0.5 mm | `selection()` is [0]: the same when the view draws its own frames |
 
 The scenarios from here on call the commands. No step clicks the canvas, reads a panel's text or captures a
 picture, so where on an object a text or an SVG part lands, which follows the camera and the window, is not checked.
