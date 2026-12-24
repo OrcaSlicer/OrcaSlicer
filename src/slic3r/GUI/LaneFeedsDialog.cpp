@@ -374,8 +374,8 @@ void LaneFeedsDialog::build_canvas()
     for (const LaneFeed &feed : m_choices)
         text_width = std::max(text_width, m_canvas->GetTextExtent(feed_name(feed)).x);
     m_canvas->SetFont(Label::Head_13);
-    const int title_width = m_canvas->GetTextExtent(format_wxstr(_L("Lane %1%"), MAXIMUM_EXTRUDER_NUMBER)).x;
-    m_card_width          = std::max(text_width + FromDIP(48), title_width + FromDIP(12));
+    const int number_width = m_canvas->GetTextExtent(wxString::Format("%d", int(MAXIMUM_EXTRUDER_NUMBER))).x;
+    m_card_width           = std::max(text_width + FromDIP(48), number_width + FromDIP(40));
 
     auto *root = new wxBoxSizer(wxVERTICAL);
     m_lane_row = new wxBoxSizer(wxHORIZONTAL);
@@ -429,9 +429,9 @@ void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
             sizer->Add(icon, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, FromDIP(4));
         }
         sizer->Add(new Label(card.box, Label::Head_13, name), 0, wxALIGN_CENTER_HORIZONTAL);
-        card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE);
+        card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
         card.lanes->SetForegroundColour(DIMMED_TEXT_COLOR);
-        card.lanes->SetMinSize(wxSize(m_card_width - FromDIP(4), card.lanes->GetTextExtent("0").y));
+        card.lanes->SetMinSize(wxSize(m_card_width - FromDIP(5), card.lanes->GetTextExtent("0").y));
         sizer->Add(card.lanes, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP | wxBOTTOM, FromDIP(4));
         sizer->AddSpacer(FromDIP(4));
         card.box->SetSizer(sizer);
@@ -482,7 +482,8 @@ void LaneFeedsDialog::add_lane_card()
     card.box = new CardBox(m_canvas);
     card.box->SetBackgroundColor(StateColor(CARD_COLOR));
     card.box->SetCornerRadius(FromDIP(6));
-    card.title   = new Label(card.box, Label::Head_13, format_wxstr(_L("Lane %1%"), lane + 1));
+    card.title   = new Label(card.box, Label::Head_13, wxString::Format("%d", int(lane) + 1));
+    card.title->SetToolTip(format_wxstr(_L("Lane %1%"), lane + 1));
     card.warning = new wxStaticBitmap(card.box, wxID_ANY, create_scaled_bitmap("obj_warning", card.box, 16));
     card.warning->SetBackgroundColour(CARD_COLOR);
     card.warning->SetToolTip(_L("The entry for this lane can't be read."));
@@ -499,16 +500,19 @@ void LaneFeedsDialog::add_lane_card()
     card.feed->SetFont(Label::Body_12);
     // The Tab key reaches the dropdown first, which scrolls to its card.
     card.feed->MoveBeforeInTabOrder(card.remove);
+    card.feed->GetDropDown().SetUseContentWidth(true);
     for (const LaneFeed &feed : m_choices)
         card.feed->Append(feed_name(feed));
 
-    auto *remove_row = new wxBoxSizer(wxHORIZONTAL);
-    remove_row->Add(card.warning, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
-    remove_row->Add(card.remove, 0, wxALIGN_CENTER_VERTICAL);
+    auto *title = new wxBoxSizer(wxHORIZONTAL);
+    title->Add(card.title, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+    title->Add(card.remove, 0, wxALIGN_CENTER_VERTICAL);
+    auto *feed_row = new wxBoxSizer(wxHORIZONTAL);
+    feed_row->Add(card.warning, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+    feed_row->Add(card.feed, 1);
     auto *sizer = new wxBoxSizer(wxVERTICAL);
-    sizer->Add(card.title, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(6));
-    sizer->Add(remove_row, 0, wxALIGN_CENTER_HORIZONTAL);
-    sizer->Add(card.feed, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(6));
+    sizer->Add(title, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
+    sizer->Add(feed_row, 0, wxEXPAND | wxALL, FromDIP(6));
     card.box->SetSizer(sizer);
     card.box->SetMinSize(wxSize(m_card_width, sizer->GetMinSize().y));
 
@@ -615,7 +619,7 @@ void LaneFeedsDialog::update_cards()
         m_lane_cards[i].warning->Show(!can_be_read);
         m_lane_cards[i].box->Layout();
         m_lane_cards[i].box->SetBorderStyle(is_default ? wxPENSTYLE_SHORT_DASH : wxPENSTYLE_SOLID);
-        m_lane_cards[i].title->SetForegroundColour(StateColor::darkModeColorFor(is_default ? DIMMED_TEXT_COLOR : TEXT_COLOR));
+        m_lane_cards[i].title->SetForegroundColour(StateColor::darkModeColorFor(TEXT_COLOR));
         m_lane_cards[i].title->Refresh();
     }
 
