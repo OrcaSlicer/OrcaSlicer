@@ -13,6 +13,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -124,13 +125,15 @@ public:
     static std::vector<std::pair<int, const nlohmann::json*>> collect_extruder_status(const nlohmann::json& status);
     // The status report MachineObject parses, from the cached Moonraker objects
     // chamber_led: the Klipper LED shown as the chamber light, or empty for none;
-    // chamber_sensor: the Klipper object whose temperature is the chamber's, or empty for none
+    // chamber_sensor: the Klipper object whose temperature is the chamber's, or empty for none;
+    // estimated_time: the slicer's estimate of the printed file's print time in seconds, from its metadata, if known
     static nlohmann::json build_print_payload(const nlohmann::json&        status,
                                               const std::set<std::string>& objects,
                                               bool                         has_storage,
                                               const std::string&           chamber_led    = {},
                                               const std::string&           chamber_sensor = {},
-                                              MoonrakerToolSelectTracker*  tool_select    = nullptr);
+                                              MoonrakerToolSelectTracker*  tool_select    = nullptr,
+                                              std::optional<double>        estimated_time = std::nullopt);
     // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
     static int speed_percent_for_level(int level);
     // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
@@ -337,8 +340,9 @@ private:
     QueueOnMainFn        queue_on_main_fn;
     OnServerErrFn        on_server_err_fn;
 
-    // Reads the thumbnail URL of a file in the gcodes root into job_thumbnail_url; false when its metadata could not be read
-    bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename);
+    // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
+    // job_estimated_time; false when its metadata could not be read
+    bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key);
     std::future<bool>  job_thumbnail_task;    // the read of job_thumbnail_pending, waited for when the stream ends
     std::string        job_thumbnail_pending; // stream thread only, as the five below
     std::string        job_thumbnail_state;   // the print state the thumbnail was last followed at
@@ -346,7 +350,8 @@ private:
     std::string        job_thumbnail_file;    // the file job_thumbnail_url is for
     std::string        job_thumbnail_failed; // the file whose metadata read failed, tried again at job_thumbnail_retry
     std::chrono::steady_clock::time_point job_thumbnail_retry;
-    std::string        job_thumbnail_url; // guarded by payload_mutex
+    std::string        job_thumbnail_url; // guarded by payload_mutex, as the one below
+    std::optional<double> job_estimated_time; // the printed file's estimated print time in seconds, from its metadata
 
     mutable std::mutex      camera_mutex;
     std::vector<CameraInfo> cameras;               // guarded by camera_mutex, as the two below
