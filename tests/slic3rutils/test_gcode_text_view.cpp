@@ -335,7 +335,7 @@ TEST_CASE("G-code clicks cover both halves of the row gap across the text pane",
     const ImGuiStyle& style = ImGui::GetStyle();
     const float left = pane->Pos.x + 1.f;
     const float number = f.row_point(1).x;
-    const float right = pane->Pos.x + pane->Size.x - style.WindowPadding.x - style.ScrollbarSize - 1.f;
+    const float right = pane->Rect().Max.x - style.ScrollbarSize - 1.f;
     const float x = GENERATE_COPY(left, number, right);
     const float half_height = ImGui::CalcTextSize("0").y * 0.5f;
     const float quarter_gap = style.ItemSpacing.y * 0.25f;
@@ -458,8 +458,8 @@ TEST_CASE("The G-code scrollbar reaches the last mapped source row", "[GCodeText
     TextFrames f;
     const ImGuiWindow* w = ImGui::FindWindowByName("G-code");
     const ImGuiStyle& style = ImGui::GetStyle();
-    ImGui::GetIO().MousePos = ImVec2(750.f - style.WindowPadding.x - 0.5f * style.ScrollbarSize,
-        w->Pos.y + 560.f - style.WindowPadding.y - 4.f);
+    ImGui::GetIO().MousePos = ImVec2(w->Rect().Max.x - 0.5f * style.ScrollbarSize,
+        w->Rect().Max.y - 4.f);
     ImGui::GetIO().MouseDown[0] = true;
     f.frame();
     ImGui::GetIO().MouseDown[0] = false;
@@ -473,8 +473,8 @@ TEST_CASE("Holding a G-code scrollbar still does not request extra frames", "[GC
     TextFrames f;
     const auto* w = ImGui::FindWindowByName("G-code");
     const ImGuiStyle& style = ImGui::GetStyle();
-    ImGui::GetIO().MousePos = ImVec2(750.f - style.WindowPadding.x - 0.5f * style.ScrollbarSize,
-        w->Pos.y + 560.f - style.WindowPadding.y - 4.f);
+    ImGui::GetIO().MousePos = ImVec2(w->Rect().Max.x - 0.5f * style.ScrollbarSize,
+        w->Rect().Max.y - 4.f);
     ImGui::GetIO().MouseDown[0] = true;
     f.frame();
     REQUIRE(f.imgui.requires_extra_frame());

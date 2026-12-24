@@ -1115,33 +1115,21 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
     // line number's column width
     const float id_width = ImGui::CalcTextSize(std::to_string(end_id).c_str()).x;
 
-    float required_width = 0.0f;
-    { // --- Compute required G-code window width ---
-        float max_text_width = id_width;
-        for (const Line& line : m_lines) {
-            float w = 0.0f;
-
-            if (!line.command.empty())
-                w += ImGui::CalcTextSize(line.command.c_str()).x;
-
-            if (!line.parameters.empty())
-                w += ImGui::CalcTextSize(line.parameters.c_str()).x;
-
-            if (!line.comment.empty())
-                w += ImGui::CalcTextSize(line.comment.c_str()).x;
-
-            // spacing between segments
-            w += 3 * ImGui::GetStyle().ItemSpacing.x;
-
-            if (w > max_text_width)
-                max_text_width = w;
-        }
-
-        required_width = id_width + max_text_width + 2.f * style.WindowPadding.x;
+    float max_text_width = 0.f;
+    for (const Line& line : m_lines) {
+        // Only the gap between the line number and the source text uses ItemSpacing.
+        float w = (!line.command.empty() || !line.comment.empty()) ? style.ItemSpacing.x : 0.f;
+        if (!line.command.empty())
+            w += ImGui::CalcTextSize(line.command.c_str()).x;
+        if (!line.parameters.empty())
+            w += ImGui::CalcTextSize(line.parameters.c_str()).x;
+        if (!line.comment.empty())
+            w += ImGui::CalcTextSize(line.comment.c_str()).x;
+        max_text_width = std::max(max_text_width, w);
     }
 
     const float scrollbar_width = m_lines_ends.size() > m_viewport.visible_count() ? style.ScrollbarSize : 0.f;
-    required_width += scrollbar_width + style.ItemSpacing.x;
+    float required_width = id_width + max_text_width + 2.f * style.WindowPadding.x + scrollbar_width;
 
     // Keep the left edge from moving past the pointer when scrolling into shorter rows.
     // Also keep the width while a row or scrollbar drag owns the mouse.
@@ -1166,8 +1154,9 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
 
     const ImGuiWindow* window = ImGui::GetCurrentWindowRead();
     const ImRect pane_bounds = window->OuterRectClipped;
-    const float text_right = std::min(pane_bounds.Max.x,
-        scrollbar_width > 0.f ? right - style.WindowPadding.x - scrollbar_width : right);
+    const ImRect window_bounds = window->Rect();
+    const ImRect scrollbar_bounds(ImVec2(window_bounds.Max.x - scrollbar_width, window_bounds.Min.y), window_bounds.Max);
+    const float text_right = std::min(pane_bounds.Max.x, scrollbar_bounds.Min.x);
     const float half_spacing = 0.5f * style.ItemSpacing.y;
     float row_top = ImGui::GetCursorScreenPos().y - half_spacing;
 
@@ -1256,12 +1245,13 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
             imgui.set_requires_extra_frame();
     }
     if (scrollbar_width > 0.f) {
-        const ImVec2 pos = ImGui::GetWindowPos();
-        const ImRect bounds(ImVec2(right - style.WindowPadding.x - scrollbar_width, pos.y + style.WindowPadding.y),
-            ImVec2(right - style.WindowPadding.x, pos.y + wnd_height - style.WindowPadding.y));
+        // Match a native ImGui scrollbar: draw outside the text clip, with only the outer corners rounded.
+        ImGui::PushClipRect(pane_bounds.Min, pane_bounds.Max, false);
         float offset = static_cast<float>(m_viewport.first_line() - 1);
-        if (ImGui::ScrollbarEx(bounds, ImGui::GetID("##gcode_scroll"), ImGuiAxis_Y, &offset,
-                static_cast<float>(m_viewport.visible_count()), static_cast<float>(m_lines_ends.size()), 0)) {
+        const bool held = ImGui::ScrollbarEx(scrollbar_bounds, ImGui::GetID("##gcode_scroll"), ImGuiAxis_Y, &offset,
+            static_cast<float>(m_viewport.visible_count()), static_cast<float>(m_lines_ends.size()), ImDrawFlags_RoundCornersRight);
+        ImGui::PopClipRect();
+        if (held) {
             m_viewport.scroll_to(static_cast<uint64_t>(std::max(0.f, offset)) + 1);
             if (m_viewport.first_line() != start_id)
                 imgui.set_requires_extra_frame();
