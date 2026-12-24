@@ -666,6 +666,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/StepMeshDialog.hpp
     GUI/GeometryImportDialog.cpp
     GUI/GeometryImportDialog.hpp
+    GUI/SupportComparisonDialog.cpp
+    GUI/SupportComparisonDialog.hpp
     GUI/SurfaceDrag.cpp
     GUI/SurfaceDrag.hpp
     GUI/Tabbook.cpp
