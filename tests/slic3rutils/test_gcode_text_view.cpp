@@ -320,7 +320,7 @@ TEST_CASE("G-code row clicks emit one source request without moving the viewport
     CHECK(GCodeTextViewTestAccess::selected_line_id(f.window) == *request);
     CHECK_FALSE(f.window.take_requested_line());
     f.frame(80);
-    CHECK(GCodeTextViewTestAccess::visible_lines(f.window) == before);
+    CHECK(GCodeTextViewTestAccess::visible_lines(f.window).first == before.first);
     f.window.resume_following();
     f.frame(80);
     CHECK(GCodeTextViewTestAccess::visible_lines(f.window).first > before.first);
@@ -427,29 +427,68 @@ TEST_CASE("G-code wheel browsing captures only input over the text window", "[GC
     const auto scrolled = GCodeTextViewTestAccess::visible_lines(f.window);
     ImGui::GetIO().MousePos = ImVec2(0, 0);
     ImGui::GetIO().MouseWheel = -1.f;
-    f.frame();
+    f.frame(80);
     CHECK_FALSE(ImGui::GetIO().WantCaptureMouse);
     CHECK(GCodeTextViewTestAccess::visible_lines(f.window) == scrolled);
     CHECK_FALSE(f.window.take_requested_line());
 }
 
+TEST_CASE("Clicking an offscreen G-code move scrolls its row into view", "[GCodeTextView][GCodeTextWidget]")
+{
+    TextFrames f;
+    const uint64_t current = GENERATE(uint64_t(1), uint64_t(100));
+    const auto [first, last] = GCodeTextViewTestAccess::visible_lines(f.window);
+    REQUIRE(first > 1);
+    REQUIRE(last < 100);
+    const ImVec2 sticky_point = f.row_point(current == 1 ? 0 : last - first);
+
+    auto& io = ImGui::GetIO();
+    io.MousePos = f.row_point(2);
+    io.MouseWheel = -1.f;
+    f.frame();
+    const auto scrolled_first = GCodeTextViewTestAccess::visible_lines(f.window).first;
+
+    std::string rendered;
+    f.frame(current, &rendered);
+    const auto [sticky_first, sticky_last] = GCodeTextViewTestAccess::visible_lines(f.window);
+    CHECK(sticky_first == scrolled_first);
+    CHECK(sticky_last - sticky_first + 1 == last - first);
+    CHECK(rendered.find("X" + std::to_string(current)) != std::string::npos);
+
+    io.MousePos = sticky_point;
+    io.MouseDown[0] = true;
+    f.frame(current);
+    CHECK(GCodeTextViewTestAccess::visible_lines(f.window).first == scrolled_first);
+    CHECK_FALSE(f.window.take_requested_line());
+    io.MouseDown[0] = false;
+    f.frame(current);
+    CHECK_FALSE(f.window.take_requested_line());
+    CHECK(GCodeTextViewTestAccess::selected_line_id(f.window) == 0);
+
+    f.frame(current);
+    const auto [revealed_first, revealed_last] = GCodeTextViewTestAccess::visible_lines(f.window);
+    CHECK(revealed_first <= current);
+    CHECK(revealed_last >= current);
+    CHECK(revealed_last - revealed_first == last - first);
+}
+
 TEST_CASE("G-code browsing keeps the window from shrinking under the pointer", "[GCodeTextView][GCodeTextWidget]")
 {
     TextFrames f(100, std::string(80, 'W'), "\n", 1);
-    f.frame(1);
+    f.frame(3);
     const auto* w = ImGui::FindWindowByName("G-code");
     const float wide = w->Size.x;
     ImGui::GetIO().MousePos = f.row_point(1);
     ImGui::GetIO().MouseWheel = -1.f;
-    f.frame(1);
-    f.frame(1);
+    f.frame(3);
+    f.frame(3);
     CHECK(w->Size.x >= wide);
     CHECK(ImGui::GetIO().WantCaptureMouse);
     ImGui::GetIO().MouseWheel = -1.f;
-    f.frame(1);
+    f.frame(3);
     CHECK(GCodeTextViewTestAccess::visible_lines(f.window).first == 7);
     ImGui::GetIO().MousePos = ImVec2(0, 0);
-    f.frame(1);
+    f.frame(3);
     CHECK(w->Size.x < wide);
 }
 
