@@ -11,6 +11,7 @@ add_executable(${_TEST_NAME}_tests
     test_creality_print.cpp
     test_dev_mapping.cpp
     test_dev_extruder_system.cpp
+    test_rack_hotend_slots.cpp
     test_dev_nozzle_system.cpp
     test_device_access.cpp
     test_moonraker_printer_agent.cpp
@@ -32,6 +33,7 @@ add_executable(${_TEST_NAME}_tests
     test_device_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp
+    test_media_ctrl3.cpp
     test_part_plate.cpp
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
@@ -102,6 +104,7 @@ add_executable(${_TEST_NAME}_tests
     test_object_list.cpp
     test_geometry_import.cpp
     test_multi_nozzle_sync.cpp
+    test_wipe_tower_dialog.cpp
     ../fff_print/test_helpers.cpp
     )
 

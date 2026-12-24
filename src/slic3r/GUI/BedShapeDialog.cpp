@@ -43,6 +43,7 @@
 #include "Widgets/LabeledStaticBox.hpp"
 #include "libslic3r/PrinterAssetRef.hpp"
 #include "slic3r/plugin/host/PluginPrinterAssets.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
 #include <wx/menu.h>
 #include "Widgets/DialogButtons.hpp"
 
@@ -200,13 +201,16 @@ void BedShapeDialog::on_dpi_changed(const wxRect &suggested_rect)
     m_panel->m_shape_combo->Rescale();
     m_panel->m_shape_combo->SetMinSize({-1, 3 * em}); // Fix combo size on scale
 
-    for (auto og : m_panel->m_optgroups)
+    for (auto og : m_panel->m_optgroups) {
         og->msw_rescale();
+        og->parent()->Layout();
+    }
 
-    const wxSize& size = wxSize(64 * em, -1);
+    m_panel->m_shape_options_book->Layout();
+    m_panel->GetSizer()->SetSizeHints(m_panel);
 
-    SetMinSize(size);
-    SetSize(size);
+    SetMinSize(wxSize(64 * em, -1));
+    Fit();
 
     Refresh();
 }
@@ -722,8 +726,7 @@ void BedShapePanel::pick_from_asset_pack(bool model, wxWindow* anchor)
         (model ? m_custom_model : m_custom_texture) = refs[size_t(index)];
         update_shape();
     });
-    // PopupMenu is modal, so `refs` outlives every menu event.
-    anchor->PopupMenu(&menu, 0, anchor->GetSize().GetHeight());
+    popup_menu(*anchor, menu, wxPoint(0, anchor->GetSize().GetHeight()));
 }
 
 } // GUI

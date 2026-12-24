@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>
 
@@ -1108,6 +1109,13 @@ bool NetworkAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync
     return false;
 }
 
+std::vector<MachineTopology::MaterialUnit> NetworkAgent::material_units() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->material_units();
+    return {};
+}
+
 std::string NetworkAgent::to_orca_filament_id(const std::string& printer_filament_id) const
 {
     if (m_printer_agent)
@@ -1134,6 +1142,27 @@ std::string NetworkAgent::get_local_camera_stream_url() const
     if (m_printer_agent)
         return m_printer_agent->get_camera_url();
     return {};
+}
+
+std::vector<CameraInfo> NetworkAgent::get_cameras() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_cameras();
+    return {};
+}
+
+int NetworkAgent::get_selected_camera_index() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_selected_camera_index();
+    return 0;
+}
+
+bool NetworkAgent::select_camera(int index)
+{
+    if (m_printer_agent)
+        return m_printer_agent->select_camera(index);
+    return false;
 }
 
 int NetworkAgent::request_bind_ticket(std::string* ticket)

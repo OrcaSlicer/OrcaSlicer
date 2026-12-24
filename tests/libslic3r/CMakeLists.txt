@@ -35,6 +35,7 @@ add_executable(${_TEST_NAME}_tests
     test_config_variant_expansion.cpp
     test_fuzzy_skin.cpp
     test_locales_utils.cpp
+    test_logging.cpp
     test_drc.cpp
     test_drop_oldest_queue.cpp
     test_frame_pacer.cpp
@@ -62,6 +63,7 @@ add_executable(${_TEST_NAME}_tests
     test_fill_corner_smoothing.cpp
     test_filament_mixer.cpp
     test_lane_feeds.cpp
+    test_lane_layout.cpp
     test_fill_plane_path.cpp
     test_adaptive_infill_field.cpp
     test_geometry.cpp

@@ -19,6 +19,12 @@ bool MachineTopology::has_nozzle_rack() const
     return std::any_of(tools.begin(), tools.end(), [](const Tool &tool) { return tool.nozzle_positions > 1; });
 }
 
+bool MachineTopology::lanes_pick_tools() const
+{
+    return tools.size() > 1 &&
+           std::any_of(material_units.begin(), material_units.end(), [](const MaterialUnit &unit) { return !unit.lane_feeds.empty(); });
+}
+
 // The unit's lanes on the tool that add to its capacity, which leaves out the lanes that name a nozzle when they name
 // two or more between them, since each of those holds the filament of its own nozzle.
 static int capacity_lanes(const MachineTopology::MaterialUnit &unit, int tool)
@@ -169,7 +175,7 @@ bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *rep
     for (size_t i = 0; i < tool_count; ++i)
         if (nozzle_positions(config, i) > 1)
             return true;
-    return tool_count > 1 && !config.single_extruder_multi_material.value;
+    return tool_count > 1 && !config.single_extruder_multi_material.value && !config.is_imex.value;
 }
 
 MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported)
@@ -304,15 +310,91 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
 
 bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
 {
-    return groups_filaments_onto_nozzles || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping;
+    return groups_filaments_onto_nozzles || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping ||
+           topology.lanes_pick_tools();
+}
+
+// The topology of a printer config no Print has applied yet, without a report.
+static MachineTopology describe_printer_config(const ConfigBase &printer_config)
+{
+    PrintConfig config;
+    config.apply(printer_config, true);
+    return describe_topology(config, printer_config);
 }
 
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
 {
-    PrintConfig config;
-    config.apply(printer_config, true);
-    // The filament switcher changes only the material units, which the predicate does not read.
-    return filament_map_assigns_tools(describe_topology(config, printer_config), groups_filaments_onto_nozzles, takes_filament_mapping);
+    // The filament switcher changes only the extruder_ams_count units, which have no lane_feeds, so it does not change
+    // the answer.
+    return filament_map_assigns_tools(describe_printer_config(printer_config), groups_filaments_onto_nozzles, takes_filament_mapping);
+}
+
+// The toolhead (1-based) of each lane of the units in order, empty when a lane has no single tool among the
+// tool_count tools.
+static std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
+{
+    std::vector<int> toolheads;
+    for (const MachineTopology::MaterialUnit &unit : material_units)
+        for (int lane = 0; lane < unit.lane_count; ++lane) {
+            int tool = -1;
+            if (!unit.lane_feeds.empty())
+                tool = size_t(lane) < unit.lane_feeds.size() ? unit.lane_feeds[size_t(lane)] : -1;
+            else if (unit.feeds.size() == 1)
+                tool = unit.feeds.front();
+            if (tool < 0 || tool >= tool_count)
+                return {};
+            toolheads.push_back(tool + 1);
+        }
+    return toolheads;
+}
+
+std::vector<int> configured_lane_feeds(const ConfigBase &config)
+{
+    const auto *text = dynamic_cast<const ConfigOptionString*>(config.option("lane_feeds"));
+    if (text == nullptr || text->value.find_first_not_of(" \t\r\n") == std::string::npos)
+        return {};
+    const MachineTopology topology = describe_printer_config(config);
+    if (!topology.lanes_pick_tools())
+        return {};
+    std::vector<MachineTopology::MaterialUnit> lane_units;
+    std::copy_if(topology.material_units.begin(), topology.material_units.end(), std::back_inserter(lane_units),
+                 [](const MachineTopology::MaterialUnit &unit) { return !unit.lane_feeds.empty(); });
+    return toolheads_of_lanes(lane_units, int(topology.tools.size()));
+}
+
+bool apply_lane_feeds(DynamicPrintConfig &config)
+{
+    const auto      *filament_diameter = config.option<ConfigOptionFloats>("filament_diameter");
+    const auto      *filament_map_opt  = config.option<ConfigOptionInts>("filament_map");
+    std::vector<int> filament_map      = filament_map_opt ? filament_map_opt->values : std::vector<int>();
+    filament_map.resize(filament_diameter ? filament_diameter->values.size() : 0, 1);
+    if (!apply_lane_feeds(config, filament_map))
+        return false;
+    config.option<ConfigOptionInts>("filament_map", true)->values = std::move(filament_map);
+    config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+    return true;
+}
+
+bool apply_lane_feeds(const ConfigBase &config, std::vector<int> &filament_map)
+{
+    const std::vector<int> toolheads = configured_lane_feeds(config);
+    if (toolheads.empty())
+        return false;
+
+    for (size_t slot = 0; slot < std::min(toolheads.size(), filament_map.size()); ++slot)
+        filament_map[slot] = toolheads[slot];
+    return true;
+}
+
+std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
+{
+    std::string text;
+    for (const int toolhead : toolheads_of_lanes(material_units, tool_count)) {
+        if (!text.empty())
+            text += ',';
+        text += std::to_string(toolhead);
+    }
+    return text;
 }
 
 NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id)

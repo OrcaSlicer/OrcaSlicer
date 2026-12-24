@@ -6,17 +6,24 @@
 #
 # To try the bot on an issue: Actions > orcamon > Run workflow, with the issue's number. "Dry run" is on
 # by default: the bot posts nothing, and the run's summary shows the comment it would post, with a link
-# to a preview of its screenshots and recording. "Check scope with Haiku first" is on by default too:
-# an issue Haiku finds isn't an app bug gets no run; untick it to run the bot anyway.
+# to a preview of its screenshots and recording. "Check scope first" is on by default too:
+# an issue the gate finds isn't an app bug gets no run; untick it to run the bot anyway.
 #
 # Repository variables:
 #   ORCAMON_DRY_RUN         every run is a dry run until this is set to false
 #   ORCAMON_OSES            the OSes that have orcamon runners: Linux, macOS, Windows (default Linux)
 #   ORCAMON_ALLOW_TRIAGE    true: the triage role may use /bot orcamon too (default: write and above)
+#   ORCAMON_GATE_MODEL, ORCAMON_GATE_EFFORT   the model that decides whether an issue or a reporter's reply
+#                           gets a run, and its effort level (default: orcamon's own)
+#   ORCAMON_MODEL, ORCAMON_EFFORT             the model that does the run, and its effort level (default:
+#                           orcamon's own)
 #
 # Repository secrets:
 #   ORCAMON_READER_APP_ID, ORCAMON_READER_APP_PRIVATE_KEY   orcamon's GitHub App, which can only read: the
 #                           bot looks things up on GitHub with its token (without them, it does without)
+#   ORCAMON_UPLOAD_TOKEN    a person's fine-grained token for this repository with only Issues read and
+#                           write, to upload the comments' screenshots and recordings: GitHub refuses the
+#                           workflow's token for that (without it, comments go up without them)
 name: orcamon
 
 on:
@@ -37,7 +44,7 @@ on:
         type: boolean
         default: true
       gate:
-        description: Check scope with Haiku first (untick to run the bot whatever Haiku says)
+        description: Check scope first (untick to run the bot whatever the check says)
         type: boolean
         default: true
 
@@ -45,12 +52,16 @@ permissions: {}
 
 jobs:
   gate:
+    # Of the comments, only /bot orcamon commands and the reporter's own on an open issue. The gate decides
+    # whether what the reporter wrote calls for the bot to act.
     if: >-
       github.repository == 'OrcaSlicer/OrcaSlicer' &&
-      (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/bot orcamon'))
+      (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/bot orcamon') ||
+      (github.event.comment.user.id == github.event.issue.user.id && github.event.issue.state == 'open' &&
+      !github.event.issue.pull_request))
     runs-on: [self-hosted, orcamon]
     permissions:
-      issues: write   # "Orca bot: not orcamon's business", and 👀 on a command
+      issues: write   # why an issue isn't for the bot, and the reaction to a comment
     timeout-minutes: 15
     outputs:
       run: ${{ steps.gate.outputs.run }}
@@ -64,6 +75,8 @@ jobs:
           dry-run: ${{ (inputs.dry_run && 'true') || vars.ORCAMON_DRY_RUN || 'true' }}
           oses: ${{ vars.ORCAMON_OSES }}
           allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
+          gate-model: ${{ vars.ORCAMON_GATE_MODEL }}
+          gate-effort: ${{ vars.ORCAMON_GATE_EFFORT }}
 
   work:
     needs: gate
@@ -71,8 +84,9 @@ jobs:
     runs-on: [self-hosted, orcamon, "${{ needs.gate.outputs.os }}"]
     # One run per issue at a time. A request that comes while one waits replaces it, and the run that
     # starts handles every request no run has handled yet, so nothing is lost.
+    # A job the gate gives no run has a group of its own, so that it can't take the place of one that waits.
     concurrency:
-      group: orcamon-${{ github.event.issue.number || inputs.issue }}
+      group: orcamon-${{ needs.gate.outputs.run == 'true' && (github.event.issue.number || inputs.issue) || github.run_id }}
     permissions:
       actions: read   # the issue's conversation, from the last run's artifact
       issues: write   # the comment, labels and reactions
@@ -98,5 +112,9 @@ jobs:
           job: work
           claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_ORCAMON }}
           read-token: ${{ steps.reader.outputs.token }}
+          upload-token: ${{ secrets.ORCAMON_UPLOAD_TOKEN }}
           dry-run: ${{ (inputs.dry_run && 'true') || vars.ORCAMON_DRY_RUN || 'true' }}
+          oses: ${{ vars.ORCAMON_OSES }}
           allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
+          model: ${{ vars.ORCAMON_MODEL }}
+          effort: ${{ vars.ORCAMON_EFFORT }}
