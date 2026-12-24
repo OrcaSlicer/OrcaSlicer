@@ -527,9 +527,16 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         } else if (
                opt_key == "filament_map"
             || opt_key == "filament_map_mode") {
-            // With a manual map, the object's layer height limits come from the extruder each
-            // filament is mapped to (SlicingParameters::create_from_config), so a remap re-slices.
-            osteps.emplace_back(posSlice);
+            // A fixed lane can remap a filament without changing the object's slicing grid.
+            // Re-slice when the tool choice affects geometry, limits or per-tool heights.
+            const auto uniform = [](const auto &option) {
+                const auto &v = option.values;
+                return std::all_of(v.begin(), v.end(), [&](const auto &value) { return value == v.front(); });
+            };
+            if (opt_key == "filament_map_mode" || !uniform(m_config.nozzle_diameter) ||
+                !uniform(m_config.min_layer_height) || !uniform(m_config.max_layer_height) ||
+                has_bed_exclude_volumes(m_config) || m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config))
+                osteps.emplace_back(posSlice);
             steps.emplace_back(psWipeTower);
             steps.emplace_back(psSkirtBrim);
         } else if (
