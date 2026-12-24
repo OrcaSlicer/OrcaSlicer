@@ -326,6 +326,33 @@ TEST_CASE("G-code row clicks emit one source request without moving the viewport
     CHECK(GCodeTextViewTestAccess::visible_lines(f.window).first > before.first);
 }
 
+TEST_CASE("G-code clicks cover both halves of the row gap across the text pane", "[GCodeTextView][GCodeTextWidget]")
+{
+    TextFrames f;
+    const auto [first, last] = GCodeTextViewTestAccess::visible_lines(f.window);
+    REQUIRE(last > first + 2);
+    const ImGuiWindow* pane = ImGui::FindWindowByName("G-code");
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float left = pane->Pos.x + 1.f;
+    const float number = f.row_point(1).x;
+    const float right = pane->Pos.x + pane->Size.x - style.WindowPadding.x - style.ScrollbarSize - 1.f;
+    const float x = GENERATE_COPY(left, number, right);
+    const float half_height = ImGui::CalcTextSize("0").y * 0.5f;
+    const float quarter_gap = style.ItemSpacing.y * 0.25f;
+    const float upper = f.row_point(1).y + half_height + quarter_gap;
+    const float lower = f.row_point(2).y - half_height - quarter_gap;
+    for (const auto& [y, expected] : {std::pair{upper, first + 1}, std::pair{lower, first + 2}}) {
+        ImGui::GetIO().MousePos = ImVec2(x, y);
+        ImGui::GetIO().MouseDown[0] = true;
+        f.frame();
+        CHECK_FALSE(f.window.take_requested_line());
+        ImGui::GetIO().MouseDown[0] = false;
+        f.frame();
+        CHECK(f.window.take_requested_line() == expected);
+        CHECK(GCodeTextViewTestAccess::selected_line_id(f.window) == expected);
+    }
+}
+
 TEST_CASE("Only truncated G-code rows show full source tooltips independently of selection", "[GCodeTextView][GCodeTextWidget]")
 {
     const std::string suffix = GENERATE(std::string(), std::string(240, 'x') + u8"  100% original spacing  完整注释");

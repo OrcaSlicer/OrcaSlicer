@@ -135,8 +135,9 @@ the panel clears pending requests and selection as well as its viewport.
   The tooltip reads the hovered line on demand from the bounded memory mapping, preserving
   source spacing and comments without caching full lines. It does not depend on selection or
   change the viewport, selection or toolpath position. There is no horizontal scrollbar.
-- Create interactive regions only for visible rows. The line number and all colored text
-  fragments share one hit region covering the entire row.
+- Create interactive regions only for visible rows. Each row's hit region and highlight span
+  the text pane up to the scrollbar. Adjacent rows split the space between text lines so clicks
+  there resolve to the nearest row.
 - Clamp the displayed interval to valid line numbers. Handle empty data, short files and
   window height changes safely without bypassing the existing visibility conditions.
 - Avoid applying both ImGui's own scrolling and custom line-number scrolling to the same input.

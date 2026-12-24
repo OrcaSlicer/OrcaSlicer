@@ -1164,48 +1164,53 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
     const float f_lines_count = static_cast<float>(m_viewport.visible_count());
     ImGui::SetCursorPosY(0.5f * (wnd_height - f_lines_count * text_height - (f_lines_count - 1.0f) * style.ItemSpacing.y));
 
-    // render text lines
+    const ImGuiWindow* window = ImGui::GetCurrentWindowRead();
+    const ImRect pane_bounds = window->OuterRectClipped;
+    const float text_right = std::min(pane_bounds.Max.x,
+        scrollbar_width > 0.f ? right - style.WindowPadding.x - scrollbar_width : right);
+    const float half_spacing = 0.5f * style.ItemSpacing.y;
+    float row_top = ImGui::GetCursorScreenPos().y - half_spacing;
+
+    // Split each interline gap at its midpoint. Register the hit box without advancing text layout.
     for (uint64_t id = start_id; id <= end_id; ++id) {
         const Line& line = m_lines[id - start_id];
         const std::string id_str = std::to_string(id);
-        const ImVec2 row_pos = ImGui::GetCursorScreenPos();
-        const float row_right = right - style.WindowPadding.x - scrollbar_width - style.ItemSpacing.x;
+        const float text_y = ImGui::GetCursorScreenPos().y;
+        const float text_bottom = text_y + text_height;
+        const float row_bottom = id == end_id ? text_bottom + half_spacing :
+            0.5f * (text_bottom + IM_FLOOR(text_bottom + style.ItemSpacing.y));
+        const ImRect row_bounds(ImVec2(pane_bounds.Min.x, row_top), ImVec2(text_right, row_bottom));
+        row_top = row_bottom;
+
+        // The row includes the side padding beyond ImGui's normal text clip rectangle.
+        ImGui::PushClipRect(pane_bounds.Min, pane_bounds.Max, false);
         ImGui::PushID(id_str.c_str());
-        if (ImGui::InvisibleButton("##source_line", ImVec2(std::max(1.f, row_right - row_pos.x), text_height))) {
+        const ImGuiID row_id = ImGui::GetID("##source_line");
+        bool hovered = false;
+        if (!window->SkipItems && ImGui::ItemAdd(row_bounds, row_id) &&
+            ImGui::ButtonBehavior(row_bounds, row_id, &hovered, nullptr)) {
             m_selected_line_id = id;
             m_requested_line = id;
             m_viewport.scroll_to(start_id);
             imgui.set_requires_extra_frame();
         }
         ImGui::PopID();
-        if (ImGui::IsItemHovered()) {
+        if (id == m_selected_line_id) {
+            ImVec4 color = ImGuiWrapper::COL_ORANGE_LIGHT;
+            color.w = m_is_dark ? 0.25f : 0.18f;
+            ImGui::GetWindowDrawList()->AddRectFilled(row_bounds.Min, row_bounds.Max, ImGui::GetColorU32(color));
+        }
+        if (id == curr_line_id)
+            ImGui::GetWindowDrawList()->AddRect(row_bounds.Min, row_bounds.Max, ImGui::GetColorU32(SELECTION_RECT_COLOR));
+        ImGui::PopClipRect();
+
+        if (hovered) {
             std::string_view source = source_line(id);
             if (utf8_offset(source, 55) < source.size()) {
                 while (!source.empty() && (source.back() == '\r' || source.back() == '\n'))
                     source.remove_suffix(1);
                 imgui.tooltip(std::string(source), ImGui::GetFontSize() * 20.f);
             }
-        }
-        ImGui::SetCursorScreenPos(row_pos);
-        if (id == m_selected_line_id) {
-            ImVec4 color = ImGuiWrapper::COL_ORANGE_LIGHT;
-            color.w = m_is_dark ? 0.25f : 0.18f;
-            ImGui::GetWindowDrawList()->AddRectFilled(row_pos, ImVec2(row_right, row_pos.y + text_height), ImGui::GetColorU32(color));
-        }
-
-        // rect around the current selected line
-        if (id == curr_line_id) {
-            //BBS: GUI refactor: move to right
-            const float pos_y = ImGui::GetCursorScreenPos().y;
-            const float pos_x = ImGui::GetCursorScreenPos().x;
-            const float half_ItemSpacing_y = 0.5f * style.ItemSpacing.y;
-            const float half_ItemSpacing_x = 0.5f * style.ItemSpacing.x;
-            //ImGui::GetWindowDrawList()->AddRect({ half_padding_x, pos_y - half_ItemSpacing_y },
-            //    { ImGui::GetCurrentWindow()->Size.x - half_padding_x, pos_y + text_height + half_ItemSpacing_y },
-            //    ImGui::GetColorU32(SELECTION_RECT_COLOR));
-            ImGui::GetWindowDrawList()->AddRect({ pos_x - half_ItemSpacing_x, pos_y - half_ItemSpacing_y },
-                { right - style.WindowPadding.x - scrollbar_width - style.ItemSpacing.x, pos_y + text_height + half_ItemSpacing_y },
-                ImGui::GetColorU32(SELECTION_RECT_COLOR));
         }
 
         // render line number
