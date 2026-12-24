@@ -16,8 +16,8 @@
 
 namespace Slic3r { namespace GUI {
 
-// The x where each line ends, in the order of the sources on each box, and off every other line's source_x where the box
-// has room.
+// The x where each line ends, in the order of the sources on each box, and a third of spacing off every other line's end and
+// source_x where the box has room.
 static std::vector<int> target_ends(const std::vector<ConnectionLine> &lines, int spacing)
 {
     std::map<int, std::vector<size_t>> lines_of_target;
@@ -26,13 +26,23 @@ static std::vector<int> target_ends(const std::vector<ConnectionLine> &lines, in
 
     std::vector<int> ends(lines.size());
     std::set<int>    used;
-    const auto       is_free = [&](int x, size_t line) {
-        if (used.count(x) != 0)
+    const auto       is_free = [&](int x, size_t line, int distance) {
+        const auto near_end = used.upper_bound(x - distance);
+        if (near_end != used.end() && *near_end < x + distance)
             return false;
         for (size_t i = 0; i < lines.size(); ++i)
-            if (i != line && lines[i].source_x == x)
+            if (i != line && std::abs(lines[i].source_x - x) < distance)
                 return false;
         return true;
+    };
+    // The free x nearest to x, at most reach away and between left and right, or x when there is none.
+    const auto nearest_free = [&](int x, size_t line, int reach, int left, int right) {
+        for (const int distance : {std::max(1, spacing / 3), 1})
+            for (int d = 0; d <= reach; ++d)
+                for (const int candidate : {x + d, x - d})
+                    if (candidate >= left && candidate <= right && is_free(candidate, line, distance))
+                        return candidate;
+        return x;
     };
     for (auto &[target, on_target] : lines_of_target) {
         std::stable_sort(on_target.begin(), on_target.end(), [&lines](size_t a, size_t b) { return lines[a].source_x < lines[b].source_x; });
@@ -44,16 +54,9 @@ static std::vector<int> target_ends(const std::vector<ConnectionLine> &lines, in
         for (size_t k = 0; k < count; ++k) {
             const size_t line = on_target[k];
             const int    x    = std::clamp(first + gap * int(k), left, right);
-            ends[line]        = x;
             // Less than half the gap, so that the lines of one box keep their order.
             const int reach = count > 1 ? (gap - 1) / 2 : spacing;
-            for (int d = 0; d <= reach; ++d) {
-                const int candidate = x + d <= right && is_free(x + d, line) ? x + d : x - d;
-                if (candidate >= left && is_free(candidate, line)) {
-                    ends[line] = candidate;
-                    break;
-                }
-            }
+            ends[line]      = nearest_free(x, line, reach, left, right);
             used.insert(ends[line]);
         }
     }
@@ -97,9 +100,13 @@ static std::vector<int> track_order(const std::vector<ConnectionLine> &lines, co
     return order;
 }
 
-std::vector<std::vector<wxPoint>> route_connection_lines(const std::vector<ConnectionLine> &lines, int top, int bottom, int spacing)
+std::vector<std::vector<wxPoint>> route_connection_lines(const std::vector<ConnectionLine> &requested_lines, int top, int bottom, int spacing)
 {
-    const std::vector<int> ends   = target_ends(lines, spacing);
+    std::vector<ConnectionLine> lines = requested_lines;
+    const std::vector<int>      ends  = target_ends(lines, spacing);
+    for (size_t i = 0; i < lines.size(); ++i)
+        if (std::abs(ends[i] - lines[i].source_x) <= spacing)
+            lines[i].source_x = ends[i];
     const std::vector<int> order  = track_order(lines, ends);
     const int              margin = std::min(spacing, (bottom - top) / 4);
     const int              usable = bottom - top - 2 * margin;
@@ -108,8 +115,8 @@ std::vector<std::vector<wxPoint>> route_connection_lines(const std::vector<Conne
     for (size_t i = 0; i < lines.size(); ++i) {
         const wxPoint start(lines[i].source_x, top);
         const wxPoint end(ends[i], lines[i].target_y);
-        if (std::abs(end.x - start.x) <= 1) {
-            routes.push_back({start, wxPoint(start.x, end.y)});
+        if (end.x == start.x) {
+            routes.push_back({start, end});
             continue;
         }
         const int track_y = top + margin + usable * (2 * order[i] + 1) / (2 * int(lines.size()));

@@ -25,7 +25,8 @@ struct ConnectionLine
 
 // The corner points of each line, in the order given: two for a straight line, four for one that goes down, across and
 // down. The horizontal parts lie between top and bottom, each at its own height, in an order that avoids crossings.
-// The ends of lines on one box are up to spacing pixels apart.
+// The ends of lines on one box are up to spacing pixels apart. A line whose ends are no more than that apart is straight,
+// and starts above its end instead of at source_x.
 std::vector<std::vector<wxPoint>> route_connection_lines(const std::vector<ConnectionLine> &lines, int top, int bottom, int spacing);
 
 void draw_connection_lines(wxDC &dc, const std::vector<ConnectionLine> &lines, int top, int bottom, int spacing);

@@ -65,6 +65,14 @@ static const wxColour ACCENT_COLOR("#009688");
 static const wxColour TEXT_COLOR("#262E30");
 static const wxColour DIMMED_TEXT_COLOR("#6B6A6A");
 
+static wxString toolhead_name(int toolhead) { return wxString::Format("T%d", toolhead); }
+
+// Whether a lane can feed a target, where position 0 on either side is any hotend of the toolhead.
+static bool can_feed(const LaneFeed &lane, const LaneFeed &target)
+{
+    return lane.toolhead == target.toolhead && (lane.position == 0 || target.position == 0 || lane.position == target.position);
+}
+
 // A card that can't be focused, so that the Tab key moves between the controls on it.
 class CardBox : public wxNavigationEnabled<StaticBox>
 {
@@ -223,11 +231,27 @@ LaneFeedsDialog::LaneFeedsDialog(wxWindow *parent, LaneFeedsModel model)
             m_choices.push_back(feed);
         }
 
-    auto *sizer = new wxBoxSizer(wxVERTICAL);
-    m_scroll    = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL | wxVSCROLL | wxTAB_TRAVERSAL);
+    auto *sizer  = new wxBoxSizer(wxVERTICAL);
+    auto *header = new wxPanel(this);
+    header->SetBackgroundColour(CANVAS_COLOR);
+    auto *header_row = new wxBoxSizer(wxHORIZONTAL);
+    m_add            = new Button(header, _L("Add lane"));
+    m_add->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
+    m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+        m_model.add();
+        update_lanes();
+        // Selects the new lane and scrolls to its card.
+        m_lane_cards.back().feed->SetFocus();
+    });
+    header_row->Add(new Label(header, Label::Head_14, _L("Lanes")), 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(14));
+    header_row->Add(m_add, 0, wxALL, FromDIP(8));
+    header->SetSizer(header_row);
+    sizer->Add(header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    m_scroll = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL | wxVSCROLL | wxTAB_TRAVERSAL);
     m_scroll->SetBackgroundColour(CANVAS_COLOR);
     m_scroll->SetScrollRate(FromDIP(10), FromDIP(10));
-    sizer->Add(m_scroll, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+    sizer->Add(m_scroll, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
 
     auto *text_row   = new wxBoxSizer(wxHORIZONTAL);
     auto *text_label = new Label(this, Label::Body_14, _L("Lane list"));
@@ -279,6 +303,7 @@ void LaneFeedsDialog::on_dpi_changed(const wxRect &)
     m_text_input->Rescale();
     m_text_input->SetMinSize(wxSize(-1, FromDIP(26)));
     m_hint_warning->SetBitmap(create_scaled_bitmap("obj_warning", this, 16));
+    m_add->Rescale();
     build_canvas();
     wxGetApp().UpdateDarkUIWin(m_scroll);
     m_scroll->SetScrollRate(FromDIP(10), FromDIP(10));
@@ -305,12 +330,14 @@ wxString LaneFeedsDialog::feed_name(const LaneFeed &feed) const
 {
     const std::vector<int> &positions = m_model.positions_of_toolhead();
     if (positions[size_t(feed.toolhead - 1)] < 2)
-        return format_wxstr(_L("Toolhead %1%"), feed.toolhead);
+        return toolhead_name(feed.toolhead);
     if (positions.size() == 1)
         return feed.position == 0 ? _L("Any hotend") : format_wxstr(_L("Hotend %1%"), feed.position);
     if (feed.position == 0)
-        return format_wxstr(_L("Toolhead %1%, any hotend"), feed.toolhead);
-    return format_wxstr(_L("Toolhead %1%, hotend %2%"), feed.toolhead, feed.position);
+        // TRN %1% is a toolhead, such as "T1".
+        return format_wxstr(_L("%1%, any hotend"), toolhead_name(feed.toolhead));
+    // TRN %1% is a toolhead, such as "T1", and %2% the number of a hotend on it.
+    return format_wxstr(_L("%1%, hotend %2%"), toolhead_name(feed.toolhead), feed.position);
 }
 
 void LaneFeedsDialog::build_canvas()
@@ -329,7 +356,11 @@ void LaneFeedsDialog::build_canvas()
         event.Skip();
     });
     m_canvas->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &event) {
-        select_lane(-1);
+        LaneFeed target;
+        for (const Rack &rack : m_racks)
+            if (wxRect(rack.area->GetPosition(), rack.area->GetSize()).Contains(event.GetPosition()))
+                target.toolhead = rack.toolhead;
+        select_target(target);
         event.Skip();
     });
 
@@ -337,47 +368,23 @@ void LaneFeedsDialog::build_canvas()
     m_canvas->SetFont(Label::Body_12);
     for (const LaneFeed &feed : m_choices)
         text_width = std::max(text_width, m_canvas->GetTextExtent(feed_name(feed)).x);
-    m_card_width = std::max(text_width + FromDIP(48), FromDIP(has_rack() ? 84 : 122));
+    m_canvas->SetFont(Label::Head_13);
+    const int title_width = m_canvas->GetTextExtent(format_wxstr(_L("Lane %1%"), MAXIMUM_EXTRUDER_NUMBER)).x;
+    m_card_width          = std::max(text_width + FromDIP(48), title_width + FromDIP(40));
 
-    auto *root    = new wxBoxSizer(wxVERTICAL);
-    auto *heading = new Label(m_canvas, Label::Head_14, _L("Lanes"));
-    root->Add(heading, 0, wxLEFT | wxTOP, FromDIP(14));
-
+    auto *root = new wxBoxSizer(wxVERTICAL);
     m_lane_row = new wxBoxSizer(wxHORIZONTAL);
-    m_add      = new Button(m_canvas, has_rack() ? wxString() : _L("Add lane"), "param_add", 0, 12);
-    m_add->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
-    m_add->SetBackgroundColor(StateColor(std::make_pair(wxColour("#D4D4D4"), int(StateColor::Hovered)),
-                                         std::make_pair(CANVAS_COLOR, int(StateColor::Normal))));
-    m_add->SetBorderColor(StateColor(std::make_pair(ACCENT_COLOR, int(StateColor::Focused)),
-                                     std::make_pair(DIMMED_TEXT_COLOR, int(StateColor::Normal))));
-    m_add->SetBorderStyle(wxPENSTYLE_SHORT_DASH);
-    m_add->SetFont(Label::Body_12);
-    m_add->SetMinSize(wxSize(FromDIP(has_rack() ? 36 : 96), FromDIP(64)));
-    m_add->SetToolTip(_L("Add lane"));
-    // update_lanes() can move the dialog to a screen with another scaling, which rebuilds the canvas and this button.
-    m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-        CallAfter([this] {
-            m_model.add();
-            update_lanes();
-            // Selects the new lane and scrolls to its card.
-            m_lane_cards.back().feed->SetFocus();
-        });
-    });
-    m_warning = new wxStaticBitmap(m_canvas, wxID_ANY, create_scaled_bitmap("obj_warning", m_canvas, 16));
-    m_message = new Label(m_canvas, Label::Body_13);
+    m_warning  = new wxStaticBitmap(m_canvas, wxID_ANY, create_scaled_bitmap("obj_warning", m_canvas, 16));
+    m_message  = new Label(m_canvas, Label::Body_13);
 
-    // As wide as the Add button, so that the lanes are centered over the toolheads.
-    m_lane_row->AddSpacer(m_add->GetMinSize().x + FromDIP(8));
     m_lane_row->AddStretchSpacer();
     m_lane_row->Add(m_warning, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-    m_lane_row->Add(m_message, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-    m_lane_row->Add(m_add, 0, wxEXPAND);
+    m_lane_row->Add(m_message, 0, wxALIGN_CENTER_VERTICAL);
     m_lane_row->AddStretchSpacer();
     root->Add(m_lane_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(14));
 
     root->AddStretchSpacer();
-    // Room for the lines.
-    root->AddSpacer(FromDIP(std::min(72 + 4 * int(m_choices.size()), 160)));
+    m_line_room = root->AddSpacer(0);
 
     auto *toolheads = new wxBoxSizer(wxHORIZONTAL);
     build_toolheads(toolheads);
@@ -394,7 +401,13 @@ void LaneFeedsDialog::build_canvas()
 void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
 {
     const std::vector<int> &positions = m_model.positions_of_toolhead();
-    const auto add_card = [this](wxBoxSizer *cards, const LaneFeed &feed, const wxString &name, bool in_rack) {
+    const auto select_on_click = [this](wxWindow *window, const LaneFeed &feed) {
+        window->Bind(wxEVT_LEFT_DOWN, [this, feed](wxMouseEvent &event) {
+            select_target(feed);
+            event.Skip();
+        });
+    };
+    const auto add_card = [this, select_on_click](wxBoxSizer *cards, const LaneFeed &feed, const wxString &name, bool in_rack) {
         TargetCard card;
         card.feed = feed;
         card.box  = new CardBox(m_canvas);
@@ -418,6 +431,9 @@ void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
         sizer->AddSpacer(FromDIP(4));
         card.box->SetSizer(sizer);
         card.box->SetMinSize(wxSize(m_card_width, sizer->GetMinSize().y));
+        select_on_click(card.box, feed);
+        for (wxWindow *child : card.box->GetChildren())
+            select_on_click(child, feed);
         cards->Add(card.box, 0, wxLEFT | wxRIGHT, FromDIP(4));
         m_target_cards.push_back(card);
     };
@@ -425,7 +441,7 @@ void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
     for (size_t i = 0; i < positions.size(); ++i) {
         LaneFeed feed;
         feed.toolhead       = int(i) + 1;
-        const wxString name = format_wxstr(_L("Toolhead %1%"), feed.toolhead);
+        const wxString name = toolhead_name(feed.toolhead);
         if (positions[i] < 2) {
             add_card(row, feed, name, false);
             continue;
@@ -443,6 +459,9 @@ void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
         auto *label  = new Label(m_canvas, Label::Head_13, name);
         icon->SetBackgroundColour(CARD_COLOR);
         label->SetBackgroundColour(CARD_COLOR);
+        feed.position = 0;
+        select_on_click(icon, feed);
+        select_on_click(label, feed);
         title->Add(icon, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
         title->Add(label, 0, wxALIGN_CENTER_VERTICAL);
         rack.area->Add(title, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
@@ -471,8 +490,7 @@ void LaneFeedsDialog::add_lane_card()
     card.remove->SetBorderColor(StateColor(std::make_pair(ACCENT_COLOR, int(StateColor::Focused)),
                                            std::make_pair(CARD_COLOR, int(StateColor::Normal))));
     card.remove->SetToolTip(format_wxstr(_L("Remove lane %1%"), lane + 1));
-    card.feed = new ::ComboBox(card.box, wxID_ANY, wxString(), wxDefaultPosition, wxSize(m_card_width - FromDIP(12), FromDIP(26)), 0,
-                               nullptr, wxCB_READONLY);
+    card.feed = new ::ComboBox(card.box, wxID_ANY, wxString(), wxDefaultPosition, FromDIP(wxSize(40, 26)), 0, nullptr, wxCB_READONLY);
     card.feed->SetFont(Label::Body_12);
     // The Tab key reaches the dropdown first, which scrolls to its card.
     card.feed->MoveBeforeInTabOrder(card.remove);
@@ -481,11 +499,13 @@ void LaneFeedsDialog::add_lane_card()
 
     auto *title = new wxBoxSizer(wxHORIZONTAL);
     title->Add(card.title, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
-    title->Add(card.warning, 0, wxALIGN_CENTER_VERTICAL);
     title->Add(card.remove, 0, wxALIGN_CENTER_VERTICAL);
+    auto *feed_row = new wxBoxSizer(wxHORIZONTAL);
+    feed_row->Add(card.warning, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+    feed_row->Add(card.feed, 1);
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(title, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
-    sizer->Add(card.feed, 0, wxEXPAND | wxALL, FromDIP(6));
+    sizer->Add(feed_row, 0, wxEXPAND | wxALL, FromDIP(6));
     card.box->SetSizer(sizer);
     card.box->SetMinSize(wxSize(m_card_width, sizer->GetMinSize().y));
 
@@ -500,7 +520,7 @@ void LaneFeedsDialog::add_lane_card()
     card.feed->Bind(wxEVT_COMBOBOX, [this, lane](wxCommandEvent &event) {
         CallAfter([this, lane, feed = m_choices[size_t(event.GetSelection())]] {
             m_model.set(lane, feed);
-            m_selected_lane = int(lane);
+            select_lane(int(lane));
             update_lanes();
         });
     });
@@ -515,17 +535,36 @@ void LaneFeedsDialog::add_lane_card()
             event.Skip();
         });
 
-    m_lane_row->Insert(m_lane_row->GetItemCount() - 2, card.box, 0, wxRIGHT, FromDIP(8));
+    m_lane_row->Insert(m_lane_row->GetItemCount() - 1, card.box, 0, wxLEFT | wxRIGHT, FromDIP(4));
     m_lane_cards.push_back(card);
     wxGetApp().UpdateDarkUIWin(card.box);
 }
 
 void LaneFeedsDialog::select_lane(int lane)
 {
-    if (m_selected_lane == lane)
+    if (m_selected_lane == lane && m_selected_target.toolhead == 0)
         return;
-    m_selected_lane = lane;
+    m_selected_lane   = lane;
+    m_selected_target = LaneFeed();
     update_selection();
+}
+
+void LaneFeedsDialog::select_target(const LaneFeed &target)
+{
+    m_selected_lane   = -1;
+    m_selected_target = target;
+    update_selection();
+}
+
+LaneFeed LaneFeedsDialog::selected_feed() const
+{
+    const std::vector<LaneFeed> &lanes = m_model.lanes();
+    return m_selected_lane >= 0 && size_t(m_selected_lane) < lanes.size() ? lanes[size_t(m_selected_lane)] : m_selected_target;
+}
+
+bool LaneFeedsDialog::is_selected(size_t lane) const
+{
+    return m_selected_target.toolhead > 0 ? can_feed(m_model.lanes()[lane], m_selected_target) : int(lane) == m_selected_lane;
 }
 
 // wxScrolledWindow doesn't scroll to a focused window on a child panel, such as a lane card's dropdown.
@@ -580,7 +619,7 @@ void LaneFeedsDialog::update_cards()
     for (const TargetCard &card : m_target_cards) {
         std::vector<int> numbers;
         for (size_t i = 0; i < lanes.size(); ++i)
-            if (lanes[i].toolhead == card.feed.toolhead && (lanes[i].position == 0 || lanes[i].position == card.feed.position))
+            if (can_feed(lanes[i], card.feed))
                 numbers.push_back(int(i) + 1);
         // TRN %1% is a list of lane numbers, such as "1-4, 7".
         const wxString text = numbers.empty() ? wxString() : format_wxstr(_L_PLURAL("Lane %1%", "Lanes %1%", int(numbers.size())), lane_numbers_text(numbers));
@@ -590,6 +629,8 @@ void LaneFeedsDialog::update_cards()
         else
             card.lanes->SetToolTip(text);
     }
+
+    m_line_room->AssignSpacer(0, FromDIP(std::clamp(24 + 10 * int(lanes.size()), 96, 360)));
 
     const bool one_toolhead = m_model.positions_of_toolhead().size() == 1;
     wxString   message;
@@ -641,14 +682,13 @@ void LaneFeedsDialog::update_hint()
 
 void LaneFeedsDialog::update_selection()
 {
-    const std::vector<LaneFeed> &lanes = m_model.lanes();
     for (size_t i = 0; i < m_lane_cards.size(); ++i) {
-        const bool selected = int(i) == m_selected_lane;
+        const bool selected = is_selected(i);
         m_lane_cards[i].box->SetBorderWidth(FromDIP(selected ? 2 : 1));
         m_lane_cards[i].box->SetBorderColor(StateColor(selected ? ACCENT_COLOR : BORDER_COLOR));
     }
     for (const TargetCard &card : m_target_cards) {
-        const bool selected = m_selected_lane >= 0 && size_t(m_selected_lane) < lanes.size() && lanes[size_t(m_selected_lane)] == card.feed;
+        const bool selected = selected_feed() == card.feed;
         card.box->SetBorderWidth(FromDIP(selected ? 2 : 1));
         card.box->SetBorderColor(StateColor(selected ? ACCENT_COLOR : BORDER_COLOR));
     }
@@ -661,11 +701,11 @@ bool LaneFeedsDialog::fit_to_content()
         return false;
     const wxRect screen  = wxDisplay(IsShown() ? static_cast<wxWindow *>(this) : GetParent()).GetClientArea();
     const wxSize content = m_canvas->GetSizer()->GetMinSize();
-    const wxSize most(screen.width * 9 / 10, screen.height * 9 / 10 - FromDIP(200));
+    const wxSize most(screen.width * 9 / 10, screen.height * 9 / 10 - FromDIP(240));
     wxSize       size = content;
     if (content.x > most.x)
         size.y += wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, this);
-    size.IncTo(FromDIP(wxSize(640, 300)));
+    size.IncTo(FromDIP(wxSize(860, 360)));
     size.DecTo(most);
     // The card area never shrinks, so the buttons stay in place while lanes are removed.
     size.IncTo(m_scroll->GetMinSize());
@@ -691,15 +731,14 @@ void LaneFeedsDialog::paint_canvas(wxPaintEvent &)
     paint_dc.Clear();
     wxGCDC dc(paint_dc);
 
-    const std::vector<LaneFeed> &lanes    = m_model.lanes();
-    const auto                   selected = [this](size_t lane) { return int(lane) == m_selected_lane; };
+    const std::vector<LaneFeed> &lanes = m_model.lanes();
 
     for (const Rack &rack : m_racks) {
         LaneFeed any_hotend;
         any_hotend.toolhead = rack.toolhead;
-        const bool fed_by_selected = m_selected_lane >= 0 && size_t(m_selected_lane) < lanes.size() && lanes[size_t(m_selected_lane)] == any_hotend;
+        const bool selected = selected_feed() == any_hotend;
         dc.SetBrush(wxBrush(StateColor::darkModeColorFor(CARD_COLOR)));
-        dc.SetPen(wxPen(StateColor::darkModeColorFor(fed_by_selected ? ACCENT_COLOR : BORDER_COLOR), FromDIP(fed_by_selected ? 2 : 1)));
+        dc.SetPen(wxPen(StateColor::darkModeColorFor(selected ? ACCENT_COLOR : BORDER_COLOR), FromDIP(selected ? 2 : 1)));
         dc.DrawRoundedRectangle(wxRect(rack.area->GetPosition(), rack.area->GetSize()), FromDIP(6));
     }
     if (m_lane_cards.empty() || m_lane_cards.size() != lanes.size())
@@ -736,10 +775,10 @@ void LaneFeedsDialog::paint_canvas(wxPaintEvent &)
         line.target_left  = target.x + inset;
         line.target_right = target.x + target.width - inset;
         line.target_y     = target.y;
-        line.color        = selected(i) ? ACCENT_COLOR : line_color;
-        line.width        = FromDIP(selected(i) ? 4 : 2);
+        line.color        = is_selected(i) ? ACCENT_COLOR : line_color;
+        line.width        = FromDIP(is_selected(i) || lanes[i] == selected_feed() ? 4 : 2);
         line.dashed       = is_default;
-        line.in_front     = selected(i);
+        line.in_front     = is_selected(i);
         lines.push_back(line);
     }
     draw_connection_lines(dc, lines, top, bottom, FromDIP(12));

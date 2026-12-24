@@ -20,6 +20,7 @@ class wxPaintEvent;
 class wxPanel;
 class wxRect;
 class wxScrolledWindow;
+class wxSizerItem;
 class wxStaticBitmap;
 class wxWindow;
 
@@ -112,7 +113,12 @@ private:
     void     build_canvas();
     void     build_toolheads(wxBoxSizer *row);
     void     add_lane_card();
+    // Selecting a lane or a target clears the other selection.
     void     select_lane(int lane);
+    void     select_target(const LaneFeed &target);
+    // The selected target or what the selected lane feeds, with toolhead 0 for none.
+    LaneFeed selected_feed() const;
+    bool     is_selected(size_t lane) const;
     void     scroll_to_lane(size_t lane);
     // Shows the model's text and lanes.
     void     update_lanes();
@@ -128,11 +134,13 @@ private:
     LaneFeedsModel          m_model;
     std::vector<LaneFeed>   m_choices; // what a lane can feed, in the order of its dropdown
     int                     m_selected_lane{-1};
+    LaneFeed                m_selected_target; // toolhead 0 when no target is selected
     int                     m_card_width{0};
 
     wxScrolledWindow       *m_scroll{nullptr};
     wxPanel                *m_canvas{nullptr};
     wxBoxSizer             *m_lane_row{nullptr};
+    wxSizerItem            *m_line_room{nullptr};
     wxStaticBitmap         *m_warning{nullptr};
     ::Label                *m_message{nullptr};
     ::Button               *m_add{nullptr};

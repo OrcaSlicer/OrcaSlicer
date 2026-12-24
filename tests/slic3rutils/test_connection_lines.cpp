@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <set>
 #include <vector>
 
@@ -83,14 +84,42 @@ TEST_CASE("A line goes straight down to a box below its source", "[ConnectionLin
         CHECK(points.size() == 2);
 }
 
-TEST_CASE("Every line starts at its source and ends on its box, at a place of its own", "[ConnectionLines]")
+TEST_CASE("A line with a small offset is straight and still ends on its box", "[ConnectionLines]")
+{
+    // Lanes 1 and 4 share box 1 and lanes 2 and 3 share box 3, so lanes 1 and 3 end just beside the point below them.
+    const std::vector<Route> routes = route({1, 3, 3, 1});
+    for (const size_t lane : {size_t(0), size_t(2)}) {
+        CHECK(routes[lane].size() == 2);
+        CHECK(routes[lane].front().x == routes[lane].back().x);
+        CHECK(std::abs(routes[lane].front().x - (50 + 100 * int(lane))) <= SPACING);
+    }
+    CHECK(routes[1].size() == 4);
+    CHECK(routes[3].size() == 4);
+}
+
+TEST_CASE("A line keeps its distance from a line to another box that ends at the same place", "[ConnectionLines]")
+{
+    std::vector<ConnectionLine> lines(2);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        lines[i].source_x     = 50 + 100 * int(i);
+        lines[i].target_id    = int(i);
+        lines[i].target_left  = 10;
+        lines[i].target_right = 90;
+        lines[i].target_y     = BOTTOM;
+    }
+    const std::vector<Route> routes = route_connection_lines(lines, TOP, BOTTOM, SPACING);
+    CHECK(std::abs(routes[0].back().x - routes[1].back().x) >= SPACING / 3);
+}
+
+TEST_CASE("Every line starts near its source and ends on its box, at a place of its own", "[ConnectionLines]")
 {
     const std::vector<int>   targets{2, 1, 1, 3, 2};
     const std::vector<Route> routes = route(targets);
     REQUIRE(routes.size() == targets.size());
     std::set<int> ends;
     for (size_t i = 0; i < routes.size(); ++i) {
-        CHECK(routes[i].front() == wxPoint(50 + 100 * int(i), TOP));
+        CHECK(routes[i].front().y == TOP);
+        CHECK(std::abs(routes[i].front().x - (50 + 100 * int(i))) <= SPACING);
         CHECK(routes[i].back().y == BOTTOM);
         CHECK(routes[i].back().x >= 100 * (targets[i] - 1) + 10);
         CHECK(routes[i].back().x <= 100 * (targets[i] - 1) + 90);
