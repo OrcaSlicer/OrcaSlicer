@@ -1105,6 +1105,10 @@ TEST_CASE("Extra perimeters on overhangs leave what a bridge can span to the bri
         // A separate rib just past the free edge of a long ledge does not hold it.
         { "ledge beside a rib",    10.f, 2, false },
         { "ledge beside a rib",    10.f, 3, false },
+        // Nor does a rib that joins it at one end only, across the slot between them. The infill comes close to the slot,
+        // as this one prints with one wall on its bottom surfaces.
+        { "ledge joined to a rib", 10.f, 2, false },
+        { "ledge joined to a rib", 10.f, 3, false },
     }));
     const char *wall_generator = GENERATE("classic", "arachne");
     CAPTURE(shape, thickness, wall_loops, wall_generator);
@@ -1133,10 +1137,13 @@ TEST_CASE("Extra perimeters on overhangs leave what a bridge can span to the bri
         add_box(0.f, 0.f, 0.f, thickness, side, 5.f);
         add_box(0.f, 0.f, 0.f, side, thickness, 5.f);
         add_box(0.f, 0.f, 5.f, side, side, 1.f);
-    } else if (name == "ledge beside a rib") {
+    } else if (name == "ledge beside a rib" || name == "ledge joined to a rib") {
+        const bool joined = name == "ledge joined to a rib";
         add_box(0.f, 0.f, 0.f, thickness, 40.f, 5.f);
         add_box(0.f, 0.f, 5.f, thickness + 5.f, 40.f, 1.f);
-        add_box(thickness + 5.3f, 0.f, 0.f, 2.f, 40.f, 5.f);
+        add_box(thickness + 5.3f, 0.f, 0.f, 2.f, 40.f, joined ? 6.f : 5.f);
+        if (joined)
+            add_box(thickness + 4.f, 0.f, 5.f, 2.f, 1.5f, 1.f);
     } else {
         add_box(0.f, 0.f, 0.f, thickness, 20.f, 5.f);
         add_box(0.f, 0.f, 5.f, thickness + (name == "ledge" ? 15.f : 3.f), 20.f, 1.f);
@@ -1151,6 +1158,7 @@ TEST_CASE("Extra perimeters on overhangs leave what a bridge can span to the bri
         { "inner_wall_line_width",         0.45 },
         { "detect_overhang_wall",          true },
         { "extra_perimeters_on_overhangs", true },
+        { "only_one_wall_bottom",          name == "ledge joined to a rib" },
         { "enable_support",                false },
     });
     Print print;

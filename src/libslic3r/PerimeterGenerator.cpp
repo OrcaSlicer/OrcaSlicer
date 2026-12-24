@@ -1,4 +1,5 @@
 #include "PerimeterGenerator.hpp"
+#include "Algorithm/RegionExpansion.hpp"
 #include "Arachne/utils/ExtrusionLine.hpp"
 #include "Arachne/utils/ExtrusionJunction.hpp"
 #include "BridgeDetector.hpp"
@@ -1231,7 +1232,14 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over
 
         // Orca: Measure what holds the overhang from below its walls too. Over a thin support the infill area has little or no
         // anchor of its own, and a bridge between two of them would look like an overhang that nothing holds.
-        Polygons overhang_and_walls    = intersection(expand(real_overhang, walls_width), island);
+        // Grow the overhang in small steps inside the island, so that a support across a slot or a gap does not count.
+        const ExPolygons real_overhang_ex   = union_ex(real_overhang);
+        Polygons         overhang_and_walls = real_overhang;
+        for (Polygons &walls : Algorithm::expand_expolygons(real_overhang_ex, diff_ex(ExPolygons{island}, real_overhang_ex), walls_width,
+                                                            scaled<float>(0.2), std::numeric_limits<size_t>::max()))
+            append(overhang_and_walls, std::move(walls));
+        overhang_and_walls = union_(overhang_and_walls);
+
         Polygons hanging               = diff(overhang_and_walls, lower_slices_below_walls);
         Polygon  anchoring_convex_hull = Geometry::convex_hull(intersection(overhang_and_walls, lower_slices_below_walls));
         double   unbridgeable_area     = area(diff(hanging, {anchoring_convex_hull}));
