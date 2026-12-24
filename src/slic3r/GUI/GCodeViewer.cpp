@@ -1276,6 +1276,12 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
             imgui.set_requires_extra_frame();
     }
     if (scrollbar_width > 0.f) {
+        ImVec4 thumb_color = LINE_NUMBER_COLOR;
+        thumb_color.w = 0.75f;
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg         , ImVec4(0.f, 0.f, 0.f, 0.f)); // ORCA using background color with opacity creates a second color. This prevents secondary color
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive , LINE_NUMBER_COLOR);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, LINE_NUMBER_COLOR);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab       , thumb_color);
         // Match a native ImGui scrollbar: draw outside the text clip, with only the outer corners rounded.
         ImGui::PushClipRect(pane_bounds.Min, pane_bounds.Max, false);
         float offset = static_cast<float>(m_viewport.first_line() - 1);
@@ -1292,6 +1298,7 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
             if (m_viewport.first_line() != start_id || m_viewport.last_line() != end_id)
                 imgui.set_requires_extra_frame();
         }
+        ImGui::PopStyleColor(4);
     }
 
     ImGui::PopID();
