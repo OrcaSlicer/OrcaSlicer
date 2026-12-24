@@ -849,9 +849,12 @@ spool holder beside the units that feed the tool, since a Printer feeds a filame
 its tool, so a filament only a spool holder carries is mapped to it; for the same reason the dialog never asks
 the user to swap an external spool by hand. The slot picker offers each filament its own tool's lanes and
 external slot, a lane only for the tools it reaches, whatever the tool count; a Printer that reports a single
-tool, one with more than 15 tools included, offers what reaches tool 0. A slot reported empty, or one whose
-filament the Printer has not reported, cannot be picked ([Empty, unknown and unconfigured
-slots](../OPCP/opcp/06-filament.md#empty-unknown-and-unconfigured-slots)).
+tool, one with more than 15 tools included, offers what reaches tool 0. A box slot reported empty, or one whose
+filament the Printer has not reported, cannot be picked. OrcaSlicer treats a reported external spool holder
+without material data as having unknown contents and keeps it pickable. A confirmed empty external slot cannot
+be picked. Synthetic placeholders are not automatic mapping or validation candidates. See [Empty, unknown and
+unconfigured slots](../OPCP/opcp/06-filament.md#empty-unknown-and-unconfigured-slots) for the slot
+representations.
 
 The Device tab, the print dialog and *Sync filaments* label an OPCP unit's slots by the unit's position,
 `A1` to `Z64` for the first 26 units and `27-3` after them, whatever the unit's width; *Sync filaments*

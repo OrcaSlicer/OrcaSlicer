@@ -434,7 +434,7 @@ void add_slots(json& print, const PrinterState& state)
     for (size_t i = 0; i < tools; ++i) {
         const std::string  id    = std::to_string(VIRTUAL_TRAY_MAIN_ID - static_cast<int>(i));
         const AmsTrayData* spool = holder(state, i);
-        holders.push_back(spool != nullptr ? tray_json(id, *spool) : json{{"id", id}});
+        holders.push_back(spool != nullptr ? tray_json(id, *spool) : json{{"id", id}, {"tray_slot_placeholder", "1"}});
     }
     print["vir_slot"] = std::move(holders);
 

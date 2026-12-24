@@ -230,7 +230,8 @@ protected:
     // external spool, so its preset id can be resolved on the main thread too.
     using ResolveAmsTrayIdsFn = std::function<void(std::vector<AmsTrayData>&, AmsTrayData* external_spool)>;
     // An external spool, when given, is on the holder of the tool it feeds, so the print
-    // dialog can map filaments to it; without one the holder is reported as unknown.
+    // dialog can map filaments to it. Without a reported spool holder, the converter emits a
+    // synthetic placeholder.
     void build_ams_payload(const std::string& model, int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
                            bool apply_inline = false, ResolveAmsTrayIdsFn resolve_tray_ids = {},
                            const AmsTrayData* external_spool = nullptr);

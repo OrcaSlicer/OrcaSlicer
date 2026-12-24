@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <initializer_list>
 #include <ios>
 #include <memory>
 #include <set>
@@ -22,11 +23,13 @@
 #include <libslic3r/AppConfig.hpp>
 #include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/DeviceCore/DevExtruderSystem.h>
+#include <slic3r/GUI/DeviceCore/DevFilaSystem.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceCore/DevSelectedPreset.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/MoonrakerOpcp.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
@@ -101,6 +104,7 @@ class GenericAgent final : public MoonrakerPrinterAgent
 public:
     explicit GenericAgent(std::string id) : MoonrakerPrinterAgent(""), m_id(std::move(id)) {}
     AgentInfo get_agent_info() override { return {m_id, "Recorded agent", "1.0", "recorded agent"}; }
+    using MoonrakerPrinterAgent::build_external_payload;
 
 private:
     std::string m_id;
@@ -271,6 +275,39 @@ void check_recorded_answers(const std::string& name)
 }
 
 } // namespace
+
+TEST_CASE("A repeated Moonraker full snapshot keeps reported external holders", "[DeviceManager][Moonraker]")
+{
+    RecordedPrinter printer("moonraker-one-tool", false);
+    auto*           agent = dynamic_cast<GenericAgent*>(printer.agent.get());
+    REQUIRE(agent != nullptr);
+    MachineObject& object = *printer.object;
+    printer.play();
+
+    REQUIRE(object.vt_slot.size() == 1);
+    CHECK(object.vt_slot[0].is_slot_placeholder);
+
+    // First report an unnamed spool, then a confirmed empty holder. Store each
+    // once and send two full reports without reading the filament again.
+    MoonrakerOpcp::AmsTrayData tray;
+    tray.extruder_id = 0;
+    for (const bool present : {true, false}) {
+        tray.has_filament = present;
+        agent->build_external_payload({tray}, true);
+
+        for (int i = 0; i < 2; ++i) {
+            CAPTURE(present, i);
+            const int pushes = object.m_push_count;
+            MoonrakerPrinterAgentTestAccess::report(*agent, object.get_dev_id(), printer.report.at("status"));
+            REQUIRE(object.m_push_count == pushes + 1);
+            REQUIRE(object.vt_slot.size() == 1);
+            CHECK(object.vt_slot[0].id == "255");
+            CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
+            CHECK(object.vt_slot[0].is_empty == !present);
+            CHECK_FALSE(object.vt_slot[0].is_tray_info_ready());
+        }
+    }
+}
 
 TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu translation", "[DeviceManager][answers]")
 {

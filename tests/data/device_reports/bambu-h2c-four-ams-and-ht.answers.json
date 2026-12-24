@@ -3,12 +3,12 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -220,12 +220,12 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -437,12 +437,12 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -655,12 +655,12 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -872,12 +872,12 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -1089,12 +1089,12 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    },
    {
     "id": "254",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],

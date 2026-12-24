@@ -887,9 +887,7 @@ MachineObject::MachineObject(DeviceManager* manager, NetworkAgent* agent, std::s
 
     has_ipcam = true; // default true
 
-
-    auto vslot = DevAmsTray(std::to_string(VIRTUAL_TRAY_MAIN_ID));
-    vt_slot.push_back(vslot);
+    // reset() seeded the main external slot as synthetic topology until a report fills it.
 
     {
         m_lamp = new DevLamp(this);
@@ -3106,6 +3104,11 @@ void MachineObject::reset()
     if (vt_slot.size() > 1) {
         vt_slot.erase(vt_slot.begin() + 1, vt_slot.end());
     }
+    // The kept slot is the synthetic seed again until a report fills it.
+    if (vt_slot.empty()) {
+        vt_slot.emplace_back(std::to_string(VIRTUAL_TRAY_MAIN_ID));
+    }
+    vt_slot.front().is_slot_placeholder = true;
     // why: reset reuses MachineObject, so release its lazy subtask
     // before dropping the pointer to prevent reconnect leaks.
     if (subtask_) {
@@ -6246,6 +6249,9 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
 
     if (vtray.contains("id"))
         vt_tray.id = vtray["id"].get<std::string>();
+    // A placeholder is an explicit report marker for a synthetic slot hole; a holder reported
+    // with only its id (no material data) stays an unknown reported spool, not a placeholder.
+    vt_tray.is_slot_placeholder = vtray.contains("tray_slot_placeholder");
     auto curr_time = std::chrono::system_clock::now();
     auto diff = std::chrono::duration_cast<std::chrono::milliseconds>(curr_time - extrusion_cali_set_hold_start);
     if (diff.count() > HOLD_TIMEOUT || diff.count() < 0
@@ -6365,7 +6371,8 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
         else {
             vt_tray.remain = -1;
         }
-        vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"), !vtray.contains("tray_slot_placeholder"));
+        vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"),
+                                 !vtray.contains("tray_slot_placeholder"));
     }
 
     return vt_tray;
@@ -6380,14 +6387,10 @@ void MachineObject::ensure_external_virtual_tray_slots()
 
     // One slot per live extruder, addressed by VIRTUAL_TRAY_MAIN_ID - extruder_id. Grow with
     // placeholders and only fill slots that do not exist yet, so a slot already populated from a
-    // reported tray keeps its metadata and the slot -> extruder mapping never shifts.
+    // reported tray keeps its metadata, placeholder state and slot -> extruder mapping.
     for (int extruder_id = 0; extruder_id < extruder_count; ++extruder_id) {
         const int tray_id = VIRTUAL_TRAY_MAIN_ID - extruder_id;
         grow_virtual_tray_slots(vt_slot, static_cast<std::vector<DevAmsTray>::size_type>(tray_id));
-        auto& tray = vt_slot[extruder_id];
-        // The constructor seeds id 255 without a placeholder flag. Mark any empty generic slot as
-        // synthetic, but leave a slot carrying reported filament data eligible for sync/mapping.
-        tray.is_slot_placeholder = !tray.is_exists && tray.setting_id.empty() && tray.m_fila_type.empty();
     }
 
     // A printer with an external-slot layout supports virtual trays even when the payload carried

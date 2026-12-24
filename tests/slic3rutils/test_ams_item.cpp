@@ -131,13 +131,18 @@ TEST_CASE("Empty external slots remain distinct from unknown slots", "[AMSItem]"
     CHECK(empty_info.cans[0].is_empty);
     CHECK(empty_info.cans[0].material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL);
 
+    // A reported holder with no contents is unknown, not empty: it is not ready for filament data
+    // and stays distinct from an empty slot; the same policy applies to every printer agent.
     DevAmsTray unknown_slot = machine.parse_vt_tray(json::parse(R"({"id": "254"})"));
     CHECK_FALSE(unknown_slot.is_empty);
+    CHECK_FALSE(unknown_slot.is_slot_placeholder);
+    CHECK_FALSE(unknown_slot.is_tray_info_ready());
 
     AMSinfo unknown_info;
     unknown_info.parse_ext_info(&machine, unknown_slot);
     CHECK_FALSE(unknown_info.cans[0].is_empty);
     CHECK(unknown_info.cans[0].material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL);
+    CHECK(unknown_info.cans[0].material_name.empty());
 }
 
 TEST_CASE("Extra external holders keep their slot ids and resolve only to reported tools", "[AMSItem]")
