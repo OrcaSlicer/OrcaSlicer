@@ -197,6 +197,11 @@ enum class NotificationType
     // One aggregate notice that installed OrcaCloud plugins have updates. "More" opens the
     // Plugins dialog, where the updates can be installed.
     OrcaCloudPluginUpdateAvailable,
+    // The path tracer's programs are being built; the rasterizer draws the canvas until then.
+    PathTraceBuilding,
+    // The path tracer's program for light through filament layers is being built; Preview shows the
+    // path traced image without it until then.
+    PathTraceFilamentLayersBuilding,
     // A verified application update is in the cache. Persistent, with an "Install update"
     // action that opens the update dialog. Not registered in basic_notifications: it is
     // pushed with the explicit level, text, hypertext and callback overload.
@@ -1206,6 +1211,10 @@ private:
         NotificationData{NotificationType::UndoDesktopIntegrationFail, NotificationLevel::WarningNotificationLevel, 10,
 		_u8L("Undo integration failed.") },
         NotificationData{NotificationType::ExportOngoing, NotificationLevel::RegularNotificationLevel, 0, _u8L("Exporting")},
+        NotificationData{NotificationType::PathTraceBuilding, NotificationLevel::RegularNotificationLevel, 0,
+                         _u8L("Preparing path tracing. The view switches to it as soon as it is ready.")},
+        NotificationData{NotificationType::PathTraceFilamentLayersBuilding, NotificationLevel::RegularNotificationLevel, 0,
+                         _u8L("Preparing light through filament layers. Preview shows it as soon as it is ready.")},
 			//{NotificationType::LoadingFailed, NotificationLevel::RegularNotificationLevel, 20,  _u8L("Loading of model has Failed") },
 			//{NotificationType::DeviceEjected, NotificationLevel::RegularNotificationLevel, 10,  _u8L("Removable device has been safely ejected")} // if we want changeble text (like here name of device), we need to do it as CustomNotification
 	};

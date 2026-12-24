@@ -103,9 +103,12 @@ public:
     ::CheckBox * m_skip_identical_frames_checkbox = {nullptr};
     ::TextInput *m_backup_interval_textinput = {nullptr};
     ::SpinInput *m_dim_previous_layers_brightness_input = {nullptr};
+    ::ComboBox * m_pathtrace_quality_combobox = {nullptr};
+    ::ComboBox * m_pathtrace_resolution_combobox = {nullptr};
+    ::CheckBox * m_pathtrace_filament_layers_checkbox = {nullptr};
     // Disabled while persistent outlines are off.
     wxWindow *   m_persistent_outline_color_button = {nullptr};
-    // Disabled while Phong shading is off.
+    // Disabled while Gouraud shading is active (available in Phong and path tracing).
     ::ComboBox * m_env_map_combobox          = {nullptr};
     wxStaticText *m_download_path_text       = {nullptr}; // the downloads folder, in its row
     wxBoxSizer * m_download_path_row         = {nullptr};
@@ -166,7 +169,7 @@ public:
     void add_rows_after(wxFlexGridSizer *g_sizer, const Ops::Preference &p, wxBoxSizer *row);
     // What a number field's change of `key` does: Ops::apply_preference(), or later for the filament area's height.
     void preference_changed(const std::string &key);
-    // Enables the environment map choice as Phong shading is on.
+    // Enables the environment map choice for Phong shading and path tracing.
     void update_env_map_rows();
     // Shows each environment map's image in its entry of the drop-down list, at the dialog's scale.
     void update_env_map_thumbnails();

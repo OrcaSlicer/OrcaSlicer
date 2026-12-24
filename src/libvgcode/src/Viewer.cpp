@@ -9,6 +9,7 @@
 #include <utility>
 #include "../include/Types.hpp"
 #include <cstddef>
+#include <memory>
 #include <vector>
 #include <cstdint>
 
@@ -369,6 +370,11 @@ float Viewer::get_layer_z(size_t layer_id) const
     return m_impl->get_layer_z(layer_id);
 }
 
+Interval Viewer::get_layer_vertex_range(size_t layer_id) const
+{
+    return m_impl->get_layer_vertex_range(layer_id);
+}
+
 std::vector<float> Viewer::get_layers_zs() const
 {
     return m_impl->get_layers_zs();
@@ -414,6 +420,16 @@ const PathVertex& Viewer::get_vertex_at(size_t id) const
     return m_impl->get_vertex_at(id);
 }
 
+std::shared_ptr<const std::vector<PathVertex>> Viewer::get_vertices_snapshot() const
+{
+    return m_impl->get_vertices_snapshot();
+}
+
+std::shared_ptr<const std::vector<ColorWithAlpha>> Viewer::get_colors_snapshot()
+{
+    return m_impl->get_colors_snapshot();
+}
+
 float Viewer::get_estimated_time() const
 {
     return m_impl->get_estimated_time();
@@ -427,6 +443,16 @@ float Viewer::get_estimated_time_at(size_t id) const
 Color Viewer::get_vertex_color(const PathVertex& vertex) const
 {
     return m_impl->get_vertex_color(vertex);
+}
+
+uint8_t Viewer::get_vertex_alpha(const PathVertex& vertex) const
+{
+    return m_impl->get_vertex_alpha(vertex);
+}
+
+LayerShading Viewer::get_layer_shading() const
+{
+    return m_impl->get_layer_shading();
 }
 
 size_t Viewer::find_extrusion_vertex(const Interval& layers, EGCodeExtrusionRole role, const XYBox& box) const

@@ -11,6 +11,7 @@
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/PathTraceRenderer.hpp"
 #include "slic3r/GUI/Mcp/McpEndpoint.hpp"
 #include "slic3r/GUI/Mcp/McpOptions.hpp"
 #include "slic3r/GUI/Plater.hpp"
@@ -483,7 +484,14 @@ std::vector<Preference> build_table()
 
     //// GRAPHICS > Realistic view
     t.section(kGraphics, L("Realistic View"));
-    t.checkbox(SETTING_OPENGL_REALISTIC_PHONG, L("Phong shading"), {L("Uses Phong shading inside realistic view.")});
+    // The dialog offers path tracing only where the graphics card can run it.
+    t.choice(SETTING_OPENGL_SHADING_MODEL, L("Shading model"),
+             {{"gouraud", L("Gouraud")}, {"phong", L("Phong")}, {"pathtrace", L("Path tracing")}},
+             {L("Selects the shading technique used when Realistic View is enabled.\n"
+                "Gouraud: classic per-vertex lighting with cast shadows.\n"
+                "Phong: per-pixel lighting with specular highlights, cast shadows, and SSAO.\n"
+                "Path tracing: physically based GPU ray tracing with ambient occlusion and soft shadows.")})
+        .own_row = true;
     t.checkbox(SETTING_OPENGL_REALISTIC_PREVIEW, L("Enable in Preview"),
                {L("Also applies realistic view to the Preview canvas, not just Prepare.\n"
                   "Preview draws the full toolpath geometry, so shadows and SSAO cost considerably"
@@ -501,7 +509,7 @@ std::vector<Preference> build_table()
     t.choice(SETTING_OPENGL_REALISTIC_ENV_MAP, L("Environment map"), env_map_choices(),
              {L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
                 "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
-                "Requires Phong shading, and looks best with Smooth normals on.\n"
+                "Requires Phong shading or path tracing, and looks best with Smooth normals on.\n"
                 "To add your own images, copy them to the env_maps folder inside the configuration folder (Help > Show "
                 "Configuration Folder) and restart OrcaSlicer. Use equirectangular PNG or JPG images, ideally about twice as wide "
                 "as they are high, with the sky at the top and left and right edges that meet.")});
@@ -511,6 +519,27 @@ std::vector<Preference> build_table()
     t.checkbox(SETTING_OPENGL_REALISTIC_TEXTURED_BED, L("Textured bed"),
                {L("Draws the bed in realistic view as a build sheet with a fine grain, lit as the objects are.\n"
                   "Off, the bed keeps the plain look of the normal view.")});
+
+    //// GRAPHICS > Path tracer: shown only where the graphics card can run it.
+    t.section(kGraphics, L("Path tracer"));
+    Preference& pathtrace_quality = t.choice(SETTING_OPENGL_PATHTRACE_QUALITY, L("Path tracer quality"),
+                                             {{"low", L("Low")}, {"medium", L("Medium")}, {"high", L("High")}},
+                                             {L("Configures the quality and performance of the GPU path tracer.")});
+    pathtrace_quality.own_row = true;
+    pathtrace_quality.shown   = &PathTraceRenderer::is_available;
+    Preference& pathtrace_resolution = t.choice(
+        SETTING_OPENGL_PATHTRACE_RESOLUTION, L("Path tracer resolution"),
+        {{"100", "100%"}, {"auto", L("Auto")}, {"75", "75%"}, {"50", "50%"}},
+        {L("Path traces the image at a lower resolution and scales it up, so that each sample takes less time on a slower "
+           "graphics card.\n"
+           "Full resolution is the default; Auto lowers it only as far as needed for the image to finish in a few seconds.")});
+    pathtrace_resolution.shown = &PathTraceRenderer::is_available;
+    Preference& filament_layers = t.checkbox(
+        SETTING_OPENGL_PATHTRACE_FILAMENT_LAYERS, L("Light through filament layers"),
+        {L("Shows in Preview what lies behind thin layers of opaque filament, so that stacked colors blend as in a"
+           " color-layered print. Applies to the views that color toolpaths by filament.\n"
+           "Costs more rendering time on every print.")});
+    filament_layers.shown = &PathTraceRenderer::is_available;
 
     //// GRAPHICS > Outline
     t.section(kGraphics, L("Outline"));
@@ -908,7 +937,7 @@ void apply_preference(const std::string& key)
                 canvas->request_extra_frame();
             }
         }
-    } else if (key == SETTING_OPENGL_REALISTIC_ENV_MAP) {
+    } else if (key == SETTING_OPENGL_REALISTIC_ENV_MAP || key == SETTING_OPENGL_REALISTIC_TEXTURED_BED) {
         // Shown at once, also under the open Preferences dialog, whose closing would redraw it only then.
         if (Plater* plater = wxGetApp().plater())
             if (GLCanvas3D* canvas = plater->get_current_canvas3D()) {
@@ -920,6 +949,16 @@ void apply_preference(const std::string& key)
         if (GLCanvas3D* canvas = preview_canvas()) {
             canvas->get_gcode_viewer().set_translucent_filaments(config.get_bool(key));
             redraw_preview(*canvas);
+        }
+    } else if (key == SETTING_OPENGL_SHADING_MODEL || key == SETTING_OPENGL_PATHTRACE_QUALITY || key == SETTING_OPENGL_PATHTRACE_RESOLUTION) {
+        // ORCA: a shading model other than Gouraud turns realistic view on, and both apply to the open canvas at once
+        if (key == SETTING_OPENGL_SHADING_MODEL && config.get(key) != "gouraud")
+            config.set_bool(SETTING_OPENGL_REALISTIC_MODE, true);
+        config.save();
+        if (Plater* plater = app.plater()) {
+            plater->set_current_canvas_as_dirty();
+            if (GLCanvas3D* canvas = plater->get_current_canvas3D())
+                canvas->request_extra_frame();
         }
     } else if (key == "preview_dim_previous_layers") {
         // ORCA: apply the preview dimming change immediately to the currently loaded preview
@@ -1013,7 +1052,8 @@ const std::vector<std::string>& canvas_preferences()
         SETTING_OPENGL_FXAA_ENABLED,       SETTING_OPENGL_FPS_CAP,           SETTING_OPENGL_SHOW_FPS_OVERLAY,
         SETTING_OPENGL_SHOW_RENDER_TIMINGS, SETTING_OPENGL_SCENE_CACHE,       SETTING_OPENGL_SKIP_IDENTICAL_FRAMES,
         SETTING_OPENGL_REALISTIC_SHADOWS,   SETTING_OPENGL_REALISTIC_GLOSS,   SETTING_OPENGL_OUTLINE_PERSISTENT,
-        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP,
+        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR,
+        SETTING_OPENGL_PATHTRACE_FILAMENT_LAYERS, SETTING_OPENGL_REALISTIC_ENV_MAP,
         SETTING_OPENGL_REALISTIC_TEXTURED_BED};
     return keys;
 }

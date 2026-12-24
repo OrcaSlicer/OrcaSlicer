@@ -8,8 +8,8 @@ surface as the camera turns and show its curvature and finish. The map replaces 
 the Phong shader; it is a view effect only and changes neither the model, the slice, the project file nor
 thumbnails.
 
-The feature needs realistic view and Phong shading. It draws on Prepare and on Preview only when realistic view is
-enabled there, and never under the studio lighting of the Design tab.
+The feature needs realistic view with Phong shading or path tracing. It draws on Prepare and on Preview only when
+realistic view is enabled there, and never under the studio lighting of the Design tab.
 
 ## Preference and image files
 
@@ -18,7 +18,7 @@ the application configuration's `app` section. Its value is either `"disable"` (
 the default when nothing is stored) or the file name of an environment map. In Preferences > Graphics > Realistic
 View it is the single “Environment map” drop-down: “Disabled” first, then the maps. Each map's entry in the list
 shows its image, so the maps can be told apart before one is chosen; the closed control shows the name only.
-The row is disabled while Phong shading is off, since the shader cannot show the map without it. A change is applied at once to the current
+The row is disabled while Gouraud shading is selected, since only Phong shading and the path tracer read the map. A change is applied at once to the current
 canvas through `Ops::apply_preference()`; the key is also in `Ops::canvas_preferences()`, so a write through
 `set_preferences()` redraws the view too.
 
@@ -94,8 +94,29 @@ surface to `ENV_REFLECTANCE_GRAZING` (0.75) at grazing angles. When the map is a
 reflection, and `k` is subtracted from the diffuse share of the surface color, so the reflection adds light rather
 than only tinting the surface.
 
+## Path tracer rendering
+
+The GPU path tracer (`PathTraceRenderer` and `pathtrace.comp`) reuses `Plater::get_realistic_env_map_id()` on texture
+unit 6 whenever studio lighting is off and the preference is not disabled. The setting is part of the path tracer's
+scene signature, so changing the map resets progressive accumulation and interactive history immediately.
+
+`pathtrace.comp` uses the same world-fixed equirectangular mapping as `phong.fs` (`world +Z` at `v = 0`), converts
+texels from sRGB to linear space, and keeps the viewport background unchanged. It replaces the analytic sky dome:
+BSDF-sampled specular rays on smooth Prepare meshes sample mip level 0 in linear `[0, 1]` radiance with a crisp,
+energy-conserved studio clearcoat (`ENV_COAT_IOR = 1.8`, `ENV_COAT_ALPHA = 0.015`) and dialed-back synthetic direct
+key/fill lights (`ENV_KEY_DIFFUSE_SCALE = 0.68`, `ENV_FILL_DIFFUSE_SCALE = 0.45`, `ENV_DIRECT_SPEC_SCALE = 0.35`) so
+studio light strips and dark studio walls stand out cleanly without double-lighting or washing out top-down views.
+Preview toolpath beads (`hit.bead`) keep physical plastic `IOR = 1.5`, their natural bead roughness, and calibrated
+direct lights, and prefilter the environment-map mip level via `bead_env_roughness()` in proportion to
+`pixel_footprint(distance) / bead_height` on curved bead flanks so sub-pixel layer ridges integrate cleanly without
+grainy aliasing or harsh vertical streaks while zoomed-in beads and flat tops stay crisp; non-glossy Preview toolpaths
+stay matte. Diffuse bounces reuse the smooth `sky_irradiance(n)` mip (averaging opposite azimuths near the poles) to
+keep exposure balanced and free of mottling. Transmitted/refracted translucent rays and the fused-bead volume fallback
+blend the analytic sky with `sky_irradiance(direction)` so dark studio walls do not crush translucency or create
+dropouts, while first-wall translucent reflections stay stratified.
+
 ## Diagnostics and limits
 
 The scene benchmark's report includes the stored environment map value among the realistic view settings. The
-feature needs realistic view with Phong shading; smooth normals look best, as the shader reflects the normals it
-is given. Only one map can be active at a time, shared by all canvases.
+feature needs realistic view with Phong shading or path tracing; smooth normals look best, as the shaders reflect the
+normals they are given. Only one map can be active at a time, shared by all canvases.
