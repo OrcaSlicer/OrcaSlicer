@@ -57,7 +57,7 @@ jobs:
       !github.event.issue.pull_request))
     runs-on: [self-hosted, orcamon]
     permissions:
-      issues: write   # why an issue isn't for the bot, and 👀 on a comment
+      issues: write   # why an issue isn't for the bot, and the reaction to a comment
     timeout-minutes: 15
     outputs:
       run: ${{ steps.gate.outputs.run }}
