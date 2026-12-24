@@ -20,15 +20,10 @@ inline nlohmann::json device_answers(MachineObject& obj)
 {
     using nlohmann::json;
     json answers;
-    answers["is_opcp"]              = obj.is_opcp();
-    answers["is_bbl_agent_printer"] = obj.is_bbl_agent_printer();
-    answers["knows_own_agent"]      = obj.knows_own_agent();
-
     json& helpers                              = answers["helpers"];
     helpers["offers_part_skip"]                = obj.offers_part_skip();
     helpers["offers_tool_switch"]              = obj.offers_tool_switch();
     helpers["allows_slot_edit_while_printing"] = obj.allows_slot_edit_while_printing();
-    helpers["supports_extrusion_cali"]         = obj.supports_extrusion_cali();
     helpers["selects_pa_entry"]                = obj.selects_pa_entry();
     helpers["is_nozzle_flow_type_supported"]   = obj.is_nozzle_flow_type_supported();
     helpers["shows_chamber_temp"]              = obj.shows_chamber_temp();
@@ -36,8 +31,6 @@ inline nlohmann::json device_answers(MachineObject& obj)
     helpers["checks_timelapse_storage"]        = obj.checks_timelapse_storage(true);
     helpers["printer_uses_filament_mapping"]   = obj.printer_uses_filament_mapping();
     helpers["can_skip_air_purification"]       = obj.can_skip_air_purification();
-    helpers["reports_tool_block"]              = obj.reports_tool_block();
-    helpers["probed_when_silent"]              = obj.probed_when_silent();
     helpers["job_blocks_tool_switch"]          = obj.job_blocks_tool_switch();
 
     const int tool_count     = obj.GetExtderSystem()->GetTotalExtderCount();

@@ -27,12 +27,12 @@ void DevCalib::ResetPAResult()
     m_pa_results_status = CalibStatus::IDLE;
 }
 
-int DevCalib::RequestPAHistory(const PACalibExtruderInfo &calib_info)
+int DevCalib::RequestPAHistory()
 {
     m_pa_calib_tab.clear();
     m_pa_table_status = CalibStatus::REQUEST;
 
-    return GetOwner()->command_get_pa_calibration_tab(calib_info);
+    return GetOwner()->command_get_opcp_pa_table();
 }
 
 void DevCalib::ResetPAHistory()

@@ -67,8 +67,6 @@ namespace GUI {
 
 wxString mapping_tray_label(const MachineObject* obj, int tray_id);
 
-#define AMS_TOTAL_COUNT 4
-
 enum TrayType {
     NORMAL,
     THIRD,
@@ -76,7 +74,6 @@ enum TrayType {
 };
 
 enum ShowType {
-    LEFT,   //  only show left ams and left ext
     RIGHT,  //only show right ams and right ext
     LEFT_AND_RIGHT,  //show left and right ams at the same time
     LEFT_AND_RIGHT_DYNAMIC  //show all left and right at one panel when use_dynamic_switch
@@ -338,13 +335,12 @@ public:
 
     ScalableButton* m_reset_btn{nullptr};
     wxString     m_single_tip_text;
-    wxString     m_left_tip_text;
     wxString     m_right_tip_text;
     wxString     m_ams_tips_panel_text;
     wxBoxSizer* m_sizer_split_ams_left;
     wxBoxSizer* m_sizer_split_ams_right;
     bool        m_mapping_from_multi_machines {false};
-    // Set only by the send dialog for a multi-tool picker; -1 means unresolved.
+    // Set only by the send dialog; -1 means unresolved.
     std::optional<int> m_tool_filter;
     long m_send_generation{0};
 

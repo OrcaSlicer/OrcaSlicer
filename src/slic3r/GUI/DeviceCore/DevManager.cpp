@@ -363,23 +363,6 @@ namespace Slic3r
     void DeviceManager::check_pushing()
     {
         keep_alive();
-        MachineObject* obj = this->get_selected_machine();
-        if (!obj) {
-            BOOST_LOG_TRIVIAL(warning) << "DeviceManager::check_pushing selected machine not found";
-            return;
-        }
-
-        std::chrono::system_clock::time_point start = std::chrono::system_clock::now();
-        auto internal = std::chrono::duration_cast<std::chrono::milliseconds>(start - obj->last_update_time);
-
-        if (obj->probed_when_silent())
-        {
-            if (internal.count() > TIMEOUT_FOR_STRAT && internal.count() < 1000 * 60 * 60 * 300)
-            {
-                BOOST_LOG_TRIVIAL(info) << "command_pushing: diff = " << internal.count();
-                obj->command_pushing("start");
-            }
-        }
     }
 
     void DeviceManager::on_machine_alive(std::string json_str, const std::string& agent_id)

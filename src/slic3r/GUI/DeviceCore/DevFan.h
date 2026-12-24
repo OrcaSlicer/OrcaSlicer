@@ -128,12 +128,10 @@ public:
 
      void SetSupportCoolingFilter(bool enable) { m_air_duct_data.m_support_cooling_filter = enable; }
      void SetSupportAirflow(bool enable) { is_support_airduct = enable; }
-     void SetSupportFans(bool aux, bool chamber) { is_support_aux_fan = aux; is_support_chamber_fan = chamber; }
      AirDuctData GetAirDuctData() { return m_air_duct_data; };
 
      void converse_to_duct(bool is_suppt_part_fun, bool is_suppt_aux_fun, bool is_suppt_cham_fun); // Convert the data to duct type to make the newand old protocols consistent
      int  command_handle_response(const nlohmann::json &response);
-     int  command_control_fan(int fan_type, int val);                              // Old protocol
      int  command_control_fan_new(int fan_id, int val); // New protocol
      int  command_control_air_duct(int mode_id, int submode, const CommandCallBack& cb);
 
@@ -147,19 +145,19 @@ public:
      void SetToolPartFans(std::vector<std::optional<bool>> tool_part_fans) { m_tool_part_fans = std::move(tool_part_fans); }
      // A tool's part-cooling fan is offered unless its part_fan is false.
      bool ToolPartFan(int tool) const;
-     // Fills the fan controls the fan panel offers. An OPCP printer's come from its manifest alone (OPCP
-     // 05, print.set_fan): the current tool's part-cooling fan, and the auxiliary and chamber fans only
-     // once a manifest names them. Another printer that describes no airflow modes offers the fans its
-     // status flags name.
+     // Fills the fan controls the fan panel offers a printer without airflow modes. They come from the
+     // manifest alone (OPCP 05, print.set_fan): the current tool's part-cooling fan, and the auxiliary and
+     // chamber fans only once a manifest names them.
      void PrepareFanControls();
+     // What the fan panel shows: with airflow modes, the reported modes and parts and the manifest's fans.
+     // Status never lists those fans among the airflow parts, and print.set_fan sets them in every mode.
+     AirDuctData GetFanPanelData() const;
 
      void ParseOpcpFan(const nlohmann::json &print_json);
      void ParseOpcpAirflow(const nlohmann::json &print_json);
 
  public:
      bool     GetSupportAirduct() { return is_support_airduct; };
-     bool     GetSupportAuxFanData() { return is_support_aux_fan; };
-     bool     GetSupportChamberFan() { return is_support_aux_fan; };
      int      GetHeatBreakFanSpeed() { return heatbreak_fan_speed; }
      int      GetCoolingFanSpeed() { return cooling_fan_speed; }
      int      GetBigFan1Speed() { return big_fan1_speed; }
@@ -178,8 +176,6 @@ private:
       std::optional<ManifestFans>      m_manifest_fans;
       std::vector<std::optional<bool>> m_tool_part_fans;
 
-      bool is_support_aux_fan{false};
-      bool is_support_chamber_fan{false};
       bool is_support_airduct{false};
 
       int      heatbreak_fan_speed = 0;

@@ -1976,6 +1976,13 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
     if (const auto value = first_bool({raw_bool("support_xcam_model_movement_check"), fun2_bit(14), profile_bool("support_xcam_model_movement_check")}))
         flags["support_xcam_model_movement_check"] = *value;
 
+    // A firmware that reports the repair request takes its confirmation.
+    const auto upgrade_it = raw.find("upgrade_state");
+    const bool reports_repair = upgrade_it != raw.end() && raw_bool_field(*upgrade_it, "consistency_request").has_value();
+    set_bool("support_consistency_recovery", first_bool({raw_bool("support_consistency_recovery"),
+                                                         reports_repair ? std::optional<bool>(true) : std::nullopt,
+                                                         profile_bool("support_consistency_recovery")}));
+
     // Calibration and filament-level flags.
     const std::string series   = printer_series_for_model(model, json::object());
     const bool       series_o  = series == "series_o";
@@ -7403,9 +7410,10 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
 
     if (supports_mqtt_axis_control) {
         int dir = input_val > 0 ? 1 : -1;
-        // i3-arch printers move the bed for Y/Z, so the on-screen direction is
-        // reversed -- same negation the g-code fallback below applies.
-        if (!is_core_xy && (axis == "Y" || axis == "Z")) {
+        // i3-arch printers move the bed for Y, so the on-screen direction is
+        // reversed -- same negation the g-code fallback below applies. Z comes
+        // with its sign in G-code coordinates already.
+        if (!is_core_xy && axis == "Y") {
             dir = -dir;
         }
 
@@ -7417,7 +7425,7 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
     }
 
     double value = input_val;
-    if (!is_core_xy && (axis == "Y" || axis == "Z")) {
+    if (!is_core_xy && axis == "Y") {
         value = -1.0 * input_val;
     }
 

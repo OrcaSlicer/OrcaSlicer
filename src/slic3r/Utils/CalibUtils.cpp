@@ -247,8 +247,7 @@ static int get_physical_extruder_idx(std::vector<int> physical_extruder_maps, in
 }
 
 // Ported from Bambu Studio CalibUtils::build_filament_ams_list: calibration keys every slot by its tray id
-// (GetTrayIdByAmsSlotId), so rack AMS slots (28+slot / 37+slot) neither clash nor drop out the way the
-// Sidebar's extruder + ams_id * 4 + slot_id keys do.
+// (GetTrayIdByAmsSlotId).
 std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObject* obj)
 {
     std::map<int, DynamicPrintConfig> filament_ams_list;
@@ -320,42 +319,22 @@ std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObj
     }
     return filament_ams_list;
 }
-void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, int &slot_id, int &tray_id)
+void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, int &slot_id)
 {
     assert(obj);
     if (!obj)
         return;
 
-    if (obj->is_opcp() && obj->is_opcp_spool_holder(in_tray_id)) {
+    if (obj->is_opcp_spool_holder(in_tray_id)) {
         // Every tool's spool holder, 255 down to 256 - the tool count, is an external slot,
         // named by its own id (OPCP 06, Slot identity).
         ams_id  = in_tray_id;
         slot_id = 0;
-        tray_id = ams_id;
-    } else if (obj->is_opcp()) {
-        // An OPCP box slot is keyed by its pair, (ams_id << 8) | slot_id, so the lanes of a unit of
+    } else {
+        // A box slot is keyed by its pair, (ams_id << 8) | slot_id, so the lanes of a unit of
         // any width stay apart (OPCP 06, Slot identity).
         ams_id  = in_tray_id >> 8;
         slot_id = in_tray_id & 0xFF;
-        tray_id = in_tray_id;
-    } else if (in_tray_id == VIRTUAL_TRAY_MAIN_ID || in_tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
-        ams_id  = in_tray_id;
-        slot_id = 0;
-        tray_id = ams_id;
-        if (!obj->supports_per_tool_commands())
-            tray_id = VIRTUAL_TRAY_DEPUTY_ID;
-    } else {
-        // decode through the printer's tray map, as Bambu Studio: rack AMS trays are 28+slot / 37+slot
-        auto tray_ams_slot_map = obj->GetFilaSystem()->GetTrayIndexMap();
-        auto it = tray_ams_slot_map.find(in_tray_id);
-        if (it != tray_ams_slot_map.end()) {
-            ams_id  = it->second.first;
-            slot_id = it->second.second;
-        } else {
-            ams_id  = in_tray_id / 4;
-            slot_id = in_tray_id % 4;
-        }
-        tray_id = in_tray_id;
     }
 }
 
@@ -722,7 +701,7 @@ bool CalibUtils::get_PA_calib_results(std::vector<PACalibResult>& pa_calib_resul
     return pa_calib_results.size() > 0;
 }
 
-void CalibUtils::emit_get_PA_calib_infos(const PACalibExtruderInfo &cali_info)
+void CalibUtils::emit_get_PA_calib_infos()
 {
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev)
@@ -732,7 +711,7 @@ void CalibUtils::emit_get_PA_calib_infos(const PACalibExtruderInfo &cali_info)
     if (obj_ == nullptr)
         return;
 
-    obj_->command_get_pa_calibration_tab(cali_info);
+    obj_->command_get_opcp_pa_table();
 }
 
 bool CalibUtils::get_PA_calib_tab(std::vector<PACalibResult> &pa_calib_infos)

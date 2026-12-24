@@ -115,7 +115,6 @@ public:
     void SetCurrTemp(int temp);
     void SetCurrTemp(wxString temp);
     void SetCurrType(TempInputType type);
-    TempInputType GetCurrType(){return m_input_type;};
 
     bool AllisNum(std::string str);
     void SetFinish();

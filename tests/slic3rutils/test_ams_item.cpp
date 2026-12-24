@@ -371,7 +371,8 @@ TEST_CASE("The topology overview shows a printer without topology units", "[AMSI
     CHECK_FALSE(unit->has_topology);
     CHECK(unit->lane_count == 4);
     REQUIRE(unit->lanes.size() == 4);
-    CHECK(unit->lanes[0].tools == std::vector<int>{0});
+    // No topology says which tool the unit feeds.
+    CHECK(unit->lanes[0].tools.empty());
     const AMSTopologyExternal* ext = model.external(0);
     REQUIRE(ext != nullptr);
     CHECK(ext->ams_id == 255);

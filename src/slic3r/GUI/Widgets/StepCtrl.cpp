@@ -507,10 +507,6 @@ void FilamentStepIndicator::doRender(wxDC& dc)
     }
 }
 
-void FilamentStepIndicator::SetSlotInformation(wxString slot) {
-    this->m_slot_information = slot;
-}
-
 void FilamentStepIndicator::SetHeading(const wxString& heading)
 {
     if (m_heading == heading)

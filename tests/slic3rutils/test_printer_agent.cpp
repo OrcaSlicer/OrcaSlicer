@@ -5,14 +5,17 @@
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <pybind11/gil.h>
 #include <pybind11/pytypes.h>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "catch2/matchers/catch_matchers.hpp"
 #include "catch2/matchers/catch_matchers_floating_point.hpp"
+#include "catch2/matchers/catch_matchers_string.hpp"
 #include "python_test_support.hpp"
 
 #include <pybind11/embed.h>
@@ -409,6 +412,42 @@ TEST_CASE("an agent's destruction waits for a fetch started by its worker during
     destroyer.join();
     CHECK(g_deferred_destroy_returned.load());
     CHECK(g_deferred_fetch_running.load() == 0);
+}
+
+TEST_CASE("Only Y turns on a printer that is not CoreXY and Z goes out as given", "[PrinterAgent]")
+{
+    class RecordingAgent : public BBLPrinterAgent
+    {
+    public:
+        nlohmann::json print; // of the last command sent
+
+        int send_message_to_printer(std::string /*dev_id*/, std::string json_str, int /*qos*/, int /*flag*/) override
+        {
+            print = nlohmann::json::parse(json_str).at("print");
+            return BAMBU_NETWORK_SUCCESS;
+        }
+    };
+    RecordingAgent agent;
+
+    const auto [axis, is_core_xy, sign] = GENERATE(table<std::string, bool, int>({
+        {"Z", false, 1},
+        {"Z", true, 1},
+        {"Y", false, -1},
+        {"Y", true, 1},
+        {"X", false, 1},
+    }));
+    CAPTURE(axis, is_core_xy);
+    const std::string move = "G1 " + axis + (sign > 0 ? "10.0" : "-10.0") + " F900";
+
+    REQUIRE(agent.command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, true, 1, true) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.print.at("dir") == sign);
+
+    REQUIRE(agent.command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, false, 2, true) == BAMBU_NETWORK_SUCCESS);
+    CHECK_THAT(agent.print.at("param").get<std::string>(), Catch::Matchers::ContainsSubstring(move));
+
+    // What an agent sends that does not have a form of its own.
+    REQUIRE(agent.IPrinterAgent::command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, false, 3, true) == BAMBU_NETWORK_SUCCESS);
+    CHECK_THAT(agent.print.at("param").get<std::string>(), Catch::Matchers::ContainsSubstring(move));
 }
 
 // ===========================================================================

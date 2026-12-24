@@ -540,12 +540,10 @@ bool DeviceErrorDialog::can_send_printer_command() const
 {
     if (!m_obj || !m_has_numeric_code)
         return false;
-    // A command dialog describes its own reply; a Bambu command dialog must keep
-    // answering for that reply regardless of the printer's current status error.
-    // An OPCP reply dialog sends nothing: its dialog commands answer the fault
-    // the printer's status reports alone (OPCP 05, Error dialog).
+    // A command dialog describes its own reply and sends nothing: its dialog commands answer the
+    // fault the printer's status reports alone (OPCP 05, Error dialog).
     if (m_origin != DeviceErrorOrigin::Status)
-        return !m_obj->is_opcp();
+        return false;
     // A status dialog may answer only the fault it still represents: a numeric
     // error that is still current and still a fault.
     return displayed_identity_matches(m_error_code, m_has_numeric_code,
@@ -784,14 +782,14 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
 
 bool DeviceErrorDialog::sends_commands() const
 {
-    return !(m_origin == DeviceErrorOrigin::Command && m_obj && m_obj->is_opcp());
+    return m_origin != DeviceErrorOrigin::Command || !m_obj;
 }
 
 void DeviceErrorDialog::dismiss_error_dialog()
 {
     if (!m_obj || !sends_commands() || !can_send_printer_command())
         return;
-    m_obj->command_clean_print_error_uiop(m_obj->is_opcp() ? m_error_code : m_obj->print_error);
+    m_obj->command_clean_print_error_uiop(m_error_code);
 }
 
 void DeviceErrorDialog::on_button_click(ActionButton btn_id)
@@ -847,8 +845,7 @@ void DeviceErrorDialog::on_button_click(ActionButton btn_id)
     }
     case DeviceErrorDialog::OK_BUTTON: {
         m_obj->command_clean_print_error(m_obj->subtask_id_, m_error_code);
-        if (m_obj->is_opcp())
-            dismiss_error_dialog();
+        dismiss_error_dialog();
         break;/*do nothing*/
     }
     case DeviceErrorDialog::FILAMENT_LOAD_RESUME: {

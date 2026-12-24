@@ -1,7 +1,6 @@
 #include "GUI_Utils.hpp"
 #include "GUI_App.hpp"
 #include "bambu_networking.hpp"
-#include "libslic3r_version.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <memory>
 #include <ios>
@@ -25,9 +24,6 @@
 #include <wx/msgdlg.h>
 #include <boost/log/trivial.hpp>
 #include <string>
-#include <boost/smart_ptr/make_shared_object.hpp>
-#include <boost/smart_ptr/weak_ptr.hpp>
-#include <boost/algorithm/string/predicate.hpp>
 #include "slic3r/GUI/PartSkipCommon.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include <boost/nowide/fstream.hpp>
@@ -55,23 +51,16 @@
 #include <wx/glcanvas.h>
 #include <wx/utils.h>
 #include <boost/format.hpp>
-#include <boost/lexical_cast.hpp>
 
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/Label.hpp"
 
-#include "Printer/PrinterFileSystem.h"
 #include "PartSkipDialog.hpp"
 #include "SkipPartCanvas.hpp"
-
-#include "DeviceCore/DevManager.h"
 
 namespace fs = boost::filesystem;
 
 namespace Slic3r { namespace GUI {
-
-extern wxString hide_passwd(wxString url, std::vector<wxString> const &passwords);
-extern void     refresh_agora_url(char const *device, char const *dev_ver, char const *channel, void *context, void (*callback)(void *context, char const *url));
 
 StateColor percent_bg(std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Disabled),
                       std::pair<wxColour, int>(wxColour(255, 255, 255), StateColor::Pressed),
@@ -408,14 +397,6 @@ std::string PartSkipDialog::create_tmp_path()
     return tmp_path;
 }
 
-bool PartSkipDialog::is_local_file_existed(const std::vector<std::string> &local_paths)
-{
-    for (auto path : local_paths) {
-        if (!std::filesystem::exists(path)) { return false; }
-    }
-    return true;
-}
-
 void PartSkipDialog::DownloadPartsFile()
 {
     BOOST_LOG_TRIVIAL(info) << "part skip: create temp path begin.";
@@ -439,27 +420,9 @@ void PartSkipDialog::DownloadPartsFile()
     m_target_paths.push_back("Metadata/model_settings.config");
     m_target_paths.push_back("Metadata/slice_info.config");
 
-    if (m_obj && m_obj->is_opcp()) {
-        DownloadOpcpPartsFile();
-        return;
-    }
-    if (!is_local_file_existed(m_local_paths)) {
-        if (!m_file_sys) {
-            m_file_sys = boost::make_shared<PrinterFileSystem>();
-            m_file_sys->Attached();
-            m_file_sys->Bind(EVT_STATUS_CHANGED, &PartSkipDialog::OnFileSystemEvent, this);
-            m_file_sys->Bind(EVT_RAMDOWNLOAD, &PartSkipDialog::OnFileSystemResult, this);
-            m_file_sys->Start();
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "part skip: print file system start.";
-        } else {
-            m_file_sys->Retry();
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "part skip: print file system retry.";
-        }
-    } else {
-        m_file_sys->SendExistedFile();
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "part skip: local parts info file is existed.";
-    }
+    DownloadOpcpPartsFile();
 }
+
 void PartSkipDialog::DownloadOpcpPartsFile()
 {
     // A new job may run from another project, so nothing is kept from an earlier read.
@@ -468,7 +431,7 @@ void PartSkipDialog::DownloadOpcpPartsFile()
         boost::filesystem::remove(path, ec);
     }
     NetworkAgent *agent = wxGetApp().getAgent();
-    if (!agent) {
+    if (!agent || !m_obj) {
         OnPartsFilesRead(BAMBU_NETWORK_ERR_INVALID_HANDLE);
         return;
     }
@@ -524,136 +487,6 @@ void PartSkipDialog::OnPartsFilesRead(int result)
     m_retry_label->Wrap(FromDIP(600));
     m_book_second_panel->Layout();
     SetSimplebookPage(1);
-}
-
-// actor
-void PartSkipDialog::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
-{
-    boost::shared_ptr fs(wfs.lock());
-    if (!fs) return;
-
-    DeviceManager *dm  = GUI::wxGetApp().getDeviceManager();
-    MachineObject *obj = dm->get_selected_machine();
-
-    if (obj == nullptr) {
-        fs->SetUrl("0");
-        return;
-    }
-    std::string dev_ver = obj->get_ota_version();
-    std::string dev_id  = obj->get_dev_id();
-    // int         remote_proto = obj->get_file_remote();
-
-    NetworkAgent *agent         = wxGetApp().getAgent();
-    std::string   agent_version = agent ? agent->get_version() : "";
-
-    auto url_state = m_url_state;
-    if (obj->is_lan_mode_printer()) { url_state = URL_TCP; }
-
-    if (agent) {
-        switch (url_state) {
-        case URL_TCP: {
-            std::string devIP      = obj->get_dev_ip();
-            std::string accessCode = obj->get_access_code();
-            std::string tcp_url    = "bambu:///local/" + devIP + "?port=6000&user=" + "bblp" + "&passwd=" + accessCode;
-            CallAfter([=] {
-                boost::shared_ptr fs(wfs.lock());
-                if (!fs) return;
-                if (boost::algorithm::starts_with(tcp_url, "bambu:///")) {
-                    fs->SetUrl(tcp_url);
-                } else {
-                    fs->SetUrl("3");
-                }
-            });
-            break;
-        }
-        case URL_TUTK: {
-            std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
-            agent->get_camera_url(obj->get_dev_id() + "|" + dev_ver + "|" + protocols[3], [this, wfs, m = dev_id, v = agent->get_version(), dv = dev_ver](std::string url)
-                {
-                if (boost::algorithm::starts_with(url, "bambu:///")) {
-                    url += "&device=" + m;
-                    url += "&net_ver=" + v;
-                    url += "&dev_ver=" + dv;
-                    url += "&refresh_url=" + boost::lexical_cast<std::string>(&refresh_agora_url);
-                    url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
-                    url += "&cli_ver=" + std::string(SLIC3R_VERSION);
-                }
-                CallAfter([=] {
-                    boost::shared_ptr fs(wfs.lock());
-                    if (!fs) return;
-                    if (boost::algorithm::starts_with(url, "bambu:///")) {
-                        fs->SetUrl(url);
-                    } else {
-                        fs->SetUrl("3");
-                    }
-                });
-            }, wxGetApp().get_printer_cloud_provider());
-            break;
-        }
-        default: break;
-        }
-    }
-}
-// controller
-void PartSkipDialog::OnFileSystemEvent(wxCommandEvent &e)
-{
-    e.Skip();
-    auto              wfs = boost::weak_ptr(m_file_sys);
-    boost::shared_ptr fs(wfs.lock());
-    if (!fs) return;
-
-    wxString msg;
-    int      status = e.GetInt();
-    // int      extra  = e.GetExtraLong();
-
-    switch (status) {
-    case PrinterFileSystem::Initializing:
-    case PrinterFileSystem::Connecting: break;
-    case PrinterFileSystem::ListSyncing: {
-        m_file_sys->GetPickImages(m_local_paths, m_target_paths);
-        break;
-    }
-    case PrinterFileSystem::Failed: {
-        m_file_sys->Stop();
-        if (m_url_state == URL_TCP) {
-            m_url_state = URL_TUTK;
-            m_file_sys->SetUrl("3");
-            m_file_sys->Retry();
-            BOOST_LOG_TRIVIAL(info) << "part skip: print file system connnect failed first.";
-        } else {
-            m_file_sys->SendConnectFail();
-            BOOST_LOG_TRIVIAL(info) << "part skip: print file system connnect failed second.";
-        }
-        break;
-    }
-    case PrinterFileSystem::Reconnecting: break;
-    }
-    if (e.GetInt() == PrinterFileSystem::Initializing) {
-        CallAfter([=] {
-            boost::shared_ptr fs(wfs.lock());
-            if (!fs) return;
-            fetchUrl(boost::weak_ptr(fs));
-            BOOST_LOG_TRIVIAL(info) << "part skip: fetch url, get parts info files from printer.";
-        });
-    }
-}
-
-// reseter: [TCP -> TUTK(TCP)] -> [TCP -> TUTK(TCP)]
-void PartSkipDialog::OnFileSystemResult(wxCommandEvent &event)
-{
-    int result = event.GetInt();
-    m_loading_icon->Stop();
-    if (result == 0) {
-        InitDialogUI();
-        SetSimplebookPage(2);
-        m_file_sys->Stop();
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "part skip: on file system result success.";
-    } else {
-        m_url_state = URL_TCP;
-        SetSimplebookPage(1);
-        m_file_sys->Stop();
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "part skip: on file system result failed.";
-    }
 }
 
 void PartSkipDialog::InitSchedule(MachineObject *obj)

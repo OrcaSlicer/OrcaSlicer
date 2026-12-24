@@ -225,7 +225,7 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
             }
         }
 
-        const bool unbound_opcp = present && obj->is_opcp() && ams->GetBindedExtruderSet().empty();
+        const bool unbound_opcp = present && ams->GetBindedExtruderSet().empty();
         const int extruder_id = present ? ams->GetExtruderId() : -1;
         for (int slot = 0; slot < unit.lane_count; ++slot) {
             AMSTopologyLane lane;
