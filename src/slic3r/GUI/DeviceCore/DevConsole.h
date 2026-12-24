@@ -52,6 +52,12 @@ public:
     // snapshot also repeats some that the log has. What is no console entry is left out.
     void read_report(const nlohmann::json& console, bool full_snapshot);
 
+    // Hides the entries added so far from views without dropping them, so a repeated full snapshot still
+    // matches them and later entries show. It does not touch the printer's console.
+    void clear();
+    // The number of the first entry that views show.
+    std::size_t visible_from() const { return m_visible_from; }
+
     // Adds the script that `request` sends to the printer, without a line break at its end.
     void add_sent(int request, std::string text);
     // Adds why the script of `request` did not reach the firmware, so the printer will not list it.
@@ -68,6 +74,7 @@ private:
     std::deque<DevConsoleEntry> m_entries;
     std::size_t                 m_lines = 0; // of m_entries
     std::size_t                 m_total = 0;
+    std::size_t                 m_visible_from = 0;
 };
 
 } // namespace Slic3r

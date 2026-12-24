@@ -6052,6 +6052,25 @@ TEST_CASE("A full snapshot does not bring back what the console dropped for its 
     CHECK(console.total() == 2 * DevConsole::MAX_LINES);
 }
 
+TEST_CASE("Clearing the console hides earlier entries but keeps them for a full snapshot", "[DeviceManager][OPCP][Console]")
+{
+    DevConsole console;
+    console.read_report(json::array({{"t", 1}, {"txt", "first"}}, {{"t", 2}, {"txt", "second"}}), false);
+    REQUIRE(console.total() == 2);
+
+    console.clear();
+    CHECK(console.visible_from() == 2);
+    console.read_report(json::array({{"t", 3}, {"txt", "third"}}), false);
+    CHECK(console.visible_from() == 2);
+    CHECK(console.total() == 3);
+
+    // A full snapshot repeating the hidden entries adds none of them again.
+    console.read_report(json::array({{"t", 1}, {"txt", "first"}}, {{"t", 2}, {"txt", "second"}},
+                                    {{"t", 3}, {"txt", "third"}}),
+                        true);
+    CHECK(console.total() == 3);
+}
+
 TEST_CASE("The console knows a temperature report by the start of each of its lines", "[DeviceManager][OPCP][Console]")
 {
     using Origin = DevConsoleEntry::Origin;

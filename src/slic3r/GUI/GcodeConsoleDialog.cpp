@@ -256,7 +256,7 @@ void GcodeConsoleDialog::clear_log()
     MachineObject* obj = printer();
     if (obj == nullptr)
         return;
-    m_cleared_before = obj->console().total();
+    obj->clear_console();
     redraw_log(obj->console());
 }
 
@@ -337,7 +337,7 @@ void GcodeConsoleDialog::append_entries(const DevConsole& console, std::size_t n
 {
     // Entries the console dropped before the window read them are gone.
     const std::size_t first = console.total() - console.entries().size();
-    for (number = std::max(number, first); number < console.total(); ++number)
+    for (number = std::max({number, first, console.visible_from()}); number < console.total(); ++number)
         append_entry(console.entries()[number - first], number);
     m_shown_total = console.total();
 }
@@ -401,7 +401,7 @@ void GcodeConsoleDialog::measure_columns()
 
 void GcodeConsoleDialog::append_entry(const DevConsoleEntry& entry, std::size_t number)
 {
-    if (number < m_cleared_before || !matches_filter(entry))
+    if (!matches_filter(entry))
         return;
 
     const wxDateTime time = local_time(entry.time);

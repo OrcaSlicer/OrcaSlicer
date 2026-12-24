@@ -134,6 +134,11 @@ void DevConsole::read_report(const nlohmann::json& console, bool full_snapshot)
     }
 }
 
+void DevConsole::clear()
+{
+    m_visible_from = m_total;
+}
+
 void DevConsole::add_sent(int request, std::string text)
 {
     append({DevConsoleEntry::Origin::Sent, DevConsoleEntry::Level::Info, now_ms(), plain_text(std::move(text)), request});

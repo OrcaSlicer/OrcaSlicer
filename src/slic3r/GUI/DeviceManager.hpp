@@ -720,6 +720,8 @@ public:
 
     // What an OPCP printer prints, with the commands sent from its console and their refusals.
     const DevConsole& console() const { return m_console; }
+    // Hides the console history shown so far in this app without touching the printer.
+    void clear_console() { m_console.clear(); }
 
     void parse_state_changed_event();
     void parse_opcp_printer_state(const nlohmann::json& print);
