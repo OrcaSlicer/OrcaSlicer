@@ -1253,6 +1253,328 @@ static float compute_max_inscribed_radius(const ExPolygons &expolygons, const fl
     return lo;
 }
 
+static constexpr int kMaxPaintSmoothLayers = 32;
+
+// Samples a CCW regular polygon approximating a disk of `radius` around `center`
+// with chord error bounded by ~0.04 mm.
+static Polygon make_disk_polygon(const Vec2d &center, const double radius)
+{
+    Polygon poly;
+    if (radius <= double(SCALED_EPSILON))
+        return poly;
+    const double tol       = double(scale_(0.04));
+    const double cos_arg   = std::clamp(1.0 - tol / std::max(radius, tol), -1.0, 1.0);
+    const double max_delta = std::max(2.0 * std::acos(cos_arg), 0.15);
+    const int    n_steps   = std::clamp(int(std::ceil(2.0 * double(PI) / max_delta)), 8, 32);
+    poly.points.reserve(size_t(n_steps));
+    for (int i = 0; i < n_steps; ++i) {
+        const double ang = (2.0 * double(PI) * double(i)) / double(n_steps);
+        const Point  pt(coord_t(std::llround(center.x() + radius * std::cos(ang))),
+                        coord_t(std::llround(center.y() + radius * std::sin(ang))));
+        if (poly.points.empty() || poly.points.back() != pt)
+            poly.points.push_back(pt);
+    }
+    if (poly.points.size() > 1 && poly.points.front() == poly.points.back())
+        poly.points.pop_back();
+    return poly;
+}
+
+// Samples the exact CCW convex hull (tapered capsule) of two disks (p0, rho0) and (p1, rho1).
+static Polygon make_tapered_capsule_polygon(const Vec2d &p0, const double rho0, const Vec2d &p1, const double rho1)
+{
+    const Vec2d  delta = p1 - p0;
+    const double L     = delta.norm();
+    const double r_max = std::max(rho0, rho1);
+    const double r_min = std::min(rho0, rho1);
+    if (r_max <= double(SCALED_EPSILON))
+        return {};
+    if (L + r_min <= r_max + double(SCALED_EPSILON))
+        return make_disk_polygon(rho0 >= rho1 ? p0 : p1, r_max);
+
+    const double theta_seg = std::atan2(delta.y(), delta.x());
+    const double alpha     = std::acos(std::clamp((rho0 - rho1) / L, -0.999999, 0.999999));
+    const double tol       = double(scale_(0.04));
+
+    auto append_arc = [&](Polygon &poly, const Vec2d &c, const double r, const double a_start, const double a_end) {
+        if (r <= double(SCALED_EPSILON)) {
+            const Point pt(coord_t(std::llround(c.x())), coord_t(std::llround(c.y())));
+            if (poly.points.empty() || poly.points.back() != pt)
+                poly.points.push_back(pt);
+            return;
+        }
+        const double sweep     = std::max(0.0, a_end - a_start);
+        const double cos_arg   = std::clamp(1.0 - tol / std::max(r, tol), -1.0, 1.0);
+        const double max_delta = std::max(2.0 * std::acos(cos_arg), 0.15);
+        const int    n_steps   = std::clamp(int(std::ceil(sweep / max_delta)), 2, 24);
+        for (int i = 0; i <= n_steps; ++i) {
+            const double ang = a_start + (sweep * double(i)) / double(n_steps);
+            const Point  pt(coord_t(std::llround(c.x() + r * std::cos(ang))),
+                            coord_t(std::llround(c.y() + r * std::sin(ang))));
+            if (poly.points.empty() || poly.points.back() != pt)
+                poly.points.push_back(pt);
+        }
+    };
+
+    Polygon poly;
+    poly.points.reserve(32);
+    append_arc(poly, p0, rho0, theta_seg + alpha, theta_seg + 2.0 * double(PI) - alpha);
+    append_arc(poly, p1, rho1, theta_seg - alpha, theta_seg + alpha);
+    if (poly.points.size() > 1 && poly.points.front() == poly.points.back())
+        poly.points.pop_back();
+    if (poly.points.size() < 3 || poly.area() <= 0.0)
+        return {};
+    return poly;
+}
+
+// Computes the base-filament interior core for a single 2D island using its exact Voronoi Medial Axis
+// Transform (MAT): at every interior medial point p with local inscribed radius r(p), the paint depth is
+// max(r(p) * depth_ratio, d_min), leaving a local core radius rho(p) = r(p) - max(r(p) * depth_ratio, d_min).
+// Thick regions cut proportionally to their own local radius while thin necks, wrists, and ring walls
+// gracefully floor at d_min without being severed by a distant thick lobe's global R_max.
+static ExPolygons compute_local_adaptive_core_for_island(const ExPolygon  &island,
+                                                         const ExPolygons &island_safe,
+                                                         const float       depth_ratio,
+                                                         const float       d_min,
+                                                         float            &out_r_max)
+{
+    out_r_max = d_min;
+    if (island_safe.empty())
+        return {};
+    if (depth_ratio <= 0.f) {
+        out_r_max = compute_max_inscribed_radius({island}, d_min);
+        return island_safe;
+    }
+
+    Lines lines = to_lines(island);
+    if (lines.empty())
+        return {};
+
+    Geometry::VoronoiDiagram vd;
+    vd.construct_voronoi(lines.begin(), lines.end());
+    if (!vd.is_valid()) {
+        ExPolygons closed = closing_ex({island}, float(2. * SCALED_EPSILON));
+        lines             = to_lines(closed);
+        if (!lines.empty())
+            vd.construct_voronoi(lines.begin(), lines.end());
+    }
+
+    auto fallback_uniform = [&]() -> ExPolygons {
+        out_r_max            = compute_max_inscribed_radius({island}, d_min);
+        const float d_target = std::max(out_r_max * depth_ratio, d_min);
+        if (d_target + float(SCALED_EPSILON) >= out_r_max)
+            return {};
+        return intersection_ex(offset_ex(island, -d_target), island_safe);
+    };
+
+    if (!vd.is_valid() || vd.vertices().empty())
+        return fallback_uniform();
+
+    Voronoi::annotate_inside_outside(vd, lines);
+    const std::vector<double> signed_dists = Voronoi::signed_vertex_distances(vd, lines);
+    const auto               *first_vertex = &vd.vertices().front();
+
+    double max_r = 0.0;
+    for (size_t i = 0; i < signed_dists.size(); ++i)
+        if (Voronoi::vertex_category(first_vertex[i]) == Voronoi::VertexCategory::Inside && signed_dists[i] < 0.0)
+            max_r = std::max(max_r, -signed_dists[i]);
+
+    if (max_r <= double(d_min) + double(SCALED_EPSILON)) {
+        out_r_max = float(std::max(double(d_min), max_r));
+        return {};
+    }
+    out_r_max = float(max_r);
+
+    // If even the thickest point in the island floors at d_min, the entire safe interior is the exact core.
+    if (max_r * double(depth_ratio) <= double(d_min) + double(SCALED_EPSILON))
+        return island_safe;
+
+    const double d_min_d   = double(d_min);
+    const double ratio_d   = double(depth_ratio);
+    const double dedup_tol = double(scale_(0.02));
+    auto local_core_radius = [d_min_d, ratio_d](const double r) -> double {
+        if (r <= d_min_d)
+            return 0.0;
+        return std::max(0.0, r - std::max(r * ratio_d, d_min_d));
+    };
+
+    struct Disk {
+        Vec2d  c;
+        double r;
+    };
+    Polygons          capsules;
+    std::vector<Disk> standalone_disks;
+
+    auto emit_subsegment = [&](const Vec2d &a, const double ra, const Vec2d &b, const double rb) {
+        if (ra <= d_min_d && rb <= d_min_d)
+            return;
+        Vec2d  pa = a, pb = b;
+        double r0 = ra, r1 = rb;
+        if (r0 <= d_min_d) {
+            const double u = (d_min_d - r0) / std::max(r1 - r0, double(SCALED_EPSILON));
+            pa             = a + std::clamp(u, 0.0, 1.0) * (b - a);
+            r0             = d_min_d;
+        } else if (r1 <= d_min_d) {
+            const double u = (r0 - d_min_d) / std::max(r0 - r1, double(SCALED_EPSILON));
+            pb             = a + std::clamp(u, 0.0, 1.0) * (b - a);
+            r1             = d_min_d;
+        }
+        const double rho0 = local_core_radius(r0);
+        const double rho1 = local_core_radius(r1);
+        const double rmax = std::max(rho0, rho1);
+        const double rmin = std::min(rho0, rho1);
+        if (rmax <= double(SCALED_EPSILON))
+            return;
+        const double L = (pb - pa).norm();
+        if (L + rmin <= rmax + dedup_tol) {
+            standalone_disks.push_back({rho0 >= rho1 ? pa : pb, rmax});
+        } else {
+            if (Polygon cap = make_tapered_capsule_polygon(pa, rho0, pb, rho1); !cap.empty())
+                capsules.push_back(std::move(cap));
+        }
+    };
+
+    // Always include inside vertices as standalone disk candidates so degenerate single-vertex
+    // centers (e.g. perfect circles / regular polygons) are always covered.
+    for (size_t i = 0; i < signed_dists.size(); ++i) {
+        if (Voronoi::vertex_category(first_vertex[i]) == Voronoi::VertexCategory::Inside && signed_dists[i] < -d_min_d) {
+            const double rho = local_core_radius(-signed_dists[i]);
+            if (rho > double(SCALED_EPSILON))
+                standalone_disks.push_back({Voronoi::vertex_point(first_vertex[i]), rho});
+        }
+    }
+
+    // Walk every finite primary strictly-interior Voronoi edge once (skipping OnContour convex-corner
+    // bisector rays, which do not represent thin necks and would falsely thin square/prism corners).
+    const auto &edges = vd.edges();
+    for (size_t ei = 0; ei < edges.size(); ei += 2) {
+        const Voronoi::VD::edge_type &edge = edges[ei];
+        if (!edge.is_primary() || !edge.is_finite())
+            continue;
+        const Voronoi::VD::vertex_type *v0 = edge.vertex0();
+        const Voronoi::VD::vertex_type *v1 = edge.vertex1();
+        if (v0 == nullptr || v1 == nullptr)
+            continue;
+        if (Voronoi::vertex_category(v0) != Voronoi::VertexCategory::Inside ||
+            Voronoi::vertex_category(v1) != Voronoi::VertexCategory::Inside)
+            continue;
+
+        const double r0 = -signed_dists[size_t(v0 - first_vertex)];
+        const double r1 = -signed_dists[size_t(v1 - first_vertex)];
+        if (r0 <= d_min_d && r1 <= d_min_d)
+            continue;
+
+        const Vec2d p0 = Voronoi::vertex_point(v0);
+        const Vec2d p1 = Voronoi::vertex_point(v1);
+
+        const Voronoi::VD::cell_type *cell_l = edge.cell();
+        const Voronoi::VD::cell_type *cell_r = edge.twin()->cell();
+
+        if (edge.is_curved() && (cell_l->contains_point() != cell_r->contains_point())) {
+            // Exact parabolic Point-Segment bisector sampling (preserves reflex-corner waists).
+            const Voronoi::VD::cell_type *pt_cell  = cell_l->contains_point() ? cell_l : cell_r;
+            const Voronoi::VD::cell_type *seg_cell = cell_l->contains_point() ? cell_r : cell_l;
+            const Vec2d                   P        = Voronoi::contour_point(*pt_cell, lines).cast<double>();
+            const Line                   &seg      = lines[seg_cell->source_index()];
+            const Vec2d                   A        = seg.a.cast<double>();
+            const Vec2d                   seg_v    = (seg.b - seg.a).cast<double>();
+            const double                  seg_len  = seg_v.norm();
+            if (seg_len > double(SCALED_EPSILON)) {
+                const Vec2d u_vec = seg_v / seg_len;
+                Vec2d       n_vec(-u_vec.y(), u_vec.x());
+                if ((P - A).dot(n_vec) < 0.0)
+                    n_vec = -n_vec;
+                const double px = (P - A).dot(u_vec);
+                const double py = (P - A).dot(n_vec);
+                if (py > double(SCALED_EPSILON)) {
+                    const double x0        = (p0 - A).dot(u_vec);
+                    const double x1        = (p1 - A).dot(u_vec);
+                    const double chord_len = (p1 - p0).norm();
+                    const int    steps     = std::clamp(int(std::ceil(chord_len / double(scale_(0.5)))), 2, 12);
+                    std::vector<double> xs;
+                    xs.reserve(size_t(steps) + 2);
+                    for (int s = 0; s <= steps; ++s)
+                        xs.push_back(x0 + (x1 - x0) * (double(s) / double(steps)));
+                    if ((px > std::min(x0, x1) + double(SCALED_EPSILON)) && (px < std::max(x0, x1) - double(SCALED_EPSILON))) {
+                        xs.push_back(px);
+                        if (x0 <= x1)
+                            std::sort(xs.begin(), xs.end());
+                        else
+                            std::sort(xs.begin(), xs.end(), std::greater<double>());
+                    }
+                    Vec2d  prev_q = p0;
+                    double prev_r = r0;
+                    for (size_t s = 1; s < xs.size(); ++s) {
+                        const double x    = xs[s];
+                        const double y    = ((x - px) * (x - px) + py * py) / (2.0 * py);
+                        const Vec2d  cur_q = (s + 1 == xs.size()) ? p1 : (A + x * u_vec + y * n_vec);
+                        const double cur_r = (s + 1 == xs.size()) ? r1 : y;
+                        emit_subsegment(prev_q, prev_r, cur_q, cur_r);
+                        prev_q = cur_q;
+                        prev_r = cur_r;
+                    }
+                    continue;
+                }
+            }
+        } else if (cell_l->contains_point() && cell_r->contains_point()) {
+            // Point-Point linear bisector: split at the exact analytical waist saddle if it lies inside (p0, p1).
+            const Vec2d  pt_l = Voronoi::contour_point(*cell_l, lines).cast<double>();
+            const Vec2d  pt_r = Voronoi::contour_point(*cell_r, lines).cast<double>();
+            const Vec2d  mid  = 0.5 * (pt_l + pt_r);
+            const Vec2d  dv   = p1 - p0;
+            const double len2 = dv.squaredNorm();
+            if (len2 > double(SCALED_EPSILON) * double(SCALED_EPSILON)) {
+                const double u = (mid - p0).dot(dv) / len2;
+                if (u > 0.05 && u < 0.95) {
+                    const Vec2d  p_sad = p0 + u * dv;
+                    const double r_sad = (p_sad - pt_l).norm();
+                    emit_subsegment(p0, r0, p_sad, r_sad);
+                    emit_subsegment(p_sad, r_sad, p1, r1);
+                    continue;
+                }
+            }
+        }
+
+        emit_subsegment(p0, r0, p1, r1);
+    }
+
+    // Deduplicate standalone disks (collapses dense circle-center Voronoi vertex clusters into 1 disk).
+    if (!standalone_disks.empty()) {
+        std::sort(standalone_disks.begin(), standalone_disks.end(), [](const Disk &a, const Disk &b) { return a.r > b.r; });
+        std::vector<Disk> kept;
+        kept.reserve(std::min<size_t>(standalone_disks.size(), 64));
+        for (const Disk &d : standalone_disks) {
+            bool covered = false;
+            for (const Disk &k : kept) {
+                if (d.r <= k.r + dedup_tol && (d.c - k.c).norm() + d.r <= k.r + dedup_tol) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) {
+                kept.push_back(d);
+                if (Polygon dp = make_disk_polygon(d.c, d.r); !dp.empty())
+                    capsules.push_back(std::move(dp));
+            }
+        }
+    }
+
+    // Union interior MAT capsules with the exact global-depth inward offset so flat walls and convex
+    // corners of boxes/prisms stay crisp at d_global while thin necks, rings, and limbs retain their
+    // local-radius adaptive core down to d_min.
+    const float d_global = std::max(out_r_max * depth_ratio, d_min);
+    ExPolygons  core;
+    if (d_global + float(SCALED_EPSILON) < out_r_max)
+        core = offset_ex(island, -d_global);
+    if (!capsules.empty()) {
+        ExPolygons mat_core = union_ex(capsules);
+        append(core, std::move(mat_core));
+        core = union_ex(core);
+    }
+    if (core.empty())
+        return {};
+    return intersection_ex(core, island_safe);
+}
+
 struct LayerPaintCoverage {
     // One entry per island in input_expolygons[layer_idx]: 1 if the island's outer/hole contours
     // expose the base filament (unpainted color 0 or explicitly painted with the island's base filament).
@@ -1401,15 +1723,22 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                 if (!has_non_base || !has_surface_body)
                     continue;
 
-                const float r_max = compute_max_inscribed_radius({island}, d_min);
-                float d_target = std::max(r_max * depth_ratio, d_min);
-                if (use_interlocking)
-                    d_target = std::max(d_min, interlocking_scaled);
-                layer_max_retreat[z] = std::max(layer_max_retreat[z], std::max(0.f, d_target - d_min));
-                layer_max_depth[z]   = std::max(layer_max_depth[z], d_target);
-
-                if (d_target + float(SCALED_EPSILON) < r_max)
-                    append(raw_core[z], offset_ex(island, -d_target));
+                if (use_interlocking) {
+                    const float r_max    = compute_max_inscribed_radius({island}, d_min);
+                    const float d_target = std::max(d_min, interlocking_scaled);
+                    layer_max_retreat[z] = std::max(layer_max_retreat[z], std::max(0.f, d_target - d_min));
+                    layer_max_depth[z]   = std::max(layer_max_depth[z], d_target);
+                    if (d_target + float(SCALED_EPSILON) < r_max)
+                        append(raw_core[z], offset_ex(island, -d_target));
+                } else {
+                    float      r_max       = d_min;
+                    ExPolygons island_core = compute_local_adaptive_core_for_island(island, island_safe, depth_ratio, d_min, r_max);
+                    const float d_target   = std::max(r_max * depth_ratio, d_min);
+                    layer_max_retreat[z]   = std::max(layer_max_retreat[z], std::max(0.f, d_target - d_min));
+                    layer_max_depth[z]     = std::max(layer_max_depth[z], d_target);
+                    if (!island_core.empty())
+                        append(raw_core[z], std::move(island_core));
+                }
             }
 
             if (depth_params.smooth_transition && !safe_inner[z].empty()) {
@@ -1516,18 +1845,23 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                         if (r_src <= float(SCALED_EPSILON))
                             continue;
 
-                        float width_scaled = r_src;
-                        if (!overlap_next.empty()) {
+                        const bool is_full_termination = overlap_next.empty();
+                        float      width_scaled        = r_src;
+                        if (!is_full_termination) {
                             const float r_jump = compute_max_inscribed_radius(jump);
-                            width_scaled       = std::min(r_src, std::max(2.f * r_jump, layer_max_retreat[size_t(z_next)]));
+                            width_scaled       = std::min(r_src, 2.f * r_jump);
                         }
                         if (width_scaled <= float(SCALED_EPSILON))
                             continue;
 
-                        // Variable-slope quarter-ellipse dome: gentle tangent near the boundary, faster closure deep inside.
-                        // Aspect ratio 0.40 clamped to [3 * layer_height, 10 mm] balances visual smoothness vs toolchanges.
-                        const float width_mm = float(unscale<double>(width_scaled));
-                        const float dome_h   = std::clamp(0.40f * width_mm, 3.f * dz_ref, 10.f);
+                        // Pure shape-adaptive layer count capped at kMaxPaintSmoothLayers (no fixed mm ceiling).
+                        // Full-paint termination uses a quarter-ellipse bowl (smooth round bottom, zero spike);
+                        // all side-wall / multi-color / step transitions use a C1 cosine S-curve (zero kink at both ends).
+                        const float width_mm    = float(unscale<double>(width_scaled));
+                        const float aspect      = is_full_termination ? 0.40f : 0.60f;
+                        const int   min_layers  = is_full_termination ? 3 : 4;
+                        const int   dome_layers = std::clamp(int(std::lround(aspect * width_mm / dz_ref)), min_layers, kMaxPaintSmoothLayers);
+                        const float dome_h      = float(dome_layers) * dz_ref;
 
                         for (int z = z_next; z >= 0 && z < int(num_layers); z += dir) {
                             throw_on_cancel_callback();
@@ -1538,7 +1872,9 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                                 break;
 
                             const float t       = h_mm / dome_h; // strictly in (0, 1)
-                            const float erosion = width_scaled * (1.f - std::sqrt(std::max(0.f, 1.f - t * t)));
+                            const float erosion = is_full_termination
+                                ? width_scaled * (1.f - std::sqrt(std::max(0.f, 1.f - t * t)))
+                                : width_scaled * 0.5f * (1.f - std::cos(float(PI) * t));
                             ExPolygons  eroded  = (erosion > float(SCALED_EPSILON)) ? offset_ex(src_single, -erosion) : src_single;
                             if (eroded.empty())
                                 break;
@@ -1837,7 +2173,8 @@ static void smooth_top_bottom_penetration_bevels(
                                     const float width_scaled_c = 2.f * r_jump_c;
                                     const float width_mm_c     = float(unscale<double>(width_scaled_c));
                                     const float dz_ref_c       = std::max(0.05f, float(layers[z0]->height));
-                                    const float dome_h_c       = std::clamp(0.60f * width_mm_c, 4.f * dz_ref_c, 6.f);
+                                    const int   dome_layers_c  = std::clamp(int(std::lround(0.60f * width_mm_c / dz_ref_c)), 4, kMaxPaintSmoothLayers);
+                                    const float dome_h_c       = float(dome_layers_c) * dz_ref_c;
                                     const float z0_mm_c        = float(layers[z0]->slice_z);
 
                                     for (int z = int(z0); z >= 0 && z < int(num_layers); z += dir) {
@@ -1896,7 +2233,8 @@ static void smooth_top_bottom_penetration_bevels(
                     const float width_scaled = 2.f * r_jump;
                     const float width_mm     = float(unscale<double>(width_scaled));
                     const float dz_ref       = std::max(0.05f, float(layers[size_t(z_next)]->height));
-                    const float dome_h       = std::clamp(0.60f * width_mm, 4.f * dz_ref, 6.f);
+                    const int   dome_layers  = std::clamp(int(std::lround(0.60f * width_mm / dz_ref)), 4, kMaxPaintSmoothLayers);
+                    const float dome_h       = float(dome_layers) * dz_ref;
                     const float z0_mm        = float(layers[z0]->slice_z);
 
                     for (int z = z_next; z >= 0 && z < int(num_layers); z += dir) {
