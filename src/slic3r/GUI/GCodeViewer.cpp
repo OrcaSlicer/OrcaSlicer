@@ -1115,7 +1115,10 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
     // line number's column width
     const float id_width = ImGui::CalcTextSize(std::to_string(end_id).c_str()).x;
 
-    float max_text_width = 0.f;
+    // Measure the minimum source text width in digits of the active font.
+    constexpr int min_text_chars = 34;
+    const float min_text_width = ImGui::CalcTextSize("0").x * min_text_chars;
+    float max_text_width = style.ItemSpacing.x + min_text_width;
     for (const Line& line : m_lines) {
         // Only the gap between the line number and the source text uses ItemSpacing.
         float w = (!line.command.empty() || !line.comment.empty()) ? style.ItemSpacing.x : 0.f;
