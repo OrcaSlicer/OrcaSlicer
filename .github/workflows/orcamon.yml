@@ -6,13 +6,17 @@
 #
 # To try the bot on an issue: Actions > orcamon > Run workflow, with the issue's number. "Dry run" is on
 # by default: the bot posts nothing, and the run's summary shows the comment it would post, with a link
-# to a preview of its screenshots and recording. "Check scope with Haiku first" is on by default too:
-# an issue Haiku finds isn't an app bug gets no run; untick it to run the bot anyway.
+# to a preview of its screenshots and recording. "Check scope first" is on by default too:
+# an issue the gate finds isn't an app bug gets no run; untick it to run the bot anyway.
 #
 # Repository variables:
 #   ORCAMON_DRY_RUN         every run is a dry run until this is set to false
 #   ORCAMON_OSES            the OSes that have orcamon runners: Linux, macOS, Windows (default Linux)
 #   ORCAMON_ALLOW_TRIAGE    true: the triage role may use /bot orcamon too (default: write and above)
+#   ORCAMON_GATE_MODEL, ORCAMON_GATE_EFFORT   the model that decides whether an issue or a reporter's reply
+#                           gets a run, and its effort level (default: orcamon's own)
+#   ORCAMON_MODEL, ORCAMON_EFFORT             the model that does the run, and its effort level (default:
+#                           orcamon's own)
 #
 # Repository secrets:
 #   ORCAMON_READER_APP_ID, ORCAMON_READER_APP_PRIVATE_KEY   orcamon's GitHub App, which can only read: the
@@ -40,7 +44,7 @@ on:
         type: boolean
         default: true
       gate:
-        description: Check scope with Haiku first (untick to run the bot whatever Haiku says)
+        description: Check scope first (untick to run the bot whatever the check says)
         type: boolean
         default: true
 
@@ -71,6 +75,8 @@ jobs:
           dry-run: ${{ (inputs.dry_run && 'true') || vars.ORCAMON_DRY_RUN || 'true' }}
           oses: ${{ vars.ORCAMON_OSES }}
           allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
+          gate-model: ${{ vars.ORCAMON_GATE_MODEL }}
+          gate-effort: ${{ vars.ORCAMON_GATE_EFFORT }}
 
   work:
     needs: gate
@@ -110,3 +116,5 @@ jobs:
           dry-run: ${{ (inputs.dry_run && 'true') || vars.ORCAMON_DRY_RUN || 'true' }}
           oses: ${{ vars.ORCAMON_OSES }}
           allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
+          model: ${{ vars.ORCAMON_MODEL }}
+          effort: ${{ vars.ORCAMON_EFFORT }}
