@@ -6146,18 +6146,18 @@ TEST_CASE("A full snapshot does not bring back what the console dropped for its 
 TEST_CASE("Clearing the console hides earlier entries but keeps them for a full snapshot", "[DeviceManager][OPCP][Console]")
 {
     DevConsole console;
-    console.read_report(json::array({{"t", 1}, {"txt", "first"}}, {{"t", 2}, {"txt", "second"}}), false);
+    console.read_report(json::array({json{{"t", 1}, {"txt", "first"}}, json{{"t", 2}, {"txt", "second"}}}), false);
     REQUIRE(console.total() == 2);
 
     console.clear();
     CHECK(console.visible_from() == 2);
-    console.read_report(json::array({{"t", 3}, {"txt", "third"}}), false);
+    console.read_report(json::array({json{{"t", 3}, {"txt", "third"}}}), false);
     CHECK(console.visible_from() == 2);
     CHECK(console.total() == 3);
 
     // A full snapshot repeating the hidden entries adds none of them again.
-    console.read_report(json::array({{"t", 1}, {"txt", "first"}}, {{"t", 2}, {"txt", "second"}},
-                                    {{"t", 3}, {"txt", "third"}}),
+    console.read_report(json::array({json{{"t", 1}, {"txt", "first"}}, json{{"t", 2}, {"txt", "second"}},
+                                     json{{"t", 3}, {"txt", "third"}}}),
                         true);
     CHECK(console.total() == 3);
 }
