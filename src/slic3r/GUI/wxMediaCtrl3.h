@@ -113,6 +113,7 @@ private:
     std::shared_ptr<wxURI> m_url;
     std::shared_ptr<wxURI> m_active_url;
     bool m_external = false;
+    bool m_thread_exit = false;
     mutable std::mutex m_mutex;
     std::condition_variable m_cond;
     std::thread m_thread;

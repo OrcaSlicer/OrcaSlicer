@@ -60,7 +60,8 @@ wxMediaCtrl3::~wxMediaCtrl3()
 {
     {
         std::unique_lock<std::mutex> lk(m_mutex);
-        m_url.reset(new wxURI);
+        m_thread_exit = true;
+        m_url.reset();
         m_frame = wxImage(m_idle_image);
         m_cond.notify_all();
     }
@@ -565,12 +566,18 @@ void wxMediaCtrl3::PlayThread()
     std::shared_ptr<wxURI> url;
     std::unique_lock<std::mutex> lk(m_mutex);
     while (true) {
-        m_cond.wait(lk, [this, &url] { return m_url != url; });
+        m_cond.wait(lk, [this, &url] { return m_thread_exit || m_url != url; });
+        if (m_thread_exit)
+            break;
         url = m_url;
         if (url == nullptr)
             continue;
-        if (!url->HasScheme())
-            break;
+        if (!url->HasScheme()) {
+            if (m_url == url)
+                m_error = 2;
+            NotifyStopped();
+            continue;
+        }
         const wxString scheme = url->GetScheme();
         const bool generic_ffmpeg = scheme.CmpNoCase("http") == 0 || scheme.CmpNoCase("https") == 0 ||
                                     scheme.CmpNoCase("rtsp") == 0 || scheme.CmpNoCase("rtsps") == 0;
@@ -580,7 +587,7 @@ void wxMediaCtrl3::PlayThread()
         } else {
             lk.unlock();
             Bambu_Tunnel tunnel = nullptr;
-            error = Bambu_Create(&tunnel, m_url->BuildURI().ToUTF8());
+            error = Bambu_Create(&tunnel, url->BuildURI().ToUTF8());
             if (error == 0) {
                 Bambu_SetLogger(tunnel, &wxMediaCtrl3::bambu_log, this);
                 error = Bambu_Open(tunnel);
