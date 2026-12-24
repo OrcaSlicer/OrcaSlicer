@@ -259,7 +259,7 @@ follows their effect in the status reports
 | Method | What the Printer receives |
 | --- | --- |
 | `command_go_home()` | `print.home` with `axes` `"xyz"`, or `"xy"` while a job runs, which the device page allows only while it is paused, since a Printer then refuses Z ([`print.home`](../OPCP/opcp/05-commands.md#printhome)) |
-| `command_set_bed()` | `print.set_bed_temp`. The `fun` bit the device layer passes is ignored |
+| `command_set_bed()` | `print.set_bed_temp`. The flag the device layer passes is ignored |
 | `command_set_nozzle()` | `print.set_nozzle_temp` with `extruder_index` 0; no control calls it, since the device page sends `print.set_nozzle_temp` for the tool it shows |
 | `command_axis_control()` | `print.xyz_ctrl` for X, Y or Z with `axis`, `dir` and a positive `distance`, never `mode`. `dir` is the sign of the move in G-code coordinates, sent as the device layer gives it ([`print.xyz_ctrl`](../OPCP/opcp/05-commands.md#printxyz_ctrl)); the device page's Z buttons name the part that moves, so it turns their sign for a model the built-in printer data marks as a bed-slinger, whose head rises with Z. Axis `E` is refused locally: the extrude buttons send `print.set_extrusion_length` |
 | `command_ams_refresh_rfid()` | `print.ams_get_rfid` with `ams_id` and `slot_id`; a negative id, or a flat index, is refused locally |
@@ -267,9 +267,11 @@ follows their effect in the status reports
 | `command_xyz_abs()`, `command_auto_leveling()` | `print.gcode_line` `G90` and `G29`; no control calls them |
 | `command_ams_calibrate()`, `command_start_camera()` | Refused locally, never sent |
 
-The device layer reads and commands every printer the same way, so it asks for the Orca agent
-(`MachineObject::is_opcp()`) in one place only: when the printer-connected callback reports a printer reached
-through the Cloud, it leaves the connect requests to the agent, which sends its own there.
+The device layer reads every report and builds every command the same way, whatever the agent. It still asks
+which agent a printer has where the connection or the print start differs. When the printer-connected callback
+reports a printer reached through the Cloud, it leaves the connect requests to the Orca agent
+(`MachineObject::is_opcp()`), which sends its own there. Only the Orca agent's print start carries a
+`filament_mapping` (`MachineObject::printer_uses_filament_mapping()`).
 
 ### What the agent sends and when
 
