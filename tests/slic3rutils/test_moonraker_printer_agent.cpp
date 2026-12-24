@@ -334,6 +334,15 @@ public:
         return m_metadata_requests;
     }
 
+    // The slicer's estimated print time the file metadata lists, if any, and the API key the printer requires for it:
+    // empty for none, else a request without it is refused with 401
+    void set_metadata(std::optional<double> estimated_time, std::string api_key = {})
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_estimated_time = estimated_time;
+        m_api_key        = std::move(api_key);
+    }
+
     // The last print-start request, separate from ordinary G-code scripts.
     nlohmann::json print_start()
     {
@@ -505,13 +514,19 @@ private:
             response.body() = m_reject_print_start ? R"({"error":{"message":"Print rejected"}})" : R"({"result":"ok"})";
         } else if (request.target().rfind("/server/files/metadata?filename=", 0) == 0) {
             std::lock_guard<std::mutex> lock(m_mutex);
-            ++m_metadata_requests;
-            m_changed.notify_all();
-            response.result(http::status::ok);
-            response.body() = nlohmann::json{{"result",
-                                              {{"modified", 1700000000.25 + m_metadata_requests},
-                                               {"thumbnails", {{{"width", 300}, {"height", 300}, {"relative_path", ".thumbs/part.png"}}}}}}}
-                                  .dump();
+            const auto key = request.find("X-Api-Key");
+            if (!m_api_key.empty() && (key == request.end() || key->value() != m_api_key)) {
+                response.result(http::status::unauthorized);
+            } else {
+                ++m_metadata_requests;
+                m_changed.notify_all();
+                nlohmann::json result = {{"modified", 1700000000.25 + m_metadata_requests},
+                                         {"thumbnails", {{{"width", 300}, {"height", 300}, {"relative_path", ".thumbs/part.png"}}}}};
+                if (m_estimated_time)
+                    result["estimated_time"] = *m_estimated_time;
+                response.result(http::status::ok);
+                response.body() = nlohmann::json{{"result", result}}.dump();
+            }
         } else if (request.target() == "/printer/gcode/script") {
             std::lock_guard<std::mutex> lock(m_mutex);
             const nlohmann::json body = nlohmann::json::parse(request.body(), nullptr, false);
@@ -609,6 +624,8 @@ private:
     int m_ready         = 0;
     int m_http_requests = 0;
     int m_metadata_requests = 0;
+    std::optional<double> m_estimated_time;
+    std::string m_api_key;
     int m_http_hung_up  = 0;
     int m_close_frames  = 0;
     bool m_released     = false;
@@ -1561,6 +1578,35 @@ TEST_CASE("Status reports carry the layers and the time left", "[MoonrakerPrinte
     CHECK(remaining(0.0, 1.0) == 0);
 }
 
+TEST_CASE("The time left follows the slicer's estimate and M73 progress when the printer has them", "[MoonrakerPrinterAgent][Status]")
+{
+    const auto remaining = [](double duration, double file_progress, std::optional<double> display_progress,
+                              std::optional<double> estimated_time) {
+        nlohmann::json status = {{"print_stats", {{"state", "printing"}, {"print_duration", duration}}},
+                                 {"virtual_sdcard", {{"progress", file_progress}}}};
+        if (display_progress)
+            status["display_status"] = {{"progress", *display_progress}};
+        return MoonrakerPrinterAgent::build_print_payload(status, {}, true, {}, {}, nullptr, estimated_time)
+            .at("print")
+            .at("mc_remaining_time")
+            .get<int>();
+    };
+    // A QIDI Q2 after its purge line: the file progress over the time spent would say 6.6 hours left, the slicer 30 minutes
+    CHECK(remaining(414.0, 0.017, 0.017, 1871.0) == 30);
+    CHECK(remaining(414.0, 0.017, 0.017, std::nullopt) == 398);
+    // Without M73 progress, or with no usable estimate, the time left is the file progress over the time spent
+    CHECK(remaining(600.0, 0.25, std::nullopt, 1871.0) == 30);
+    CHECK(remaining(600.0, 0.25, 0.5, 0.0) == 30);
+    CHECK(remaining(600.0, 0.25, 0.5, std::numeric_limits<double>::infinity()) == 30);
+    CHECK(remaining(600.0, 0.25, -1.0, 1871.0) == 30);
+    // A job that has not started printing has no time left yet, and a finished file none
+    CHECK(remaining(0.0, 0.0, 0.0, 1871.0) == -1);
+    CHECK(remaining(0.0, 0.1, 0.1, 1871.0) == -1);
+    CHECK(remaining(600.0, 1.0, 0.5, 1871.0) == 0);
+    // M73 progress past the end leaves none
+    CHECK(remaining(600.0, 0.5, 1.5, 1871.0) == 0);
+}
+
 TEST_CASE("Status reports show the active extruder of a printer with several", "[MoonrakerPrinterAgent][Status]")
 {
     const nlohmann::json status = {
@@ -2265,34 +2311,55 @@ namespace {
 class ThumbnailAgent : public MoonrakerPrinterAgent
 {
 public:
-    explicit ThumbnailAgent(const FakePrinter& printer) : MoonrakerPrinterAgent(""), m_base_url(printer.base_url()) {}
+    // api_key: the key the connection is set up with, which Orca sets to 88888888 for a printer that needs none
+    explicit ThumbnailAgent(const FakePrinter& printer, std::string api_key = {})
+        : MoonrakerPrinterAgent(""), m_base_url(printer.base_url()), m_api_key(std::move(api_key))
+    {
+        // A QIDI Q2 after its purge line: 30 minutes left from the slicer's 1871 s estimate, 398 from the file progress
+        update_status_cache({{"print_stats", {{"print_duration", 414.0}}},
+                             {"virtual_sdcard", {{"progress", 0.017}}},
+                             {"display_status", {{"progress", 0.017}}}});
+    }
 
     void report(const std::string& filename, const std::string& state)
     {
         update_status_cache({{"print_stats", {{"filename", filename}, {"state", state}}}});
-        follow_job_thumbnail(m_base_url, "");
+        follow_job_thumbnail(m_base_url, m_api_key);
     }
+
+    // Sets the cached status as the stream would, without following the thumbnail
+    void update(const nlohmann::json& status) { update_status_cache(status); }
 
     // The thumbnail the status report carries once the printer was asked for the file's metadata `reads` times
     std::string thumbnail(FakePrinter& printer, int reads)
     {
-        for (int i = 0; i < 400; ++i) {
-            follow_job_thumbnail(m_base_url, "");
-            if (const std::string url = reported_thumbnail(); printer.metadata_requests() >= reads && !url.empty())
-                return url;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return {};
+        return follow_until([&] { return printer.metadata_requests() >= reads && !reported_thumbnail().empty(); }) ? reported_thumbnail() :
+                                                                                                                 std::string();
     }
 
-    std::string reported_thumbnail() const
+    // Follows the thumbnail as the stream does until `done`, or gives up after 4 s
+    bool follow_until(const std::function<bool()>& done)
+    {
+        for (int i = 0; i < 400; ++i) {
+            follow_job_thumbnail(m_base_url, m_api_key);
+            if (done())
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+
+    nlohmann::json reported() const
     {
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-        return build_print_payload_locked()["print"]["thumbnail_url"].get<std::string>();
+        return build_print_payload_locked()["print"];
     }
+    std::string reported_thumbnail() const { return reported()["thumbnail_url"].get<std::string>(); }
+    int         reported_remaining() const { return reported()["mc_remaining_time"].get<int>(); }
 
 private:
     std::string m_base_url;
+    std::string m_api_key;
 };
 } // namespace
 
@@ -2320,4 +2387,52 @@ TEST_CASE("The printed file's thumbnail is read again for a new job, and forgott
     // Another printer that prints a file of the same name does not show this one's thumbnail
     agent.disconnect_printer();
     CHECK(agent.reported_thumbnail().empty());
+}
+
+TEST_CASE("A printer that needs no API key shows the thumbnail even with Orca's placeholder key", "[MoonrakerPrinterAgent][Status]")
+{
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.set_metadata(1871.0);
+    ThumbnailAgent agent(printer, "88888888");
+
+    agent.report("part.gcode", "printing");
+    CHECK(agent.thumbnail(printer, 1) == printer.base_url() + "/server/files/gcodes/.thumbs/part.png?t=1700000001.25");
+    CHECK(agent.follow_until([&] { return agent.reported_remaining() == 30; }));
+}
+
+TEST_CASE("A printer that requires its API key shows no thumbnail but still the slicer's estimate", "[MoonrakerPrinterAgent][Status]")
+{
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.set_metadata(1871.0, "secret");
+    ThumbnailAgent agent(printer, "secret");
+
+    agent.report("part.gcode", "printing");
+    CHECK(agent.reported_remaining() == 398);
+    REQUIRE(agent.follow_until([&] { return agent.reported_remaining() == 30; }));
+    CHECK(printer.metadata_requests() == 1);
+    // The Device tab loads the thumbnail without the key, which this printer refuses
+    CHECK(agent.reported_thumbnail().empty());
+}
+
+TEST_CASE("A new job does not keep the estimate of the file before", "[MoonrakerPrinterAgent][Status]")
+{
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.set_metadata(1871.0);
+    ThumbnailAgent agent(printer);
+
+    agent.report("part.gcode", "printing");
+    REQUIRE(agent.follow_until([&] { return agent.reported_remaining() == 30; }));
+
+    // The file sliced again under the same name lists no estimate, so the time left is the file progress over the time spent
+    printer.set_metadata(std::nullopt);
+    agent.report("part.gcode", "complete");
+    agent.report("part.gcode", "printing");
+    CHECK(agent.follow_until([&] { return printer.metadata_requests() >= 2 && agent.reported_remaining() == 398; }));
+
+    // No file printed, no estimate
+    printer.set_metadata(1871.0);
+    agent.report("other.gcode", "printing");
+    REQUIRE(agent.follow_until([&] { return agent.reported_remaining() == 30; }));
+    agent.report("", "standby");
+    CHECK(agent.follow_until([&] { return agent.reported_remaining() == 398 && agent.reported_thumbnail().empty(); }));
 }

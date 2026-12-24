@@ -78,6 +78,7 @@
 #include <future>
 #include <exception>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -2378,7 +2379,8 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
 nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
 {
     nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load() || !queries_free_space(), chamber_led(),
-                                                 find_chamber_sensor(available_objects, chamber_sensor()), &tool_select_tracker);
+                                                 find_chamber_sensor(available_objects, chamber_sensor()), &tool_select_tracker,
+                                                 job_estimated_time);
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
     // Every push also sets the filament level display from home_flag bit 7, so it has to stay on here.
     if (reports_filament_level.load()) {
@@ -2468,19 +2470,23 @@ void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, co
         job_thumbnail_new_job = false;
         job_thumbnail_file.clear();
         job_thumbnail_failed.clear();
+        // The new job's file is read again; until then it has no estimate, not the one of the file before
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        job_estimated_time.reset();
     }
     if (filename == job_thumbnail_file || (filename == job_thumbnail_failed && now < job_thumbnail_retry)) {
         return;
     }
-    // The Device tab loads the thumbnail without the API key, which a printer that requires one refuses
-    if (filename.empty() || !api_key.empty()) {
+    if (filename.empty()) {
         job_thumbnail_file = filename;
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
         job_thumbnail_url.clear();
+        job_estimated_time.reset();
         return;
     }
     job_thumbnail_pending = filename;
-    job_thumbnail_task    = std::async(std::launch::async, [this, base_url, filename] { return fetch_job_thumbnail(base_url, filename); });
+    job_thumbnail_task    = std::async(std::launch::async,
+                                       [this, base_url, filename, api_key] { return fetch_job_thumbnail(base_url, filename, api_key); });
 }
 
 void MoonrakerPrinterAgent::clear_job_thumbnail()
@@ -2493,9 +2499,10 @@ void MoonrakerPrinterAgent::clear_job_thumbnail()
     job_thumbnail_failed.clear();
     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
     job_thumbnail_url.clear();
+    job_estimated_time.reset();
 }
 
-bool MoonrakerPrinterAgent::fetch_job_thumbnail(const std::string& base_url, const std::string& filename)
+bool MoonrakerPrinterAgent::fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key)
 {
     // print_stats.filename is relative to the gcodes root, where the metadata and thumbnails are looked up
     std::string query;
@@ -2503,16 +2510,31 @@ bool MoonrakerPrinterAgent::fetch_job_thumbnail(const std::string& base_url, con
         query += std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/' ? std::string(1, static_cast<char>(c)) :
                                                                                           (boost::format("%%%02X") % static_cast<int>(c)).str();
     }
-    nlohmann::json metadata;
-    std::string    error;
-    const bool     read = get_json(join_url(base_url, "/server/files/metadata?filename=" + query), {}, [this] { return ws_stop.load(); },
-                                   metadata, error);
+    const std::string url  = join_url(base_url, "/server/files/metadata?filename=" + query);
+    const auto        stop = [this] { return ws_stop.load(); };
+    nlohmann::json    metadata;
+    std::string       error;
+    // Asked first without the API key: a printer that does not require one ignores whatever key is set, even a placeholder.
+    // The Device tab loads the thumbnail without the key, so a printer that requires it shows none, but still has the estimate.
+    const bool open = get_json(url, {}, stop, metadata, error);
+    const bool read = open || (!api_key.empty() && get_json(url, api_key, stop, metadata, error));
     if (!read) {
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: no metadata for the printed file: " << error;
     }
-    const std::string url = read ? thumbnail_url(metadata, base_url, filename) : std::string();
+    std::optional<double> estimated_time;
+    if (read) {
+        const nlohmann::json& result = metadata.contains("result") ? metadata["result"] : metadata;
+        if (result.is_object() && result.contains("estimated_time") && result["estimated_time"].is_number()) {
+            const double seconds = result["estimated_time"].get<double>();
+            if (std::isfinite(seconds) && seconds > 0.0) {
+                estimated_time = seconds;
+            }
+        }
+    }
+    const std::string thumbnail = open ? thumbnail_url(metadata, base_url, filename) : std::string();
     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-    job_thumbnail_url = url;
+    job_thumbnail_url  = thumbnail;
+    job_estimated_time = estimated_time;
     return read;
 }
 
@@ -2655,7 +2677,8 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
                                                          bool                         storage,
                                                          const std::string&           chamber_led,
                                                          const std::string&           chamber_sensor,
-                                                         MoonrakerToolSelectTracker*  tool_select)
+                                                         MoonrakerToolSelectTracker*  tool_select,
+                                                         std::optional<double>        estimated_time)
 {
     nlohmann::json payload;
     payload["print"]["command"]            = "push_status";
@@ -2821,8 +2844,10 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
         payload["print"]["mc_percent"] = mc_percent;
     }
 
-    // Estimated from the time spent printing and the file progress, as the web frontends do: total_duration less
-    // print_duration is the time spent paused or preparing, not the time left
+    // Estimated from the slicer's estimate and display_status.progress, which M73 sets, when both are known; else from
+    // the time spent printing and the file progress, as the web frontends do. total_duration less print_duration is
+    // the time spent paused or preparing, not the time left. The file progress runs well ahead of the time on a file
+    // whose start is long moves, as a purge line, so the estimate is preferred.
     if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("print_duration") &&
         status_cache["print_stats"]["print_duration"].is_number() && status_cache.contains("virtual_sdcard") &&
         status_cache["virtual_sdcard"].contains("progress") && status_cache["virtual_sdcard"]["progress"].is_number()) {
@@ -2831,10 +2856,22 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
         // Not yet known, as while a new job heats up, is sent as -1: the Device tab shows N/A rather than the time
         // left of the job before, or "Almost complete"
         int remaining = -1;
-        if (progress >= 1.0)
+        if (progress >= 1.0) {
             remaining = 0;
-        else if (progress > 0.0 && elapsed > 0.0)
-            remaining = std::max(0, static_cast<int>(elapsed * (1.0 - progress) / progress / 60.0));
+        } else if (elapsed > 0.0) {
+            const nlohmann::json* display = status_cache.contains("display_status") && status_cache["display_status"].is_object() &&
+                                                    status_cache["display_status"].contains("progress") &&
+                                                    status_cache["display_status"]["progress"].is_number() ?
+                                                &status_cache["display_status"]["progress"] :
+                                                nullptr;
+            const double disp_progress = display != nullptr ? display->get<double>() : -1.0;
+            if (estimated_time && std::isfinite(*estimated_time) && *estimated_time > 0.0 && std::isfinite(disp_progress) &&
+                disp_progress >= 0.0) {
+                remaining = std::max(0, static_cast<int>(*estimated_time * (1.0 - std::clamp(disp_progress, 0.0, 1.0)) / 60.0));
+            } else if (progress > 0.0) {
+                remaining = std::max(0, static_cast<int>(elapsed * (1.0 - progress) / progress / 60.0));
+            }
+        }
         payload["print"]["mc_remaining_time"] = remaining;
     }
 

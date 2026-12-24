@@ -245,7 +245,7 @@ separately from the Bambu extruder system:
 - `list` is an array of `{ "id", "temp", "target" }` objects, one per toolhead, with integer values; at
   most `DevAgentToolheads::MAX_TOOLHEADS` are shown;
 - `active` is the id of the active toolhead, defaulting to the first listed;
-- `switch_state` is a `DevExtderSwitchState` value: 0 idle, 1 switching, 2 the last switch failed.
+- `switch_state` is a `DevExtderSwitchState` value: 0 idle, 1 busy, 2 switching, 3 the last switch failed.
 
 When toolheads are reported, the Device tab shows a toolhead selector and sends
 `{ "print": { "command": "select_extruder", "extruder_index": <id> } }` when the user picks one. The
