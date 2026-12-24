@@ -553,13 +553,12 @@ public:
     // obj is the printer the dialog prints to; it decides how external spools are encoded.
     bool get_ams_mapping_result(const MachineObject* obj, std::string& mapping_array_str, std::string& mapping_array_str2, std::string& ams_mapping_info) const;
     bool build_nozzles_info(std::string& nozzles_info);
-    bool can_hybrid_mapping(MachineObject* obj_) const;
-    ShowType get_filament_mapping_show_type(MachineObject* obj_, int fila_logic_id) const;
     void update_material_item_pos(MachineObject* obj_);
     const std::vector<int>& nozzle_display_map() const;
     // The device tool of each logical tool of the print being sent (device_tool_map).
     std::vector<int> print_device_tool_map() const;
-    std::optional<int> manual_mapping_tool(MachineObject* obj, int filament_id) const;
+    // The printer tool that prints the filament, -1 when it can't be determined.
+    int manual_mapping_tool(const MachineObject* obj, int filament_id) const;
     bool validate_manual_mapping(MachineObject* obj, int filament_id, int tray_id, int ams_id, int slot_id) const;
     void advance_manual_mapping_generation();
     void auto_supply_with_ext(std::vector<DevAmsTray> slots);
@@ -650,7 +649,6 @@ private:
     void start_timelapse_storage_check(MachineObject* obj);
     void on_timelapse_storage_check_timer(wxTimerEvent& event);
     void on_timelapse_storage_check_result();
-    void show_timelapse_storage_dialog(MachineObject* obj);
     void ask_to_free_opcp_timelapse_storage(MachineObject* obj);
     void navigate_to_timelapse_page();
 

@@ -607,9 +607,9 @@ int CalibrationPresetPage::get_extruder_id_by_tray_id(int tray_id)
         }
     }
 
-    int ams_id = -1, slot_id = -1, unused_tray_id = -1; // decoded from the printer's tray map
+    int ams_id = -1, slot_id = -1;
     if (curr_obj)
-        get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id, unused_tray_id);
+        get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id);
     if (m_ams_id_to_extruder_id_map.find(ams_id) != m_ams_id_to_extruder_id_map.end()) {
         return m_ams_id_to_extruder_id_map[ams_id];
     }
@@ -1541,8 +1541,7 @@ bool CalibrationPresetPage::is_filament_in_blacklist(int tray_id, Preset* preset
 
     int ams_id;
     int slot_id;
-    int out_tray_id;
-    get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id, out_tray_id);
+    get_tray_ams_and_slot_id(curr_obj, tray_id, ams_id, slot_id);
 
     if (wxGetApp().app_config->get("skip_ams_blacklist_check") != "true") {
         DevFilaBlacklist::CheckFilamentInfo check_info;
@@ -2283,7 +2282,7 @@ void CalibrationPresetPage::sync_ams_info(MachineObject* obj)
 {
     if (!obj) return;
 
-    // keyed by tray id, as Bambu Studio sync_ams_info (rack AMS slots are 28+slot / 37+slot)
+    // keyed by tray id
     std::map<int, DynamicPrintConfig> full_filament_ams_list = CalibUtils::build_filament_ams_list(obj);
     for (auto &[key, tray_config] : full_filament_ams_list) {
         // main/deputy and extra virtual slots (e.g. H3C 247..253) are always selectable external spools

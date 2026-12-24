@@ -197,20 +197,6 @@ int DevNozzle::GetExtruderId() const
     return m_nozzle_id;
 }
 
-bool DevNozzle::AtLeftExtruder() const
-{
-    assert(GetTotalExtruderCount() == 2);
-    if (IsOnRack()) { return false; }
-    return m_nozzle_id == DEPUTY_EXTRUDER_ID;
-}
-
-bool DevNozzle::AtRightExtruder() const
-{
-    assert(GetTotalExtruderCount() == 2);
-    if (IsOnRack()) { return true; }
-    return m_nozzle_id == MAIN_EXTRUDER_ID;
-}
-
 int DevNozzle::GetTotalExtruderCount() const
 {
     auto rack = m_nozzle_rack.lock();

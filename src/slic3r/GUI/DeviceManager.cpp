@@ -979,40 +979,6 @@ MachineObject::~MachineObject()
     }
 }
 
-bool MachineObject::is_in_extrusion_cali()
-{
-    auto curr_time = std::chrono::system_clock::now();
-    auto diff = std::chrono::duration_cast<std::chrono::milliseconds>(curr_time - last_extrusion_cali_start_time);
-    if (diff.count() < EXTRUSION_OMIT_TIME) {
-        mc_print_percent = 0;
-        return true;
-    }
-
-    if (is_in_printing_status(print_status)
-        && print_type == "system"
-        && boost::contains(m_gcode_file, "extrusion_cali")
-        )
-    {
-        return true;
-    }
-    return false;
-}
-
-bool MachineObject::is_extrusion_cali_finished()
-{
-    auto curr_time = std::chrono::system_clock::now();
-    auto diff = std::chrono::duration_cast<std::chrono::milliseconds>(curr_time - last_extrusion_cali_start_time);
-    if (diff.count() < EXTRUSION_OMIT_TIME) {
-        return false;
-    }
-
-    if (boost::contains(m_gcode_file, "extrusion_cali")
-        && this->mc_print_percent == 100)
-        return true;
-    else
-        return false;
-}
-
 
 DevAmsTray *MachineObject::get_curr_tray()
 {
@@ -1300,18 +1266,6 @@ bool MachineObject::is_axis_at_home(std::string axis)
 
     // Without homed_axes, treat every axis as homed and let the Printer refuse a jog.
     return true;
-}
-
-bool MachineObject::is_filament_at_extruder()
-{
-    if (hw_switch_state == 1)
-        return true;
-    else if (hw_switch_state == 0)
-        return false;
-    else {
-       //default
-        return true;
-    }
 }
 
 wxString MachineObject::get_curr_stage()
@@ -1795,13 +1749,6 @@ int MachineObject::command_consistency_upgrade_confirm()
     return this->publish_json(j);
 }
 
-int MachineObject::command_upgrade_firmware(FirmwareInfo info)
-{
-    json j = OPCP::upgrade::start(MachineObject::m_sequence_id++, info.url, info.module_type, info.version);
-
-    return this->publish_json(j);
-}
-
 int MachineObject::command_upgrade_module(std::string url, std::string module_type, std::string version)
 {
     json j = OPCP::upgrade::start(MachineObject::m_sequence_id++, url, module_type, version);
@@ -2116,12 +2063,6 @@ int MachineObject::command_set_bed(int temp)
     return command_with_dialog(m_agent->command_set_bed(get_dev_id(), temp, m_support_mqtt_bet_ctrl, MachineObject::m_sequence_id++, is_lan_mode_printer()));
 }
 
-int MachineObject::command_set_nozzle(int temp)
-{
-    if (!m_agent) return -1;
-    return command_with_dialog(m_agent->command_set_nozzle(get_dev_id(), temp, MachineObject::m_sequence_id++, is_lan_mode_printer()));
-}
-
 int MachineObject::command_set_nozzle_new(int nozzle_id, int temp)
 {
     BOOST_LOG_TRIVIAL(info) << "set_nozzle_temp";
@@ -2399,16 +2340,6 @@ int MachineObject::command_start_camera()
 }
 
 
-int MachineObject::command_ams_select_tray(std::string tray_id)
-{
-    if (!m_agent) return -1;
-    if (!printer_supports_command("print.ams_change_filament")) {
-        BOOST_LOG_TRIVIAL(warning) << "command_ams_select_tray: printer agent does not support the command";
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    }
-    return command_with_dialog(m_agent->command_ams_select_tray(get_dev_id(), tray_id, MachineObject::m_sequence_id++, is_lan_mode_printer()));
-}
-
 int MachineObject::command_ams_control(std::string action)
 {
     if (!printer_supports_command("print.ams_control")) {
@@ -2433,36 +2364,6 @@ int MachineObject::command_ams_drying_stop()
     }
     json j = OPCP::print::auto_stop_ams_dry(MachineObject::m_sequence_id++);
     return this->publish_json(j);
-}
-
-int MachineObject::command_start_extrusion_cali(int tray_index, int nozzle_temp, int bed_temp, float max_volumetric_speed, std::string setting_id)
-{
-    BOOST_LOG_TRIVIAL(trace) << "extrusion_cali: tray_id = " << tray_index << ", nozzle_temp = " << nozzle_temp << ", bed_temp = " << bed_temp
-                            << ", max_volumetric_speed = " << max_volumetric_speed;
-
-    json j;
-    j["print"]["command"] = "extrusion_cali";
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["tray_id"] = tray_index;
-    //j["print"]["setting_id"] = setting_id;
-    //j["print"]["name"] = "";
-    j["print"]["nozzle_temp"] = nozzle_temp;
-    j["print"]["bed_temp"] = bed_temp;
-    j["print"]["max_volumetric_speed"] = max_volumetric_speed;
-
-    // enter extusion cali
-    last_extrusion_cali_start_time = std::chrono::system_clock::now();
-    BOOST_LOG_TRIVIAL(trace) << "extrusion_cali: " << j.dump();
-    return this->publish_json(j);
-}
-
-int MachineObject::command_stop_extrusion_cali()
-{
-    BOOST_LOG_TRIVIAL(trace) << "extrusion_cali: stop";
-    if (is_in_extrusion_cali()) {
-        return command_task_abort();
-    }
-    return 0;
 }
 
 int MachineObject::command_set_printing_speed(DevPrintingSpeedLevel lvl)
@@ -2687,13 +2588,6 @@ int MachineObject::command_delete_pa_calibration(const PACalibIndexInfo& pa_cali
 
     BOOST_LOG_TRIVIAL(info) << "extrusion_cali_del: " << j.dump();
     return this->publish_json(j);
-}
-
-int MachineObject::command_get_pa_calibration_tab(const PACalibExtruderInfo &calib_info)
-{
-    // The table is read whole, whichever diameter or tool the caller shows: each view picks its entries
-    // from it, and the version it claims is then the whole table's (OPCP 05, print.extrusion_cali_get).
-    return command_get_opcp_pa_table();
 }
 
 // The whole table, every filament's entries for every nozzle diameter, each entry naming its own: the slot
@@ -3750,8 +3644,7 @@ bool OpcpNoticeState::take_reply(uint32_t code) noexcept
 
 // Supplementary text for a Command-origin dialog opened by a reply's err_code: the
 // integer result and the printer's bounded reason.
-static std::string opcp_reply_error_detail(const json& reply, bool for_notification = false,
-                                           bool legacy_temperature = false)
+static std::string opcp_reply_error_detail(const json& reply, bool for_notification = false)
 {
     std::string detail;
     const auto result_it = reply.find("result");
@@ -3763,14 +3656,6 @@ static std::string opcp_reply_error_detail(const json& reply, bool for_notificat
         } else {
             // TRN: A device-error dialog opened by an err_code on a failed command reply.
             detail = std::string(GUI::format_wxstr(_L("Command failed: %1%"), result_text).ToUTF8().data());
-        }
-    }
-    if (legacy_temperature) {
-        const wxString temperature_notice = opcp_temperature_notice(opcp_reply_err_code(reply), reply);
-        if (!temperature_notice.empty()) {
-            if (!detail.empty())
-                detail += '\n';
-            detail += temperature_notice.ToUTF8().data();
         }
     }
     return GUI::append_opcp_reply_reason(detail, reply, for_notification);
@@ -3792,7 +3677,7 @@ static bool schedule_opcp_reply_error_dialog(MachineObject* obj, const json& rep
     if (wxTheApp == nullptr)
         return false;
     const json action_json = reply.contains("err_index") ? reply : json{};
-    return obj->add_command_error_code_dlg(err_code, action_json, opcp_reply_error_detail(reply, false, false));
+    return obj->add_command_error_code_dlg(err_code, action_json, opcp_reply_error_detail(reply));
 }
 
 static bool opcp_notice_gui_ready()
@@ -3965,7 +3850,7 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
     ++obj->command_notice_presentations;
     if (wxTheApp == nullptr)
         return;
-    const std::string failure_text = opcp_reply_error_detail(reply, true, false);
+    const std::string failure_text = opcp_reply_error_detail(reply, true);
     GUI::wxGetApp().push_notification(obj, wxString::FromUTF8(failure_text));
 }
 
@@ -5258,10 +5143,6 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
 {
     m_push_count++;
     last_push_time = last_update_time;
-    // The canonical status grammar reports modern tool blocks and the slot group; mark the paths
-    // that distinguish it from the legacy packed report format even before a manifest arrives.
-    // is_enable_ams_np stays a legacy capability flag, not a report-grammar marker.
-    is_enable_np = true;
 
     // Job and progress. gcode_state is OPCP's only stage.
     if (jj.contains("print_type"))
@@ -5801,12 +5682,10 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
                             continue;
                         // A whole-table response fills the shared table unfiltered; individual
                         // views filter their own copy by tool/diameter/flow. Partial (merge)
-                        // responses keep the request's per-diameter/extruder filter.
+                        // responses keep the request's diameter filter.
                         if (!whole) {
                             if (filter.nozzle_diameter > 0.0f &&
                                 std::lround(result.nozzle_diameter * 100.0f) != std::lround(filter.nozzle_diameter * 100.0f))
-                                continue;
-                            if (filter.use_extruder_id && filter.extruder_id >= 0 && result.extruder_id != filter.extruder_id)
                                 continue;
                         }
                         if (result.ams_id >= 0 && result.slot_id >= 0) {
@@ -6027,16 +5906,6 @@ void MachineObject::show_unsupported_dlg(int code)
         m_unsupported_dlg_shown = false;
         });
     unsupported_dlg->on_show();
-}
-
-int MachineObject::publish_gcode(std::string gcode_str)
-{
-    json j;
-    j["print"]["command"] = "gcode_line";
-    j["print"]["param"] = gcode_str;
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-
-    return publish_json(j);
 }
 
 void MachineObject::update_device_cert_state(bool ready)
@@ -6677,10 +6546,6 @@ void MachineObject::apply_capability_manifest(const json& info)
     // An OPCP manifest is sent whole, so each one replaces every flag read here: one it leaves out or
     // sends as null is not supported (OPCP 04, Capability reporting).
     m_opcp_manifest_received = true;
-    // A canonical manifest (including the translated BBL one) means the printer reports the
-    // modern tool/unit grammar and per-unit slot records; the old packed report markers are gone.
-    // Command support comes from the manifest's capability flags, not this grammar marker.
-    is_enable_np = true;
     static const json none    = json::object();
     const auto        capabilities_it  = info.find("capabilities");
     const json& capabilities = capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none;
@@ -6819,7 +6684,6 @@ void MachineObject::apply_capability_manifest(const json& info)
         device_config["support_chamber_temp_edit"] = false;
 
     m_config->ParseConfig(device_config);
-    m_fan->SetSupportFans(read_flag_bool("support_aux_fan"), read_flag_bool("support_chamber_fan"));
 }
 
 // An OPCP printer's hardware, from its manifest's topology (OPCP 06, Topology): the units and each
@@ -7422,25 +7286,6 @@ void MachineObject::command_set_save_remote_print_file_to_storage(bool save)
     }
 }
 
-wxString MachineObject::get_nozzle_replace_url() const
-{
-    const wxString& strLanguage = GUI::wxGetApp().app_config->get("language");
-    const wxString& lan_code = strLanguage.BeforeFirst('_');
-
-    const json& link_map = DevPrinterConfigUtil::get_json_from_config(printer_type, "print", "nozzle_replace_wiki");
-    if (link_map.contains(lan_code.ToStdString())) {
-        return link_map[lan_code.ToStdString()].get<wxString>();
-    }
-
-    if (link_map.contains("en")){
-        return link_map["en"].get<wxString>();
-    }/*retry with en*/
-
-    // Orca: no neutral wiki equivalent for this fallback — return empty so the caller hides the link
-    // (PrinterPartsDialog::OnWikiClicked reports "No wiki link available" instead of opening a browser)
-    return wxEmptyString;
-}
-
 std::string MachineObject::get_error_code_str(uint32_t error_code)
 {
     char buf[32];
@@ -7505,11 +7350,6 @@ int MachineObject::get_extruder_id_by_ams_id(const std::string& ams_id)
 Slic3r::DevPrintingSpeedLevel MachineObject::GetPrintingSpeedLevel() const
 {
     return m_print_options->GetPrintingSpeedLevel();
-}
-
-bool MachineObject::is_target_slot_unload() const
-{
-    return m_extder_system->GetTargetSlotId().compare("255") == 0;
 }
 
 Slic3r::DevAms* MachineObject::get_curr_Ams()

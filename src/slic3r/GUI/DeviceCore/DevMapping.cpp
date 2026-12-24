@@ -145,7 +145,7 @@ namespace Slic3r
         bool  is_type_match = true;
     };
 
-    static void _parse_tray_info(int ams_id, int slot_id, DevAms::AmsType type, DevAmsTray tray, FilamentInfo& result)
+    static void _parse_tray_info(int ams_id, int slot_id, DevAmsTray tray, FilamentInfo& result)
     {
         result.color = tray.color;
         result.type = tray.get_filament_type();
@@ -156,38 +156,6 @@ namespace Slic3r
         /*for new ams mapping*/
         result.ams_id = std::to_string(ams_id);
         result.slot_id = std::to_string(slot_id);
-
-        if (type == DevAms::EXT_SPOOL || ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID)
-        {
-            // An external spool is addressed by its virtual tray id (255 -> extruder 0, 254 -> 1,
-            // ...); the id is the tray's identity, so it must not fall through to the AMS
-            // ams_id * 4 + slot_id indexing.
-            result.tray_id = atoi(tray.id.c_str());
-            result.id = atoi(tray.id.c_str());
-        }
-        else
-        {
-            if (type == DevAms::N3S)
-            {
-                result.id = ams_id + slot_id;
-            }
-            else if (type == DevAms::AMS_LITE_MIXED)
-            {
-                result.id = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + slot_id;
-            }
-            else if (type == DevAms::ZMULTI_A)
-            {
-                result.id = 28 + slot_id; // rack AMS, as Bambu Studio
-            }
-            else if (type == DevAms::ZMULTI_B)
-            {
-                result.id = 37 + slot_id;
-            }
-            else
-            {
-                result.id = ams_id * 4 + slot_id;
-            }
-        }
     }
 
     int DevMappingUtil::ams_filament_mapping(const MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::vector<FilamentInfo>& result, std::vector<bool> map_opt, std::vector<int> exclude_id, bool nozzle_has_ams_then_ignore_ext, std::optional<int> only_extruder_id)
@@ -208,13 +176,7 @@ namespace Slic3r
         for (auto ams = ams_list.begin(); ams != ams_list.end(); ams++)
         {
             std::string ams_id = ams->second->GetAmsId();
-            auto        ams_type = ams->second->GetAmsType();
             const int   ams_id_int = atoi(ams->first.c_str());
-            // GetAmsType() maps mixed -> AMS_LITE; recover the mixed type so N9 trays index at 24+slot.
-            if (ams_type == DevAms::AMS_LITE && ams->second->IsAmsLiteMixed())
-            {
-                ams_type = DevAms::AMS_LITE_MIXED;
-            }
             for (auto tray = ams->second->GetTrays().begin(); tray != ams->second->GetTrays().end(); tray++)
             {
                 int ams_id = ams_id_int;
@@ -231,7 +193,7 @@ namespace Slic3r
                 FilamentInfo info;
                 if (tray->second->is_tray_info_ready())
                 {
-                    _parse_tray_info(ams_id, tray_id, ams_type, *(tray->second), info);
+                    _parse_tray_info(ams_id, tray_id, *(tray->second), info);
                     info.id = tray_index;
                 }
 
@@ -292,7 +254,9 @@ namespace Slic3r
                 }
 
                 FilamentInfo info;
-                _parse_tray_info(atoi(tray.id.c_str()), 0, DevAms::EXT_SPOOL, tray, info);
+                // An external spool is addressed by its virtual tray id (255 -> extruder 0, 254 -> 1, ...).
+                info.tray_id = info.id = atoi(tray.id.c_str());
+                _parse_tray_info(info.id, 0, tray, info);
                 tray_filaments.emplace(std::make_pair(info.tray_id, info));
             }
         }

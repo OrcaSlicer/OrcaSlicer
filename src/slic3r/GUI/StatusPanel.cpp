@@ -2152,19 +2152,11 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     m_temp_nozzle_parent = parent;
     m_temp_nozzle_sizer = sizer;
 
-    // Keep the two legacy controls for Bambu's main/deputy nozzle presentation. Generic
-    // printers use the grow-on-demand pool below, so these do not limit their nozzle count.
-    m_tempCtrl_nozzle = create_nozzle_temp_control(parent, m_nozzle_temp_control_id);
-    m_tempCtrl_nozzle_deputy = create_nozzle_temp_control(parent, m_nozzle_temp_control_id);
-
     // Studio's active-hotend badge (rack position, "0.4 mm / Standard"), shown only for a direct-connected rack.
     // First in the column: ensure_nozzle_temp_controls() inserts the nozzle rows right below it.
     m_h3c_nozzle_badge = new RackNozzleBadge(parent);
     m_h3c_nozzle_badge->Hide();
     sizer->Add(m_h3c_nozzle_badge, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
-    sizer->Add(m_tempCtrl_nozzle_deputy, 0, wxEXPAND | wxALL, 1);
-    sizer->Add(m_tempCtrl_nozzle, 0, wxEXPAND | wxALL, 1);
-    m_tempCtrl_nozzle_deputy->Hide();
 
     m_line_nozzle = new StaticLine(parent);
     m_line_nozzle->SetLineColour(STATIC_BOX_LINE_COL);
@@ -2971,20 +2963,6 @@ void StatusPanel::sync_nozzle_temp_controls(size_t count)
     for (size_t i = 0; i < m_tempCtrl_nozzles.size(); ++i)
         m_tempCtrl_nozzles[i]->SetDisplayIdText(show_tool_ids ? wxString::Format("T%d", int(i) + 1) : wxString());
 
-    bool layout_changed = false;
-    if (m_tempCtrl_nozzle->IsShown()) {
-        m_tempCtrl_nozzle->Hide();
-        layout_changed = true;
-    }
-    if (m_tempCtrl_nozzle_deputy->IsShown()) {
-        m_tempCtrl_nozzle_deputy->Hide();
-        layout_changed = true;
-    }
-    if (layout_changed) {
-        m_temp_nozzle_parent->Layout();
-        Layout();
-    }
-
     for (size_t i = old_size; i < m_tempCtrl_nozzles.size(); ++i) {
         m_tempCtrl_nozzles[i]->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
         m_tempCtrl_nozzles[i]->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
@@ -3059,12 +3037,6 @@ void StatusPanel::wire_controls()
     m_setting_button->Connect(wxEVT_LEFT_DCLICK, wxMouseEventHandler(StatusPanel::on_camera_enter), NULL, this);
     m_tempCtrl_bed->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_kill_focus), NULL, this);
     m_tempCtrl_bed->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_set_focus), NULL, this);
-    // Bound whatever the printer; nozzle_focus_counts() decides.
-    m_fixed_nozzle_fields_bbl = wxGetApp().preset_bundle->is_bbl_vendor();
-    m_tempCtrl_nozzle->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-    m_tempCtrl_nozzle->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-    m_tempCtrl_nozzle_deputy->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-    m_tempCtrl_nozzle_deputy->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
     m_tempCtrl_chamber->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_kill_focus), NULL, this);
     m_tempCtrl_chamber->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_set_focus), NULL, this);
     m_switch_lamp->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_lamp_switch), NULL, this);
@@ -3092,7 +3064,6 @@ void StatusPanel::wire_controls()
     Bind(EVT_AMS_FILAMENT_BACKUP, &StatusPanel::on_ams_filament_backup, this);
     Bind(EVT_AMS_SETTINGS, &StatusPanel::on_ams_setting_click, this);
     Bind(EVT_AMS_REFRESH_RFID, &StatusPanel::on_ams_refresh_rfid, this);
-    Bind(EVT_AMS_ON_SELECTED, &StatusPanel::on_ams_selected, this);
     Bind(EVT_AMS_ON_FILAMENT_EDIT, &StatusPanel::on_filament_edit, this);
     Bind(EVT_VAMS_ON_FILAMENT_EDIT, &StatusPanel::on_ext_spool_edit, this);
     Bind(EVT_AMS_GUIDE_WIKI, &StatusPanel::on_ams_guide, this);
@@ -3129,11 +3100,6 @@ StatusPanel::~StatusPanel()
         m_tempCtrl_bed->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_kill_focus), NULL, this);
         m_tempCtrl_bed->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_bed_temp_set_focus), NULL, this);
 
-        m_tempCtrl_nozzle->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-        m_tempCtrl_nozzle->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-
-        m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
-        m_tempCtrl_nozzle_deputy->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
         for (auto& tempCtrl : m_tempCtrl_nozzles) {
             tempCtrl->Disconnect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
             tempCtrl->Disconnect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
@@ -3279,7 +3245,7 @@ void StatusPanel::on_subtask_partskip(wxCommandEvent &event)
     if (m_partskip_dlg == nullptr) {
         m_partskip_dlg = new PartSkipDialog(this->GetParent());
     }
-    
+
     auto dm = GUI::wxGetApp().getDeviceManager();
     m_partskip_dlg->InitSchedule(dm->get_selected_machine());
     BOOST_LOG_TRIVIAL(info) << "part skip: initial part skip dialog.";
@@ -3840,14 +3806,6 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
     const bool two_tools = nozzle_num == 2;
 
-    if (m_tempCtrl_nozzle->IsShown()) {
-        m_tempCtrl_nozzle->Hide();
-        to_update_layout = true;
-    }
-    if (m_tempCtrl_nozzle_deputy->IsShown()) {
-        m_tempCtrl_nozzle_deputy->Hide();
-        to_update_layout = true;
-    }
     // Two tools stand left then right, badged L and R. While their order is unresolved the row is left
     // blank rather than attributed to a tool.
     for (size_t i = 0; i < static_cast<size_t>(nozzle_num); ++i)
@@ -3859,7 +3817,7 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
         else
             m_tempCtrl_nozzles[i]->SetCurrTemp(TEMP_BLANK_STR);
     }
-    
+
 
     assert(m_temp_nozzle_timeouts.size() == m_tempCtrl_nozzles.size());
     for (size_t i = 0; i < static_cast<size_t>(nozzle_num); ++i) {
@@ -3890,7 +3848,7 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
             }
         }
     }
-    
+
 
     // support current temp for chamber
     if (obj->shows_chamber_temp())
@@ -4105,9 +4063,6 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
     if (obj->is_fdm_type()) {
         if (!m_fan_panel->IsShown())
             m_fan_panel->Show();
-        bool is_suppt_part_fun = true;
-        bool is_suppt_aux_fun  = obj->GetFan()->GetSupportAuxFanData();
-        bool is_suppt_cham_fun = obj->GetFan()->GetSupportChamberFan();
         if (m_fan_control_popup) { m_fan_control_popup->update_fan_data(obj); }
     } else {
         if (m_fan_panel->IsShown()) {
@@ -4189,7 +4144,6 @@ void StatusPanel::update_ams(MachineObject *obj)
         last_ams_exist_bits   = -1;
         last_tray_is_bbl_bits = -1;
         last_read_done_bits   = -1;
-        last_reading_bits     = -1;
         last_ams_version      = -1;
         BOOST_LOG_TRIVIAL(trace) << "machine object" << obj->get_dev_name() << " was disconnected, set show_ams_group is false";
 
@@ -4199,7 +4153,6 @@ void StatusPanel::update_ams(MachineObject *obj)
         m_ams_control->show_auto_refill(false);
     } else {
         m_ams_control->SetAmsModel(ams_mode, ams_mode);
-        m_filament_step->SetAmsModel(ams_mode, ams_mode);
         show_ams_group(true);
         //show_filament_load_group(true);
 
@@ -4252,7 +4205,6 @@ void StatusPanel::update_ams(MachineObject *obj)
     last_ams_exist_bits   = obj->ams_exist_bits;
     last_tray_is_bbl_bits = obj->tray_is_bbl_bits;
     last_read_done_bits   = obj->tray_read_done_bits;
-    last_reading_bits     = obj->tray_reading_bits;
     last_ams_version      = obj->ams_version;
 
     std::string curr_ams_id = m_ams_control->GetCurentAms();
@@ -5096,12 +5048,6 @@ void StatusPanel::on_ams_load(SimpleEvent &event)
     on_ams_load_curr();
 }
 
-void StatusPanel::update_load_with_temp()
-{
-    // The printer names each load step as it is, and sends no hw_switch_state.
-    m_is_load_with_temp = false;
-}
-
 void StatusPanel::on_ams_load_curr()
 {
     if (obj) {
@@ -5142,8 +5088,6 @@ void StatusPanel::on_ams_load_curr()
             }
             extruder_id = dialog.GetExtruderID();
         }
-
-        update_load_with_temp();
 
         // A load names its slot, slot 0 for a spool holder, with the temperature hints derived from
         // the slot records (OPCP 06, print.ams_change_filament).
@@ -5397,11 +5341,6 @@ void StatusPanel::on_ams_refresh_rfid(wxCommandEvent &event)
     }
 }
 
-void StatusPanel::on_ams_selected(wxCommandEvent &event)
-{
-    // There is no command that selects a slot by a flat tray index: a slot is chosen only by a load.
-}
-
 void StatusPanel::on_ams_guide(wxCommandEvent& event)
 {
     // Orca: neutral wiki link (vendor URLs removed)
@@ -5450,34 +5389,16 @@ void StatusPanel::on_bed_temp_set_focus(wxFocusEvent &event)
     bed_temp_input = true;
 }
 
-// The fixed main and deputy fields count when the preset was Bambu's at build, as when only then they
-// had handlers. With printer agents on, only losing focus counts, so a field never stays marked as
-// being typed in.
-bool StatusPanel::nozzle_focus_counts(const wxFocusEvent& event, bool gaining) const
-{
-    // Every nozzle field shares one id, so the source tells them apart: the field or its text control.
-    const wxObject* source   = event.GetEventObject();
-    auto            is_field = [source](TempInput* field) { return source == field || source == field->GetTextCtrl(); };
-    if (!is_field(m_tempCtrl_nozzle) && !is_field(m_tempCtrl_nozzle_deputy))
-        return true;
-    const DeviceManager* dev = wxGetApp().getDeviceManager();
-    if (!dev || !dev->cross_agent_selection())
-        return m_fixed_nozzle_fields_bbl;
-    return !gaining;
-}
-
 void StatusPanel::on_nozzle_temp_kill_focus(wxFocusEvent &event)
 {
     event.Skip();
-    if (nozzle_focus_counts(event, false))
-        nozzle_temp_input = false;
+    nozzle_temp_input = false;
 }
 
 void StatusPanel::on_nozzle_temp_set_focus(wxFocusEvent &event)
 {
     event.Skip();
-    if (nozzle_focus_counts(event, true))
-        nozzle_temp_input = true;
+    nozzle_temp_input = true;
 }
 
 void StatusPanel::on_switch_speed(wxCommandEvent &event)
@@ -5895,8 +5816,6 @@ void StatusPanel::set_default()
     speed_lvl         = 1;
     speed_lvl_timeout = 0;
     m_switch_lamp_timeout = 0;
-    m_temp_nozzle_timeout = 0;
-    m_temp_nozzle_deputy_timeout = 0;
     for (auto& timeout : m_temp_nozzle_timeouts)
         timeout = 0;
     m_temp_bed_timeout = 0;
@@ -6225,14 +6144,6 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
     }
 
     if (ams_loading_state) {
-        update_load_with_temp();
-
-        const std::string& cur_ams_id = obj->GetExtderSystem()->GetCurrentAmsId();
-        const std::string& cur_tray_id = obj->GetExtderSystem()->GetCurrentSlotId();
-        if (!cur_ams_id.empty() && !cur_tray_id.empty()) {
-            m_filament_step->updateID(std::atoi(cur_ams_id.c_str()), std::atoi(cur_tray_id.c_str()));
-        }
-
         auto loading_ext = obj->GetExtderSystem()->GetLoadingExtder();
         auto tar = loading_ext ? loading_ext->GetSlotTarget() : DevAmsSlotInfo();
         // Both come from the loading tool's star: the slot it loads, or during
@@ -6248,10 +6159,10 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
                                                             FilamentStepType::STEP_TYPE_LOAD;
         ams_loading_state = m_filament_step->SetOpcpStep(ams_status_sub, type);
     } else if (obj->ams_status_main == AMS_STATUS_MAIN_ASSIST) {
-        m_filament_step->SetFilamentStep(FilamentStep::STEP_IDLE, FilamentStepType::STEP_TYPE_LOAD);
+        m_filament_step->SetIdle();
         ams_loading_state = false;
     } else {
-        m_filament_step->SetFilamentStep(FilamentStep::STEP_IDLE, FilamentStepType::STEP_TYPE_LOAD);
+        m_filament_step->SetIdle();
         ams_loading_state = false;
     }
 

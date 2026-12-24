@@ -164,12 +164,6 @@ namespace Slic3r
         return cur_extder ? GetCurrentExtder()->GetSlotTarget().ams_id : DevAmsSlotInfo().ams_id;
     }
 
-    std::string DevExtderSystem::GetTargetSlotId() const
-    {
-        auto cur_extder = GetCurrentExtder();
-        return cur_extder ? GetCurrentExtder()->GetSlotTarget().slot_id : DevAmsSlotInfo().slot_id;
-    }
-
     bool DevExtderSystem::HasFilamentBackup() const
     {
         if (const MachineObject* owner = Owner())

@@ -719,10 +719,6 @@ void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
         // A cleared slot goes back to the default pressure-advance entry.
         if (obj->selects_pa_entry()) {
             PACalibIndexInfo select_index_info;
-            int tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id); // as Bambu Studio (rack AMS: 28+slot / 37+slot)
-            if (is_virtual_tray())
-                tray_id = ams_id;
-            select_index_info.tray_id = tray_id;
             select_index_info.ams_id = ams_id;
             select_index_info.slot_id = slot_id;
             select_index_info.nozzle_diameter = slot_nozzle_diameter();
@@ -955,7 +951,6 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
     if (is_virtual_tray()) {
         if (obj->selects_pa_entry()) {
             PACalibIndexInfo select_index_info;
-            select_index_info.tray_id = ams_id;
             select_index_info.ams_id = ams_id;
             select_index_info.slot_id = 0;
             select_index_info.nozzle_diameter = slot_nozzle_diameter();
@@ -974,10 +969,8 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
         }
     }
     else {
-        int cali_tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id); // as Bambu Studio
         if (obj->selects_pa_entry()) {
             PACalibIndexInfo select_index_info;
-            select_index_info.tray_id = cali_tray_id;
             select_index_info.ams_id = ams_id;
             select_index_info.slot_id = slot_id;
             select_index_info.nozzle_diameter = slot_nozzle_diameter();
@@ -1104,20 +1097,10 @@ float AMSMaterialsSetting::slot_nozzle_diameter() const
 
 void AMSMaterialsSetting::update_widgets()
 {
-    if (obj) {
-        // A slot takes an entry of the printer's pressure-advance table, picked while it keeps one;
-        // its K and N are set only through that table (OPCP 05, print.extrusion_cali_sel).
-        m_panel_normal->Show();
-        m_panel_kn->Show(obj->selects_pa_entry());
-    }
-    else if(is_virtual_tray()) // virtual tray
-    {
-        m_panel_normal->Hide();
-        m_panel_kn->Show();
-    } else {
-        m_panel_normal->Show();
-        m_panel_kn->Hide();
-    }
+    // A slot takes an entry of the printer's pressure-advance table, picked while it keeps one;
+    // its K and N are set only through that table (OPCP 05, print.extrusion_cali_sel).
+    m_panel_normal->Show();
+    m_panel_kn->Show(obj->selects_pa_entry());
     Layout();
 }
 

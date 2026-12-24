@@ -46,11 +46,8 @@
 
 #define DISCONNECT_TIMEOUT      30000.f     // milliseconds
 #define PUSHINFO_TIMEOUT        15000.f     // milliseconds
-#define TIMEOUT_FOR_STRAT       20000.f     // milliseconds
 #define TIMEOUT_FOR_KEEPALIVE   5* 60 * 1000.f     // milliseconds
 #define REQUEST_PUSH_MIN_TIME   3000.f     // milliseconds
-#define REQUEST_START_MIN_TIME  15000.f     // milliseconds
-#define EXTRUSION_OMIT_TIME     20000.f     // milliseconds
 #define HOLD_TIMEOUT            10000.f     // milliseconds
 
 #define BED_TEMP_LIMIT          120
@@ -361,7 +358,6 @@ public:
     std::chrono::system_clock::time_point   last_keep_alive;    /* last received print data from machine */
     std::chrono::system_clock::time_point   last_push_time;     /* last received print push from machine */
     std::chrono::system_clock::time_point   last_request_push;  /* last received print push from machine */
-    std::chrono::system_clock::time_point   last_request_start; /* last received print push from machine */
 
     bool device_cert_installed = false;
 
@@ -374,7 +370,6 @@ public:
     long long tray_exist_bits = 0;
     long long tray_is_bbl_bits = 0;
     long long tray_read_done_bits = 0;
-    long long tray_reading_bits = 0;
     bool  ams_air_print_status { false };
     time_t ams_air_print_hold_start = 0; // when the user last changed it: an OPCP report waits 3 s to change it back
     /** Whether this printer supports virtual trays (external/manual filament loading).
@@ -387,13 +382,8 @@ public:
     int   ams_version = 0;
 
     int extrusion_cali_hold_count = 0;
-    std::chrono::system_clock::time_point last_extrusion_cali_start_time;
     int extrusion_cali_set_tray_id = -1;
     std::chrono::system_clock::time_point extrusion_cali_set_hold_start;
-    std::string  extrusion_cali_filament_name;
-
-    bool is_in_extrusion_cali();
-    bool is_extrusion_cali_finished();
 
     /* AMS */
     DevAms*     get_curr_Ams();
@@ -410,7 +400,6 @@ public:
     // parse amsStatusMain and ams_status_sub
     void _parse_ams_status(int ams_status);
 
-    bool is_target_slot_unload() const;
     bool can_unload_filament();
 
     void get_ams_colors(std::vector<wxColour>& ams_colors);
@@ -473,7 +462,6 @@ public:
     // range: from a spool holder both its own, from a box slot the current tool's slot and the target;
     // both -1 when a slot they come from has no range (OPCP 06, print.ams_change_filament).
     [[nodiscard]] std::pair<int, int> opcp_load_temp_hints(int ams_id, int slot_id);
-    [[nodiscard]] wxString get_nozzle_replace_url() const;
 
     /*online*/
     bool   online_rfid;
@@ -655,13 +643,11 @@ public:
     int                        pa_tab_whole_read { -1 };
     bool                       pa_tab_by_diameter { false };
     std::set<long>             pa_tab_diameters;
-    // Full-table extrusion_cali_get filters, keyed by the request sequence id so concurrent reads do
-    // not overwrite each other. -1 diameter / -1 extruder means no filter on that field.
+    // extrusion_cali_get filters, keyed by the request sequence id so concurrent reads do not overwrite
+    // each other. A diameter of -1 means no filter.
     struct PaTabFilter
     {
         float nozzle_diameter = -1.0f;
-        bool  use_extruder_id = false;
-        int   extruder_id     = -1;
     };
     std::map<int, PaTabFilter> pa_tab_filters;
     std::vector<PACalibResult> pa_calib_tab;
@@ -695,8 +681,6 @@ public:
     bool calibration_done { false };
 
     bool is_axis_at_home(std::string axis);
-
-    bool is_filament_at_extruder();
 
     wxString get_curr_stage();
     int get_curr_stage_idx();
@@ -859,7 +843,6 @@ public:
     bool is_support_1080dpi {false};
     bool is_support_cloud_print_only {false};
     bool is_support_command_ams_switch{false};
-    bool is_support_mqtt_alive {false};
     bool is_support_tunnel_mqtt{false};
     bool is_support_motor_noise_cali{false};
     bool is_support_wait_sending_finish{false};
@@ -880,7 +863,6 @@ public:
     bool is_support_remote_liveview{false};
     bool is_support_remote_file_transfer{false};
     bool is_support_model_download{false};
-    bool is_support_filament_setting_inprinting{false};
     bool is_support_internal_timelapse { false };
     bool m_support_mqtt_homing { false };
     bool is_support_brtc{false};
@@ -1021,7 +1003,6 @@ public:
     /* command upgrade */
     int command_upgrade_confirm();
     int command_consistency_upgrade_confirm();
-    int command_upgrade_firmware(FirmwareInfo info);
     int command_upgrade_module(std::string url, std::string module_type, std::string version);
 
     /* control apis */
@@ -1137,7 +1118,6 @@ public:
     /* temp*/
     bool m_support_mqtt_bet_ctrl = false;
     int command_set_bed(int temp);
-    int command_set_nozzle(int temp);
     int command_set_nozzle_new(int nozzle_id, int temp);
     int command_refresh_nozzle();
     int command_set_chamber(int temp);
@@ -1167,12 +1147,9 @@ public:
     int command_ams_air_print_detect(bool air_print_detect);
     int command_ams_calibrate(int ams_id);
     int command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type, int nozzle_temp_min, int nozzle_temp_max, const std::vector<std::string>& tray_colors = {}, int tray_ctype = 2);
-    int command_ams_select_tray(std::string tray_id);
     int command_ams_refresh_rfid(int ams_id, int slot_id);
     int command_ams_control(std::string action);
     int command_ams_drying_stop();
-    int command_start_extrusion_cali(int tray_index, int nozzle_temp, int bed_temp, float max_volumetric_speed, std::string setting_id = "");
-    int command_stop_extrusion_cali();
 
     // set printing speed
     int command_set_printing_speed(DevPrintingSpeedLevel lvl);
@@ -1202,7 +1179,6 @@ public:
     int command_start_pa_calibration(const X1CCalibInfos& pa_data, int mode = 0);  // 0: automatic mode; 1: manual mode. default: automatic mode
     int command_set_pa_calibration(const std::vector<PACalibResult>& pa_calib_values, bool is_auto_cali);
     int command_delete_pa_calibration(const PACalibIndexInfo& pa_calib);
-    int command_get_pa_calibration_tab(const PACalibExtruderInfo& calib_info);
     // Reads an OPCP printer's whole pressure-advance table: one extrusion_cali_get for every filament
     // of each distinct nozzle diameter it lists in device.nozzle, or of tool 0's while it lists none.
     // Each reply holds one diameter's entries, and the replies of one read merge into pa_calib_tab.
@@ -1282,7 +1258,6 @@ public:
     // A printer's OPCP report or reply, accepted and reconstructed from the connection's native
     // OPCP stream. This is the single production entry.
     int parse_json(const std::string& tunnel, std::string payload, bool key_field_only = false);
-    int publish_gcode(std::string gcode_str);
     void update_device_cert_state(bool ready);
 
     static std::string setting_id_to_type(std::string setting_id, std::string tray_type);
@@ -1301,8 +1276,6 @@ public:
     bool is_firmware_info_valid();
 
     /*for more extruder*/
-    bool                        is_enable_np{ false };
-    bool                        is_enable_ams_np{ false };
     bool                        is_support_fila_change_abort{ false }; // filament-change Stop button
     bool                        is_support_ext_change_assist_old{ false }; // A/P-series multi-color external change assist
 

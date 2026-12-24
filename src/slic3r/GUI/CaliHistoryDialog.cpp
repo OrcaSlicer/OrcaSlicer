@@ -382,14 +382,8 @@ void HistoryWindow::reqeust_history_result(MachineObject* obj)
         sync_history_data();
 
         float nozzle_value = get_nozzle_value();
-        int extruder_id = get_extruder_id();
         if (nozzle_value > 0) {
-            PACalibExtruderInfo cali_info;
-            cali_info.nozzle_diameter        = nozzle_value;
-            cali_info.extruder_id            = extruder_id;
-            cali_info.use_nozzle_volume_type = false;
-            cali_info.use_extruder_id        = true;
-            CalibUtils::emit_get_PA_calib_infos(cali_info);
+            CalibUtils::emit_get_PA_calib_infos();
             m_tips->SetLabel(_L("Refreshing the previous Flow Dynamics Calibration records"));
             BOOST_LOG_TRIVIAL(info) << "request calib history";
         }
@@ -505,10 +499,8 @@ void HistoryWindow::sync_history_data() {
             m_history_data_panel->Fit();
             // The delete names the entry's own tool and nozzle, as the printer filed it.
             PACalibIndexInfo cali_info;
-            cali_info.tray_id            = result.tray_id;
             cali_info.cali_idx           = result.cali_idx;
             cali_info.extruder_id        = result.extruder_id;
-            cali_info.nozzle_volume_type = result.nozzle_volume_type;
             cali_info.nozzle_id          = result.nozzle_id;
             cali_info.nozzle_diameter    = result.nozzle_diameter;
             cali_info.filament_id        = result.filament_id;

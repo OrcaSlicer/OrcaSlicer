@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -81,22 +80,6 @@ inline int filament_device_tool(const std::vector<int>& filament_map, const std:
         return 0;
     const int tool = resolve_filament_device_id(filament_id, filament_map, tool_map);
     return tool >= 0 && tool < tool_count ? tool : -1;
-}
-
-// Whether automatic mapping offers a tool's external spool beside the units that feed it. A printer
-// feeds a filament from any slot that reaches its tool, the tool's spool holder included
-// (OPCP 06, Per-print filament mapping).
-inline bool auto_mapping_offers_external_spool(const MachineObject* obj, bool tool_has_ams)
-{
-    return !tool_has_ams || obj != nullptr;
-}
-
-// Whether the manual slot picker offers each filament only the slots that reach its tool. A printer
-// filters at every tool count, since a unit's lanes may reach different tools, and one that reports
-// a single tool, more than 15 included, prints with tool 0 (OPCP 06, Units and Slot identity).
-inline bool manual_mapping_filters_by_tool(const MachineObject* obj, int tool_count, std::size_t display_nozzle_count)
-{
-    return obj != nullptr || tool_count > 2 || display_nozzle_count > 2;
 }
 
 // A user changes the per-filament slot assignment only when the picked AMS/slot

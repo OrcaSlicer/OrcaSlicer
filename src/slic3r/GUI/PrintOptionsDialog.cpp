@@ -1139,224 +1139,7 @@ PrinterPartsDialog::PrinterPartsDialog(wxWindow* parent)
 
     wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
 
-    wxBoxSizer* single_sizer = new wxBoxSizer(wxVERTICAL);
-    single_panel = new wxPanel(this);
-    single_panel->SetBackgroundColour(*wxWHITE);
-
-    wxBoxSizer* multiple_sizer = new wxBoxSizer(wxVERTICAL);
-    multiple_panel = new wxPanel(this);
-    multiple_panel->SetBackgroundColour(*wxWHITE);
-
-    /*single nozzle*/
-    auto single_line = new wxPanel(single_panel, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    single_line->SetBackgroundColour(wxColour("#A6A9AA"));
-
-    //nozzle type
-    wxBoxSizer* line_sizer_nozzle_type = new wxBoxSizer(wxHORIZONTAL);
-
-    auto nozzle_type = new Label(single_panel, _L_CONTEXT(L_CONTEXT("Type", "Nozzle Type"), "Nozzle Type"));
-    nozzle_type->SetFont(Label::Body_14);
-    nozzle_type->SetMinSize(wxSize(FromDIP(180), -1));
-    nozzle_type->SetMaxSize(wxSize(FromDIP(180), -1));
-    nozzle_type->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    nozzle_type->Wrap(-1);
-
-    nozzle_type_checkbox = new ComboBox(single_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(180), -1), 0, NULL, wxCB_READONLY);
-
-    line_sizer_nozzle_type->Add(nozzle_type, 0, wxALIGN_CENTER, 5);
-    line_sizer_nozzle_type->Add(0, 0, 1, wxEXPAND, 5);
-    line_sizer_nozzle_type->Add(nozzle_type_checkbox, 0, wxALIGN_CENTER, 5);
-
-
-    //nozzle diameter
-    wxBoxSizer* line_sizer_nozzle_diameter = new wxBoxSizer(wxHORIZONTAL);
-    auto nozzle_diameter  = new Label(single_panel, _L_CONTEXT(L_CONTEXT("Diameter", "Nozzle Diameter"), "Nozzle Diameter"));
-    nozzle_diameter->SetFont(Label::Body_14);
-    nozzle_diameter->SetMinSize(wxSize(FromDIP(180), -1));
-    nozzle_diameter->SetMaxSize(wxSize(FromDIP(180), -1));
-    nozzle_diameter->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    nozzle_diameter->Wrap(-1);
-
-    nozzle_diameter_checkbox = new ComboBox(single_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(180), -1), 0, NULL, wxCB_READONLY);
-
-    line_sizer_nozzle_diameter->Add(nozzle_diameter, 0, wxALIGN_CENTER, 5);
-    line_sizer_nozzle_diameter->Add(0, 0, 1, wxEXPAND, 5);
-    line_sizer_nozzle_diameter->Add(nozzle_diameter_checkbox, 0, wxALIGN_CENTER, 5);
-
-    //nozzle flow type
-    wxBoxSizer* line_sizer_nozzle_flowtype = new wxBoxSizer(wxHORIZONTAL);
-    nozzle_flow_type_label = new Label(single_panel, _L_CONTEXT(L_CONTEXT("Flow", "Nozzle Flow"), "Nozzle Flow"));
-    nozzle_flow_type_label->SetFont(Label::Body_14);
-    nozzle_flow_type_label->SetMinSize(wxSize(FromDIP(180), -1));
-    nozzle_flow_type_label->SetMaxSize(wxSize(FromDIP(180), -1));
-    nozzle_flow_type_label->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    nozzle_flow_type_label->Wrap(-1);
-
-    nozzle_flow_type_checkbox = new ComboBox(single_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(180), -1), 0, NULL, wxCB_READONLY);
-
-    line_sizer_nozzle_flowtype->Add(nozzle_flow_type_label, 0, wxALIGN_CENTER, 5);
-    line_sizer_nozzle_flowtype->Add(0, 0, 1, wxEXPAND, 5);
-    line_sizer_nozzle_flowtype->Add(nozzle_flow_type_checkbox, 0, wxALIGN_CENTER, 5);
-
-    wxSizer* h_tips_sizer = new wxBoxSizer(wxHORIZONTAL);
-    change_nozzle_tips = new Label(single_panel, _L("Please change the nozzle settings on the printer."));
-    change_nozzle_tips->SetFont(Label::Body_13);
-    change_nozzle_tips->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-
-    m_wiki_link = new Button(single_panel, "", "toolbar_wiki", 0, 15);
-    m_wiki_link->SetToolTip(_L("Wiki Guide"));
-    m_wiki_link->SetStyle(ButtonStyle::Confirm, ButtonType::Circle);
-    m_wiki_link->SetCanFocus(false);
-    m_wiki_link->Bind(wxEVT_LEFT_DOWN, &PrinterPartsDialog::OnWikiClicked, this);
-
-    h_tips_sizer->Add(m_wiki_link);
-    h_tips_sizer->Add(change_nozzle_tips, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-
-    wxSizer* single_update_nozzle_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_single_update_nozzle_button = new Button(single_panel, _L("Refresh"));
-    m_single_update_nozzle_button->SetBackgroundColor(btn_bg_green);
-    m_single_update_nozzle_button->SetTextColor(wxColour("#FFFFFE"));
-    m_single_update_nozzle_button->SetFont(Label::Body_14);
-    m_single_update_nozzle_button->SetSize(wxSize(FromDIP(80), FromDIP(32)));
-    m_single_update_nozzle_button->SetMinSize(wxSize(-1, FromDIP(32)));
-    m_single_update_nozzle_button->Bind(wxEVT_BUTTON, &PrinterPartsDialog::OnNozzleRefresh, this);
-    single_update_nozzle_sizer->Add(0, 0, 1, wxEXPAND, FromDIP(0));
-    single_update_nozzle_sizer->Add(m_single_update_nozzle_button, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(18));
-
-    single_sizer->Add(single_line, 0, wxEXPAND, 0);
-    single_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    single_sizer->Add(line_sizer_nozzle_type, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(10));
-    single_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    single_sizer->Add(line_sizer_nozzle_diameter, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(10));
-    single_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    single_sizer->Add(line_sizer_nozzle_flowtype, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(10));
-    single_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
-    single_sizer->Add(h_tips_sizer, 0, wxLEFT, FromDIP(10));
-    single_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
-    single_sizer->Add(single_update_nozzle_sizer, 0, wxLEFT | wxEXPAND, FromDIP(10));
-    single_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
-
-    single_panel->SetSizer(single_sizer);
-    single_panel->Layout();
-    single_panel->Fit();
-
-    /*multiple nozzle*/
-    auto multi_line = new wxPanel(multiple_panel, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    multi_line->SetBackgroundColour(wxColour("#A6A9AA"));
-
-    /*left*/
-    auto leftTitle = new Label(multiple_panel, _L("Left Nozzle"));
-    leftTitle->SetFont(::Label::Head_14);
-    leftTitle->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#2C2C2E")));
-
-    wxBoxSizer *multiple_left_line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    auto multiple_left_nozzle_type = new Label(multiple_panel, _L_CONTEXT(L_CONTEXT("Type", "Nozzle Type"), "Nozzle Type"));
-    multiple_left_nozzle_type->SetFont(Label::Body_14);
-    multiple_left_nozzle_type->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-
-    multiple_left_nozzle_type_checkbox = new ComboBox(multiple_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(180), -1), 0, NULL, wxCB_READONLY);
-
-    auto multiple_left_nozzle_diameter = new Label(multiple_panel, _L_CONTEXT(L_CONTEXT("Diameter", "Nozzle Diameter"), "Nozzle Diameter"));
-    multiple_left_nozzle_diameter->SetFont(Label::Body_14);
-    multiple_left_nozzle_diameter->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    multiple_left_nozzle_diameter_checkbox = new ComboBox(multiple_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(140), -1), 0, NULL, wxCB_READONLY);
-
-    auto multiple_left_nozzle_flow = new Label(multiple_panel, _L_CONTEXT(L_CONTEXT("Flow", "Nozzle Flow"), "Nozzle Flow"));
-    multiple_left_nozzle_flow->SetFont(Label::Body_14);
-    multiple_left_nozzle_flow->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    multiple_left_nozzle_flow_checkbox = new ComboBox(multiple_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(140), -1), 0, NULL, wxCB_READONLY);
-
-    multiple_left_line_sizer->Add(multiple_left_nozzle_type, 0, wxALIGN_CENTER, 0);
-    multiple_left_line_sizer->Add(0, 0, 0, wxLEFT, FromDIP(8));
-    multiple_left_line_sizer->Add(multiple_left_nozzle_type_checkbox, 0, wxALIGN_CENTER, 0);
-    multiple_left_line_sizer->Add(0, 0, 0, wxLEFT, FromDIP(15));
-    multiple_left_line_sizer->Add(multiple_left_nozzle_diameter, 0, wxALIGN_CENTER, 0);
-    multiple_left_line_sizer->Add(0, 0, 1, wxLEFT, FromDIP(8));
-    multiple_left_line_sizer->Add(multiple_left_nozzle_diameter_checkbox, 0, wxALIGN_CENTER, 0);
-    multiple_left_line_sizer->Add(0, 0, 0, wxLEFT, FromDIP(15));
-    multiple_left_line_sizer->Add(multiple_left_nozzle_flow, 0, wxALIGN_CENTER, 0);
-    multiple_left_line_sizer->Add(0, 0, 1, wxLEFT, FromDIP(8));
-    multiple_left_line_sizer->Add(multiple_left_nozzle_flow_checkbox, 0, wxALIGN_CENTER, 0);
-
-    /*right*/
-    auto rightTitle = new Label(multiple_panel, _L("Right Nozzle"));
-    rightTitle->SetFont(::Label::Head_14);
-    rightTitle->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#2C2C2E")));
-
-    wxBoxSizer *multiple_right_line_sizer  = new wxBoxSizer(wxHORIZONTAL);
-    auto        multiple_right_nozzle_type = new Label(multiple_panel, _L_CONTEXT(L_CONTEXT("Type", "Nozzle Type"), "Nozzle Type"));
-    multiple_right_nozzle_type->SetFont(Label::Body_14);
-    multiple_right_nozzle_type->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-
-    multiple_right_nozzle_type_checkbox = new ComboBox(multiple_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(180), -1), 0, NULL, wxCB_READONLY);
-
-    auto multiple_right_nozzle_diameter = new Label(multiple_panel, _L_CONTEXT(L_CONTEXT("Diameter", "Nozzle Diameter"), "Nozzle Diameter"));
-    multiple_right_nozzle_diameter->SetFont(Label::Body_14);
-    multiple_right_nozzle_diameter->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    multiple_right_nozzle_diameter_checkbox = new ComboBox(multiple_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(140), -1), 0, NULL, wxCB_READONLY);
-
-    auto multiple_right_nozzle_flow = new Label(multiple_panel, _L_CONTEXT(L_CONTEXT("Flow", "Nozzle Flow"), "Nozzle Flow"));
-    multiple_right_nozzle_flow->SetFont(Label::Body_14);
-    multiple_right_nozzle_flow->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    multiple_right_nozzle_flow_checkbox = new ComboBox(multiple_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(140), -1), 0, NULL, wxCB_READONLY);
-
-    multiple_right_line_sizer->Add(multiple_right_nozzle_type, 0, wxALIGN_CENTER, 0);
-    multiple_right_line_sizer->Add(0, 0, 0, wxLEFT, FromDIP(8));
-    multiple_right_line_sizer->Add(multiple_right_nozzle_type_checkbox, 0, wxALIGN_CENTER, 0);
-    multiple_right_line_sizer->Add(0, 0, 0, wxLEFT, FromDIP(15));
-    multiple_right_line_sizer->Add(multiple_right_nozzle_diameter, 0, wxALIGN_CENTER, 0);
-    multiple_right_line_sizer->Add(0, 0, 1, wxLEFT, FromDIP(8));
-    multiple_right_line_sizer->Add(multiple_right_nozzle_diameter_checkbox, 0, wxALIGN_CENTER, 0);
-    multiple_right_line_sizer->Add(0, 0, 0, wxLEFT, FromDIP(15));
-    multiple_right_line_sizer->Add(multiple_right_nozzle_flow, 0, wxALIGN_CENTER, 0);
-    multiple_right_line_sizer->Add(0, 0, 1, wxLEFT, FromDIP(8));
-    multiple_right_line_sizer->Add(multiple_right_nozzle_flow_checkbox, 0, wxALIGN_CENTER, 0);
-
-    multiple_change_nozzle_tips = new Label(multiple_panel, _L("Please change the nozzle settings on the printer."));
-    multiple_change_nozzle_tips->SetFont(Label::Body_13);
-    multiple_change_nozzle_tips->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-
-    multiple_wiki_link = new Button(multiple_panel, "", "toolbar_wiki", 0, 15);
-    multiple_wiki_link->SetToolTip(_L("Wiki Guide"));
-    multiple_wiki_link->SetStyle(ButtonStyle::Confirm, ButtonType::Circle);
-    multiple_wiki_link->SetCanFocus(false);
-    multiple_wiki_link->Bind(wxEVT_LEFT_DOWN, &PrinterPartsDialog::OnWikiClicked, this);
-
-    wxSizer* multiple_change_tips_sizer = new wxBoxSizer(wxHORIZONTAL);
-    multiple_change_tips_sizer->Add(multiple_wiki_link);
-    multiple_change_tips_sizer->Add(multiple_change_nozzle_tips, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-
-    wxSizer* multiple_update_nozzle_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_multiple_update_nozzle_button = new Button(multiple_panel, _L("Refresh"));
-    m_multiple_update_nozzle_button->SetBackgroundColor(btn_bg_green);
-    m_multiple_update_nozzle_button->SetTextColor(wxColour("#FFFFFE"));
-    m_multiple_update_nozzle_button->SetFont(Label::Body_14);
-    m_multiple_update_nozzle_button->SetSize(wxSize(FromDIP(80), FromDIP(32)));
-    m_multiple_update_nozzle_button->SetMinSize(wxSize(-1, FromDIP(32)));
-    m_multiple_update_nozzle_button->Bind(wxEVT_BUTTON, &PrinterPartsDialog::OnNozzleRefresh, this);
-    multiple_update_nozzle_sizer->Add(0, 0, 1, wxEXPAND, FromDIP(0));
-    multiple_update_nozzle_sizer->Add(m_multiple_update_nozzle_button, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(18));
-
-    multiple_sizer->Add(multi_line, 0, wxEXPAND, 0);
-    multiple_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    multiple_sizer->Add(leftTitle, 0, wxLEFT, FromDIP(18));
-    multiple_sizer->Add(0, 0, 0, wxTOP, FromDIP(8));
-    multiple_sizer->Add(multiple_left_line_sizer, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(18));
-    multiple_sizer->Add(0, 0, 0, wxTOP, FromDIP(24));
-    multiple_sizer->Add(rightTitle, 0, wxLEFT, FromDIP(18));
-    multiple_sizer->Add(0, 0, 0, wxTOP, FromDIP(8));
-    multiple_sizer->Add(multiple_right_line_sizer, 0, wxALIGN_CENTER | wxLEFT | wxRIGHT, FromDIP(18));
-    multiple_sizer->Add(0, 0, 0, wxTOP, FromDIP(20));
-    multiple_sizer->Add(multiple_change_tips_sizer, 0, wxLEFT, FromDIP(18));
-    multiple_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
-    multiple_sizer->Add(multiple_update_nozzle_sizer, 0, wxLEFT | wxEXPAND, FromDIP(10));
-    multiple_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
-
-    multiple_panel->SetSizer(multiple_sizer);
-    multiple_panel->Layout();
-    multiple_panel->Fit();
-
-    /*OPCP: one row per tool and per spare nozzle, filled in UpdateOpcpParts*/
+    /*one row per tool and per spare nozzle, filled in UpdateOpcpParts*/
     opcp_panel = new wxPanel(this);
     opcp_panel->SetBackgroundColour(*wxWHITE);
     auto opcp_line = new wxPanel(opcp_panel, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
@@ -1388,11 +1171,7 @@ PrinterPartsDialog::PrinterPartsDialog(wxWindow* parent)
     opcp_panel->SetSizer(opcp_sizer);
 
     /*inset data*/
-    sizer->Add(single_panel, 0, wxEXPAND, 0);
-    sizer->Add(multiple_panel, 0, wxEXPAND, 0);
     sizer->Add(opcp_panel, 0, wxEXPAND, 0);
-    single_panel->Hide();
-    opcp_panel->Hide();
     SetSizerAndFit(sizer);
     Layout();
     wxGetApp().UpdateDlgDarkUI(this);
@@ -1401,14 +1180,6 @@ PrinterPartsDialog::PrinterPartsDialog(wxWindow* parent)
 PrinterPartsDialog::~PrinterPartsDialog() {}
 
 void PrinterPartsDialog::on_dpi_changed(const wxRect& suggested_rect) {
-    m_single_update_nozzle_button->SetMinSize(wxSize(-1, FromDIP(32)));
-    m_single_update_nozzle_button->SetCornerRadius(FromDIP(16));
-    m_single_update_nozzle_button->Rescale();
-
-    m_multiple_update_nozzle_button->SetMinSize(wxSize(-1, FromDIP(32)));
-    m_multiple_update_nozzle_button->SetCornerRadius(FromDIP(16));
-    m_multiple_update_nozzle_button->Rescale();
-
     m_opcp_update_nozzle_button->SetMinSize(wxSize(-1, FromDIP(32)));
     m_opcp_update_nozzle_button->SetCornerRadius(FromDIP(16));
     m_opcp_update_nozzle_button->Rescale();
@@ -1422,13 +1193,8 @@ bool PrinterPartsDialog::Show(bool show)
         wxGetApp().UpdateDlgDarkUI(this);
         CentreOnParent();
 
-        /*disable editing*/
-        EnableEditing(false);
         assert(DevPrinterConfigUtil::get_printer_can_set_nozzle(obj->printer_type) == false);/*editing is not supported*/
 
-        single_panel->Hide();
-        multiple_panel->Hide();
-        opcp_panel->Show();
         UpdateOpcpParts();
         m_opcp_update_nozzle_button->Show(obj->is_support_refresh_nozzle);
 
@@ -1474,24 +1240,6 @@ void PrinterPartsDialog::UpdateOpcpParts()
     opcp_panel->Layout();
 }
 
-void PrinterPartsDialog::EnableEditing(bool enable) {
-
-    nozzle_type_checkbox->Enable(enable);
-    nozzle_diameter_checkbox->Enable(enable);
-    nozzle_flow_type_checkbox->Enable(enable);
-
-    multiple_left_nozzle_type_checkbox->Enable(enable);
-    multiple_left_nozzle_diameter_checkbox->Enable(enable);
-    multiple_left_nozzle_flow_checkbox->Enable(enable);
-
-    multiple_right_nozzle_type_checkbox->Enable(enable);
-    multiple_right_nozzle_diameter_checkbox->Enable(enable);
-    multiple_right_nozzle_flow_checkbox->Enable(enable);
-
-    change_nozzle_tips->Show(!enable);
-    multiple_change_nozzle_tips->Show(!enable);
-}
-
 wxString PrinterPartsDialog::GetString(NozzleType nozzle_type) const {
     switch (nozzle_type) {
         case Slic3r::ntHardenedSteel:   return _L("Hardened Steel");
@@ -1517,18 +1265,6 @@ wxString PrinterPartsDialog::GetString(NozzleFlowType nozzle_flow_type) const {
     return wxEmptyString;
 }
 
-void PrinterPartsDialog::OnWikiClicked(wxMouseEvent& e)
-{
-    if (!obj) { return; }
-
-    const wxString& url = obj->get_nozzle_replace_url();
-    if (!url.IsEmpty()) {
-        wxLaunchDefaultBrowser(url);
-    } else {
-        wxMessageBox(_L("No wiki link available for this printer."), _L("Error"), wxOK | wxICON_ERROR, this);
-    }
-}// PrinterPartsDialog::OnWikiClicked
-
 void PrinterPartsDialog::OnNozzleRefresh(wxCommandEvent& e)
 {
     if (!obj) { return; }
@@ -1540,67 +1276,19 @@ void PrinterPartsDialog::OnNozzleRefresh(wxCommandEvent& e)
 void PrinterPartsDialog::UpdateNozzleInfo(){
     /* nozzle in checking*/
     if (obj->GetNozzleSystem()->IsRefreshing()) {
-        if (single_panel->IsShown()) {
-            m_single_update_nozzle_button->SetLabel(_L("Refreshing"));
-            m_single_update_nozzle_button->Disable();
-        } else if (multiple_panel->IsShown()) {
-            m_multiple_update_nozzle_button->SetLabel(_L("Refreshing"));
-            m_multiple_update_nozzle_button->Disable();
-        } else if (opcp_panel->IsShown()) {
-            m_opcp_update_nozzle_button->SetLabel(_L("Refreshing"));
-            m_opcp_update_nozzle_button->Disable();
-        }
+        m_opcp_update_nozzle_button->SetLabel(_L("Refreshing"));
+        m_opcp_update_nozzle_button->Disable();
         BOOST_LOG_TRIVIAL(info) << "Nozzle state in refreshing.";
         Layout();
         Fit();
         return;
     } else {
-        if (single_panel->IsShown()) {
-            m_single_update_nozzle_button->SetLabel(_L("Refresh"));
-            m_single_update_nozzle_button->Enable();
-        } else if (multiple_panel->IsShown()) {
-            m_multiple_update_nozzle_button->SetLabel(_L("Refresh"));
-            m_multiple_update_nozzle_button->Enable();
-        } else if (opcp_panel->IsShown()) {
-            m_opcp_update_nozzle_button->SetLabel(_L("Refresh"));
-            m_opcp_update_nozzle_button->Enable();
-        }
+        m_opcp_update_nozzle_button->SetLabel(_L("Refresh"));
+        m_opcp_update_nozzle_button->Enable();
         BOOST_LOG_TRIVIAL(info) << "Nozzle state in idle.";
     }
 
-    if (opcp_panel->IsShown()) {
-        UpdateOpcpParts();
-    } else if (single_panel->IsShown()) {
-        auto type     = obj->GetExtderSystem()->GetNozzleType(MAIN_EXTRUDER_ID);
-        auto diameter = obj->GetExtderSystem()->GetNozzleDiameter(MAIN_EXTRUDER_ID);
-        nozzle_type_checkbox->SetValue(GetString(type));
-        nozzle_diameter_checkbox->SetValue(format_nozzle_diameter(diameter));
-
-        // nozzle flow type
-        nozzle_flow_type_label->Show(obj->is_nozzle_flow_type_supported());
-        nozzle_flow_type_checkbox->Show(obj->is_nozzle_flow_type_supported());
-        if (obj->is_nozzle_flow_type_supported())
-        {
-            auto flow_type = obj->GetExtderSystem()->GetNozzleFlowType(MAIN_EXTRUDER_ID);
-            nozzle_flow_type_checkbox->SetValue(GetString(flow_type));
-        }
-    } else if(multiple_panel->IsShown()){
-        //left
-        auto type      = obj->GetExtderSystem()->GetNozzleType(DEPUTY_EXTRUDER_ID);
-        auto diameter  = obj->GetExtderSystem()->GetNozzleDiameter(DEPUTY_EXTRUDER_ID);
-        auto flow_type = obj->GetExtderSystem()->GetNozzleFlowType(DEPUTY_EXTRUDER_ID);
-        multiple_left_nozzle_type_checkbox->SetValue(GetString(type));
-        multiple_left_nozzle_diameter_checkbox->SetValue(format_nozzle_diameter(diameter));
-        multiple_left_nozzle_flow_checkbox->SetValue(GetString(flow_type));
-
-        //right
-        type      = obj->GetExtderSystem()->GetNozzleType(MAIN_EXTRUDER_ID);
-        diameter  = obj->GetExtderSystem()->GetNozzleDiameter(MAIN_EXTRUDER_ID);
-        flow_type = obj->GetExtderSystem()->GetNozzleFlowType(MAIN_EXTRUDER_ID);
-        multiple_right_nozzle_type_checkbox->SetValue(GetString(type));
-        multiple_right_nozzle_diameter_checkbox->SetValue(format_nozzle_diameter(diameter));
-        multiple_right_nozzle_flow_checkbox->SetValue(GetString(flow_type));
-    }
+    UpdateOpcpParts();
 
     Layout();
     Fit();

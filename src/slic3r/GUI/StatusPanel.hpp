@@ -553,11 +553,7 @@ protected:
     wxWindow*       m_temp_nozzle_parent{nullptr};
     wxBoxSizer*     m_temp_nozzle_sizer{nullptr};
     size_t          m_temp_nozzle_active_count{0};
-    TempInput*      m_tempCtrl_nozzle{nullptr};
     RackNozzleBadge* m_h3c_nozzle_badge{ nullptr }; // active hotend on a direct-connected rack
-    int             m_temp_nozzle_timeout{ 0 };
-    TempInput*      m_tempCtrl_nozzle_deputy{nullptr};
-    int             m_temp_nozzle_deputy_timeout{ 0 };
 
     std::vector<TempInput*> m_tempCtrl_nozzles;
     std::vector<int> m_temp_nozzle_timeouts;
@@ -775,7 +771,6 @@ protected:
     int          m_last_extrusion = -1;
     int          m_last_vcamera   = -1;
     int          m_model_mall_request_count = 0;
-    bool         m_is_load_with_temp = false;
     nlohmann::json m_rating_result;
 
     wxWebRequest web_request;
@@ -835,15 +830,11 @@ protected:
     void on_set_bed_temp();
     void on_nozzle_temp_kill_focus(wxFocusEvent &event);
     void on_nozzle_temp_set_focus(wxFocusEvent &event);
-    // Whether a nozzle field's focus change marks it as being typed in; see the definition.
-    bool nozzle_focus_counts(const wxFocusEvent& event, bool gaining) const;
-    bool m_fixed_nozzle_fields_bbl{false}; // the preset's vendor was Bambu when the panel was built
     void on_set_nozzle_temp(int nozzle_id);
     void on_set_chamber_temp();
 
     /* extruder apis */
     void on_ams_load(SimpleEvent &event);
-    void update_load_with_temp();
     void on_ams_load_curr();
     void        h3c_compute_load_errors(const std::string& ams_id, const std::string& slot_id, wxString& load_error_info, wxString& unload_error_info);
     void on_ams_load_vams(wxCommandEvent& event);
@@ -854,7 +845,6 @@ protected:
     void on_filament_edit(wxCommandEvent &event);
     void on_ext_spool_edit(wxCommandEvent &event);
     void on_ams_refresh_rfid(wxCommandEvent &event);
-    void on_ams_selected(wxCommandEvent &event);
     void on_ams_guide(wxCommandEvent &event);
     void on_ams_retry(wxCommandEvent &event);
 
@@ -966,7 +956,6 @@ public:
     long long      last_ams_exist_bits { -1 };
     long long      last_tray_is_bbl_bits{ -1 };
     long long      last_read_done_bits{ -1 };
-    long long      last_reading_bits { -1 };
     long           last_ams_version { -1 };
     std::optional<int> last_cali_version;
 

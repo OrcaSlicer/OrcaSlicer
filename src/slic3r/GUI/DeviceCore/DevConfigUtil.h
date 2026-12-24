@@ -194,39 +194,6 @@ public:
         return T();
     }
 
-    static nlohmann::json get_json_from_config(const std::string& type_str, const std::string& key1, const std::string& key2 = std::string())
-    {
-        std::string config_file = m_resource_file_path + "/printers/" + type_str + ".json";
-        boost::nowide::ifstream json_file(config_file.c_str());
-        try
-        {
-            nlohmann::json jj;
-            if (json_file.is_open())
-            {
-                json_file >> jj;
-                if (jj.contains("00.00.00.00"))
-                {
-                    nlohmann::json const& printer = jj["00.00.00.00"];
-                    if (printer.contains(key1))
-                    {
-                        nlohmann::json const& key1_item = printer[key1];
-                        if (key2.empty())
-                        {
-                            return key1_item;
-                        }
-
-                        if (key1_item.contains(key2))
-                        {
-                            return key1_item[key2];
-                        }
-                    }
-                }
-            }
-        }
-        catch (...) { assert(0 && "get_json_from_config failed"); BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " failed"; }// there are file errors
-        return nlohmann::json();
-    }
-
 private:
     static std::string m_resource_file_path; // Path to the configuration file
 };

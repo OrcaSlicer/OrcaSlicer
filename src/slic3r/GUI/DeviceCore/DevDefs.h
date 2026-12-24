@@ -61,7 +61,6 @@ enum DevAmsType : int
     AMS_LITE = 2,       // AMS-Lite
     N3F = 3,            // N3F, AMS 2PRO
     N3S = 4,            // N3S, AMS HT
-    AMS_LITE_MIXED = 5, // AMS-Lite for N9
     ZMULTI_A = 6,       // rack AMS "AMS-3H" (H3C), 9 slots
     ZMULTI_B = 7,       // rack AMS "AMS-3P", 9 slots
 };
@@ -94,19 +93,14 @@ enum DevFilamentStep
 #define VIRTUAL_AMS_MAIN_ID_STR   "255"
 #define VIRTUAL_AMS_DEPUTY_ID_STR "254"
 
-// Tray index offsets for different AMS types
-#define AMS_LITE_MIXED_TRAY_INDEX_OFFSET 24 // Offset for AMS_LITE_MIXED tray index (24)
-
 #define INVALID_AMS_TEMPERATURE std::numeric_limits<float>::min()
 
 /* Extruder*/
 #define MAIN_EXTRUDER_ID          0
 #define DEPUTY_EXTRUDER_ID        1
-#define UNIQUE_EXTRUDER_ID        MAIN_EXTRUDER_ID
 #define INVALID_EXTRUDER_ID       -1
 
 // see PartPlate::get_physical_extruder_by_logical_extruder
-#define LOGIC_UNIQUE_EXTRUDER_ID  0
 #define LOGIC_L_EXTRUDER_ID       0
 #define LOGIC_R_EXTRUDER_ID       1
 

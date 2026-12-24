@@ -224,7 +224,6 @@ wxString DevAms::GetDisplayName() const
     }
 
     wxString ams_display_format;
-    // GetAmsType() maps AMS_LITE_MIXED -> AMS_LITE so N9 shows the AMS-Lite name.
     auto iter = s_ams_display_formats.find(GetAmsType());
     if (iter != s_ams_display_formats.end()) 
     {
@@ -267,7 +266,6 @@ int DevAms::GetSlotCount() const
         return 1;
 
     if (const DevSelectedPreset* preset = dev_selected_preset(); preset != nullptr && preset->bbl_vendor()) {
-        // GetAmsType() maps AMS_LITE_MIXED -> AMS_LITE, so N9 reports 4 slots like AMS-Lite.
         auto ams_type = GetAmsType();
         if (ams_type == AMS || ams_type == AMS_LITE || ams_type == N3F)
         {
@@ -282,43 +280,6 @@ int DevAms::GetSlotCount() const
     }
 
     return 1;
-}
-
-int DevAms::GetTrayId(int slot_id) const
-{
-    int ams_id = 0;
-    try
-    {
-        ams_id = std::stoi(m_ams_id);
-    }
-    catch (const std::exception& e)
-    {
-        BOOST_LOG_TRIVIAL(error) << "invalid ams_id " << m_ams_id << ", error: " << e.what();
-        return -1;
-    }
-
-    if (m_ams_type == AMS || m_ams_type == AMS_LITE || m_ams_type == N3F)
-    {
-        return ams_id * 4 + slot_id;
-    }
-    else if (m_ams_type == N3S)
-    {
-        return 16 + (ams_id - 128) + slot_id;
-    }
-    else if (m_ams_type == AMS_LITE_MIXED)
-    {
-        return AMS_LITE_MIXED_TRAY_INDEX_OFFSET + slot_id;
-    }
-    else if (m_ams_type == ZMULTI_A)
-    {
-        return 28 + slot_id;
-    }
-    else if (m_ams_type == ZMULTI_B)
-    {
-        return 37 + slot_id;
-    }
-
-    return -1;
 }
 
 DevAmsTray* DevAms::GetTray(const std::string& tray_id) const
@@ -644,9 +605,8 @@ bool DevFilaSystem::IsBBL_Filament(std::string tag_uid)
 }
 
 // Canonical topology names a unit by its model; map the fixed Bambu model families back to the
-// unit types the existing slot addressing and UI use. A2L/N9's AMS-Lite id 16 keeps its mixed
-// tray-index layout.
-static DevAms::AmsType s_ams_type_from_opcp_unit(const DevTopologyUnit* unit, int ams_id)
+// unit types the UI uses.
+static DevAms::AmsType s_ams_type_from_opcp_unit(const DevTopologyUnit* unit)
 {
     std::string model = unit ? unit->model : std::string();
     std::transform(model.begin(), model.end(), model.begin(),
@@ -660,11 +620,8 @@ static DevAms::AmsType s_ams_type_from_opcp_unit(const DevTopologyUnit* unit, in
         return DevAms::ZMULTI_A;
     if (has("ams-3p") || has("ams 3p") || has("zmulti_b"))
         return DevAms::ZMULTI_B;
-    if (has("ams lite") || has("ams-lite") || has("amslite") || has("ams_f1")) {
-        // Bambu A2L/N9 reports its mixed AMS-Lite under ams_id 16 (0x10); its trays occupy the
-        // mixed Lite indices 24..27 instead of id*4.
-        return ams_id == 16 ? DevAms::AMS_LITE_MIXED : DevAms::AMS_LITE;
-    }
+    if (has("ams lite") || has("ams-lite") || has("amslite") || has("ams_f1"))
+        return DevAms::AMS_LITE;
     return DevAms::AMS;
 }
 
@@ -773,7 +730,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 // reply, shows without its details and bound to no tool until a manifest describes it;
                 // the agent asks for one (OPCP 06, Topology changes).
                 const DevTopologyUnit* unit = system->GetTopologyUnit(ams_id_int);
-                const DevAms::AmsType ams_type = s_ams_type_from_opcp_unit(unit, ams_id_int);
+                const DevAms::AmsType ams_type = s_ams_type_from_opcp_unit(unit);
 
                 // A unit reaches the tools its topology entry names. A switched unit names the tool it
                 // is routed to now.
@@ -846,7 +803,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                     curr_ams->m_zones.clear();
 
                 if (unit_json.contains("tray"))
-                    ParseOpcpTrays(unit_json["tray"], obj, curr_ams, ams_id, unit ? unit->lane_count : 64,
+                    ParseOpcpTrays(unit_json["tray"], curr_ams, ams_id, unit ? unit->lane_count : 64,
                                    consume_tray_holds);
             }
 
@@ -894,7 +851,7 @@ void DevFilaSystemParser::ParseOpcpDrying(const json& unit_json, DevAms* curr_am
 
 // A unit's trays: each slot status lists is present, and its id names one of the unit's
 // `lane_count` lanes (OPCP 06, The ams object).
-void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id,
+void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, DevAms* curr_ams, const std::string& ams_id,
                                          int lane_count, bool consume_tray_holds)
 {
     std::set<std::string> tray_id_set;

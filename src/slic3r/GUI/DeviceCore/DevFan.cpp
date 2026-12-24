@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <boost/log/trivial.hpp>
-#include <boost/format.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -99,14 +98,6 @@ Slic3r::AirDuctData Slic3r::DevFan::GetFanPanelData() const
                  [](const AirParts& part) { return part.id > AIR_FUN::FAN_CHAMBER_0_IDX; });
     data.parts = std::move(parts);
     return data;
-}
-
-// Old protocol
-int Slic3r::DevFan::command_control_fan(int fan_type, int val)
-{
-    // Orca: strip analytics telemetry
-    std::string gcode = (boost::format("M106 P%1% S%2% \n") % (int) fan_type % (val)).str();
-    return m_owner->publish_gcode(gcode);
 }
 
 // New protocol

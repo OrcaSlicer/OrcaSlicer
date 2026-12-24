@@ -435,8 +435,6 @@ void CalibrationWizard::cache_preset_info(MachineObject *obj, float nozzle_dia, 
         result.name = item.second->name;
 
         if (obj->is_multi_extruders()) {
-            int ams_id, slot_id, tray_id;
-            get_tray_ams_and_slot_id(curr_obj, result.tray_id, ams_id, slot_id, tray_id);
             result.extruder_id = preset_page->get_extruder_id_by_tray_id(result.tray_id);
             result.nozzle_diameter  = preset_page->get_nozzle_diameter(result.extruder_id);
         }
@@ -639,12 +637,7 @@ void PressureAdvanceWizard::update(MachineObject* obj)
     if (!m_show_result_dialog) {
         if (obj->cali_version != -1 && obj->cali_version != cali_version) {
             cali_version = obj->cali_version;
-            PACalibExtruderInfo cali_info;
-            cali_info.nozzle_diameter          = obj->GetExtderSystem()->GetNozzleDiameter(0);
-            cali_info.use_extruder_id          = false;
-            cali_info.use_nozzle_volume_type   = false;
-            cali_info.full_table_unfiltered    = true;
-            CalibUtils::emit_get_PA_calib_infos(cali_info);
+            CalibUtils::emit_get_PA_calib_infos();
         }
     }
 }
@@ -756,7 +749,7 @@ void PressureAdvanceWizard::on_cali_start()
             }
 
             X1CCalibInfos::X1CCalibInfo calib_info;
-            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id, calib_info.tray_id);
+            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id);
             calib_info.extruder_id          = preset_page->get_extruder_id_by_tray_id(item.first);
             calib_info.extruder_type        = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type   = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
@@ -792,15 +785,14 @@ void PressureAdvanceWizard::on_cali_start()
                 return;
             }
 
-            int selected_tray_id = 0;
             CalibInfo calib_info;
             calib_info.dev_id            = curr_obj->get_dev_id();
-            get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
+            get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id);
             calib_info.extruder_id       = preset_page->get_extruder_id_by_tray_id(selected_filaments.begin()->first);
             calib_info.extruder_type     = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
             calib_info.nozzle_diameter    = preset_page->get_nozzle_diameter(calib_info.extruder_id);
-            calib_info.select_ams         = std::to_string(selected_tray_id);
+            calib_info.select_ams         = std::to_string(selected_filaments.begin()->first);
             Preset *preset               = selected_filaments.begin()->second;
             Preset * temp_filament_preset = new Preset(preset->type, preset->name + "_temp");
             temp_filament_preset->config = preset->config;
@@ -876,16 +868,15 @@ void PressureAdvanceWizard::on_cali_start()
                 continue;
             }
 
-            int       selected_tray_id = 0;
             CalibInfo calib_info;
             calib_info.dev_id = curr_obj->get_dev_id();
-            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
+            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id);
             calib_info.index              = preset_page->get_index_by_tray_id(item.first);
             calib_info.extruder_id        = preset_page->get_extruder_id_by_tray_id(item.first);
             calib_info.nozzle_diameter    = preset_page->get_nozzle_diameter(calib_info.extruder_id);
             calib_info.extruder_type      = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
-            calib_info.select_ams         = std::to_string(selected_tray_id);
+            calib_info.select_ams         = std::to_string(item.first);
             Preset *preset                = item.second;
             Preset *temp_filament_preset  = new Preset(preset->type, preset->name + "_temp");
             temp_filament_preset->config  = preset->config;
@@ -1275,8 +1266,7 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
             }
 
             X1CCalibInfos::X1CCalibInfo calib_info;
-            calib_info.tray_id          = item.first;
-            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id, calib_info.tray_id);
+            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id);
             calib_info.extruder_id      = preset_page->get_extruder_id_by_tray_id(item.first);
             calib_info.extruder_type    = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
@@ -1330,9 +1320,8 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
         }
 
         if (!selected_filaments.empty()) {
-            int selected_tray_id  = 0;
-            get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
-            calib_info.select_ams         = std::to_string(selected_tray_id);
+            get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id);
+            calib_info.select_ams         = std::to_string(selected_filaments.begin()->first);
             calib_info.extruder_id = preset_page->get_extruder_id_by_tray_id(selected_filaments.begin()->first);
             if (from_page == FlowRatioCaliSource::FROM_COARSE_PAGE) {
                 // The fine pass must run on the extruder the coarse pass used. The cache records it;
@@ -1754,9 +1743,8 @@ void MaxVolumetricSpeedWizard::on_cali_start()
     calib_info.params = params;
     calib_info.dev_id = curr_obj->get_dev_id();
     if (!selected_filaments.empty()) {
-        int selected_tray_id = 0;
-        get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
-        calib_info.select_ams     = std::to_string(selected_tray_id);
+        get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id);
+        calib_info.select_ams     = std::to_string(selected_filaments.begin()->first);
         calib_info.extruder_id        = preset_page->get_extruder_id_by_tray_id(selected_filaments.begin()->first);
         calib_info.extruder_type      = preset_page->get_extruder_type(calib_info.extruder_id);
         calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);

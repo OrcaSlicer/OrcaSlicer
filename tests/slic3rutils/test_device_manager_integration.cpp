@@ -1961,7 +1961,6 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
          }, R"(0 {"print":{"ams_id":0,"cols":["FF0000FF","00FF00FF"],"command":"ams_filament_setting","ctype":1,"nozzle_temp_max":230,"nozzle_temp_min":190,"sequence_id":"#","setting_id":"GFSA00","slot_id":3,"tray_color":"FF0000FF","tray_id":3,"tray_info_idx":"GFA00","tray_type":"PLA"}})"},
         {"ams_control", [](MachineObject& m) { return m.command_ams_control("pause"); }, R"(0 {"print":{"command":"ams_control","param":"pause","sequence_id":"#"}})"},
         {"auto_stop_ams_dry", [](MachineObject& m) { return m.command_ams_drying_stop(); }, R"(0 {"print":{"command":"auto_stop_ams_dry","sequence_id":"#"}})"},
-        {"extrusion_cali", [](MachineObject& m) { return m.command_start_extrusion_cali(2, 220, 60, 21.5f, "GFSA00"); }, R"(0 {"print":{"bed_temp":60,"command":"extrusion_cali","max_volumetric_speed":21.5,"nozzle_temp":220,"sequence_id":"#","tray_id":2}})"},
         {"print_speed", [](MachineObject& m) { return m.command_set_printing_speed(SPEED_LEVEL_SILENCE); }, R"(0 {"print":{"command":"print_speed","param":"1","sequence_id":"#"}})"},
         {"print_option auto_recovery", [](MachineObject& m) { return m.command_set_printing_option(true); }, R"(0 {"print":{"auto_recovery":true,"command":"print_option","option":1,"sequence_id":"#"}})"},
         {"print_option nozzle_blob_detect", [](MachineObject& m) { return m.command_nozzle_blob_detect(true); }, R"(0 {"print":{"command":"print_option","nozzle_blob_detect":true,"sequence_id":"#"}})", [](MachineObject& m) { report_capabilities(m, R"({"flags":{"support_nozzle_blob_detect":true}})"); }},
@@ -2887,7 +2886,6 @@ TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceMa
     rig.report(0, h2c_report());
 
     CHECK_FALSE(object.is_opcp());
-    CHECK(object.is_enable_np);
 
     const DevExtderSystem& tools = *object.GetExtderSystem();
     REQUIRE(tools.GetTotalExtderCount() == 2);
@@ -2917,7 +2915,6 @@ TEST_CASE("A Bambu A2L's report is read in Bambu's format as before", "[DeviceMa
     rig.report(0, a2l_report());
     rig.report(0, a2l_report());
 
-    CHECK(object.is_enable_np);
     REQUIRE(object.GetExtderSystem()->GetTotalExtderCount() == 1);
     CHECK(object.GetNozzleSystem()->GetExtNozzles().size() == 1);
 
@@ -2942,7 +2939,6 @@ TEST_CASE("The Moonraker agent's gapped tool block is read through the marker pa
     rig.report(0, report);
 
     CHECK_FALSE(object.is_opcp());
-    CHECK(object.is_enable_np);
     const DevExtderSystem& tools = *object.GetExtderSystem();
     REQUIRE(tools.GetTotalExtderCount() == 2);
     // Tools are listed in report order; the second keeps its Klipper number.
@@ -3343,8 +3339,7 @@ TEST_CASE("Automatic mapping offers an OPCP tool's spool holder beside the unit 
     rig.report(0, device_fields(opcp_tools(1)) + "," + slot_group({{0, 4}}));
 
     // The print dialog's options for a one-tool printer that prints from its unit.
-    CHECK(GUI::auto_mapping_offers_external_spool(&object, true));
-    const std::vector<bool> options = {false, true, false, GUI::auto_mapping_offers_external_spool(&object, true)};
+    const std::vector<bool> options = {false, true, false, true};
 
     FilamentInfo petg;
     petg.id    = 1;
@@ -3403,17 +3398,6 @@ TEST_CASE("A unit plugged in, moved or removed shows as the printer's pushed man
     CHECK(unit("1")->GetTrays().size() == 6);
     CHECK(object.opcp_load_tool(1, 0) < 0);
     CHECK(unit("0")->GetBindedExtruderSet() == std::set<int>{1});
-}
-
-TEST_CASE("The slot picker filters by tool on every printer", "[DeviceManager][OPCP]")
-{
-    using Slic3r::GUI::manual_mapping_filters_by_tool;
-    StatusRig opcp;
-    // One tool, a one-tool report of more than 15 included, and two tools.
-    CHECK(manual_mapping_filters_by_tool(opcp.object, 1, 1));
-    CHECK(manual_mapping_filters_by_tool(opcp.object, 2, 2));
-    CHECK(manual_mapping_filters_by_tool(opcp.object, 3, 3));
-    CHECK(manual_mapping_filters_by_tool(opcp.object, 2, 3));
 }
 
 TEST_CASE("An OPCP printer's fan controls come from its manifest's fan flags and the current tool's part_fan", "[DeviceManager][OPCP]")
@@ -3825,8 +3809,6 @@ TEST_CASE("The loading tool's star tells a spool-holder load from an unload", "[
     CHECK(loading->GetExtId() == 1);
     CHECK(object.is_opcp_spool_holder(std::stoi(loading->GetSlotTarget().ams_id)));
     CHECK(loading->GetSlotTarget().slot_id != "255");
-    // The current tool's own target reads as an unload, which is why the step panel asks the loading tool.
-    CHECK(object.is_target_slot_unload());
 }
 
 TEST_CASE("A file in the printer's storage is not printed while a job is loaded", "[DeviceManager][OPCP]")
@@ -4021,11 +4003,7 @@ TEST_CASE("An OPCP calibration history reply is taken only when its result is no
     MachineObject& object = *rig.object;
     object.cali_version   = 3;
     auto history_read     = [&](const std::string& outcome) {
-        PACalibExtruderInfo info;
-        info.nozzle_diameter        = 0.4f;
-        info.use_extruder_id        = false;
-        info.use_nozzle_volume_type = false;
-        REQUIRE(object.command_get_pa_calibration_tab(info) == 0);
+        REQUIRE(object.command_get_opcp_pa_table() == 0);
         // The history's read is the whole table's, whichever diameter it shows.
         CHECK_FALSE(rig.agent->published_message["print"].contains("nozzle_diameter"));
         pa_table_reply(object, rig.agent->published_message["print"]["sequence_id"], "0.4", outcome + R"(,"filaments":[])");
@@ -4221,7 +4199,6 @@ TEST_CASE("An OPCP printer is sent calibration entries by slot pair, and never t
 
     X1CCalibInfos flow;
     X1CCalibInfos::X1CCalibInfo slot;
-    slot.tray_id         = 6;
     slot.ams_id          = 1;
     slot.slot_id         = 2;
     slot.nozzle_diameter = 0.4f;
@@ -4241,12 +4218,12 @@ TEST_CASE("An OPCP printer is sent calibration entries by slot pair, and never t
 
     // The calibration pages key an OPCP box slot by its pair, so a lane past the fourth stays apart
     // from the next unit's first, and a spool holder by its own id.
-    int ams_id = -1, slot_id = -1, tray_id = -1;
-    GUI::get_tray_ams_and_slot_id(&object, opcp_slot_key(0, 4), ams_id, slot_id, tray_id);
+    int ams_id = -1, slot_id = -1;
+    GUI::get_tray_ams_and_slot_id(&object, opcp_slot_key(0, 4), ams_id, slot_id);
     CHECK(std::make_pair(ams_id, slot_id) == std::make_pair(0, 4));
-    GUI::get_tray_ams_and_slot_id(&object, opcp_slot_key(1, 0), ams_id, slot_id, tray_id);
+    GUI::get_tray_ams_and_slot_id(&object, opcp_slot_key(1, 0), ams_id, slot_id);
     CHECK(std::make_pair(ams_id, slot_id) == std::make_pair(1, 0));
-    GUI::get_tray_ams_and_slot_id(&object, 254, ams_id, slot_id, tray_id);
+    GUI::get_tray_ams_and_slot_id(&object, 254, ams_id, slot_id);
     CHECK(std::make_pair(ams_id, slot_id) == std::make_pair(254, 0));
 }
 
@@ -4294,7 +4271,6 @@ TEST_CASE("An OPCP pressure-advance entry is deleted and edited under the tool a
     PACalibIndexInfo index;
     index.cali_idx           = entry.cali_idx;
     index.extruder_id        = entry.extruder_id;
-    index.nozzle_volume_type = entry.nozzle_volume_type;
     index.nozzle_id          = entry.nozzle_id;
     index.nozzle_diameter    = entry.nozzle_diameter;
     index.filament_id        = entry.filament_id;
@@ -4689,7 +4665,6 @@ TEST_CASE("An OPCP printer's fans are offered by its manifest alone, never by st
     };
     // Before a manifest only the tool's part-cooling fan is offered, whatever status says.
     rig.report(0, R"("support_aux_fan":true,"support_chamber_fan":true)");
-    CHECK_FALSE(fan.GetSupportAuxFanData());
     fan.PrepareFanControls();
     CHECK(parts() == std::set<int>{int(AIR_FUN::FAN_COOLING_0_AIRDOOR)});
 
@@ -8176,7 +8151,6 @@ TEST_CASE("Rejected native tool block retains tools and does not fall through to
     CHECK(object.GetExtderSystem()->GetExtderById(0)->HasFilamentInExt());
     CHECK(object.GetExtderSystem()->GetExtderById(0)->GetFilamBackup() == std::vector<int>{1, 2});
     CHECK(object.hw_switch_state == 1);
-    CHECK(object.is_filament_at_extruder());
 
     // A later valid canonical block replaces the tools normally.
     rig.report_fields(0, json::parse("{" + device_fields(opcp_tools(2, 1)) + "}"));

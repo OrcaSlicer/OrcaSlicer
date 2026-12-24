@@ -150,20 +150,6 @@ enum class AMSCanType : int {
     AMS_CAN_TYPE_VIRTUAL,
 };
 
-enum FilamentStep {
-    STEP_IDLE,
-    STEP_HEAT_NOZZLE,
-    STEP_CUT_FILAMENT,
-    STEP_PULL_CURR_FILAMENT,
-    STEP_PUSH_NEW_FILAMENT,
-    STEP_GRAB_NEW_FILAMENT,
-    STEP_PURGE_OLD_FILAMENT,
-    STEP_CONFIRM_EXTRUDED,
-    STEP_CHECK_POSITION,
-    STEP_COUNT,
-};
-
-
 enum FilamentStepType {
     STEP_TYPE_LOAD      = 0,
     STEP_TYPE_UNLOAD    = 1,

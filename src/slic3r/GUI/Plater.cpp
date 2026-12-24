@@ -7294,15 +7294,11 @@ void Sidebar::on_bed_type_change(BedType bed_type)
  *
  * Return Value:
  * - Map key encoding:
- *   - Bambu virtual trays: 0x10000 + vt_tray.id for the leading slot, vt_tray.id for the others.
- *     Bambu's fixed pair is 255 (main) / 254 (secondary).
- *   - Bambu AMS trays: 0x10000 + (ams_id * 4 + slot_id) (main extruder), or (ams_id * 4 + slot_id) (secondary)
- *   - Generic (non-Bambu) trays carry no 0x10000 offset: every external slot keeps its own virtual
- *     tray id (255 -> extruder 0, 254 -> 1, ...), and their units are not four slots wide, so their
- *     trays index by a cumulative lane count across units instead of ams_id * 4 + slot_id
- *   - The 0x10000 flag indicates the main/right extruder (Bambu only)
- * - Map value: DynamicPrintConfig with filament properties (id, type, color, etc.). A generic
- *   (non-Bambu) value also carries device_tray_extruder_id, the device tool the slot belongs to.
+ *   - Virtual trays: their own virtual tray id (255 -> extruder 0, 254 -> 1, ...), plus 0x10000 for
+ *     the leading slot while a Bambu preset is selected
+ *   - AMS trays: opcp_slot_key(ams_id, slot_id)
+ * - Map value: DynamicPrintConfig with filament properties (id, type, color, etc.). Without a Bambu
+ *   preset it also carries device_tray_extruder_id, the device tool the slot belongs to.
  *
  * @param obj The MachineObject representing the connected printer (nullable)
  * @return Map of tray indices to filament configurations

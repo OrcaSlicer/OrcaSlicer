@@ -42,7 +42,7 @@ public:
     void ResetPAResult();
 
     /* calib history */
-    int RequestPAHistory(const PACalibExtruderInfo &calib_info);
+    int RequestPAHistory();
     CalibStatus GetPAHistoryStatus() const {return m_pa_table_status;}
     bool IsPAHistoryReady() const { return m_pa_table_status == CalibStatus::FINISHED;}
     void ResetPAHistory();

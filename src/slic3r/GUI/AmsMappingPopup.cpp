@@ -932,8 +932,6 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
 
      std::string amp_pt = wxGetApp().preset_bundle->printers.get_edited_preset().get_printer_type(wxGetApp().preset_bundle);
      m_single_tip_text = _L("Please select from the following filaments");
-     m_left_tip_text = wxString::Format(_L("Select filament that installed to the %s"),
-         _L(DevPrinterConfigUtil::get_toolhead_display_name(amp_pt, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)));
      m_right_tip_text = wxString::Format(_L("Select filament that installed to the %s"),
          _L(DevPrinterConfigUtil::get_toolhead_display_name(amp_pt, MAIN_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)));
 
@@ -941,7 +939,6 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
      m_left_tips->SetForegroundColour(StateColor::darkModeColorFor("0x262E30"));
      m_left_tips->SetBackgroundColour(StateColor::darkModeColorFor("0xFFFFFF"));
      m_left_tips->SetFont(::Label::Body_13);
-     m_left_tips->SetLabel(m_left_tip_text);
      m_left_first_text_panel->SetSizer(m_sizer_ams_left_horizonal);
 
      m_sizer_ams_left->Add(m_left_first_text_panel, 0, wxEXPAND | wxBOTTOM | wxTOP , FromDIP(8));
@@ -1140,7 +1137,6 @@ std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(MachineObject* obj)
             DevAmsTray* tray_data = tray_iter->second;
             TrayData    td;
 
-            td.id = ams_indx * AMS_TOTAL_COUNT + atoi(tray_data->id.c_str());
             const auto slot = std::make_pair(ams_indx, atoi(tray_data->id.c_str()));
             const auto found = std::find_if(tray_map.begin(), tray_map.end(),
                 [&slot](const auto& entry) { return entry.second == slot; });
@@ -1269,8 +1265,7 @@ void AmsMapingPopup::on_left_down(wxMouseEvent &evt)
             if (item->m_tray_data.type == TrayType::EMPTY && !m_mapping_from_multi_machines) return;
             if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC && devPrinterUtil::IsVirtualSlot(item->m_ams_id)) return;
 
-            if ((m_show_type == ShowType::LEFT && item->GetParent()->GetName() == "left") ||
-                (m_show_type == ShowType::RIGHT && item->GetParent()->GetName() == "right") ||
+            if ((m_show_type == ShowType::RIGHT && item->GetParent()->GetName() == "right") ||
                 m_show_type == ShowType::LEFT_AND_RIGHT ||
                 m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
                 item->send_event(m_current_filament_id);
