@@ -35,6 +35,8 @@ set(lisbslic3r_sources
     Algorithm/LineSplit.hpp
     Algorithm/RegionExpansion.cpp
     Algorithm/RegionExpansion.hpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
     AnyPtr.hpp
     AppConfig.cpp
     AppConfig.hpp
@@ -122,6 +124,7 @@ set(lisbslic3r_sources
     CustomGCode.hpp
     CutUtils.cpp
     CutUtils.hpp
+    DropOldestQueue.hpp
     PathCut.cpp
     PathCut.hpp
     EdgeGrid.cpp
@@ -169,6 +172,8 @@ set(lisbslic3r_sources
     Fill/FillConcentric.hpp
     Fill/FillSpiralInset.cpp
     Fill/FillSpiralInset.hpp
+    Fill/FillWave.cpp
+    Fill/FillWave.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
     Fill/FillCornerSmoothing.cpp
@@ -249,6 +254,7 @@ set(lisbslic3r_sources
     Format/svg.hpp
     Format/ZipperArchiveImport.cpp
     Format/ZipperArchiveImport.hpp
+    FramePacer.hpp
     GCode/AdaptivePAInterpolator.cpp
     GCode/AdaptivePAInterpolator.hpp
     GCode/AdaptivePAProcessor.cpp
@@ -281,6 +287,7 @@ set(lisbslic3r_sources
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
     GCode/GCodeStatistics.hpp
+    GCode/OverhangMetadata.hpp
     GCode/ElegooGCodeProcessorHelper.cpp
     GCode.hpp
     GCode/PchipInterpolatorHelper.cpp
@@ -355,6 +362,8 @@ set(lisbslic3r_sources
     InstanceLock.hpp
     Int128.hpp
     KDTreeIndirect.hpp
+    LaneLayout.cpp
+    LaneLayout.hpp
     Layer.cpp
     Layer.hpp
     LayerRegion.cpp
@@ -425,6 +434,7 @@ set(lisbslic3r_sources
     PolygonTrimmer.hpp
     Polyline.cpp
     Polyline.hpp
+    PortableRandom.hpp
     PresetBundle.cpp
     PresetBundle.hpp
     PrinterBedAssets.hpp
@@ -448,6 +458,8 @@ set(lisbslic3r_sources
     MaterialType.hpp
     PrintConfig.cpp
     PrintConfig.hpp
+    PrintConfigCardinality.cpp
+    PrintConfigCardinality.hpp
     Print.cpp
     Print.hpp
     PrintObject.cpp
@@ -578,6 +590,10 @@ set(lisbslic3r_sources
     TriangleSetSampling.hpp
     TriangulateWall.cpp
     TriangulateWall.hpp
+    UpdateChannel.cpp
+    UpdateChannel.hpp
+    UpdateHandoff.cpp
+    UpdateHandoff.hpp
     utils.cpp
     Utils.hpp
     VariableWidth.cpp
@@ -590,6 +606,8 @@ set(lisbslic3r_sources
     FilamentGroupUtils.cpp
     MultiNozzleUtils.hpp
     MultiNozzleUtils.cpp
+    MachineTopology.hpp
+    MachineTopology.cpp
     GCode/ToolOrderUtils.hpp
     GCode/ToolOrderUtils.cpp
     FlushVolPredictor.hpp

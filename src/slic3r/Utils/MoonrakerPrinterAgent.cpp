@@ -9,6 +9,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
@@ -67,6 +68,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cctype>
+#include <iomanip>
 #include <ios>
 #include <functional>
 #include <exception>
@@ -347,6 +349,7 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         status_cache = nlohmann::json::object();
     }
     has_storage.store(false);
+    reports_filament_level.store(false);
     ws_last_emit_ms.store(0);
     ws_last_dispatch_ms.store(0);
     last_print_state.clear();
@@ -636,7 +639,7 @@ int MoonrakerPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
 }
 
 void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
-                                              const AmsTrayData* external_spool)
+                                              const AmsTrayData* external_spool, DevAmsType ams_type)
 {
 
     // Look up MachineObject via DeviceManager
@@ -656,6 +659,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Calculate ams_exist_bits and tray_exist_bits
     unsigned long ams_exist_bits = 0;
     unsigned long tray_exist_bits = 0;
+    bool          has_level       = false;
 
     // The filament fields of a tray, or of the external spool, that holds a spool
     const auto add_loaded_tray = [](nlohmann::json& tray_json, const AmsTrayData& tray) {
@@ -688,7 +692,13 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
 
         nlohmann::json ams_unit = nlohmann::json::object();
         ams_unit["id"] = std::to_string(ams_id);
-        ams_unit["info"] = "0002";  // treat as AMS_LITE 
+        std::ostringstream info; // hex, low nibble: AMS model, extruder 0
+        info << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(ams_type);
+        ams_unit["info"] = info.str();
+        // An AMS draws its humidity level, which otherwise defaults to the driest one with no reading behind it
+        if (ams_type == DevAmsType::AMS) {
+            ams_unit["humidity"] = "-1";
+        }
         if (const std::string name = ams_unit_name(ams_id); !name.empty()) {
             ams_unit["display_name"] = name;
         }
@@ -722,6 +732,14 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
                 if (tray->tray_info_idx.empty()) {
                     tray_json["tray_slot_placeholder"] = "1";
                 }
+
+                // Leaving the key out makes the parser store -1, which the AMS views
+                // read as "level unknown". Writing 0 would claim an empty spool.
+                if (tray->remain >= 0 && tray->remain <= 100) {
+                    tray_json["remain"] = tray->remain;
+                    tray_json["remain_measured"] = true;
+                    has_level = true;
+                }
             } else {
                 tray_json["tray_info_idx"] = "";
                 tray_json["tray_type"] = "";
@@ -744,6 +762,11 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     ams_json["ams"] = ams_array;
     ams_json["ams_exist_bits"] = ams_exist_ss.str();
     ams_json["tray_exist_bits"] = tray_exist_ss.str();
+
+    // Gates every remaining-filament display in the AMS views. Only claim the printer
+    // measures a level when at least one slot sent above reported one.
+    ams_json["calibrate_remain_flag"] = has_level;
+    reports_filament_level.store(has_level);
 
     // Wrap in the expected structure for ParseV1_0
     nlohmann::json print_json = nlohmann::json::object();
@@ -797,10 +820,19 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
 {
     std::vector<AmsTrayData> trays;
     int max_lane_index = 0;
+    // Kept because lanes without filament are dropped from trays.
+    std::vector<AmsTrayData> lanes;
     const auto source = select_moonraker_filament_data(trays, max_lane_index,
-        [this](auto& out, int& index) { return fetch_moonraker_filament_data(out, index); },
+        [this, &lanes](auto& out, int& index) {
+            const bool has_lanes = fetch_moonraker_filament_data(out, index);
+            lanes = out;
+            return has_lanes;
+        },
         [this](auto& out, int& index) { return fetch_hh_filament_info(out, index); },
         [this](auto& out, int& index) { return fetch_creality_cfs_data(out, index); });
+
+    const bool lanes_describe_printer = source == MoonrakerFilamentSource::Lanes || source == MoonrakerFilamentSource::EmptyLanes;
+    store_lane_extruders(lanes_describe_printer ? lanes : std::vector<AmsTrayData>());
 
     switch (source) {
     case MoonrakerFilamentSource::Lanes:
@@ -830,6 +862,43 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
 
     build_ams_payload((max_lane_index + 4) / 4, max_lane_index, trays);
     return true;
+}
+
+bool MoonrakerPrinterAgent::fetch_lane_filament_info()
+{
+    std::vector<AmsTrayData> lanes;
+    int                      max_lane_index = 0;
+    if (!fetch_moonraker_filament_data(lanes, max_lane_index) ||
+        std::none_of(lanes.begin(), lanes.end(), [](const AmsTrayData& lane) { return lane.has_filament; })) {
+        store_lane_extruders({});
+        return false;
+    }
+
+    store_lane_extruders(lanes);
+    build_ams_payload((max_lane_index + 4) / 4, max_lane_index, lanes);
+    return true;
+}
+
+void MoonrakerPrinterAgent::store_lane_extruders(const std::vector<AmsTrayData>& lanes)
+{
+    std::vector<int> extruder_index_of_lane;
+    for (const AmsTrayData& lane : lanes) {
+        const size_t lane_index = size_t(lane.slot_index);
+        if (lane_index >= extruder_index_of_lane.size())
+            extruder_index_of_lane.resize(lane_index + 1, -1);
+        extruder_index_of_lane[lane_index] = lane.extruder_index;
+    }
+    std::lock_guard<std::mutex> lock(lane_extruder_indices_mutex);
+    lane_extruder_indices = std::move(extruder_index_of_lane);
+}
+
+std::vector<MachineTopology::MaterialUnit> MoonrakerPrinterAgent::material_units() const
+{
+    std::lock_guard<std::mutex> lock(lane_extruder_indices_mutex);
+    if (lane_extruder_indices.empty())
+        return {};
+    // AFC's lanes form one unit whose lanes go to different tools.
+    return {lane_fed_unit(lane_extruder_indices)};
 }
 
 std::string MoonrakerPrinterAgent::trim_and_upper(const std::string& input)
@@ -1027,6 +1096,20 @@ std::string MoonrakerPrinterAgent::normalize_color_value(const std::string& colo
     return normalized;
 }
 
+// An index of a lane_data entry: AFC writes "lane" as a numeric string and "extruder_index" as a number, and documents
+// both as strings. -1 when it is missing or not a number.
+static int lane_data_index(const nlohmann::json& lane, const char* key)
+{
+    const auto index = lane.find(key);
+    if (index == lane.end())
+        return -1;
+    try {
+        return std::max(-1, std::stoi(index->is_string() ? index->get<std::string>() : index->dump()));
+    } catch (const std::exception&) {
+        return -1;
+    }
+}
+
 // Fetch filament info from moonraker database
 bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
@@ -1070,7 +1153,16 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         return false;
     }
 
-    // Expected structure: { "result": { "namespace": "lane_data", "value": { "lane1": {...}, ... } } }
+    const auto* bundle = GUI::wxGetApp().preset_bundle;
+    return parse_lane_data(json, bundle ? &bundle->filaments : nullptr, trays, max_lane_index);
+}
+
+bool MoonrakerPrinterAgent::parse_lane_data(const nlohmann::json&     json,
+                                            const PresetCollection*   filaments,
+                                            std::vector<AmsTrayData>& trays,
+                                            int&                      max_lane_index)
+{
+    // Expected structure: { "result": { "namespace": "lane_data", "value": { "T0": {...}, ... } } }
     if (!json.contains("result") || !json["result"].contains("value") || !json["result"]["value"].is_object()) {
         BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::fetch_moonraker_filament_data: Unexpected JSON structure or no lane_data found";
         return false;
@@ -1087,16 +1179,7 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         }
 
         // Extract lane index from the "lane" field (tool number, 0-based)
-        std::string lane_str = safe_json_string(lane_obj, "lane");
-        int lane_index = -1;
-        if (!lane_str.empty()) {
-            try {
-                lane_index = std::stoi(lane_str);
-            } catch (...) {
-                lane_index = -1;
-            }
-        }
-
+        const int lane_index = lane_data_index(lane_obj, "lane");
         if (lane_index < 0) {
             continue;
         }
@@ -1108,13 +1191,13 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         tray.bed_temp = safe_json_int(lane_obj, "bed_temp");
         tray.nozzle_temp = safe_json_int(lane_obj, "nozzle_temp");
         tray.has_filament = !tray.tray_type.empty();
+        tray.extruder_index = lane_data_index(lane_obj, "extruder_index");
         // A lane's filament_id goes to AMS sync as the tray id, which matches it like a Bambu tray's
         // and falls back to the material type when no compatible preset carries it. Only a string
         // counts: Happy Hare writes Spoolman's numeric filament record id under the same key.
         tray.tray_info_idx = safe_json_string(lane_obj, "filament_id");
-        auto* bundle = GUI::wxGetApp().preset_bundle;
-        if (tray.tray_info_idx.empty() && bundle)
-            tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
+        if (tray.tray_info_idx.empty() && filaments)
+            tray.tray_info_idx = filaments->filament_id_by_type(tray.tray_type);
         if (tray.tray_info_idx.empty())
             tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
 
@@ -1400,6 +1483,7 @@ void MoonrakerPrinterAgent::init_device_model(const std::string& dev_id, const A
     if (saved == machines.end() || saved->second.printer_agent_id != get_agent_info().id)
         return;
 
+    device_info.model_code = saved->second.model_code;
     const auto& printer_type = saved->second.printer_type;
     device_info.model_id = printer_type;
     device_info.model_name = printer_type;
@@ -2265,7 +2349,7 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     payload["print"]["print_error"]         = 0;
 
     // Map homed axes to bit field: X=bit0, Y=bit1, Z=bit2
-    // WARNING: Apart from the storage state below, this clears the support flags (bit 3+)
+    // WARNING: Apart from the storage state and the filament level below, this clears the support flags (bit 3+)
     // Bit 3 = 220V voltage, bit 4 = auto recovery, etc.
     // This is acceptable for Moonraker (no AMS, different feature set)
     // Every push sets the storage state twice, from "sdcard" and then from home_flag bits 8-9,
@@ -2274,6 +2358,9 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     const bool storage = has_storage.load() || !queries_free_space();
     payload["print"]["sdcard"] = storage;
     int home_flag = (storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD) << 8;
+    // Every push also sets the filament level display from bit 7, so it has to stay on here.
+    if (reports_filament_level.load())
+        home_flag |= 1 << 7;
     if (status_cache.contains("toolhead") && status_cache["toolhead"].contains("homed_axes")) {
         std::string homed = status_cache["toolhead"]["homed_axes"].get<std::string>();
         if (homed.find('X') != std::string::npos)

@@ -50,6 +50,12 @@ struct CombineFailed : std::runtime_error {
 uint64_t fnv_chain(uint64_t h, const void* data, size_t n);
 uint64_t feature_key(const CadFeature& f);
 
+// Repeat rules, one per kind of feature, behind CadDocument::repeats_of(): `a` is the earlier feature, `b` the later.
+bool same_sketch_plane(const SketchPlane& a, const SketchPlane& b);
+bool repeats_hole(const CadFeature& a, const CadFeature& b);
+bool repeats_sketch(const CadFeature& a, const CadFeature& b);
+bool repeats_extrude(const CadDocument& doc, int a, int b);
+
 // Sheet metal
 SheetMetal::Rule sheet_rule_of(const CadFeature& f);
 

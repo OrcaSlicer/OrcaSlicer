@@ -19,10 +19,13 @@
 #include "Flow.hpp"
 #include "Point.hpp"
 #include "PrintConfig.hpp"
+#include "MachineTopology.hpp"
+#include "FilamentGroupUtils.hpp"
 #include "Slicing.hpp"
 #include "TriangleMesh.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "GCode/ToolOrdering.hpp"
+#include "LaneLayout.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/ThumbnailData.hpp"
@@ -41,6 +44,7 @@
 #include <cmath>
 #include <algorithm>
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <map>
 #include <math.h>
@@ -514,6 +518,8 @@ public:
     static bool                 has_raft(const PrintObjectConfig &config)             { return config.raft_layers > 0; }
     static bool                 has_support_material(const PrintObjectConfig &config) { return has_support(config) || has_raft(config); }
     bool                        has_support()           const { return has_support(m_config); }
+    // Whether the supports read the walls and the infill areas: to leave out bridges or to make room for thick ones.
+    bool                        supports_depend_on_walls() const;
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
     // Checks if the model object is painted using the multi-material painting gizmo.
@@ -1251,7 +1257,7 @@ public:
     std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> get_layered_nozzle_group_result() const { return m_layered_nozzle_group_result; }
 
     // True only when the project opts into the per-layer filament selector
-    // (enable_filament_dynamic_map) in auto-for-flush mode on a multi-extruder machine. Gates the
+    // (enable_filament_dynamic_map) in auto-for-flush mode on a Bambu two-extruder machine. Gates the
     // dynamic (per-layer) regroup branch in ToolOrdering::reorder_extruders_for_minimum_flush_volume,
     // the sequential (by-object) plan stitching in Print::process, and GCode's use of the cached
     // sequential plans. No profile sets the flag, so the static grouping path (byte-identical
@@ -1271,6 +1277,21 @@ public:
     {
         m_pending_extruder_filament_info = filament_info;
         m_extruder_filament_info_pending = true;
+    }
+
+    // What the printer reports loaded at each rack hotend (the hotend's own filament, a lane or spool that feeds it, or
+    // the trays of a unit bound to it), which the Auto For Match mode matches filaments against. Two-phase like
+    // set_extruder_filament_info(). Kept by hotend, each hotend's entries in the order given (the filament feeding it
+    // first), so the same spools listed from another hotend first, as after a hotend change, are no change.
+    const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo>& get_nozzle_loaded_filament_info() const { return m_nozzle_loaded_filament_info; }
+    void set_nozzle_loaded_filament_info(std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> info)
+    {
+        std::stable_sort(info.begin(), info.end(), [](const FilamentGroupUtils::NozzleLoadedFilamentInfo &lhs,
+                                                      const FilamentGroupUtils::NozzleLoadedFilamentInfo &rhs) {
+            return lhs.nozzle_id < rhs.nozzle_id;
+        });
+        m_pending_nozzle_loaded_filament_info = std::move(info);
+        m_nozzle_loaded_filament_info_pending = true;
     }
 
     void set_geometric_unprintable_filaments(const std::vector<std::set<int>> &unprintables_filament_ids) { m_geometric_unprintable_filaments = unprintables_filament_ids; }
@@ -1325,6 +1346,8 @@ public:
     size_t                      num_print_regions() const throw() { return m_print_regions.size(); }
     const PrintRegion&          get_print_region(size_t idx) const  { return *m_print_regions[idx]; }
     const ToolOrdering&         get_tool_ordering() const { return m_wipe_tower_data.tool_ordering; }
+    // The lane layout advice of the sliced print (see LaneLayout.hpp); set once the tool ordering is final.
+    const std::optional<LaneLayoutAdvice>& lane_layout_advice() const { return m_lane_layout_advice; }
 
     //BBS: plate's origin related functions
     void set_plate_origin(Vec3d origin) { m_origin = origin; }
@@ -1384,6 +1407,42 @@ public:
     const Machine& machine() const { return m_machine; }
     void set_machine(const Machine& machine) { m_machine = machine; }
     WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
+    // The printer's multi-material hardware, built by apply() from the config and the reported capabilities. A reader
+    // keeps the pointer while it reads, because apply() swaps in a new topology when the hardware changes.
+    std::shared_ptr<const MachineTopology> topology() const { return std::atomic_load(&m_topology); }
+    // What a printer agent reports before slicing, or std::nullopt when nothing reports, as offline. Like
+    // set_extruder_filament_info(), the next apply() installs it.
+    void set_reported_capabilities(std::optional<ReportedCapabilities> reported)
+    {
+        m_pending_reported_capabilities = std::move(reported);
+        m_reported_capabilities_pending = true;
+    }
+    // Whether a printer agent reported the printer's capabilities.
+    bool reports_capabilities() const { return m_reports_capabilities.load(); }
+    // Whether the printer reports that it takes a filament_mapping when a print starts.
+    bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
+    // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
+    bool filament_map_assigns_tools() const
+    {
+        return Slic3r::filament_map_assigns_tools(*topology(), m_machine.groups_filaments_onto_nozzles(), takes_filament_mapping());
+    }
+    // Whether a toolhead changes between filaments of its own, flushing with its flush volumes in the change G-code
+    // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping or whose
+    // lanes pick its tools.
+    bool flushes_per_toolhead() const
+    {
+        return (takes_filament_mapping() || topology()->lanes_pick_tools()) && !m_config.single_extruder_multi_material.value &&
+               topology()->tools.size() > 1;
+    }
+    // The diameter and flow type of the nozzle that prints a filament (1-based), with its diameter from
+    // nozzle_diameter_for_filament(), which the line widths use.
+    NozzleKind filament_nozzle(int filament_id) const
+    {
+        const bool assigns_tools = filament_map_assigns_tools();
+        NozzleKind kind          = Slic3r::filament_nozzle(*topology(), starting_filament_map(m_config), assigns_tools, filament_id);
+        kind.diameter            = nozzle_diameter_for_filament(m_config, filament_id, assigns_tools);
+        return kind;
+    }
     CalibMode& calib_mode() { return m_calib_params.mode; }
     const CalibMode calib_mode() const { return m_calib_params.mode; }
     void set_calib_params(const Calib_Params& params);
@@ -1575,6 +1634,19 @@ private:
     // Payload handed to set_extruder_filament_info(), installed by Print::apply(). See the setter.
     std::vector<std::vector<DynamicPrintConfig>> m_pending_extruder_filament_info;
     bool                                       m_extruder_filament_info_pending { false };
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> m_nozzle_loaded_filament_info;
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> m_pending_nozzle_loaded_filament_info;
+    bool                                       m_nozzle_loaded_filament_info_pending { false };
+    std::shared_ptr<const MachineTopology>     m_topology { std::make_shared<const MachineTopology>() };
+    // Read and written by apply() only; the slicing reads the two flags after it.
+    std::optional<ReportedCapabilities>        m_reported_capabilities;
+    std::atomic<bool>                          m_reports_capabilities { false };
+    std::atomic<bool>                          m_takes_filament_mapping { false };
+    // What filament_map_assigns_tools() gave when process() last ran, which the objects are sliced with.
+    std::atomic<bool>                          m_map_assigns_tools_sliced { false };
+    // Payload handed to set_reported_capabilities(), installed by Print::apply().
+    std::optional<ReportedCapabilities>        m_pending_reported_capabilities;
+    bool                                       m_reported_capabilities_pending { false };
 
     // Logical (extruder, nozzle) grouping result, set by ToolOrdering during reorder.
     std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> m_nozzle_group_result;
@@ -1601,6 +1673,7 @@ private:
     // Following section will be consumed by the GCodeGenerator.
     ToolOrdering 							m_tool_ordering;
     WipeTowerData                           m_wipe_tower_data {m_tool_ordering};
+    std::optional<LaneLayoutAdvice>         m_lane_layout_advice;
 
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
@@ -1615,6 +1688,7 @@ private:
 
     //BBS: plate's origin
     Vec3d   m_origin {0, 0, 0};
+    Vec3d   m_applied_origin {0, 0, 0};
     // IMEX firmware-managed slice offset (plate-local primary-zone center, or zero).
     // Cache of update_imex_slice_offset(); nothing outside that function writes it.
     Vec2d   m_imex_slice_offset { Vec2d::Zero() };

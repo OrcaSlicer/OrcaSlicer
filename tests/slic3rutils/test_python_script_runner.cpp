@@ -150,6 +150,17 @@ PythonRunOutcome run_file(const std::string& path, const std::string& code, std:
     return run_python_code(request);
 }
 
+bool eventually(const std::function<bool()>& condition, double seconds)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() >= deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+
 // Evaluates `expr` outside any run and returns its value as JSON.
 json py_json(const std::string& expr)
 {
@@ -1001,22 +1012,24 @@ TEST_CASE("a stop during the in-flight wait still ends the run as cancelled", "[
     const bool        by_budget = GENERATE(false, true);
     SharedModule      shared("_late", {"in_call"});
     std::atomic<bool> stop{false};
+    std::atomic<int>  stops{0};
     FakeBridge        bridge;
     bridge.hook = [&](const std::string&, const json&) -> std::optional<json> {
         shared.set("in_call");
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the script's body ends meanwhile
         stop = true;
-        std::this_thread::sleep_for(std::chrono::seconds(2)); // ignores the cancel
+        // Ignores the cancel, and runs on after the run has called stop_calls.
+        eventually([&] { return stops > 0; }, 10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
         return json::object();
     };
     ScopedToolBridge bound(bridge);
-    int              stops = 0;
     PythonRunRequest request;
     request.code       = "import orca, threading, _late\n"
                          "threading.Thread(target=lambda: orca.host.tools.call('app_state'), daemon=True).start()\n"
                          "_late.in_call.wait(10)\n";
     request.identity   = kScriptIdentityAgent;
-    request.budget     = by_budget ? std::chrono::milliseconds(1000) : std::chrono::minutes(1);
+    request.budget     = by_budget ? std::chrono::milliseconds(500) : std::chrono::minutes(1);
     request.cancelled  = [&] { return !by_budget && stop.load(); };
     request.stop_calls = [&] { ++stops; };
     const PythonRunOutcome out = run_python_code(request);
@@ -1689,17 +1702,25 @@ TEST_CASE("Stop does not hang on a thread that ignores it", "[PythonScript][Pyth
     if (!harness.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
+    SharedModule      shared("_ignoring", {"quit"});
     std::atomic<bool> stop{false};
     std::thread       stopper([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         stop = true;
     });
+    PythonRunRequest request;
+    // The thread waits in C, where no interrupt lands, until the test lets it go.
+    request.code        = "import threading, _ignoring\nthreading.Thread(target=_ignoring.quit.wait, args=(30,)).start()\n";
+    request.identity    = kScriptIdentityAgent;
+    request.cancelled   = [&] { return stop.load(); };
+    request.stop_window = std::chrono::milliseconds(200);
     const auto             start = std::chrono::steady_clock::now();
-    const PythonRunOutcome out   = run("import threading, time\nthreading.Thread(target=time.sleep, args=(30,)).start()\n",
-                                       json::object(), std::chrono::minutes(1), [&] { return stop.load(); });
+    const PythonRunOutcome out   = run_python_code(request);
     stopper.join();
     CHECK(out.status == "cancelled");
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(15));
+    // Releases the thread, which the interpreter's shutdown would otherwise wait for.
+    shared.set("quit");
 }
 
 TEST_CASE("a stopped run's atexit functions still run and the app's state is restored", "[PythonScript][Python]")
@@ -1766,6 +1787,51 @@ TEST_CASE("a window callback of a run is refused tool calls", "[PythonScript][Py
     py::exec("import orca\ntry:\n    orca.host.tools.call('app_state')\n    error = None\nexcept RuntimeError as e:\n    error = str(e)\n", ns);
     CHECK_THAT(ns["error"].cast<std::string>(), ContainsSubstring("window callbacks"));
     CHECK(bridge.calls.empty());
+}
+
+TEST_CASE("closing a run's tools waits until a call that returned has the GIL back", "[PythonScript][Python]")
+{
+    RunnerHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    // A run that ends while one of its threads still waits for the GIL after a call lets the interpreter be finalized
+    // under that thread, which Python then ends with pthread_exit inside the GIL guard: the process aborts.
+    FakeBridge        bridge;
+    auto              scope = std::make_shared<PythonRunScope>(0, kScriptIdentityAgent, boost::filesystem::path(), &bridge);
+    std::atomic<bool> entered{false};
+    std::atomic<bool> go{false};
+    bridge.hook = [&](const std::string&, const json&) -> std::optional<json> {
+        entered = true;
+        while (!go)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return json::object();
+    };
+    std::thread caller([&] {
+        ScopedPythonRun in_run(scope, PythonRunThread::Started);
+        PythonGILState  gil;
+        py::exec("import orca\norca.host.tools.call('app_state')\n");
+    });
+    while (!entered)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    std::atomic<bool> closed{false};
+    std::thread       closer;
+    {
+        // The call returns while this thread holds the GIL, so the caller waits for it after the bridge.
+        PythonGILState gil;
+        go = true;
+        closer = std::thread([&] {
+            scope->close_tools();
+            closed = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK_FALSE(closed);
+    }
+    closer.join();
+    caller.join();
+    CHECK(closed);
+    CHECK(bridge.calls == std::vector<std::string>{"app_state"});
 }
 
 TEST_CASE("a script passes every plugin gate it can reach without an app", "[PythonScript][Python]")
@@ -2399,17 +2465,6 @@ std::string output_within(PythonSession& session, double seconds)
     return text;
 }
 
-bool eventually(const std::function<bool()>& condition, double seconds)
-{
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-    while (!condition()) {
-        if (std::chrono::steady_clock::now() >= deadline)
-            return false;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    return true;
-}
-
 PythonWork cell(std::string code, int first_line = 1, std::string source = {})
 {
     PythonWork work;
@@ -2748,9 +2803,16 @@ TEST_CASE("ending a session whose thread ignores Stop returns within its five se
     if (!harness.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
+    // The app gives a stopped session five seconds.
+    CHECK(PythonSessionRequest{}.stop_window == std::chrono::seconds(5));
+    CHECK(PythonRunRequest{}.stop_window == std::chrono::seconds(5));
+    PythonSessionRequest request = HostedSession::person_session();
+    // Still long enough that the stop below counts when the teardown starts, on a loaded machine too.
+    request.stop_window = std::chrono::seconds(1);
+
     SharedModule shared("_stubborn", {"quit"});
     {
-        HostedSession hosted;
+        HostedSession hosted(request);
         // The thread waits in C, where no interrupt lands, until the test lets it go; the atexit function loops until
         // an interrupt ends it.
         REQUIRE(run_work(hosted.session, cell("import atexit, threading, _stubborn\n"

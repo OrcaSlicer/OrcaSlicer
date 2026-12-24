@@ -660,6 +660,34 @@ public:
     // Read out the number of extruders from an active printer preset,
     // update size and content of filament_presets.
     void                        update_multi_material_filament_presets(size_t to_delete_filament_id = size_t(-1));
+
+    // Call when the edited printer has other lanes than previous_lane_feeds, the configured_lane_feeds() before the
+    // change. When lanes start to pick its toolheads, every toolhead gets the flush multiplier of the first one, unless
+    // one of the others has a value other than the 1 that resize_flush_volumes_matrix() gives a new toolhead without lanes.
+    // When the lanes no longer pick them, the others go back to 1, unless one of them differs from the first one.
+    void                        update_flush_multipliers_on_lane_change(const std::vector<int> &previous_lane_feeds);
+
+    // Multi nozzle diameter mode (mixed nozzle sizes on one plate), a project setting.
+    // Supported by printers with a hotend rack (handle_hotend_as_extruder, several rack slots).
+    bool                        supports_multi_nozzle_diameter_mode() const;
+    bool                        multi_nozzle_diameter_mode() const;
+    void                        set_multi_nozzle_diameter_mode(bool enabled);
+    // Nozzle size a filament is printed with in the mode; 0 when it follows the printer's nozzle.
+    double                      filament_nozzle_diameter(size_t filament_idx) const;
+    void                        set_filament_nozzle_diameter(size_t filament_idx, double diameter);
+    // Rebuild the project's per-slot rack (extruder_nozzle_*) from the filament sizes, see
+    // build_multi_nozzle_rack_for_filaments(). Clears the per-slot keys when the mode is off.
+    void                        update_multi_nozzle_rack();
+    // The rack read from a synced printer: the hotends actually installed. While it is set, the mode
+    // uses it instead of a rack built from the filament sizes. An empty rack clears it.
+    void                        set_synced_multi_nozzle_rack(MultiNozzleRackSlots rack);
+    bool                        has_synced_multi_nozzle_rack() const { return m_synced_multi_nozzle_rack.has_value(); }
+    // The distinct sizes of the installed hotends, smallest first; empty without a synced rack.
+    std::vector<double>         synced_multi_nozzle_diameters() const;
+    // Sizes a filament can be given: those its presets (same filament_id) were made for on this printer model,
+    // limited to a synced rack's sizes. Without such presets every size of the model is offered. Empty for a
+    // mixed slot, whose size follows its components.
+    std::vector<double>         filament_nozzle_size_options(size_t filament_idx) const;
     // Mixed-color filament slots: virtual slots realized from 2-3 physical filaments.
     bool                        is_mixed_filament(size_t idx) const;
     std::vector<size_t>         physical_filament_config_indices() const;
@@ -753,6 +781,8 @@ public:
         const std::atomic<bool>* cancel = nullptr, std::vector<std::string>* failed = nullptr);
 
 private:
+    std::optional<MultiNozzleRackSlots> m_synced_multi_nozzle_rack;
+
     // Move the presets and vendor profiles of `others` into this bundle, in one pass
     // over each collection. A preset whose name this bundle or an earlier one of
     // `others` already has is left out and listed under the bundle that repeats it.

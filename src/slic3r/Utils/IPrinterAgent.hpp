@@ -2,6 +2,7 @@
 #define __I_PRINTER_AGENT_HPP__
 
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
 // why: these extend the BAMBU_NETWORK_* return space rather than opening a new one - the value
 // flows through the same int domain callers already compare against BAMBU_NETWORK_SUCCESS.
 // They live here and not in bambu_networking.hpp because that file is a vendor header replaced
@@ -155,6 +156,11 @@ public:
     // publish funnel turns into a dialog.
     virtual int command_ams_refresh_rfid(std::string, int, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    /**
+     * Whether the printer can re-read one slot through command_ams_refresh_rfid(). The device page
+     * draws no refresh button on the slots of a printer that cannot.
+     */
+    virtual bool supports_ams_slot_refresh() const { return true; }
     virtual int command_ams_calibrate(std::string, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_ams_select_tray(std::string, std::string, int, bool)
@@ -521,6 +527,14 @@ public:
      * Populates the MachineObject's DevFilaSystem with fetched filament data.
      */
     virtual bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) { return false; }
+
+    /**
+     * Get the printer's material units and the tool each of their lanes feeds, in OPCP's shape, as last reported.
+     * A lane whose tool the printer did not report has -1 in lane_feeds.
+     *
+     * @return Empty when the printer does not report them.
+     */
+    virtual std::vector<MachineTopology::MaterialUnit> material_units() const { return {}; }
 
     /**
      * Translate one filament id across the printer boundary.

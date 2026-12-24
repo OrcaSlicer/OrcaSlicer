@@ -182,6 +182,8 @@ class Sidebar : public wxPanel
     SyncAmsInfoDialog*                      m_sync_dlg{nullptr};
 
     void update_sync_ams_btn_enable(wxUpdateUIEvent &e);
+    // Fills the printer setting "Toolhead each lane feeds" from what the printer reported with its lanes.
+    void update_lane_feeds_from_printer();
 
 public:
     enum DockingState
@@ -246,6 +248,8 @@ public:
     // BBS
     void on_bed_type_change(BedType bed_type);
     void load_ams_list(MachineObject* obj);
+    // Shows, beside each synced filament, the level its slot on the selected printer reports now.
+    void update_filament_levels();
     std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     // Synchronize Filament List from AMS: the printer's slots read again, the sync dialog where it asks, and the sync
     // with its choice (Ops::apply_ams_sync()). Returns why it did not sync, after the warning it showed the person, or
@@ -1120,10 +1124,9 @@ public:
     // re-assigns concrete volumes in the grouping dialog).
     void update_filament_volume_map(int extruder_id, int volume_type);
 
-#if ENABLE_ENVIRONMENT_MAP
-    void init_environment_texture();
-    unsigned int get_environment_texture_id() const;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // The realistic view's environment map texture, the one SETTING_OPENGL_REALISTIC_ENV_MAP names, loaded on the
+    // first call and again once another is picked; 0 when disabled or when it cannot be loaded. GL context current.
+    unsigned int get_realistic_env_map_id();
 
     const BuildVolume& build_volume() const;
 

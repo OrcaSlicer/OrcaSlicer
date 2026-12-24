@@ -1647,12 +1647,14 @@ class PresetsTest:
         self.slice(label)
 
     def flow_ratios(self, label, ratio, pattern=None):
-        """Each object's own print_flow_ratio, `ratio` of the number its name ends in, and with `pattern` its own
-        top_surface_pattern."""
+        """Each object's own print_flow_ratio, `ratio` of the number its name ends in, its own fill_multiline, 1
+        whatever the process has, and with `pattern` its own top_surface_pattern."""
         objects = self.objects()
         got = [float(self.own(i, "print_flow_ratio")) for i in range(len(objects))]
         self.t.near(f"{label}: each object's own flow ratio", got, [ratio(flow_offset(o["name"])) for o in objects],
                     0.0001)
+        self.t.equal(f"{label}: each object's own infill line count",
+                     [self.own(i, "fill_multiline") for i in range(len(objects))], ["1"] * len(objects))
         if pattern is not None:
             self.t.equal(f"{label}: each object's own top surface pattern",
                          [self.own(i, "top_surface_pattern") for i in range(len(objects))], [pattern] * len(objects))
