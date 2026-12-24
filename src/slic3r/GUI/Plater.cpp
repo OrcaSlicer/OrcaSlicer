@@ -8149,6 +8149,8 @@ struct Plater::priv
     wxString get_project_filename(const wxString& extension = wxEmptyString) const;
     wxString get_export_gcode_filename(const wxString& extension = wxEmptyString, bool only_filename = false, bool export_all = false) const;
     void set_project_filename(const wxString& filename);
+    // Where exports go by default: the project file, or a file named after the tab beside it. Empty for an unnamed project.
+    boost::filesystem::path get_export_project_path() const;
 
     // An open project. Its contents are here only while another project is shown.
     struct Project
@@ -11234,8 +11236,7 @@ fs::path Plater::priv::get_export_file_path(GUI::FileType file_type)
     fs::path output_file;
     if (file_type == FT_3MF)
         // for 3mf take the path from the project filename, if any
-        output_file = m_project_title.empty() || m_project_folder.empty() ? into_path(get_project_filename(".3mf")) :
-                                                                            m_project_folder / into_path(m_project_title + ".3mf");
+        output_file = get_export_project_path();
     else if (file_type == FT_STL) {
         if (obj_idx > 0 && obj_idx < this->model.objects.size() && selection.is_single_full_object()) {
             output_file = this->model.objects[obj_idx]->get_export_filename();
@@ -15456,6 +15457,11 @@ wxString Plater::priv::get_project_filename(const wxString& extension) const
         auto full_filename = m_project_folder / std::string((m_project_name + extension).mb_str(wxConvUTF8));
         return m_project_folder.empty() ? "" : from_path(full_filename);
     }
+}
+
+boost::filesystem::path Plater::priv::get_export_project_path() const
+{
+    return m_project_title.empty() ? into_path(get_project_filename(".3mf")) : m_project_folder / into_path(m_project_title + ".3mf");
 }
 
 wxString Plater::priv::get_export_gcode_filename(const wxString& extension, bool only_filename, bool export_all) const
@@ -21111,7 +21117,7 @@ void Plater::export_gcode(bool prefer_removable)
         if (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID)
             return;
         default_output_file = this->p->background_process.output_filepath_for_project(
-            into_path(this->p->get_project_filename(".3mf")));
+            this->p->get_export_project_path());
     } catch (const Slic3r::PlaceholderParserError &ex) {
         // Show the error with monospaced font.
         show_error(this, ex.what(), true);
@@ -21218,11 +21224,12 @@ bool Plater::export_gcode_3mf(bool export_all, const boost::filesystem::path& gi
         if (output_path.empty()) {
             // Use the project filename for all plates; retain the output filename template for a single plate.
             if (export_all) {
-                const wxString project_filename = this->get_project_filename(".3mf");
-                default_output_file = into_path(project_filename.IsEmpty() ? this->get_project_name() + ".3mf" : project_filename);
+                default_output_file = this->p->get_export_project_path();
+                if (default_output_file.empty())
+                    default_output_file = into_path(this->get_project_name() + ".3mf");
             } else {
                 default_output_file = this->p->background_process.output_filepath_for_project(
-                    into_path(this->p->get_project_filename(".3mf")));
+                    this->p->get_export_project_path());
             }
         }
     }
@@ -22693,7 +22700,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         if (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID)
             return;
         default_output_file = this->p->background_process.output_filepath_for_project(
-            into_path(this->p->get_project_filename(".3mf")));
+            this->p->get_export_project_path());
     } catch (const Slic3r::PlaceholderParserError& ex) {
         // Show the error with monospaced font.
         show_error(this, ex.what(), true);
