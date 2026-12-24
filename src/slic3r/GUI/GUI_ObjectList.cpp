@@ -227,7 +227,7 @@ ObjectList::ObjectList(wxWindow* parent) :
     Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent& event) {
         // detect the current mouse position here, to pass it to list_manipulation() method
         // if we detect it later, the user may have moved the mouse pointer while calculations are performed, and this would mess-up the HitTest() call performed into list_manipulation()
-        if (!GetScreenRect().Contains(get_mouse_state().GetPosition())) {
+        if (!GetScreenRect().Contains(get_widget_mouse_state().GetPosition())) {
             return;
         }
 #ifndef __WXOSX__
@@ -255,7 +255,7 @@ ObjectList::ObjectList(wxWindow* parent) :
 		// Workaround for entering the column editing mode on Windows. Simulate keyboard enter when another column of the active line is selected.
 		int new_selected_column = -1;
 #endif //__WXMSW__
-        if (Slic3r::GUI::get_key_state(WXK_SHIFT))
+        if (Slic3r::GUI::get_widget_key_state(WXK_SHIFT))
         {
             wxDataViewItemArray sels;
             GetSelections(sels);
@@ -5749,7 +5749,7 @@ bool ObjectList::check_last_selection(wxString& msg_str)
     if (!m_last_selected_item)
         return true;
 
-    const bool is_shift_pressed = Slic3r::GUI::get_key_state(WXK_SHIFT);
+    const bool is_shift_pressed = Slic3r::GUI::get_widget_key_state(WXK_SHIFT);
 
     /* We can't mix Volumes, Layers and Objects/Instances.
      * So, show information about it

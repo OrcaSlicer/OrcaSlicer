@@ -41,9 +41,9 @@ wxColour DevAmsTray::decode_color(const std::string &color)
 {
     std::array<int, 4> ret = {0, 0, 0, 0};
     // The printer sends "RRGGBBAA"; colours picked in the send dialog are stored as "#RRGGBBAA".
-    const bool         hash = !color.empty() && color[0] == '#';
-    const char *       c    = color.data() + (hash ? 1 : 0);
-    if (color.size() - (hash ? 1 : 0) == 8) {
+    const size_t       skip = (!color.empty() && color[0] == '#') ? 1 : 0;
+    const char *       c    = color.data() + skip;
+    if (color.size() - skip == 8) {
         for (size_t j = 0; j < 4; ++j) {
             int digit1 = _hex_digit_to_int(*c++);
             int digit2 = _hex_digit_to_int(*c++);
