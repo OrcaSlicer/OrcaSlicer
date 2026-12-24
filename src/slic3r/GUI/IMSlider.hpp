@@ -99,10 +99,10 @@ public:
 
     CustomGCode::Info GetTicksValues() const;
     // The codes by layer index (tick), as the menus show them.
-    const std::set<TickCode>& GetTicks() const { return m_ticks.ticks; }
+    const std::multiset<TickCode>& GetTicks() const { return m_ticks.ticks; }
     void SetTicksValues(const CustomGCode::Info &custom_gcode_per_print_z);
     // Moves slider: the codes by move.
-    void SetTicks(std::set<TickCode> ticks) { m_ticks.ticks = std::move(ticks); }
+    void SetTicks(std::multiset<TickCode> ticks) { m_ticks.ticks = std::move(ticks); }
     // Layers slider: the codes inside layers, part of its ticks' values. The moves slider shows and edits them.
     const std::vector<CustomGCode::Item>& GetInLayerCodes() const { return m_in_layer_codes; }
     void SetInLayerCodes(std::vector<CustomGCode::Item> codes) { m_in_layer_codes = std::move(codes); }
@@ -176,7 +176,8 @@ public:
 
     // The menus' tick edits, on the layer `tick` or, with -1, on the active thumb's as the menus do. Each
     // raises the event that hands the ticks to the plater at the next frame. add_code_as_tick returns
-    // whether the ticks changed; on a layer that holds a code it can only turn that code into a filament change.
+    // whether the ticks changed; on a layer that holds a code it can only switch or add the filament change.
+    // Of several codes of one type on a layer, the edits change the last. delete_tick deletes only the code given.
     void add_custom_gcode(std::string custom_gcode, int tick = -1);
     bool add_code_as_tick(CustomGCode::Type type, int selected_extruder = -1, int tick = -1);
     void delete_tick(const TickCode& tick);
@@ -190,7 +191,8 @@ protected:
     void render_input_custom_gcode(std::string custom_gcode = ""); //menu
     void render_menu();
     void render_add_menu(); //menu
-    void render_edit_menu(const TickCode& tick); //menu
+    void render_edit_menu(int tick); //menu
+    void render_edit_menu_items(const TickCode& tick, bool can_edit); //menu
     void draw_background_and_groove(const ImRect& bg_rect, const ImRect& groove);
     void draw_colored_band(const ImRect& groove, const ImRect& slideable_region);
     // Outlined for a code inside the layer, filled for one before it.
@@ -214,7 +216,7 @@ private:
     // A box from its distances to the groove's centre line and its span along the groove.
     ImRect get_box_on_groove(const ImRect& groove, float across_min, float across_max, float along_min, float along_max) const;
 
-    std::string get_color_for_tool_change_tick(std::set<TickCode>::const_iterator it) const;
+    std::string get_color_for_tool_change_tick(std::multiset<TickCode>::const_iterator it) const;
     // Get active extruders for tick.
     // Means one current extruder for not existing tick OR
     // 2 extruders - for existing tick (extruder before ToolChangeCode and extruder of current existing tick)

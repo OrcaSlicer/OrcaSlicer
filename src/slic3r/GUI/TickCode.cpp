@@ -126,7 +126,7 @@ bool TickCodeInfo::add_tick(const int tick, Type type, const int extruder, doubl
     return true;
 }
 
-bool TickCodeInfo::edit_tick(std::set<TickCode>::iterator it, double print_z)
+bool TickCodeInfo::edit_tick(std::multiset<TickCode>::iterator it, double print_z)
 {
     std::string edited_value;
     //TODO
@@ -154,8 +154,7 @@ bool TickCodeInfo::edit_tick(std::set<TickCode>::iterator it, double print_z)
         changed_tick.extra = edited_value;
     }
 
-    ticks.erase(it);
-    ticks.emplace(changed_tick);
+    replace_tick(it, changed_tick);
 
     return true;
 }
@@ -167,13 +166,12 @@ void TickCodeInfo::switch_code(Type type_from, Type type_to)
             TickCode tick = *it;
             tick.type     = type_to;
             tick.extruder = 1;
-            ticks.erase(it);
-            it = ticks.emplace(tick).first;
+            it = replace_tick(it, tick);
         } else
             ++it;
 }
 
-bool TickCodeInfo::switch_code_for_tick(std::set<TickCode>::iterator it, Type type_to, const int extruder)
+bool TickCodeInfo::switch_code_for_tick(std::multiset<TickCode>::iterator it, Type type_to, const int extruder)
 {
     const std::string color = get_color_for_tick(*it, type_to, extruder);
     if (color.empty()) return false;
@@ -183,10 +181,14 @@ bool TickCodeInfo::switch_code_for_tick(std::set<TickCode>::iterator it, Type ty
     changed_tick.extruder = extruder;
     changed_tick.color    = color;
 
-    ticks.erase(it);
-    ticks.emplace(changed_tick);
+    replace_tick(it, changed_tick);
 
     return true;
+}
+
+std::multiset<TickCode>::iterator TickCodeInfo::replace_tick(std::multiset<TickCode>::iterator it, const TickCode& code)
+{
+    return ticks.emplace_hint(ticks.erase(it), code);
 }
 
 void TickCodeInfo::erase_all_ticks_with_code(Type type)
@@ -208,5 +210,14 @@ bool TickCodeInfo::has_tick_with_code(Type type)
 }
 
 bool TickCodeInfo::has_tick(int tick) { return ticks.find(TickCode{tick}) != ticks.end(); }
+
+std::multiset<TickCode>::iterator TickCodeInfo::find_last(int tick, Type type)
+{
+    const auto [first, last] = ticks.equal_range(TickCode{tick});
+    for (auto it = last; it != first;)
+        if ((--it)->type == type) return it;
+
+    return ticks.end();
+}
 
 }}

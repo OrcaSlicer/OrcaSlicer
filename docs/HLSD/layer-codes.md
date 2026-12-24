@@ -22,8 +22,9 @@ G-code, the filament of a filament change, and the height of its layer's top.
 The height is the whole place. It is not a layer number, so a code stays at its height when the layer height changes. A pause or a
 G-code runs before the layer nearest to it, and a filament change counts from the first layer whose top is at or above it.
 
-A layer holds one code on the slider, and the export runs one pause or G-code before a layer: the last one, when a new layer height
-brings two of them to the same layer.
+The menus add one code to a layer, but a layer can hold more: a project can store several at one height, and a new layer height can
+bring those of neighboring layers together. The slider keeps them all, in their order. The export runs one pause or G-code and one
+filament change before a layer, the last of each.
 
 ### Inside a layer
 

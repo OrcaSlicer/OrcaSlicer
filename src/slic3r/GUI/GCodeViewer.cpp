@@ -3445,7 +3445,7 @@ std::vector<libvgcode::CodePlace> GCodeViewer::layer_code_places(uint32_t layer)
 
 void GCodeViewer::show_codes_on_moves_slider()
 {
-    std::set<TickCode>         ticks;
+    std::multiset<TickCode>    ticks;
     const std::vector<double>& moves     = m_moves_slider->GetSliderValues(); // one past the last vertex of each move
     const std::vector<double>  layers_zs = m_layers_slider->GetInLayerCodes().empty() ? std::vector<double>() : get_layers_zs();
     for (const CustomGCode::Item& code : m_layers_slider->GetInLayerCodes()) {
