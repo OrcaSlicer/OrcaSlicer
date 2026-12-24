@@ -18,6 +18,7 @@
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include <wx/panel.h>
+#include <wx/scrolwin.h>
 #include <vector>
 #include <utility>
 #include <unordered_set>
@@ -340,7 +341,13 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
     brand_title->SetFont(Label::Head_14);
     left_title_sizer->Add(brand_title, 0, wxALIGN_CENTER);
     grid_sizer->Add(left_title_sizer);
-    grid_sizer->AddSpacer(COLUMN_GAP);
+    grid_sizer->AddSpacer(COLUMN_GAP / 2);
+
+    // Only the results scroll sideways, so the row titles and the rest of the page stay in place.
+    auto results_window = new wxScrolledWindow(m_grid_panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL);
+    results_window->SetBackgroundColour(*wxWHITE);
+    results_window->SetScrollRate(COLUMN_GAP, 0);
+    auto results_sizer = new wxBoxSizer(wxHORIZONTAL);
 
     m_is_all_failed = true;
     bool part_failed = false;
@@ -373,21 +380,21 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         }
 
         wxBoxSizer* column_data_sizer = new wxBoxSizer(wxVERTICAL);
-        auto tray_title = new Label(m_grid_panel, "");
+        auto tray_title = new Label(results_window, "");
         tray_title->SetFont(Label::Head_14);
         // the widgets and saved rows keep the printer's tray id; the preset lookups use the wizard's
         const int preset_tray_id = m_obj->is_support_new_auto_cali_method ? get_result_tray_id(item, m_obj) : item.tray_id;
         tray_title->SetLabel(get_result_title(preset_tray_id, m_obj));
 
-        auto k_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
-        auto n_value = new GridTextInput(m_grid_panel, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::N, item.extruder_id);
+        auto k_value = new GridTextInput(results_window, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
+        auto n_value = new GridTextInput(results_window, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::N, item.extruder_id);
         k_value->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
         n_value->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
-        auto k_value_failed = new Label(m_grid_panel, _L("Failed"));
-        auto n_value_failed = new Label(m_grid_panel, _L("Failed"));
+        auto k_value_failed = new Label(results_window, _L("Failed"));
+        auto n_value_failed = new Label(results_window, _L("Failed"));
 
-        auto comboBox_tray_name = new GridComboBox(m_grid_panel, CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, item.extruder_id);
-        auto tray_name_failed = new Label(m_grid_panel, " - ");
+        auto comboBox_tray_name = new GridComboBox(results_window, CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, item.extruder_id);
+        auto tray_name_failed = new Label(results_window, " - ");
         wxArrayString selections;
         static std::vector<PACalibResult> filtered_results;
         filtered_results.clear();
@@ -462,12 +469,20 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
             set_edit_mode("failed");
         }
 
-        grid_sizer->Add(column_data_sizer);
-        grid_sizer->AddSpacer(COLUMN_GAP);
+        results_sizer->Add(column_data_sizer, 0, wxLEFT, results_sizer->IsEmpty() ? 0 : COLUMN_GAP);
     }
+
+    results_window->SetSizer(results_sizer);
+    const wxSize results_size = results_sizer->CalcMin();
+    const int results_max_width = MIN_CALIBRATION_PAGE_WIDTH - grid_sizer->CalcMin().GetWidth();
+    results_window->SetMinSize({ std::min(results_size.GetWidth(), results_max_width), results_size.GetHeight() });
+    grid_sizer->Add(results_window);
 
     m_grid_panel->SetSizer(grid_sizer, true);
     m_grid_panel->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {
+        SetFocusIgnoringChildren();
+        });
+    results_window->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {
         SetFocusIgnoringChildren();
         });
 
@@ -1420,9 +1435,6 @@ bool CalibrationPASavePage::Show(bool show) {
         if (curr_obj) {
             show_panels(m_cali_method, curr_obj->get_printer_series());
             sync_cali_result(curr_obj);
-            // The page has a fixed minimum width, which hides the columns past the fourth. Grow it to fit the results, so
-            // the wizard's scrolled window can scroll to them.
-            SetMinSize({ std::max(MIN_CALIBRATION_PAGE_WIDTH, m_top_sizer->CalcMin().GetWidth()), -1 });
         }
     }
     return wxPanel::Show(show);
