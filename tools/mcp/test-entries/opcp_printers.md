@@ -371,11 +371,11 @@ reads `sent()` and `answer()` from its own mark, and waits 30 s for its state.
     nozzle and bed targets 0, `ctt` 0, `fan_gear` 1710592, `homed_axes` `""`; `printer_status` targets 0, `fans`
     `{part: 0, aux: 10, chamber: 10}`, `homed_axes` `""`, `state` `IDLE`.
 14. Console *(feature in progress)*: *Console* in the Control header opens the window "G-code Console", with *Hide
-    temperatures* on and *Show source* off; a line is typed in its `console_input` and sent with *Send*, and its
-    `console_output` shows it as "<time> >  <line>". `M115`: `print.gcode_line` `{param: "M115\n"}`, answered 0; the
-    reply is a plain ack and adds nothing to the log. `M999`: `{param: "M999\n"}`, answered 0. `G1 X10` on the unhomed printer:
-    answered -4 "Must home axis first", which the console shows as "<time> !! The printer refused the command: Must
-    home axis first".
+    temperatures* and *Show source* on; a line is typed in its `console_input` and sent with *Send*, and its
+    `console_output` shows it as "<time>  >   client <column padding><line>". `M115`: `print.gcode_line`
+    `{param: "M115\n"}`, answered 0; the reply is a plain ack and adds nothing to the log. `M999`: `{param: "M999\n"}`,
+    answered 0. `G1 X10` on the unhomed printer: answered -4 "Must home axis first", which the console shows as
+    "<time>  !! <column padding>The printer refused the command: Must home axis first".
 
 **Not checked:**
 - What the printer prints, from status `console`: the deployed simulator reports none. How the entries are read is

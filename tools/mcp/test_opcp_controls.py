@@ -356,8 +356,8 @@ def console(orca):
         orca.call("widget_set_value", target={"name": "console_input"}, value=line, submit=False)
         orca.call("widget_click", target={"label": "Send", "within": CONSOLE})
         one_request(name, since, "print.gcode_line", payload, result, reason)
-        row = rf"(?m)^\d\d:\d\d:\d\d  >  {re.escape(line)}$"
-        wait_check(t, f"{name}: the console shows \"<time> >  {line}\"",
+        row = rf"(?m)^\d\d:\d\d:\d\d  >\s+client\s+{re.escape(line)}$"
+        wait_check(t, f"{name}: the console shows \"<time> >  client <line>\"",
                    lambda row=row: re.search(row, console_text(orca) or ""),
                    seen=lambda: console_text(orca))
         if shown is not None:

@@ -387,13 +387,13 @@ The console window belongs to one printer and closes when another is selected:
 - *Hide temperatures*, on at first, leaves out the temperature reports a Printer prints every second while it
   heats, and with them its answer to `M105`. The console knows them by the start of their text (`B:`, `C:`, `T:`
   or `T0:` and a number), and every line of an entry has to be one, since an answer can begin with a temperature.
-  An entry at `error` or `warning` always shows, and so does a command. *Show source*, off at first, adds a column
+  An entry at `error` or `warning` always shows, and so does a command. *Show source*, on at first, adds a column
   that tells what comes from the firmware, from the Printer's own service and from a client.
-- The level and source choices filter the log to entries at that `lvl` and from that `src`, and the search keeps
-  only entries whose text contains what is typed. *Clear* empties the window without touching the Printer's
-  console: entries already in the device's console stay hidden for that Printer until the app exits, across closing
-  and reopening the window, and only later entries show. The switches and filters are kept for the app's lifetime;
-  the search lasts for the window.
+- *All* and *Errors* beside the filter field swap between every entry and error entries only. The filter keeps
+  entries whose text contains what is typed and highlights each match in the log. *Copy* puts the log as shown on
+  the clipboard. *Clear* empties the window without touching the Printer's console: entries already in the device's
+  console stay hidden for that Printer until the app exits, across closing and reopening the window, and only
+  later entries show. The view and switches are kept for the app's lifetime; the filter lasts for the window.
 - The window reads the console four times a second and draws what came in together, so its cost does not grow
   with the number of reports. While the user has scrolled up or selected text, new entries wait, so that the text
   they read or copy stays in place.

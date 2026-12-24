@@ -14,8 +14,8 @@
 
 class Button;
 class LabeledCheckBox;
-class wxChoice;
 class wxSearchCtrl;
+class wxTextAttr;
 class wxTextCtrl;
 
 namespace Slic3r {
@@ -48,6 +48,7 @@ private:
     {
         wxColour background, text, time, command, error, warning;
         wxColour firmware, firmware_background, service, service_background, client, client_background;
+        wxColour highlight, highlight_text;
     };
 
     // The selected printer while it is this console's, else null.
@@ -56,12 +57,15 @@ private:
     // takes the command; closes the window once another printer is selected.
     void update();
     void send();
+    // Copies the log as shown in this window to the clipboard.
+    void copy_log();
     // Clears the log in this window without touching the printer's console, so that only later entries show.
     void clear_log();
     // Writes the log anew for this window's printer.
     void redraw();
-    // Whether an entry passes the search and the switches and filters.
+    // Whether an entry passes the search, the switches and the All/Errors view.
     bool matches_filter(const DevConsoleEntry& entry) const;
+    void set_errors_only(bool errors_only);
 
     // Brings the log up to date. While the person has scrolled up or selected text the new entries wait, so
     // that what they read or copy stays in place.
@@ -74,6 +78,10 @@ private:
     // Adds `entry`, the console's entry `number` counted from its first one ever, unless a switch hides it.
     void append_entry(const DevConsoleEntry& entry, std::size_t number);
     void append_text(const wxString& text, const wxColour& colour, const wxColour& background);
+    // Marks the search's matches in `text`, which starts at `offset` in the log, with the highlight colour.
+    void highlight_matches(long offset, const wxString& text);
+    wxTextAttr text_style(const wxColour& colour, const wxColour& background) const;
+    void style_view_buttons();
     // Where the row starts in the log's text; the end of the log for the row after the last.
     long row_position(std::size_t row) const;
     // Sets m_source, m_text_indent and m_line_break for the switches and the font.
@@ -87,8 +95,9 @@ private:
     wxTextCtrl*      m_log               = nullptr;
     wxTextCtrl*      m_input             = nullptr;
     wxSearchCtrl*    m_search            = nullptr;
-    wxChoice*        m_level_filter      = nullptr;
-    wxChoice*        m_source_filter     = nullptr;
+    Button*          m_all_view          = nullptr;
+    Button*          m_errors_view       = nullptr;
+    Button*          m_copy              = nullptr;
     Button*          m_clear             = nullptr;
     Button*          m_send              = nullptr;
     LabeledCheckBox* m_show_source       = nullptr;
