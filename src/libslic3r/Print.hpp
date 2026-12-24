@@ -25,6 +25,7 @@
 #include "TriangleMesh.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "GCode/ToolOrdering.hpp"
+#include "LaneLayout.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/ThumbnailData.hpp"
@@ -1345,6 +1346,8 @@ public:
     size_t                      num_print_regions() const throw() { return m_print_regions.size(); }
     const PrintRegion&          get_print_region(size_t idx) const  { return *m_print_regions[idx]; }
     const ToolOrdering&         get_tool_ordering() const { return m_wipe_tower_data.tool_ordering; }
+    // The lane layout advice of the sliced print (see LaneLayout.hpp); set once the tool ordering is final.
+    const std::optional<LaneLayoutAdvice>& lane_layout_advice() const { return m_lane_layout_advice; }
 
     //BBS: plate's origin related functions
     void set_plate_origin(Vec3d origin) { m_origin = origin; }
@@ -1424,10 +1427,12 @@ public:
         return Slic3r::filament_map_assigns_tools(*topology(), m_machine.groups_filaments_onto_nozzles(), takes_filament_mapping());
     }
     // Whether a toolhead changes between filaments of its own, flushing with its flush volumes in the change G-code
-    // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping.
+    // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping or whose
+    // lanes pick its tools.
     bool flushes_per_toolhead() const
     {
-        return takes_filament_mapping() && !m_config.single_extruder_multi_material.value && topology()->tools.size() > 1;
+        return (takes_filament_mapping() || topology()->lanes_pick_tools()) && !m_config.single_extruder_multi_material.value &&
+               topology()->tools.size() > 1;
     }
     // The diameter and flow type of the nozzle that prints a filament (1-based), with its diameter from
     // nozzle_diameter_for_filament(), which the line widths use.
@@ -1668,6 +1673,7 @@ private:
     // Following section will be consumed by the GCodeGenerator.
     ToolOrdering 							m_tool_ordering;
     WipeTowerData                           m_wipe_tower_data {m_tool_ordering};
+    std::optional<LaneLayoutAdvice>         m_lane_layout_advice;
 
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
@@ -1682,6 +1688,7 @@ private:
 
     //BBS: plate's origin
     Vec3d   m_origin {0, 0, 0};
+    Vec3d   m_applied_origin {0, 0, 0};
     // IMEX firmware-managed slice offset (plate-local primary-zone center, or zero).
     // Cache of update_imex_slice_offset(); nothing outside that function writes it.
     Vec2d   m_imex_slice_offset { Vec2d::Zero() };
