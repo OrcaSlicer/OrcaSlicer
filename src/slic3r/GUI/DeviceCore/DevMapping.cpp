@@ -124,7 +124,7 @@ namespace Slic3r
                         }
                         else
                         {
-                            if (!tray_item->second->is_exists)
+                            if (!tray_item->second->has_spool())
                             {
                                 result[i].tray_id = -1;
                                 return false;

@@ -144,6 +144,12 @@ public:
     // This test double represents a legacy agent, not OrcaPrinterAgent behavior.
     bool supports_command(const std::string&, const std::string&) const override { return true; }
 
+    bool supports_feature(const std::string& dev_id, const std::string& feature) const override
+    {
+        return feature == "printer_identity" ? identity_read : OrcaPrinterAgent::supports_feature(dev_id, feature);
+    }
+    bool identity_read{false};
+
     using OrcaPrinterAgent::deliver_to_sink;
 
     // A scanning agent: it reports devices through the callback the host registered.
@@ -1022,6 +1028,62 @@ TEST_CASE("A missing or malformed capability model does not clear an advertised 
     object.apply_capability_manifest(json::parse(payload));
     CHECK(object.printer_type == "C11");
     CHECK(object.has_advertised_printer_model());
+}
+
+TEST_CASE("A manifest without a model clears it only when the agent has read the printer's identity",
+          "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11"}}, {"C12", {"C12"}}});
+    auto          agent = std::make_shared<TestPrinterAgent>("moonraker");
+    NetworkAgent  network(nullptr, agent);
+    MachineObject object(nullptr, &network, "test", "identity-device", "127.0.0.1");
+    object.printer_agent_id         = "moonraker";
+    object.printer_type             = "C12";
+    object.printer_model_advertised = true;
+    object.reported_printer_model   = "C12";
+
+    const std::string without_model = GENERATE(
+        std::string(R"({"command":"get_capabilities"})"),
+        std::string(R"({"command":"get_capabilities","capabilities":{}})"),
+        std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":null}})"),
+        std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":{}}})"));
+    INFO(without_model);
+
+    SECTION("identity read, no model") {
+        agent->identity_read = true;
+        object.apply_capability_manifest(json::parse(without_model));
+        CHECK(object.printer_type.empty());
+        CHECK_FALSE(object.printer_model_advertised);
+        CHECK(object.reported_printer_model.empty());
+    }
+    SECTION("identity not read, no model") {
+        object.apply_capability_manifest(json::parse(without_model));
+        CHECK(object.printer_type == "C12");
+        CHECK(object.printer_model_advertised);
+        CHECK(object.reported_printer_model == "C12");
+    }
+    SECTION("identity read, a model") {
+        agent->identity_read = true;
+        object.apply_capability_manifest(json::parse(R"({
+            "command":"get_capabilities",
+            "capabilities":{"machine_model":{"model_id":"C11"}}
+        })"));
+        CHECK(object.printer_type == "C11");
+        CHECK(object.printer_model_advertised);
+        CHECK(object.reported_printer_model == "C11");
+    }
+    SECTION("identity read, a malformed model") {
+        agent->identity_read = true;
+        const std::string malformed = GENERATE(
+            std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":"not an object"}})"),
+            std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":{"model_id":""}}})"),
+            std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":{"model_id":42}}})"));
+        INFO(malformed);
+        object.apply_capability_manifest(json::parse(malformed));
+        CHECK(object.printer_type == "C12");
+        CHECK(object.printer_model_advertised);
+        CHECK(object.reported_printer_model == "C12");
+    }
 }
 
 TEST_CASE("Network agent rejects capability queries for a different device owner", "[DeviceManager][integration]")

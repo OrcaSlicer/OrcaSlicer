@@ -6551,14 +6551,22 @@ void MachineObject::apply_capability_manifest(const json& info)
     const json& capabilities = capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none;
 
     // A get_capabilities report carries the printer's own model identity, which is a fresh
-    // advertisement like a status printer_type field. An absent, empty or malformed field makes
-    // no claim; a nonempty report is resolved against the installed models and an unrecognized
-    // one leaves the identity unknown, so a saved value is never trusted.
-    if (const auto machine_model_it = capabilities.find("machine_model");
-        machine_model_it != capabilities.end() && machine_model_it->is_object()) {
-        if (const auto model_id_it = machine_model_it->find("model_id");
-            model_id_it != machine_model_it->end() && model_id_it->is_string())
-            apply_advertised_printer_model(model_id_it->get<std::string>(), "capabilities");
+    // advertisement like a status printer_type field. An empty or malformed field makes no claim,
+    // and neither does an absent one, unless the agent answers "printer_identity" (below). A
+    // nonempty report is resolved against the installed models and an unrecognized one leaves the
+    // identity unknown, so a saved value is never trusted.
+    const auto machine_model_it = capabilities.find("machine_model");
+    const json machine_model    = machine_model_it != capabilities.end() ? *machine_model_it : json();
+    const json model_id         = machine_model.is_object() ? machine_model.value("model_id", json()) : json();
+    if (model_id.is_string()) {
+        apply_advertised_printer_model(model_id.get<std::string>(), "capabilities");
+    } else if ((machine_model.is_null() || machine_model.is_object()) && model_id.is_null() &&
+               printer_supports_feature("printer_identity")) {
+        // "printer_identity": the agent has read this printer's own description, so a manifest
+        // naming no model means it has none, and a model taken from the preset must not pass for it.
+        printer_type.clear();
+        printer_model_advertised = false;
+        reported_printer_model.clear();
     }
 
     const auto  flags_it  = capabilities.find("flags");

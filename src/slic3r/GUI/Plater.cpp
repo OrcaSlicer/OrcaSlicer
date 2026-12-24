@@ -7336,8 +7336,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         tray_config.set_key_value("filament_colour", new ConfigOptionStrings{into_u8(wxColour("#" + tray.color).GetAsString(wxC2S_HTML_SYNTAX))});
         tray_config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
         tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
-        tray_config.set_key_value("filament_exist", new ConfigOptionBools{tray.is_exists});
-        tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{tray.is_slot_placeholder});
+        tray.write_sync_flags(tray_config, is_bbl_vendor);
         // Transient (never persisted) per-extruder association of a generic slot, so the sync and
         // the slicing per-extruder grouping keep the real extruder instead of the legacy left/right
         // buckets. Bambu entries omit it and keep the legacy key-only convention. It is stripped

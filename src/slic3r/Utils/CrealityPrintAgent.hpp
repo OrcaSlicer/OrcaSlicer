@@ -5,6 +5,7 @@
 #include "bambu_networking.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -24,7 +25,7 @@ class PresetCollection;
 // For non-CFS K-series boards or when the WS query fails, falls back to the base
 // MoonrakerPrinterAgent behaviour.
 
-class CrealityPrintAgent final : public MoonrakerPrinterAgent
+class CrealityPrintAgent : public MoonrakerPrinterAgent
 {
 public:
     struct CFSSlot
@@ -54,7 +55,7 @@ public:
     // The K2 validates the access code on the real /upload transfer; the Moonraker-style
     // probe would only leave a stray "verify_job" file on the printer.
     bool requires_upload_check() const override { return false; }
-    // Readiness is driven by the AMS payload this agent only produces on request.
+    // Stock firmware may offer no Moonraker status, and then only a filament pull makes the printer ready.
     bool needs_status_pull_before_ready() const override { return true; }
     bool upload_gcode(const std::string& local_path,
                       const std::string& filename,
@@ -66,6 +67,9 @@ public:
     // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not
     // Moonraker's /printer/gcode/script (which answers 501).
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+
+    // The colorMatch_n entries of a print start, which tell the firmware the CFS slot each tool feeds from.
+    static std::map<std::string, std::string> color_matches(const std::string& ams_mapping_info);
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into
     // a flat list of loaded slots, plus the count of CFS boxes the printer reports.
@@ -88,6 +92,10 @@ public:
                                              const std::string&      vendor,
                                              const std::string&      brand_name,
                                              const std::string&      base_type);
+
+private:
+    // Reads the CFS, or without one what Moonraker knows of the filament. The work of dispatch_filament_fetch().
+    bool read_cfs(bool apply_inline);
 };
 
 } // namespace Slic3r

@@ -16,7 +16,7 @@ namespace Slic3r {
 
 class PresetCollection;
 
-class QidiPrinterAgent final : public MoonrakerPrinterAgent
+class QidiPrinterAgent : public MoonrakerPrinterAgent
 {
 public:
     explicit QidiPrinterAgent(std::string log_dir);
