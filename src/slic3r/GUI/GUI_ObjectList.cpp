@@ -4916,14 +4916,29 @@ void ObjectList::remove()
         SELECTION_MODE sels_mode = m_selection_mode;
         UnselectAll();
         update_selection(sels, sels_mode, m_objects_model);
-        // Deleting a part deletes its painted modifiers with their items: delete the selected painted modifiers first.
-        std::stable_partition(sels.begin(), sels.end(), [this](const wxDataViewItem &item) { return is_painted_modifier_item(item); });
+        // Deleting a part deletes its painted modifiers with their items. A deleted item cannot be read: it is known by its volume.
+        std::vector<ObjectID> volume_ids;
+        for (const wxDataViewItem& item : sels) {
+            const int obj_idx = m_objects_model->GetObjectIdByItem(item);
+            const int vol_idx = m_objects_model->get_real_volume_index_in_3d(obj_idx, m_objects_model->GetVolumeIdByItem(item));
+            const bool is_volume = m_objects_model->GetItemType(item) == itVolume && obj_idx >= 0 && obj_idx < int(m_objects->size()) &&
+                                   vol_idx >= 0 && vol_idx < int((*m_objects)[obj_idx]->volumes.size());
+            volume_ids.push_back(is_volume ? (*m_objects)[obj_idx]->volumes[vol_idx]->id() : ObjectID());
+        }
+        auto is_deleted = [this](const ObjectID& volume_id) {
+            for (const ModelObject* object : *m_objects)
+                for (const ModelVolume* volume : object->volumes)
+                    if (volume->id() == volume_id)
+                        return false;
+            return volume_id.valid();
+        };
 
         Plater::TakeSnapshot snapshot = Plater::TakeSnapshot(wxGetApp().plater(), _u8L("Delete selected"));
 
-        for (auto& item : sels)
+        for (size_t i = 0; i < sels.size(); ++i)
         {
-            if (m_objects_model->InvalidItem(item)) // item can be deleted for this moment (like last 2 Instances or Volumes)
+            const wxDataViewItem& item = sels[i];
+            if (is_deleted(volume_ids[i]) || m_objects_model->InvalidItem(item)) // item can be deleted for this moment (like last 2 Instances or Volumes)
                 continue;
             parent = delete_item(item);
         }
