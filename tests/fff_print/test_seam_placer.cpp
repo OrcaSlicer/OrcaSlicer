@@ -8,12 +8,14 @@
 #include "test_helpers.hpp"
 #include "libslic3r/GCode/SeamPlacer.hpp"
 #include "libslic3r/GCode/SeamContour.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <string>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -1620,4 +1622,130 @@ TEST_CASE("Seams are picked on every loop of every object when init() places sev
     }
     REQUIRE(loops >= object_count);
     CHECK(picked == loops);
+}
+
+namespace {
+constexpr double scarf_layer_height = 0.2;
+
+// One 0.4 mm wide outer wall, with a scarf where it hangs by less than 40 %.
+DynamicPrintConfig scarf_config()
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"nozzle_diameter", "0.4"},
+        {"layer_height", scarf_layer_height},
+        {"initial_layer_print_height", scarf_layer_height},
+        {"wall_generator", "classic"},
+        {"outer_wall_line_width", "0.4"},
+        {"initial_layer_line_width", "0.4"},
+        {"wall_loops", "1"},
+        {"sparse_infill_density", "0%"},
+        {"top_shell_layers", "0"},
+        {"bottom_shell_layers", "0"},
+        {"skirt_loops", "0"},
+        {"brim_type", "no_brim"},
+        {"seam_position", "back"},
+        {"seam_slope_type", "external"},
+        {"seam_slope_conditional", "1"},
+        {"scarf_angle_threshold", "155"},
+        {"scarf_overhang_threshold", "40%"},
+        {"seam_slope_start_height", "0"},
+        {"seam_slope_min_length", "10"},
+    });
+    return config;
+}
+
+// The layers, counted from 1, that extrude on a ramp up from the layer below.
+std::set<int> layers_with_scarf(const std::string &gcode)
+{
+    std::set<int> layers;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&layers](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const double height = line.new_Z(self) / scarf_layer_height;
+        const double climbed = height - std::floor(height);
+        // The rounded heights of a long ramp's first and last moves may be those of the layers themselves.
+        if (line.has_z() && line.extruding(self) && climbed > 0.1 && climbed < 0.9)
+            layers.insert(int(std::floor(height)) + 1);
+    });
+    return layers;
+}
+
+std::set<int> layer_range(int first, int last)
+{
+    std::set<int> layers;
+    for (int layer = first; layer <= last; ++layer)
+        layers.insert(layer);
+    return layers;
+}
+
+// 20 mm between the centers of its 10 mm round ends; the straight walls between them stand `inset` further in.
+TriangleMesh stadium(double height, double z, double inset)
+{
+    TriangleMesh mesh = make_cube(20., 10. - 2. * inset, height);
+    mesh.translate(-10.f, float(inset - 5.), 0.f);
+    for (const float x : {-10.f, 10.f}) {
+        TriangleMesh end = make_cylinder(5., height);
+        end.translate(x, 0.f, 0.f);
+        mesh.merge(end);
+    }
+    mesh.translate(0.f, 0.f, float(z));
+    return mesh;
+}
+} // namespace
+
+TEST_CASE("Conditional scarf seams stay off overhangs away from the seam point", "[SeamPlacer][Regression]")
+{
+    // The seam is at the back, where the leaning wall does not hang. From there the scarf runs around the left side,
+    // which leans inwards, or around the right side, which hangs by up to 0.35 mm.
+    const bool        over_the_hanging_side = GENERATE(false, true);
+    const std::string overhang_speed        = GENERATE("0", "1");
+    const std::string threshold             = GENERATE("0%", "40%", "120%");
+    const std::string line_width            = GENERATE("0", "0.4"); // 0: chosen from the nozzle diameter.
+    CAPTURE(over_the_hanging_side, overhang_speed, threshold, line_width);
+    TriangleMesh mesh = make_cylinder(10., 3.);
+    for (auto &vertex : mesh.its.vertices)
+        vertex.x() += 1.75f * vertex.z();
+
+    DynamicPrintConfig config = scarf_config();
+    config.set_deserialize_strict({
+        {"wall_direction", over_the_hanging_side ? "cw" : "ccw"},
+        {"outer_wall_line_width", line_width},
+        {"scarf_overhang_threshold", threshold},
+        // The speeds and the fan measure overhangs as well; the scarf must not depend on them.
+        {"enable_overhang_speed", overhang_speed},
+        {"enable_overhang_bridge_fan", "0"},
+    });
+    // The first layer never has a scarf, and a threshold of 0 turns the check off.
+    const bool allowed = !over_the_hanging_side || threshold != "40%";
+    CHECK(layers_with_scarf(Test::slice({mesh}, config)) == (allowed ? layer_range(2, 15) : std::set<int>{}));
+}
+
+TEST_CASE("Conditional scarf seams stay off overhangs between the corners of a wall", "[SeamPlacer][Regression]")
+{
+    // Layers 6 to 10 have their straight walls 0.3 mm further in, so layer 11 hangs there and only there: the ends of
+    // its straight walls, the only vertices the wall has near them, stand on layer 10.
+    TriangleMesh mesh = stadium(1., 0., 0.);
+    mesh.merge(stadium(1., 1., 0.3));
+    mesh.merge(stadium(1., 2., 0.));
+
+    const bool entire_loop = GENERATE(false, true);
+    CAPTURE(entire_loop);
+    DynamicPrintConfig config = scarf_config();
+    config.set_deserialize_strict({
+        {"seam_slope_entire_loop", entire_loop ? "1" : "0"},
+        {"seam_slope_min_length", "1"}, // From the end of a straight wall, half of which hangs after 1.4 mm.
+    });
+    std::set<int> expected = layer_range(2, 15);
+    if (entire_loop)
+        expected.erase(11);
+    CHECK(layers_with_scarf(Test::slice({mesh}, config)) == expected);
+}
+
+TEST_CASE("Conditional scarf seams start on the first layer above a raft", "[SeamPlacer]")
+{
+    DynamicPrintConfig config = scarf_config();
+    // The raft is a 0.2 mm and a 0.3 mm layer, and 15 layers of the object begin 0.1 mm above it.
+    config.set_deserialize_strict({{"raft_layers", "2"}, {"raft_contact_distance", "0.1"}});
+    // No object layer lies below the first one, so nothing of it hangs.
+    CHECK(layers_with_scarf(Test::slice({make_cylinder(10., 3.)}, config)) == layer_range(4, 18));
 }

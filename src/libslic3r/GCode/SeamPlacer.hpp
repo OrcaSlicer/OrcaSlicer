@@ -81,7 +81,8 @@ struct SeamCandidate {
   Perimeter &perimeter;
   float visibility;
   float overhang;
-  float unsupported_dist;
+  // Hanging part of the wall's width; stays lowest() without a layer below.
+  float unsupported_dist = std::numeric_limits<float>::lowest();
   // distance inside the merged layer regions, for detecting perimeter points which are hidden indside the print (e.g. multimaterial join)
   // Negative sign means inside the print, comes from EdgeGrid structure
   float embedded_distance;
@@ -145,6 +146,9 @@ public:
   // determines angle importance compared to visibility ( neutral value is 1.0f. )
   static constexpr float angle_importance_aligned = 0.6f;
   static constexpr float angle_importance_nearest = 1.0f; // use much higher angle importance for nearest mode, to combat the visibility info noise
+
+  // Part of a wall's width counted as outside its path where the wall is checked for hanging over the layer below.
+  static constexpr float unsupported_width_share = 0.4f;
 
   // For long polygon sides, if they are close to the custom seam drawings, they are oversampled with this step size
   static constexpr float enforcer_oversampling_distance = 0.2f;
