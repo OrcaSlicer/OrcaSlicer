@@ -25,7 +25,6 @@
 #include "DevFilaSystem.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
-#include "slic3r/Utils/NetworkAgentFactory.hpp" // ORCA_PRINTER_AGENT_ID
 #include "DevNozzleSystem.h" // DevNozzle / DevNozzleSystem for GetNozzleFlowStringByAmsId
 
 // TODO: remove this include
@@ -646,8 +645,8 @@ bool DevFilaSystem::IsBBL_Filament(std::string tag_uid)
 
 // Canonical topology names a unit by its model; map the fixed Bambu model families back to the
 // unit types the existing slot addressing and UI use. A2L/N9's AMS-Lite id 16 keeps its mixed
-// tray-index layout; explicit model names win over the numeric fallback.
-static DevAms::AmsType s_ams_type_from_opcp_unit(const DevTopologyUnit* unit, int ams_id, bool bbl_vendor)
+// tray-index layout.
+static DevAms::AmsType s_ams_type_from_opcp_unit(const DevTopologyUnit* unit, int ams_id)
 {
     std::string model = unit ? unit->model : std::string();
     std::transform(model.begin(), model.end(), model.begin(),
@@ -665,14 +664,6 @@ static DevAms::AmsType s_ams_type_from_opcp_unit(const DevTopologyUnit* unit, in
         // Bambu A2L/N9 reports its mixed AMS-Lite under ams_id 16 (0x10); its trays occupy the
         // mixed Lite indices 24..27 instead of id*4.
         return ams_id == 16 ? DevAms::AMS_LITE_MIXED : DevAms::AMS_LITE;
-    }
-    if (model.empty() && bbl_vendor) {
-        // Fallback only when a translated BBL manifest lacks the model: keep Bambu's numeric
-        // AMS-HT and mixed-Lite families addressable until a topology describes them.
-        if (ams_id == 16)
-            return DevAms::AMS_LITE_MIXED;
-        if (ams_id >= 128 && ams_id < 153)
-            return DevAms::N3S;
     }
     return DevAms::AMS;
 }
@@ -782,7 +773,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 // reply, shows without its details and bound to no tool until a manifest describes it;
                 // the agent asks for one (OPCP 06, Topology changes).
                 const DevTopologyUnit* unit = system->GetTopologyUnit(ams_id_int);
-                const DevAms::AmsType ams_type = s_ams_type_from_opcp_unit(unit, ams_id_int, obj && obj->printer_agent_id == BBL_PRINTER_AGENT_ID);
+                const DevAms::AmsType ams_type = s_ams_type_from_opcp_unit(unit, ams_id_int);
 
                 // A unit reaches the tools its topology entry names. A switched unit names the tool it
                 // is routed to now.
