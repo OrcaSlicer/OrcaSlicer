@@ -476,6 +476,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/KeyChord.hpp
     GUI/LaneFeedsDialog.cpp
     GUI/LaneFeedsDialog.hpp
+    GUI/LaneFeedsModel.cpp
+    GUI/LaneFeedsModel.hpp
     GUI/Lazy.cpp
     GUI/Lazy.hpp
     GUI/LazyPage.cpp

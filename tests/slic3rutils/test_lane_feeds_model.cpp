@@ -1,4 +1,4 @@
-#include "slic3r/GUI/LaneFeedsDialog.hpp"
+#include "slic3r/GUI/LaneFeedsModel.hpp"
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -23,7 +23,7 @@ const std::vector<LaneFeed> ONE_LANE_EACH{{1, 0}, {2, 0}, {3, 0}};
 
 } // namespace
 
-TEST_CASE("The lane list keeps its text until a lane changes", "[LaneFeedsDialog]")
+TEST_CASE("The lane list keeps its text until a lane changes", "[LaneFeedsModel]")
 {
     const std::string text = GENERATE(as<std::string>{}, "", " 1 , 1,2", "2,1,1,3,2", "1,2,9");
     CAPTURE(text);
@@ -35,7 +35,7 @@ TEST_CASE("The lane list keeps its text until a lane changes", "[LaneFeedsDialog
     CHECK(model.text() == text);
 }
 
-TEST_CASE("An empty text shows the default lanes, and an edit writes them out", "[LaneFeedsDialog]")
+TEST_CASE("An empty text shows the default lanes, and an edit writes them out", "[LaneFeedsModel]")
 {
     LaneFeedsModel model("", THREE_TOOLHEADS, ONE_LANE_EACH);
     CHECK(model.source() == LaneFeedsModel::Source::Default);
@@ -58,7 +58,7 @@ TEST_CASE("An empty text shows the default lanes, and an edit writes them out", 
     CHECK(model.source() == LaneFeedsModel::Source::List);
 }
 
-TEST_CASE("A text that is no valid list shows no lanes and is replaced by the first added lane", "[LaneFeedsDialog]")
+TEST_CASE("A text that is no valid list shows no lanes and is replaced by the first added lane", "[LaneFeedsModel]")
 {
     LaneFeedsModel model("1,2,9", THREE_TOOLHEADS, ONE_LANE_EACH);
     CHECK(model.source() == LaneFeedsModel::Source::Unreadable);
@@ -68,7 +68,7 @@ TEST_CASE("A text that is no valid list shows no lanes and is replaced by the fi
     CHECK(model.text() == "1");
 }
 
-TEST_CASE("A typed list replaces the lanes and keeps its spaces", "[LaneFeedsDialog]")
+TEST_CASE("A typed list replaces the lanes and keeps its spaces", "[LaneFeedsModel]")
 {
     LaneFeedsModel model(GENERATE(as<std::string>{}, "", "2,2", "1,2,9"), THREE_TOOLHEADS, ONE_LANE_EACH);
     model.set_text("3, 1");
@@ -77,7 +77,7 @@ TEST_CASE("A typed list replaces the lanes and keeps its spaces", "[LaneFeedsDia
     CHECK(model.text() == "3, 1");
 }
 
-TEST_CASE("A typed entry that can't be read leaves only its own lane without a toolhead", "[LaneFeedsDialog]")
+TEST_CASE("A typed entry that can't be read leaves only its own lane without a toolhead", "[LaneFeedsModel]")
 {
     LaneFeedsModel model("1,2,3,2", THREE_TOOLHEADS, ONE_LANE_EACH);
     const std::string entry = GENERATE(as<std::string>{}, "21", "", "2:1", "x");
@@ -106,7 +106,7 @@ TEST_CASE("A typed entry that can't be read leaves only its own lane without a t
     }
 }
 
-TEST_CASE("A typed list over the filament limit is not valid and shows lanes up to the limit", "[LaneFeedsDialog]")
+TEST_CASE("A typed list over the filament limit is not valid and shows lanes up to the limit", "[LaneFeedsModel]")
 {
     LaneFeedsModel model("", THREE_TOOLHEADS, ONE_LANE_EACH);
     std::string    text = "1";
@@ -117,7 +117,7 @@ TEST_CASE("A typed list over the filament limit is not valid and shows lanes up 
     CHECK(model.lanes().size() == MAXIMUM_EXTRUDER_NUMBER);
 }
 
-TEST_CASE("Typing the original text again brings it back, even when it can't be read", "[LaneFeedsDialog]")
+TEST_CASE("Typing the original text again brings it back, even when it can't be read", "[LaneFeedsModel]")
 {
     LaneFeedsModel model("1,2,9", THREE_TOOLHEADS, ONE_LANE_EACH);
     model.set_text("1,2");
@@ -127,7 +127,7 @@ TEST_CASE("Typing the original text again brings it back, even when it can't be 
     CHECK(model.text() == "1,2,9");
 }
 
-TEST_CASE("Clearing the text goes back to the default", "[LaneFeedsDialog]")
+TEST_CASE("Clearing the text goes back to the default", "[LaneFeedsModel]")
 {
     LaneFeedsModel model("2,1", THREE_TOOLHEADS, ONE_LANE_EACH);
     model.set_text(GENERATE(as<std::string>{}, "", "  "));
@@ -136,7 +136,7 @@ TEST_CASE("Clearing the text goes back to the default", "[LaneFeedsDialog]")
     CHECK(model.text().empty());
 }
 
-TEST_CASE("Reset and removing the last lane both go back to the default", "[LaneFeedsDialog]")
+TEST_CASE("Reset and removing the last lane both go back to the default", "[LaneFeedsModel]")
 {
     LaneFeedsModel model("2", THREE_TOOLHEADS, ONE_LANE_EACH);
     if (GENERATE(true, false))
@@ -148,7 +148,7 @@ TEST_CASE("Reset and removing the last lane both go back to the default", "[Lane
     CHECK(model.text().empty());
 }
 
-TEST_CASE("The lane list stops growing at the filament limit", "[LaneFeedsDialog]")
+TEST_CASE("The lane list stops growing at the filament limit", "[LaneFeedsModel]")
 {
     LaneFeedsModel model("", THREE_TOOLHEADS, {});
     for (size_t i = 0; i < MAXIMUM_EXTRUDER_NUMBER + 5; ++i)
@@ -157,7 +157,7 @@ TEST_CASE("The lane list stops growing at the filament limit", "[LaneFeedsDialog
     CHECK_FALSE(model.can_add());
 }
 
-TEST_CASE("Lane numbers are shortened to ranges of three or more", "[LaneFeedsDialog]")
+TEST_CASE("Lane numbers are shortened to ranges of three or more", "[LaneFeedsModel]")
 {
     CHECK(lane_numbers_text({}).empty());
     CHECK(lane_numbers_text({2}) == "2");
@@ -166,7 +166,7 @@ TEST_CASE("Lane numbers are shortened to ranges of three or more", "[LaneFeedsDi
     CHECK(lane_numbers_text({1, 3, 4, 6, 7, 8}) == "1, 3, 4, 6-8");
 }
 
-TEST_CASE("The selection text names what a lane feeds", "[LaneFeedsDialog]")
+TEST_CASE("The selection text names what a lane feeds", "[LaneFeedsModel]")
 {
     const LaneFeed no_target;
     LaneFeedsModel model("2,1", THREE_TOOLHEADS, ONE_LANE_EACH);
@@ -182,7 +182,7 @@ TEST_CASE("The selection text names what a lane feeds", "[LaneFeedsDialog]")
     CHECK(lane_selection_text(LaneFeedsModel("1:3", {9}, {}), 0, no_target) == wxString::FromUTF8("Lane 1 → Hotend 3"));
 }
 
-TEST_CASE("The selection text lists the lanes that can feed a target", "[LaneFeedsDialog]")
+TEST_CASE("The selection text lists the lanes that can feed a target", "[LaneFeedsModel]")
 {
     const LaneFeedsModel toolheads("1,2,1,1,1,2", THREE_TOOLHEADS, ONE_LANE_EACH);
     CHECK(lane_selection_text(toolheads, -1, {1, 0}) == wxString::FromUTF8("Toolhead 1 → 4 lanes (1, 3-5)"));
@@ -194,7 +194,7 @@ TEST_CASE("The selection text lists the lanes that can feed a target", "[LaneFee
     CHECK(lane_selection_text(racks, -1, {2, 1}) == wxString::FromUTF8("Toolhead 2, hotend 1 → 1 lane (2)"));
 }
 
-TEST_CASE("The summary counts the lanes and what they feed", "[LaneFeedsDialog]")
+TEST_CASE("The summary counts the lanes and what they feed", "[LaneFeedsModel]")
 {
     CHECK(lane_feeds_summary("", THREE_TOOLHEADS) == "Default");
     CHECK(lane_feeds_summary("1,9", THREE_TOOLHEADS) == "Can't be read");

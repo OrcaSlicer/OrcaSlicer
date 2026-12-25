@@ -417,6 +417,7 @@ src/slic3r/GUI/Project.cpp
 src/slic3r/GUI/PublishSettingsDialog.hpp
 src/slic3r/GUI/PurgeModeDialog.cpp
 src/slic3r/GUI/LaneFeedsDialog.cpp
+src/slic3r/GUI/LaneFeedsModel.cpp
 src/slic3r/GUI/TerminalDialog.cpp
 src/slic3r/GUI/TextureImportDialog.cpp
 src/slic3r/GUI/TextureLibrary.cpp

@@ -106,7 +106,7 @@ add_executable(${_TEST_NAME}_tests
     test_multi_nozzle_sync.cpp
     test_wipe_tower_dialog.cpp
     test_connection_lines.cpp
-    test_lane_feeds_dialog.cpp
+    test_lane_feeds_model.cpp
     ../fff_print/test_helpers.cpp
     )
 

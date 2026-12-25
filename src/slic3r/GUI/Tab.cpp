@@ -123,6 +123,7 @@
 #include "SmallAreaInfillFlowCompensationDialog.hpp"
 #include "FilamentMapPanel.hpp"
 #include "LaneFeedsDialog.hpp"
+#include "LaneFeedsModel.hpp"
 
 
 #ifdef WIN32
