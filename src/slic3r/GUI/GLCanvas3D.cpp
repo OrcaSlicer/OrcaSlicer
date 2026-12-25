@@ -11504,10 +11504,50 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
     glsafe(::glDisable(GL_CULL_FACE));
 
     // Orca: With found_idxs, only the volumes missing from it are drawn, and the ones that got any
-    // pixel are added to it.
+    // pixel inside the scissor box are added to it.
     std::vector<std::pair<int, GLuint>> queries;
 
     const Transform3d& view_matrix = camera.get_view_matrix();
+
+    // The bounding box of a volume tells whether it needs to be drawn for that: fully inside
+    // the scissor box it has pixels there, fully outside it has none.
+    Matrix4d box_clip_matrix = Matrix4d::Identity();
+    if (found_idxs != nullptr) {
+        // from the clip space of the viewport to the one of the scissor box
+        const std::array<int, 4>& viewport = camera.get_viewport();
+        GLint scissor[4];
+        glsafe(::glGetIntegerv(GL_SCISSOR_BOX, scissor));
+        for (int i = 0; i < 2; ++i) {
+            box_clip_matrix(i, i) = double(viewport[2 + i]) / double(scissor[2 + i]);
+            box_clip_matrix(i, 3) = double(2 * viewport[i] + viewport[2 + i] - 2 * scissor[i] - scissor[2 + i]) / double(scissor[2 + i]);
+        }
+        box_clip_matrix = box_clip_matrix * camera.get_projection_matrix().matrix() * view_matrix.matrix();
+    }
+    // Returns 1 for a volume fully inside the scissor box, -1 for one fully outside, 0 for the others.
+    const auto box_state = [this, &box_clip_matrix](const GLVolume& v) {
+        const BoundingBoxf3 box = v.bounding_box();
+        if (!box.defined)
+            return 0;
+        const Transform3d world_matrix = v.world_matrix();
+        const Matrix4d clip_matrix = box_clip_matrix * world_matrix.matrix();
+        const std::array<float, 2>& z_range = m_volumes.get_z_range();
+        const std::array<double, 4>& plane = m_volumes.get_clipping_plane();
+        bool inside = true;
+        unsigned int outside = 0x3F; // a bit for each clip plane which all the corners are behind
+        for (int i = 0; i < 8; ++i) {
+            const Vec3d corner((i & 1) ? box.max.x() : box.min.x(), (i & 2) ? box.max.y() : box.min.y(), (i & 4) ? box.max.z() : box.min.z());
+            const Vec4d c = clip_matrix * Vec4d(corner.x(), corner.y(), corner.z(), 1.0);
+            const unsigned int behind = (c.x() < -c.w() ? 1 : 0) | (c.x() > c.w() ? 2 : 0) | (c.y() < -c.w() ? 4 : 0) |
+                (c.y() > c.w() ? 8 : 0) | (c.z() < -c.w() ? 16 : 0) | (c.z() > c.w() ? 32 : 0);
+            outside &= behind;
+            // the shader discards what the z range and the section view cut off
+            const Vec3d p = world_matrix * corner;
+            inside = inside && behind == 0 && p.z() >= z_range[0] && p.z() <= z_range[1] &&
+                plane[0] * p.x() + plane[1] * p.y() + plane[2] * p.z() + plane[3] >= 0.0;
+        }
+        return outside != 0 ? -1 : inside ? 1 : 0;
+    };
+
     for (size_t type = 0; type < 2; ++ type) {
         GLVolumeWithIdAndZList to_render = volumes_to_render(m_volumes.volumes, (type == 0) ? GLVolumeCollection::ERenderType::Opaque : GLVolumeCollection::ERenderType::Transparent, view_matrix);
         for (const GLVolumeWithIdAndZ& volume : to_render)
@@ -11520,7 +11560,12 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
                 //const unsigned int id = 1 + volume.second.first;
                 if (found_idxs != nullptr) {
                     // the wipe tower can not be selected together with objects
-                    if (volume.first->is_wipe_tower || found_idxs->count((int)id) > 0)
+                    if (!volume.first->is_active || volume.first->is_wipe_tower || found_idxs->count((int)id) > 0)
+                        continue;
+                    const int state = box_state(*volume.first);
+                    if (state > 0)
+                        found_idxs->insert((int)id);
+                    if (state != 0)
                         continue;
                     queries.emplace_back((int)id, 0);
                     glsafe(::glGenQueries(1, &queries.back().second));
