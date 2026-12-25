@@ -9460,9 +9460,8 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
             camera = &framebuffer_camera;
         }
 
-        // Orca: A Shift + click is a rectangle that was not dragged. It selects only the frontmost volume
-        // under the pointer. With Ctrl it adds to the selection, so the selected volumes are left
-        // out: clicking again reaches the next one behind.
+        // ORCA Shift + click is a rectangle without drag. It selects the frontmost volume only.
+        // With Ctrl, selected volumes are skipped so the next click reaches the one behind.
         const bool dragged = m_rectangle_selection.get_width() > Mouse::Drag::MoveThresholdPx ||
                              m_rectangle_selection.get_height() > Mouse::Drag::MoveThresholdPx;
         _render_volumes_for_picking(*camera, nullptr, !dragged && Slic3r::GUI::get_key_state(WXK_CONTROL));
@@ -9520,8 +9519,7 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
             }
 #endif // USE_PARALLEL
 
-            // Orca: The colors show only the frontmost volume at each pixel. For a dragged rectangle,
-            // draw the other volumes without the depth test, to select the ones hidden behind too.
+            // ORCA A dragged rectangle also selects the volumes hidden behind others.
             if (dragged && !idxs.empty()) {
                 // without a framebuffer, the viewport is the whole canvas
                 glsafe(::glEnable(GL_SCISSOR_TEST));
@@ -11503,17 +11501,14 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
     // do not cull backfaces to show broken geometry, if any
     glsafe(::glDisable(GL_CULL_FACE));
 
-    // Orca: With found_idxs, only the volumes missing from it are drawn, and the ones that got any
-    // pixel inside the scissor box are added to it.
+    // ORCA With found_idxs, draw only the volumes missing from it and add the ones with pixels in the scissor box.
     std::vector<std::pair<int, GLuint>> queries;
 
     const Transform3d& view_matrix = camera.get_view_matrix();
 
-    // The bounding box of a volume tells whether it needs to be drawn for that: fully inside
-    // the scissor box it has pixels there, fully outside it has none.
+    // ORCA Clip space of the scissor box.
     Matrix4d box_clip_matrix = Matrix4d::Identity();
     if (found_idxs != nullptr) {
-        // from the clip space of the viewport to the one of the scissor box
         const std::array<int, 4>& viewport = camera.get_viewport();
         GLint scissor[4];
         glsafe(::glGetIntegerv(GL_SCISSOR_BOX, scissor));
@@ -11523,7 +11518,7 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
         }
         box_clip_matrix = box_clip_matrix * camera.get_projection_matrix().matrix() * view_matrix.matrix();
     }
-    // Returns 1 for a volume fully inside the scissor box, -1 for one fully outside, 0 for the others.
+    // ORCA Returns 1 if the bounding box is fully inside the scissor box, -1 if fully outside, else 0.
     const auto box_state = [this, &box_clip_matrix](const GLVolume& v) {
         const BoundingBoxf3 box = v.bounding_box();
         if (!box.defined)
@@ -11533,14 +11528,14 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
         const std::array<float, 2>& z_range = m_volumes.get_z_range();
         const std::array<double, 4>& plane = m_volumes.get_clipping_plane();
         bool inside = true;
-        unsigned int outside = 0x3F; // a bit for each clip plane which all the corners are behind
+        unsigned int outside = 0x3F; // ORCA a bit for each clip plane that all corners are behind
         for (int i = 0; i < 8; ++i) {
             const Vec3d corner((i & 1) ? box.max.x() : box.min.x(), (i & 2) ? box.max.y() : box.min.y(), (i & 4) ? box.max.z() : box.min.z());
             const Vec4d c = clip_matrix * Vec4d(corner.x(), corner.y(), corner.z(), 1.0);
             const unsigned int behind = (c.x() < -c.w() ? 1 : 0) | (c.x() > c.w() ? 2 : 0) | (c.y() < -c.w() ? 4 : 0) |
                 (c.y() > c.w() ? 8 : 0) | (c.z() < -c.w() ? 16 : 0) | (c.z() > c.w() ? 32 : 0);
             outside &= behind;
-            // the shader discards what the z range and the section view cut off
+            // ORCA The z range and the section view can cut the volume.
             const Vec3d p = world_matrix * corner;
             inside = inside && behind == 0 && p.z() >= z_range[0] && p.z() <= z_range[1] &&
                 plane[0] * p.x() + plane[1] * p.y() + plane[2] * p.z() + plane[3] >= 0.0;
@@ -11561,9 +11556,10 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
                 if (skip_selected && m_selection.contains_volume(id))
                     continue;
                 if (found_idxs != nullptr) {
-                    // the wipe tower can not be selected together with objects
+                    // ORCA The wipe tower can not be selected with objects.
                     if (!volume.first->is_active || volume.first->is_wipe_tower || found_idxs->count((int)id) > 0)
                         continue;
+                    // ORCA Fully inside is selected without drawing, fully outside is skipped.
                     const int state = box_state(*volume.first);
                     if (state > 0)
                         found_idxs->insert((int)id);
@@ -13268,8 +13264,7 @@ void GLCanvas3D::_apply_explosion_ratio()
     }
     GLVolume::explosion_ratio = m_explosion_ratio;
 
-    // Orca: The raycasters used to pick with a click keep the transform given when the scene was loaded.
-    // Move them with the volumes, or a click picks the objects where they were before the explosion.
+    // ORCA Picking raycasters keep the transform from scene load. Move them with the volumes.
     if (auto* raycasters = get_raycasters_for_picking(SceneRaycaster::EType::Volume))
         for (const std::shared_ptr<SceneRaycasterItem>& item : *raycasters) {
             const int i = SceneRaycaster::decode_id(SceneRaycaster::EType::Volume, item->get_id());
