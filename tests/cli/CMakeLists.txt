@@ -86,6 +86,14 @@ set_tests_properties(cli_retarget_plate_grid PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 900)
 
+add_test(NAME cli_standalone_multi_nozzle
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_standalone_multi_nozzle.sh $<TARGET_FILE:OrcaSlicer> ${ORCA_CLI_TEST_PYTHON}
+        ${CMAKE_SOURCE_DIR}/resources/profiles)
+set_tests_properties(cli_standalone_multi_nozzle PROPERTIES
+    LABELS "CLI;RequiresApp"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 1200)
+
 add_test(NAME cli_prime_tower_offset_bed
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_prime_tower_offset_bed.sh $<TARGET_FILE:OrcaSlicer> ${ORCA_CLI_TEST_PYTHON}
         ${CMAKE_SOURCE_DIR}/resources/profiles/Flashforge)

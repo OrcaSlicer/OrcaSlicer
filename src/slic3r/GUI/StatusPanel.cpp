@@ -6,6 +6,8 @@
 #include "Widgets/StepCtrl.hpp"
 #include "Widgets/SideTools.hpp"
 #include "Widgets/WebView.hpp"
+#include "Widgets/ComboBox.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include "BitmapCache.hpp"
 #include "GUI_App.hpp"
@@ -22,6 +24,7 @@
 #include <boost/algorithm/string/replace.hpp>
 #include <cstddef>
 #include <ctime>
+#include <initializer_list>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/Widgets/ProgressBar.hpp"
@@ -1358,11 +1361,14 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
     std::string left_time;
     wxString    left_time_text = NA_STR;
 
-    try {
-        left_time = get_bbl_monitor_time_dhm(mc_left_time);
-    }
-    catch (...) {
-        ;
+    // A negative time left is not known yet, as while a printer agent's job heats up
+    if (mc_left_time >= 0) {
+        try {
+            left_time = get_bbl_monitor_time_dhm(mc_left_time);
+        }
+        catch (...) {
+            ;
+        }
     }
 
     if (!left_time.empty()) left_time_text = wxString::Format("-%s", left_time);
@@ -1371,14 +1377,18 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
     //Update end time
     std::string end_time;
     wxString    end_time_text = NA_STR;
-    try {
-        end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
-    } catch (...) {
-        ;
+    if (mc_left_time >= 0) {
+        try {
+            end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
+        } catch (...) {
+            ;
+        }
     }
     if (is_printing_finished)
         end_time_text = _L("Finished");
-    else if (mc_left_time <= 0)
+    else if (mc_left_time < 0)
+        end_time_text = NA_STR;
+    else if (mc_left_time == 0)
         end_time_text = _L("Almost complete");
     else if (!end_time.empty())
         end_time_text = wxString::Format("%s", end_time);
@@ -1459,6 +1469,10 @@ void PrintingTaskPanel::set_thumbnail_img(const wxBitmap& bmp, const std::string
 
     m_thumbnail_bmp_display_name = bmp_name;
     m_thumbnail_bmp_display = bmp;
+#ifdef __WXGTK__
+    // wxGTK sends no paint event to a wxStaticBitmap, so paint() never draws the image there
+    m_bitmap_thumbnail->SetBitmap(bmp);
+#endif
     Refresh();
 }
 
@@ -1718,6 +1732,12 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     m_setting_button->SetToolTip(_L("Camera Setting"));
     m_camera_switch_button->SetToolTip(_L("Switch Camera View"));
 
+    m_camera_selector = new ::ComboBox(m_panel_monitoring_title, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(160), FromDIP(24)), 0,
+                                       nullptr, wxCB_READONLY);
+    m_camera_selector->SetToolTip(_L_CONTEXT("Camera", "Printer camera"));
+    m_camera_selector->Hide();
+
+    bSizer_monitoring_title->Add(m_camera_selector, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
     bSizer_monitoring_title->Add(m_camera_switch_button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
     bSizer_monitoring_title->Add(m_bitmap_sdcard_img, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
     bSizer_monitoring_title->Add(m_bitmap_timelapse_img, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
@@ -2014,6 +2034,12 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     sizer->Add(m_tempCtrl_nozzle, 0, wxEXPAND | wxALL, 1);
     m_tempCtrl_nozzle_deputy->Hide();
 
+    // Filled with one control per toolhead when a printer agent other than Bambu's reports several
+    m_temp_ctrl_parent    = parent;
+    m_toolhead_temp_id    = wxWindow::NewControlId();
+    m_toolhead_temp_sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(m_toolhead_temp_sizer, 0, wxEXPAND, 0);
+
     m_line_nozzle = new StaticLine(parent);
     m_line_nozzle->SetLineColour(STATIC_BOX_LINE_COL);
     m_line_nozzle->SetSize(wxSize(FromDIP(1), -1));
@@ -2267,6 +2293,11 @@ wxBoxSizer *StatusBasePanel::create_extruder_control(wxWindow *parent)
     m_nozzle_btn_panel = new SwitchBoard(panel, _L_CONTEXT("Left", "Nozzle position"), _L_CONTEXT("Right", "Nozzle position"), wxSize(FromDIP(126), FromDIP(26)));
     m_nozzle_btn_panel->SetAutoDisableWhenSwitch();
 
+    m_generic_nozzle_selector = new ::ComboBox(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(126), FromDIP(26)), 0, nullptr,
+                                               wxCB_READONLY);
+    m_generic_nozzle_selector->SetToolTip(_L("Active toolhead"));
+    m_generic_nozzle_selector->Hide();
+
     m_bpButton_e_10 = new Button(panel, "", "monitor_extruder_up", 0, 22); // Orca Dont scale icon size 
     m_bpButton_e_10->SetBorderWidth(2);
     m_bpButton_e_10->SetBackgroundColor(e_ctrl_bg);
@@ -2298,6 +2329,7 @@ wxBoxSizer *StatusBasePanel::create_extruder_control(wxWindow *parent)
 
     bSizer_e_ctrl->Add(0, 0, 0, wxTOP, FromDIP(15));
     bSizer_e_ctrl->Add(m_nozzle_btn_panel, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+    bSizer_e_ctrl->Add(m_generic_nozzle_selector, 0, wxALIGN_CENTER_HORIZONTAL, 0);
     bSizer_e_ctrl->Add(0, 0, 0, wxTOP, FromDIP(15));
     bSizer_e_ctrl->Add(m_bpButton_e_10, 0, wxALIGN_CENTER_HORIZONTAL, 0);
     bSizer_e_ctrl->Add(0, 0, 0, wxTOP, FromDIP(7));
@@ -2636,6 +2668,7 @@ void StatusPanel::update_camera_state(MachineObject* obj)
     const bool use_webview = camera_mode == CameraStreamMode::http_snapshot;
     const std::string custom_url = CameraPopup::custom_source_url();
     sync_custom_camera_source(custom_url);
+    update_camera_selector(obj, !custom_url.empty());
     // With a custom source applied, the WebView shows the user's camera and the switch button owns the view.
     if (custom_url.empty()) {
         if (use_webview) {
@@ -2753,6 +2786,83 @@ void StatusPanel::update_camera_state(MachineObject* obj)
     m_setting_button->Show(!use_webview);
 }
 
+// The names of a printer's cameras as the picker lists them: a camera without a name is numbered by its place, and a
+// number is added to each repeated name
+std::vector<wxString> camera_labels(const std::vector<CameraInfo>& cameras)
+{
+    std::vector<wxString>   labels;
+    std::map<wxString, int> seen;
+    for (size_t i = 0; i < cameras.size(); ++i) {
+        // TRN %d is the camera's place in the list of a printer's cameras, from 1
+        const wxString name = cameras[i].name.empty() ? wxString::Format(_L("Camera %d"), static_cast<int>(i + 1)) :
+                                                        wxString::FromUTF8(cameras[i].name);
+        const int      n    = ++seen[name];
+        labels.push_back(n == 1 ? name : wxString::Format("%s (%d)", name, n));
+    }
+    return labels;
+}
+
+void StatusPanel::update_camera_selector(MachineObject* obj, bool custom_source)
+{
+    // A status tick must not close the list the user has open
+    if (m_camera_selector->GetDropDown().IsShown())
+        return;
+
+    auto                          agent   = wxGetApp().getAgent();
+    const std::vector<CameraInfo> cameras = agent ? agent->get_cameras() : std::vector<CameraInfo>{};
+    // The camera the user picked last time, once the printer's cameras are known
+    if (cameras.size() > 1 && m_camera_restored_for != obj->get_dev_id()) {
+        m_camera_restored_for   = obj->get_dev_id();
+        const std::string saved = wxGetApp().app_config->get("device_camera", obj->get_dev_id());
+        for (size_t i = 0; i < cameras.size() && !saved.empty(); ++i) {
+            if (cameras[i].uid == saved || cameras[i].name == saved) {
+                select_printer_camera(static_cast<int>(i), false);
+                break;
+            }
+        }
+    }
+
+    const bool show = cameras.size() > 1 && !custom_source;
+    if (show) {
+        const std::vector<wxString> labels  = camera_labels(cameras);
+        bool                        changed = labels.size() != m_camera_selector->GetCount();
+        for (size_t i = 0; i < labels.size() && !changed; ++i)
+            changed = m_camera_selector->GetString(static_cast<unsigned>(i)) != labels[i];
+        if (changed) {
+            m_camera_selector->Clear();
+            for (const wxString& label : labels)
+                m_camera_selector->Append(label);
+        }
+        const int selected = agent->get_selected_camera_index();
+        if (m_camera_selector->GetSelection() != selected)
+            m_camera_selector->SetSelection(selected);
+    }
+    if (m_camera_selector->IsShown() != show) {
+        m_camera_selector->Show(show);
+        m_panel_monitoring_title->Layout();
+    }
+}
+
+void StatusPanel::select_printer_camera(int index, bool remember)
+{
+    auto agent = wxGetApp().getAgent();
+    if (!agent || !obj)
+        return;
+    const std::vector<CameraInfo> cameras = agent->get_cameras();
+    if (index < 0 || index >= static_cast<int>(cameras.size()))
+        return;
+    if (remember)
+        wxGetApp().app_config->set("device_camera", obj->get_dev_id(), cameras[index].uid.empty() ? cameras[index].name : cameras[index].uid);
+    const bool was_playing = m_media_play_ctrl->IsPlaying();
+    if (!agent->select_camera(index))
+        return;
+    // Shows the stream or the snapshot view the camera needs, then has the player load it
+    update_camera_state(obj);
+    m_media_play_ctrl->SetMachineObject(obj);
+    if (was_playing)
+        m_media_play_ctrl->jump_to_play();
+}
+
 StatusPanel::StatusPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style, const wxString &name)
     : StatusBasePanel(parent, id, pos, size, style)
 {
@@ -2792,6 +2902,10 @@ void StatusPanel::wire_controls()
         int  id   = e.GetInt();
         if (id == m_tempCtrl_bed->GetType()) {
             on_set_bed_temp();
+        } else if (id == m_toolhead_temp_id) {
+            long toolhead = 0;
+            if (e.GetString().ToLong(&toolhead))
+                on_set_toolhead_temp(static_cast<int>(toolhead));
         } else if (id == m_tempCtrl_nozzle->GetType()) {
             if (e.GetString() == wxString::Format("%d", MAIN_EXTRUDER_ID)) {
                 on_set_nozzle_temp(MAIN_EXTRUDER_ID);
@@ -2846,6 +2960,8 @@ void StatusPanel::wire_controls()
     m_bpButton_e_10->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_axis_ctrl_e_up_10), NULL, this);
     m_bpButton_e_down_10->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_axis_ctrl_e_down_10), NULL, this);
     m_nozzle_btn_panel->Connect(wxCUSTOMEVT_SWITCH_POS, wxCommandEventHandler(StatusPanel::on_nozzle_selected), NULL, this);
+    m_generic_nozzle_selector->Bind(wxEVT_COMBOBOX, &StatusPanel::on_generic_nozzle_selected, this);
+    m_camera_selector->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { select_printer_camera(m_camera_selector->GetSelection(), true); });
 
     Bind(EVT_AMS_EXTRUSION_CALI, &StatusPanel::on_filament_extrusion_cali, this);
     Bind(EVT_AMS_LOAD, &StatusPanel::on_ams_load, this);
@@ -3178,6 +3294,7 @@ void StatusPanel::update(MachineObject *obj)
     if (!obj || !obj->is_info_ready())
     {
         m_nozzle_btn_panel->Disable();
+        m_generic_nozzle_selector->Disable();
         return;
     }
 
@@ -3374,6 +3491,8 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
     if (!temp_area) {
         m_tempCtrl_nozzle->Enable(false);
         m_tempCtrl_nozzle_deputy->Enable(false);
+        for (TempInput* ctrl : m_toolhead_temp_ctrls)
+            ctrl->Enable(false);
         m_tempCtrl_bed->Enable(false);
         m_tempCtrl_chamber->Enable(false);
         m_switch_speed->Enable(false);
@@ -3386,6 +3505,8 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
     } else {
         m_tempCtrl_nozzle->Enable();
         m_tempCtrl_nozzle_deputy->Enable();
+        for (TempInput* ctrl : m_toolhead_temp_ctrls)
+            ctrl->Enable();
         m_tempCtrl_bed->Enable();
         m_tempCtrl_chamber->Enable();
         m_switch_speed->Enable();
@@ -3494,6 +3615,9 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
         }
     }
 
+    if (update_toolhead_temps(obj))
+        to_update_layout = true;
+
     if (m_temp_nozzle_timeout > 0) {
         m_temp_nozzle_timeout--;
     } else {
@@ -3591,6 +3715,188 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 }
 
+bool StatusPanel::shows_toolhead_list(const MachineObject* obj)
+{
+    // Bambu printers report their nozzles through the extruder system, and never send a toolhead list
+    return obj && !obj->printer_agent_id.empty() && obj->printer_agent_id != BBL_PRINTER_AGENT_ID &&
+           obj->GetAgentToolheads().list.size() >= 2;
+}
+
+bool StatusPanel::update_toolhead_temps(MachineObject* obj)
+{
+    const bool               show      = shows_toolhead_list(obj);
+    const DevAgentToolheads& toolheads = obj->GetAgentToolheads();
+    const size_t             count     = show ? std::min<size_t>(toolheads.list.size(), DevAgentToolheads::MAX_TOOLHEADS) : 0;
+    bool                     relayout  = false;
+
+    // Rows get lower as toolheads are added, so five still fit beside the axis controls
+    const wxSize row_size(FromDIP(160), FromDIP(count <= 2 ? 48 : count <= 5 ? 36 : 30));
+    while (m_toolhead_temp_ctrls.size() > count) {
+        TempInput* ctrl = m_toolhead_temp_ctrls.back();
+        m_toolhead_temp_ctrls.pop_back();
+        if (m_toolhead_temp_input == ctrl->GetExtruderId())
+            m_toolhead_temp_input = -1;
+        m_toolhead_temp_sizer->Detach(ctrl);
+        ctrl->Destroy();
+        relayout = true;
+    }
+    while (m_toolhead_temp_ctrls.size() < count) {
+        StateColor text_colour(std::make_pair(DISCONNECT_TEXT_COL, (int) StateColor::Disabled), std::make_pair(NORMAL_TEXT_COL, (int) StateColor::Normal));
+        StateColor border_colour(std::make_pair(*wxWHITE, (int) StateColor::Disabled), std::make_pair(BUTTON_HOVER_COL, (int) StateColor::Focused),
+                                 std::make_pair(BUTTON_HOVER_COL, (int) StateColor::Hovered), std::make_pair(*wxWHITE, (int) StateColor::Normal));
+        auto* ctrl = new TempInput(m_temp_ctrl_parent, m_toolhead_temp_id, TEMP_BLANK_STR, TempInputType::TEMP_OF_TOOLHEAD_NOZZLE_TYPE, TEMP_BLANK_STR,
+                                   wxString("monitor_nozzle_temp"), wxString("monitor_nozzle_temp_active"), wxDefaultPosition, wxDefaultSize,
+                                   wxALIGN_CENTER);
+        ctrl->AddTemp(0); // zero is default temp
+        ctrl->SetMinTemp(20);
+        ctrl->SetMaxTemp(300);
+        ctrl->SetBorderWidth(FromDIP(2));
+        ctrl->SetTextColor(text_colour);
+        ctrl->SetBorderColor(border_colour);
+        ctrl->SetMinSize(row_size);
+        // The toolhead whose target is being typed keeps its text until the field loses focus
+        ctrl->Bind(wxEVT_SET_FOCUS, [this, ctrl](wxFocusEvent& e) { e.Skip(); m_toolhead_temp_input = ctrl->GetExtruderId(); });
+        ctrl->Bind(wxEVT_KILL_FOCUS, [this, ctrl](wxFocusEvent& e) {
+            e.Skip();
+            if (m_toolhead_temp_input == ctrl->GetExtruderId())
+                m_toolhead_temp_input = -1;
+        });
+        m_toolhead_temp_sizer->Add(ctrl, 0, wxEXPAND | wxALL, 1);
+        m_toolhead_temp_ctrls.push_back(ctrl);
+        relayout = true;
+    }
+    m_toolhead_temp_timeouts.resize(count, 0);
+
+    for (size_t i = 0; i < count; ++i) {
+        TempInput*             ctrl     = m_toolhead_temp_ctrls[i];
+        const DevToolheadTemp& toolhead = toolheads.list[i];
+        if (ctrl->GetMinSize() != row_size) {
+            ctrl->SetMinSize(row_size);
+            relayout = true;
+        }
+        if (ctrl->GetExtruderId() != toolhead.id && m_toolhead_temp_input == ctrl->GetExtruderId())
+            m_toolhead_temp_input = -1;
+        ctrl->SetExtruderId(toolhead.id);
+        ctrl->SetBadgeText(wxString::Format("T%d", toolhead.id + 1));
+        ctrl->SetBadgeActive(toolhead.id == toolheads.active_id);
+        if (obj->nozzle_temp_range.size() >= 2) {
+            ctrl->SetMinTemp(obj->nozzle_temp_range[0]);
+            ctrl->SetMaxTemp(obj->nozzle_temp_range[1]);
+        }
+        ctrl->SetCurrTemp(toolhead.cur_temp);
+        if (m_toolhead_temp_timeouts[i] > 0) {
+            m_toolhead_temp_timeouts[i]--;
+        } else if (m_toolhead_temp_input != toolhead.id) {
+            ctrl->SetTagTemp(toolhead.target_temp);
+        }
+        if (toolhead.target_temp - toolhead.cur_temp > TEMP_THRESHOLD_VAL)
+            ctrl->SetIconActive();
+        else
+            ctrl->SetIconNormal();
+    }
+
+    // The nozzle controls make way for the list, and come back with a printer that has none
+    if (show) {
+        for (wxWindow* window : std::initializer_list<wxWindow*>{m_tempCtrl_nozzle, m_tempCtrl_nozzle_deputy, m_h3c_nozzle_badge}) {
+            if (window && window->IsShown()) {
+                window->Hide();
+                relayout = true;
+            }
+        }
+    } else if (!m_tempCtrl_nozzle->IsShown()) {
+        m_tempCtrl_nozzle->Show();
+        relayout = true;
+    }
+    return relayout;
+}
+
+void StatusPanel::clear_toolhead_controls()
+{
+    for (TempInput* ctrl : m_toolhead_temp_ctrls) {
+        m_toolhead_temp_sizer->Detach(ctrl);
+        ctrl->Destroy();
+    }
+    m_toolhead_temp_ctrls.clear();
+    m_toolhead_temp_timeouts.clear();
+    m_toolhead_temp_input = -1;
+    m_tempCtrl_nozzle->Show();
+    m_generic_nozzle_ids.clear();
+    if (!m_generic_nozzle_selector->GetDropDown().IsShown()) {
+        m_generic_nozzle_selector->Clear();
+        m_generic_nozzle_selector->Hide();
+    }
+}
+
+void StatusPanel::on_set_toolhead_temp(int toolhead_id)
+{
+    if (!obj)
+        return;
+    for (size_t i = 0; i < m_toolhead_temp_ctrls.size(); ++i) {
+        TempInput* ctrl = m_toolhead_temp_ctrls[i];
+        long       temp = 0;
+        if (ctrl->GetExtruderId() != toolhead_id || !ctrl->GetTextCtrl()->GetValue().ToLong(&temp))
+            continue;
+        set_hold_count(m_toolhead_temp_timeouts[i]);
+        if (temp > ctrl->get_max_temp()) {
+            temp = ctrl->get_max_temp();
+            ctrl->SetTagTemp(wxString::Format("%ld", temp));
+            ctrl->Warning(false);
+        }
+        obj->command_set_nozzle_new(toolhead_id, static_cast<int>(temp));
+        return;
+    }
+}
+
+void StatusPanel::update_generic_nozzle_selector(MachineObject* obj)
+{
+    const bool show = shows_toolhead_list(obj);
+    if (show != m_generic_nozzle_selector->IsShown()) {
+        m_generic_nozzle_selector->Show(show);
+        m_generic_nozzle_selector->GetParent()->Layout();
+    }
+    // A status tick must not close the list the user has open
+    if (!show || m_generic_nozzle_selector->GetDropDown().IsShown())
+        return;
+
+    const DevAgentToolheads& toolheads = obj->GetAgentToolheads();
+    std::vector<int>         ids;
+    for (const DevToolheadTemp& toolhead : toolheads.list)
+        ids.push_back(toolhead.id);
+    if (ids != m_generic_nozzle_ids) {
+        m_generic_nozzle_ids = ids;
+        m_generic_nozzle_selector->Clear();
+        for (int id : ids)
+            m_generic_nozzle_selector->Append(wxString::Format(_L("Toolhead %d"), id + 1));
+    }
+    const auto active = std::find(ids.begin(), ids.end(), toolheads.active_id);
+    const int  index  = active == ids.end() ? -1 : static_cast<int>(active - ids.begin());
+    if (m_generic_nozzle_selector->GetSelection() != index)
+        m_generic_nozzle_selector->SetSelection(index);
+
+    // As the Bambu switch: no switch while printing, changing filament or switching
+    const bool busy = (obj->is_in_printing() && !obj->is_in_printing_pause()) || obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE ||
+                      obj->targ_nozzle_id_from_pc != INVALID_EXTRUDER_ID || toolheads.switch_state == ES_SWITCHING;
+    m_generic_nozzle_selector->Enable(!busy);
+}
+
+void StatusPanel::on_generic_nozzle_selected(wxCommandEvent& event)
+{
+    const int index = m_generic_nozzle_selector->GetSelection();
+    if (!obj || index < 0 || index >= static_cast<int>(m_generic_nozzle_ids.size()))
+        return;
+    const int toolhead = m_generic_nozzle_ids[index];
+    if (toolhead == obj->GetAgentToolheads().active_id)
+        return;
+    if ((obj->is_in_printing() && !obj->is_in_printing_pause()) || obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE) {
+        MessageDialog dlg(nullptr, _L("The printer is busy with another print job."), _L("Error"), wxICON_WARNING | wxOK);
+        dlg.ShowModal();
+        return;
+    }
+    // Unlocked again by the status report once the switch ends or fails
+    if (obj->GetCtrl()->command_select_extruder(toolhead) == 0)
+        m_generic_nozzle_selector->Disable();
+}
+
 void StatusPanel::update_misc_ctrl(MachineObject *obj)
 {
     auto get_extder_shown_state = [](bool ext_has_filament) -> ExtruderState
@@ -3604,10 +3910,20 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
     /*extder*/
     auto extder_system = obj->GetExtderSystem();
     m_nozzle_num     = extder_system->GetTotalExtderCount();
-    int select_index = m_nozzle_num - 1;
+    // The book has an empty page and pages for one and two nozzles; more than two nozzles show the one-nozzle picture
+    const int shown_nozzles = m_nozzle_num == 2 ? 2 : 1;
+    int       select_index  = shown_nozzles - 1;
 
-    if (m_nozzle_num >= 2) {
-        m_extruder_book->SetSelection(m_nozzle_num);
+    update_generic_nozzle_selector(obj);
+    if (shows_toolhead_list(obj)) {
+        // Several toolheads, one of them active: the selector above picks it, and one nozzle stands for it
+        m_nozzle_btn_panel->Hide();
+        m_extruder_book->SetSelection(shown_nozzles);
+        m_extruderImage[select_index]->setExtruderCount(shown_nozzles);
+        if (extder_system->GetTotalExtderSize() > 0)
+            m_extruderImage[select_index]->update(get_extder_shown_state(extder_system->HasFilamentInExt(0)));
+    } else if (m_nozzle_num == 2) {
+        m_extruder_book->SetSelection(shown_nozzles);
 
         /*style*/
         m_nozzle_btn_panel->Show();
@@ -3651,10 +3967,14 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
         {
             m_nozzle_btn_panel->Enable();
         }
+    } else if (m_nozzle_num <= 0) {
+        // No extruder reported yet: the book's first page is empty
+        m_nozzle_btn_panel->Hide();
+        m_extruder_book->SetSelection(0);
     } else {
         m_nozzle_btn_panel->Hide();
-        m_extruder_book->SetSelection(m_nozzle_num);
-        m_extruderImage[select_index]->setExtruderCount(m_nozzle_num);
+        m_extruder_book->SetSelection(shown_nozzles);
+        m_extruderImage[select_index]->setExtruderCount(shown_nozzles);
 
         if (extder_system->GetTotalExtderSize() > 0)
         {
@@ -3850,7 +4170,7 @@ void StatusPanel::update_ams(MachineObject *obj)
     //    m_ams_control->SetExtruder(obj->is_filament_at_extruder(), obj->m_extder_data.extders[MAIN_NOZZLE_ID].snow.ams_id, obj->m_extder_data.extders[MAIN_NOZZLE_ID].snow.slot_id);
     //} else {
         /*right*/
-    if (obj->GetExtderSystem()->GetTotalExtderCount() > 0) {
+    if (obj->GetExtderSystem()->GetTotalExtderCount() > 0 && obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID)) {
         auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
         if (ext->HasFilamentInExt()) {
             if (ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
@@ -3865,7 +4185,7 @@ void StatusPanel::update_ams(MachineObject *obj)
     }
 
     /*left*/
-    if (obj->GetExtderSystem()->GetTotalExtderCount() > 1) {
+    if (obj->GetExtderSystem()->GetTotalExtderCount() > 1 && obj->GetExtderSystem()->GetExtderById(DEPUTY_EXTRUDER_ID)) {
         auto ext = obj->GetExtderSystem()->GetExtderById(DEPUTY_EXTRUDER_ID);
         if (ext->HasFilamentInExt()) {
             if (ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
@@ -4863,7 +5183,7 @@ void StatusPanel::on_ams_switch(SimpleEvent &event)
     if(obj){
 
         /*right*/
-        if (obj->GetExtderSystem()->GetTotalExtderCount() > 0) {
+        if (obj->GetExtderSystem()->GetTotalExtderCount() > 0 && obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID)) {
             auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
             if (ext->HasFilamentInExt()) {
                 if (ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext->GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
@@ -4878,7 +5198,7 @@ void StatusPanel::on_ams_switch(SimpleEvent &event)
         }
 
         /*left*/
-        if (obj->GetExtderSystem()->GetTotalExtderCount() > 1) {
+        if (obj->GetExtderSystem()->GetTotalExtderCount() > 1 && obj->GetExtderSystem()->GetTotalExtderSize() > DEPUTY_EXTRUDER_ID) {
             auto ext = obj->GetExtderSystem()->GetExtruders()[DEPUTY_EXTRUDER_ID];
             if (ext.HasFilamentInExt()) {
                 if (ext.GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ext.GetSlotNow().ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
@@ -5635,6 +5955,12 @@ void StatusPanel::set_default()
     }
 
     reset_temp_misc_control();
+    clear_toolhead_controls();
+    m_camera_restored_for.clear();
+    if (!m_camera_selector->GetDropDown().IsShown()) {
+        m_camera_selector->Clear();
+        m_camera_selector->Hide();
+    }
     m_extruder_switching_status->Hide();
     m_ams_control->Hide();
     m_ams_control_box->Hide();
@@ -5744,6 +6070,10 @@ void StatusPanel::on_sys_color_changed()
     m_switch_speed->SetImages(m_bitmap_speed, m_bitmap_speed);
     m_ams_control->msw_rescale();
     rescale_camera_icons();
+    m_camera_selector->Rescale();
+    m_generic_nozzle_selector->Rescale();
+    for (TempInput* ctrl : m_toolhead_temp_ctrls)
+        ctrl->Refresh();
 }
 
 void StatusPanel::msw_rescale()
@@ -5775,6 +6105,12 @@ void StatusPanel::msw_rescale()
     m_tempCtrl_nozzle->Rescale();
     m_tempCtrl_nozzle_deputy->SetMinSize(size);
     m_tempCtrl_nozzle_deputy->Rescale();
+    for (TempInput* ctrl : m_toolhead_temp_ctrls)
+        ctrl->Rescale(); // their size is set again by the next status update
+    m_camera_selector->SetMinSize(wxSize(FromDIP(160), FromDIP(24)));
+    m_camera_selector->Rescale();
+    m_generic_nozzle_selector->SetMinSize(wxSize(FromDIP(126), FromDIP(26)));
+    m_generic_nozzle_selector->Rescale();
     m_line_nozzle->SetSize(wxSize(-1, FromDIP(1)));
     m_tempCtrl_bed->SetMinSize(size);
     m_tempCtrl_bed->Rescale();
