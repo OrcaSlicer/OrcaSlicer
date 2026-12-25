@@ -4927,7 +4927,7 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
                 //     return false;
                 // }
 
-                if (obj_->is_nozzle_flow_type_supported() &&
+                if (obj_->is_nozzle_flow_type_supported() && !installed_ext_nozzle.IsFlowWildcard() &&
                     installed_ext_nozzle.GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE) {
                     show_status(PrintDialogStatus::PrintStatusNozzleDataInvalid);
                     return false;
@@ -4936,7 +4936,8 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
 
             // check nozzle flow type
             {
-                if (obj_->is_nozzle_flow_type_supported() && slicing_ext.nozzle_flow_type != installed_ext_nozzle.GetNozzleFlowType()) {
+                if (obj_->is_nozzle_flow_type_supported() && !installed_ext_nozzle.IsFlowWildcard() &&
+                    slicing_ext.nozzle_flow_type != installed_ext_nozzle.GetNozzleFlowType()) {
                     const wxString& pos = _get_nozzle_name(obj_, slicing_ext_idx);
                     const wxString& installed_nozzle_str = installed_ext_nozzle.GetNozzleFlowTypeStr();
                     const wxString& slicing_nozzle_str = DevNozzle::GetNozzleFlowTypeStr(slicing_ext.nozzle_flow_type);

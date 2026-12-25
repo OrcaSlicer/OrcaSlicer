@@ -699,7 +699,7 @@ public:
     void parse_opcp_printer_state(const nlohmann::json& print);
     void parse_opcp_tools(const nlohmann::json& print);
     void parse_opcp_topology(const nlohmann::json& topology);
-    void parse_opcp_message(nlohmann::json& j, bool key_field_only);
+    void parse_opcp_message(nlohmann::json& j, bool key_field_only, bool full_snapshot = false);
     // Reads the private vendor transport/profile state the printer agent keeps outside canonical
     // status. It never enters serialized status/replies/logs.
     void refresh_private_transport_state();
@@ -709,7 +709,7 @@ public:
     void parse_opcp_command_notices(nlohmann::json& print, const std::string& command, int sequence_id, bool key_field_only,
                                     OpcpReplyFeedback feedback);
     void parse_opcp_system_reply(const nlohmann::json& system);
-    void parse_opcp_status(nlohmann::json& print, bool key_field_only);
+    void parse_opcp_status(nlohmann::json& print, bool key_field_only, bool full_snapshot = false);
     void parse_opcp_upgrade_state(nlohmann::json& print);
     void parse_opcp_camera_state(nlohmann::json& print);
     void parse_opcp_print_reply(nlohmann::json& print, const std::string& command, bool key_field_only,

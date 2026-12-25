@@ -1356,8 +1356,14 @@ void MachineObject::parse_opcp_tools(const json& print)
             } else {
                 nozzle_opcp_accepted = true;
                 for (const auto& nozzle_entry : m_nozzle_system->GetOpcpNozzles()) {
-                    const auto type_it = nozzle_entry.second.find("type");
-                    if (type_it != nozzle_entry.second.end() && nozzle_type_reports_flow_type(*type_it)) {
+                    const json& entry = nozzle_entry.second;
+                    const auto type_it = entry.find("type");
+                    const auto flow_it = entry.find("flow_class");
+                    const bool type_reports_flow =
+                        type_it != entry.end() && nozzle_type_reports_flow_type(*type_it);
+                    const bool flow_class_reports_flow =
+                        flow_it != entry.end() && flow_it->is_string() && !flow_it->get_ref<const std::string&>().empty();
+                    if (type_reports_flow || flow_class_reports_flow) {
                         has_nozzle_flow_type_info = true;
                         break;
                     }
@@ -4328,7 +4334,7 @@ int MachineObject::parse_json(const std::string& tunnel, std::string payload, bo
                 }
             }
 
-            parse_opcp_message(accepted, key_field_only);
+            parse_opcp_message(accepted, key_field_only, full_snapshot);
         }
     } catch (...) {
         BOOST_LOG_TRIVIAL(trace) << "parse_json failed! dev_id=" << get_dev_id();
@@ -4568,7 +4574,7 @@ bool MachineObject::fill_pa_calibration_common(const json& row, PACalibResult& r
 
 // One accepted, reconstructed OPCP message. Domains read the accepted message; acceptance and
 // frame-local status state have already run in parse_json().
-void MachineObject::parse_opcp_message(json& j, bool key_field_only)
+void MachineObject::parse_opcp_message(json& j, bool key_field_only, bool full_snapshot)
 {
     BOOST_LOG_TRIVIAL(trace) << "parse_json: dev_id=" << dev_id << ", merged payload=" << redact_diagnostic_text(j);
 
@@ -4613,7 +4619,7 @@ void MachineObject::parse_opcp_message(json& j, bool key_field_only)
             const std::string command = jj["command"].get<std::string>();
             parse_opcp_command_notices(jj, command, sequence_id, key_field_only, print_feedback);
             if (command == "push_status")
-                parse_opcp_status(jj, key_field_only);
+                parse_opcp_status(jj, key_field_only, full_snapshot);
             else
                 parse_opcp_print_reply(jj, command, key_field_only, print_feedback);
         }
@@ -5141,7 +5147,7 @@ void MachineObject::notify_command_refused(const wxString& text, const wxString&
 }
 
 // print.push_status, field by field as OPCP 04's field registry lists them.
-void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
+void MachineObject::parse_opcp_status(json& jj, bool key_field_only, bool full_snapshot)
 {
     m_push_count++;
     last_push_time = last_update_time;
@@ -5298,7 +5304,7 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
 
         m_fan->ParseOpcpFan(jj);
         try {
-            m_fan->ParseOpcpAirflow(jj);
+            m_fan->ParseOpcpAirflow(jj, full_snapshot);
         } catch (...) {
             BOOST_LOG_TRIVIAL(warning) << "parse_json: airflow parse failed";
         }

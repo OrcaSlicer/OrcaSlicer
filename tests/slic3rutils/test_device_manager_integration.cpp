@@ -2015,6 +2015,16 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
         {"set_nozzle_temp", [](MachineObject& m) { return m.command_set_nozzle_new(1, 215); }, R"(1 {"print":{"command":"set_nozzle_temp","extruder_index":1,"sequence_id":"#","target_temp":215}})"},
         {"refresh_nozzle", [](MachineObject& m) { return m.command_refresh_nozzle(); }, R"(1 {"print":{"command":"refresh_nozzle","sequence_id":"#"}})"},
         {"set_ctt", [](MachineObject& m) { return m.command_set_chamber(45); }, R"(1 {"print":{"command":"set_ctt","ctt_val":45,"sequence_id":"#"}})"},
+        {"set_airflow cooling filter", [](MachineObject& m) {
+             REQUIRE(m.parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_airflow_control":true,"support_cooling_filter":true}}}})") == 0);
+             REQUIRE(m.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"sequence_id":"1","device":{"airflow":{"mode":"cooling","modes":[{"mode":"cooling","manual_parts":[],"off_parts":[]},{"mode":"heating","manual_parts":[],"off_parts":[]}]}}}})") == 0);
+             return m.GetFan()->command_control_air_duct(AIR_DUCT::AIR_DUCT_COOLING_FILT, 1, [](const json&) {});
+         }, R"(0 {"print":{"command":"set_airflow","cooling_filter_enabled":true,"mode":"cooling","sequence_id":"#"}})"},
+        {"set_airflow heating", [](MachineObject& m) {
+             REQUIRE(m.parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_airflow_control":true}}}})") == 0);
+             REQUIRE(m.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"sequence_id":"1","device":{"airflow":{"mode":"cooling","modes":[{"mode":"cooling","manual_parts":[],"off_parts":[]},{"mode":"heating","manual_parts":[],"off_parts":[]}]}}}})") == 0);
+             return m.GetFan()->command_control_air_duct(AIR_DUCT::AIR_DUCT_HEATING_INTERNAL_FILT, -1, [](const json&) {});
+         }, R"(0 {"print":{"command":"set_airflow","mode":"heating","sequence_id":"#"}})"},
         {"ams_change_filament load", [](MachineObject& m) { return m.command_ams_change_filament(true, "1", "2", 210, 230); }, R"(0 {"print":{"ams_id":1,"command":"ams_change_filament","curr_temp":210,"extruder_id":0,"sequence_id":"#","slot_id":2,"tar_temp":230}})", report_dryer_unit},
         {"ams_change_filament unload", [](MachineObject& m) { return m.command_ams_change_filament(false, "0", "0", 220, 220, 1); }, R"(0 {"print":{"ams_id":0,"command":"ams_change_filament","curr_temp":220,"extruder_id":1,"sequence_id":"#","slot_id":255,"tar_temp":220}})"},
         {"ams_user_setting", [](MachineObject& m) { return m.command_ams_user_settings(true, false, true); }, R"(0 {"print":{"ams_id":-1,"calibrate_remain_flag":true,"command":"ams_user_setting","sequence_id":"#","startup_read_option":true,"tray_read_option":false}})"},
@@ -3272,6 +3282,213 @@ TEST_CASE("A device.nozzle that fails its checks leaves the previous nozzles", "
     }
 }
 
+TEST_CASE("Invalid device.nozzle material and flow_class fail the list checks", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    const DevNozzleSystem& nozzles = *rig.object->GetNozzleSystem();
+    rig.report(0, device_fields(opcp_tools(1), opcp_nozzles({{0, 0.4}})));
+    const std::string variant = GENERATE("empty material", "number material", "object material", "empty flow_class",
+                                         "number flow_class", "boolean flow_class");
+    DYNAMIC_SECTION(variant)
+    {
+        json bad = opcp_nozzles({{0, 0.6}});
+        if (variant == "empty material")
+            bad["info"][0]["material"] = "";
+        else if (variant == "number material")
+            bad["info"][0]["material"] = 1;
+        else if (variant == "object material")
+            bad["info"][0]["material"] = json::object();
+        else if (variant == "empty flow_class")
+            bad["info"][0]["flow_class"] = "";
+        else if (variant == "number flow_class")
+            bad["info"][0]["flow_class"] = 1;
+        else
+            bad["info"][0]["flow_class"] = true;
+        rig.report(1, R"("device":{"nozzle":)" + bad.dump() + "}");
+        CHECK_THAT(nozzles.GetExtNozzle(0).GetNozzleDiameter(), Catch::Matchers::WithinAbs(0.4, 1e-6));
+    }
+}
+
+TEST_CASE("Device.nozzle material and flow_class override the type code", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    const DevNozzleSystem& nozzles = *rig.object->GetNozzleSystem();
+    const auto report_nozzle = [&rig](const json& fields) {
+        json entry = fields;
+        entry["id"] = 0;
+        entry["diameter"] = 0.4;
+        json nozzle = {{"info", json::array({entry})}};
+        rig.report(0, device_fields(opcp_tools(1), nozzle));
+    };
+
+    report_nozzle({{"type", "HH01"}, {"material", "brass"}, {"flow_class", "tpu_high_flow"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntBrass);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::U_FLOW);
+
+    report_nozzle({{"type", "HH01"}, {"material", "hardened_steel"}, {"flow_class", "tpu_high_flow"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntHardenedSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::U_FLOW);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+
+    report_nozzle({{"type", "HH00"}, {"material", "stainless_steel"}, {"flow_class", "high_flow"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntStainlessSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::H_FLOW);
+    CHECK(DevNozzle::ToNozzleVolumeType(nozzles.GetExtNozzle(0).GetNozzleFlowType()) == NozzleVolumeType::nvtHighFlow);
+
+    report_nozzle({{"type", "N/A"}, {"material", nullptr}, {"flow_class", "high_flow"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntUndefine);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::H_FLOW);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowWildcard());
+
+    report_nozzle({{"type", "HS01"}, {"flow_class", "e3d_high_flow"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntHardenedSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::E_FLOW);
+    CHECK(DevNozzle::ToNozzleVolumeType(nozzles.GetExtNozzle(0).GetNozzleFlowType()) == NozzleVolumeType::nvtE3DHighFlow);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+
+    report_nozzle({{"type", "HS01"}, {"material", "tungsten_carbide"}, {"flow_class", "high_flow"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntTungstenCarbide);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::H_FLOW);
+    CHECK(DevNozzle::ToNozzleVolumeType(nozzles.GetExtNozzle(0).GetNozzleFlowType()) == NozzleVolumeType::nvtHighFlow);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+
+    // Explicit null means unknown and does not fall back to the type code.
+    report_nozzle({{"type", "HH01"}, {"material", nullptr}, {"flow_class", nullptr}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntUndefine);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+    report_nozzle({{"type", "HS01"}, {"material", nullptr}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntUndefine);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::S_FLOW);
+    report_nozzle({{"type", "HH01"}, {"flow_class", nullptr}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntHardenedSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+
+    // Absent fields keep what the type code expresses; material-only types express no flow.
+    report_nozzle({{"type", "HH01"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntHardenedSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::H_FLOW);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+    report_nozzle({{"type", "brass"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntBrass);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK(nozzles.GetExtNozzle(0).IsFlowNotReported());
+    CHECK(nozzles.GetExtNozzle(0).IsFlowWildcard());
+    report_nozzle({{"type", "hardened_steel"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntHardenedSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK(nozzles.GetExtNozzle(0).IsFlowNotReported());
+    report_nozzle({{"type", "stainless_steel"}, {"material", "stainless_steel"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntStainlessSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK(nozzles.GetExtNozzle(0).IsFlowNotReported());
+    CHECK(nozzles.GetExtNozzle(0).IsFlowWildcard());
+
+    // Explicit null, N/A and an unrecognized 4-char flow char remain non-wildcard unknown.
+    report_nozzle({{"type", "brass"}, {"flow_class", nullptr}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntBrass);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowNotReported());
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowWildcard());
+    report_nozzle({{"type", "N/A"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntUndefine);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowWildcard());
+    report_nozzle({{"type", "HZ00"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntStainlessSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowWildcard());
+
+    // Unfamiliar canonical values are accepted without inferring from the type code.
+    report_nozzle({{"type", "HS01"}, {"material", "titanium"}, {"flow_class", "low_flow"}});
+    CHECK(nozzles.GetExtNozzleCount() == 1);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntUndefine);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+    report_nozzle({{"type", "HS01"}, {"material", "hardened_steel"}, {"flow_class", "low_flow"}});
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntHardenedSteel);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+}
+
+TEST_CASE("A non-null flow_class reports flow-type support even for a material-only type", "[DeviceManager][OPCP]")
+{
+    {
+        StatusRig               rig;
+        const DevNozzleSystem&  nozzles = *rig.object->GetNozzleSystem();
+        json entry = {{"id", 0}, {"diameter", 0.4}, {"type", "brass"}, {"flow_class", "standard"}};
+        rig.report(0, device_fields(opcp_tools(1), json{{"info", json::array({entry})}}));
+        CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntBrass);
+        CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::S_FLOW);
+        CHECK(rig.object->has_nozzle_flow_type_info);
+        CHECK(rig.object->is_nozzle_flow_type_supported());
+    }
+    {
+        StatusRig rig;
+        json entry = {{"id", 0}, {"diameter", 0.4}, {"type", "N/A"}, {"flow_class", nullptr}};
+        rig.report(0, device_fields(opcp_tools(1), json{{"info", json::array({entry})}}));
+        CHECK_FALSE(rig.object->has_nozzle_flow_type_info);
+    }
+    {
+        StatusRig rig;
+        json entry = {{"id", 0}, {"diameter", 0.4}, {"type", "HS01"}, {"flow_class", nullptr}};
+        rig.report(0, device_fields(opcp_tools(1), json{{"info", json::array({entry})}}));
+        CHECK(rig.object->has_nozzle_flow_type_info);
+    }
+}
+
+TEST_CASE("An unfamiliar flow_class acts as a flow wildcard for nozzle matching", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    json entry = {{"id", 0}, {"diameter", 0.4}, {"type", "brass"}, {"flow_class", "low_flow"}};
+    rig.report(0, device_fields(opcp_tools(1), json{{"info", json::array({entry})}}));
+    const DevNozzleSystem& nozzles = *rig.object->GetNozzleSystem();
+    REQUIRE(nozzles.GetExtNozzle(0).IsExist());
+    CHECK(nozzles.GetExtNozzle(0).IsFlowUnfamiliar());
+    CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowNotReported());
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntBrass);
+    CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+    CHECK(rig.object->has_nozzle_flow_type_info);
+    CHECK(rig.object->is_nozzle_flow_type_supported());
+    CHECK(nozzles.CollectNozzles(MAIN_EXTRUDER_ID, NozzleFlowType::S_FLOW, 0.4f).size() == 1);
+    CHECK(nozzles.CollectNozzles(MAIN_EXTRUDER_ID, NozzleFlowType::H_FLOW, 0.4f).size() == 1);
+    CHECK(nozzles.CollectNozzles(MAIN_EXTRUDER_ID, NozzleFlowType::S_FLOW, 0.6f).empty());
+}
+
+TEST_CASE("A material-only nozzle without flow_class acts as a flow wildcard for matching", "[DeviceManager][OPCP]")
+{
+    {
+        StatusRig rig;
+        json      brass    = {{"id", 0}, {"diameter", 0.4}, {"type", "brass"}};
+        json      standard = {{"id", 1}, {"diameter", 0.4}, {"type", "HS01"}};
+        rig.report(0, device_fields(opcp_tools(1), json{{"info", json::array({brass, standard})}}));
+        const DevNozzleSystem& nozzles = *rig.object->GetNozzleSystem();
+        REQUIRE(nozzles.GetExtNozzle(0).IsExist());
+        CHECK(nozzles.GetExtNozzle(0).GetNozzleType() == NozzleType::ntBrass);
+        CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+        CHECK(nozzles.GetExtNozzle(0).IsFlowNotReported());
+        CHECK(nozzles.GetExtNozzle(0).IsFlowWildcard());
+        CHECK(rig.object->is_nozzle_flow_type_supported());
+        CHECK(nozzles.CollectNozzles(MAIN_EXTRUDER_ID, NozzleFlowType::S_FLOW, 0.4f).size() == 1);
+        CHECK(nozzles.CollectNozzles(MAIN_EXTRUDER_ID, NozzleFlowType::H_FLOW, 0.4f).size() == 1);
+        CHECK(nozzles.CollectNozzles(MAIN_EXTRUDER_ID, NozzleFlowType::S_FLOW, 0.6f).empty());
+    }
+    {
+        StatusRig rig;
+        json      unknown  = {{"id", 0}, {"diameter", 0.4}, {"type", "N/A"}};
+        json      standard = {{"id", 1}, {"diameter", 0.4}, {"type", "HS01"}};
+        rig.report(0, device_fields(opcp_tools(1), json{{"info", json::array({unknown, standard})}}));
+        const DevNozzleSystem& nozzles = *rig.object->GetNozzleSystem();
+        REQUIRE(nozzles.GetExtNozzle(0).IsExist());
+        CHECK(nozzles.GetExtNozzle(0).GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE);
+        CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowNotReported());
+        CHECK_FALSE(nozzles.GetExtNozzle(0).IsFlowWildcard());
+        CHECK(rig.object->is_nozzle_flow_type_supported());
+        CHECK(nozzles.CollectNozzles(MAIN_EXTRUDER_ID, NozzleFlowType::S_FLOW, 0.4f).empty());
+    }
+}
+
 TEST_CASE("A nozzle swap shows without a reconnect, and a full report without device.nozzle forgets the nozzles",
           "[DeviceManager][OPCP]")
 {
@@ -3496,7 +3713,7 @@ TEST_CASE("An OPCP printer's fan controls come from its manifest's fan flags and
 
     // The chamber fan's control follows support_chamber_fan, not the auxiliary fan's flag.
     rig.manifest(R"({"flags":{"support_aux_fan":false,"support_chamber_fan":true}})");
-    fan.converse_to_duct(true, fan.ManifestAuxFan(), fan.ManifestChamberFan());
+    fan.PrepareFanControls();
     std::set<int> parts;
     for (const auto& part : fan.GetAirDuctData().parts)
         parts.insert(part.id);
@@ -3519,27 +3736,177 @@ TEST_CASE("An OPCP tool's part_fan is read by the tool's id, not its place in to
     CHECK(fan.ToolPartFan(2147483647));
 }
 
+TEST_CASE("Airflow mode and filter commands require permission and advertised modes", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    DevFan&        fan    = *object.GetFan();
+
+    // Without manifest permission or parsed modes nothing is published.
+    CHECK(fan.command_control_air_duct(AIR_DUCT::AIR_DUCT_COOLING_FILT, -1, [](const json&) {}) == -1);
+    CHECK(rig.agent->published_message.is_null());
+
+    rig.manifest(R"({"flags":{"support_airflow_control":true}})");
+    rig.report(0, R"("device":{"airflow":{"mode":"heating","modes":[{"mode":"heating","manual_parts":[],"off_parts":[]}]}})");
+    // An unadvertised mode is refused before allocating a sequence id or callback.
+    CHECK(fan.command_control_air_duct(AIR_DUCT::AIR_DUCT_COOLING_FILT, -1, [](const json&) {}) == -1);
+    CHECK(rig.agent->published_message.is_null());
+    CHECK(fan.command_control_air_duct(AIR_DUCT::AIR_DUCT_HEATING_INTERNAL_FILT, -1, [](const json&) {}) == 0);
+    CHECK(rig.agent->published_message.at("print").at("command") == "set_airflow");
+    CHECK(rig.agent->published_message.at("print").at("mode") == "heating");
+    CHECK_FALSE(rig.agent->published_message.at("print").contains("cooling_filter_enabled"));
+
+    // Filter selection requires cooling mode, advertised filter support and submode 0 or 1.
+    CHECK(fan.command_control_air_duct(AIR_DUCT::AIR_DUCT_HEATING_INTERNAL_FILT, 1, [](const json&) {}) == -1);
+    rig.manifest(R"({"flags":{"support_airflow_control":true,"support_cooling_filter":true}})");
+    rig.report(0, R"("device":{"airflow":{"mode":"cooling","modes":[{"mode":"cooling","manual_parts":[],"off_parts":[]}]}})");
+    CHECK(fan.command_control_air_duct(AIR_DUCT::AIR_DUCT_COOLING_FILT, 2, [](const json&) {}) == -1);
+    CHECK(fan.command_control_air_duct(AIR_DUCT::AIR_DUCT_COOLING_FILT, 1, [](const json&) {}) == 0);
+    CHECK(rig.agent->published_message.at("print").at("cooling_filter_enabled") == true);
+
+    // A failed publish returns failure and does not leave a pending callback behind.
+    rig.agent->reply = -1;
+    rig.report(0, R"("device":{"airflow":{"mode":"cooling","modes":[{"mode":"cooling","manual_parts":[],"off_parts":[]}]}})");
+    bool callback_invoked = false;
+    CHECK(fan.command_control_air_duct(AIR_DUCT::AIR_DUCT_COOLING_FILT, 1,
+                                       [&callback_invoked](const json&) { callback_invoked = true; }) == -1);
+    const std::string failed_sequence = rig.agent->published_message.at("print").at("sequence_id").get<std::string>();
+    CHECK(fan.command_handle_response(json{{"sequence_id", failed_sequence}}) == 0);
+    CHECK_FALSE(callback_invoked);
+}
+
+TEST_CASE("Fan speed commands address only fixed fan indices", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    DevFan&   fan = *rig.object->GetFan();
+
+    for (int id : {1, 2, 3})
+        CHECK(is_fixed_fan_index(id));
+    for (int id : {0, 4, 5, 6, 10, 11, 12, 13, 14, 15})
+        CHECK_FALSE(is_fixed_fan_index(id));
+
+    // Non-standard airflow actuators are not set_fan controls, so no command is published.
+    CHECK(fan.command_control_fan_new(int(AIR_FUN::AIR_FUN_FILTER), 50) == -1);
+    CHECK(fan.command_control_fan_new(int(AIR_FUN::AIR_FUN_CHAMBER_DAMPER), 50) == -1);
+    CHECK(fan.command_control_fan_new(int(AIR_FUN::FAN_MC_BOARD_0_IDX), 50) == -1);
+    CHECK(fan.command_control_fan_new(int(AIR_FUN::FAN_INNNER_LOOP_FAN_0_IDX), 50) == -1);
+    CHECK(rig.agent->published_message.is_null());
+
+    REQUIRE(fan.command_control_fan_new(int(AIR_FUN::FAN_REMOTE_COOLING_0_IDX), 50) == 0);
+    const json& published = rig.agent->published_message.at("print");
+    CHECK(published.at("command") == "set_fan");
+    CHECK(published.at("fan_index") == int(AIR_FUN::FAN_REMOTE_COOLING_0_IDX));
+    CHECK(published.at("speed") == 50);
+}
+
 TEST_CASE("An OPCP printer's fan panel keeps its manifest fans while status airflow modes are read", "[DeviceManager][OPCP]")
 {
     StatusRig rig;
     DevFan&   fan = *rig.object->GetFan();
-    // The manifest's retired airduct block is not read, but status device.airduct is the additive
-    // legacy alternative and keeps its airflow modes.
-    rig.manifest(R"({"flags":{"support_aux_fan":true,"support_chamber_fan":true},
+    rig.manifest(R"({"flags":{"support_aux_fan":true,"support_chamber_fan":true,"support_airflow_control":true},
                      "airduct":{"modes":[{"id":0,"ctrl":[1,3],"off":[6]}],"cooling_filter":true}})");
-    rig.report(0, R"("device":{"airduct":{"modeCur":0,"subMode":1,"parts":[{"id":16,"func":1,"state":40,"range":6553600}]}})");
+    rig.report(0, R"("device":{"airflow":{"mode":"cooling","cooling_filter_enabled":true,
+                    "modes":[{"mode":"cooling","manual_parts":["part-0"],"off_parts":[]}],
+                    "parts":[{"id":"part-0","kind":"fan","function":"filter","state_percent":40,
+                              "min_percent":0,"max_percent":100}]}})");
     CHECK(fan.GetSupportAirduct());
-    CHECK(fan.GetAirDuctData().modes.empty());
-    CHECK(fan.GetAirDuctData().curren_mode == 0);
+    REQUIRE(fan.GetAirDuctData().modes.size() == 1);
+    CHECK(fan.GetAirDuctData().curren_mode == AIR_DUCT_COOLING_FILT);
     CHECK(fan.GetAirDuctData().m_sub_mode == 1);
     CHECK_FALSE(fan.GetAirDuctData().IsSupportCoolingFilter());
+    REQUIRE(fan.GetAirDuctData().parts.size() == 1);
+    CHECK(fan.GetAirDuctData().parts[0].id == int(AIR_FUN::AIR_FUN_FILTER));
 
-    fan.converse_to_duct(fan.ToolPartFan(0), fan.ManifestAuxFan(), fan.ManifestChamberFan());
-    std::set<int> parts;
-    for (const auto& part : fan.GetAirDuctData().parts)
-        parts.insert(part.id);
-    CHECK(parts == std::set<int>{int(AIR_FUN::FAN_COOLING_0_AIRDOOR), int(AIR_FUN::FAN_REMOTE_COOLING_0_IDX),
-                                 int(AIR_FUN::FAN_CHAMBER_0_IDX)});
+    // Preparing fixed fan controls keeps the canonical airflow menus and parts intact; the fixed
+    // fans themselves are composed by the fan panel from the manifest's fan flags.
+    fan.PrepareFanControls();
+    CHECK(fan.GetAirDuctData().modes.size() == 1);
+    CHECK(fan.GetAirDuctData().curren_mode == AIR_DUCT_COOLING_FILT);
+    CHECK(fan.GetAirDuctData().parts.size() == 1);
+    CHECK(fan.ManifestAuxFan());
+    CHECK(fan.ManifestChamberFan());
+}
+
+TEST_CASE("Preparing fan controls keeps canonical airflow modes and commands usable", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    DevFan&        fan    = *object.GetFan();
+    rig.manifest(R"({"flags":{"support_airflow_control":true,"support_aux_fan":true,"support_chamber_fan":true}})");
+    rig.report_fields(0, json::parse(R"({"device":{"airflow":{
+        "mode":"cooling","cooling_filter_enabled":false,
+        "modes":[
+            {"mode":"cooling","manual_parts":["part-0"],"off_parts":[]},
+            {"mode":"heating","manual_parts":[],"off_parts":["part-0"]}
+        ],
+        "parts":[{"id":"part-0","kind":"fan","function":"filter","state_percent":40,
+                  "min_percent":0,"max_percent":100}]
+    }}})"));
+    const AirDuctData before = fan.GetAirDuctData();
+
+    fan.PrepareFanControls();
+    const AirDuctData after = fan.GetAirDuctData();
+    CHECK(after.modes == before.modes);
+    CHECK(after.parts == before.parts);
+    CHECK(after.curren_mode == AIR_DUCT_COOLING_FILT);
+    CHECK(after.m_sub_mode == before.m_sub_mode);
+    CHECK(after.modes.size() == 2);
+    CHECK(fan.command_control_air_duct(AIR_DUCT::AIR_DUCT_HEATING_INTERNAL_FILT, -1, [](const json&) {}) == 0);
+    CHECK(rig.agent->published_message.at("print").at("mode") == "heating");
+}
+
+TEST_CASE("A replacement status without airflow clears stale airflow state", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    DevFan&   fan = *rig.object->GetFan();
+    rig.manifest(R"({"flags":{"support_airflow_control":true}})");
+    rig.report_fields(0, json::parse(R"({"device":{"airflow":{
+        "mode":"cooling","cooling_filter_enabled":true,
+        "modes":[{"mode":"cooling","manual_parts":[],"off_parts":[]}],
+        "parts":[{"id":"part-0","kind":"fan","function":"filter"}]
+    }}})"));
+    REQUIRE(fan.GetAirDuctData().modes.size() == 1);
+    REQUIRE(fan.GetAirDuctData().parts.size() == 1);
+    REQUIRE(fan.GetAirDuctData().curren_mode == AIR_DUCT_COOLING_FILT);
+    REQUIRE(fan.GetAirDuctData().m_sub_mode == 1);
+
+    // A full snapshot that omits device.airflow clears the previous modes, parts and mode state.
+    rig.report(0, R"("gcode_state":"IDLE")");
+    CHECK(fan.GetAirDuctData().modes.empty());
+    CHECK(fan.GetAirDuctData().parts.empty());
+    CHECK(fan.GetAirDuctData().curren_mode == AIR_DUCT_NONE);
+    CHECK(fan.GetAirDuctData().m_sub_mode == -1);
+
+    // A full snapshot with airflow but without modes/parts clears those fields too.
+    rig.report_fields(0, json::parse(R"({"device":{"airflow":{
+        "mode":"heating",
+        "modes":[{"mode":"heating","manual_parts":[],"off_parts":[]}],
+        "parts":[{"id":"part-0","kind":"fan","function":"filter"}]
+    }}})"));
+    REQUIRE(fan.GetAirDuctData().modes.size() == 1);
+    REQUIRE(fan.GetAirDuctData().parts.size() == 1);
+    rig.report_fields(0, json::parse(R"({"device":{"airflow":{"mode":"heating"}}})"));
+    CHECK(fan.GetAirDuctData().modes.empty());
+    CHECK(fan.GetAirDuctData().parts.empty());
+    CHECK(fan.GetAirDuctData().curren_mode == AIR_DUCT_HEATING_INTERNAL_FILT);
+    CHECK(fan.GetAirDuctData().m_sub_mode == -1);
+}
+
+TEST_CASE("Air duct data equality tracks fixed fan speed changes", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    DevFan&   fan = *rig.object->GetFan();
+    rig.manifest(R"({"flags":{"support_airflow_control":true}})");
+    rig.report_fields(0, json::parse(R"({"fan_gear":0,"device":{"airflow":{
+        "mode":"heating","modes":[{"mode":"heating","manual_parts":[],"off_parts":[]}]
+    }}})"));
+    const AirDuctData before = fan.GetAirDuctData();
+    // A diff changes only the fixed fan speeds (packed fan_gear); AirDuctData must report a change
+    // so the fan panel refreshes its fixed controls beside the mode buttons.
+    rig.report_fields(1, json::parse(R"({"fan_gear":1056816})"));
+    const AirDuctData after = fan.GetAirDuctData();
+    CHECK(before != after);
+    CHECK(after.modes == before.modes);
 }
 
 TEST_CASE("The fan panel of a printer with airflow modes also offers the fans of its manifest", "[DeviceManager][OPCP]")
@@ -8191,13 +8558,16 @@ TEST_CASE("Native settings refresh preserves genuine native temperature limits",
     CHECK(object.bed_temp_range == std::vector<int>{0, 120});
 }
 
-TEST_CASE("Malformed airduct parts are ignored without touching the fan state", "[DeviceManager][OPCP][additive]")
+TEST_CASE("Malformed airflow parts are ignored without touching the fan state", "[DeviceManager][OPCP][additive]")
 {
     StatusRig rig;
     DevFan&   fan = *rig.object->GetFan();
-    rig.report_fields(0, json{{"device", {{"airduct", {{"modeCur", 0}, {"subMode", 0},
+    rig.manifest(R"({"flags":{"support_airflow_control":true}})");
+    rig.report_fields(0, json{{"device", {{"airflow", {{"mode", "cooling"}, {"modes", json::array()},
                                                          {"parts", json::array({json::object()})}}}}}});
     CHECK(fan.GetSupportAirduct());
+    CHECK(fan.GetAirDuctData().parts.empty());
+    fan.PrepareFanControls();
     CHECK(fan.GetAirDuctData().parts.empty());
 }
 

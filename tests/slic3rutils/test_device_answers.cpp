@@ -22,6 +22,7 @@
 #include <libslic3r/AppConfig.hpp>
 #include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/DeviceCore/DevExtruderSystem.h>
+#include <slic3r/GUI/DeviceCore/DevFan.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceCore/DevSelectedPreset.h>
 #include <slic3r/GUI/DeviceManager.hpp>
@@ -302,6 +303,58 @@ TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu trans
     CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 2);
     CHECK(object.GetNozzleSystem()->GetExtNozzles().size() == 2);
     CHECK(object.GetFilaSystem()->GetAmsList().size() == 2);
+}
+
+TEST_CASE("A converted H2D keeps its airflow modes when fan controls are prepared", "[DeviceManager][answers]")
+{
+    ScopedSelectedPreset selected(SelectedPreset::none);
+    RecordedPrinter      printer("bambu-h2d-ams-and-ht", true);
+    printer.play();
+    MachineObject& object = *printer.object;
+    DevFan&        fan    = *object.GetFan();
+    const AirDuctData before = fan.GetAirDuctData();
+    REQUIRE(before.modes.size() == 3);
+    REQUIRE(before.curren_mode == AIR_DUCT_HEATING_INTERNAL_FILT);
+    CHECK(fan.GetSupportAirduct());
+    REQUIRE(before.parts.size() == 1);
+    CHECK(before.parts[0].id == int(AIR_FUN::FAN_INNNER_LOOP_FAN_0_IDX));
+    CHECK_FALSE(is_fixed_fan_index(before.parts[0].id));
+    CHECK(before.parts[0].state == 100);
+    REQUIRE(before.modes.count(AIR_DUCT_COOLING_FILT) == 1);
+    CHECK(before.modes.at(AIR_DUCT_COOLING_FILT).off == std::vector<int>{int(AIR_FUN::FAN_INNNER_LOOP_FAN_0_IDX)});
+
+    fan.PrepareFanControls();
+    const AirDuctData after = fan.GetAirDuctData();
+    CHECK(after.modes.size() == 3);
+    CHECK(after.modes == before.modes);
+    CHECK(after.parts == before.parts);
+    CHECK(after.curren_mode == before.curren_mode);
+    CHECK(after.m_sub_mode == before.m_sub_mode);
+}
+
+TEST_CASE("A converted H2C keeps its recirculation part and cooling off policy when fan controls are prepared",
+          "[DeviceManager][answers]")
+{
+    ScopedSelectedPreset selected(SelectedPreset::none);
+    RecordedPrinter      printer("bambu-h2c-four-ams-and-ht", true);
+    printer.play();
+    MachineObject& object = *printer.object;
+    DevFan&        fan    = *object.GetFan();
+    const AirDuctData before = fan.GetAirDuctData();
+    REQUIRE(before.modes.size() == 3);
+    REQUIRE(before.curren_mode == AIR_DUCT_COOLING_FILT);
+    CHECK(fan.GetSupportAirduct());
+    REQUIRE(before.parts.size() == 1);
+    CHECK(before.parts[0].id == int(AIR_FUN::FAN_INNNER_LOOP_FAN_0_IDX));
+    CHECK_FALSE(is_fixed_fan_index(before.parts[0].id));
+    CHECK(before.parts[0].state == 0);
+    REQUIRE(before.modes.count(AIR_DUCT_COOLING_FILT) == 1);
+    CHECK(before.modes.at(AIR_DUCT_COOLING_FILT).off == std::vector<int>{int(AIR_FUN::FAN_INNNER_LOOP_FAN_0_IDX)});
+
+    fan.PrepareFanControls();
+    const AirDuctData after = fan.GetAirDuctData();
+    CHECK(after.modes == before.modes);
+    CHECK(after.parts == before.parts);
 }
 
 TEST_CASE("The device layer's answers for each recorded printer are as stored", "[DeviceManager][answers]")

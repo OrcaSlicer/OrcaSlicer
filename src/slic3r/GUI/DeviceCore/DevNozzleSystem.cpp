@@ -261,7 +261,8 @@ const std::vector<DevNozzle> DevNozzleSystem::CollectNozzles(int ext_loc, Nozzle
             return false;
         }
 
-        if (m_owner->is_nozzle_flow_type_supported() && flow_type != nozzle.GetNozzleFlowType()) {
+        if (m_owner->is_nozzle_flow_type_supported() && !nozzle.IsFlowWildcard() &&
+            flow_type != nozzle.GetNozzleFlowType()) {
             return false;
         }
 
@@ -436,6 +437,12 @@ static std::unordered_map<std::string, NozzleType> _str2_nozzle_type = {
     {"05", NozzleType::ntTungstenCarbide}
 };
 
+static bool s_is_material_only_nozzle_type(const std::string& nozzle_type_str)
+{
+    return nozzle_type_str == "stainless_steel" || nozzle_type_str == "hardened_steel" ||
+           nozzle_type_str == "tungsten_carbide" || nozzle_type_str == "brass" || nozzle_type_str == "E3D";
+}
+
 static void s_parse_nozzle_type(const std::string& nozzle_type_str, DevNozzle& nozzle)
 {
     if (NozzleTypeStrToEumn.count(nozzle_type_str) != 0)
@@ -473,7 +480,50 @@ DevNozzle DevNozzleSystemParser::decode_entry(const json& njon, DevNozzleSystem*
     const int raw_id = njon["id"].get<int>();
     nozzle_obj.m_nozzle_id = id_override.has_value() ? *id_override : raw_id;
     nozzle_obj.m_diameter  = njon["diameter"].get<float>();
-    s_parse_nozzle_type(njon["type"].get<std::string>(), nozzle_obj);
+    // Canonical entries start with unknown flow; only a type code or flow_class names one.
+    nozzle_obj.m_nozzle_flow = NozzleFlowType::NONE_FLOWTYPE;
+    const std::string raw_type = njon["type"].get<std::string>();
+    s_parse_nozzle_type(raw_type, nozzle_obj);
+
+    // Explicit canonical fields overlay the type code; null means unknown and does not fall back.
+    if (const auto it = njon.find("material"); it != njon.end()) {
+        if (!it->is_string()) {
+            nozzle_obj.m_nozzle_type = NozzleType::ntUndefine;
+        } else {
+            const std::string& material = it->get_ref<const std::string&>();
+            if (material == "brass")
+                nozzle_obj.m_nozzle_type = NozzleType::ntBrass;
+            else if (material == "stainless_steel")
+                nozzle_obj.m_nozzle_type = NozzleType::ntStainlessSteel;
+            else if (material == "hardened_steel")
+                nozzle_obj.m_nozzle_type = NozzleType::ntHardenedSteel;
+            else if (material == "tungsten_carbide")
+                nozzle_obj.m_nozzle_type = NozzleType::ntTungstenCarbide;
+            else
+                nozzle_obj.m_nozzle_type = NozzleType::ntUndefine;
+        }
+    }
+    if (const auto it = njon.find("flow_class"); it != njon.end()) {
+        if (!it->is_string()) {
+            nozzle_obj.m_nozzle_flow = NozzleFlowType::NONE_FLOWTYPE;
+        } else {
+            const std::string& flow_class = it->get_ref<const std::string&>();
+            if (flow_class == "standard")
+                nozzle_obj.m_nozzle_flow = NozzleFlowType::S_FLOW;
+            else if (flow_class == "high_flow")
+                nozzle_obj.m_nozzle_flow = NozzleFlowType::H_FLOW;
+            else if (flow_class == "tpu_high_flow")
+                nozzle_obj.m_nozzle_flow = NozzleFlowType::U_FLOW;
+            else if (flow_class == "e3d_high_flow")
+                nozzle_obj.m_nozzle_flow = NozzleFlowType::E_FLOW;
+            else {
+                nozzle_obj.m_nozzle_flow = NozzleFlowType::NONE_FLOWTYPE;
+                nozzle_obj.m_flow_unfamiliar = !flow_class.empty();
+            }
+        }
+    }
+    if (njon.find("flow_class") == njon.end() && s_is_material_only_nozzle_type(raw_type))
+        nozzle_obj.m_flow_not_reported = true;
 
     if (const auto it = njon.find("p_t"); it != njon.end() && it->is_number_integer())
         nozzle_obj.m_nozzle_print_time = it->get<int>();
@@ -541,6 +591,12 @@ bool DevNozzleSystemParser::ParseOpcp(const json& nozzle_json, DevNozzleSystem* 
         const std::string& value = it->get_ref<const std::string&>();
         return std::any_of(choices.begin(), choices.end(), [&value](const char* choice) { return value == choice; });
     };
+    const auto is_valid_optional_string = [](const json& entry, const char* key) {
+        const auto it = entry.find(key);
+        if (it == entry.end() || it->is_null())
+            return true;
+        return it->is_string() && !it->get_ref<const std::string&>().empty();
+    };
 
     std::map<int, json> nozzles;
     for (const json& entry : *info_it) {
@@ -561,7 +617,8 @@ bool DevNozzleSystemParser::ParseOpcp(const json& nozzle_json, DevNozzleSystem* 
         if (!is_int_in_range(entry, "p_t", 0, 2147483647) || !is_int_in_range(entry, "c_t", 0, 2147483647) ||
             !has_type(entry, "metadata_reliable", &json::is_boolean) ||
             !is_valid_choice(entry, "condition", {"normal", "abnormal", "unknown"}) ||
-            !is_valid_choice(entry, "thermal_state", {"idle", "heating", "holding", "cooling"}))
+            !is_valid_choice(entry, "thermal_state", {"idle", "heating", "holding", "cooling"}) ||
+            !is_valid_optional_string(entry, "material") || !is_valid_optional_string(entry, "flow_class"))
             return false;
         if (const auto wear_it = entry.find("wear_percent"); wear_it != entry.end()) {
             if (!wear_it->is_number() || wear_it->get<double>() < 0.0 || wear_it->get<double>() > 100.0)

@@ -34,6 +34,16 @@ enum AIR_FUN : int {
     AIR_FUN_OTHER             = 15
 };
 
+// The fixed fan indices print.set_fan addresses (1 part-cooling, 2 auxiliary, 3 chamber).
+// Other AIR_FUN values are internal identifiers for non-standard airflow actuators, never
+// fan_index values.
+inline bool is_fixed_fan_index(int fan_index)
+{
+    return fan_index == int(AIR_FUN::FAN_COOLING_0_AIRDOOR) ||
+           fan_index == int(AIR_FUN::FAN_REMOTE_COOLING_0_IDX) ||
+           fan_index == int(AIR_FUN::FAN_CHAMBER_0_IDX);
+}
+
 enum AIR_DOOR { AIR_DOOR_FUNC_CHAMBER = 0, AIR_DOOR_FUNC_INNERLOOP, AIR_DOOR_FUNC_TOP };
 
 
@@ -83,13 +93,22 @@ struct AirDuctData
     std::map<int, AirMode>           modes;
     std::vector<AirParts>            parts;
 
-    int  m_sub_mode = -1;// the submode of airduct, for cooling: 0-filter, 1-cooling
+    // Fixed fan controls are composed from the printer's own fan fields, beside the airflow modes.
+    // Their reported speeds are part of the data so a speed-only change makes the fan panel refresh.
+    int      fixed_cooling_speed{0};
+    int      fixed_aux_speed{0};
+    int      fixed_chamber_speed{0};
+    uint32_t fixed_fan_gear{0};
+
+    int  m_sub_mode = -1;// the airduct submode, for cooling: 1 = filter on, 0 = filter off
     bool m_support_cooling_filter = false;// support switch filter on cooling mode or not
 
 public:
     bool operator ==(const AirDuctData& other) const
     {
         return (curren_mode == other.curren_mode) && (modes == other.modes) && (parts == other.parts) &&
+            (fixed_cooling_speed == other.fixed_cooling_speed) && (fixed_aux_speed == other.fixed_aux_speed) &&
+            (fixed_chamber_speed == other.fixed_chamber_speed) && (fixed_fan_gear == other.fixed_fan_gear) &&
             (m_sub_mode == other.m_sub_mode) && (m_support_cooling_filter == other.m_support_cooling_filter);
     };
 
@@ -145,6 +164,7 @@ public:
      void SetToolPartFans(std::vector<std::optional<bool>> tool_part_fans) { m_tool_part_fans = std::move(tool_part_fans); }
      // A tool's part-cooling fan is offered unless its part_fan is false.
      bool ToolPartFan(int tool) const;
+     bool CurrentToolPartFan() const;
      // Fills the fan controls the fan panel offers a printer without airflow modes. They come from the
      // manifest alone (OPCP 05, print.set_fan): the current tool's part-cooling fan, and the auxiliary and
      // chamber fans only once a manifest names them.
@@ -154,7 +174,7 @@ public:
      AirDuctData GetFanPanelData() const;
 
      void ParseOpcpFan(const nlohmann::json &print_json);
-     void ParseOpcpAirflow(const nlohmann::json &print_json);
+     void ParseOpcpAirflow(const nlohmann::json &print_json, bool full_snapshot = false);
 
  public:
      bool     GetSupportAirduct() { return is_support_airduct; };
@@ -177,6 +197,9 @@ private:
       std::vector<std::optional<bool>> m_tool_part_fans;
 
       bool is_support_airduct{false};
+      // Whether the canonical status airflow block has been reported. Its modes, parts and current
+      // mode belong to it alone; PrepareFanControls must not replace them with the legacy fan parts.
+      bool m_airflow_reported{false};
 
       int      heatbreak_fan_speed = 0;
       int      cooling_fan_speed   = 0;

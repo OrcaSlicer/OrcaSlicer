@@ -146,8 +146,9 @@ std::string rewrite_filament_ids(std::string text, const std::unordered_map<std:
     return rewrite_filament_ids(j, map) ? j.dump() : text;
 }
 
-constexpr std::array<std::string_view, 6> outgoing_print_commands{
-    "ams_change_filament", "ams_filament_setting", "extrusion_cali", "extrusion_cali_set", "extrusion_cali_sel", "flowrate_cali"};
+constexpr std::array<std::string_view, 7> outgoing_print_commands{
+    "ams_change_filament", "ams_filament_setting", "extrusion_cali", "extrusion_cali_set", "extrusion_cali_sel",
+    "flowrate_cali",       "set_airflow"};
 
 bool mentions_outgoing_print_command(std::string_view text)
 {
@@ -826,6 +827,7 @@ struct OutgoingTranslationResult
 {
     bool changed         = false;
     bool missing_context = false;
+    bool rejected        = false;
 };
 
 std::string outgoing_print_command(const json& doc)
@@ -981,6 +983,47 @@ OutgoingTranslationResult translate_outgoing_print(json& print, const BambuToOpc
                 result.changed   = true;
             }
         }
+    } else if (command == "set_airflow") {
+        const auto mode_it   = print.find("mode");
+        const auto filter_it = print.find("cooling_filter_enabled");
+        const bool mode_is_cooling =
+            mode_it != print.end() && mode_it->is_string() &&
+            mode_it->get_ref<const std::string&>() == "cooling";
+        if (filter_it != print.end()) {
+            // Filter selection is only valid in cooling mode, needs a boolean, and is sent only
+            // when the printer's manifest advertises cooling-filter support. A stateless caller
+            // leaves an invalid request untouched; strict preparation rejects it.
+            if (!mode_is_cooling || !filter_it->is_boolean() ||
+                (strict && (!ctx || !ctx->cooling_filter_supported))) {
+                if (strict)
+                    result.rejected = true;
+                return result;
+            }
+        }
+        if (mode_it == print.end() || !mode_it->is_string())
+            return result;
+        const std::string& mode = mode_it->get_ref<const std::string&>();
+        int mode_id = -1;
+        if (mode == "cooling")
+            mode_id = 0;
+        else if (mode == "heating")
+            mode_id = 1;
+        else if (mode == "exhaust")
+            mode_id = 2;
+        else if (mode == "full_cooling")
+            mode_id = 3;
+        if (mode_id < 0)
+            return result;
+        int submode = -1;
+        if (filter_it != print.end()) {
+            submode = filter_it->get<bool>() ? 1 : 0;
+            print.erase(filter_it);
+        }
+        print["command"] = "set_airduct";
+        print["modeId"]  = mode_id;
+        print["submode"] = submode;
+        print.erase("mode");
+        result.changed = true;
     } else if (command == "extrusion_cali" || command == "extrusion_cali_set") {
         const bool strip_negative_cali = command == "extrusion_cali_set";
         const auto filaments_it = print.find("filaments");
@@ -1127,7 +1170,7 @@ OutgoingTranslationResult translate_outgoing_document(json& doc, const BambuToOp
         const auto print_it = doc.find("print");
         if (print_it != doc.end() && print_it->is_object()) {
             result = translate_outgoing_print(*print_it, ctx, strict);
-            if (result.missing_context)
+            if (result.missing_context || result.rejected)
                 return result;
         }
     }
@@ -1716,6 +1759,31 @@ bool has_outside_exhaust_capability(const json& raw_print)
     return false;
 }
 
+bool has_airflow_control_modes(const json& raw_print)
+{
+    if (!raw_print.is_object())
+        return false;
+    const auto device_it = raw_print.find("device");
+    if (device_it == raw_print.end() || !device_it->is_object())
+        return false;
+    if (const auto airflow_it = device_it->find("airflow");
+        airflow_it != device_it->end() && airflow_it->is_object()) {
+        const auto modes_it = airflow_it->find("modes");
+        if (modes_it != airflow_it->end() && modes_it->is_array() && !modes_it->empty())
+            return true;
+    }
+    if (const auto airduct_it = device_it->find("airduct");
+        airduct_it != device_it->end() && airduct_it->is_object()) {
+        const auto list_it = airduct_it->find("modeList");
+        if (list_it != airduct_it->end() && list_it->is_array()) {
+            for (const json& mode : *list_it)
+                if (mode.is_object() && read_int_field(mode, "modeId", 0, 3))
+                    return true;
+        }
+    }
+    return false;
+}
+
 bool ams_firmware_switch_ams2_or_ht(const json& raw_print)
 {
     if (!raw_print.is_object())
@@ -1925,6 +1993,31 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
     set_bool("support_update_remain", raw_or_profile_bool("support_update_remain"));
     set_bool("support_auto_recovery_step_loss", raw_or_profile_bool("support_auto_recovery_step_loss"));
     set_bool("support_save_remote_print_file_to_storage", raw_or_profile_bool("support_save_remote_print_file_to_storage"));
+    const auto native_flag_bool = [native_flags](const char* key) -> std::optional<bool> {
+        if (!native_flags || !native_flags->is_object())
+            return std::nullopt;
+        const auto it = native_flags->find(key);
+        if (it == native_flags->end() || !it->is_boolean())
+            return std::nullopt;
+        return it->get<bool>();
+    };
+    // BBL firmware always allowed consistency confirmation; under OPCP that is this manifest flag.
+    // An explicit native or status value wins, then a reported boolean consistency_request, then the profile.
+    const auto upgrade_it = raw.find("upgrade_state");
+    const bool reports_repair = upgrade_it != raw.end() && raw_bool_field(*upgrade_it, "consistency_request").has_value();
+    set_bool("support_consistency_recovery",
+             first_bool({native_flag_bool("support_consistency_recovery"),
+                         raw_bool("support_consistency_recovery"),
+                         reports_repair ? std::optional<bool>(true) : std::nullopt,
+                         profile_bool("support_consistency_recovery")}));
+    // Airflow control follows an advertised mode policy, never a parts-only report, unless the
+    // native manifest already gave an explicit value.
+    if (const auto native = native_flag_bool("support_airflow_control"))
+        flags["support_airflow_control"] = *native;
+    else if (const auto value = first_bool({raw_bool("support_airflow_control"),
+                                            profile_bool("support_airflow_control"),
+                                            has_airflow_control_modes(raw) ? std::optional<bool>(true) : std::nullopt}))
+        flags["support_airflow_control"] = *value;
     {
         const json* xcam = raw.contains("xcam") && raw["xcam"].is_object() ? &raw["xcam"] : nullptr;
         if (const auto value = first_bool({raw_bool("support_first_layer_inspect"),
@@ -1962,7 +2055,12 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
         flags["support_air_print_detect"] = false;
     set_fun("support_door_check", 12);
     set_fun("support_skip_objects", 49);
-    set_fun("support_cooling_filter", 46);
+    // An explicit native manifest value wins; otherwise legacy fun bit 46 advertises the cooling
+    // filter, matching the legacy BBL device layer.
+    if (const auto native = native_flag_bool("support_cooling_filter"))
+        flags["support_cooling_filter"] = *native;
+    else
+        set_fun("support_cooling_filter", 46);
     set_fun("support_internal_timelapse", 28);
     set_fun_home("support_upgrade_kit", 14, 27);
 
@@ -1975,13 +2073,6 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
         flags["support_xcam_fod_check"] = *value;
     if (const auto value = first_bool({raw_bool("support_xcam_model_movement_check"), fun2_bit(14), profile_bool("support_xcam_model_movement_check")}))
         flags["support_xcam_model_movement_check"] = *value;
-
-    // A firmware that reports the repair request takes its confirmation.
-    const auto upgrade_it = raw.find("upgrade_state");
-    const bool reports_repair = upgrade_it != raw.end() && raw_bool_field(*upgrade_it, "consistency_request").has_value();
-    set_bool("support_consistency_recovery", first_bool({raw_bool("support_consistency_recovery"),
-                                                         reports_repair ? std::optional<bool>(true) : std::nullopt,
-                                                         profile_bool("support_consistency_recovery")}));
 
     // Calibration and filament-level flags.
     const std::string series   = printer_series_for_model(model, json::object());
@@ -3288,20 +3379,41 @@ std::optional<std::string> canonical_airflow_function(const std::string& value)
     return allowed.count(value) ? std::optional<std::string>(value) : std::nullopt;
 }
 
+bool is_fixed_vendor_airflow_index(int index)
+{
+    // Heatbreak, part-cooling, auxiliary and chamber-exhaust fans are fixed fan controls and stay
+    // out of device.airflow.parts even when a mode policy names them.
+    return index == 0 || index == 1 || index == 2 || index == 3 || index == 4 || index == 10;
+}
+
 std::optional<std::string> map_vendor_airflow_function(int func)
 {
+    if (is_fixed_vendor_airflow_index(func))
+        return std::nullopt;
     switch (func) {
-    // Heatbreak, part-cooling, auxiliary and chamber-exhaust fans stay in the fixed fan fields.
-    case 0:
-    case 1:
-    case 2:
-    case 3:
-    case 4:
-    case 10: return std::nullopt;
     case 5: return "controller";
     case 6: return "recirculation";
-    default: return "other";
+    case 11: return "filter";
+    case 12: return "chamber_damper";
+    case 13: return "recirculation_damper";
+    case 14: return "top_damper";
+    case 15: return "other";
+    default: return std::nullopt;
     }
+}
+
+std::optional<std::string> map_legacy_airduct_part_function(int raw_func, int raw_id)
+{
+    // Legacy airduct parts pack the actuator type in the low nibble and the AIR_FUN part index
+    // above it. The raw func can disagree with that index: H2D/H2C report the recirculation fan as
+    // packed id 96 (part index 6) with func 3 or 4. Keep fixed packed part indices out of the
+    // canonical parts, then prefer a non-fixed raw func and finally the packed part index.
+    const int legacy_part_index = bit_value(static_cast<unsigned long long>(raw_id), 4, 8);
+    if (is_fixed_vendor_airflow_index(legacy_part_index))
+        return std::nullopt;
+    if (const auto raw_function = map_vendor_airflow_function(raw_func))
+        return raw_function;
+    return map_vendor_airflow_function(legacy_part_index);
 }
 
 void project_airflow(const json& device, json& device_out)
@@ -3408,49 +3520,159 @@ void project_airflow(const json& device, json& device_out)
         return;
     const json& airduct = *airduct_it;
     json airflow = json::object();
-    json parts = json::array();
+    const auto mode_id = read_int_field(airduct, "modeCur", 0, 3);
+    if (mode_id) {
+        static const std::array<const char*, 4> mode_names = {"cooling", "heating", "exhaust", "full_cooling"};
+        airflow["mode"] = mode_names[static_cast<std::size_t>(*mode_id)];
+    }
+    // In legacy cooling mode subMode 1 enables the filter and 0 disables it. Other modes have no
+    // cooling-filter state, and an absent or invalid subMode is omitted.
+    if (mode_id && *mode_id == 0) {
+        if (const auto submode = read_int_field(airduct, "subMode", 0, 1))
+            airflow["cooling_filter_enabled"] = *submode == 1;
+    }
+
+    struct RawAirPart
+    {
+        int                        raw_id = -1;
+        json                       part = json::object();
+        std::optional<std::string> function;
+    };
+    std::vector<RawAirPart> raw_parts;
     if (const auto parts_it = airduct.find("parts"); parts_it != airduct.end() && parts_it->is_array()) {
-        int index = 0;
         for (const json& raw_part : *parts_it) {
             if (!raw_part.is_object())
                 continue;
             const auto id_it = raw_part.find("id");
-            const auto id = id_it == raw_part.end() ? std::nullopt : read_int_json(*id_it, 0, 65535);
+            const auto id    = id_it == raw_part.end() ? std::nullopt : read_int_json(*id_it, 0, 65535);
             if (!id)
                 continue;
-            const int packed_id = static_cast<int>(*id);
-            const int type      = bit_value(static_cast<unsigned long long>(packed_id), 0, 4);
-            const auto func_it  = raw_part.find("func");
-            const auto func     = func_it == raw_part.end() ? std::nullopt : read_int_json(*func_it, 0, 100);
-            const auto function = map_vendor_airflow_function(static_cast<int>(func.value_or(-1)));
-            if (!function)
-                continue;
-            const std::string canonical_id = "part-" + std::to_string(index++);
-            json part = json{{"id", canonical_id}, {"kind", type == 1 ? "damper" : "fan"}, {"function", *function}};
+            RawAirPart parsed;
+            parsed.raw_id = static_cast<int>(*id);
+            const int type = bit_value(static_cast<unsigned long long>(parsed.raw_id), 0, 4);
+            const auto func_it = raw_part.find("func");
+            const auto func    = func_it == raw_part.end() ? std::nullopt : read_int_json(*func_it, 0, 100);
+            parsed.function    = map_legacy_airduct_part_function(static_cast<int>(func.value_or(-1)), parsed.raw_id);
+            parsed.part        = json{{"kind", type == 1 ? "damper" : "fan"}};
             if (const auto state_it = raw_part.find("state"); state_it != raw_part.end()) {
-                if (const auto parsed = read_int_json(*state_it, 0, 0xFFFFFFFFll)) {
-                    const int state = bit_value(static_cast<unsigned long long>(*parsed), 0, 8);
+                if (const auto parsed_state = read_int_json(*state_it, 0, 0xFFFFFFFFll)) {
+                    const int state = bit_value(static_cast<unsigned long long>(*parsed_state), 0, 8);
                     if (state >= 0 && state <= 100)
-                        part["state_percent"] = state;
+                        parsed.part["state_percent"] = state;
                 }
             }
             if (const auto range_it = raw_part.find("range"); range_it != raw_part.end()) {
-                if (const auto parsed = read_int_json(*range_it, 0, 0xFFFFFFFFll)) {
-                    const unsigned long long range = static_cast<unsigned long long>(*parsed);
+                if (const auto parsed_range = read_int_json(*range_it, 0, 0xFFFFFFFFll)) {
+                    const unsigned long long range = static_cast<unsigned long long>(*parsed_range);
                     const int min_percent = bit_value(range, 0, 16);
                     const int max_percent = bit_value(range, 16, 16);
                     if (min_percent >= 0 && min_percent <= 100 && max_percent >= 0 && max_percent <= 100 &&
                         min_percent <= max_percent) {
-                        part["min_percent"] = min_percent;
-                        part["max_percent"] = max_percent;
+                        parsed.part["min_percent"] = min_percent;
+                        parsed.part["max_percent"] = max_percent;
                     }
                 }
             }
-            parts.push_back(std::move(part));
+            raw_parts.push_back(std::move(parsed));
         }
     }
-    if (!parts.empty())
+
+    struct RawAirMode
+    {
+        std::string      mode;
+        std::vector<int> manual;
+        std::vector<int> off;
+    };
+    std::vector<RawAirMode> raw_modes;
+    if (const auto modes_it = airduct.find("modeList"); modes_it != airduct.end() && modes_it->is_array()) {
+        static const std::array<const char*, 4> mode_names = {"cooling", "heating", "exhaust", "full_cooling"};
+        std::set<std::string>                   seen_modes;
+        for (const json& raw_mode : *modes_it) {
+            if (!raw_mode.is_object())
+                continue;
+            const auto mode_id = read_int_field(raw_mode, "modeId", 0, 3);
+            if (!mode_id)
+                continue;
+            const std::string mode_name = mode_names[static_cast<std::size_t>(*mode_id)];
+            if (seen_modes.count(mode_name) != 0)
+                continue;
+            const auto read_ids = [](const json& source, const char* key) {
+                std::vector<int> ids;
+                const auto       it = source.find(key);
+                if (it == source.end() || !it->is_array())
+                    return ids;
+                std::set<int> seen;
+                for (const json& value : *it) {
+                    const auto id = read_int_json(value, 0, 65535);
+                    if (!id)
+                        continue;
+                    const int raw_id = static_cast<int>(*id);
+                    if (seen.insert(raw_id).second)
+                        ids.push_back(raw_id);
+                }
+                return ids;
+            };
+            std::vector<int> manual = read_ids(raw_mode, "ctrl");
+            std::vector<int> off    = read_ids(raw_mode, "off");
+            seen_modes.insert(mode_name);
+            raw_modes.push_back(RawAirMode{mode_name, std::move(manual), std::move(off)});
+        }
+    }
+
+    json                     parts = json::array();
+    std::map<int, std::string> canonical_ids;
+    int                      index = 0;
+    for (RawAirPart& raw_part : raw_parts) {
+        // Fixed/standard fan functions and unknown raw functions are not airflow parts, even when
+        // a legacy mode policy references them. They stay canonical fixed fan controls.
+        if (!raw_part.function)
+            continue;
+        if (canonical_ids.count(raw_part.raw_id) != 0)
+            continue;
+        const std::string canonical_id = "part-" + std::to_string(index++);
+        json              part = raw_part.part;
+        part["id"]             = canonical_id;
+        part["function"]       = *raw_part.function;
+        canonical_ids.emplace(raw_part.raw_id, canonical_id);
+        parts.push_back(std::move(part));
+    }
+    // Keep the array present when the raw block described parts but all were filtered out, so a
+    // client sees an explicit empty non-standard actuator set rather than a stale prior report.
+    if (!parts.empty() || !raw_parts.empty())
         airflow["parts"] = std::move(parts);
+
+    if (!raw_modes.empty()) {
+        json modes = json::array();
+        for (const RawAirMode& raw_mode : raw_modes) {
+            const auto project_ids = [&canonical_ids](const std::vector<int>& raw_ids) {
+                json                  ids = json::array();
+                std::set<std::string> seen;
+                for (int raw_id : raw_ids) {
+                    const auto it = canonical_ids.find(raw_id);
+                    if (it == canonical_ids.end() || !seen.insert(it->second).second)
+                        continue;
+                    ids.push_back(it->second);
+                }
+                return ids;
+            };
+            json                  manual = project_ids(raw_mode.manual);
+            json                  off    = project_ids(raw_mode.off);
+            std::set<std::string> manual_ids;
+            for (const json& id : manual)
+                if (id.is_string())
+                    manual_ids.insert(id.get<std::string>());
+            const bool overlap = std::any_of(off.begin(), off.end(), [&manual_ids](const json& id) {
+                return id.is_string() && manual_ids.count(id.get<std::string>()) != 0;
+            });
+            if (overlap)
+                continue;
+            modes.push_back(json{{"mode", raw_mode.mode},
+                                 {"manual_parts", std::move(manual)},
+                                 {"off_parts", std::move(off)}});
+        }
+        if (!modes.empty())
+            airflow["modes"] = std::move(modes);
+    }
     if (!airflow.empty())
         device_out["airflow"] = std::move(airflow);
 }
@@ -3894,6 +4116,104 @@ json project_nozzle_racks(const json& raw_racks)
     return racks;
 }
 
+struct NozzleMaterial
+{
+    const char* name = nullptr;
+    const char* code = nullptr;
+};
+
+NozzleMaterial parse_nozzle_material_name(const std::string& material)
+{
+    if (material == "stainless_steel")
+        return {"stainless_steel", "00"};
+    if (material == "hardened_steel")
+        return {"hardened_steel", "01"};
+    if (material == "tungsten_carbide")
+        return {"tungsten_carbide", "05"};
+    if (material == "brass")
+        return {"brass", nullptr};
+    return {};
+}
+
+NozzleMaterial parse_nozzle_type_material(const std::string& raw_type)
+{
+    if (const auto material = parse_nozzle_material_name(raw_type); material.name)
+        return material;
+    if (raw_type.size() == 4) {
+        const std::string code = raw_type.substr(2, 2);
+        if (code == "00")
+            return {"stainless_steel", "00"};
+        if (code == "01")
+            return {"hardened_steel", "01"};
+        if (code == "05")
+            return {"tungsten_carbide", "05"};
+    }
+    return {};
+}
+
+char canonical_nozzle_flow_char(const std::string& flow_class)
+{
+    if (flow_class == "standard")
+        return 'S';
+    if (flow_class == "high_flow" || flow_class == "tpu_high_flow" || flow_class == "e3d_high_flow")
+        return 'H';
+    return '\0';
+}
+
+std::optional<std::string> canonical_nozzle_flow_class_from_type(const std::string& raw_type)
+{
+    if (raw_type.size() != 4)
+        return std::nullopt;
+    switch (raw_type[1]) {
+    case 'S':
+    case 'A':
+    case 'X': return std::string("standard");
+    case 'H':
+    case 'E': return std::string("high_flow");
+    case 'U': return std::string("tpu_high_flow");
+    case 'B': return std::string("e3d_high_flow");
+    default: return std::nullopt;
+    }
+}
+
+char parse_nozzle_type_flow_char(const std::string& raw_type)
+{
+    const auto flow_class = canonical_nozzle_flow_class_from_type(raw_type);
+    return flow_class ? canonical_nozzle_flow_char(*flow_class) : '\0';
+}
+
+struct CanonicalNozzleFields
+{
+    bool        has_material = false;
+    bool        material_is_string = false;
+    std::string material;
+    bool        has_flow_class = false;
+    bool        flow_class_is_string = false;
+    std::string flow_class;
+};
+
+// Builds a type that cannot contradict emitted canonical optional fields.
+std::string canonical_nozzle_type(const std::string& raw_type, const CanonicalNozzleFields& fields)
+{
+    if (!fields.has_material && !fields.has_flow_class)
+        return raw_type;
+
+    NozzleMaterial material = parse_nozzle_type_material(raw_type);
+    if (fields.has_material)
+        material = fields.material_is_string ? parse_nozzle_material_name(fields.material) : NozzleMaterial{};
+
+    char flow_char = parse_nozzle_type_flow_char(raw_type);
+    if (fields.has_flow_class)
+        flow_char = fields.flow_class_is_string ? canonical_nozzle_flow_char(fields.flow_class) : '\0';
+
+    if (material.name) {
+        if (material.code && flow_char)
+            return std::string("H") + flow_char + material.code;
+        return material.name;
+    }
+    return "N/A";
+}
+
 std::optional<json> project_nozzle_exchange(const json& raw_exchange)
 {
     if (raw_exchange.is_null())
@@ -3997,6 +4317,42 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
                         if (wear >= 0.0 && wear <= 100.0)
                             nozzle["wear_percent"] = wear;
                     }
+                    CanonicalNozzleFields canonical;
+                    if (const auto it = raw_nozzle.find("material"); it != raw_nozzle.end()) {
+                        if (it->is_null()) {
+                            canonical.has_material = true;
+                            nozzle["material"] = nullptr;
+                        } else if (it->is_string() && !it->get_ref<const std::string&>().empty()) {
+                            canonical.has_material         = true;
+                            canonical.material_is_string    = true;
+                            canonical.material              = it->get<std::string>();
+                            nozzle["material"]              = canonical.material;
+                        }
+                    }
+                    if (const auto it = raw_nozzle.find("flow_class"); it != raw_nozzle.end()) {
+                        if (it->is_null()) {
+                            canonical.has_flow_class = true;
+                            nozzle["flow_class"] = nullptr;
+                        } else if (it->is_string() && !it->get_ref<const std::string&>().empty()) {
+                            canonical.has_flow_class        = true;
+                            canonical.flow_class_is_string  = true;
+                            canonical.flow_class            = it->get<std::string>();
+                            nozzle["flow_class"]            = canonical.flow_class;
+                        }
+                    }
+                    if (canonical.has_material || canonical.has_flow_class) {
+                        const std::string normalized_type = canonical_nozzle_type(*type, canonical);
+                        nozzle["type"] = normalized_type;
+                        if (canonical.has_material && !raw_nozzle.contains("flow_class")) {
+                            if (const auto flow_class = canonical_nozzle_flow_class_from_type(*type)) {
+                                const bool carries_flow = normalized_type.size() == 4;
+                                const bool specific =
+                                    *flow_class == "tpu_high_flow" || *flow_class == "e3d_high_flow";
+                                if (!carries_flow || specific)
+                                    nozzle["flow_class"] = *flow_class;
+                            }
+                        }
+                    }
                     nozzles.push_back(std::move(nozzle));
                 }
             }
@@ -4016,7 +4372,29 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
             } catch (...) {
             }
         if (diameter && *diameter > 0.0) {
-            nozzles.push_back(json{{"id", 0}, {"diameter", *diameter}, {"type", flat_type_it->get<std::string>()}});
+            std::string            type = flat_type_it->get<std::string>();
+            CanonicalNozzleFields fields;
+            if (parse_nozzle_material_name(type).name) {
+                fields.has_material      = true;
+                fields.material_is_string = true;
+                fields.material          = type;
+            }
+            if (const auto flag3 = read_packed_u32_field(raw, "flag3")) {
+                const int flow_bits = bit_value(*flag3, 10, 3);
+                if (flow_bits == 0 || flow_bits == 1) {
+                    fields.has_flow_class       = true;
+                    fields.flow_class_is_string = true;
+                    fields.flow_class           = flow_bits == 0 ? "standard" : "high_flow";
+                }
+            }
+
+            json nozzle = json{{"id", 0}, {"diameter", *diameter}};
+            if (fields.has_material)
+                nozzle["material"] = fields.material;
+            if (fields.has_flow_class)
+                nozzle["flow_class"] = fields.flow_class;
+            nozzle["type"] = canonical_nozzle_type(type, fields);
+            nozzles.push_back(std::move(nozzle));
             nozzle_ids.insert(0);
         }
     }
@@ -4551,6 +4929,8 @@ json build_manifest_info(const json& raw, const json& profile_print, const json&
 json build_canonical_print(const json& raw, const json& profile_print, const std::string& model, const json& flags)
 {
     json out = json::object();
+    const std::string series = printer_series_for_model(model, json::object());
+    const bool has_chamber_sensor = series != "series_n" && series != "series_p1p";
 
     // Job and progress
     for (const char* key : {"gcode_state", "subtask_name", "gcode_file", "gcode_file_prepare_percent"}) {
@@ -4701,10 +5081,17 @@ json build_canonical_print(const json& raw, const json& profile_print, const std
 
     // Temperatures
     for (const char* key : {"nozzle_temper", "nozzle_target_temper", "bed_temper", "bed_target_temper",
-                            "chamber_temper", "ctt", "frame_temper"}) {
+                            "frame_temper"}) {
         const auto it = raw.find(key);
         if (it != raw.end() && it->is_number())
             out[key] = *it;
+    }
+    if (has_chamber_sensor) {
+        for (const char* key : {"chamber_temper", "ctt"}) {
+            const auto it = raw.find(key);
+            if (it != raw.end() && it->is_number())
+                out[key] = *it;
+        }
     }
     const auto raw_device_it = raw.find("device");
     const json* raw_device = raw_device_it != raw.end() && raw_device_it->is_object() ? &*raw_device_it : nullptr;
@@ -4719,13 +5106,15 @@ json build_canonical_print(const json& raw, const json& profile_print, const std
                 }
             }
         }
-        if (const auto ctc_it = raw_device->find("ctc"); ctc_it != raw_device->end() && ctc_it->is_object()) {
-            if (const auto info_it = ctc_it->find("info"); info_it != ctc_it->end() && info_it->is_object()) {
-                if (const auto temp_it = info_it->find("temp"); temp_it != info_it->end()) {
-                    if (const auto packed = read_packed_u32(*temp_it)) {
-                        // The packed pair takes the legacy reader's precedence over the flat fields.
-                        out["chamber_temper"] = static_cast<int>(*packed & 0xFFFFu);
-                        out["ctt"] = static_cast<int>((*packed >> 16) & 0xFFFFu);
+        if (has_chamber_sensor) {
+            if (const auto ctc_it = raw_device->find("ctc"); ctc_it != raw_device->end() && ctc_it->is_object()) {
+                if (const auto info_it = ctc_it->find("info"); info_it != ctc_it->end() && info_it->is_object()) {
+                    if (const auto temp_it = info_it->find("temp"); temp_it != info_it->end()) {
+                        if (const auto packed = read_packed_u32(*temp_it)) {
+                            // The packed pair takes the legacy reader's precedence over the flat fields.
+                            out["chamber_temper"] = static_cast<int>(*packed & 0xFFFFu);
+                            out["ctt"] = static_cast<int>((*packed >> 16) & 0xFFFFu);
+                        }
                     }
                 }
             }
@@ -5557,6 +5946,8 @@ void sanitize_capability_reply(json& doc)
     info["capabilities"] = std::move(caps);
 }
 
+std::optional<json> status_sequence_id(const json& print);
+
 void sanitize_command_reply_fields(json& doc)
 {
     if (!doc.is_object())
@@ -5565,6 +5956,16 @@ void sanitize_command_reply_fields(json& doc)
     if (print_it == doc.end() || !print_it->is_object())
         return;
     json& print = *print_it;
+    // The vendor replies to an airflow mode command with its legacy command name and mode echoes.
+    // Present the canonical command and keep only the reply outcome fields.
+    if (const auto command = raw_string_field(print, "command"); command && *command == "set_airduct") {
+        print["command"] = "set_airflow";
+        print.erase("modeId");
+        print.erase("submode");
+    }
+    if (const auto sequence = status_sequence_id(print))
+        print["sequence_id"] = *sequence;
+
     const auto mapping_it = print.find("mapping");
     if (mapping_it == print.end())
         return;
@@ -6286,6 +6687,26 @@ BambuToOpcpAdapter::OutgoingContext BambuToOpcpAdapter::outgoing_context(const s
             out.per_tool_commands = device.raw_print.contains("cfg") && device.raw_print.contains("fun") &&
                                     device.raw_print.contains("aux") && device.raw_print.contains("stat");
     }
+    const auto read_cooling_filter_flag = [](const json& manifest) -> std::optional<bool> {
+        const auto capabilities_it = manifest.find("capabilities");
+        if (capabilities_it == manifest.end() || !capabilities_it->is_object())
+            return std::nullopt;
+        const auto flags_it = capabilities_it->find("flags");
+        if (flags_it == capabilities_it->end() || !flags_it->is_object())
+            return std::nullopt;
+        if (const auto filter_it = flags_it->find("support_cooling_filter");
+            filter_it != flags_it->end() && filter_it->is_boolean())
+            return filter_it->get<bool>();
+        return std::nullopt;
+    };
+    // An explicit native manifest value wins; otherwise use the manifest built from translated
+    // status, whose support_cooling_filter already derives from legacy fun bit 46.
+    if (const auto native = device.has_native_manifest ? read_cooling_filter_flag(device.native_manifest_info)
+                                                       : std::nullopt)
+        out.cooling_filter_supported = *native;
+    else if (device.manifest_initialized)
+        out.cooling_filter_supported = read_cooling_filter_flag(device.last_manifest_info).value_or(false);
+
     if (!device.manifest_initialized)
         return out;
     const auto capabilities_it = device.last_manifest_info.find("capabilities");
@@ -6797,15 +7218,18 @@ int BBLPrinterAgent::prepare_outgoing_payload(const std::string& dev_id, std::st
     const std::string command = outgoing_print_command(j);
     const bool calibration = command == "extrusion_cali" || command == "extrusion_cali_set" ||
                              command == "extrusion_cali_sel" || command == "flowrate_cali";
+    const bool airflow = command == "set_airflow";
     OutgoingTranslationResult result;
-    if (calibration) {
+    if (calibration || airflow) {
         BambuToOpcpAdapter::OutgoingContext ctx;
         if (m_opcp_adapter)
             ctx = m_opcp_adapter->outgoing_context(dev_id);
         result = translate_outgoing_document(j, &ctx, true, bambu_filament_id_map().to_bambu);
-        if (result.missing_context) {
+        if (result.missing_context || result.rejected) {
             BOOST_LOG_TRIVIAL(warning) << "BBLPrinterAgent: cannot prepare outgoing " << command
-                                       << " payload for dev_id=" << dev_id << ": missing calibration topology";
+                                       << " payload for dev_id=" << dev_id
+                                       << (result.missing_context ? ": missing calibration topology"
+                                                                  : ": invalid or unsupported request");
             return -1;
         }
     } else {

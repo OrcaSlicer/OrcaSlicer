@@ -63,21 +63,24 @@ bool Slic3r::DevFan::ToolPartFan(int tool) const
     return m_tool_part_fans[static_cast<size_t>(tool)].value_or(true);
 }
 
+bool Slic3r::DevFan::CurrentToolPartFan() const
+{
+    const DevExtderSystem* tools = m_owner ? m_owner->GetExtderSystem() : nullptr;
+    return ToolPartFan(tools ? tools->GetCurrentExtderId() : 0);
+}
+
 void Slic3r::DevFan::PrepareFanControls()
 {
-    // A printer that reports air-duct modes keeps the modes and parts it reported.
-    if (is_support_airduct && !m_air_duct_data.modes.empty())
+    // Canonical status airflow owns its modes, parts and current mode. Fixed fan controls are
+    // composed separately by the fan panel from the manifest/status fan flags and speeds.
+    if (m_airflow_reported)
         return;
-    const DevExtderSystem* tools = m_owner ? m_owner->GetExtderSystem() : nullptr;
-    converse_to_duct(ToolPartFan(tools ? tools->GetCurrentExtderId() : 0), ManifestAuxFan(), ManifestChamberFan());
+    converse_to_duct(CurrentToolPartFan(), ManifestAuxFan(), ManifestChamberFan());
 }
 
 Slic3r::AirDuctData Slic3r::DevFan::GetFanPanelData() const
 {
     AirDuctData data = m_air_duct_data;
-    if (data.modes.empty())
-        return data;
-
     std::vector<AirParts> parts;
     const auto add_fan = [&data, &parts](AIR_FUN fan, int speed) {
         // In steps of 10 %, as the panel shows a speed.
@@ -86,16 +89,15 @@ Slic3r::AirDuctData Slic3r::DevFan::GetFanPanelData() const
         for (auto& [id, mode] : data.modes)
             mode.ctrl.push_back(fan);
     };
-    const DevExtderSystem* tools = m_owner ? m_owner->GetExtderSystem() : nullptr;
-    if (ToolPartFan(tools ? tools->GetCurrentExtderId() : 0))
-        add_fan(AIR_FUN::FAN_COOLING_0_AIRDOOR, cooling_fan_speed);
+    if (CurrentToolPartFan())
+        add_fan(AIR_FUN::FAN_COOLING_0_AIRDOOR, data.fixed_cooling_speed);
     if (ManifestAuxFan())
-        add_fan(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, big_fan1_speed);
+        add_fan(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, data.fixed_aux_speed);
     if (ManifestChamberFan())
-        add_fan(AIR_FUN::FAN_CHAMBER_0_IDX, big_fan2_speed);
-    // The fans PrepareFanControls() put there before the modes arrived are already in the list.
+        add_fan(AIR_FUN::FAN_CHAMBER_0_IDX, data.fixed_chamber_speed);
+    // Non-standard airflow actuators stay reported as parts beside the fixed fans.
     std::copy_if(data.parts.begin(), data.parts.end(), std::back_inserter(parts),
-                 [](const AirParts& part) { return part.id > AIR_FUN::FAN_CHAMBER_0_IDX; });
+                 [](const AirParts& part) { return !is_fixed_fan_index(part.id); });
     data.parts = std::move(parts);
     return data;
 }
@@ -104,6 +106,10 @@ Slic3r::AirDuctData Slic3r::DevFan::GetFanPanelData() const
 int Slic3r::DevFan::command_control_fan_new(int fan_id, int val)
 {
     BOOST_LOG_TRIVIAL(info) << "New protocol of fan setting(set speed), fan_id = " << fan_id;
+    if (!m_owner || !is_fixed_fan_index(fan_id)) {
+        BOOST_LOG_TRIVIAL(warning) << "MachineObject::command_control_fan_new, refusing non-fixed fan " << fan_id;
+        return -1;
+    }
     json j;
     j["print"]["command"]     = "set_fan";
     j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
@@ -134,15 +140,46 @@ int Slic3r::DevFan::command_handle_response(const json &response)
 int Slic3r::DevFan::command_control_air_duct(int mode_id, int submode, const CommandCallBack& cb)
 {
     BOOST_LOG_TRIVIAL(info) << "MachineObject::command_control_air_duct, set air duct, d = " << mode_id;
+    if (!m_owner || !is_support_airduct) {
+        BOOST_LOG_TRIVIAL(warning) << "MachineObject::command_control_air_duct, airflow control is not advertised";
+        return -1;
+    }
+    const char* mode = nullptr;
+    switch (mode_id) {
+    case AIR_DUCT::AIR_DUCT_COOLING_FILT: mode = "cooling"; break;
+    case AIR_DUCT::AIR_DUCT_HEATING_INTERNAL_FILT: mode = "heating"; break;
+    case AIR_DUCT::AIR_DUCT_EXHAUST: mode = "exhaust"; break;
+    case AIR_DUCT::AIR_DUCT_FULL_COOLING: mode = "full_cooling"; break;
+    default: break;
+    }
+    if (!mode) {
+        BOOST_LOG_TRIVIAL(warning) << "MachineObject::command_control_air_duct, unknown air duct mode " << mode_id;
+        return -1;
+    }
+    if (m_air_duct_data.modes.count(mode_id) == 0) {
+        BOOST_LOG_TRIVIAL(warning) << "MachineObject::command_control_air_duct, mode " << mode_id << " is not advertised";
+        return -1;
+    }
+    if (submode != -1) {
+        if (mode_id != AIR_DUCT::AIR_DUCT_COOLING_FILT || !m_air_duct_data.IsSupportCoolingFilter() ||
+            (submode != 0 && submode != 1)) {
+            BOOST_LOG_TRIVIAL(warning) << "MachineObject::command_control_air_duct, invalid cooling filter request";
+            return -1;
+        }
+    }
     const std::string sequence_id = std::to_string(MachineObject::m_sequence_id++);
     m_callback_list[sequence_id] = cb;
     json j;
     j["print"]["sequence_id"] = sequence_id;
-    j["print"]["command"]     = "set_airduct";
-    j["print"]["modeId"]      = mode_id;
-    j["print"]["submode"]     = submode;
+    j["print"]["command"]     = "set_airflow";
+    j["print"]["mode"]        = mode;
+    if (mode_id == AIR_DUCT::AIR_DUCT_COOLING_FILT && submode >= 0)
+        j["print"]["cooling_filter_enabled"] = submode == 1;
 
-    return m_owner->publish_json(j);
+    const int rc = m_owner->publish_json(j);
+    if (rc != 0)
+        m_callback_list.erase(sequence_id);
+    return rc;
 }
 
 void Slic3r::DevFan::ParseOpcpFan(const json &print_json)
@@ -175,21 +212,46 @@ void Slic3r::DevFan::ParseOpcpFan(const json &print_json)
 
     if (print_json.contains("heatbreak_fan_speed")) { heatbreak_fan_speed = stoi(print_json["heatbreak_fan_speed"].get<std::string>()); }
 
-
-
+    m_air_duct_data.fixed_cooling_speed = cooling_fan_speed;
+    m_air_duct_data.fixed_aux_speed     = big_fan1_speed;
+    m_air_duct_data.fixed_chamber_speed = big_fan2_speed;
+    m_air_duct_data.fixed_fan_gear      = fan_gear;
 }
 
-void Slic3r::DevFan::ParseOpcpAirflow(const json &print_json)
+void Slic3r::DevFan::ParseOpcpAirflow(const json &print_json, bool full_snapshot)
 {
-    if (!print_json.is_object())
+    const auto reset_airflow = [this]() {
+        m_air_duct_data.modes.clear();
+        m_air_duct_data.parts.clear();
+        m_air_duct_data.curren_mode = AIR_DUCT_NONE;
+        m_air_duct_data.m_sub_mode  = -1;
+        m_airflow_reported          = false;
+    };
+
+    if (!print_json.is_object()) {
+        if (full_snapshot)
+            reset_airflow();
         return;
+    }
     const auto device_it = print_json.find("device");
-    if (device_it == print_json.end() || !device_it->is_object())
+    if (device_it == print_json.end() || !device_it->is_object()) {
+        if (full_snapshot)
+            reset_airflow();
         return;
+    }
     const auto airflow_it = device_it->find("airflow");
-    if (airflow_it == device_it->end() || !airflow_it->is_object())
+    if (airflow_it == device_it->end() || !airflow_it->is_object()) {
+        if (full_snapshot)
+            reset_airflow();
         return;
+    }
     const json &airflow = *airflow_it;
+    m_airflow_reported  = true;
+    if (full_snapshot) {
+        m_air_duct_data.modes.clear();
+        m_air_duct_data.parts.clear();
+        m_air_duct_data.m_sub_mode = -1;
+    }
 
     // Reported airflow state only. Control permission is the manifest's support_airflow_control
     // (and support_cooling_filter), applied by apply_capability_manifest, never telemetry in status.
@@ -255,7 +317,7 @@ void Slic3r::DevFan::ParseOpcpAirflow(const json &print_json)
             if (kind != "fan" && kind != "damper")
                 continue;
             const int function = function_from_string(function_it->get_ref<const std::string &>());
-            if (function < 0)
+            if (function < 0 || is_fixed_fan_index(function))
                 continue;
             AirParts part;
             part.type = kind == "damper" ? int(AIR_DOOR_TYPE) : int(AIR_FAN_TYPE);
@@ -293,7 +355,7 @@ void Slic3r::DevFan::ParseOpcpAirflow(const json &print_json)
                     if (!part_it.is_string())
                         continue;
                     const auto mapped = part_ids.find(part_it.get_ref<const std::string &>());
-                    if (mapped != part_ids.end())
+                    if (mapped != part_ids.end() && !is_fixed_fan_index(mapped->second))
                         out.push_back(mapped->second);
                 }
             };
