@@ -12,10 +12,13 @@
 #include "TreeSupportCommon.hpp"
 #include "BeltFloorContext.hpp"
 
+#include "../BoundingBox.hpp"
 #include "../BuildVolume.hpp"
 #include "../ClipperUtils.hpp"
+#include "../Flow.hpp"
 #include "../Layer.hpp"
 #include "../Point.hpp"
+#include "../Polyline.hpp"
 #include "../Print.hpp"
 #include "../Utils.hpp"
 #include "../format.hpp"
@@ -49,6 +52,39 @@ using namespace std::literals;
 // or warning
 // had to use a define because the macro processing inside macro BOOST_LOG_TRIVIAL()
 #define error_level_not_in_cache debug
+
+NarrowIslands narrow_islands(const Layer &layer, float width)
+{
+    bool walls = true;
+    for (const LayerRegion *region : layer.regions()) {
+        // A layer holds every region of the object, whether it has any of it or not.
+        if (region->slices.empty())
+            continue;
+        width = std::max(width, float(region->flow(frExternalPerimeter).scaled_width()));
+        walls &= region->region().config().wall_loops.value > 0;
+    }
+    NarrowIslands out;
+    Polylines     paths;
+    for (const ExPolygon &island : layer.lslices) {
+        // An island narrower all over is about half its outline times the width large at most: one twice that is wider.
+        double outline = island.contour.length();
+        for (const Polygon &hole : island.holes)
+            outline += hole.length();
+        if (island.area() > double(width) * outline || ! offset_ex(island, -0.5f * width).empty())
+            continue;
+        if (walls && paths.empty())
+            for (const LayerRegion *region : layer.regions()) {
+                region->perimeters.collect_polylines(paths);
+                region->thin_fills.collect_polylines(paths);
+            }
+        const auto passes = [&island, box = get_extents(island)](const Polyline &path) {
+            return path.bounding_box().overlap(box) && ! intersection_pl(path, island).empty();
+        };
+        const bool printed = ! walls || std::any_of(paths.begin(), paths.end(), passes);
+        (printed ? out.printed : out.left_out).push_back(island);
+    }
+    return out;
+}
 
 //FIXME Machine border is currently ignored.
 static Polygons calculateMachineBorderCollision(Polygon machine_border)
@@ -141,8 +177,14 @@ TreeModelVolumes::TreeModelVolumes(
         outlines.assign(num_layers, Polygons{});
         tbb::parallel_for(tbb::blocked_range<size_t>(num_raft_layers, num_layers, std::min<size_t>(1, std::max<size_t>(16, num_layers / (8 * tbb::this_task_arena::max_concurrency())))),
             [&](const tbb::blocked_range<size_t> &range) {
-            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx)
-                outlines[layer_idx] = polygons_simplify(to_polygons(print_object.get_layer(layer_idx - num_raft_layers)->lslices), mesh_settings.resolution);
+            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+                const Layer &layer = *print_object.get_layer(layer_idx - num_raft_layers);
+                // The support keeps no gap from what does not print: it would keep out from under the first line of a
+                // sharp edge, and leave it bare.
+                const ExPolygons left_out = narrow_islands(layer).left_out;
+                outlines[layer_idx] = polygons_simplify(left_out.empty() ? to_polygons(layer.lslices) :
+                    diff(layer.lslices, left_out), mesh_settings.resolution);
+            }
         });
 
         // Belt floor: pre-compute belt surface polygon per-layer for clipping.

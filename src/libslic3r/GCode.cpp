@@ -3819,6 +3819,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (initial_non_support_extruder_id == (unsigned int) -1)
         initial_non_support_extruder_id = initial_extruder_id;
 
+    m_organic_joined_flanges = organic_join_flanges(print_object_instances_ordering,
+        print.config().print_sequence == PrintSequence::ByObject,
+        [&tool_ordering](const PrintObject &object, ExtrusionRole role) {
+            if (tool_ordering.empty())
+                return -1;
+            WipingExtrusions &flushed = const_cast<LayerTools&>(tool_ordering.front()).wiping_extrusions();
+            return role == erSupportMaterial ? flushed.get_support_extruder_overrides(&object) :
+                flushed.get_support_interface_extruder_overrides(&object);
+        });
     print.throw_if_canceled();
 
     // Taken before the object loop, which reassigns initial_extruder_id when printing by object.
@@ -6911,6 +6920,14 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z
     return config;
 }
 
+// What an instance prints of the support fills of a layer of its object, see organic_join_flanges().
+static const ExtrusionEntityCollection& printed_support(const OrganicJoinedFlanges &joined,
+    const ExtrusionEntityCollection &fills, const PrintInstance &instance)
+{
+    const auto it = joined.find({ &fills, &instance });
+    return it == joined.end() ? fills : it->second;
+}
+
 // In sequential mode, process_layer is called once per each object and its copy,
 // therefore layers will contain a single entry and single_object_instance_idx will point to the copy of the object.
 // In non-sequential mode, process_layer is called per each print_z height with all object and support layers accumulated.
@@ -8094,13 +8111,16 @@ LayerResult GCode::process_layer(
                     ExtrusionRole support_extrusion_role = instance_to_print.object_by_extruder.support_extrusion_role;
                     bool is_overridden = support_extrusion_role == erSupportMaterialInterface ? support_intf_overridden : support_overridden;
                     if (is_overridden == (print_wipe_extrusions != 0)) {
+                        const ExtrusionEntityCollection &support = printed_support(m_organic_joined_flanges,
+                            *instance_to_print.object_by_extruder.support,
+                            instance_to_print.print_object.instances()[instance_to_print.instance_id]);
                         gcode += this->extrude_support(
                             // support_extrusion_role is erSupportMaterial, erSupportTransition, erSupportMaterialInterface or erMixed for all extrusion paths.
-                            *instance_to_print.object_by_extruder.support, support_extrusion_role);
+                            support, support_extrusion_role);
 
                         // Make sure ironing is the last
                         if (support_extrusion_role == erMixed || support_extrusion_role == erSupportMaterialInterface) {
-                            gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, erIroning);
+                            gcode += this->extrude_support(support, erIroning);
                         }
                     }
 
@@ -8503,10 +8523,13 @@ LayerResult GCode::process_layer(
                         m_need_change_layer_lift_z = true;
                     }
                     ExtrusionRole support_role = instance_to_print.object_by_extruder.support_extrusion_role;
-                    gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, support_role);
+                    const ExtrusionEntityCollection &support = printed_support(m_organic_joined_flanges,
+                        *instance_to_print.object_by_extruder.support,
+                        instance_to_print.print_object.instances()[instance_to_print.instance_id]);
+                    gcode += this->extrude_support(support, support_role);
                     // Make sure ironing is the last (Orca names this role erIroning, not erSupportIroning).
                     if (support_role == erMixed || support_role == erSupportMaterialInterface)
-                        gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, erIroning);
+                        gcode += this->extrude_support(support, erIroning);
                 }
 
                 // --- Shared instance footer (mirrors Orca's main instance loop) ---

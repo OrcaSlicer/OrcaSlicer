@@ -3460,6 +3460,51 @@ TEST_CASE("Changing the walls regenerates only the supports that depend on them"
     CHECK(print.objects().front()->is_step_done(posSupportMaterial) == ! regenerated);
 }
 
+// The first slice of a sharp edge is narrower than a wall. The Organic supports keep no gap from it where no wall
+// prints it, and hold it where something does, so they depend on the walls though they neither leave out bridges nor
+// stand on the model.
+TEST_CASE("Changing the walls regenerates the Organic supports under a sharp edge", "[Print][Support][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "enable_support", 1 },
+                                    { "support_type", "tree(auto)" },
+                                    { "support_style", "organic" },
+                                    { "support_on_build_plate_only", 1 },
+                                    { "max_bridge_length", 0 },
+                                    { "thick_bridges", 0 },
+                                    { "layer_height", 0.2 },
+                                    { "initial_layer_print_height", 0.2 },
+                                    { "wall_generator", "classic" },
+                                    { "wall_loops", 1 },
+                                    { "gcode_comments", 1 } });
+    // A cube standing on an edge 5 mm over the bed, and one on the bed.
+    TriangleMesh mesh = make_cube(10., 10., 10.);
+    mesh.rotate_y(float(PI / 4.));
+    mesh.translate(0.f, 0.f, 5.f - float(mesh.bounding_box().min.z()));
+    TriangleMesh anchor = make_cube(1., 1., 1.);
+    anchor.translate(-20.f, 0.f, 0.f);
+    mesh.merge(anchor);
+    mesh.translate(90.f, 90.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config, nullptr, false);
+    print.process();
+    const std::string first = support_extrusions(*print.objects().front());
+    REQUIRE_FALSE(first.empty());
+
+    config.set_deserialize_strict("wall_loops", "0");
+    print.apply(model, config);
+    print.process();
+
+    Print fresh;
+    Model fresh_model;
+    init_print({ mesh }, fresh, fresh_model, config, nullptr, false);
+    fresh.process();
+    const std::string expected = support_extrusions(*fresh.objects().front());
+    REQUIRE((expected != first));
+    CHECK((support_extrusions(*print.objects().front()) == expected));
+}
+
 // Regression: the tree supports, and the check whether an object needs supports, keep their own overhangs in the layers
 // the travel lift reads. The lift's overhangs were not detected again, so it lost them or took the supports' ones.
 TEST_CASE("Regenerating the supports keeps the overhangs the travel lift avoids", "[Print][Support][Regression]")

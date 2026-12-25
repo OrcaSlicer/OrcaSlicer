@@ -40230,8 +40230,13 @@ msgstr "将颜色分布在较小的数值区间，使轻微悬垂更加明显，
 # AI Translated
 #. TRN %1% is the object name. A sentence listing the heights of these parts follows.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them. A filled base pattern, such as Rectilinear, may support some of them."
-msgstr "对象 %1% 的有机树支撑似乎有部分区域在下方没有任何结构的情况下打印。使用带填充的支撑主体图案，例如“直线”，或许能支撑其中一部分。"
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "对象 %1% 的有机树支撑似乎有部分区域在下方没有任何结构的情况下打印。"
+
+# AI Translated
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "使用带填充的支撑主体图案，例如“直线”，或许能支撑其中一部分。"
 
 # AI Translated
 #. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the

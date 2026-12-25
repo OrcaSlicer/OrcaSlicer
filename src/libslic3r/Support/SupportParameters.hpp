@@ -107,6 +107,13 @@ struct SupportParameters {
             this->support_material_interface_flow.with_flow_ratio(bridge_flow_ratio) :
             Flow::bridging_flow(bridge_flow_ratio * this->support_material_interface_flow.nozzle_diameter(), this->support_material_interface_flow.nozzle_diameter());
         
+        const int base_filament      = object_config.support_filament.value;
+        const int interface_filament = object_config.support_interface_filament.value;
+        // The current filament may be any of the plate, not only of the object: the tool plan takes one of its choice.
+        this->own_interface_filament = base_filament != interface_filament &&
+            ((base_filament != 0 && interface_filament != 0) || ! object.print()->prints_one_filament() ||
+             ! is_tree_organic(object_config.support_type, object_config.support_style));
+
         this->can_merge_support_regions = object_config.support_filament.value == object_config.support_interface_filament.value;
         if (!this->can_merge_support_regions && (object_config.support_filament.value == 0 || object_config.support_interface_filament.value == 0)) {
             // One of the support extruders is of "don't care" type.
@@ -261,6 +268,9 @@ struct SupportParameters {
 	// Flow at raft interface & contact layers.
 	Flow    				raft_interface_flow;
     coordf_t support_extrusion_width;
+	// May the interfaces print with another filament than the base? With Organic, not where one of the two is the
+	// current filament and the plate has no other than that of the other.
+	bool 					own_interface_filament;
 	// Is merging of regions allowed? Could the interface & base support regions be printed with the same extruder?
 	bool 					can_merge_support_regions;
 

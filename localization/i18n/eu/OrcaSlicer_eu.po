@@ -38880,8 +38880,13 @@ msgstr ""
 # AI Translated
 #. TRN %1% is the object name. A sentence listing the heights of these parts follows.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them. A filled base pattern, such as Rectilinear, may support some of them."
-msgstr "Badirudi %1% objektuaren euskarri organikoek azpian ezer gabe inprimatzen diren zatiak dituztela. Oinarri-patroi bete batek, hala nola Lerrozuzena, horietako batzuk eutsi ditzake."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "Badirudi %1% objektuaren euskarri organikoek azpian ezer gabe inprimatzen diren zatiak dituztela."
+
+# AI Translated
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Oinarri-patroi bete batek, hala nola Lerrozuzena, horietako batzuk eutsi ditzake."
 
 # AI Translated
 # Needs human review: Check the Basque phrasing for the lowest unsupported parts and the Z heights listed at the end.

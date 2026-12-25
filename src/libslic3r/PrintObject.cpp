@@ -1030,6 +1030,8 @@ void PrintObject::generate_support_material(bool with_belt_brim)
         if ((this->has_support() && m_layers.size() > 1) || (this->has_raft() && !m_layers.empty())) {
             m_print->set_status(50, L("Generating support"));
 
+            // Set again once the supports read them, see TreeSupport::detect_overhangs().
+            m_organic_support_read_walls = false;
             this->_generate_support_material();
             m_print->throw_if_canceled();
         }
@@ -1392,6 +1394,7 @@ void PrintObject::clear_support_layers()
     // behind.  Unconditional: unlike support layers it is never shared.
     this->clear_belt_brim();
     m_organic_support_read_model = true;
+    m_organic_support_read_walls = true;
 }
 
 // Belt brim ------------------------------------------------------------------
@@ -2038,7 +2041,8 @@ bool PrintObject::supports_depend_on_walls() const
 {
     const bool leaves_out_bridges = is_tree(m_config.support_type.value) ? m_config.max_bridge_length.value > 0. :
                                                                            m_config.bridge_no_support.value;
-    return this->has_support() && (leaves_out_bridges || m_config.thick_bridges.value);
+    return this->has_support() && (leaves_out_bridges || m_config.thick_bridges.value ||
+        (m_organic_support_read_walls && is_tree_organic(m_config.support_type, m_config.support_style)));
 }
 
 bool PrintObject::invalidate_step(PrintObjectStep step)

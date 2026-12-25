@@ -19,6 +19,7 @@
 #include "../MultiNozzleUtils.hpp"
 #include "../Model.hpp"
 #include "../Flow.hpp"
+#include "../Geometry.hpp"
 #include "../Geometry/MedialAxis.hpp"
 #include "../Layer.hpp"
 #include "../Line.hpp"
@@ -50,6 +51,7 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -60,7 +62,23 @@ namespace Slic3r {
 
 static float bead_reach_offset(double width);
 static bool  flat_support(const PrintObjectConfig &config, const ExtrusionPath &path);
+static double free_span(const PrintObjectConfig &config, coord_t base_span, double width);
 static void  throw_if_canceled(const PrintObject &object);
+
+// As narrow as a layer of the support may print a bead: Arachne does not print the spiral of a solid part narrower than
+// 0.85 of the nozzle, see organic_extrude_solid_fill() and FillSpiralInset.
+static double narrowest_bead(const PrintObject &object, const SupportParameters &support_params)
+{
+    const auto &nozzles = object.print()->config().nozzle_diameter.values;
+    return std::min(double(support_params.support_material_flow.scaled_width()),
+        scaled<double>(0.85 * *std::min_element(nozzles.begin(), nozzles.end())));
+}
+
+// The gap between the beads of the first layer.
+static double first_layer_gap(const Flow &flow, const double density)
+{
+    return double(flow.scaled_spacing()) / density - double(flow.scaled_width());
+}
 
 // Reserve dense feet in a sparse flange so trees cannot fall between its lines.
 // A solid flange already holds them; partitioning it would add internal ring perimeters.
@@ -68,8 +86,7 @@ static void  throw_if_canceled(const PrintObject &object);
 // the first layer would leave some of that over nothing: where a bead within the cover of a lone foot, the farthest a
 // load is held from a tip (reach under a roof, a line and a half under a tree, see
 // organic_grow_trees_inside_hollow_bodies()), may lie farther than half its width from a bead printed, see
-// bead_reach(). The bead is as narrow as the layer above may print one: Arachne does not print the spiral of a solid
-// part narrower than 0.85 of the nozzle, see organic_extrude_solid_fill() and FillSpiralInset. A reserved foot prints
+// bead_reach(). The bead is as narrow as the layer above may print one, see narrowest_bead(). A reserved foot prints
 // the bead of a loop half a line inside its outline and lines that end within the area its fill leaves them, see
 // fill_expolygons_with_sheath_generate_paths() and FillRectilinear: a line long enough to print passes
 // through every disc in that area a little wider than a spacing, so the loop and the reach of such discs surely hold,
@@ -116,9 +133,8 @@ void organic_fill_first_layer(ExtrusionEntitiesPtr &dst, const Polygons &polygon
                 true);
     };
     const coord_t width   = support_params.support_material_flow.scaled_width();
-    const auto   &nozzles = object.print()->config().nozzle_diameter.values;
-    const double  bead    = std::min(double(width), scaled<double>(0.85 * *std::min_element(nozzles.begin(), nozzles.end())));
-    if (double(flow.scaled_spacing()) / density - double(flow.scaled_width()) > bead) {
+    const double  bead    = narrowest_bead(object, support_params);
+    if (first_layer_gap(flow, density) > bead) {
         pads = lone.empty() ? trees : union_(trees, lone);
     } else if (! trees.empty() || ! lone.empty()) {
         const float  cover      = float(std::max(0.5 * double(organic_base_span(object) + width), 1.5 * double(width)));
@@ -842,6 +858,8 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         bool     bottom { false };
         Polygons bottom_area;
         bool     roof { false };
+        // How many of the last paths of the layer are anchors laid on a roof of it, above the bed.
+        size_t   roof_anchors { 0 };
     };
     std::map<coord_t, Plane> planes;
     for (const SupportGeneratorLayer &interface : interfaces)
@@ -1255,37 +1273,10 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                 add_axes(std::move(continuations));
                 add_axes(std::move(axes));
             }
-        // An anchor on a roof stands on what the layer below prints there, the support, which may print a gap, the bed,
-        // or an interface it is carried down to below: one over a roof touching none of them is left out, and the load
-        // over it hangs as it did. On a belt it may rest on the sloping floor.
-        if (plane.roof && ! on_belt && plane.layer->support_fills.entities.size() > first_anchor &&
-            plane.layer->print_z - plane.layer->height > EPSILON) {
-            ExtrusionEntitiesPtr &anchors = plane.layer->support_fills.entities;
-            const auto layer = std::find(layers.begin(), layers.end(), plane.layer);
-            const SupportLayer *under = layer == layers.begin() ? nullptr : *std::prev(layer);
-            Polygons beads;
-            if (under != nullptr && std::abs(under->print_z - (plane.layer->print_z - plane.layer->height)) < EPSILON)
-                for_each_extrusion_path(under->support_fills, [&](const ExtrusionPath &path) {
-                    polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
-                });
-            NearPolygons footing;
-            footing.append(offset(union_(beads), float(scaled<double>(0.01))));
-            // A bottom interface of the plane goes down to the model, and an interface below holds what is carried to it.
-            NearPolygons held;
-            held.append(plane.bottom_area);
-            if (auto lower = below(plane.layer->print_z - plane.layer->height); lower != planes.end())
-                for (const SupportGeneratorLayer *interface : lower->second.interfaces)
-                    held.append(interface->polygons);
-            for (size_t k = anchors.size(); k-- > first_anchor;) {
-                bool stands = false;
-                for_each_extrusion_path(*anchors[k], [&](const ExtrusionPath &path) {
-                    const Polygons bead = organic_bead(path.as_polyline(), scale_(path.width));
-                    stands |= footing.touch(bead) || held.touch(bead);
-                });
-                if (! stands)
-                    plane.layer->support_fills.remove(k);
-            }
-        }
+        // Whether they stand is known once the layers below have theirs, see below. On a belt they may rest on the
+        // sloping floor.
+        if (plane.roof && ! on_belt && plane.layer->print_z - plane.layer->height > EPSILON)
+            plane.roof_anchors = plane.layer->support_fills.entities.size() - first_anchor;
         // Carry only real interface paths that touch this load, rather than an unprinted projection of it. A new
         // anchor on the upper bottom-interface layer must itself acquire footing on the next one down.
         // A roof prints its pattern whatever lies over it, and holds the lines of the roof over it: only the anchors laid
@@ -1320,6 +1311,54 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                     for (const Polyline &part : intersection_pl(Polylines{ path.as_polyline() }, area->second))
                         carry(path, part, false);
                 }
+            });
+    }
+    // An anchor on a roof stands on what the layer below prints there: the support, which may print a gap, or an anchor
+    // of its own, or on the model through a bottom interface of its layer. What of it would hang itself is left out,
+    // the lowest first, and the load over it hangs as it did: over the hollow inside of a body, a stack of roofs whose
+    // lines lie far apart gives a whole chain of anchors nothing to stand on.
+    for (auto &at : planes) {
+        Plane &plane = at.second;
+        if (plane.roof_anchors == 0)
+            continue;
+        throw_if_canceled(*plane.layer->object());
+        const auto          layer = std::find(layers.begin(), layers.end(), plane.layer);
+        const SupportLayer *under = layer == layers.begin() ? nullptr : *std::prev(layer);
+        Polygons            beads = plane.bottom_area;
+        if (under != nullptr && std::abs(under->print_z - (plane.layer->print_z - plane.layer->height)) < EPSILON)
+            for_each_extrusion_path(under->support_fills, [&beads](const ExtrusionPath &path) {
+                polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
+            });
+        NearPolygons footing;
+        footing.append(offset(union_(beads), float(scaled<double>(0.01))));
+        // It lies on a bead below where the bead takes more than a third of its width, not where they only touch, and
+        // bridges a gap as wide as anywhere in the support, or over a roof as wide as the loads over it do above.
+        const PrintObject &object    = *plane.layer->object();
+        const coord_t      base_span = organic_base_span(object);
+        const auto         lower     = below(plane.layer->print_z - plane.layer->height);
+        const double       pitch     = lower != planes.end() && lower->second.roof ?
+            scale_(support_params.top_interface_spacing) : 0.;
+        ExtrusionEntitiesPtr &anchors = plane.layer->support_fills.entities;
+        Polylines             kept;
+        for (size_t k = anchors.size(), first = k - plane.roof_anchors; k -- > first;)
+            for_each_extrusion_path(*anchors[k], [&](const ExtrusionPath &path) {
+                const Polyline  axis   = path.as_polyline();
+                const double    width  = scale_(path.width);
+                const double    beside = 0.125 * width;
+                const Polygons  near   = offset(footing.around({ get_extents(axis).inflated(coord_t(2. * width)) }),
+                    float(beside), jtRound, SCALED_EPSILON);
+                const Polylines hung   = hanging_parts(axis, width, near,
+                    std::max(free_span(object.config(), base_span, width), pitch) + width - 2. * beside);
+                if (hung.empty() && ! parts_inside(axis, near).empty())
+                    return;
+                // Of what is left of it, a piece shorter than two widths would print as a dot.
+                kept = diff_pl(Polylines{ axis }, offset(hung, float(scaled<double>(0.01))));
+                kept.erase(std::remove_if(kept.begin(), kept.end(), [&](const Polyline &part) {
+                    return part.length() < 2. * width || parts_inside(part, near).empty();
+                }), kept.end());
+                extrusion_entities_append_paths(anchors, std::move(kept), path.role(), path.mm3_per_mm, path.width,
+                    path.height);
+                plane.layer->support_fills.remove(k);
             });
     }
 }
@@ -2519,10 +2558,15 @@ static ExPolygons floating_islands(const PrintObject &object, const std::vector<
     return floating;
 }
 
+static bool organic(const PrintObjectConfig &config)
+{
+    return is_tree_organic(config.support_type, config.support_style);
+}
+
 // Whether an object prints Organic support with a hollow base.
 static bool hollow_organic(const PrintObjectConfig &config)
 {
-    return is_tree_organic(config.support_type, config.support_style) &&
+    return organic(config) &&
         (config.support_base_pattern == smpDefault || config.support_base_pattern == smpNone);
 }
 
@@ -2530,8 +2574,9 @@ static bool hollow_organic(const PrintObjectConfig &config)
 // not read; the gap is set by the support line and the layer height instead. The gap S is how wide a gap a line of the
 // lowest roof layer spans between the bodies and the inner trees under it, see generate_support_areas(): every point
 // of a roof is to lie within half of S plus half a line of what holds it, the inner trees stand sqrt(3) * (tip radius +
-// that reach) apart, and free_span() lets any bead of the base, walls and trees as well as roofs, bridge as far. One value
-// for the whole object keeps the trees, the trimming of the base and the warning agreeing on what holds.
+// that reach) apart, and free_span() lets any bead of the base, walls and trees, bridge as far, and those of roofs too,
+// but where their lines are set to lie farther apart, see roof_span(). One value for the whole object keeps the trees,
+// the trimming of the base and the warning agreeing on what holds.
 //
 // The trade-off: a narrower gap holds a roof at more points, a wider one grows fewer and larger trees. Below about three
 // lines the gain at the roof does not show on prints while the cost does: bodies full of tiny trees, loops hardly wider
@@ -2567,15 +2612,24 @@ coord_t organic_base_span(const PrintObject &object)
     return std::clamp(coord_t(std::llround(scaled<double>(7. * object.config().layer_height.value))), line, 3 * line);
 }
 
-// The longest bridge between two bearings the support allows: a line across the gap of the base, see organic_base_span(),
-// the gap a roof spans between the bodies it lies on, see generate_support_areas(), or between two lines of a bottom
-// interface, which the bodies standing on it span. It is the length of the run of a bead out of reach of its bearings, see
+// The longest bridge between two bearings the support allows: a line across the gap of the base, see
+// organic_base_span(), the gap a roof spans between the bodies it lies on, see generate_support_areas(), or for a line
+// of a roof its own gap instead, see roof_span(), or between two lines of a bottom interface, which the bodies standing
+// on it span. It is the length of the run of a bead out of reach of its bearings, see
 // bead_reach(), so the gap in the material the bead crosses may be a width wider.
 static double free_span(const PrintObjectConfig &config, const coord_t base_span, const double width)
 {
     const int bottom_layers = config.support_interface_bottom_layers.value < 0 ? config.support_interface_top_layers.value :
         config.support_interface_bottom_layers.value;
     return std::max(double(base_span), bottom_layers > 0 ? scale_(config.support_bottom_interface_spacing.value) : 0.) + width;
+}
+
+// The gap the lines of a roof bridge, as organic_base_span() is that of the base: as far as they lie apart, which the
+// model over them bridges too.
+static coord_t roof_span(const PrintObjectConfig &config, const coord_t base_span)
+{
+    return config.support_ironing.value || config.support_interface_top_layers.value <= 0 ? base_span :
+        std::max(base_span, scaled<coord_t>(config.support_interface_spacing.value));
 }
 
 // Whether a support path is printed flat and with some flow, as what holds up the support above.
@@ -2892,10 +2946,11 @@ static Polygons bead_reach_near(const NearPolygons &footing, const coord_t width
         double(width));
 }
 
-// A bead with the axis its paths make together, see for_each_bead_pieces().
+// A bead with the axis its paths make together, see for_each_bead_pieces(), and the gap it bridges, see free_span().
 struct PiecedBead {
     std::vector<BeadPiece> pieces;
     Polyline               axis;
+    coord_t                gap;
 
     bool uniform() const
     {
@@ -2908,8 +2963,7 @@ struct PiecedBead {
 // own, in parallel: one of a width against the reach of it, found first, and one of several widths against the footing
 // near it, read only.
 static std::vector<std::vector<BeadRun>> beads_hanging_runs(const PrintObject &object,
-    const std::vector<PiecedBead> &beads, const size_t first, LayerFooting &footing, const bool with_model,
-    const coord_t base_span)
+    const std::vector<PiecedBead> &beads, const size_t first, LayerFooting &footing, const bool with_model)
 {
     std::vector<coord_t> widths;
     const NearPolygons  *footing_near = nullptr;
@@ -2933,7 +2987,7 @@ static std::vector<std::vector<BeadRun>> beads_hanging_runs(const PrintObject &o
                 [footing_near](const coord_t width, const Polyline &path, const coord_t around) {
                     return bead_reach_near(*footing_near, width, path, around);
                 },
-                [&](const double width) { return free_span(object.config(), base_span, width); });
+                [&](const double width) { return free_span(object.config(), beads[i].gap, width); });
         }
     });
     return hanging;
@@ -2959,18 +3013,39 @@ static size_t hanging_runs(const PrintObject &object, const size_t i, const ExPo
     outside.clip([&footing](const coord_t width) -> const Polygons & { return footing.reach(false, width); });
     // A path not printed flat holds nothing up and parts the bead.
     std::vector<PiecedBead> beads;
-    for_each_bead_pieces(layer.support_fills, flat, [&](const std::vector<BeadPiece> &pieces, const Polyline &axis) {
-        if (outside.near(axis) && std::none_of(floating.begin(), floating.end(),
-                [&](const ExPolygon &island) { return island.contains(axis.first_point()); }))
-            beads.push_back(PiecedBead{ pieces, axis });
-    });
-    std::vector<std::vector<BeadRun>> hanging = beads_hanging_runs(object, beads, 0, footing, false, base_span);
+    for (const bool roof : { false, true }) {
+        const coord_t gap = roof ? roof_span(config, base_span) : base_span;
+        for_each_bead_pieces(layer.support_fills,
+            [&](const ExtrusionPath &path) {
+                return flat(path) && (path.role() == erSupportMaterialInterface) == roof;
+            },
+            [&](const std::vector<BeadPiece> &pieces, const Polyline &axis) {
+                if (outside.near(axis) && std::none_of(floating.begin(), floating.end(),
+                        [&](const ExPolygon &island) { return island.contains(axis.first_point()); }))
+                    beads.push_back(PiecedBead{ pieces, axis, gap });
+            });
+    }
+    std::vector<std::vector<BeadRun>> hanging = beads_hanging_runs(object, beads, 0, footing, false);
     // Most beads stand on support. Construct the model footing only once one needs it: the beads from the first that
     // does on are checked again with it.
     const auto first = std::find_if(hanging.begin(), hanging.end(),
         [](const std::vector<BeadRun> &runs) { return ! runs.empty(); });
-    if (first != hanging.end() && ! config.support_on_build_plate_only)
-        hanging = beads_hanging_runs(object, beads, first - hanging.begin(), footing, true, base_span);
+    if (first != hanging.end() && ! config.support_on_build_plate_only) {
+        // An interface on the model may be a bottom one, which its paths do not tell from a roof: no model lies over it
+        // for the lines of a roof to bridge as.
+        if (number_of_support_interface_bottom_layers(config) > 0)
+            for (size_t k = first - hanging.begin(); k < beads.size(); ++ k)
+                if (beads[k].gap > base_span && ! hanging[k].empty()) {
+                    const auto reach = [&footing, &bead = beads[k]](const bool with_model) {
+                        const coord_t width = bead.pieces.front().width;
+                        return organic_outlines_into_box(footing.reach(with_model, width),
+                            get_extents(bead.axis).inflated(width));
+                    };
+                    if (! intersection_pl(diff_pl(Polylines{ beads[k].axis }, reach(false)), reach(true)).empty())
+                        beads[k].gap = base_span;
+                }
+        hanging = beads_hanging_runs(object, beads, first - hanging.begin(), footing, true);
+    }
     return std::accumulate(hanging.begin(), hanging.end(), size_t(0),
         [](const size_t sum, const std::vector<BeadRun> &runs) { return sum + runs.size(); });
 }
@@ -3086,7 +3161,7 @@ static bool final_check_called_for(const PrintObject &object, const bool flushed
     // that prints a top only after the support is generated.
     const bool nozzle_picked_late = flushed ||
         (print.is_BBL_printer() && is_auto_filament_map_mode(print.get_filament_map_mode()));
-    return !config.support_on_build_plate_only && hollow_organic(config) && !on_belt(object) &&
+    return !config.support_on_build_plate_only && organic(config) && !on_belt(object) &&
         (print.has_custom_tool_overrides() || has_any_mixed_filament(print.config().filament_is_mixed.values) ||
             (nozzle_picked_late && organic_top_flow_depends_on_nozzle(object)));
 }
@@ -3125,11 +3200,13 @@ std::string organic_support_warning_message(const PrintObject &object)
     std::string list;
     for (size_t i = 0; i < std::min(heights.size(), max_heights); ++i)
         list += (i == 0 ? "" : ", ") + float_to_string_decimal_point(heights[i], 2);
-    const std::string message = Slic3r::format(
+    std::string message = Slic3r::format(
         // TRN %1% is the object name. A sentence listing the heights of these parts follows.
-        _u8L("It seems the organic supports of object %1% have parts printed with nothing under them. "
-             "A filled base pattern, such as Rectilinear, may support some of them."),
+        _u8L("It seems the organic supports of object %1% have parts printed with nothing under them."),
         object.model_object()->name);
+    if (hollow_organic(object.config()))
+        // TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+        message += " " + _u8L("A filled base pattern, such as Rectilinear, may support some of them.");
     return message + " " + (heights.size() > max_heights ?
         // TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the
         // lowest heights in millimetres; %2% is the number of all such places, at these heights and higher up. It ends
@@ -3167,7 +3244,7 @@ void organic_update_support_warning(PrintObject &object, std::vector<coordf_t> h
 
 void organic_update_loaded_support_warning(PrintObject &object)
 {
-    if (object.support_layers().empty() || ! hollow_organic(object.config()))
+    if (object.support_layers().empty() || ! organic(object.config()))
         return;
     const SupportParameters support_params(object);
     organic_update_support_warning(object,
@@ -3202,7 +3279,8 @@ OrganicScarfFooting::OrganicScarfFooting(Print &print)
 {
     for (PrintObject *object : print.objects()) {
         const auto &config = object->config();
-        if (config.support_on_build_plate_only || object->support_layers().empty() || on_belt(*object) || !hollow_organic(config))
+        if (config.support_on_build_plate_only || object->support_layers().empty() || on_belt(*object) ||
+            !organic(config))
             continue;
         const auto regions = object->all_regions();
         if (std::none_of(regions.begin(), regions.end(), [](const PrintRegion &region) {
@@ -3270,6 +3348,362 @@ void OrganicScarfFooting::update_warnings()
         }
         organic_update_support_warning(*material.object, std::move(heights));
     }
+}
+
+// What the first layer of the support of an object covers on the bed.
+struct SupportOnBed
+{
+    // None where the support has no layer on the bed, or prints nothing there.
+    const ExtrusionEntityCollection         *fills   = nullptr;
+    bool                                     organic = false;
+    Polygons                                 base;
+    Polygons                                 interfaces;
+    BoundingBox                              box;
+    // Of a flange whose lines lie no farther apart than what stands on them is wide: they hold it wherever they run.
+    std::shared_ptr<const SupportParameters> solid;
+};
+
+static SupportOnBed support_on_bed(const PrintObject &object, const ExtrusionEntityCollection &fills)
+{
+    SupportOnBed             out;
+    const PrintObjectConfig &config = object.config();
+    float                    width  = 0.f;
+    for_each_extrusion_path(fills, [&](const ExtrusionPath &path) {
+        if (path.mm3_per_mm <= 0. || path.role() == erIroning || support_role_has_no_flow(config, path.role()))
+            return;
+        path.polygons_covered_by_spacing(path.role() == erSupportMaterialInterface ? out.interfaces : out.base, 0.f);
+        width = std::max(width, path.width);
+    });
+    if (out.base.empty() && out.interfaces.empty())
+        return out;
+    // Between the lines of a sparse flange the place is taken as well, but not beside its outline.
+    const double   density = std::max(.01, .01 * config.raft_first_layer_density.value);
+    ExPolygons     parts   = union_ex(out.base);
+    Polygons       outlines;
+    for (ExPolygon &part : parts)
+        outlines.emplace_back(std::move(part.contour));
+    out.base = intersection(closing(out.base, float(.5 * scale_(width) * (1. / density - 1.) + SCALED_EPSILON)),
+        union_(outlines));
+    out.interfaces = union_(out.interfaces);
+    out.box        = get_extents(out.base);
+    out.box.merge(get_extents(out.interfaces));
+    out.organic    = organic(config);
+    out.fills      = &fills;
+    if (out.organic && ! out.base.empty())
+        if (const auto params = std::make_shared<const SupportParameters>(object);
+            first_layer_gap(params->first_layer_flow, density) <= narrowest_bead(object, *params))
+            out.solid = params;
+    return out;
+}
+
+static SupportOnBed support_on_bed(const PrintObject &object)
+{
+    if (object.support_layers().empty() || on_belt(object))
+        return {};
+    const SupportLayer &layer = *object.support_layers().front();
+    if (layer.print_z > object.print()->config().initial_layer_print_height.value + EPSILON)
+        return {};
+    return support_on_bed(object, layer.support_fills);
+}
+
+// An instance that prints support on the bed.
+struct InstanceOnBed
+{
+    const PrintInstance                *instance;
+    std::shared_ptr<const SupportOnBed> support;
+    // The filament of the base, see base_filament().
+    std::pair<int, int>                 filament;
+
+    const PrintObject&               object() const { return *instance->print_object; }
+    // The fills of the layer, by which the export looks up what the instance prints of them.
+    const ExtrusionEntityCollection* layer_fills() const { return &object().support_layers().front()->support_fills; }
+    BoundingBox                      box() const
+    {
+        BoundingBox out = support->box;
+        out.translate(instance->shift);
+        return out;
+    }
+    // Whether the solid flanges of both can print as one.
+    bool prints_as(const InstanceOnBed &other) const
+    {
+        return support->solid->first_layer_flow == other.support->solid->first_layer_flow &&
+            object().config().raft_first_layer_density == other.object().config().raft_first_layer_density &&
+            filament == other.filament;
+    }
+};
+
+// The filament a layer prints the base of the support of an object with, as GCode::process_layer() chooses it, or 0 and
+// the one of the interface, on which alone the choice among the filaments of the layer depends else. Both from 1.
+static std::pair<int, int> base_filament(const PrintObject &object, const OrganicFlushedFilament &flushed)
+{
+    const auto set_or_flushed = [&](const int set, const ExtrusionRole role) {
+        return set > 0 || ! flushed ? set : flushed(object, role) + 1;
+    };
+    if (const int base = set_or_flushed(object.config().support_filament.value, erSupportMaterial); base > 0)
+        return { base, 0 };
+    return { 0, set_or_flushed(object.config().support_interface_filament.value, erSupportMaterialInterface) };
+}
+
+static Polygons moved(Polygons polygons, const Point &shift)
+{
+    for (Polygon &polygon : polygons)
+        polygon.translate(shift);
+    return polygons;
+}
+
+// The solid flanges of instances reaching over each other are filled again. Those that can print as one get one outline
+// and one fill, with the first of them: cut along each other, each would keep its outline between them. Any other one
+// gives way to what goes first on the bed, see organic_join_flanges(), and its outline runs along that, where cut lines
+// would end. What of a flange lies apart from the others, as the feet reserved in it do, stays as it is. printed gets
+// what each instance prints now, and joined where that changes.
+static void refill_solid_flanges(std::vector<InstanceOnBed> &printed, const bool by_object,
+    OrganicJoinedFlanges &joined)
+{
+    // The parts of the flanges, each filled on its own, on the bed, by the instance and its entity printing them.
+    struct Part
+    {
+        size_t      owner;
+        size_t      entity;
+        Polygons    area;
+        BoundingBox box;
+        // The first of the parts it is joined with, over those between.
+        size_t      first;
+    };
+    std::vector<Part>        parts;
+    // The lines of the base interfaces the instances print on the bed, which keep their place.
+    std::vector<Polygons>    lone(printed.size());
+    std::vector<BoundingBox> boxes;
+    for (const InstanceOnBed &item : printed)
+        boxes.push_back(item.box());
+    for (size_t i = 0; i < printed.size(); ++ i) {
+        bool meets = false;
+        if (printed[i].support->solid)
+            for (size_t j = 0; j < (by_object ? i : printed.size()) && ! meets; ++ j)
+                meets = j != i && boxes[i].overlap(boxes[j]);
+        if (! meets)
+            continue;
+        const ExtrusionEntitiesPtr &entities = printed[i].support->fills->entities;
+        for (size_t k = 0; k < entities.size(); ++ k) {
+            bool     base = true;
+            Polygons area;
+            for_each_extrusion_path(*entities[k], [&base, &area](const ExtrusionPath &path) {
+                base = base && path.role() == erSupportMaterial && path.mm3_per_mm > 0.;
+                path.polygons_covered_by_width(area, 0.f);
+            });
+            if (! base || area.empty())
+                continue;
+            area = moved(union_(area), printed[i].instance->shift);
+            // The outline of a part and its lines make a collection, while the lines of a base interface are paths of
+            // their own.
+            if (! entities[k]->is_collection()) {
+                append(lone[i], std::move(area));
+                continue;
+            }
+            const BoundingBox box = get_extents(area);
+            parts.push_back({ i, k, std::move(area), box, parts.size() });
+        }
+    }
+    const auto first_of = [&parts](size_t p) {
+        while (parts[p].first != p)
+            p = parts[p].first;
+        return p;
+    };
+    for (size_t p = 0; p < parts.size(); ++ p)
+        for (size_t q = p + 1; q < parts.size(); ++ q) {
+            const size_t a = first_of(p), b = first_of(q);
+            if (! by_object && a != b && parts[p].owner != parts[q].owner && parts[p].box.overlap(parts[q].box) &&
+                printed[parts[p].owner].prints_as(printed[parts[q].owner]) &&
+                ! intersection(parts[p].area, parts[q].area).empty())
+                parts[std::max(a, b)].first = std::min(a, b);
+        }
+    std::map<size_t, std::vector<size_t>> groups;
+    for (size_t p = 0; p < parts.size(); ++ p)
+        groups[first_of(p)].push_back(p);
+    // What is printed instead of the entities of an instance: all of a group with its first part.
+    std::map<size_t, std::map<size_t, ExtrusionEntityCollection>> instead;
+    for (const auto &[first, group] : groups) {
+        const size_t             owner  = parts[first].owner;
+        const InstanceOnBed     &item   = printed[owner];
+        const SupportParameters &params = *item.support->solid;
+        const PrintObjectConfig &config = item.object().config();
+        const Flow              &flow   = params.first_layer_flow;
+        const double             density = .01 * config.raft_first_layer_density.value;
+        const double             width   = double(flow.scaled_width());
+        BoundingBox              box;
+        std::set<size_t>         owners;
+        for (const size_t p : group) {
+            box.merge(parts[p].box);
+            owners.insert(parts[p].owner);
+        }
+        // What goes first there, and what the owners print beside. Of the interfaces with the gaps between their lines
+        // too narrow for an outline of its own.
+        Polygons before, beside;
+        for (size_t i = 0; i < (by_object ? owner + 1 : printed.size()); ++ i)
+            if (boxes[i].overlap(box)) {
+                Polygons interfaces = moved(printed[i].support->interfaces, printed[i].instance->shift);
+                if (owners.count(i))
+                    append(interfaces, lone[i]);
+                append(owners.count(i) ? beside : before, closing(interfaces, float(.75 * width)));
+                if (i < owner)
+                    append(before, moved(printed[i].support->base, printed[i].instance->shift));
+            }
+        for (size_t p = 0; p < parts.size(); ++ p)
+            if (first_of(p) != first && parts[p].box.overlap(box)) {
+                if (owners.count(parts[p].owner))
+                    append(beside, parts[p].area);
+                else if (first_of(p) < first)
+                    append(before, parts[p].area);
+            }
+        // One that gives way to a tenth of a line or less stays.
+        if (group.size() == 1 && opening(intersection(parts[first].area, before), float(.05 * width)).empty())
+            continue;
+        // The gaps between the lines of each, and the dents where these end, are filled as well, but not the place of a
+        // thin wall of the model between them, and so are the seams between the flanges.
+        const float reach = float(.5 * (width + first_layer_gap(flow, density)));
+        Polygons    area;
+        for (const size_t p : group) {
+            const InstanceOnBed &from = printed[parts[p].owner];
+            Polygons             gaps = diff(closing(parts[p].area, reach), parts[p].area);
+            if (from.object().slicing_parameters().raft_layers() == 0)
+                gaps = moved(widen_support_first_layer(from.object(), *from.support->solid,
+                    moved(std::move(gaps), - from.instance->shift), 0.f, true), from.instance->shift);
+            append(area, std::exchange(parts[p].area, {}));
+            append(area, std::move(gaps));
+            instead[parts[p].owner][parts[p].entity];
+        }
+        append(beside, std::move(before));
+        area = diff(closing(area, float(.1 * width)), beside);
+        // Those going later give way to all of it.
+        parts[first].area = area;
+        parts[first].box  = box;
+        std::unique_ptr<Fill> lines(Fill::new_from_type(ipRectilinear));
+        // As generate_support_toolpaths() lays the lines of the first layer.
+        lines->angle   = item.object().slicing_parameters().raft_layers() > 1 ? params.raft_angle_1st_layer :
+            Geometry::deg2rad(float(config.support_angle.value + 90.));
+        lines->spacing = flow.spacing();
+        lines->set_bounding_box(BoundingBox(Point::new_scale(-1., -1.), Point::new_scale(1., 1.)));
+        ExtrusionEntityCollection &one = instead[parts[first].owner][parts[first].entity];
+        fill_expolygons_with_sheath_generate_paths(one.entities, moved(std::move(area), - item.instance->shift),
+            lines.get(), float(density), erSupportMaterial, flow, params, true, true);
+        organic_remove_dots(one, params.support_material_flow.scaled_width());
+        item.object().support_layers().front()->simplify_support_extrusion_path(one);
+    }
+    for (auto &[i, entities] : instead) {
+        InstanceOnBed                   &item = printed[i];
+        const ExtrusionEntityCollection &all  = *item.support->fills;
+        ExtrusionEntityCollection        fills;
+        fills.no_sort = all.no_sort;
+        for (size_t k = 0; k < all.entities.size(); ++ k)
+            if (const auto it = entities.find(k); it != entities.end())
+                append(fills.entities, std::exchange(it->second.entities, {}));
+            else
+                fills.entities.emplace_back(all.entities[k]->clone());
+        const auto it = joined.emplace(std::make_pair(item.layer_fills(), item.instance), std::move(fills)).first;
+        item.support  = std::make_shared<const SupportOnBed>(support_on_bed(item.object(), it->second));
+    }
+    printed.erase(std::remove_if(printed.begin(), printed.end(),
+        [](const InstanceOnBed &item) { return item.support->fills == nullptr; }), printed.end());
+}
+
+// Appends to out what an extrusion prints outside of what is taken from its role, and tells whether that is less than
+// all of it. A line ends as near to what is taken as the lines of a flange do to its outline.
+using TakenOnBed = std::function<const Polygons &(const ExtrusionPath &)>;
+static bool append_outside(ExtrusionEntitiesPtr &out, const ExtrusionEntity &entity, const TakenOnBed &taken)
+{
+    bool                      cut = false;
+    ExtrusionEntityCollection rest;
+    if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(&entity)) {
+        rest.no_sort = collection->no_sort;
+        for (const ExtrusionEntity *child : collection->entities)
+            cut |= append_outside(rest.entities, *child, taken);
+        if (cut && ! rest.empty())
+            out.emplace_back(new ExtrusionEntityCollection(std::move(rest)));
+    } else {
+        for_each_extrusion_path(entity, [&](const ExtrusionPath &path) {
+            const Polyline  axis  = path.as_polyline();
+            const Polygons &place = taken(path);
+            if (intersection_pl(Polylines{ axis }, place).empty()) {
+                rest.append(path);
+                return;
+            }
+            cut = true;
+            const coord_t width = scaled<coord_t>(path.width);
+            for (const Polyline &part : organic_split_wall_axis(axis, place, width).second)
+                if (part.length() >= width)
+                    rest.append(ExtrusionPath(Polyline3(part), path));
+        });
+        if (cut)
+            append(out, std::exchange(rest.entities, {}));
+    }
+    if (! cut)
+        out.emplace_back(entity.clone());
+    return cut;
+}
+
+OrganicJoinedFlanges organic_join_flanges(const std::vector<const PrintInstance*> &ordering, const bool by_object,
+    const OrganicFlushedFilament &flushed)
+{
+    std::map<const PrintObject*, std::shared_ptr<const SupportOnBed>> supports;
+    std::vector<InstanceOnBed>                                        printed;
+    for (const PrintInstance *instance : ordering) {
+        auto [it, inserted] = supports.try_emplace(instance->print_object);
+        if (inserted)
+            it->second = std::make_shared<const SupportOnBed>(support_on_bed(*instance->print_object));
+        if (it->second->fills != nullptr)
+            printed.push_back({ instance, it->second, base_filament(*instance->print_object, flushed) });
+    }
+    OrganicJoinedFlanges joined;
+    if (! by_object) {
+        std::stable_partition(printed.begin(), printed.end(),
+            [](const InstanceOnBed &item) { return ! item.support->organic; });
+    }
+    refill_solid_flanges(printed, by_object, joined);
+    for (size_t i = 0; i < printed.size(); ++ i) {
+        const PrintInstance *instance = printed[i].instance;
+        const auto          &support  = printed[i].support;
+        if (! support->organic)
+            continue;
+        Polygons taken_from_base, taken_from_interfaces;
+        for (size_t j = 0; j < (by_object ? i : printed.size()); ++ j) {
+            const auto &beside = printed[j].support;
+            const Point shift  = printed[j].instance->shift - instance->shift;
+            BoundingBox box    = beside->box;
+            box.translate(shift);
+            if (j == i || ! box.overlap(support->box))
+                continue;
+            const auto take = [&shift](Polygons &taken, const Polygons &place) { append(taken, moved(place, shift)); };
+            take(taken_from_base, beside->interfaces);
+            if (j > i)
+                continue;
+            take(taken_from_base, beside->base);
+            take(taken_from_interfaces, beside->interfaces);
+            if (by_object || ! beside->organic)
+                take(taken_from_interfaces, beside->base);
+        }
+        if (taken_from_base.empty() && taken_from_interfaces.empty())
+            continue;
+        std::map<std::pair<bool, float>, Polygons> grown;
+        const TakenOnBed taken = [&](const ExtrusionPath &path) -> const Polygons & {
+            const bool base     = path.role() != erSupportMaterialInterface && path.role() != erIroning;
+            auto [it, inserted] = grown.try_emplace({ base, path.width });
+            if (inserted)
+                it->second = offset(union_(base ? taken_from_base : taken_from_interfaces),
+                    .4f * scaled<float>(path.width));
+            return it->second;
+        };
+        bool                      cut = false;
+        ExtrusionEntityCollection fills;
+        fills.no_sort = support->fills->no_sort;
+        for (const ExtrusionEntity *entity : support->fills->entities)
+            cut |= append_outside(fills.entities, *entity, taken);
+        if (cut) {
+            // Not assigned over what is joined: the collection would not free that.
+            const auto key = std::make_pair(printed[i].layer_fills(), instance);
+            joined.erase(key);
+            joined.emplace(key, std::move(fills));
+        }
+    }
+    return joined;
 }
 
 std::vector<PrintBase::SlicingStatus> organic_support_warning_statuses(const Print &print)
@@ -4354,6 +4788,181 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
     return std::accumulate(dropped.begin(), dropped.end(), size_t(0));
 }
 
+// A line of a sparse roof running along its outline from one line of its pattern to the next hangs where the roof below
+// ends farther in or prints no such run, and as it bends, it bridges nothing: it falls. What is printed of its axis
+// instead: the runs hanging between two bearings no farther apart than span go straight from one to the other, where
+// the bead of the straight way prints within the support, legal, and off the lines near it, others(box), by a quarter
+// of a line at least, and else are left out, as they are on the other side of the pattern. Of a loop, the whole contact
+// of a lone tip, none is left out, and it stays a loop at least as far across. A run reaching farther from the straight
+// way than half of span stays: so near, the model over it is no farther from a line than in the middle between two. So
+// does one ending in the air or between bearings farther apart. Empty where nothing changes.
+template<typename Others>
+static Polylines straight_roof_line(Polyline axis, const double width, const Polygons &reach, const double span,
+    const Polygons &legal, const Others &others)
+{
+    const bool loop = axis.first_point().distance_to(axis.last_point()) <= width;
+    if (loop) {
+        // It starts where it is held.
+        if (axis.is_closed())
+            axis.points.pop_back();
+        const auto held = std::find_if(axis.points.begin(), axis.points.end(),
+            [&reach](const Point &point) { return contains(reach, point); });
+        if (held == axis.points.end())
+            return {};
+        std::rotate(axis.points.begin(), held, axis.points.end());
+        axis.points.push_back(axis.points.front());
+    }
+    std::vector<double> at{ 0. };
+    for (size_t i = 1; i < axis.size(); ++ i)
+        at.push_back(at.back() + axis.points[i].distance_to(axis.points[i - 1]));
+    // How far along the axis a point of it lies.
+    const auto along = [&axis, &at](const Point &point) {
+        double nearest = std::numeric_limits<double>::max(), where = 0.;
+        for (size_t i = 0; i + 1 < axis.size(); ++ i) {
+            const double distance = Line(axis.points[i], axis.points[i + 1]).distance_to(point);
+            if (distance < nearest) {
+                nearest = distance;
+                where   = std::min(at[i] + axis.points[i].distance_to(point), at[i + 1]);
+            }
+        }
+        return where;
+    };
+    // The points of the axis from one place along it to another.
+    const auto points = [&axis, &at](const double from, const double to) {
+        Points out;
+        for (size_t i = 0; i < axis.size(); ++ i)
+            if (at[i] > from && at[i] < to)
+                out.push_back(axis.points[i]);
+        return out;
+    };
+    struct Run { double from, to; Point a, b; };
+    std::vector<Run> runs;
+    for (const Polyline &part : hanging_parts(axis, width, reach, span)) {
+        Run run{ along(part.first_point()), along(part.last_point()), part.first_point(), part.last_point() };
+        if (run.from > run.to) {
+            std::swap(run.from, run.to);
+            std::swap(run.a, run.b);
+        }
+        const Line way(run.a, run.b);
+        // Not a run whose ends lie on the axis more than once either.
+        if (! at_axis_end(part, axis) && way.length() <= std::min(span, part.length() - SCALED_EPSILON) &&
+            std::all_of(part.points.begin(), part.points.end(),
+                [&way, span](const Point &point) { return way.distance_to(point) <= .5 * span; }) &&
+            std::abs(run.to - run.from - part.length()) <= scaled<double>(.01))
+            runs.push_back(run);
+    }
+    const auto goes_straight = [&](const Run &run) {
+        const Polyline    way(run.a, run.b);
+        const BoundingBox around = get_extents(way).inflated(coord_t(1.5 * width));
+        // The line itself lies along the outline, closer to it than half its width.
+        const Polygons off = diff(diff(organic_bead(way, width), organic_outlines_into_box(legal, around)),
+            organic_bead(axis, width));
+        if (! offset(off, - float(scaled<double>(.005))).empty())
+            return false;
+        Polylines near = others(around);
+        near.emplace_back(points(-1., run.from));
+        near.back().points.push_back(run.a);
+        near.emplace_back(points(run.to, at.back() + 1.));
+        near.back().points.insert(near.back().points.begin(), run.b);
+        // The lines it joins run to its ends: beside them it is as near to these as the angle between them brings it.
+        const double joint = std::min(1.5 * width, way.length() / 3.);
+        Polygons     ends;
+        for (const Point &end : { run.a, run.b }) {
+            ends.push_back(make_circle(joint, SCALED_EPSILON));
+            ends.back().translate(end);
+        }
+        return intersection_pl(diff_pl(Polylines{ way }, ends), offset(near, float(joint / 1.2))).empty();
+    };
+    // Whether what stays of a loop runs beside the straight way all along it.
+    const auto flat = [&](const Run &run) {
+        const Line way(run.a, run.b);
+        Points     rest = points(-1., run.from);
+        append(rest, points(run.to, at.back() + 1.));
+        return std::all_of(rest.begin(), rest.end(),
+            [&way, width](const Point &point) { return way.distance_to(point) < 1.25 * width; });
+    };
+    if (loop)
+        runs.erase(std::remove_if(runs.begin(), runs.end(), [&](const Run &run) {
+            return run.a.distance_to(run.b) <= width || flat(run) || ! goes_straight(run);
+        }), runs.end());
+    if (runs.empty())
+        return {};
+    std::sort(runs.begin(), runs.end(),
+        [](const Run &one, const Run &other) { return one.from < other.from; });
+    Polylines lines(1);
+    double    from = -1.;
+    for (const Run &run : runs) {
+        append(lines.back().points, points(from, run.from));
+        lines.back().points.push_back(run.a);
+        if (! loop && ! goes_straight(run))
+            lines.emplace_back();
+        lines.back().points.push_back(run.b);
+        from = run.to;
+    }
+    append(lines.back().points, points(from, at.back() + 1.));
+    // A piece shorter than a line would print as a dot.
+    lines.erase(std::remove_if(lines.begin(), lines.end(),
+        [width](const Polyline &line) { return line.length() < width; }), lines.end());
+    return lines;
+}
+
+// The lines of the sparse roof of layer i that change, with what is printed instead of each, see straight_roof_line().
+// gap is what they bridge, see roof_span().
+static std::vector<std::pair<ExtrusionPath*, Polylines>> straight_roof_lines(PrintObject &object, const size_t i,
+    LayerFooting &footing, const coord_t gap)
+{
+    SupportLayer               &layer  = *object.support_layers()[i];
+    const PrintObjectConfig    &config = object.config();
+    std::vector<ExtrusionPath*> paths;
+    AxesOutsideReach            outside;
+    const std::function<void(ExtrusionEntityCollection &)> collect = [&](ExtrusionEntityCollection &fills) {
+        for (ExtrusionEntity *entity : fills.entities)
+            if (entity->is_collection())
+                collect(*static_cast<ExtrusionEntityCollection*>(entity));
+            else if (auto *path = dynamic_cast<ExtrusionPath*>(entity);
+                path != nullptr && path->role() == erSupportMaterialInterface && flat_support(config, *path)) {
+                paths.push_back(path);
+                outside.add(path->as_polyline(), scale_(path->width));
+            }
+    };
+    collect(layer.support_fills);
+    outside.clip([&footing](const coord_t width) -> const Polygons & { return footing.reach(false, width); });
+    std::vector<std::pair<ExtrusionPath*, Polylines>> changed;
+    const Polygons                                    legal = to_polygons(layer.support_islands);
+    // The paths of the layer with their boxes, collected once one of them is to go straight.
+    struct Other { const ExtrusionPath *path; Polyline axis; BoundingBox box; };
+    std::vector<Other> all;
+    for (ExtrusionPath *path : paths) {
+        throw_if_canceled(object);
+        const Polyline axis = path->as_polyline();
+        if (! outside.near(axis))
+            continue;
+        const auto others = [&layer, &all, path](const BoundingBox &box) {
+            if (all.empty())
+                for_each_extrusion_path(layer.support_fills, [&all](const ExtrusionPath &other) {
+                    Polyline          line   = other.as_polyline();
+                    const BoundingBox extent = get_extents(line);
+                    all.push_back({ &other, std::move(line), extent });
+                });
+            Polylines near;
+            for (const Other &other : all)
+                if (other.path != path && other.box.overlap(box))
+                    near.emplace_back(other.axis);
+            return near;
+        };
+        const coord_t width = scale_(path->width);
+        const double  span  = free_span(config, gap, double(width));
+        if (hanging_parts(axis, double(width), footing.reach(false, width), span).empty())
+            continue;
+        // The model may hold it up as well: it is looked at only for a line that hangs without it.
+        Polylines straight = straight_roof_line(axis, double(width),
+            footing.reach(! config.support_on_build_plate_only.value, width), span, legal, others);
+        if (! straight.empty())
+            changed.emplace_back(path, std::move(straight));
+    }
+    return changed;
+}
+
 size_t remove_floating_support_crumbs(PrintObject &object, const double max_area, std::vector<coordf_t> *floating,
     bool *read_model)
 {
@@ -4558,10 +5167,9 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         std::vector<PiecedBead> near;
         for_each_bead_pieces(fills, base, [&](const std::vector<BeadPiece> &pieces, const Polyline &axis) {
             if (outside.near(axis))
-                near.push_back(PiecedBead{ pieces, axis });
+                near.push_back(PiecedBead{ pieces, axis, base_span });
         });
-        const std::vector<std::vector<BeadRun>> hanging =
-            beads_hanging_runs(object, near, 0, footing, with_model, base_span);
+        const std::vector<std::vector<BeadRun>> hanging = beads_hanging_runs(object, near, 0, footing, with_model);
         Polygons tongues;
         for (size_t k = 0; k < near.size(); ++ k) {
             // Closed on itself where the round caps of its ends touch, see varying_bead_hanging_runs(); one width wide,
@@ -4578,12 +5186,17 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         }
         return tongues;
     };
-    // The passes below leave most layers as they are: no crumb, no dot, no tongue. Such a layer only adds its floating
-    // heights, which, as all that its first pass finds, depend on it, the layer above and the layers it stands on
-    // alone. So all the layers are first checked so, in parallel: read only, sharing the footprints of the model with
-    // the passes, and without unused_appendage(), which keeps a cache of the layers it climbs: a layer that would call
-    // it goes to the passes, as does one the passes find otherwise, and one over a layer they change. Checked layer
-    // by layer only, these checks took almost all of the time of the passes.
+    // The gap the lines of a roof bridge, and whether they lie farther apart than the base bridges: those running round
+    // between two others, a piece of the outline each, are then to go straight where they hang.
+    const coord_t roof_gap     = roof_span(config, base_span);
+    const bool    sparse_roofs = trim_walls && roof_gap > base_span;
+    const auto    in_raft      = [&object](const size_t i) { return i < object.slicing_parameters().raft_layers(); };
+    // The passes below leave most layers as they are: no crumb, no dot, no tongue, no line of a sparse roof to change.
+    // Such a layer only adds its floating heights, which, as all that its first pass finds, depend on it, the layer
+    // above and the layers it stands on alone. So all the layers are first checked so, in parallel: read only, sharing
+    // the footprints of the model with the passes, and without unused_appendage(), which keeps a cache of the layers it
+    // climbs: a layer that would call it goes to the passes, as does one the passes find otherwise, and one over a
+    // layer they change. Checked layer by layer only, these checks took almost all of the time of the passes.
     std::vector<std::optional<std::vector<coordf_t>>> settled(covered.size());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, covered.size()), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t i = range.begin(); i < range.end(); ++ i) {
@@ -4606,6 +5219,9 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             if (trim_walls && layer.bottom_z() >= EPSILON &&
                 ! find_tongues(fills, footing, false, [&](const ExPolygon &tongue) {
                       return config.support_on_build_plate_only || carries_nothing(i, tongue); }).empty())
+                continue;
+            if (sparse_roofs && layer.bottom_z() >= EPSILON && ! in_raft(i) &&
+                ! straight_roof_lines(object, i, footing, roof_gap).empty())
                 continue;
             std::vector<coordf_t> heights;
             if (floating != nullptr)
@@ -4637,7 +5253,8 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         // outline thinned by a wider offset, may leave an axis another one held. A pass that finds tongues may cut
         // paths short, making new dots, or leave a tongue it cannot cut off, which it may once other extrusions of the
         // layer go; and where the support stands on the build plate only, unused_appendage() judges a tongue by what
-        // the layer holds, which any pass changes.
+        // the layer holds, which any pass changes. A line of a sparse roof hangs by what lies below as well, and what
+        // is printed instead of it does not.
         bool cuts = true;
         do {
             throw_if_canceled(object);
@@ -4671,6 +5288,13 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                     changed = true;
                 }
             }
+            if (look && sparse_roofs && layer.bottom_z() >= EPSILON && ! in_raft(i))
+                for (auto &[path, lines] : straight_roof_lines(object, i, footing, roof_gap)) {
+                    path->polyline = Polyline3(std::move(lines.front()));
+                    for (size_t k = 1; k < lines.size(); ++ k)
+                        fills.append(ExtrusionPath(Polyline3(std::move(lines[k])), *path));
+                    changed = true;
+                }
             if (look && trim_walls && layer.bottom_z() >= EPSILON) {
                 Polygons   unused;
                 const auto cut = [&](const ExPolygon &tongue) {

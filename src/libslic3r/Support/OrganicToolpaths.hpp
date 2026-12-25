@@ -9,6 +9,7 @@
 #include "../ClipperUtils.hpp"
 #include "../ExPolygon.hpp"
 #include "../ExtrusionEntity.hpp"
+#include "../ExtrusionEntityCollection.hpp"
 #include "../Polygon.hpp"
 #include "../Point.hpp"
 #include "../Polyline.hpp"
@@ -25,7 +26,6 @@
 
 namespace Slic3r {
 
-class ExtrusionEntityCollection;
 class Fill;
 class Flow;
 class Layer;
@@ -33,6 +33,7 @@ class Print;
 class PrintObject;
 class SupportLayer;
 class ToolOrdering;
+struct PrintInstance;
 
 // Reserve dense feet only in a sparse first-layer flange; fill a solid flange as one region. A foot is reserved where
 // what the first layer prints, island by island, would leave what it holds over nothing: a lone foot, which starts no
@@ -185,7 +186,8 @@ coord_t organic_base_span(const PrintObject &object);
 // belt printer, whose floor slopes. Before tool ordering, retain any possible material of an unresolved assignment.
 // A hollow Organic support also counts the runs of its beads that hang beside a rooted island, as one joined to it
 // sideways, inside a hollow body's cavity among them, with a bead-scale test instead of the island-area cutoff: longer
-// than a bead and ending in the air or bent, or bridging straight farther than a line between two lines of the base.
+// than a bead and ending in the air or bent, or bridging straight farther than a line between two lines of the base, or
+// of a sparse roof than its lines lie apart.
 std::vector<coordf_t> floating_support_islands(const PrintObject &object, double min_area);
 
 // Use the final per-layer physical assignments (including mixed sublayers) instead of possible pre-ordering material.
@@ -241,6 +243,23 @@ private:
     std::map<const PrintObject*, ObjectMaterial> m_objects;
 };
 
+// What an instance of an object with Organic support prints of the fills of its first support layer, by these fills and
+// the instance, where it is not all of them, see organic_join_flanges().
+using OrganicJoinedFlanges =
+    std::map<std::pair<const ExtrusionEntityCollection*, const PrintInstance*>, ExtrusionEntityCollection>;
+
+// The support of an object is generated without knowing the other objects or where its instances stand, so the flanges
+// of supports close to each other overlap on the bed. Printing by layers, solid flanges that overlap print as one area,
+// with the first in the order given, where the filament, the first layer flow and the first layer density are the same.
+// Else an instance leaves out what the support of another one covers there: a base gives way to the interfaces of all
+// the others, and what is left to share goes to the first in the order given, but for a support of another style, which
+// is printed whole. Printing by objects, only what is printed already can take the place. A solid flange gets its
+// outline along what it gives way to. flushed tells the filaments the layer on the bed flushes into the supports of one
+// or the other role, from 0, or -1.
+using OrganicFlushedFilament = std::function<int(const PrintObject &object, ExtrusionRole role)>;
+OrganicJoinedFlanges organic_join_flanges(const std::vector<const PrintInstance*> &ordering, bool by_object,
+    const OrganicFlushedFilament &flushed = {});
+
 // Saved diagnostics of completed support steps, including slices reused from cache.
 std::vector<PrintBase::SlicingStatus> organic_support_warning_statuses(const Print &print);
 
@@ -253,7 +272,8 @@ double organic_sliver_area(const PrintObject &object);
 // appendages that carry no contact before joining rooted support can also be dropped, and so can the dots of a hollow
 // base, base paths no longer than they are wide, whose axis lies over nothing, and its stubs, base paths up to three
 // times as long that hang loose beside a wall where nothing needs them. Returning unloaded walls are shortened while
-// preserving wall continuity. Returns the number of removed islands, dots, stubs and trimmed paths. With floating,
+// preserving wall continuity. The lines of a sparse roof running round over nothing go straight between their bearings
+// or are left out there. Returns the number of removed islands, dots, stubs and trimmed paths. With floating,
 // also appends what is left standing on nothing as floating_support_islands(object, max_area) would find it, without
 // going over the layers again. With read_model, also tells whether it looked for the paths of the model near the support,
 // which it does only where some support stands on no support below and the model lies near it: else other paths of the

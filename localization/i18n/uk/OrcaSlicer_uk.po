@@ -40001,8 +40001,13 @@ msgstr ""
 # AI Translated
 #. TRN %1% is the object name. A sentence listing the heights of these parts follows.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them. A filled base pattern, such as Rectilinear, may support some of them."
-msgstr "Схоже, у підтримках типу «Органічні» обʼєкта %1% є ділянки, які друкуються без опори знизу. Основний шаблон із заповненням, наприклад «Прямолінійний», може дати опору деяким із них."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "Схоже, у підтримках типу «Органічні» обʼєкта %1% є ділянки, які друкуються без опори знизу."
+
+# AI Translated
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Основний шаблон із заповненням, наприклад «Прямолінійний», може дати опору деяким із них."
 
 # AI Translated
 #. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the

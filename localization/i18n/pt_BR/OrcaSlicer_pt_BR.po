@@ -37385,8 +37385,13 @@ msgstr ""
 # AI Translated
 #. TRN %1% is the object name. A sentence listing the heights of these parts follows.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them. A filled base pattern, such as Rectilinear, may support some of them."
-msgstr "Parece que os suportes orgânicos do objeto %1% têm partes impressas sem nada por baixo. Um padrão da base com preenchimento, como Retilíneo, pode sustentar algumas delas."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "Parece que os suportes orgânicos do objeto %1% têm partes impressas sem nada por baixo."
+
+# AI Translated
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Um padrão da base com preenchimento, como Retilíneo, pode sustentar algumas delas."
 
 # AI Translated
 #. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the

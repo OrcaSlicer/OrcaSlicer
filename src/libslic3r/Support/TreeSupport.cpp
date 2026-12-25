@@ -38,6 +38,7 @@
 #include "TreeSupportCommon.hpp"
 #include "TreeSupport.hpp"
 #include "TreeSupport3D.hpp"
+#include "TreeModelVolumes.hpp"
 #include "BeltFloorContext.hpp"
 #include "libslic3r/libslic3r.h"
 #include <libnest2d/backends/libslic3r/geometries.hpp>
@@ -58,6 +59,7 @@
 
 #include <boost/log/trivial.hpp>
 #include <algorithm>
+#include <atomic>
 #include <vector>
 #include <unordered_set>
 #include <utility>
@@ -878,6 +880,10 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
     max_cantilever_dist = 0;
     m_highest_overhang_layer = 0;
 
+    // Organic supports hold what the walls print narrower than a line as well, and nothing the walls leave out.
+    const bool        organic = ! check_support_necessity && m_support_params.support_style == smsTreeOrganic;
+    std::atomic<bool> read_walls{ false };
+
     // calc the extrudable expolygons of each layer
     tbb::parallel_for(tbb::blocked_range<size_t>(0, m_object->layer_count()),
         [&](const tbb::blocked_range<size_t>& range) {
@@ -887,9 +893,22 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 Layer* layer = m_object->get_layer(layer_nr);
                 // Filter out areas whose diameter that is smaller than extrusion_width, but we don't want to lose any details.
                 layer->lslices_extrudable = intersection_ex(layer->lslices, offset2_ex(layer->lslices, -extrusion_width_scaled / 2, extrusion_width_scaled));
+                if (organic) {
+                    TreeSupport3D::NarrowIslands narrow =
+                        TreeSupport3D::narrow_islands(*layer, float(extrusion_width_scaled));
+                    if (! narrow.printed.empty() || ! narrow.left_out.empty())
+                        read_walls = true;
+                    if (! narrow.left_out.empty())
+                        layer->lslices_extrudable = diff_ex(layer->lslices_extrudable, narrow.left_out);
+                    for (ExPolygon &island : narrow.printed)
+                        if (offset_ex(island, -extrusion_width_scaled / 2).empty())
+                            layer->lslices_extrudable.push_back(std::move(island));
+                }
                 layer->loverhangs.clear();
             }
         });
+    if (! check_support_necessity)
+        m_object->set_organic_support_read_walls(read_walls);
 
     typedef std::chrono::high_resolution_clock clock_;
     typedef std::chrono::duration<double, std::ratio<1> > second_;
@@ -1276,6 +1295,34 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
         if (layer_nr < enforcers.size() && lower_layer) {
             ExPolygons enforced_overhangs   = intersection_ex(diff_ex(layer->lslices_extrudable, lower_layer->lslices_extrudable), enforcers[layer_nr]);
             if (!enforced_overhangs.empty()) {
+                if (organic) {
+                    // An island over nothing is no steep overhang: the supports have room right under it, where grown
+                    // it would get them around it, a narrow one beside the only line it prints.
+                    // Each island is tested only against what its box meets, as for the sharp tails above, and against
+                    // what of the lower layer lies under this one, so that its whole boundary is clipped once.
+                    const ExPolygons held =
+                        intersection_ex(layer->lslices_extrudable, lower_layer->lslices_extrudable);
+                    const std::vector<BoundingBox> held_boxes     = get_extents_vector(held);
+                    const std::vector<BoundingBox> enforced_boxes = get_extents_vector(enforced_overhangs);
+                    ExPolygons                     floating;
+                    for (const ExPolygon &island : layer->lslices_extrudable) {
+                        const auto meets = [&island, box = get_extents(island)](const ExPolygons &parts,
+                                               const std::vector<BoundingBox> &boxes) {
+                            for (size_t i = 0; i < parts.size(); ++ i)
+                                if (boxes[i].overlap(box) && island.overlaps(parts[i]))
+                                    return true;
+                            return false;
+                        };
+                        if (meets(enforced_overhangs, enforced_boxes) && ! meets(held, held_boxes))
+                            floating.push_back(island);
+                    }
+                    if (! floating.empty()) {
+                        const ExPolygons enforced = intersection_ex(enforced_overhangs, floating);
+                        append(layer->loverhangs,
+                            intersection_ex(offset_ex(enforced, enforcer_overhang_offset), floating));
+                        enforced_overhangs = diff_ex(enforced_overhangs, floating);
+                    }
+                }
                 // FIXME this is a hack to make enforcers work on steep overhangs. See STUDIO-7538.
                 enforced_overhangs = diff_ex(offset_ex(enforced_overhangs, enforcer_overhang_offset), lower_layer->lslices_extrudable);
                 append(layer->loverhangs, enforced_overhangs);

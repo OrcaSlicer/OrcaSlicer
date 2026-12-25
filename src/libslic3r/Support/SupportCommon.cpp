@@ -263,7 +263,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             };
             // ORCA: apply independent smoothing to bottom vs top.
             Polygons bottom_polys = regularize(std::move(bottom), minimum_island_radius_bottom);
-            const Polygons bottom_regions = organic_tree && type != SupporLayerType::Base ?
+            const Polygons bottom_regions = organic_tree ?
                 intersection(bottom_polys, intermediate_layer.polygons) : Polygons();
             Polygons top_polys = regularize(std::move(top), minimum_island_radius_top);
             append(bottom_polys, std::move(top_polys));
@@ -446,13 +446,15 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
 }
 
 Polygons widen_support_first_layer(const PrintObject &object, const SupportParameters &support_params,
-    Polygons polygons, const float inflate, const bool round_corners)
+    Polygons polygons, const float inflate, const bool round_corners, const Polygons &feet_in_gap)
 {
     // BBS: if first layer of support is intersected with object island, it must have the same function as brim unless
     // in nobrim mode. brim_object_gap is changed to 0 by default, it's no longer appropriate to use it to determine the
     // gap of first layer support.
-    const Polygons trimming = offset(object.layers().front()->lslices,
+    Polygons       trimming = offset(object.layers().front()->lslices,
         (float) scale_(support_params.gap_xy_first_layer), SUPPORT_SURFACES_OFFSET_PARAMETERS);
+    if (! feet_in_gap.empty())
+        trimming = diff(trimming, feet_in_gap);
     const JoinType join     = round_corners ? jtRound : DefaultJoinType;
     const double   join_arg = round_corners ? scale_(0.01) : DefaultMiterLimit;
     if (inflate > SCALED_EPSILON) {
@@ -623,7 +625,8 @@ SupportGeneratorLayersPtr generate_raft_base(
         if (columns_base != nullptr) {
             // Expand the bases of the support columns in the 1st layer.
             columns_base->polygons = widen_support_first_layer(object, support_params,
-                std::move(columns_base->polygons), inflate_factor_1st_layer, round_inflation);
+                std::move(columns_base->polygons), inflate_factor_1st_layer, round_inflation,
+                columns_base->feet_in_gap);
             if (! interface_polygons.empty())
                 columns_base->polygons = diff(columns_base->polygons, interface_polygons);
         }
@@ -2051,10 +2054,16 @@ void generate_support_toolpaths(
                         polygons_append(separate_regions, item->polygons_to_extrude());
                 }
             }
-            common_shell = common_shell && (!shell_interfaces.empty() || !sparse_regions.empty());
+            // What the walls of a hollow body leave of the narrow parts of a base interface it prints.
+            const bool narrow_interface = hollow_tree && !raft_layer && !base_layer.empty() &&
+                !base_layer.layer->narrow_interface.empty();
+            common_shell = narrow_interface ||
+                (common_shell && (!shell_interfaces.empty() || !sparse_regions.empty()));
             if (common_shell) {
                 const Flow flow = support_params.support_material_flow.with_height(float(base_layer.layer->height));
                 Polygons shell_region = diff(base_layer.polygons_to_extrude(), union_(separate_regions));
+                Polygons narrow_rest  = narrow_interface ?
+                    intersection(base_layer.layer->narrow_interface, shell_region) : Polygons();
                 if (hollow_tree)
                     shell_region = organic_split_solid_islands(shell_region, base_layer.layer->solid_polygons, flow.scaled_width(),
                         shell_solid, base_layer.layer);
@@ -2063,6 +2072,7 @@ void generate_support_toolpaths(
                     // A hair wider, as the shared regions are widened by one where the solid parts are filled: cut
                     // right at the edge, the parts would keep a hair along it.
                     shell_solid    = diff(shell_solid, offset(sparse_regions, float(SCALED_EPSILON)));
+                    narrow_rest    = diff(narrow_rest, offset(sparse_regions, float(SCALED_EPSILON)));
                 }
                 ExtrusionEntityCollection shell;
                 if (hollow_tree)
@@ -2074,17 +2084,20 @@ void generate_support_toolpaths(
                         extrusion_entities_append_paths(shell.entities, draw_perimeters(body, 0.15 * flow.scaled_spacing()),
                             ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height());
                 shell_coverage = union_(shell.polygons_covered_by_spacing());
+                if (narrow_interface)
+                    append(shell_solid, diff(narrow_rest, shell_coverage));
                 // An island of a sparse interface lying in a wall is left to the wall. Where another filament prints
                 // the interface, not one that may touch the model, as the base would stick to it: a contact, or an
-                // interface over the model, which a layer may hold beside the interfaces under a contact. If only one
-                // of the two has the default filament, they may well print with different ones.
-                const bool own_filament = config.support_filament.value != config.support_interface_filament.value;
+                // interface over the model, which a layer may hold beside the interfaces under a contact. A base
+                // interface prints with the filament of the walls.
+                const bool own_filament = support_params.own_interface_filament;
                 for (SupportGeneratorLayerExtruded *item : sparse_interfaces) {
                     if (own_filament && (item->layer->layer_type == SupporLayerType::TopContact ||
                                          item->layer->layer_type == SupporLayerType::BottomInterface))
                         continue;
                     Polygons in_walls = organic_islands_in_walls(item->polygons_to_extrude(), shell,
-                        own_filament ? item->layer->bottom_interface_polygons : Polygons(), flow.scaled_width());
+                        own_filament && item != &base_interface_layer ?
+                            item->layer->bottom_interface_polygons : Polygons(), flow.scaled_width());
                     if (in_walls.empty())
                         continue;
                     in_walls = offset(in_walls, float(SCALED_EPSILON));

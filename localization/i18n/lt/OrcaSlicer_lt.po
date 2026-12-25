@@ -39374,8 +39374,13 @@ msgstr ""
 # AI Translated
 #. TRN %1% is the object name. A sentence listing the heights of these parts follows.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them. A filled base pattern, such as Rectilinear, may support some of them."
-msgstr "Atrodo, kad objekto %1% atramose, kurių tipas „Organinis (Organic)“, yra dalių, kurios spausdinamos be atramos iš apačios. Atramų pagrindo raštas su užpildu, pavyzdžiui, „Tiesiaeigis (Rectilinear)“, gali paremti kai kurias iš jų."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "Atrodo, kad objekto %1% atramose, kurių tipas „Organinis (Organic)“, yra dalių, kurios spausdinamos be atramos iš apačios."
+
+# AI Translated
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Atramų pagrindo raštas su užpildu, pavyzdžiui, „Tiesiaeigis (Rectilinear)“, gali paremti kai kurias iš jų."
 
 # AI Translated
 #. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the

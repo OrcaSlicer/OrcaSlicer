@@ -124,6 +124,9 @@ public:
 	// see organic_grow_trees_inside_hollow_bodies(): slivers narrower than a line. The paths print a piece of the solid
 	// parts lying all in them only where a tree reaches it, see organic_split_solid_islands().
 	std::optional<Polygons> solid_slivers;
+	// Organic: the narrow parts of a base interface printed with the walls of a hollow body, see
+	// organic_take_narrow_base_interfaces(); once the trees are grown, what of them the walls leave, printed solid.
+	Polygons narrow_interface;
 	// Organic: the trees grown inside a hollow body, which carry what is printed above it over its inside, a roof or a
 	// part printed solid, printed as walls of their own beside the walls of the body; on the first layer, the feet of
 	// the trees coming down onto it, printed separately from a sparse flange where its lines, with the interfaces the
@@ -134,6 +137,9 @@ public:
 	// start no tree. Printed separately from the sparse flange where its lines, with the interfaces the layer prints
 	// beside it, would not hold that, see organic_fill_first_layer().
 	Polygons lone_feet;
+	// Organic, on the first layer: the feet of branches that stand all in the first layer gap, which it does not cut, see
+	// organic_keep_off_first_layer_gap().
+	Polygons feet_in_gap;
 	// Organic, with the number of walls chosen by the area of a body: the bodies that get a second wall, standing on the
 	// bed, the first layer, no body or a second wall below, see organic_mark_double_walls().
 	Polygons double_walls;

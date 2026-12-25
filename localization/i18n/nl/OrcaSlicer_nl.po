@@ -41523,11 +41523,16 @@ msgstr ""
 "Wist je dat bij het printen van materialen die gevoelig zijn voor kromtrekken, zoals ABS, een juiste verhoging van de temperatuur van het warmtebed de kans op kromtrekken kan verkleinen?"
 
 # AI Translated
-# Needs human review: The existing Rectilinear control and glossary use “Rechtlijning”; confirm this spelling of the pattern label.
 #. TRN %1% is the object name. A sentence listing the heights of these parts follows.
 #, boost-format
-msgid "It seems the organic supports of object %1% have parts printed with nothing under them. A filled base pattern, such as Rectilinear, may support some of them."
-msgstr "Het lijkt erop dat de ondersteuning van het type ‘Organisch’ voor object %1% delen bevat die zonder onderliggend materiaal worden geprint. Een gevuld basispatroon, zoals ‘Rechtlijning’, kan sommige daarvan ondersteunen."
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "Het lijkt erop dat de ondersteuning van het type ‘Organisch’ voor object %1% delen bevat die zonder onderliggend materiaal worden geprint."
+
+# AI Translated
+# Needs human review: The existing Rectilinear control and glossary use “Rechtlijning”; confirm this spelling of the pattern label.
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Een gevuld basispatroon, zoals ‘Rechtlijning’, kan sommige daarvan ondersteunen."
 
 # AI Translated
 #. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the

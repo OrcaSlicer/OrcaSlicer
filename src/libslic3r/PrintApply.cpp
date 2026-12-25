@@ -2459,6 +2459,20 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         m_custom_tool_overrides = custom_tool_overrides;
     }
 
+    // Organic support of which the base or the interface alone prints with the current filament reads this, see
+    // SupportParameters::own_interface_filament. It is invalidated before this is written, as above.
+    const bool one_filament = expand_mixed_filaments(this->extruders(true), m_config.filament_is_mixed.values,
+        m_config.filament_mixed_components.values).size() == 1;
+    if (one_filament != m_prints_one_filament) {
+        for (PrintObject *object : m_objects) {
+            const PrintObjectConfig &config = object->config();
+            if (object->has_support_material() && is_tree_organic(config.support_type, config.support_style) &&
+                (config.support_filament.value == 0) != (config.support_interface_filament.value == 0))
+                update_apply_status(object->invalidate_step(posSupportMaterial));
+        }
+        m_prints_one_filament = one_filament;
+    }
+
     // Update SlicingParameters for each object where the SlicingParameters is not valid.
     // If it is not valid, then it is ensured that PrintObject.m_slicing_params is not in use
     // (posSlicing and posSupportMaterial was invalidated).

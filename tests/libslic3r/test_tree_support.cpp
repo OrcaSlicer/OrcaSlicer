@@ -1282,7 +1282,7 @@ TEST_CASE("Organic bodies fill holes that the body above covers", "[TreeSupport]
     SupportGeneratorLayersPtr bodies;
     for (SupportGeneratorLayer &layer : storage)
         bodies.push_back(&layer);
-    organic_fill_covered_holes(bodies, model, scaled<coord_t>(0.22));
+    organic_fill_covered_holes(bodies, model, scaled<coord_t>(0.22), true);
     for (size_t i = 0; i + 1 < storage.size(); ++i) {
         CAPTURE(i);
         const Polygons &body = storage[i].polygons;
@@ -1300,6 +1300,58 @@ TEST_CASE("Organic bodies fill holes that the body above covers", "[TreeSupport]
         CHECK(contains(body, Point::new_scale(102., 0.)));
         // trunk G keeps the slit that goes on above it.
         CHECK_FALSE(contains(body, Point::new_scale(122., 0.)));
+    }
+}
+
+TEST_CASE("Organic filled bodies keep the wide room between branches leaning together open", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    // Branches in a ring round a room 8 mm wide lean together going up, by 0.1 mm a layer, till the room closes. On the
+    // lowest layer they stand apart. Of a hollow body the whole of the room is filled, as the walls above it go round
+    // no room. In a filled one it stays open, but the last 1.6 mm of it, less than four lines of 0.42 mm. A gap 1 mm
+    // wide round a branch in a trunk beside it, which closes on the top layer, is filled in both.
+    const bool hollow = GENERATE(true, false);
+    CAPTURE(hollow);
+    const auto disc = [](double x, double radius) {
+        Polygon circle = make_circle_num_segments(scale_(radius), 128);
+        circle.translate(Point::new_scale(x, 0.));
+        return circle;
+    };
+    const auto ring = [&disc](double x, double inner) {
+        Polygon hole = disc(x, inner);
+        hole.reverse();
+        return Polygons{ disc(x, 8.), hole };
+    };
+    constexpr size_t                   closed = 41;
+    std::vector<SupportGeneratorLayer> storage(closed + 1);
+    const std::vector<Polygons>        model(storage.size());
+    SupportGeneratorLayersPtr          bodies;
+    const auto room_radius = [](size_t i) { return 0.1 * double(closed - i); };
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        SupportGeneratorLayer &layer = storage[i];
+        layer.bottom_z = 1. + 0.2 * double(i);
+        layer.print_z  = layer.bottom_z + 0.2;
+        layer.height   = 0.2;
+        layer.polygons = i < closed ? ring(0., room_radius(i)) : Polygons{ disc(0., 8.) };
+        if (i == 0)
+            layer.polygons = diff(layer.polygons, Polygons{ Polygon({ Point::new_scale(-9., -1.5),
+                Point::new_scale(9., -1.5), Point::new_scale(9., 1.5), Point::new_scale(-9., 1.5) }) });
+        append(layer.polygons, i < closed ? ring(20., 3.) : Polygons{ disc(20., 8.) });
+        if (i < closed)
+            layer.polygons.push_back(disc(20., 2.));
+        bodies.push_back(&layer);
+    }
+    organic_fill_covered_holes(bodies, model, scaled<coord_t>(0.42), hollow);
+    for (size_t i = 1; i < closed; ++ i) {
+        CAPTURE(i, room_radius(i));
+        const Polygons room = diff(Polygons{ disc(0., 7.9) }, storage[i].polygons);
+        if (hollow || room_radius(i) < 0.8)
+            CHECK(area(room) < scaled<double>(0.01) * scaled<double>(1.));
+        else if (room_radius(i) > 0.9)
+            CHECK_THAT(area(room), Catch::Matchers::WithinRel(area(disc(0., room_radius(i))), 0.01));
+        CHECK_THAT(area(intersection(storage[i].polygons, Polygons{ disc(20., 8.) })),
+            Catch::Matchers::WithinRel(area(disc(20., 8.)), 0.001));
     }
 }
 
@@ -1348,7 +1400,7 @@ TEST_CASE("Organic bodies fill the closed bottom of a notch between their branch
     SupportGeneratorLayersPtr bodies;
     for (SupportGeneratorLayer &layer : storage)
         bodies.push_back(&layer);
-    organic_fill_covered_holes(bodies, model, scaled<coord_t>(0.22));
+    organic_fill_covered_holes(bodies, model, scaled<coord_t>(0.22), true);
     for (size_t i = 1; i < 3; ++i) {
         CAPTURE(i);
         const Polygons &body = storage[i].polygons;
@@ -2072,6 +2124,159 @@ TEST_CASE("Organic bodies widen under a roof line ending in the air more than ha
     organic_widen_bodies_under_roofs(bodies, roofs, model, {}, true, scaled<coord_t>(line_width),
         scaled<coord_t>(radius), scaled<coord_t>(move), scaled<coord_t>(reach), { 0. });
     CHECK(diff(storage.back().polygons, Polygons{ disc }).empty() == (free < 0.5 * line_width));
+}
+
+TEST_CASE("Hollow Organic bodies end at a sparse roof of their layer where nothing stands on what reaches past it", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    const auto square = [](double half) {
+        return Polygon({ Point::new_scale(-half, -half), Point::new_scale(half, -half), Point::new_scale(half, half),
+                         Point::new_scale(-half, half) });
+    };
+    const auto mm2 = [](const Polygons &polygons) { return unscaled<double>(unscaled<double>(area(polygons))); };
+    // Two layers over the bed with a roof 5 mm wide on the lower one, lines 0.5 mm wide, and a body reaching past it.
+    const double line_width = .5;
+    const bool   own_filament = GENERATE(false, true);
+    CAPTURE(own_filament);
+    std::vector<SupportGeneratorLayer> storage(3);
+    std::vector<Polygons> roofs(3), in_contacts(3);
+    SupportGeneratorLayersPtr bodies;
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        storage[i].bottom_z = .2 * double(i);
+        storage[i].print_z  = storage[i].bottom_z + .2;
+        storage[i].height   = .2;
+        storage[i].polygons = { square(2.8) };
+        bodies.push_back(&storage[i]);
+    }
+    roofs[1] = { square(2.5) };
+    const auto end_bodies = [&]() {
+        organic_end_bodies_at_sparse_roofs(bodies, roofs, in_contacts, scaled<coord_t>(line_width), own_filament);
+        return storage[1].polygons;
+    };
+    const Polygons ended{ square(2.5) };
+
+    SECTION("Under a roof a little wider the body ends at its roof") {
+        roofs[2] = { square(2.75) };
+        storage[1].solid_polygons = storage[1].polygons;
+        const Polygons body = end_bodies();
+        CHECK(mm2(diff(body, ended)) < .05);
+        CHECK(mm2(diff(ended, body)) < .05);
+        CHECK(mm2(diff(storage[1].solid_polygons, body)) < .01);
+    }
+    SECTION("Under nothing the body ends at its roof") {
+        bodies.back() = nullptr;
+        CHECK(mm2(diff(end_bodies(), ended)) < .05);
+    }
+    SECTION("Where the body prints in the place of a contact, under the model, it stays, and the body under it") {
+        // An arm of the contact on the upper layer, past the roof and narrower than a line, and a sliver of it on the
+        // other side, which holds nothing.
+        const auto strip = [](double left, double right, double half) {
+            return Polygon({ Point::new_scale(left, -half), Point::new_scale(right, -half),
+                             Point::new_scale(right, half), Point::new_scale(left, half) });
+        };
+        const Polygons arm{ strip(2.5, 2.8, .1) };
+        roofs[2]       = { square(2.5) };
+        in_contacts[2] = { arm.front(), strip(-2.8, -2.5, .02) };
+        const Polygons below = end_bodies();
+        for (const Polygons &body : { storage[2].polygons, below }) {
+            CHECK(mm2(diff(arm, body)) < .001);
+            // Within a line of the arm, two on the layer below, on one side of the roof.
+            CHECK(mm2(diff(body, ended)) < .7);
+            CHECK(mm2(intersection(body, Polygons{ strip(-2.8, -2.51, 1.) })) < .01);
+        }
+    }
+    SECTION("Under a body going on past the roof the body stays") {
+        CHECK(mm2(diff(Polygons{ square(2.8) }, end_bodies())) < .01);
+    }
+    SECTION("Under a roof reaching out on one side the body stays there") {
+        roofs[2] = { Polygon({ Point::new_scale(-2.5, -1.), Point::new_scale(3., -1.), Point::new_scale(3., 1.),
+                               Point::new_scale(-2.5, 1.) }) };
+        storage[2].polygons = roofs[2];
+        const Polygons body = end_bodies();
+        const Polygon  right({ Point::new_scale(2.5, -1.), Point::new_scale(3., -1.), Point::new_scale(3., 1.),
+                               Point::new_scale(2.5, 1.) });
+        CHECK(mm2(intersection(body, Polygons{ right })) > .55);
+        // Within a line of what the roof reaches out by.
+        CHECK(mm2(diff(body, Polygons{ square(2.5), right })) < .4);
+    }
+    SECTION("Under a body on the roof alone the body stays only where the roof holds none of it") {
+        storage[2].polygons = { square(2.5) };
+        const double beside = mm2(diff(end_bodies(), ended));
+        CHECK((own_filament ? beside > 6.2 : beside < .05));
+    }
+    SECTION("A body apart from the roof stays") {
+        Polygon apart = square(.2);
+        apart.translate(Point::new_scale(5., 0.));
+        storage[1].polygons = { square(2.8), apart };
+        bodies.back() = nullptr;
+        CHECK(mm2(diff(end_bodies(), Polygons{ square(2.5), apart })) < .05);
+        CHECK(mm2(diff(Polygons{ apart }, end_bodies())) < .01);
+    }
+    SECTION("Between two roofs the body stays only where a roof runs across above") {
+        const auto strip = [](double left, double right, double half) {
+            return Polygon({ Point::new_scale(left, -half), Point::new_scale(right, -half),
+                             Point::new_scale(right, half), Point::new_scale(left, half) });
+        };
+        roofs[1] = { strip(-2.5, -.6, 2.5), strip(.6, 2.5, 2.5) };
+        storage[1].polygons = { square(2.5) };
+        roofs[2] = roofs[1];
+        const bool across = GENERATE(false, true);
+        CAPTURE(across);
+        if (across)
+            roofs[2].push_back(strip(-.6, .6, .5));
+        storage[2].polygons = roofs[2];
+        const Polygons between = intersection(end_bodies(), Polygons{ strip(-.6, .6, 2.5) });
+        CHECK(mm2(between) < (across ? 3. : .05));
+        CHECK(mm2(diff(Polygons{ strip(-.6, .6, across ? .5 : 0.) }, between)) < .01);
+    }
+    SECTION("The first layer on the bed stays") {
+        roofs = { { square(2.5) }, { square(2.5) }, {} };
+        storage[1].polygons = roofs[1];
+        end_bodies();
+        CHECK(mm2(diff(Polygons{ square(2.8) }, storage[0].polygons)) < .01);
+    }
+}
+
+TEST_CASE("The interface on the bed takes over what it leaves of a base interface narrower than a line", "[TreeSupport][Interface][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    const auto box = [](double left, double right) {
+        return Polygon({ Point::new_scale(left, 0.), Point::new_scale(right, 0.), Point::new_scale(right, 4.),
+                         Point::new_scale(left, 4.) });
+    };
+    const auto mm2 = [](const Polygons &polygons) { return unscaled<double>(unscaled<double>(area(polygons))); };
+    const auto same = [&mm2](const Polygons &a, const Polygons &b) { return mm2(diff(a, b)) + mm2(diff(b, a)) < .02; };
+    // Lines 0.5 mm wide. A base interface from 0 to 4 mm lies under an interface and a contact.
+    const coord_t line_width = scaled<coord_t>(.5);
+    SupportGeneratorLayer base, interface, contact;
+    base.polygons = { box(0., 4.) };
+
+    SECTION("A rest wider than a line stays a base interface") {
+        interface.polygons = { box(1., 5.) };
+        organic_cut_base_interface_on_bed(base, &interface, nullptr, line_width);
+        CHECK(same(base.polygons, { box(0., 1.) }));
+        CHECK(same(interface.polygons, { box(1., 5.) }));
+    }
+    SECTION("A narrower rest beside the interface prints with it") {
+        interface.polygons = { box(.3, 5.) };
+        organic_cut_base_interface_on_bed(base, &interface, nullptr, line_width);
+        CHECK(base.polygons.empty());
+        CHECK(same(interface.polygons, { box(0., 5.) }));
+    }
+    SECTION("A narrower rest beside the contact alone stays") {
+        interface.polygons = { box(-2., 2.) };
+        contact.polygons   = { box(2., 3.7) };
+        organic_cut_base_interface_on_bed(base, &interface, &contact, line_width);
+        CHECK(same(base.polygons, { box(3.7, 4.) }));
+        CHECK(same(interface.polygons, { box(-2., 2.) }));
+    }
+    SECTION("Without an interface the contact alone cuts") {
+        contact.polygons = { box(.3, 4.) };
+        organic_cut_base_interface_on_bed(base, nullptr, &contact, line_width);
+        CHECK(same(base.polygons, { box(0., .3) }));
+    }
 }
 
 TEST_CASE("Organic bodies widen under a loop of a roof bending away over nothing by more than a line between what holds it", "[TreeSupport][Material][Regression]")
@@ -3227,9 +3432,9 @@ TEST_CASE("Organic support keeps a foot that lies within the gap of its first la
     };
     // A model 3 mm square on the bed, its first layer kept 1 mm off it. On every layer the foot of a branch lies
     // within that gap, whole 0.1 mm from its edge or but for a sliver 0.15 mm wide, narrower than a line, which
-    // generate_raft_base() grows out of the gap before it cuts it: the foot is left whole, and the branch over it
-    // stands on it. A body beside the model leaving the gap is cut by it on the first layer and comes back to the
-    // model a step a layer going up.
+    // generate_raft_base() would cut off: the foot is left whole and prints in the gap, and the branch over it stands
+    // on it. A body beside the model leaving the gap is cut by it on the first layer and comes back to the model a step
+    // a layer going up.
     const double foot = GENERATE(-.9, -1.15);
     CAPTURE(foot);
     const size_t num_layers = 16;
@@ -3246,8 +3451,12 @@ TEST_CASE("Organic support keeps a foot that lies within the gap of its first la
         layer.polygons = { rect(1.2, foot, 1.8, -.3), rect(3.1, 0., 6., 3.) };
         bodies[i]      = &layer;
     }
-    organic_keep_off_first_layer_gap(bodies, roof_layers, roofs, { rect(0., 0., 3., 3.) }, scaled<coord_t>(gap),
-        scaled<coord_t>(line_width), scaled<coord_t>(rate));
+    const Polygons ring = organic_keep_off_first_layer_gap(bodies, roof_layers, roofs, { rect(0., 0., 3., 3.) },
+        scaled<coord_t>(gap), scaled<coord_t>(line_width), scaled<coord_t>(rate));
+    CHECK(contains(storage.front().feet_in_gap, Point::new_scale(1.5, -.6)));
+    CHECK_FALSE(contains(storage.front().feet_in_gap, Point::new_scale(3.5, 1.5)));
+    CHECK_FALSE(contains(ring, Point::new_scale(1.5, -.6)));
+    CHECK(contains(ring, Point::new_scale(3.5, 1.5)));
     for (size_t i = 0; i < num_layers; ++ i) {
         CAPTURE(i);
         const Polygons &body = storage[i].polygons;
@@ -3256,6 +3465,102 @@ TEST_CASE("Organic support keeps a foot that lies within the gap of its first la
         CHECK(contains(body, Point::new_scale(edge + 0.01, 1.5)));
         CHECK_FALSE(contains(body, Point::new_scale(edge - 0.01, 1.5)));
     }
+}
+
+TEST_CASE("Organic support keeps a branch in the gap of its first layer that no support outside the gap reaches", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rect = [](double x0, double y0, double x1, double y1) {
+        return Polygon({ Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1),
+            Point::new_scale(x0, y1) });
+    };
+    // A model 3 mm square on the bed, its first layer kept 1 mm off it, which the reach of the support crosses in ten
+    // layers. A branch stands 0.3 to 0.6 mm from the model, all in the gap, over a foot that goes on out of the gap, or
+    // from layer first on, on the model below it. It ends in a roof on layer last, or goes on past the layers that keep
+    // off the gap, or merges from layer merged on with a branch outside the gap. Cut by the gap, it would leave the
+    // roof over nothing, or start in the air once the reach has crossed the gap: it stays on every layer, and its foot
+    // stays in the gap.
+    struct Branch { size_t first, last, merged; };
+    const size_t num_layers = 16;
+    const Branch branch     = GENERATE(Branch{ 0, 15, 16 }, Branch{ 0, 5, 16 }, Branch{ 3, 15, 16 },
+        Branch{ 0, 15, 8 });
+    CAPTURE(branch.first, branch.last, branch.merged);
+    const double gap = 1., rate = 0.1, line_width = 0.2;
+    std::vector<SupportGeneratorLayer>     storage(num_layers + 1);
+    std::vector<Polygons>                  roofs(num_layers);
+    std::vector<SupportGeneratorLayersPtr> roof_layers(num_layers);
+    SupportGeneratorLayersPtr              bodies(num_layers, nullptr);
+    for (size_t i = 0; i < num_layers; ++ i) {
+        SupportGeneratorLayer &layer = storage[i];
+        layer.bottom_z = i == 0 ? 0. : 0.1 + 0.04 * double(i - 1);
+        layer.print_z  = 0.1 + 0.04 * double(i);
+        layer.height   = layer.print_z - layer.bottom_z;
+        layer.polygons = { rect(1.2, -3., 1.8, i >= branch.merged ? -.3 : i == 0 && branch.first == 0 ? -.3 : -1.5) };
+        if (i > 0 && i >= branch.first && i < branch.merged && (i < branch.last || branch.last + 1 == num_layers))
+            layer.polygons.push_back(rect(1.2, -.6, 1.8, -.3));
+        bodies[i] = &layer;
+    }
+    if (branch.last + 1 < num_layers) {
+        SupportGeneratorLayer &roof = storage.back();
+        roof.polygons = roofs[branch.last] = { rect(1.2, -.6, 1.8, -.3) };
+        roof_layers[branch.last].push_back(&roof);
+    }
+    const Polygons ring = organic_keep_off_first_layer_gap(bodies, roof_layers, roofs, { rect(0., 0., 3., 3.) },
+        scaled<coord_t>(gap), scaled<coord_t>(line_width), scaled<coord_t>(rate));
+    const Point inside = Point::new_scale(1.5, -.45);
+    for (size_t i = branch.first; i <= branch.last; ++ i) {
+        CAPTURE(i);
+        CHECK(contains(i == branch.last && branch.last + 1 < num_layers ? storage.back().polygons : storage[i].polygons,
+            inside));
+        if (i >= branch.merged)
+            CHECK(contains(storage[i].polygons, Point::new_scale(1.5, -1.)));
+    }
+    if (branch.last + 1 < num_layers)
+        CHECK(contains(roofs[branch.last], inside));
+    // The foot under the branch is told from the gap, which cuts the rest of it.
+    CHECK(contains(storage.front().feet_in_gap, inside) == (branch.first == 0));
+    CHECK(contains(ring, inside) == (branch.first != 0));
+    CHECK_FALSE(contains(storage.front().polygons, Point::new_scale(1.5, -.9)));
+    CHECK(contains(ring, Point::new_scale(1.5, -.9)));
+}
+
+TEST_CASE("Organic support keeps a body in a passage of the model narrower than the gaps of its first layer", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rect = [](double x0, double y0, double x1, double y1) {
+        return Polygon({ Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1),
+            Point::new_scale(x0, y1) });
+    };
+    // Two walls of the model on the bed 1.6 mm apart, the first layer kept 1 mm off them, so the gaps fill the passage
+    // between them. A body goes 2.5 mm into it from outside. Cut by the gap, its layers would come back into the
+    // passage by the reach of the support, 1.3 mm in all, and start in the air past that on the first layer that no
+    // longer keeps off the gap: what stands there stays on every layer, down to its foot.
+    const size_t num_layers = 16;
+    std::vector<SupportGeneratorLayer>     storage(num_layers);
+    std::vector<Polygons>                  roofs(num_layers);
+    std::vector<SupportGeneratorLayersPtr> roof_layers(num_layers);
+    SupportGeneratorLayersPtr              bodies(num_layers, nullptr);
+    for (size_t i = 0; i < num_layers; ++ i) {
+        storage[i].bottom_z = i == 0 ? 0. : 0.1 + 0.04 * double(i - 1);
+        storage[i].print_z  = 0.1 + 0.04 * double(i);
+        storage[i].height   = storage[i].print_z - storage[i].bottom_z;
+        storage[i].polygons = { rect(-3., -1., 2.5, -.6) };
+        bodies[i] = &storage[i];
+    }
+    const Polygons ring = organic_keep_off_first_layer_gap(bodies, roof_layers, roofs,
+        { rect(0., 0., 3., 3.), rect(0., -4.6, 3., -1.6) }, scaled<coord_t>(1.), scaled<coord_t>(.2),
+        scaled<coord_t>(.1));
+    const Point inside = Point::new_scale(2., -.8);
+    for (size_t i = 0; i < num_layers; ++ i) {
+        CAPTURE(i);
+        CHECK(contains(storage[i].polygons, inside));
+    }
+    CHECK(contains(storage.front().feet_in_gap, inside));
+    CHECK_FALSE(contains(ring, inside));
+    // Out of the passage the first layer keeps the gap.
+    CHECK_FALSE(contains(storage.front().feet_in_gap, Point::new_scale(-2., -.8)));
 }
 
 TEST_CASE("Organic bodies over a model top they may not stand on stand on nothing", "[TreeSupport][Material][Regression]")
@@ -4319,7 +4624,7 @@ TEST_CASE("Organic passes over the bodies stop at the next layer when the slicin
     const std::vector<PassOver> passes{
         { "fill covered holes", num_layers,
             [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
-                organic_fill_covered_holes(bodies, none, width, cancel); } },
+                organic_fill_covered_holes(bodies, none, width, true, cancel); } },
         { "keep merged bodies whole", 3 * num_layers,
             [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
                 organic_keep_merged_bodies_whole(bodies, none, move, width, 0, cancel); } },
@@ -4539,6 +4844,83 @@ TEST_CASE("Organic trees inside hollow bodies hold a contact printed in loops th
         settings.support_line_width);
     const Polygons &trees = storage[contact_layer - 1].inner_trees;
     CHECK(intersection(trees, offset(contact, scaled<float>(reach))).empty() == (kind == 0));
+}
+
+TEST_CASE("Organic trees inside hollow bodies hold a roof over a part of the roof below that prints nothing", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    const auto rectangle = [](double x, double y, double width, double depth) {
+        return Polygon({Point::new_scale(x, y), Point::new_scale(x + width, y), Point::new_scale(x + width, y + depth),
+                        Point::new_scale(x, y + depth)});
+    };
+    // Support lines 0.4 mm wide, layers 0.2 mm, tips 0.8 mm across. A roof 0.8 mm wide runs along the middle of a
+    // hollow body 4 mm wide, farther than a reach of 0.8 mm from its walls, over a strip of the roof of the layer below
+    // 0.2 mm wide. Printed in lines or loops, the strip prints nothing: it gives way to the body, and trees grow there
+    // right under the roof. A strip 0.45 mm wide prints and stays, as do a bottom interface, but for one printed as a
+    // base interface, and a contact of another filament than the base. Of a square 0.42 mm wide loops print a dot, and
+    // lines nothing, as its outline is shorter than a line.
+    enum class Strip { Interface, Contact, OwnContact, Bottom, BottomBase, Wide, Square };
+    const bool  lines = GENERATE(true, false);
+    const Strip strip = GENERATE(Strip::Interface, Strip::Contact, Strip::OwnContact, Strip::Bottom, Strip::BottomBase,
+        Strip::Wide, Strip::Square);
+    CAPTURE(lines, int(strip));
+    const double line_width = 0.4, layer_height = 0.2, reach = 0.8;
+    TreeSupportSettings settings;
+    settings.support_line_width               = scaled<coord_t>(line_width);
+    settings.layer_height                     = scaled<coord_t>(layer_height);
+    settings.min_radius                       = scaled<coord_t>(0.4);
+    settings.maximum_move_distance            = scaled<coord_t>(std::tan(40. * M_PI / 180.) * layer_height);
+    settings.maximum_move_distance_slow       = scaled<coord_t>(std::tan(25. * M_PI / 180.) * layer_height);
+    settings.branch_radius_increase_per_layer = scaled<double>(std::tan(5. * M_PI / 180.) * layer_height);
+    settings.support_rests_on_model           = false;
+    const size_t   num_layers = 15, strip_layer = 12, roof_layer = 13;
+    const Polygons roof{ rectangle(1.6, 1., 0.8, 8.) };
+    const double   strip_width = strip == Strip::Wide ? 0.45 : 0.2;
+    std::vector<SupportGeneratorLayer> storage(num_layers);
+    SupportGeneratorLayersPtr          bodies(num_layers, nullptr);
+    for (size_t i = 0; i < num_layers; ++ i) {
+        SupportGeneratorLayer &layer = storage[i];
+        layer.bottom_z = layer_height * double(i);
+        layer.print_z  = layer.bottom_z + layer_height;
+        layer.height   = layer_height;
+        layer.polygons = { rectangle(0., 0., 4., 10.) };
+        bodies[i]      = &layer;
+    }
+    SupportGeneratorLayer upper, lower;
+    upper.layer_type = SupporLayerType::TopContact;
+    upper.polygons   = roof;
+    lower.layer_type = strip == Strip::Bottom ? SupporLayerType::BottomInterface :
+        strip == Strip::BottomBase ? SupporLayerType::Base :
+        strip == Strip::Contact || strip == Strip::OwnContact ? SupporLayerType::TopContact :
+            SupporLayerType::TopInterface;
+    lower.polygons   = { strip == Strip::Square ? rectangle(1.79, 4.79, 0.42, 0.42) :
+        rectangle(2. - 0.5 * strip_width, 1., strip_width, 8.) };
+    if (strip == Strip::Bottom || strip == Strip::BottomBase)
+        lower.bottom_interface_polygons = lower.polygons;
+    std::vector<SupportGeneratorLayersPtr> roof_layers(num_layers);
+    std::vector<Polygons>                  roofs(num_layers), model(num_layers);
+    roof_layers[roof_layer]  = { &upper };
+    roof_layers[strip_layer] = { &lower };
+    roofs[roof_layer]        = upper.polygons;
+    roofs[strip_layer]       = lower.polygons;
+    const Polygons                         lower_roof = lower.polygons;
+    const std::vector<Polygons>            in_contacts = organic_leave_out_silent_roofs(bodies, roof_layers, roofs,
+        settings.support_line_width, settings.support_line_width, settings.layer_height, 0, lines,
+        strip == Strip::OwnContact);
+    const bool gone = strip == Strip::Interface || strip == Strip::Contact || strip == Strip::BottomBase ||
+        (strip == Strip::Square && lines);
+    CHECK(lower.polygons.empty() == gone);
+    CHECK(roofs[strip_layer].empty() == gone);
+    // The body prints right under the model only where it does so in the place of a contact.
+    CHECK(in_contacts[roof_layer].empty());
+    CHECK_THAT(area(in_contacts[strip_layer]),
+        Catch::Matchers::WithinAbs(strip == Strip::Contact ? area(lower_roof) : 0., 1e-6 * area(lower_roof)));
+    CHECK_THAT(area(upper.polygons), Catch::Matchers::WithinRel(area(roof), 1e-6));
+    organic_grow_trees_inside_hollow_bodies(bodies, roofs, model, settings, scaled<coord_t>(reach),
+        settings.support_line_width, lines ? std::vector<double>{ 0. } : std::vector<double>{});
+    if (gone)
+        CHECK(diff(roof, offset(storage[strip_layer].inner_trees, scaled<float>(reach + 0.01))).empty());
 }
 
 TEST_CASE("Organic roofs over the inside of a hollow body stand on trees grown inside it", "[TreeSupport][Material][Regression]")
@@ -5870,7 +6252,7 @@ TEST_CASE("Organic roof pruning preserves printable tails outside continuing bra
     roof.polygons = rectangle(0., -width / 2., 5., width / 2.);
     const Polygons original = roof.polygons;
     SupportGeneratorLayersPtr tops{&roof}, interfaces, base_interfaces;
-    TreeSupport3D::organic_remove_roofs_inside_branches({}, tops, interfaces, base_interfaces,
+    TreeSupport3D::organic_remove_roofs_inside_branches(tops, interfaces, base_interfaces,
         {&lower, &upper}, scale_(.82), false, false);
     if (overlap < 5.) {
         REQUIRE(tops.size() == 1);
@@ -5882,12 +6264,13 @@ TEST_CASE("Organic roof pruning preserves printable tails outside continuing bra
     }
 }
 
-TEST_CASE("Organic sparse roofs end where a continuing branch covers them", "[TreeSupport][Interface][Regression]")
+TEST_CASE("Organic roofs end where a continuing branch covers them unless they carry it", "[TreeSupport][Interface][Regression]")
 {
     using namespace Slic3r;
-    // The branch would stand on the lines of a sparse roof and hang between them. A dense one carries it, whole.
-    const bool sparse = GENERATE(true, false);
-    CAPTURE(sparse);
+    // The branch would stand on the lines of a sparse roof and hang between them, and hardly holds to a dense one of
+    // another filament. A dense one of its own carries it, whole.
+    const auto [sparse, own_filament] = GENERATE(table<bool, bool>({{true, false}, {false, true}, {false, false}}));
+    CAPTURE(sparse, own_filament);
     const auto rectangle = [](double x0, double y0, double x1, double y1) {
         return Polygons{Polygon({Point::new_scale(x0, y0), Point::new_scale(x1, y0),
             Point::new_scale(x1, y1), Point::new_scale(x0, y1)})};
@@ -5942,13 +6325,16 @@ TEST_CASE("Organic sparse roofs end where a continuing branch covers them", "[Tr
     lower.height = upper.height = roof.height = .1;
     lower.polygons = fixture.branch;
     upper.polygons = fixture.above;
-    roof.layer_type = SupporLayerType::TopContact;
+    // A contact of another filament keeps more beside a leaning branch, see the next test.
+    roof.layer_type = own_filament ? SupporLayerType::TopInterface : SupporLayerType::TopContact;
     roof.polygons = fixture.roof;
-    SupportGeneratorLayersPtr tops{&roof}, interfaces, base_interfaces;
-    TreeSupport3D::organic_remove_roofs_inside_branches({}, tops, interfaces, base_interfaces,
-        {&lower, &upper}, scale_(line), sparse, false);
-    const Polygons expected = sparse && ! fixture.removed.empty() ? diff(fixture.roof, fixture.removed) : fixture.roof;
-    REQUIRE(tops.size() == size_t(expected.empty() ? 0 : 1));
+    SupportGeneratorLayersPtr tops, interfaces, base_interfaces;
+    (own_filament ? interfaces : tops).push_back(&roof);
+    TreeSupport3D::organic_remove_roofs_inside_branches(tops, interfaces, base_interfaces,
+        {&lower, &upper}, scale_(line), sparse, own_filament);
+    const Polygons expected = (sparse || own_filament) && ! fixture.removed.empty() ?
+        diff(fixture.roof, fixture.removed) : fixture.roof;
+    REQUIRE(tops.size() + interfaces.size() == size_t(expected.empty() ? 0 : 1));
     const float tolerance = scaled<float>(.002);
     CHECK(diff(expected, offset(roof.polygons, tolerance)).empty());
     CHECK(diff(roof.polygons, offset(expected, tolerance)).empty());
@@ -5979,7 +6365,7 @@ TEST_CASE("Organic contacts of another filament stay beside a leaning branch", "
     roof.polygons   = rectangle(0., 0., 6., 3.);
     SupportGeneratorLayersPtr tops, interfaces, base_interfaces;
     (contact ? tops : interfaces).push_back(&roof);
-    TreeSupport3D::organic_remove_roofs_inside_branches({}, tops, interfaces, base_interfaces,
+    TreeSupport3D::organic_remove_roofs_inside_branches(tops, interfaces, base_interfaces,
         {&lower, &upper}, scale_(line), true, own_filament);
     // What stays keeps a line of the roof beside the strip.
     const Polygons expected = own_filament && contact ? rectangle(0., 2.9 - line, 6., 3.) : Polygons{};
@@ -5989,25 +6375,27 @@ TEST_CASE("Organic contacts of another filament stay beside a leaning branch", "
     CHECK(diff(roof.polygons, offset(expected, tolerance)).empty());
 }
 
-TEST_CASE("Organic interfaces rising from a bottom contact stay inside a branch and the roofs beside them go", "[TreeSupport][Interface][Regression]")
+TEST_CASE("Organic branches keep the bottom interfaces they stand on and no roof on or beside them", "[TreeSupport][Interface][Regression]")
 {
     using namespace Slic3r;
-    // A top contact over an interface layer inside a branch, each in two parts apart. One part rises from what the
-    // branch stands on, as the bottom contact under it or the record of its layer tells, and stays on both layers. The
-    // other hangs from an overhang the branch covers, and goes on both: all of it, or, where it reaches past the
-    // branch, what of a sparse one the branch covers.
-    const bool   recorded = GENERATE(true, false);
-    const bool   sparse   = GENERATE(true, false);
-    const double end      = GENERATE(8., 12.);
-    CAPTURE(recorded, sparse, end);
+    // A top contact over an interface layer inside a branch. The interface layer holds the bottom interface the branch
+    // stands on, which stays, and a roof apart from it or right beside it. The roof goes, and so does the contact, also
+    // over the bottom interface: all of it, or, where it reaches past the branch, what the branch covers of a sparse
+    // one or of one of another filament. A dense one of the filament of the base is not cut: a part of it that reaches
+    // past the branch or holds a bottom interface stays whole.
+    const auto [sparse, own_filament] = GENERATE(table<bool, bool>({{true, false}, {false, true}, {false, false}}));
+    const bool   beside = GENERATE(true, false);
+    const double end    = GENERATE(8., 12.);
+    const bool   cut    = sparse || own_filament;
+    CAPTURE(sparse, own_filament, beside, end);
     const auto rectangle = [](double x0, double y0, double x1, double y1) {
         return Polygons{Polygon({Point::new_scale(x0, y0), Point::new_scale(x1, y0),
             Point::new_scale(x1, y1), Point::new_scale(x0, y1)})};
     };
     const double   line   = .4, branch_end = 9.;
     const Polygons bottom = rectangle(0., 0., 3., 3.);
-    const Polygons top    = rectangle(5., 0., end, 3.);
-    // The branch on three layers, the roofs on the lower two of them, and the bottom contact on the layer below.
+    const Polygons top    = rectangle(beside ? 3. : 5., 0., end, 3.);
+    // The branch on three layers, the roofs on the lower two of them.
     std::vector<SupportGeneratorLayer> branch(3);
     for (size_t i = 0; i < branch.size(); ++ i) {
         branch[i].bottom_z = 1. + .1 * double(i);
@@ -6015,37 +6403,60 @@ TEST_CASE("Organic interfaces rising from a bottom contact stay inside a branch 
         branch[i].height   = .1;
         branch[i].polygons = rectangle(-1., -1., branch_end, 4.);
     }
-    SupportGeneratorLayer interface, contact, foot;
+    SupportGeneratorLayer interface, contact;
     interface.layer_type = SupporLayerType::TopInterface;
     contact.layer_type   = SupporLayerType::TopContact;
-    foot.layer_type      = SupporLayerType::BottomContact;
     interface.bottom_z   = 1.;
     contact.bottom_z     = 1.1;
-    foot.bottom_z        = .9;
-    for (SupportGeneratorLayer *layer : {&interface, &contact, &foot}) {
+    for (SupportGeneratorLayer *layer : {&interface, &contact}) {
         layer->print_z = layer->bottom_z + .1;
         layer->height  = .1;
     }
     interface.polygons = contact.polygons = union_(bottom, top);
-    foot.polygons      = bottom;
-    if (recorded)
-        interface.bottom_interface_polygons = bottom;
-    SupportGeneratorLayersPtr bottoms, tops{&contact}, interfaces{&interface}, base_interfaces;
-    if (! recorded)
-        bottoms.push_back(&foot);
-    TreeSupport3D::organic_remove_roofs_inside_branches(bottoms, tops, interfaces, base_interfaces,
-        {&branch[0], &branch[1], &branch[2]}, scale_(line), sparse, false);
-    REQUIRE(tops.size() == 1);
+    interface.bottom_interface_polygons = bottom;
+    SupportGeneratorLayersPtr tops{&contact}, interfaces{&interface}, base_interfaces;
+    TreeSupport3D::organic_remove_roofs_inside_branches(tops, interfaces, base_interfaces,
+        {&branch[0], &branch[1], &branch[2]}, scale_(line), sparse, own_filament);
+    const bool     reaches_past = end > branch_end;
+    const Polygons past         = reaches_past ? rectangle(branch_end, 0., end, 3.) : Polygons{};
+    const Polygons left         = cut ? past : reaches_past ? (beside ? union_(bottom, top) : top) : Polygons{};
+    const Polygons expected     = union_(bottom, cut ? past : beside || reaches_past ? top : Polygons{});
+    const float    tolerance    = scaled<float>(.002);
     REQUIRE(interfaces.size() == 1);
-    Polygons expected = bottom;
-    if (end > branch_end)
-        append(expected, sparse ? rectangle(branch_end, 0., end, 3.) : top);
+    CHECK(diff(expected, offset(interface.polygons, tolerance)).empty());
+    CHECK(diff(interface.polygons, offset(expected, tolerance)).empty());
+    REQUIRE(tops.size() == size_t(left.empty() ? 0 : 1));
+    CHECK(diff(left, offset(contact.polygons, tolerance)).empty());
+    CHECK(diff(contact.polygons, offset(left, tolerance)).empty());
+}
+
+TEST_CASE("Organic bottom interfaces stay whole under a leaning branch", "[TreeSupport][Interface]")
+{
+    using namespace Slic3r;
+    // The branch above ends 0.1 mm short of the side of the sparse interface layer. Such a strip of a roof goes with
+    // what the branch covers. The bottom interface keeps it, as it stands on the model.
+    const auto rectangle = [](double x0, double y0, double x1, double y1) {
+        return Polygons{Polygon({Point::new_scale(x0, y0), Point::new_scale(x1, y0),
+            Point::new_scale(x1, y1), Point::new_scale(x0, y1)})};
+    };
+    const Polygons bottom = rectangle(0., 0., 3., 3.);
+    SupportGeneratorLayer lower, upper, interface;
+    lower.bottom_z = interface.bottom_z = .9;
+    lower.print_z  = interface.print_z  = upper.bottom_z = 1.;
+    upper.print_z  = 1.1;
+    lower.height = upper.height = interface.height = .1;
+    lower.polygons = rectangle(-1., -1., 7., 3.);
+    upper.polygons = rectangle(-1., -1., 7., 2.9);
+    interface.layer_type                = SupporLayerType::TopInterface;
+    interface.polygons                  = rectangle(0., 0., 6., 3.);
+    interface.bottom_interface_polygons = bottom;
+    SupportGeneratorLayersPtr tops, interfaces{&interface}, base_interfaces;
+    TreeSupport3D::organic_remove_roofs_inside_branches(tops, interfaces, base_interfaces, {&lower, &upper},
+        scale_(.4), true, false);
+    REQUIRE(interfaces.size() == 1);
     const float tolerance = scaled<float>(.002);
-    for (const SupportGeneratorLayer *layer : {&interface, &contact}) {
-        CAPTURE(layer->print_z);
-        CHECK(diff(expected, offset(layer->polygons, tolerance)).empty());
-        CHECK(diff(layer->polygons, offset(expected, tolerance)).empty());
-    }
+    CHECK(diff(bottom, offset(interface.polygons, tolerance)).empty());
+    CHECK(diff(interface.polygons, offset(bottom, tolerance)).empty());
 }
 
 TEST_CASE("Organic contacts are held along the axes of what is too narrow for a core of theirs", "[TreeSupport][Interface]")
