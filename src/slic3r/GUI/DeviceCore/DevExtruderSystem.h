@@ -1,11 +1,16 @@
 #pragma once
+#include <cassert>
 #include <optional>
+#include <string>
+#include <unordered_map>
 #include "libslic3r/CommonDefs.hpp"
 
-#include "slic3r/Utils/json_diff.hpp"
+#include <nlohmann/json.hpp>
+#include <vector>
 #include <wx/string.h>
 
 #include "DevDefs.h"
+#include <cmath>
 
 namespace Slic3r
 {
@@ -20,6 +25,7 @@ struct DevAmsSlotInfo
     std::string slot_id;
 
 public:
+    bool operator!=(const DevAmsSlotInfo& other) const { return !(*this == other); }
     bool operator==(const DevAmsSlotInfo& other) const { return ams_id == other.ams_id && slot_id == other.slot_id;}
 };
 
@@ -64,6 +70,10 @@ public:
     bool             HasFilamentInBuffer() const = delete; //{ return m_buffer_has_filament; }  
     bool             HasFilamBackup() const { return !m_filam_bak.empty(); }
     std::vector<int> GetFilamBackup() const { return m_filam_bak; }
+
+    // Decode a filament-backup bit group into { tray_id -> valid }. Bits 0-15 map directly to tray ids,
+    // bits 16-23 to single-AMS tray ids 128+, bits 24-27 to AMS-Lite-mixed (N9) tray ids 24-27.
+    static std::unordered_map<int, bool> GetBackupStatus(unsigned int fila_back_group);
 
     // ams binding on current extruder
     const DevAmsSlotInfo& GetSlotPre() const { return m_spre; }
@@ -145,6 +155,15 @@ public:
     float          GetNozzleDiameter(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetNozzleDiameter() : 0.0; }
     int            GetNozzleTempCurrent(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetCurrentTemp() : 0; }
     int            GetNozzleTempTarget(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetTargetTemp() : 0; }
+    bool           NozzleDiameterMatchesOrUnknown(int extder_id, float target_diameter) const
+    {
+        float diameter = GetNozzleDiameter(extder_id);
+        if (diameter == 0.0f) {
+            return true;
+        } else {
+            return std::fabs(diameter - target_diameter) < 1e-3;
+        }
+    }
 
     // get slot info which is connected to the extruder
     std::string GetCurrentAmsId() const;
@@ -157,6 +176,11 @@ public:
     int  GetLoadingExtderId() const { return m_current_loading_extder_id; }
     bool HasFilamentBackup() const;
     bool HasFilamentInExt(int exter_id) { return GetExtderById(exter_id) ? GetExtderById(exter_id)->HasFilamentInExt() : false; }
+
+    // List the other AMS slots that back up the given slot within the same filament-backup group,
+    // across all extruders. Uses DevFilaSystem::GetTrayIndexMap() to translate backup bits (incl. the
+    // A2L/N9 AMS-Lite-mixed trays 24-27) into ams/slot ids.
+    std::vector<DevAmsSlotId> GetBackupAmsSlotInGroup(const DevAmsSlotId& ams_slot_id);
 
 protected:
     void  AddExtder(const DevExtder& ext) { m_extders[ext.GetExtId()] = ext; };
@@ -178,6 +202,31 @@ private:
     // loading extruder
     bool m_current_busy_for_loading{ false };
     int m_current_loading_extder_id = INVALID_EXTRUDER_ID;
+};
+
+// Orca: the toolheads of a printer agent other than Bambu's (a Moonraker toolchanger or IDEX printer), from the
+// status report's "toolheads". The extruder system keeps one extruder for these printers, so the send dialog maps
+// filaments to a single pool; this only feeds the Device tab's toolhead temperatures and selector.
+struct DevToolheadTemp
+{
+    int id          = 0; // the agent's toolhead index, which set_nozzle_temp and select_extruder take
+    int cur_temp    = 0;
+    int target_temp = 0;
+};
+
+struct DevAgentToolheads
+{
+    // The most toolheads a report lists and the Device tab shows
+    static constexpr int MAX_TOOLHEADS = 15;
+
+    std::vector<DevToolheadTemp> list;
+    int                          active_id    = -1;
+    DevExtderSwitchState         switch_state = ES_IDLE;
+
+    // Empty when the report has no toolheads
+    static DevAgentToolheads Parse(const nlohmann::json& print_json);
+    // Whether a switch the PC asked for has ended between two reports: the toolhead changed, the switch stopped, or it failed
+    static bool SwitchEnded(const DevAgentToolheads& before, const DevAgentToolheads& after);
 };
 
 class ExtderSystemParser

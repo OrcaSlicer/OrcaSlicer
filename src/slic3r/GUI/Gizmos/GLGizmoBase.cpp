@@ -1,11 +1,40 @@
 #include "GLGizmoBase.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 
-#include <GL/glew.h>
+#include <array>
+#include <algorithm>
+#include <cstddef>
+#include <cassert>
+#include <cstdlib>
+#include <glad/gl.h>
+#include "libslic3r/Color.hpp"
+#include "slic3r/GUI/MeshUtils.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Point.hpp"
+#include <memory>
+#include <utility>
+#include "slic3r/GUI/SceneRaycaster.hpp"
+#include "slic3r/GUI/GLShader.hpp"
+#include "libslic3r/libslic3r.h"
+#include "libslic3r/Geometry.hpp"
+#include <string>
+#include <vector>
+#include <imgui.h>
+#include "slic3r/GUI/OpenGLManager.hpp"
+#include "slic3r/GUI/3DScene.hpp"
+#include "slic3r/GUI/Event.hpp"
+#include "libslic3r/Utils.hpp"
 
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI_Colors.hpp"
+#include "slic3r/GUI/Camera.hpp"
+#include "slic3r/GUI/GLModel.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
+#include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
+#include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/Selection.hpp"
 
 // TODO: Display tooltips quicker on Linux
 
@@ -25,17 +54,14 @@ const float GLGizmoBase::Grabber::FixedRadiusSize = 80.0f;
 ColorRGBA GLGizmoBase::DEFAULT_BASE_COLOR = { 0.625f, 0.625f, 0.625f, 1.0f };
 ColorRGBA GLGizmoBase::DEFAULT_DRAG_COLOR = { 1.0f, 1.0f, 1.0f, 1.0f };
 ColorRGBA GLGizmoBase::DEFAULT_HIGHLIGHT_COLOR = {1.0f, 0.38f, 0.0f, 1.0f};
-std::array<ColorRGBA, 3> GLGizmoBase::AXES_HOVER_COLOR = {{
-    {ColorRGBA::X().r() * 1.2f, ColorRGBA::X().g() * 1.4f, ColorRGBA::X().b() * 1.4f, 1.0f},
-    {ColorRGBA::Y().r() * 1.2f, ColorRGBA::Y().g() * 1.2f, ColorRGBA::Y().b() * 1.2f, 1.0f},
-    {ColorRGBA::Z().r() * 1.2f, ColorRGBA::Z().g() * 1.2f, ColorRGBA::Z().b() * 1.2f, 1.0f},
-}};
+const ColorRGBA& GLGizmoBase::axis_color(size_t axis) { return ui_colors().axes[axis]; }
 
-std::array<ColorRGBA, 3> GLGizmoBase::AXES_COLOR = {{
-    ColorRGBA::X(),
-    ColorRGBA::Y(),
-    ColorRGBA::Z()
-}};
+ColorRGBA GLGizmoBase::axis_hover_color(size_t axis)
+{
+    const ColorRGBA& color = axis_color(axis);
+    const float      gb    = axis == size_t(X) ? 1.4f : 1.2f;
+    return { color.r() * 1.2f, color.g() * gb, color.b() * gb, 1.0f };
+}
 
 ColorRGBA            GLGizmoBase::CONSTRAINED_COLOR   = {0.5f, 0.5f, 0.5f, 1.0f};
 ColorRGBA            GLGizmoBase::FLATTEN_COLOR       = {0.96f, 0.93f, 0.93f, 0.5f};
@@ -47,24 +73,18 @@ ColorRGBA            GLGizmoBase::GRABBER_HOVER_COL         = {0.863f, 0.125f, 0
 ColorRGBA            GLGizmoBase::GRABBER_UNIFORM_COL       = {0, 1.0, 1.0, 1.0f};
 ColorRGBA            GLGizmoBase::GRABBER_UNIFORM_HOVER_COL = {0, 0.7, 0.7, 1.0f};
 
-
 void GLGizmoBase::update_render_colors()
 {
-    GLGizmoBase::AXES_COLOR = { {
-                                ImGuiWrapper::from_ImVec4(RenderColor::colors[RenderCol_Grabber_X]),
-                                ImGuiWrapper::from_ImVec4(RenderColor::colors[RenderCol_Grabber_Y]),
-                                ImGuiWrapper::from_ImVec4(RenderColor::colors[RenderCol_Grabber_Z])
-                                } };
-
+    // ORCA: the axis colors come from the color set, see GUI_Colors
     GLGizmoBase::FLATTEN_COLOR       = ImGuiWrapper::from_ImVec4(RenderColor::colors[RenderCol_Flatten_Plane]);
     GLGizmoBase::FLATTEN_HOVER_COLOR = ImGuiWrapper::from_ImVec4(RenderColor::colors[RenderCol_Flatten_Plane_Hover]);
 }
 
 void GLGizmoBase::load_render_colors()
 {
-    RenderColor::colors[RenderCol_Grabber_X]           = ImGuiWrapper::to_ImVec4(GLGizmoBase::AXES_COLOR[0]);
-    RenderColor::colors[RenderCol_Grabber_Y]           = ImGuiWrapper::to_ImVec4(GLGizmoBase::AXES_COLOR[1]);
-    RenderColor::colors[RenderCol_Grabber_Z]           = ImGuiWrapper::to_ImVec4(GLGizmoBase::AXES_COLOR[2]);
+    RenderColor::colors[RenderCol_Grabber_X]           = ImGuiWrapper::to_ImVec4(axis_color(0));
+    RenderColor::colors[RenderCol_Grabber_Y]           = ImGuiWrapper::to_ImVec4(axis_color(1));
+    RenderColor::colors[RenderCol_Grabber_Z]           = ImGuiWrapper::to_ImVec4(axis_color(2));
     RenderColor::colors[RenderCol_Flatten_Plane]       = ImGuiWrapper::to_ImVec4(GLGizmoBase::FLATTEN_COLOR);
     RenderColor::colors[RenderCol_Flatten_Plane_Hover] = ImGuiWrapper::to_ImVec4(GLGizmoBase::FLATTEN_HOVER_COLOR);
 }
@@ -209,6 +229,7 @@ bool GLGizmoBase::render_combo(const std::string &label, const std::vector<std::
         for (size_t line_idx = 0; line_idx < lines.size(); ++line_idx) {
             ImGui::PushID(int(line_idx));
             if (ImGui::Selectable("", line_idx == selection_idx)) selection_out = line_idx;
+            m_imgui->record_named_item(lines[line_idx], "option");
 
             ImGui::SameLine();
             ImGui::Text("%s", lines[line_idx].c_str());
@@ -231,7 +252,11 @@ void GLGizmoBase::render_cross_mark(const Vec3f &target, bool is_single)
 {
     const float half_length = 4.0f;
 
-    glsafe(::glLineWidth(2.0f));
+    // ORCA: OpenGL Core Profile
+#if !SLIC3R_OPENGL_ES
+    if (!OpenGLManager::get_gl_info().is_core_profile())
+        glsafe(::glLineWidth(2.0f));
+#endif // !SLIC3R_OPENGL_ES
 
     auto render_line = [](const Vec3f& p1, const Vec3f& p2, const ColorRGBA& color) {
         GLModel::Geometry init_data;
@@ -257,37 +282,37 @@ void GLGizmoBase::render_cross_mark(const Vec3f &target, bool is_single)
         render_line(
             {target(0) - half_length, target(1), target(2)}, 
             {target(0) + half_length, target(1), target(2)},
-            ColorRGBA::X()); // ORCA match axis colors
+            ui_colors().axes[X]); // ORCA match axis colors
     }
     else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0) + half_length, target(1), target(2)},
-            ColorRGBA::X()); // ORCA match axis colors
+            ui_colors().axes[X]); // ORCA match axis colors
     }
     // draw line for y axis
     if (!is_single) {
         render_line(
             {target(0), target(1) - half_length, target(2)}, 
             {target(0), target(1) + half_length, target(2)},
-            ColorRGBA::Y()); // ORCA match axis colors
+            ui_colors().axes[Y]); // ORCA match axis colors
     } else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0), target(1) + half_length, target(2)},
-            ColorRGBA::Y()); // ORCA match axis colors
+            ui_colors().axes[Y]); // ORCA match axis colors
     }
     // draw line for z axis
     if (!is_single) {
         render_line(
             {target(0), target(1), target(2) - half_length}, 
             {target(0), target(1), target(2) + half_length},
-            ColorRGBA::Z()); // ORCA match axis colors
+            ui_colors().axes[Z]); // ORCA match axis colors
     } else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0), target(1), target(2) + half_length},
-            ColorRGBA::Z()); // ORCA match axis colors
+            ui_colors().axes[Z]); // ORCA match axis colors
     }
 }
 
@@ -295,7 +320,6 @@ GLGizmoBase::GLGizmoBase(GLCanvas3D &parent, const std::string &icon_filename, u
     : m_parent(parent)
     , m_group_id(-1)
     , m_state(Off)
-    , m_shortcut_key(NO_SHORTCUT_KEY_VALUE)
     , m_icon_filename(icon_filename)
     , m_sprite_id(sprite_id)
     , m_imgui(wxGetApp().imgui())
@@ -438,7 +462,7 @@ bool GLGizmoBase::use_grabbers(const wxMouseEvent &mouse_event) {
         }
     } else if (m_dragging) {
         // when mouse cursor leave window than finish actual dragging operation
-        bool is_leaving = mouse_event.Leaving();
+        bool is_leaving = mouse_event.Leaving() && !m_parent.has_mouse_capture(); // ORCA keep tracking mouse position while drag active and cursor not in window bounds
         if (mouse_event.Dragging()) {
             Point      mouse_coord(mouse_event.GetX(), mouse_event.GetY());
             auto       ray = m_parent.mouse_ray(mouse_coord);
@@ -511,11 +535,8 @@ void GLGizmoBase::render_input_window(float x, float y, float bottom_limit)
 
 std::string GLGizmoBase::get_name(bool include_shortcut) const
 {
-    int key = get_shortcut_key();
-    std::string out = on_get_name();
-    if (include_shortcut && key >= WXK_CONTROL_A && key <= WXK_CONTROL_Z)
-        out += std::string(" [") + char(int('A') + key - int(WXK_CONTROL_A)) + "]";
-    return out;
+    const std::string name = on_get_name();
+    return include_shortcut && m_shortcut.has_value() ? wxGetApp().shortcuts().with_key(name, *m_shortcut) : name;
 }
 
 } // namespace GUI
