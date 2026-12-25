@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 #include "libslic3r/AkdWalls.hpp"
@@ -24,6 +25,7 @@
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
 
 namespace {
 
@@ -1031,4 +1033,66 @@ TEST_CASE("AKD keeps a pocket that wider walls would close only in part", "[AkdW
 
     CHECK(before > 1.);
     CHECK_THAT(area_mm2(generate_akd_walls(part, params).inner_area), WithinAbs(before, 0.001));
+}
+
+TEST_CASE("AKD walls fill the hole where bars cross with a loop", "[AkdWalls]")
+{
+    enum class Limits { Default, Wide, WideNozzle };
+    // The walls go around the corners between the bars and leave a star shaped hole in the middle.
+    auto [bars, thickness, limits, filled] = GENERATE(table<int, double, Limits, bool>({
+        { 3, 1., Limits::Default, true }, { 3, 2.1, Limits::Default, true }, { 4, 1.7, Limits::Default, true },
+        { 4, 1.3, Limits::Wide, true }, { 4, 2.1, Limits::Wide, true }, { 3, 1.5, Limits::WideNozzle, true },
+        // Narrower than a line.
+        { 3, 1.5, Limits::Default, false }, { 3, 1.1, Limits::WideNozzle, false } }));
+    CAPTURE(bars, thickness, int(limits));
+    Polygons shape;
+    for (int i = 0; i < bars; ++i) {
+        shape.push_back(box(-8., -0.5 * thickness, 8., 0.5 * thickness));
+        shape.back().rotate(i * PI / bars);
+    }
+    const AkdWallsParams params = limits == Limits::Default ? default_params() : limits == Limits::Wide ? printer_params() : wide_nozzle_params();
+    // Takes the loops in the middle out of the walls.
+    const auto generate = [&shape](const AkdWallsParams &params) {
+        AkdWalls                    walls = generate_akd_walls(union_ex(shape), params);
+        Arachne::VariableWidthLines loops;
+        for (Arachne::VariableWidthLines &lines : walls.walls) {
+            const auto first = std::stable_partition(lines.begin(), lines.end(), [](const Arachne::ExtrusionLine &line) {
+                return std::any_of(line.junctions.begin(), line.junctions.end(), [](const Arachne::ExtrusionJunction &junction) { return unscaled(junction.p).norm() > 0.8; });
+            });
+            loops.insert(loops.end(), first, lines.end());
+            lines.erase(first, lines.end());
+        }
+        return std::make_pair(std::move(walls), std::move(loops));
+    };
+
+    const auto [walls, loops] = generate(params);
+    const double hole = area_mm2(diff_ex(Polygons{ circle(Vec2d(0., 0.), 0.8) }, printed(walls)));
+    CHECK(hole > 0.15);
+    REQUIRE(loops.size() == (filled ? 1 : 0));
+    if (filled) {
+        const Arachne::ExtrusionLine &loop  = loops.front();
+        const double                  width = unscaled(double(loop.junctions.front().w));
+        CHECK(loop.is_closed);
+        CHECK(loop.inset_idx == 1);
+        CHECK(width >= unscaled(double(params.inner.min)));
+        CHECK(width <= unscaled(double(params.inner.max)));
+        CHECK_THAT(unscaled(double(loop.getLength())) * width, WithinRel(hole, 0.03));
+        CHECK(area_mm2(walls.gaps) + area_mm2(walls.inner_area) < 0.05);
+    }
+
+    // Without gap fill the hole stays open.
+    AkdWallsParams no_gap_fill = params;
+    no_gap_fill.max_gap = 0;
+    CHECK(generate(no_gap_fill).second.empty());
+}
+
+TEST_CASE("AKD leaves a strip between the walls to one line of gap fill", "[AkdWalls]")
+{
+    // The outer walls leave a strip 0.9mm wide.
+    auto [length, loops] = GENERATE(table<double, size_t>({ { 1.5, 1 }, { 4., 0 } }));
+    CAPTURE(length);
+    const AkdWalls walls = generate_akd_walls(rectangle(length + 2. * 0.368, 0.9 + 2. * 0.368), two_nozzle_params());
+
+    CHECK((walls.walls.size() < 2 ? 0 : walls.walls[1].size()) == loops);
+    CHECK_THAT(area_mm2(walls.gaps), WithinAbs(loops > 0 ? 0. : length * 0.9, 0.1));
 }

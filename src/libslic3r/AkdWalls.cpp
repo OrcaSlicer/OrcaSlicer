@@ -1477,6 +1477,78 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
     }
 }
 
+// What a closed wall leaves open at its corners sharper than a right angle, as its line is round there and the areas are not.
+void append_open_tips(const ExtrusionLine &wall, Polygons &out)
+{
+    // The last one repeats the first.
+    const size_t n = wall.junctions.size() - 1;
+    for (size_t i = 0; i < n; ++i) {
+        const Point &corner = wall.junctions[i].p;
+        // A wall has two junctions close to each other where its width changes.
+        const auto   away   = [&](size_t step) {
+            size_t at = (i + step) % n;
+            while (at != i && (wall.junctions[at].p - corner).cast<double>().squaredNorm() < Slic3r::sqr(double(width_step)))
+                at = (at + step) % n;
+            return wall.junctions[at].p;
+        };
+        const Vec2d a = left_normal(away(n - 1), corner), b = left_normal(corner, away(1));
+        if (a.dot(b) > -0.05)
+            continue;
+        const double radius = (cross2(a, b) > 0. ? -0.5 : 0.5) * wall.junctions[i].w;
+        const Vec2d  middle = (a + b).normalized();
+        const auto   at     = [&corner](const Vec2d &offset) { return Point(corner + offset.cast<coord_t>()); };
+        Polygon     &tip    = out.emplace_back();
+        tip.points = { at(a * radius), at(middle * (radius * std::min(2. / (a + b).norm(), 3.))), at(b * radius), at((b + middle).normalized() * radius),
+                       at(middle * radius), at((a + middle).normalized() * radius) };
+        tip.make_counter_clockwise();
+    }
+}
+
+// Loops in the holes that the walls leave where parts cross: too small for infill and too compact for a line of gap fill.
+void fill_holes(AkdWalls &walls, const AkdWallsParams &params)
+{
+    const size_t                 depth = params.wall_count > 1 ? 1 : 0;
+    const AkdWallsParams::Width &width = depth > 0 ? params.inner : params.outer;
+    const float                  half  = 0.5f * float(width.min);
+    const auto                   small = [&width](const ExPolygon &area) { return area.area() < 8. * Slic3r::sqr(double(width.nominal)); };
+    Polygons                     open_areas;
+    for (const VariableWidthLines &lines : walls.walls)
+        for (const ExtrusionLine &line : lines)
+            if (line.is_closed)
+                append_open_tips(line, open_areas);
+    for (const ExPolygon &gap : walls.gaps)
+        if (small(gap))
+            append(open_areas, to_polygons(gap));
+    for (const ExPolygon &room : walls.inner_area)
+        if (small(room) && offset_ex(room, -0.5f * float(params.max_gap)).empty())
+            append(open_areas, to_polygons(room));
+
+    VariableWidthLines loops;
+    ExPolygons         filled;
+    // Across the slits between walls that nearly meet.
+    for (const ExPolygon &hole : closing_ex(open_areas, 0.06f * float(width.nominal))) {
+        // One narrower than a line is not worth the travel move.
+        if (! small(hole) || offset_ex(hole, -0.5f * float(width.nominal)).empty())
+            continue;
+        for (const ExPolygon &loop : offset_ex(hole, -half)) {
+            ExPolygons   covered = offset_ex(loop, half);
+            const double length  = loop.contour.length();
+            const double wide    = area(covered) / length;
+            // A longer or narrower hole is a strip, where one line is better.
+            if (loop.holes.empty() && length < 11. * wide && wide > 0.8 * width.min && wide < width.max) {
+                append_walls(loop, depth, Widths(loop, std::max(float(wide), float(width.min))), loops);
+                append(filled, std::move(covered));
+            }
+        }
+    }
+    if (! loops.empty()) {
+        walls.gaps       = diff_ex(walls.gaps, filled);
+        walls.inner_area = diff_ex(walls.inner_area, filled);
+        walls.walls.resize(std::max(walls.walls.size(), depth + 1));
+        append(walls.walls[depth], std::move(loops));
+    }
+}
+
 AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
 {
     AkdWalls out;
@@ -1578,6 +1650,8 @@ AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
         if (! lines.empty())
             out.walls.emplace_back(std::move(lines));
     }
+    if (params.max_gap > 0 && params.later_walls == 0 && ! out.walls.empty())
+        fill_holes(out, params);
     return out;
 }
 

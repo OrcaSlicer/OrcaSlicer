@@ -93,6 +93,12 @@ wall is better than one more loop.
   zigzag. At 0 only what is too narrow for any infill line does. The setting is separate from the line width limits,
   as it trades infill density for solid walls. The nozzle that counts is the one that prints gap infill: that of the inner
   walls, or that of the outer wall if it is the only one.
+- **Holes.** Where thick bars cross, the walls turn around the corners at their maximum width and may leave a hole in the
+  middle. A line of gap infill does not suit it: the hole has no long axis, and `filter_out_gap_fill` drops such short lines. The hole
+  gets one loop that follows its shape, as wide as its area needs, which prints as an inner wall. The areas of the walls have
+  sharp corners and the printed lines round ones, so the holes are measured with those corners open. A hole narrower than a
+  line stays open, as it is not worth the travel move, and a longer one is a strip for gap infill. Without gap infill the
+  holes stay open too. So do those between outer walls generated on their own, where the inner walls are not known yet.
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.
