@@ -1575,3 +1575,92 @@ TEST_CASE("An object's small support perimeter settings set the speed of its sup
     for (const double feed_rate : feed_rates)
         CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
 }
+
+TEST_CASE("Belt printer Print by object does not emit negative Y origin travel between objects", "[GCode][Belt][Regression]")
+{
+    const char *z_hop = GENERATE("0", "0.4");
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor",               "klipper" },
+        { "belt_printer",               "1" },
+        { "belt_slice_rotation",        "x" },
+        { "belt_slice_rotation_angle",  "45" },
+        { "build_plate_tilt_x",         "45" },
+        { "gcode_remap_x",              "rev_x" },
+        { "gcode_remap_y",              "pos_z" },
+        { "gcode_remap_z",              "pos_y" },
+        { "belt_printer_infinite_y",    "1" },
+        { "printable_area",             "0x0,250x0,250x2000,0x2000" },
+        { "printable_height",           "250" },
+        { "print_sequence",             "by object" },
+        { "printing_by_object_gcode",   "; BETWEEN_OBJECTS\nG1 Y15 F3000\n" },
+        { "gcode_comments",             "1" },
+        { "z_hop",                      z_hop },
+        { "layer_height",               "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "enable_support",             "0" },
+        { "brim_type",                  "no_brim" },
+        { "skirt_loops",                "0" },
+        { "machine_start_gcode",        "" },
+        { "machine_end_gcode",          "" },
+    });
+
+    TriangleMesh obj1 = make_cube(20., 20., 20.);
+    obj1.translate(100.f, 40.f, 0.f);
+    TriangleMesh obj2 = make_cylinder(12., 15.);
+    obj2.translate(125.f, 140.f, 0.f);
+    TriangleMesh obj3 = make_cube(25., 30., 18.);
+    obj3.translate(110.f, 260.f, 0.f);
+
+    std::vector<TriangleMesh> meshes;
+    meshes.push_back(std::move(obj1));
+    meshes.push_back(std::move(obj2));
+    meshes.push_back(std::move(obj3));
+
+    Slic3r::Print print;
+    Slic3r::Model model;
+    Test::init_print(std::move(meshes), print, model, config, nullptr, /*arrange=*/false);
+    const std::string gcode = Test::gcode(print);
+
+    CHECK(gcode.find("move to origin position for next object") == std::string::npos);
+
+    int transition_count = 0;
+    int full_xyz_after_transition = 0;
+    bool awaiting_next_object_first_move = false;
+    bool in_next_object_layer = false;
+
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw == "; BETWEEN_OBJECTS") {
+            ++transition_count;
+            awaiting_next_object_first_move = true;
+            in_next_object_layer = false;
+            return;
+        }
+        if (awaiting_next_object_first_move && raw.find("; printing object") != std::string_view::npos) {
+            in_next_object_layer = true;
+            return;
+        }
+        const std::string_view cmd = line.cmd();
+        if (cmd == "G0" || cmd == "G1") {
+            if (line.has_y()) {
+                INFO("z_hop=" << z_hop << " line: " << raw);
+                CHECK(line.y() >= -1e-6f);
+            }
+            if (awaiting_next_object_first_move && in_next_object_layer && (line.has_x() || line.has_y() || line.has_z())) {
+                INFO("First move after object transition (z_hop=" << z_hop << "): " << raw);
+                CHECK(line.has_x());
+                CHECK(line.has_y());
+                CHECK(line.has_z());
+                ++full_xyz_after_transition;
+                awaiting_next_object_first_move = false;
+                in_next_object_layer = false;
+            }
+        }
+    });
+
+    CHECK(transition_count == 2);
+    CHECK(full_xyz_after_transition == 2);
+}
