@@ -1121,6 +1121,33 @@ TEST_CASE("A printer uses its model's default bed type unless its preset names o
     CHECK(preset_default->get_default_bed_type(&bundle) == btEP);
 }
 
+TEST_CASE("A printer model leaves out the bed type its profile names, whichever name it uses", "[Preset][Regression]")
+{
+    const auto [name, unsupported] = GENERATE(table<std::string, BedType>({
+        {"Cool Plate", btPC},
+        {"Smooth Cool Plate", btPC},
+        {"Engineering Plate", btEP},
+        {"High Temp Plate", btPEI},
+        {"Smooth High Temp Plate", btPEI},
+        {"Smooth PEI Plate", btPEI},
+        {"Smooth PEI Plate / High Temp Plate", btPEI},
+        {"Textured PEI Plate", btPTE},
+        {"Textured Cool Plate", btPCT},
+        {"Supertack Plate", btSuperTack},
+        {"Cool Plate (SuperTack)", btSuperTack},
+        {"Bambu Cool Plate SuperTack", btSuperTack},
+        {"3D Effect Plate", btDefault}, // a Bambu Studio plate that OrcaSlicer doesn't have
+    }));
+    VendorProfile::PrinterModel model;
+    model.not_support_bed_types = {name};
+
+    CAPTURE(name);
+    for (int i = btDefault + 1; i < btCount; ++i) {
+        CAPTURE(i);
+        CHECK(model.supports_bed_type(BedType(i)) == (i != unsupported));
+    }
+}
+
 TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundle]")
 {
     PresetBundle bundle;

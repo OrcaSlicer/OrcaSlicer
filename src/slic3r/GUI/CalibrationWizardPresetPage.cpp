@@ -930,12 +930,8 @@ void CalibrationPresetPage::init_selection_values()
             bed_type_value++;
             if (cur_printer_preset) {
                 const VendorProfile::PrinterModel *pm = PresetUtils::system_printer_model(*cur_printer_preset);
-                if (pm) {
-                    bool find = std::find(pm->not_support_bed_types.begin(), pm->not_support_bed_types.end(), item) != pm->not_support_bed_types.end();
-                    if (find) {
-                        continue;
-                    }
-                }
+                if (pm && !pm->supports_bed_type(BedType(bed_type_value)))
+                    continue;
             }
 
             if (item == "Textured PEI Plate") {
