@@ -28,6 +28,8 @@
 #include <vector>
 #include <utility>
 
+#include "FilamentColorLibrary.hpp"
+
 #define DEFAULT_USER_FOLDER_NAME "default"
 #define BUNDLE_STRUCTURE_JSON_NAME "bundle_structure.json"
 
@@ -46,6 +48,18 @@ enum class VendorType {
     Klipper_Qidi,
     Marlin_Snapmaker
 };
+struct ConnectMachineInfo
+{
+    std::string filament_info {""};
+    std::string filament_type {""};
+    std::string nozzle_info {""};
+    std::string nozzle_volume_type {""};
+    std::string color_info{""};
+    std::vector<std::string> multiColors;
+    Slic3r::FilamentColorMode colorMode { Slic3r::FilamentColorMode::Segment };
+    int index {0};
+};
+
 namespace Slic3r {
 
 struct AMSMapInfo
@@ -211,6 +225,10 @@ struct PublishedConfig
     // files published before per-extruder process keys were exported; those import positionally.
     PublishedExtruderLayout     print_layout;
 };
+
+// Machine slot record parsed from gateway machine_slots results (Snapmaker
+// connection CLI). Populated by the gateway layer when a device is connected;
+// consumed by preset comboboxes and nozzle caching. Mirrors the fork's layout.
 
 // Bundle of Print + Filament + Printer presets.
 class PresetBundle
@@ -544,6 +562,11 @@ public:
     // There will be an entry for each system profile loaded,
     // and the system profiles will point to the VendorProfile instances owned by PresetBundle::vendors.
     VendorMap                   vendors;
+
+    // Snapmaker gateway: machine filament/nozzle slots reported by the connected
+    // device (filled by apply_gateway_machine_slots in GUI_App). Empty when no
+    // Snapmaker printer is connected.
+    std::vector<ConnectMachineInfo> m_connect_machine_info_list;
 
     // Orca: for OrcaFilamentLibrary
     std::map<std::string, DynamicPrintConfig> m_config_maps;

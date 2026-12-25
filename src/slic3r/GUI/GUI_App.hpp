@@ -472,6 +472,9 @@ public:
     void            query_gateway_device_objects();
     void            clear_gateway_device();
     void            register_gateway_notifications();
+    void            apply_gateway_machine_slots(std::vector<ConnectMachineInfo> slots);
+    void            clear_gateway_machine_slots();
+    void            refresh_gateway_machine_slots_ui();
 #ifdef SLIC3R_CAD
     // the saved preference
     bool cad_feature_setting() const { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }

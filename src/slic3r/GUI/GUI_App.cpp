@@ -11571,6 +11571,9 @@ bool GUI_App::start_gateway_service(bool restart)
 
         m_gateway_service = std::make_shared<Gateway::GatewayService>(Gateway::GatewayService::Config{}, std::move(dependencies));
         register_gateway_notifications();
+        if (preset_bundle != nullptr)
+            clear_gateway_machine_slots();
+        m_gateway_loaded_base_url.clear();
 
         const std::string locale = gateway_locale();
         BOOST_LOG_TRIVIAL(info) << "starting connection gateway with locale " << locale;
@@ -11746,24 +11749,62 @@ void GUI_App::query_gateway_device_objects()
                                        return;
                                    }
 
-                                   // Machine-slot application into the preset bundle is a later phase;
-                                   // validate the protocol path here.
                                    std::vector<ConnectMachineInfo> slots;
                                    if (!Gateway::GatewayDevice::parse_machine_slots(result, slots)) {
                                        BOOST_LOG_TRIVIAL(warning) << "[gateway][device-status] device objects cannot build machine slots";
-                                   } else {
-                                       BOOST_LOG_TRIVIAL(info) << "[gateway][device-status] parsed " << slots.size() << " machine slots";
+                                       if (refresh_again)
+                                           query_gateway_device_objects();
+                                       return;
+                                   }
+
+                                   // Apply machine slots to the preset bundle when they changed.
+                                   PresetBundle* bundle = preset_bundle;
+                                   if (bundle == nullptr) {
+                                       BOOST_LOG_TRIVIAL(error)
+                                           << "[gateway][device-status] cannot apply machine slots before preset bundle is ready";
+                                       return;
+                                   }
+                                   if (!Gateway::GatewayDevice::machine_slots_equal(bundle->m_connect_machine_info_list, slots)) {
+                                       apply_gateway_machine_slots(std::move(slots));
+                                       refresh_gateway_machine_slots_ui();
                                    }
                                    if (refresh_again)
                                        query_gateway_device_objects();
                                });
 }
 
+void GUI_App::apply_gateway_machine_slots(std::vector<ConnectMachineInfo> slots)
+{
+    if (preset_bundle == nullptr)
+        return;
+    preset_bundle->m_connect_machine_info_list = std::move(slots);
+}
+
+void GUI_App::clear_gateway_machine_slots()
+{
+    if (preset_bundle == nullptr)
+        return;
+    preset_bundle->m_connect_machine_info_list.clear();
+}
+
+void GUI_App::refresh_gateway_machine_slots_ui()
+{
+    if (is_closing())
+        return;
+    load_current_presets();
+    sidebar().update_all_preset_comboboxes(false);
+}
+
 void GUI_App::clear_gateway_device()
 {
+    const bool          had_slots  = preset_bundle != nullptr && !preset_bundle->m_connect_machine_info_list.empty();
     const std::uint64_t generation = m_gateway_device.generation + 1;
     m_gateway_device               = GatewayDeviceState{};
     m_gateway_device.generation    = generation;
+    if (preset_bundle != nullptr)
+        clear_gateway_machine_slots();
+    if (had_slots)
+        refresh_gateway_machine_slots_ui();
 }
 
 void GUI_App::register_gateway_notifications()
