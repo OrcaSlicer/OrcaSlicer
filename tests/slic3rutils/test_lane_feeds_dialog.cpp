@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include <wx/string.h>
+
 using namespace Slic3r;
 using namespace Slic3r::GUI;
 
@@ -162,6 +164,34 @@ TEST_CASE("Lane numbers are shortened to ranges of three or more", "[LaneFeedsDi
     CHECK(lane_numbers_text({2, 3}) == "2, 3");
     CHECK(lane_numbers_text({1, 2, 3, 4, 7}) == "1-4, 7");
     CHECK(lane_numbers_text({1, 3, 4, 6, 7, 8}) == "1, 3, 4, 6-8");
+}
+
+TEST_CASE("The selection text names what a lane feeds", "[LaneFeedsDialog]")
+{
+    const LaneFeed no_target;
+    LaneFeedsModel model("2,1", THREE_TOOLHEADS, ONE_LANE_EACH);
+    CHECK(lane_selection_text(model, -1, no_target).empty());
+    CHECK(lane_selection_text(model, 2, no_target).empty());
+    CHECK(lane_selection_text(model, 0, no_target) == wxString::FromUTF8("Selection: Lane 1 → Toolhead 2"));
+    model.set_text("2,x");
+    CHECK(lane_selection_text(model, 1, no_target) == "Selection: Lane 2 can't be read");
+
+    const LaneFeedsModel racks("1,2,2:3", {1, 6}, {});
+    CHECK(lane_selection_text(racks, 1, no_target) == wxString::FromUTF8("Selection: Lane 2 → Toolhead 2, any hotend"));
+    CHECK(lane_selection_text(racks, 2, no_target) == wxString::FromUTF8("Selection: Lane 3 → Toolhead 2, hotend 3"));
+    CHECK(lane_selection_text(LaneFeedsModel("1:3", {9}, {}), 0, no_target) == wxString::FromUTF8("Selection: Lane 1 → Hotend 3"));
+}
+
+TEST_CASE("The selection text lists the lanes that can feed a target", "[LaneFeedsDialog]")
+{
+    const LaneFeedsModel toolheads("1,2,1,1,1,2", THREE_TOOLHEADS, ONE_LANE_EACH);
+    CHECK(lane_selection_text(toolheads, -1, {1, 0}) == wxString::FromUTF8("Selection: Toolhead 1 → 4 lanes (1, 3-5)"));
+    CHECK(lane_selection_text(toolheads, -1, {3, 0}) == wxString::FromUTF8("Selection: Toolhead 3 → no lanes"));
+
+    const LaneFeedsModel racks("1,2,2:3", {1, 6}, {});
+    CHECK(lane_selection_text(racks, -1, {2, 0}) == wxString::FromUTF8("Selection: Toolhead 2 → 2 lanes (2, 3)"));
+    CHECK(lane_selection_text(racks, -1, {2, 3}) == wxString::FromUTF8("Selection: Toolhead 2, hotend 3 → 2 lanes (2, 3)"));
+    CHECK(lane_selection_text(racks, -1, {2, 1}) == wxString::FromUTF8("Selection: Toolhead 2, hotend 1 → 1 lane (2)"));
 }
 
 TEST_CASE("The summary counts the lanes and what they feed", "[LaneFeedsDialog]")

@@ -67,6 +67,20 @@ static const wxColour DIMMED_TEXT_COLOR("#6B6A6A");
 
 static wxString toolhead_name(int toolhead) { return wxString::Format("T%d", toolhead); }
 
+// A target's name in a dropdown or label, with toolhead as the text for its toolhead.
+static wxString feed_name(const LaneFeed &feed, const std::vector<int> &positions_of_toolhead, const wxString &toolhead)
+{
+    if (positions_of_toolhead[size_t(feed.toolhead - 1)] < 2)
+        return toolhead;
+    if (positions_of_toolhead.size() == 1)
+        return feed.position == 0 ? _L("Any hotend") : format_wxstr(_L("Hotend %1%"), feed.position);
+    if (feed.position == 0)
+        // TRN %1% is a toolhead, such as "T1" or "Toolhead 1".
+        return format_wxstr(_L("%1%, any hotend"), toolhead);
+    // TRN %1% is a toolhead, such as "T1" or "Toolhead 1", and %2% the number of a hotend on it.
+    return format_wxstr(_L("%1%, hotend %2%"), toolhead, feed.position);
+}
+
 // Whether a lane can feed a target, where position 0 on either side is any hotend of the toolhead.
 static bool can_feed(const LaneFeed &lane, const LaneFeed &target)
 {
@@ -215,6 +229,42 @@ wxString lane_feeds_summary(const std::string &text, const std::vector<int> &pos
     return format_wxstr(_L("%1%, %2%"), lanes, targets);
 }
 
+static std::vector<int> lanes_of_target(const std::vector<LaneFeed> &lanes, const LaneFeed &target)
+{
+    std::vector<int> numbers;
+    for (size_t i = 0; i < lanes.size(); ++i)
+        if (can_feed(lanes[i], target))
+            numbers.push_back(int(i) + 1);
+    return numbers;
+}
+
+wxString lane_selection_text(const LaneFeedsModel &model, int lane, const LaneFeed &target)
+{
+    const std::vector<int>      &positions = model.positions_of_toolhead();
+    const std::vector<LaneFeed> &lanes     = model.lanes();
+    if (lane >= 0 && size_t(lane) < lanes.size()) {
+        const LaneFeed &feed = lanes[size_t(lane)];
+        if (feed.toolhead == 0)
+            return format_wxstr(_L("Selection: Lane %1% can't be read"), lane + 1);
+        // TRN %1% is a lane number and %2% what the lane feeds, such as "Toolhead 1".
+        return format_wxstr(_L("Selection: Lane %1% → %2%"), lane + 1,
+                            feed_name(feed, positions, format_wxstr(_L("Toolhead %1%"), feed.toolhead)));
+    }
+    if (target.toolhead == 0)
+        return {};
+    const wxString toolhead = format_wxstr(_L("Toolhead %1%"), target.toolhead);
+    // A selected rack stands for all its hotends, including the ones a lane names.
+    const wxString         name    = target.position == 0 ? toolhead : feed_name(target, positions, toolhead);
+    const std::vector<int> numbers = lanes_of_target(lanes, target);
+    const int              count   = int(numbers.size());
+    if (count == 0)
+        // TRN %1% is a toolhead or hotend, such as "Toolhead 1".
+        return format_wxstr(_L("Selection: %1% → no lanes"), name);
+    // TRN %1% is a toolhead or hotend, such as "Toolhead 1", %2% a count and %3% the lane numbers, such as "1-4, 7".
+    return format_wxstr(_L_PLURAL("Selection: %1% → %2% lane (%3%)", "Selection: %1% → %2% lanes (%3%)", count), name, count,
+                        lane_numbers_text(numbers));
+}
+
 LaneFeedsDialog::LaneFeedsDialog(wxWindow *parent, LaneFeedsModel model)
     : DPIDialog(parent, wxID_ANY, _L("Toolhead each lane feeds"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX | wxRESIZE_BORDER)
     , m_model(std::move(model))
@@ -243,7 +293,11 @@ LaneFeedsDialog::LaneFeedsDialog(wxWindow *parent, LaneFeedsModel model)
         // Selects the new lane and scrolls to its card.
         m_lane_cards.back().feed->SetFocus();
     });
-    header_row->Add(new Label(header, Label::Head_14, _L("Lanes")), 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(14));
+    m_selection = new Label(header, Label::Body_13, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+    // Keeps a long text from widening the dialog.
+    m_selection->SetMinSize(wxSize(FromDIP(40), m_selection->GetTextExtent("0").y));
+    header_row->Add(new Label(header, Label::Head_14, _L("Lanes")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(14));
+    header_row->Add(m_selection, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(12));
     header_row->Add(m_add, 0, wxALL, FromDIP(8));
     header->SetSizer(header_row);
     sizer->Add(header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
@@ -308,6 +362,7 @@ void LaneFeedsDialog::on_dpi_changed(const wxRect &)
     m_text_input->SetMinSize(wxSize(-1, FromDIP(26)));
     m_hint_warning->SetBitmap(create_scaled_bitmap("obj_warning", this, 16));
     m_add->Rescale();
+    m_selection->SetMinSize(wxSize(FromDIP(40), m_selection->GetTextExtent("0").y));
     build_canvas();
     wxGetApp().UpdateDarkUIWin(m_scroll);
     m_scroll->SetScrollRate(FromDIP(10), FromDIP(10));
@@ -331,18 +386,9 @@ bool LaneFeedsDialog::has_rack() const
     return std::any_of(positions.begin(), positions.end(), [](int count) { return count > 1; });
 }
 
-wxString LaneFeedsDialog::feed_name(const LaneFeed &feed) const
+wxString LaneFeedsDialog::choice_name(const LaneFeed &feed) const
 {
-    const std::vector<int> &positions = m_model.positions_of_toolhead();
-    if (positions[size_t(feed.toolhead - 1)] < 2)
-        return toolhead_name(feed.toolhead);
-    if (positions.size() == 1)
-        return feed.position == 0 ? _L("Any hotend") : format_wxstr(_L("Hotend %1%"), feed.position);
-    if (feed.position == 0)
-        // TRN %1% is a toolhead, such as "T1".
-        return format_wxstr(_L("%1%, any hotend"), toolhead_name(feed.toolhead));
-    // TRN %1% is a toolhead, such as "T1", and %2% the number of a hotend on it.
-    return format_wxstr(_L("%1%, hotend %2%"), toolhead_name(feed.toolhead), feed.position);
+    return feed_name(feed, m_model.positions_of_toolhead(), toolhead_name(feed.toolhead));
 }
 
 void LaneFeedsDialog::build_canvas()
@@ -372,7 +418,7 @@ void LaneFeedsDialog::build_canvas()
     int text_width = 0;
     m_canvas->SetFont(Label::Body_12);
     for (const LaneFeed &feed : m_choices)
-        text_width = std::max(text_width, m_canvas->GetTextExtent(feed_name(feed)).x);
+        text_width = std::max(text_width, m_canvas->GetTextExtent(choice_name(feed)).x);
     m_canvas->SetFont(Label::Head_13);
     const int number_width = m_canvas->GetTextExtent(wxString::Format("%d", int(MAXIMUM_EXTRUDER_NUMBER))).x;
     m_card_width           = std::max(text_width + FromDIP(48), number_width + FromDIP(40));
@@ -429,7 +475,7 @@ void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
             sizer->Add(icon, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, FromDIP(4));
         }
         sizer->Add(new Label(card.box, Label::Head_13, name), 0, wxALIGN_CENTER_HORIZONTAL);
-        card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+        card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE);
         card.lanes->SetForegroundColour(DIMMED_TEXT_COLOR);
         card.lanes->SetMinSize(wxSize(m_card_width - FromDIP(5), card.lanes->GetTextExtent("0").y));
         sizer->Add(card.lanes, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP | wxBOTTOM, FromDIP(4));
@@ -502,7 +548,7 @@ void LaneFeedsDialog::add_lane_card()
     card.feed->MoveBeforeInTabOrder(card.remove);
     card.feed->GetDropDown().SetUseContentWidth(true);
     for (const LaneFeed &feed : m_choices)
-        card.feed->Append(feed_name(feed));
+        card.feed->Append(choice_name(feed));
 
     auto *title = new wxBoxSizer(wxHORIZONTAL);
     title->Add(card.title, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
@@ -624,19 +670,14 @@ void LaneFeedsDialog::update_cards()
     }
 
     for (const TargetCard &card : m_target_cards) {
-        std::vector<int> numbers;
-        for (size_t i = 0; i < lanes.size(); ++i)
-            if (can_feed(lanes[i], card.feed))
-                numbers.push_back(int(i) + 1);
-        // TRN %1% is a list of lane numbers, such as "1-4, 7".
-        const wxString text = numbers.empty() ? wxString() : format_wxstr(_L_PLURAL("Lane %1%", "Lanes %1%", int(numbers.size())), lane_numbers_text(numbers));
-        const int      count = int(numbers.size());
-        const bool     fits  = card.lanes->GetTextExtent(text).x <= card.lanes->GetMinSize().x;
-        card.lanes->SetLabel(fits ? text : format_wxstr(_L_PLURAL("%1% lane", "%1% lanes", count), count));
-        if (text.empty())
+        const std::vector<int> numbers = lanes_of_target(lanes, card.feed);
+        const int              count   = int(numbers.size());
+        card.lanes->SetLabel(lanes.empty() ? wxString() : wxString::Format("%d", count));
+        if (numbers.empty())
             card.lanes->UnsetToolTip();
         else
-            card.lanes->SetToolTip(text);
+            // TRN %1% is a list of lane numbers, such as "1-4, 7".
+            card.lanes->SetToolTip(format_wxstr(_L_PLURAL("Lane %1%", "Lanes %1%", count), lane_numbers_text(numbers)));
     }
 
     m_line_room->AssignSpacer(0, FromDIP(std::clamp(24 + 10 * int(lanes.size()), 96, 360)));
@@ -701,6 +742,12 @@ void LaneFeedsDialog::update_selection()
         card.box->SetBorderWidth(FromDIP(selected ? 2 : 1));
         card.box->SetBorderColor(StateColor(selected ? ACCENT_COLOR : BORDER_COLOR));
     }
+    const wxString selection = lane_selection_text(m_model, m_selected_lane, m_selected_target);
+    m_selection->SetLabel(selection);
+    if (selection.empty())
+        m_selection->UnsetToolTip();
+    else
+        m_selection->SetToolTip(selection);
     m_canvas->Refresh();
 }
 

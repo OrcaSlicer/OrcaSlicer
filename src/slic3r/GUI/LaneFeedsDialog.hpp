@@ -75,6 +75,10 @@ std::string lane_numbers_text(const std::vector<int> &lanes);
 // A short description of a lane_feeds text, such as "5 lanes, 3 toolheads".
 wxString lane_feeds_summary(const std::string &text, const std::vector<int> &positions_of_toolhead);
 
+// What the selected lane feeds, or the lanes that can feed the selected target, such as "Selection: Toolhead 1 → 2 lanes (1, 2)".
+// Empty without a selection, which is a negative lane and a target with toolhead 0.
+wxString lane_selection_text(const LaneFeedsModel &model, int lane, const LaneFeed &target);
+
 // Edits a lane_feeds text as typed text or as cards for the lanes and toolheads, with lines between them.
 class LaneFeedsDialog : public DPIDialog
 {
@@ -110,7 +114,8 @@ private:
     };
 
     bool     has_rack() const;
-    wxString feed_name(const LaneFeed &feed) const;
+    // The name of a target in a lane's dropdown.
+    wxString choice_name(const LaneFeed &feed) const;
     void     build_canvas();
     void     build_toolheads(wxBoxSizer *row);
     void     add_lane_card();
@@ -148,6 +153,7 @@ private:
     wxStaticBitmap         *m_warning{nullptr};
     ::Label                *m_message{nullptr};
     ::Button               *m_add{nullptr};
+    ::Label                *m_selection{nullptr};
     ::TextInput            *m_text_input{nullptr};
     wxStaticBitmap         *m_hint_warning{nullptr};
     ::Label                *m_hint{nullptr};
