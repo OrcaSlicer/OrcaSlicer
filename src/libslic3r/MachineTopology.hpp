@@ -67,6 +67,8 @@ struct MachineTopology
 
     // Whether any tool holds more than one nozzle.
     bool has_nozzle_rack() const;
+    // The nozzle positions of each tool, as parse_lane_feed_list() takes them.
+    std::vector<int> tool_positions() const;
     // Whether a unit lists the tool of each lane, on a printer with more than one tool.
     bool lanes_pick_tools() const;
     // The lanes that feed the tool alone and add to its capacity, which leaves out the lanes that name two or more of
@@ -127,7 +129,7 @@ bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_fil
 // The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
-// The nozzle positions of each toolhead of a printer config, as parse_lane_feed_list() takes them.
+// The tool_positions() of the topology that a printer config describes.
 std::vector<int> toolhead_positions(const ConfigBase &printer_config);
 
 // The lanes an empty lane_feeds stands for, one for each toolhead in order, or none where filament_map assigns the tools.

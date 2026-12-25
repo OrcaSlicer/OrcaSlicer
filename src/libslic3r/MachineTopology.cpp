@@ -19,6 +19,14 @@ bool MachineTopology::has_nozzle_rack() const
     return std::any_of(tools.begin(), tools.end(), [](const Tool &tool) { return tool.nozzle_positions > 1; });
 }
 
+std::vector<int> MachineTopology::tool_positions() const
+{
+    std::vector<int> positions;
+    for (const Tool &tool : tools)
+        positions.push_back(tool.nozzle_positions);
+    return positions;
+}
+
 bool MachineTopology::lanes_pick_tools() const
 {
     return tools.size() > 1 &&
@@ -252,10 +260,7 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
         t.material_units = reported->material_units;
     } else {
         // lane_feeds gives the first unit, a lane per entry.
-        std::vector<int> tool_positions;
-        for (const MachineTopology::Tool &tool : t.tools)
-            tool_positions.push_back(tool.nozzle_positions);
-        const std::vector<LaneFeed> lanes = reads_lane_feeds(config, reported) ? parse_lane_feed_list(config.lane_feeds.value, tool_positions) :
+        const std::vector<LaneFeed> lanes = reads_lane_feeds(config, reported) ? parse_lane_feed_list(config.lane_feeds.value, t.tool_positions()) :
                                                                                  std::vector<LaneFeed>();
         if (!lanes.empty()) {
             std::vector<int> lane_feeds;
@@ -337,10 +342,7 @@ bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool g
 
 std::vector<int> toolhead_positions(const ConfigBase &printer_config)
 {
-    std::vector<int> positions;
-    for (const MachineTopology::Tool &tool : describe_printer_config(printer_config).tools)
-        positions.push_back(tool.nozzle_positions);
-    return positions;
+    return describe_printer_config(printer_config).tool_positions();
 }
 
 std::vector<LaneFeed> default_lane_feeds(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)

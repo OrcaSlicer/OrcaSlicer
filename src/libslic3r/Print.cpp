@@ -2253,10 +2253,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     const std::string &lane_feeds_text = m_config.lane_feeds.value;
     if (reads_lane_feeds(m_config, m_reported_capabilities ? &*m_reported_capabilities : nullptr) &&
         lane_feeds_text.find_first_not_of(" \t\r\n") != std::string::npos) {
-        std::vector<int> tool_positions;
-        for (const MachineTopology::Tool &tool : this->topology()->tools)
-            tool_positions.push_back(tool.nozzle_positions);
-        if (parse_lane_feed_list(lane_feeds_text, tool_positions).empty()) {
+        if (parse_lane_feed_list(lane_feeds_text, this->topology()->tool_positions()).empty()) {
             StringObjectException err;
             // TRN %1% is the number of toolheads and %2% is the largest number of entries. 1:2 is an example of a toolhead
             // and a position on it, not a placeholder.
