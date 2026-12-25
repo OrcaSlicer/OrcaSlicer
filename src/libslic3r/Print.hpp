@@ -507,6 +507,8 @@ public:
     static bool                 has_raft(const PrintObjectConfig &config)             { return config.raft_layers > 0; }
     static bool                 has_support_material(const PrintObjectConfig &config) { return has_support(config) || has_raft(config); }
     bool                        has_support()           const { return has_support(m_config); }
+    // Whether the supports read the walls and the infill areas: to leave out bridges or to make room for thick ones.
+    bool                        supports_depend_on_walls() const;
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
     // Checks if the model object is painted using the multi-material painting gizmo.
@@ -1579,6 +1581,7 @@ private:
 
     //BBS: plate's origin
     Vec3d   m_origin {0, 0, 0};
+    Vec3d   m_applied_origin {0, 0, 0};
     // IMEX firmware-managed slice offset (plate-local primary-zone center, or zero).
     // Cache of update_imex_slice_offset(); nothing outside that function writes it.
     Vec2d   m_imex_slice_offset { Vec2d::Zero() };

@@ -675,6 +675,11 @@ extern std::vector<int> map_variant_indices(const std::vector<std::string>& vari
 // entry matching the given extruder/volume type and id, as find_variant_index. Returns 0 when the id
 // has no variant.
 extern int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_type, int variant_id_1based, const std::vector<std::string>& variant_list, const std::vector<int>& variant_ids_1based);
+// Any extruder carries more than one nozzle (extruder_max_nozzle_count > 1: H2C, H3C). A nil entry counts as one
+// nozzle: nullable ints store nil as INT_MAX, which would otherwise pass the > 1 test.
+extern bool has_multi_nozzle_extruder(const std::vector<int> &max_nozzle_counts);
+// The same for a config's extruder_max_nozzle_count; false where the config lacks it.
+extern bool has_multi_nozzle_extruder(const ConfigBase &config);
 
 static std::set<NozzleVolumeType> get_valid_nozzle_volume_type() {
     std::set<NozzleVolumeType> type;
@@ -1346,6 +1351,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               support_base_pattern_spacing))
     ((ConfigOptionFloat,               support_expansion))
     ((ConfigOptionFloatsNullable,      support_speed))
+    // Object options, like the support speeds they change: supports print with their object's config, not a region's.
+    ((ConfigOptionFloatsOrPercentsNullable, small_support_perimeter_speed))
+    ((ConfigOptionFloatsNullable,      small_support_perimeter_threshold))
     ((ConfigOptionEnum<SupportMaterialStyle>, support_style))
 
     // Orca: a flag enabling the ability to override flow ratios
@@ -1601,8 +1609,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                 filter_out_gap_fill))
     ((ConfigOptionFloatsOrPercentsNullable, small_perimeter_speed))
     ((ConfigOptionFloatsNullable,           small_perimeter_threshold))
-    ((ConfigOptionFloatsOrPercentsNullable, small_support_perimeter_speed))
-    ((ConfigOptionFloatsNullable,           small_support_perimeter_threshold))
     ((ConfigOptionFloatsNullable,       top_solid_infill_flow_ratio))
     ((ConfigOptionFloat,                bottom_solid_infill_flow_ratio))
     ((ConfigOptionFloatOrPercent,       infill_anchor))

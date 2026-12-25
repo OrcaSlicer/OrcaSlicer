@@ -210,6 +210,8 @@
 #include "../Utils/Process.hpp"
 #include "../Utils/wxInspectorPlugins/Registration.hpp"
 #include "../Utils/Http.hpp"
+#include "../Utils/CrealityHostDiscovery.hpp"
+#include "../Utils/CrealityPrint.hpp"
 #include "../Utils/InstanceID.hpp"
 #include "../Utils/UndoRedo.hpp"
 #include "slic3r/Config/Snapshot.hpp"
@@ -1209,9 +1211,11 @@ void GUI_App::post_init()
     std::string log_addr = data_dir();
     if (!log_addr.empty()) {
         auto log_folder = boost::filesystem::path(log_addr) / "log";
-        if (boost::filesystem::exists(log_folder)) {
+        boost::system::error_code log_folder_ec;
+        if (boost::filesystem::is_directory(log_folder, log_folder_ec)) {
            std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
+           // An empty range when the folder cannot be listed.
+           for (auto& it : boost::filesystem::directory_iterator(log_folder, log_folder_ec)) {
                auto temp_path = it.path();
                try {
                    if (it.status().type() == boost::filesystem::regular_file) {
@@ -2768,8 +2772,11 @@ void GUI_App::init_app_config()
         const boost::filesystem::path data_dir_path(default_data_dir());
         migrate_flatpak_legacy_datadir(data_dir_path);
         set_data_dir(data_dir_path.string());
-        if (!boost::filesystem::exists(data_dir_path))
-            boost::filesystem::create_directory(data_dir_path);
+        boost::system::error_code data_dir_ec;
+        boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+        if (data_dir_ec)
+            throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                   data_dir_path.string(), data_dir_ec.message()));
 #else
         // Orca: check if data_dir folder exists in application folder use it if it exists
         // Note:wxStandardPaths::Get().GetExecutablePath() return following paths
@@ -2791,9 +2798,11 @@ void GUI_App::init_app_config()
             //BBS create folder if not exists
             boost::filesystem::path data_dir_path(data_dir);
             set_data_dir(data_dir);
-            if (!boost::filesystem::exists(data_dir_path)){
-                boost::filesystem::create_directory(data_dir_path);
-            }
+            boost::system::error_code data_dir_ec;
+            boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+            if (data_dir_ec)
+                throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                       data_dir_path.string(), data_dir_ec.message()));
         }
 #endif
 
@@ -4511,6 +4520,17 @@ void GUI_App::select_machine(const std::string& agent_id)
     // dialog accepts any printer then, and the name stays.
     const std::string model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
 
+    // LAN discovery recorded the firmware's own model code ("F012") for this host; keep it on
+    // the printer record so the agent can recognise the hardware family without matching names.
+    std::string model_code;
+    if (agent_id == CREALITYPRINT_PRINTER_AGENT_ID) {
+        const std::string host = Http::get_host_from_url(print_host);
+        if (!host.empty())
+            model_code = CrealityHostDiscovery::model_code_for_ip(host);
+        if (model_code.empty())
+            model_code = CrealityPrint::model_code_for(model_id.empty() ? preset.config.opt_string("printer_model") : model_id);
+    }
+
     // If machine doesn't exist, create it first, or move it to the active agent
     if (!existing || DeviceManager::local_machine_needs_rebind(*existing, agent_id)) {
         BBLocalMachine machine;
@@ -4519,6 +4539,7 @@ void GUI_App::select_machine(const std::string& agent_id)
         machine.dev_ip = dev_id;
         machine.dev_name = dev_id;
         machine.printer_type = model_id.empty() ? preset.config.opt_string("printer_model") : model_id;
+        machine.model_code   = model_code;
 
         existing = m_device_manager->insert_local_device(
             machine, "lan", "free", "", access_code);
@@ -4533,6 +4554,10 @@ void GUI_App::select_machine(const std::string& agent_id)
         existing->set_access_code(access_code);
     }
     m_device_manager->migrate_local_machine_model(*existing, agent_id, preset.config.opt_string("printer_model"), model_id);
+    if (!model_code.empty() && existing->model_code != model_code) {
+        existing->model_code = model_code;
+        m_device_manager->update_local_machine(*existing);
+    }
     existing->local_use_ssl = boost::istarts_with(print_host, "https://");
     select_dev(dev_id);
 }
@@ -5141,7 +5166,7 @@ void GUI_App::ShowUserLogin(bool show, const std::string& provider)
         try {
             delete login_dlg;
             auto cloud_agent = m_agent->get_cloud_agent(provider);
-            login_dlg        = new ZUserLogin(cloud_agent);
+            login_dlg        = new ZUserLogin(cloud_agent, provider);
             login_dlg->ShowModal();
         } catch (std::exception &) {
             ;

@@ -13,5 +13,6 @@
 		"5.0"
 	],
 	"printer_variant": "5.0",
+	"default_print_profile": "2.50mm Standard",
 	"printer_model": "Ginger G1"
 }

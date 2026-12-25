@@ -4,6 +4,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/file_status.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/uuid/uuid.hpp>
 #include <boost/optional/optional.hpp>
 #include <boost/algorithm/string/split.hpp>
@@ -1259,15 +1260,42 @@ bool PresetBundle::backup_user_folder() const
 
     BOOST_LOG_TRIVIAL(info) << "Backing up user folder to: " << backup_folderpath;
     try {
-        // Copy the user folder to the backup folder
-        boost::filesystem::copy(data_dir() + "/" + PRESET_USER_DIR, backup_folderpath, boost::filesystem::copy_options::recursive);
-        BOOST_LOG_TRIVIAL(info) << "User folder backup completed successfully";
+        // The loader follows symlinked folders, so the backup copies what they hold. boost::filesystem::copy()
+        // would instead create each destination directory from the source as a template, which on Windows
+        // copies a junction's reparse point into the backup and then copies every file under it onto itself.
+        const fs::path user_dir = fs::path(data_dir()) / PRESET_USER_DIR;
+        size_t         skipped  = 0;
+        fs::create_directories(backup_folderpath);
+        for (fs::recursive_directory_iterator it(user_dir, fs::directory_options::follow_directory_symlink), end; it != end; ++it) {
+            // A linked folder that leads back into the user folder would recurse without end; no preset tree
+            // is this deep.
+            if (it.depth() > 32)
+                throw Slic3r::RuntimeError("user folder nested deeper than the backup follows at " + it->path().string());
+            const fs::file_status status = it->status();
+            const fs::path        target = fs::path(backup_folderpath) / it->path().lexically_relative(user_dir);
+            if (fs::is_directory(status)) {
+                fs::create_directory(target);
+            } else if (fs::is_regular_file(status)) {
+                fs::copy_file(it->path(), target);
+            } else {
+                // A link whose target can't be reached, such as one to an offline share, is neither.
+                ++skipped;
+                BOOST_LOG_TRIVIAL(warning) << "User folder backup skipped " << it->path().string()
+                                           << ", which is not a file or a folder";
+            }
+        }
+        if (skipped == 0)
+            BOOST_LOG_TRIVIAL(info) << "User folder backup completed successfully";
+        else
+            BOOST_LOG_TRIVIAL(warning) << "User folder backup completed with " << skipped << " entries skipped";
         return true;
     } catch (const std::exception& ex) {
         BOOST_LOG_TRIVIAL(error) << "Exception during user folder backup: " << ex.what();
-        // Try to clean up partially copied backup folder
-        if (boost::filesystem::exists(boost::filesystem::path(backup_folderpath)))
-            boost::filesystem::remove_all(boost::filesystem::path(backup_folderpath));
+        // A throw from this handler reaches OnInit, which reports it and terminates, so the cleanup reports.
+        boost::system::error_code ec;
+        fs::remove_all(fs::path(backup_folderpath), ec);
+        if (ec)
+            BOOST_LOG_TRIVIAL(error) << "Could not remove the failed user folder backup: " << ec.message();
         return false;
     }
 }
@@ -5561,6 +5589,67 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
             return preset.second;
     }
     return printer_presets.begin()->second;
+}
+
+// ORCA: the variant a printer preset stands for where a nozzle is picked. A user preset that changed its nozzle
+// diameter keeps the printer_variant of the preset it is based on ("0.4" on a 0.8 copy of the 0.4 preset): it stands
+// for its nozzle. A system preset, a variant naming no diameter and nozzles of several diameters stay as they are.
+std::string PresetBundle::printer_preset_variant(const Preset &preset)
+{
+    const auto *variant_opt = preset.config.option<ConfigOptionString>("printer_variant");
+    const auto *nozzles     = preset.config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (variant_opt == nullptr)
+        return {};
+    const std::string &variant = variant_opt->value;
+    if (preset.is_system || preset.is_default || nozzles == nullptr || nozzles->values.empty() ||
+        std::any_of(nozzles->values.begin(), nozzles->values.end(), [nozzles](double d) { return std::abs(d - nozzles->values.front()) > EPSILON; }))
+        return variant;
+    // The diameter as the sidebar writes it: "0.4", "0.25", "1.0".
+    std::string nozzle = float_to_string_decimal_point(nozzles->values.front(), 2);
+    nozzle.erase(nozzle.find_last_not_of('0') + 1);
+    if (nozzle.back() == '.')
+        nozzle += '0';
+    // "0.4", "0.4 High Flow" and "0.4+0.6" name a 0.4 nozzle.
+    const std::string named = variant.substr(0, variant.find_first_not_of("0123456789."));
+    return named.empty() || named == nozzle ? variant : nozzle;
+}
+
+// ORCA: the preset a pick of the nozzle switches to: in the sidebar's Variant combo, on its nozzle cards and by the
+// MCP tools. A user preset (one based on another preset) switches to a user preset when the printer has one of the
+// variant, else to a system preset, and a system preset the other way round. The presets a custom printer is made of
+// are its system presets here. The variant of a preset is the one it stands for (printer_preset_variant()).
+Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_variant)
+{
+    const Preset      &selected      = printers.get_selected_preset();
+    const std::string &printer_model = selected.config.opt_string("printer_model");
+    const auto         is_user       = [this](const Preset &preset) { return printers.get_preset_base(preset) != &preset; };
+    std::map<std::string, Preset*> candidates;
+    if (!printer_model.empty() && !printer_variant.empty())
+        for (const bool user : {is_user(selected), !is_user(selected)}) {
+            for (auto &preset : printers.m_presets)
+                if (preset.config.opt_string("printer_model") == printer_model && printer_preset_variant(preset) == printer_variant &&
+                    is_user(preset) == user)
+                    candidates.insert({preset.name, &preset});
+            if (!candidates.empty())
+                break;
+        }
+    // No preset of the variant, as the combo's entry of an edited nozzle diameter no preset has: left to
+    // get_similar_printer_preset() as before this lookup, which can end at the model's first preset by name.
+    if (candidates.empty())
+        return get_similar_printer_preset({}, printer_variant);
+    // Of those, the preset named like the selected one with the variant swapped, then the first by name that is
+    // based on the preset named like the selected preset's base, then the first by name.
+    for (const Preset *from : {&selected, &printers.get_selected_preset_base()}) {
+        // Only a system preset has an alias of its own: a user preset saved in this session has none.
+        std::string name = from->is_system && !from->alias.empty() ? from->alias : from->name;
+        boost::replace_all(name, printer_preset_variant(*from), printer_variant);
+        for (auto &preset : candidates) {
+            const Preset *named = from == &selected ? preset.second : printers.get_preset_base(*preset.second);
+            if (named != nullptr && named->name == name)
+                return preset.second;
+        }
+    }
+    return candidates.begin()->second;
 }
 
 void PresetBundle::install_slot_filaments(AppConfig &config)

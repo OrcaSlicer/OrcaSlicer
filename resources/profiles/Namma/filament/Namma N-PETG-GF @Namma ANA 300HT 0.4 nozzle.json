@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-GF @Namma ANA 300HT 0.4 nozzle",
+  "inherits": "Namma N-PETG-GF @Namma ANA 300HT",
+  "from": "system",
+  "setting_id": "8sYZXucSnfNC6F5P",
+  "filament_id": "OFBBUBcY",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 HT 0.4 nozzle"],
+  "pressure_advance": ["0.04"]
+}

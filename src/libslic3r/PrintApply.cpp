@@ -2098,10 +2098,12 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
         }
 
-        // Belt printer: when any object's instances shifted, re-slice every object.
-        // The global Z offset follows each object's position along the belt, and the
+        const bool plate_shifted = m_applied_origin != m_origin;
+        m_applied_origin = m_origin;
+        // Belt printer: when any object's instances or the plate shifted, re-slice every object.
+        // The global Z offset follows each object's position on the plate, and the
         // belt brims are clipped against the other objects.
-        if (belt_instances_shifted && m_config.belt_printer.value) {
+        if ((belt_instances_shifted || plate_shifted) && m_config.belt_printer.value) {
             for (PrintObject *object : m_objects)
                 update_apply_status(object->invalidate_step(posSlice));
         }

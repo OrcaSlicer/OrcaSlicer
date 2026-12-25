@@ -203,6 +203,8 @@ public:
 
     std::string get_dev_ip() const { return dev_ip; }
     void set_dev_ip(std::string ip) { dev_ip = ip;  }
+    // The address of the printer's web interface, for when the printer preset has no print host.
+    std::string get_web_ui_host() const;
 
     std::string get_dev_id() const { return dev_id; }
     void set_dev_id(std::string val) { dev_id = val; }
@@ -241,6 +243,8 @@ public:
 
     //PRINTER_TYPE printer_type = PRINTER_3DPrinter_UKNOWN;
     std::string printer_type;       /* model_id */
+    // Firmware model code reported by /info at discovery ("F012"); see BBLocalMachine.
+    std::string model_code;
 
     // id of the IPrinterAgent that was used to discover or bind this device (IPrinterAgent::get_agent_info().id,
     // e.g. "bbl"), stamped at creation time — not derived from get_agent(), since m_agent is a single

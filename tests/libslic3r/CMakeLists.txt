@@ -29,10 +29,14 @@ add_executable(${_TEST_NAME}_tests
     test_config.cpp
     test_config_variant_expansion.cpp
     test_locales_utils.cpp
+    test_logging.cpp
     test_drc.cpp
+    test_drop_oldest_queue.cpp
+    test_frame_pacer.cpp
     test_gcodereader.cpp
     test_toolordering_nozzle_group.cpp
     test_parallel_resolve.cpp
+    test_preset_backup.cpp
     test_preset_bundle_loading.cpp
     test_preset_collection.cpp
     test_preset_setting_id.cpp

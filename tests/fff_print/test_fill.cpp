@@ -1986,6 +1986,46 @@ TEST_CASE("Separated infill centers the sparse infill of each body on itself", "
         CHECK(unmatched > 0.5);
 }
 
+TEST_CASE("Solid infill preserves flow when coordinate rounding does not change spacing", "[Fill][Regression]")
+{
+    const InfillPattern pattern = GENERATE(ipRectilinear, ipMonotonic);
+    const bool adjust = GENERATE(false, true);
+    const double width = adjust ? 0.37 : 0.3;
+    const Flow flow(0.4f, 0.4f, 0.4f);
+    Surface surface(stInternalSolid, ExPolygon(Polygon({
+        Point::new_scale(0, 0), Point::new_scale(20, 0),
+        Point::new_scale(20, width), Point::new_scale(0, width)})));
+
+    std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
+    filler->set_bounding_box(BoundingBox(Point::new_scale(0, 0), Point::new_scale(20, width)));
+    filler->angle = 0.f;
+    filler->fixed_angle = true;
+    filler->spacing = flow.spacing();
+    // Let a line fit even in the region narrower than its spacing.
+    filler->overlap = 0.05;
+    FillParams params;
+    params.density = 1.f;
+    params.dont_adjust = false;
+    params.extrusion_role = erSolidInfill;
+    params.flow = flow;
+
+    ExtrusionEntityCollection fills;
+    REQUIRE_NOTHROW(filler->fill_surface_extrusion(&surface, params, fills.entities));
+    REQUIRE_FALSE(fills.entities.empty());
+    if (adjust)
+        CHECK(filler->spacing > flow.spacing());
+    else
+        CHECK_THAT(filler->spacing, Catch::Matchers::WithinAbs(flow.spacing(), 1e-10));
+
+    const Flow fitted = flow.with_spacing(float(filler->spacing));
+    size_t paths = 0;
+    for_each_extrusion_path(fills, [&paths, &fitted](const ExtrusionPath &path) {
+        ++paths;
+        CHECK_THAT(path.width, Catch::Matchers::WithinAbs(fitted.width(), 1e-6));
+    });
+    CHECK(paths > 0);
+}
+
 TEST_CASE("Separated infill centers monotonic and rectilinear bridges on each body", "[Fill][InternalBridge][Regression]")
 {
     // Orca: Bridges use the Monotonic pattern below monotonic top surfaces and Rectilinear otherwise.

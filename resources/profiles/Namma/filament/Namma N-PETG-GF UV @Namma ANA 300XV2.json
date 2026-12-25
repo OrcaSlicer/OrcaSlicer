@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-GF UV @Namma ANA 300XV2",
+  "renamed_from": "Namma N-PETG-GF UV @Namma ANA 300V2",
+  "inherits": "Namma N-PETG-GF UV @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "0BuimX6CRDy158Xf",
+  "filament_id": "OFwuIGHV",
+  "instantiation": "true",
+  "pressure_advance": ["0.02"],
+  "compatible_printers": ["Namma ANA 300X V2 0.8 nozzle"]
+}

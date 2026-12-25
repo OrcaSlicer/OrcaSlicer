@@ -1440,6 +1440,19 @@ ModelVolume* ModelObject::add_volume(const ModelVolume &other, TriangleMesh &&me
     return v;
 }
 
+ModelVolume* ModelObject::add_volume_from_object_mesh(const ModelVolume &source, TriangleMesh &&mesh)
+{
+    // add_volume() centers the mesh on its bounding box and moves that shift into the offset of the volume, so the volume
+    // already sits where the mesh is. The rotation, scale and mirror of source are baked into the mesh, and its offset is
+    // not the center of the new mesh in general, so nothing of the transformation of source may be copied over.
+    ModelVolume* v = this->add_volume(std::move(mesh));
+    v->set_new_unique_id();
+    v->config.apply(source.config);
+    v->set_type(source.type());
+    v->set_material_id(source.material_id());
+    return v;
+}
+
 ModelVolume* ModelObject::add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type /*= ModelVolumeType::INVALID*/)
 {
     ModelVolume* v = new ModelVolume(this, other.m_mesh);
@@ -3492,11 +3505,16 @@ double Model::findMaxSpeed(const ModelObject* object) {
             supportSpeedObj = object->config.get().opt_float_nullable(objectKey, 0);
         if (objectKey == "outer_wall_speed")
             externalPerimeterSpeedObj = object->config.get().opt_float_nullable(objectKey, 0);
-        if (objectKey == "small_perimeter_speed")
-            smallPerimeterSpeedObj = object->config.get().opt_float_or_percent_nullable(objectKey, 0).get_abs_value(externalPerimeterSpeedObj);
-        if (objectKey == "small_support_perimeter_speed")
-            smallSupportPerimeterSpeedObj = object->config.get().opt_float_or_percent_nullable(objectKey, 0).get_abs_value(supportSpeedObj);
     }
+    // A percentage is taken of the object's own base speed, so it is resolved after the loop has read that speed:
+    // the keys come sorted, and small_support_perimeter_speed sorts before support_speed.
+    const auto small_speed = [object](const char *key, double base_speed) {
+        return object->config.get().opt_float_or_percent_nullable(key, 0).get_abs_value(base_speed);
+    };
+    if (object->config.has("small_perimeter_speed"))
+        smallPerimeterSpeedObj = small_speed("small_perimeter_speed", externalPerimeterSpeedObj);
+    if (object->config.has("small_support_perimeter_speed"))
+        smallSupportPerimeterSpeedObj = small_speed("small_support_perimeter_speed", supportSpeedObj);
     objMaxSpeed = std::max(perimeterSpeedObj, std::max(externalPerimeterSpeedObj, std::max(infillSpeedObj, std::max(solidInfillSpeedObj, std::max(topSolidInfillSpeedObj, std::max(supportSpeedObj, std::max(smallPerimeterSpeedObj, std::max(smallSupportPerimeterSpeedObj, objMaxSpeed))))))));
     if (objMaxSpeed <= 0) objMaxSpeed = 250.;
     return objMaxSpeed;
