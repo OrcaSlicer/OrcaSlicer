@@ -201,3 +201,28 @@ TEST_CASE("PA pattern extrudes with the diameter and flow ratio of its test fila
     const double expected = (1.75 * 1.75) / (2.85 * 2.85) * 0.9;
     REQUIRE_THAT(second / first, Catch::Matchers::WithinRel(expected, 0.005));
 }
+
+TEST_CASE("A pressure advance pattern writes the tags of the machine it is made for", "[Calib][Machine]")
+{
+    const auto pattern_gcode = [](bool is_bbl_machine) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        Model              model;
+        model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
+        Calib_Params params;
+        params.mode  = CalibMode::Calib_PA_Pattern;
+        params.start = 0.;
+        params.end   = 0.02;
+        params.step  = 0.002;
+        CalibPressureAdvancePattern pattern(params, config, is_bbl_machine, *model.objects.front(), Vec3d(0, 0, 0));
+        std::string gcode;
+        for (const CustomGCode::Item &item : pattern.generate_custom_gcodes(config, is_bbl_machine, *model.objects.front(), Vec3d(0, 0, 0)).gcodes)
+            gcode += item.extra;
+        return gcode;
+    };
+    const std::string generic = pattern_gcode(false);
+    CHECK(generic.find(";TYPE:") != std::string::npos);
+    CHECK(generic.find("; FEATURE: ") == std::string::npos);
+    const std::string bambu = pattern_gcode(true);
+    CHECK(bambu.find("; FEATURE: ") != std::string::npos);
+    CHECK(bambu.find(";TYPE:") == std::string::npos);
+}

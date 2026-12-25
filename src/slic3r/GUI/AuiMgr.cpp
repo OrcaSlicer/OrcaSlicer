@@ -59,10 +59,45 @@ public:
     }
 };
 
+class CustomDockArt : public wxAuiDefaultDockArt
+{
+public:
+    void DrawSash(wxDC& dc, wxWindow* window, int orientation, const wxRect& rect) override
+    {
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(m_sashBrush);   // set by wxAUI_DOCKART_SASH_COLOUR
+        dc.DrawRectangle(rect);
+    }
+
+    void DrawCaption(wxDC& dc, wxWindow* window, const wxString& text, const wxRect& rect, wxAuiPaneInfo& pane) override
+    {
+        wxAuiDefaultDockArt::DrawCaption(dc, window, text, rect, pane);
+
+#ifndef __LINUX__ // dragging titlebar not allowed on linux. so dots not needed
+        const int g  = window->FromDIP(8); // gap
+        const int r  = window->FromDIP(2); // radius
+        const int cx = rect.x + rect.width  / 2;
+        const int cy = rect.y + rect.height / 2;
+
+        // the base call draws the text at x + 3 and leaves the caption font selected
+        const int text_end = rect.x + window->FromDIP(3) + dc.GetTextExtent(text).x;
+        if (text_end + g > cx - g - r)
+            return; // title would reach the dots
+
+        const bool is_dark = wxGetApp().dark_mode();
+        dc.SetBrush(wxBrush(wxColour(is_dark ? "#787878" : "#999999")));
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        for (int i = -1; i <= 1; i++)
+            dc.DrawCircle(cx + i * g, cy, r);
+#endif
+    }
+};
+
 } // namespace
 
 void AuiMgr::init(wxWindow* window)
 {
+    SetArtProvider(new CustomDockArt());
     SetManagedWindow(window);
     SetDockSizeConstraint(1, 1);
 #ifdef __WXGTK__
@@ -70,7 +105,9 @@ void AuiMgr::init(wxWindow* window)
     if (is_running_on_wayland())
         SetFlags(GetFlags() & ~wxAUI_MGR_ALLOW_FLOATING);
 #endif
-    GetArtProvider()->SetMetric(wxAUI_DOCKART_CAPTION_SIZE, 18);
+    GetArtProvider()->SetMetric(wxAUI_DOCKART_CAPTION_SIZE, 16);
+    GetArtProvider()->SetMetric(wxAUI_DOCKART_PANE_BORDER_SIZE, 0); // Dont use additional border on docked windows
+    GetArtProvider()->SetMetric(wxAUI_DOCKART_SASH_SIZE, 6);
     GetArtProvider()->SetMetric(wxAUI_DOCKART_GRADIENT_TYPE, wxAUI_GRADIENT_NONE);
     apply_color_mode();
 }
@@ -78,11 +115,10 @@ void AuiMgr::init(wxWindow* window)
 void AuiMgr::apply_color_mode()
 {
     const bool     is_dark    = wxGetApp().dark_mode();
-    const wxColour sash_color = is_dark ? wxColour(38, 46, 48) : wxColour(206, 206, 206);
-    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR, sash_color);
-    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, *wxWHITE);
-    GetArtProvider()->SetColour(wxAUI_DOCKART_SASH_COLOUR, sash_color);
-    GetArtProvider()->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
+    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR,      is_dark ? wxColour("#2D2D31") : wxColour("#F9F9F9")); // Titlebar
+    GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, is_dark ? wxColour("#EFEFF0") : wxColour("#262E30"));
+    GetArtProvider()->SetColour(wxAUI_DOCKART_SASH_COLOUR,                  is_dark ? wxColour("#242428") : wxColour("#D4D4D4")); // Resize bar
+    //GetArtProvider()->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
 }
 
 void AuiMgr::track_docked_size(wxWindow* window)

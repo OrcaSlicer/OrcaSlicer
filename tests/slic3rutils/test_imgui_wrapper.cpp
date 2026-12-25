@@ -1,4 +1,5 @@
 // How ImGuiWrapper turns wx mouse events into ImGui input, and when it reports that ImGui owns a key.
+// These tests also check which decimal separators ImGui's number fields accept.
 // ImGuiWrapper lives in libslic3r_gui; this is the suite that links it. Same Windows include prologue
 // as test_texture_color_palette.cpp (wx pulls in <windows.h>; keep WIN32_LEAN_AND_MEAN / NOMINMAX
 // ahead of it).
@@ -23,7 +24,9 @@
 
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/KeyChord.hpp"
+#include "test_utils.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -71,13 +74,18 @@ struct ImGuiFrames
     }
 
     // SetKeyboardFocusHere() activates the field in the next frame that draws it.
-    void draw_input(bool focus)
+    template<class Draw> void draw_field(bool focus, Draw draw)
     {
         ImGui::Begin("window");
         if (focus)
             ImGui::SetKeyboardFocusHere();
-        ImGui::InputText("##text", text, sizeof(text));
+        draw();
         ImGui::End();
+    }
+
+    void draw_input(bool focus)
+    {
+        draw_field(focus, [this] { ImGui::InputText("##text", text, sizeof(text)); });
     }
 
     void draw_slider()
@@ -163,6 +171,58 @@ TEST_CASE("a mouse event replaces a modifier whose key-up went to another window
     move.SetControlDown(true);
     imgui.update_mouse_data(move);
     CHECK(ImGui::GetIO().KeyCtrl);
+}
+
+namespace {
+
+template<class Draw> void type_into(Draw draw, const std::string& typed)
+{
+    ImGuiFrames f;
+    f.frame([&] { f.draw_field(true, draw); });
+    f.frame([&] { f.draw_field(false, draw); });
+    ImGui::GetIO().AddInputCharactersUTF8(typed.c_str());
+    f.frame([&] { f.draw_field(false, draw); });
+}
+
+// Types `typed` into a BBLInputDouble, or an InputDouble when `bbl_field` is false, and returns the field's value.
+double typed_value(bool bbl_field, const std::string& typed)
+{
+    double value = 0.;
+    type_into(
+        [&] {
+            if (bbl_field)
+                ImGui::BBLInputDouble("##value", &value, 0., 0., "%.2f");
+            else
+                ImGui::InputDouble("##value", &value, 0., 0., "%.2f", ImGuiInputTextFlags_CharsDecimal);
+        },
+        typed);
+    return value;
+}
+
+} // namespace
+
+TEST_CASE("a number field takes a comma or a point as the decimal separator", "[ImGuiWrapper][Regression]")
+{
+    const bool        bbl_field = GENERATE(true, false);
+    const std::string typed     = GENERATE(as<std::string>{}, "1,5", "1.5");
+    CHECK_THAT(typed_value(bbl_field, typed), WithinAbs(1.5, 1e-9));
+}
+
+TEST_CASE("a number field takes a comma or a point under a decimal comma locale", "[ImGuiWrapper][Regression]")
+{
+    const bool                bbl_field = GENERATE(true, false);
+    const std::string         typed     = GENERATE(as<std::string>{}, "1,5", "1.5");
+    ProcessCommaNumericLocale comma;
+    if (!comma.apply())
+        SKIP("no locale with a comma decimal separator is installed");
+    CHECK_THAT(typed_value(bbl_field, typed), WithinAbs(1.5, 1e-9));
+}
+
+TEST_CASE("an integer field drops a thousands separator", "[ImGuiWrapper][Regression]")
+{
+    int value = 0;
+    type_into([&] { ImGui::InputInt("##value", &value, 0, 0); }, "1,500");
+    CHECK(value == 1500);
 }
 
 TEST_CASE("an InputText counts as active only while it holds the keyboard", "[ImGuiWrapper]")
@@ -463,6 +523,67 @@ TEST_CASE("a named toggle reports whether it is on", "[ImGuiWrapper]")
     REQUIRE(brush.size() == 1);
     CHECK((brush[0].flags & ImGuiItemStatusFlags_Checkable) != 0);
     CHECK(((brush[0].flags & ImGuiItemStatusFlags_Checked) != 0) == on);
+}
+
+TEST_CASE("an item drawn disabled is recorded as disabled", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    f.frame([&] {
+        ImGui::Button("Enabled");
+        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+        ImGui::Button("Disabled");
+        ImGui::Dummy(ImVec2(20.f, 20.f));
+        f.imgui.record_named_item("Handle", "slider", ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        ImGui::PopItemFlag();
+    });
+    REQUIRE(f.labelled("Enabled").has_value());
+    REQUIRE(f.labelled("Disabled").has_value());
+    CHECK_FALSE(f.labelled("Enabled")->disabled);
+    CHECK(f.labelled("Disabled")->disabled);
+    REQUIRE(f.named("Handle").size() == 1);
+    CHECK(f.named("Handle")[0].disabled);
+}
+
+TEST_CASE("a control drawn without an ImGui item reports the value it shows", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    f.frame([&] {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(200.f, 20.f));
+        f.imgui.record_named_item("Moves", "slider", at, ImVec2(at.x + 200.f, at.y + 20.f), -1, "57");
+    });
+    const auto moves = f.named("Moves");
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].kind == "slider");
+    CHECK(moves[0].value == "57");
+    CHECK_THAT(moves[0].w, Catch::Matchers::WithinAbs(200., 0.01));
+}
+
+TEST_CASE("a named popup's items and text carry its name", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    const auto draw = [&] {
+        ImGui::Button("Open");
+        if (!ImGui::IsPopupOpen("Menu"))
+            ImGui::OpenPopup("Menu");
+        if (ImGui::BeginPopup("Menu")) {
+            f.imgui.name_window("Canvas menu");
+            ImGui::Text("Shown");
+            ImGui::MenuItem("Axes");
+            ImGui::EndPopup();
+        }
+    };
+    // A popup opened in one frame appears in the next.
+    f.frame(draw);
+    f.frame(draw);
+    REQUIRE(f.labelled("Axes").has_value());
+    CHECK(f.labelled("Axes")->window_name == "Canvas menu");
+    REQUIRE(f.labelled("Open").has_value());
+    CHECK(f.labelled("Open")->window_name.empty());
+    const auto texts = f.texts();
+    const auto shown = std::find_if(texts.begin(), texts.end(), [](const auto& t) { return t.text == "Shown"; });
+    REQUIRE(shown != texts.end());
+    CHECK(shown->window_name == "Canvas menu");
 }
 
 TEST_CASE("naming records nothing while recording is off", "[ImGuiWrapper]")

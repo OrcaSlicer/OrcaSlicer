@@ -130,6 +130,7 @@ namespace Slic3r
                 continue;
             MachineObject* obj       = new MachineObject(this, m_agent, m.dev_name, m.dev_id, m.dev_ip);
             obj->printer_type        = m.printer_type;
+            obj->model_code          = m.model_code;
             obj->printer_agent_id    = m.printer_agent_id;
             obj->dev_connection_type = "lan";
             obj->bind_state          = "free";
@@ -157,6 +158,7 @@ namespace Slic3r
                     local_machine.dev_name         = m.get_dev_name();
                     local_machine.dev_ip           = m.get_dev_ip();
                     local_machine.printer_type     = m.printer_type;
+                    local_machine.model_code       = m.model_code;
                     local_machine.printer_agent_id = m.printer_agent_id;
                     local_machine.access_code      = m.get_access_code();
                     local_machine.ca_file          = m.get_ca_file();
@@ -177,6 +179,29 @@ namespace Slic3r
             machine.printer_type = model_id;
             update_local_machine(machine, get_app_config());
         }
+    }
+
+    MachineObject* DeviceManager::find_local_machine_for_host(const std::string& agent_id, std::string& dev_id) const
+    {
+        if (MachineObject* machine = get_local_machine(dev_id))
+            return machine;
+        for (const auto& [id, machine] : localMachineList) {
+            if (machine && machine->printer_agent_id == agent_id && machine->get_dev_ip() == dev_id) {
+                dev_id = id;
+                return machine;
+            }
+        }
+        return nullptr;
+    }
+
+    bool DeviceManager::local_machine_needs_rebind(const MachineObject& machine, const std::string& agent_id)
+    {
+        if (machine.printer_agent_id == agent_id)
+            return false;
+        if (machine.printer_agent_id == ORCA_PRINTER_AGENT_ID)
+            return true;
+        return machine.printer_agent_id != BBL_PRINTER_AGENT_ID && machine.is_lan_mode_printer() &&
+               machine.get_dev_id() == machine.get_dev_ip();
     }
 
     DeviceManager::~DeviceManager()
@@ -544,6 +569,8 @@ namespace Slic3r
             obj->printer_type = _parse_printer_type(machine.printer_type);
         else if (obj->printer_agent_id == BBL_PRINTER_AGENT_ID)
             obj->printer_type = _parse_printer_type("C11");
+        if (!machine.model_code.empty())
+            obj->model_code = machine.model_code;
         obj->dev_connection_type = connection_type == "farm" ? "lan":connection_type;
         obj->bind_state          = connection_type == "farm" ? "free":bind_state;
         obj->bind_sec_link = "secure";

@@ -49,6 +49,13 @@ public:
     // value: an F-code on the K2 platform, a literal name on K1-family.
     static bool model_supports_multi_color(const std::string& model);
     static std::string model_display_name(const std::string& model);
+    // The firmware model code for a model named the way a preset or saved printer stores it:
+    // an /info code ("F012"), the preset model name ("Creality K2 Pro"), or the model id a
+    // saved printer stores ("creality-creality-k2-pro"). Empty when unknown.
+    static std::string model_code_for(const std::string& model);
+    // Whether a firmware model code belongs to the K2 family, whose stock firmware serves
+    // Moonraker behind nginx on port 4408.
+    static bool is_k2_family_model_code(const std::string& code);
     // Sets *no_cfs when the printer reports that no CFS is connected and then lists no slots.
     std::string query_boxes_info(bool* no_cfs = nullptr) const;
     // Reads the model and, for a CFS-capable model, the CFS slots, without translating any text, so it is safe off the UI thread.
@@ -59,6 +66,13 @@ public:
     static std::vector<std::string> start_print_commands(bool                                      multi_color,
                                                          const std::string&                        gcode_path,
                                                          const std::map<std::string, std::string>& extended_info);
+    // Starts a file the caller already uploaded, without going through PrintHost.
+    bool start_print_file(const std::string&                        remote_path,
+                          wxString&                                 msg,
+                          const std::map<std::string, std::string>& extended_info = {}) const
+    {
+        return start_print(msg, safe_filename(remote_path), extended_info);
+    }
 
 protected:
     virtual void set_auth(Http& http) const;

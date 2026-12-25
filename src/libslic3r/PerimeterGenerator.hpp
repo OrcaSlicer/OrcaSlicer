@@ -169,7 +169,11 @@ public:
 
 private:
     std::vector<Polygons>     generate_lower_polygons_series(float width);
+    double one_wall_min_width() const;
     void split_top_surfaces(const ExPolygons &orig_polygons, ExPolygons &top_fills, ExPolygons &non_top_polygons, ExPolygons &fill_clip) const;
+    void split_bottom_surfaces(const ExPolygons &orig_polygons, ExPolygons &bottom_fills, ExPolygons &fill_clip) const;
+    void split_exposed_surfaces(const ExPolygons &orig_polygons, const ExPolygons &exposed, ExPolygons &fills,
+                                ExPolygons *non_exposed_polygons, ExPolygons &fill_clip) const;
     void apply_extra_perimeters(ExPolygons& infill_area);
     void process_no_bridge(Surfaces& all_surfaces, coord_t perimeter_spacing, coord_t ext_perimeter_width);
 

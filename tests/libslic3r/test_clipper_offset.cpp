@@ -5,6 +5,7 @@
 #include <boost/filesystem.hpp>
 #include "libslic3r/libslic3r.h"
 #include <vector>
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include <math.h>
 
@@ -218,4 +219,37 @@ SCENARIO("Constant offset", "[ClipperUtils]") {
 			}
 		}
 	}
+}
+
+static constexpr coord_t s = 1000000;
+
+TEST_CASE("A clockwise polygon offsets as a hole and stays clockwise", "[ClipperUtils]") {
+	const Slic3r::Polygon hole({ Vec2crd{ 0, 0 }, Vec2crd{ 0, 10 * s }, Vec2crd{ 10 * s, 10 * s }, Vec2crd{ 10 * s, 0 } });
+	REQUIRE(hole.is_clockwise());
+	for (const double delta : { 1., -1. }) {
+		const Polygons output = Slic3r::offset(hole, float(delta * s), jtMiter, 2.);
+		REQUIRE(output.size() == 1);
+		CHECK(output.front().is_clockwise());
+		const double side = 10. - 2. * delta;
+		CHECK(- output.front().area() == Catch::Approx(side * side * s * s));
+	}
+}
+
+TEST_CASE("A hole on the edge of its contour is still cut out when both are offset", "[ClipperUtils]") {
+	// The hole reaches the contour's bounding box, so the two are not offset as one group.
+	const Polygons input{
+		Slic3r::Polygon({ Vec2crd{ 0, 0 }, Vec2crd{ 20 * s, 0 }, Vec2crd{ 20 * s, 20 * s }, Vec2crd{ 0, 20 * s } }),
+		Slic3r::Polygon({ Vec2crd{ 0, 5 * s }, Vec2crd{ 0, 15 * s }, Vec2crd{ 10 * s, 15 * s }, Vec2crd{ 10 * s, 5 * s } }),
+	};
+	CHECK(area(Slic3r::offset_ex(input, float(1. * s), jtMiter, 2.)) == Catch::Approx((22. * 22. - 8. * 8.) * s * s));
+	CHECK(area(Slic3r::offset_ex(input, float(-1. * s), jtMiter, 2.)) == Catch::Approx((18. * 18. - 10. * 12.) * s * s));
+}
+
+TEST_CASE("A contour grows beside a clockwise polygon of a larger area", "[ClipperUtils]") {
+	// Clipper2 takes the largest path of a group for an outer one. The clockwise square lies in the corner of the L.
+	const Polygons input{
+		Slic3r::Polygon({ Vec2crd{ 0, 0 }, Vec2crd{ 20 * s, 0 }, Vec2crd{ 20 * s, 1 * s }, Vec2crd{ 1 * s, 1 * s }, Vec2crd{ 1 * s, 20 * s }, Vec2crd{ 0, 20 * s } }),
+		Slic3r::Polygon({ Vec2crd{ 5 * s, 5 * s }, Vec2crd{ 5 * s, 15 * s }, Vec2crd{ 15 * s, 15 * s }, Vec2crd{ 15 * s, 5 * s } }),
+	};
+	CHECK(get_extents(Slic3r::offset_ex(input, float(1 * s), jtMiter, 2.)).size() == Point(22 * s, 22 * s));
 }

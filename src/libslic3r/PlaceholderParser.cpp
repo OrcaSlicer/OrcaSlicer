@@ -2,6 +2,7 @@
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "Flow.hpp"
+#include "PortableRandom.hpp"
 #include "PrintConfig.hpp"
 #include "Point.hpp"
 #include "SourceDateEpoch.hpp"
@@ -724,9 +725,9 @@ namespace client
             throw_if_not_numeric(param1);
             throw_if_not_numeric(param2);
             if (param1.type() == TYPE_DOUBLE || param2.type() == TYPE_DOUBLE)
-                param1.set_d_lite(std::uniform_real_distribution<>(param1.as_d(), param2.as_d())(rng));
+                param1.set_d_lite(portable::random_between(rng, param1.as_d(), param2.as_d()));
             else
-                param1.set_i_lite(std::uniform_int_distribution<>(param1.as_i(), param2.as_i())(rng));
+                param1.set_i_lite(portable::random_between(rng, param1.as_i(), param2.as_i()));
         }
 
         // Store the result into param1.

@@ -8,10 +8,12 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/calib.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
@@ -37,6 +39,7 @@
 #include <set>
 #include <map>
 #include <math.h>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -140,6 +143,162 @@ TEST_CASE("Klipper object labels name each copy without the characters Klipper c
         CHECK(gcode.find("EXCLUDE_OBJECT_DEFINE NAME=" + instance_label + " ") != std::string::npos);
         CHECK(gcode.find("EXCLUDE_OBJECT_START NAME=" + instance_label + "\n") != std::string::npos);
     }
+}
+
+TEST_CASE("The pressure advance pattern defines its objects with the flavor's own command", "[GCode]")
+{
+    const std::string flavor  = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"},
+                                   {"machine_start_gcode", ";PRINT_AREA {first_layer_print_min[0]},{first_layer_print_min[1]} "
+                                                           "{first_layer_print_max[0]},{first_layer_print_max[1]}"}});
+    Print print;
+    Model model;
+    const BoundingBoxf bed{config.option<ConfigOptionPoints>("printable_area")->values};
+    Test::init_print(std::vector<TriangleMesh>{Test::cube(20.)}, print, model, config, nullptr, false, 2);
+    arrange_objects(model, BoundingBox{Point::new_scale(bed.min.x(), bed.min.y()), Point::new_scale(bed.max.x(), bed.max.y())},
+                    ArrangeParams{scaled(min_object_distance(config))});
+    print.apply(model, config);
+    Calib_Params params;
+    params.mode = CalibMode::Calib_PA_Pattern;
+    print.set_calib_params(params);
+
+    const std::string gcode = Test::gcode(print);
+    const size_t      end   = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(end != std::string::npos);
+    const std::string executable_block = gcode.substr(0, end);
+
+    size_t                             klipper_defines = 0, named_objects = 0;
+    std::string                        longest_m486;
+    std::map<std::string, std::string> define_lines_by_name;
+    std::set<std::string>              started_names, ended_names;
+    std::istringstream                 lines(executable_block);
+    for (std::string line; std::getline(lines, line);) {
+        // The start and stop markers write nothing after the name.
+        const auto rest_after = [&line](std::string_view prefix) -> std::optional<std::string> {
+            if (line.compare(0, prefix.size(), prefix) != 0)
+                return std::nullopt;
+            return line.substr(prefix.size());
+        };
+        if (const auto defined = rest_after("EXCLUDE_OBJECT_DEFINE NAME=")) {
+            define_lines_by_name.emplace(defined->substr(0, defined->find(' ')), line);
+            ++klipper_defines;
+        } else if (const auto started = rest_after("EXCLUDE_OBJECT_START NAME=")) {
+            started_names.insert(*started);
+        } else if (const auto ended = rest_after("EXCLUDE_OBJECT_END NAME=")) {
+            ended_names.insert(*ended);
+        } else if (line.rfind("M486", 0) == 0) {
+            // The start and stop markers write only M486 S.
+            if (line.find(" A") != std::string::npos)
+                ++named_objects;
+            if (line.size() > longest_m486.size())
+                longest_m486 = line;
+        }
+    }
+
+    struct Label
+    {
+        std::string name, id;
+    };
+    std::vector<Label> labels;
+    for (const PrintObject *object : print.objects())
+        for (const PrintInstance &inst : object->instances())
+            labels.push_back({get_instance_name(object, inst.id), std::to_string(inst.unique_id)});
+    REQUIRE(labels.size() == 2);
+
+    CAPTURE(flavor);
+    if (flavor == "klipper") {
+        const auto join = [](const std::set<std::string> &names) {
+            std::string joined;
+            for (const std::string &name : names)
+                joined += (joined.empty() ? "" : ", ") + name;
+            return joined;
+        };
+        std::set<std::string> expected, defined_names;
+        for (const Label &label : labels)
+            expected.insert(label.name);
+        for (const auto &define : define_lines_by_name)
+            defined_names.insert(define.first);
+        // Klipper keys the definition, the start and the stop on one name, so a definition no marker
+        // uses cancels nothing.
+        CAPTURE(join(expected), join(defined_names), join(started_names), join(ended_names));
+        CHECK(defined_names == expected);
+        CHECK(started_names == expected);
+        CHECK(ended_names == expected);
+        // Catches a name defined twice, which Klipper lists twice and the set above collapses.
+        CHECK(klipper_defines == labels.size());
+        CHECK(executable_block.find("Orca-PA-Calibration-Test") == std::string::npos);
+        // Klipper registers an object from its start marker on its own, so a definition adds
+        // something only when it comes first and has an outline.
+        CHECK(executable_block.find("EXCLUDE_OBJECT_DEFINE") < executable_block.find("EXCLUDE_OBJECT_START"));
+        const auto bounds_after = [](const std::string &text, const std::string &key) {
+            BoundingBoxf bounds;
+            const size_t at = text.find(key);
+            if (at == std::string::npos)
+                return bounds;
+            const std::string points = text.substr(at, text.find('\n', at) - at);
+            const std::regex  point(R"((-?[\d.]+),(-?[\d.]+))");
+            for (std::sregex_iterator it(points.begin(), points.end(), point), last; it != last; ++it)
+                bounds.merge(Vec2d(std::stod((*it)[1]), std::stod((*it)[2])));
+            return bounds;
+        };
+        const BoundingBoxf print_area = bounds_after(executable_block, ";PRINT_AREA ");
+        REQUIRE(print_area.defined);
+        for (const auto &define : define_lines_by_name) {
+            const std::string &definition = define.second;
+            CAPTURE(definition);
+            CHECK(definition.find(" CENTER=") != std::string::npos);
+            // Adaptive bed mesh and purge macros read the outlines to find where the print is.
+            const BoundingBoxf outline = bounds_after(definition, " POLYGON=");
+            CHECK(outline.defined);
+            CHECK(outline.contains(print_area.min));
+            CHECK(outline.contains(print_area.max));
+        }
+        CHECK(executable_block.find("M486") == std::string::npos);
+    } else {
+        CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
+        for (const Label &label : labels) {
+            const std::string define = flavor == "reprapfirmware" ? "M486 S" + label.id + " A\"" + label.name + "\""
+                                                                  : "M486 S" + label.id + "\nM486 A" + label.name;
+            CAPTURE(define);
+            CHECK(executable_block.find(define) != std::string::npos);
+            CHECK(executable_block.find(define + "\nM486 S-1") != std::string::npos);
+        }
+        CHECK(named_objects == labels.size());
+        constexpr size_t buddy_max_cmd_size = 96;
+        CAPTURE(longest_m486);
+        CHECK_FALSE(longest_m486.empty());
+        // The buffer holds the command and its terminator.
+        CHECK(longest_m486.size() < buddy_max_cmd_size);
+    }
+}
+
+TEST_CASE("The pressure advance line test labels no objects on any flavor", "[GCode]")
+{
+    const std::string  flavor = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"}});
+    Print print;
+    Model model;
+    Test::init_print(std::vector<TriangleMesh>{Test::cube(20.)}, print, model, config);
+    Calib_Params params;
+    params.mode = CalibMode::Calib_PA_Line;
+    print.set_calib_params(params);
+
+    GCodeProcessorResult result;
+    const std::string    gcode = Test::gcode(print, &result);
+    const size_t         end   = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(end != std::string::npos);
+    const std::string executable_block = gcode.substr(0, end);
+
+    // Both absences below would also hold with labeling switched off, or with nothing on the plate.
+    REQUIRE(result.label_object_enabled);
+    REQUIRE_FALSE(print.objects().empty());
+
+    CAPTURE(flavor);
+    // The line test prints its own pattern instead of the objects, so none of them start or stop.
+    CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
+    CHECK(executable_block.find("M486") == std::string::npos);
 }
 
 // The outline written to EXCLUDE_OBJECT_DEFINE is simplified with exclude_object_tolerance. A larger value must
@@ -249,7 +408,7 @@ TEST_CASE("Retract after outer wall retracts on a travel shorter than the thresh
     });
     const std::string output = Test::slice({ make_cube(10., 10., 1.) }, config);
 
-    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     ExtrusionRole role = erNone;
     ExtrusionRole last_extruded = erNone;
     double retraction = 0.;
@@ -311,7 +470,7 @@ TEST_CASE("Retract after outer wall retracts on a layer change that follows the 
     });
     const std::string output = Test::slice({ make_cube(10., 10., 1.) }, config);
 
-    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     ExtrusionRole role = erNone;
     ExtrusionRole last_extruded = erNone;
     double last_z = 0.;
@@ -384,7 +543,7 @@ TEST_CASE("Retract after outer wall tells walls apart by wall index on a full ov
     // Walls on the plate's first layer (1.0 to 1.2 mm) in print order, with what follows each of them.
     struct Wall { double length = 0.; ExtrusionRole role = erNone; double retraction = 0.; double travel = 0.; };
     std::vector<Wall> walls;
-    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     ExtrusionRole role = erNone;
     GCodeReader parser;
     parser.apply_config(config);
@@ -578,7 +737,7 @@ TEST_CASE("Object label comments number each object and copy with or without exc
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", exclude_object}, {"gcode_label_objects", "1"}});
     Print print;
-    print.is_BBL_printer() = bbl;
+    print.set_machine(Machine::from_bambu_flag(bbl));
     Model model;
     Test::init_print(std::vector<TriangleMesh>{Test::cube(20.), Test::cube(20.)}, print, model, config, nullptr, false, 2);
     arrange_objects(model, BoundingBox{Point::new_scale(0., 0.), Point::new_scale(500., 500.)},
@@ -1229,4 +1388,190 @@ TEST_CASE("A timelapse frame on a bed slinger lifts straight up with slope lift"
     });
     REQUIRE(gcode.find(";timelapse frame") != std::string::npos);
     CHECK(gcode.find("spiral lift Z") == std::string::npos);
+}
+
+TEST_CASE("First-layer bounds are retained from G-code generation and cover printed features", "[GCode][Regression]")
+{
+    const std::string feature = GENERATE(as<std::string>{}, "model", "skirt", "brim", "support", "tower",
+                                        "PA line", "PA pattern");
+    CAPTURE(feature);
+    const bool tower = feature == "tower";
+    DynamicPrintConfig config = Test::multifilament_config(tower ? 2 : 1, {
+        { "printable_area", "-100x-100,100x-100,100x100,-100x100" },
+        { "initial_layer_print_height", 0.2 },
+        { "layer_height", 0.2 },
+        { "skirt_loops", feature == "skirt" ? 1 : 0 },
+        // Print::has_skirt() checks height, even when there are no loops.
+        { "skirt_height", feature == "skirt" ? 1 : 0 },
+        { "skirt_distance", feature == "skirt" ? 5 : 0 },
+        { "brim_type", feature == "brim" ? "outer_only" : "no_brim" },
+        { "brim_width", feature == "brim" ? 5 : 0 },
+        { "enable_support", feature == "support" },
+        { "support_type", "normal(auto)" },
+        { "enable_prime_tower", tower },
+        { "machine_start_gcode",
+          ";FLMIN:{first_layer_print_min[0]},{first_layer_print_min[1]}\n"
+          ";FLMAX:{first_layer_print_max[0]},{first_layer_print_max[1]}\n" },
+    });
+    if (tower)
+        config.set_deserialize_strict({
+            { "sparse_infill_filament_id", 1 },
+            { "internal_solid_filament_id", 1 },
+            { "top_surface_filament_id", 1 },
+            { "bottom_surface_filament_id", 1 },
+            { "outer_wall_filament_id", 2 },
+            { "inner_wall_filament_id", 2 },
+            { "wipe_tower_x", 50 },
+            { "wipe_tower_y", 50 },
+        });
+
+    TriangleMesh mesh = make_cube(10, 10, 10);
+    if (feature == "support") {
+        // A 30 mm cap on a 10 mm stem requires supports outside the first-layer object.
+        mesh.translate(10, 10, 0);
+        TriangleMesh cap = make_cube(30, 30, 2);
+        cap.translate(0, 0, 10);
+        mesh.merge(cap);
+    }
+    Print print;
+    Model model;
+    Test::init_print({mesh}, print, model, config);
+    if (tower)
+        print.apply(model, config); // See test_wipe_tower.cpp: keep the tower after filament assignment.
+    if (feature == "PA line" || feature == "PA pattern") {
+        Calib_Params params;
+        params.mode = feature == "PA line" ? CalibMode::Calib_PA_Line : CalibMode::Calib_PA_Pattern;
+        params.start = 0.;
+        params.end = 0.02;
+        params.step = 0.002;
+        params.print_numbers = false;
+        print.set_calib_params(params);
+    }
+
+    GCodeProcessorResult result;
+    const std::string gcode = Test::gcode(print, &result);
+    REQUIRE(result.first_layer_print_bbox.has_value());
+    const BoundingBoxf& bbox = *result.first_layer_print_bbox;
+    const auto check_marker = [&gcode](const std::string& tag, const Vec2d& expected) {
+        const auto pos = gcode.find(tag);
+        REQUIRE(pos != std::string::npos);
+        std::istringstream line(gcode.substr(pos + tag.size()));
+        double x = 0., y = 0.;
+        char comma = 0;
+        REQUIRE(bool(line >> x >> comma >> y));
+        REQUIRE(comma == ',');
+        CHECK_THAT(x, Catch::Matchers::WithinAbs(expected.x(), 1e-3));
+        CHECK_THAT(y, Catch::Matchers::WithinAbs(expected.y(), 1e-3));
+    };
+    check_marker(";FLMIN:", bbox.min);
+    check_marker(";FLMAX:", bbox.max);
+
+    if (feature == "PA pattern") {
+        // The existing calibration placeholders inset the configured bed by 25 mm.
+        CHECK_THAT(bbox.min.x(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.min.y(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.max.x(), Catch::Matchers::WithinAbs(75., 1e-3));
+        CHECK_THAT(bbox.max.y(), Catch::Matchers::WithinAbs(75., 1e-3));
+    } else if (feature == "PA line") {
+        CHECK_THAT(bbox.min.y(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.max.y(), Catch::Matchers::WithinAbs(75., 1e-3));
+        CHECK(bbox.size().x() > 10.);
+    } else {
+        // Check the actual first-layer extrusion endpoints, not the hull used to compute bbox.
+        // Require the requested feature to be present so an empty feature cannot pass.
+        bool found = false;
+        for (const auto& move : result.moves) {
+            if (move.type != EMoveType::Extrude || move.layer_id != 0)
+                continue;
+            const auto role = move.extrusion_role;
+            const bool matches = feature == "model" ? role == erExternalPerimeter :
+                                 feature == "skirt" ? role == erSkirt :
+                                 feature == "brim" ? role == erBrim :
+                                 feature == "support" ? is_support(role) : role == erWipeTower;
+            if (!matches)
+                continue;
+            found = true;
+            CHECK(move.position.x() >= bbox.min.x() - 0.05);
+            CHECK(move.position.y() >= bbox.min.y() - 0.05);
+            CHECK(move.position.x() <= bbox.max.x() + 0.05);
+            CHECK(move.position.y() <= bbox.max.y() + 0.05);
+        }
+        REQUIRE(found);
+        if (feature == "model")
+            CHECK_THAT(bbox.size().x(), Catch::Matchers::WithinAbs(10., 0.05));
+        else
+            CHECK(bbox.size().x() > 10.);
+    }
+}
+
+TEST_CASE("First-layer bounds survive replay and assignment but not reset", "[GCode][Regression]")
+{
+    Print print;
+    Model model;
+    Test::init_print({Test::cube(10)}, print, model, {
+        { "skirt_loops", 0 }, { "brim_type", "no_brim" },
+    });
+    ScopedTemporaryFile temp(".gcode");
+    print.process();
+    GCodeProcessorResult result;
+    print.export_gcode(temp.string(), &result);
+    REQUIRE(result.first_layer_print_bbox.has_value());
+    const BoundingBoxf expected = *result.first_layer_print_bbox;
+    print.export_gcode_from_previous_file(temp.string(), &result);
+
+    GCodeProcessorResult copy;
+    copy = result;
+    GCodeProcessorResult moved;
+    moved = std::move(copy);
+    REQUIRE(moved.first_layer_print_bbox.has_value());
+    CHECK_THAT(moved.first_layer_print_bbox->min.x(), Catch::Matchers::WithinAbs(expected.min.x(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->min.y(), Catch::Matchers::WithinAbs(expected.min.y(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->max.x(), Catch::Matchers::WithinAbs(expected.max.x(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->max.y(), Catch::Matchers::WithinAbs(expected.max.y(), 1e-9));
+    moved.reset();
+    CHECK_FALSE(moved.first_layer_print_bbox.has_value());
+}
+
+// The small support perimeter settings change the speed of supports, which belong to the object, so an object's own
+// values apply to its supports.
+TEST_CASE("An object's small support perimeter settings set the speed of its supports", "[GCode]")
+{
+    // A raft under a 20 mm cube is all support. The print leaves small support perimeters off. The object counts every
+    // support extrusion as small, since 2π × 1000 mm is far longer than any of them, and prints it at 7 mm/s instead of
+    // the 40 mm/s support speed. Cooling, the volumetric limit, volumetric speeds and support ironing would change the
+    // speed or the extrusions on their own, so they are off.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "raft_layers",                       3 },
+        { "layer_height",                      0.2 },
+        { "initial_layer_print_height",        0.2 },
+        { "support_speed",                     "40" },
+        { "support_interface_speed",           "40" },
+        { "small_support_perimeter_threshold", "0" },
+        { "small_support_perimeter_speed",     "20" },
+        { "slow_down_for_layer_cooling",       "0" },
+        { "slow_down_layers",                  0 },
+        { "filament_max_volumetric_speed",     "100" },
+        { "enable_volumetric_speeds",          0 },
+        { "support_ironing",                   0 },
+        { "skirt_loops",                       0 },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(20) }, config,
+        { { { "small_support_perimeter_threshold", "1000" }, { "small_support_perimeter_speed", "7" } } });
+
+    // The first layer prints at the first layer speeds, so the support extrusions above it are the ones to check.
+    std::vector<double> feed_rates;
+    bool support = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
+            support = comment.find("Support") != std::string_view::npos;
+        if (support && line.extruding(self) && line.dist_XY(self) > 0. && self.z() > 0.21)
+            feed_rates.push_back(line.new_F(self));
+    });
+
+    REQUIRE(! feed_rates.empty());
+    for (const double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
 }

@@ -1,0 +1,16 @@
+{
+  "type": "filament",
+  "name": "Namma N-PLA @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
+  "inherits": "fdm_filament_pla",
+  "from": "system",
+  "setting_id": "kxfYSvlzTMZSyvw4",
+  "filament_id": "OF3rC5ik",
+  "instantiation": "true",
+  "pressure_advance": ["0"],
+  "filament_max_volumetric_speed": ["75"],
+  "compatible_printers": ["Namma EVA 1000 - 3DF09 - 1.2 nozzle"],
+  "filament_diameter": ["2.85"],
+  "filament_retraction_length": ["0.7"],
+  "filament_z_hop": ["0.4"],
+  "filament_retract_lift_enforce": ["All Surfaces"]
+}

@@ -8,9 +8,11 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 
+#include <boost/filesystem/path.hpp>
 #include <boost/nowide/filesystem.hpp>
 
 #include "catch2/interfaces/catch_interfaces_reporter.hpp"
+#include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/Http.hpp"
 
 namespace {
@@ -19,12 +21,19 @@ namespace {
 // (boost::nowide::nowide_filesystem() in OrcaSlicer.cpp). The plugin and script code relies on
 // it, and without it Windows reads a path in the ANSI code page, which a machine set to UTF-8
 // hides and a non-ASCII path on any other breaks.
+// Also points resources_dir() at the repository's resources, as the app points it at its own before
+// anything reads them, so what is built once from them, such as the preferences table's environment
+// images, is built as in the app. A test that needs other resources sets them for its own duration.
 class AppPathConversion final : public Catch::EventListenerBase
 {
 public:
     using Catch::EventListenerBase::EventListenerBase;
 
-    void testRunStarting(const Catch::TestRunInfo&) override { boost::nowide::nowide_filesystem(); }
+    void testRunStarting(const Catch::TestRunInfo&) override
+    {
+        boost::nowide::nowide_filesystem();
+        Slic3r::set_resources_dir(boost::filesystem::path(PROFILES_DIR).parent_path().string());
+    }
 };
 
 // Finalizes the embedded interpreter once, after the last test case, and never between cases.

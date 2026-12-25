@@ -1,5 +1,6 @@
 #include <sstream>
 #include "SpiralVase.hpp"
+#include "GCodeProcessor.hpp"
 #include "libslic3r/libslic3r.h"
 #include <algorithm>
 #include <cstddef>
@@ -151,6 +152,7 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
     bool smooth_spiral = m_smooth_spiral;
     std::string new_gcode;
     std::string transition_gcode;
+    std::string pending_profile;
     float max_xy_dist_for_smoothing = m_max_xy_smoothing;
     //FIXME Tapering of the transition layer only works reliably with relative extruder distances.
     // For absolute extruder distances it will be switched off.
@@ -173,8 +175,19 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
     float pending_travel_y = 0.f;
     float pending_travel_length = 0.f;
     SpiralVase::SpiralPoint last_point = previous_layer != NULL && previous_layer->size() >0? previous_layer->at(previous_layer->size()-1): SpiralVase::SpiralPoint(0,0);
-    m_reader.parse_buffer(gcode, [&new_gcode, &z, total_layer_length, layer_height, transition_in, &len, &current_layer, &previous_layer, &transition_gcode, transition_out, smooth_spiral, &max_xy_dist_for_smoothing, &last_point, starting_flowrate, finishing_flowrate, min_segment_length, xyz_digits, e_digits, skip_travel_moves, filter_short_extrusions, connect_skipped_travels, &has_pending_travel, &pending_travel_x, &pending_travel_y, &pending_travel_length]
+    m_reader.parse_buffer(gcode, [&new_gcode, &z, total_layer_length, layer_height, transition_in, &len, &current_layer, &previous_layer, &transition_gcode, transition_out, smooth_spiral, &max_xy_dist_for_smoothing, &last_point, starting_flowrate, finishing_flowrate, min_segment_length, xyz_digits, e_digits, skip_travel_moves, filter_short_extrusions, connect_skipped_travels, &has_pending_travel, &pending_travel_x, &pending_travel_y, &pending_travel_length, &pending_profile]
         (GCodeReader &reader, GCodeReader::GCodeLine line) {
+        // A range spiral inserts a connecting extrusion before the first printed move.
+        // Keep all chunks of that move's profile with it, even across a feedrate change.
+        using Tag = GCodeProcessor::ETags;
+        if (has_pending_travel && !line.raw().empty() && line.raw().front() == ';' &&
+            (line.comment().find(GCodeProcessor::reserved_tag(Tag::Overhang_Line, false)) == 0 ||
+             line.comment().find(GCodeProcessor::reserved_tag(Tag::Overhang_Line, true)) == 0)) {
+            pending_profile += line.raw() + '\n';
+            if (transition_out)
+                transition_gcode += line.raw() + '\n';
+            return;
+        }
         // A move in relative positioning, from custom G-code, is left as it is: the spiral writes absolute coordinates.
         if (line.cmd_is("G1") && reader.relative_xyz()) {
             new_gcode += line.raw() + '\n';
@@ -182,8 +195,10 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
         }
         if (line.cmd_is("G1")) {
             // Orca: Filter out retractions at layer change
-            if (line.retracting(reader) || (filter_short_extrusions && line.extruding(reader) && line.dist_XY(reader) < min_segment_length))
+            if (line.retracting(reader) || (filter_short_extrusions && line.extruding(reader) && line.dist_XY(reader) < min_segment_length)) {
+                pending_profile.clear();
                 return;
+            }
             if (line.has(E) && !(line.has_x() || line.has_y() || line.has_z()))
                 return;
             if (line.has_z() && !(line.has_x() || line.has_y())) {
@@ -205,7 +220,15 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
                             bridge_line.set(Y, pending_travel_y, xyz_digits);
                             bridge_line.set(E, bridge_e, e_digits);
                             bridge_line.set(Z, z + bridge_factor * layer_height, xyz_digits);
-                            new_gcode += bridge_line.raw() + '\n';
+                            // The connector is a copy of the move, but its geometry has no local profile.
+                            std::string bridge = bridge_line.raw();
+                            const size_t marker = bridge.rfind(';');
+                            if (marker != std::string::npos &&
+                                GCodeProcessor::has_inline_tag(bridge.substr(marker + 1), Tag::Overhang_Line_Apply))
+                                bridge.erase(marker);
+                            new_gcode += bridge + '\n';
+                            new_gcode += pending_profile;
+                            pending_profile.clear();
                             has_pending_travel = false;
                         }
                         len += dist_XY;

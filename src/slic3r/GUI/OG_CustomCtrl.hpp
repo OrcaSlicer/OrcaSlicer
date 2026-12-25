@@ -93,6 +93,9 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
         bool is_visible             { true };
         bool is_focused             { false };
 
+        // Height of each stacked row of a split multi-option line, 0 on every other line.
+        wxCoord split_row_height    { 0 };
+
         CtrlLine(   wxCoord         height,
                     OG_CustomCtrl*  ctrl,
                     const Line&     og_line,
@@ -104,6 +107,13 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
         void    correct_items_positions();
         void    msw_rescale();
         void    update_visibility(ConfigOptionMode mode);
+        // Sizes the stacked rows from the tallest field, so they keep the spacing of single-option
+        // lines whatever height the platform gives the fields. Fields created later are picked up
+        // by correct_items_positions().
+        void    update_split_rows();
+        // Height of the band a split line centres its sub-labels and side text in: one stacked row
+        // on a multi-option line, the line less (m_v_gap - m_v_gap2) on a single-option one.
+        wxCoord split_row() const { return split_row_height > 0 ? split_row_height : height - ctrl->m_v_gap + ctrl->m_v_gap2; }
 
         void render_separator(wxDC& dc, wxCoord v_pos);
 

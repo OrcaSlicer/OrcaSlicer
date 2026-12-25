@@ -244,8 +244,10 @@ void PrintJob::process(Ctl &ctl)
     params.username = m_agent->default_lan_username();
     params.password = m_access_code;
 
-    // check access code and ip address
-    if (this->connection_type == "lan" && m_print_type == "from_normal") {
+    // check access code and ip address. Agents that upload over HTTP validate the
+    // credentials on the real transfer, so the dummy "verify_job" upload would only
+    // leave a stray file on the printer.
+    if (this->connection_type == "lan" && m_print_type == "from_normal" && m_agent->requires_upload_check()) {
         bool emmc_ok = false;
         bool ftp_ok = false;
         if (could_emmc_print) {

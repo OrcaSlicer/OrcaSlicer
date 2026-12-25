@@ -84,9 +84,14 @@ PhysicalPrinterDialog::PhysicalPrinterDialog(wxWindow* parent) :
     // input the preset name
     Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
     m_presets = tab->get_presets();
-    const Preset &sel_preset  = m_presets->get_selected_preset();
-    std::string suffix = _u8L_CONTEXT(L_CONTEXT("Copy", "PresetName"), "PresetName");
-    std::string   preset_name = sel_preset.is_default ? _u8L("Untitled") : sel_preset.is_system ? (boost::format(("%1% - %2%")) % sel_preset.name % suffix).str() : sel_preset.name;
+    const Preset &sel_preset = m_presets->get_selected_preset();
+    std::string preset_name = sel_preset.is_from_bundle() ? get_preset_bare_name(sel_preset.name) : sel_preset.name;
+    if (sel_preset.is_default) {
+        preset_name = _u8L("Untitled");
+    } else if (!sel_preset.can_overwrite()) {
+        const std::string suffix = _u8L_CONTEXT(L_CONTEXT("Copy", "PresetName"), "PresetName");
+        preset_name = (boost::format("%1% - %2%") % preset_name % suffix).str();
+    }
 
     auto input_sizer = new wxBoxSizer(wxVERTICAL);
 

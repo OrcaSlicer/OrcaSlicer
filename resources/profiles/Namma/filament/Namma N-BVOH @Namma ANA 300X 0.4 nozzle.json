@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-BVOH @Namma ANA 300X 0.4 nozzle",
+  "renamed_from": "Namma N-BVOH @Namma ANA 300 0.4 nozzle",
+  "inherits": "Namma N-BVOH @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "8GRgs5AFQ9RuX3HA",
+  "filament_id": "OFyWQw0o",
+  "instantiation": "true",
+  "pressure_advance": ["0.03"],
+  "compatible_printers": ["Namma ANA 300X 0.4 nozzle", "Namma ANA 300G 0.4 nozzle", "Namma Lucy 300Y 0.4 nozzle", "Namma ANA 300X 0.4 nozzle - COPY MODE", "Namma ANA 300X 0.4 nozzle - MIRROR MODE"]
+}

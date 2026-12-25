@@ -1,0 +1,40 @@
+name: Auto-close issues
+description: Auto-closes duplicate issues and issues orcamon could not reproduce when nobody objects within 3 days, and issues orcamon needs more information on when it doesn't arrive within 7 days
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only list the issues it would close
+        type: boolean
+        default: false
+
+jobs:
+  auto-close-issues:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Test the rules before closing anything
+        run: bun test scripts/auto-close-issues.test.ts
+
+      - name: Auto-close issues
+        run: bun run scripts/auto-close-issues.ts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPOSITORY_NAME: ${{ github.event.repository.name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          STATSIG_API_KEY: ${{ secrets.STATSIG_API_KEY }}

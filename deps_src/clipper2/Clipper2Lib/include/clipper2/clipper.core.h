@@ -16,14 +16,34 @@
 #include <string>
 #include <iostream>
 #include <algorithm>
+#include <iterator>
 #include <numeric>
 #include <cmath>
 
-#ifdef USINGZ
-namespace Clipper2Lib_Z {
+// Fusing a * b + c into one rounding moves values that are then rounded to integers, so the
+// output would depend on the compiler and target. Clang fuses by default wherever FMA exists, so
+// this starts each library source and each inline function that multiplies and adds doubles, and
+// Sqr, whose callers add its products. GCC has no pragma for it, so GCC builds need
+// -ffp-contract=off, which the CMake targets and pkg-config files pass on. MSVC only fuses with
+// /fp:contract or /fp:fast.
+#if defined(__clang__)
+#define CLIPPER2_NO_FP_CONTRACT _Pragma("clang fp contract(off)")
 #else
-namespace Clipper2Lib {
+#define CLIPPER2_NO_FP_CONTRACT
 #endif
+
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC)
+#include <emmintrin.h>
+#elif defined(_MSC_VER) && !defined(__clang__) && defined(_M_ARM64)
+#include <arm64_neon.h>
+#endif
+
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_ARM64)) && !defined(_M_ARM64EC)
+#include <intrin.h>
+#endif
+
+namespace Clipper2Lib
+{
 
 #if (defined(__cpp_exceptions) && __cpp_exceptions) || (defined(__EXCEPTIONS) && __EXCEPTIONS)
 
@@ -141,7 +161,7 @@ namespace Clipper2Lib {
       }
     }
 
-    explicit Point() : x(0), y(0), z(0) {};
+    explicit Point() : x(0), y(0), z(0) {}
 
     template <typename T2>
     Point(const T2 x_, const T2 y_, const z_type z_ = 0)
@@ -193,7 +213,7 @@ namespace Clipper2Lib {
       }
     }
 
-    explicit Point() : x(0), y(0) {};
+    explicit Point() : x(0), y(0) {}
 
     template <typename T2>
     Point(const T2 x_, const T2 y_) { Init(x_, y_); }
@@ -370,13 +390,13 @@ namespace Clipper2Lib {
       bottom *= scale;
     }
 
-    bool IsEmpty() const { return bottom <= top || right <= left; };
+    bool IsEmpty() const { return bottom <= top || right <= left; }
 
     bool Intersects(const Rect<T>& rec) const
     {
       return ((std::max)(left, rec.left) <= (std::min)(right, rec.right)) &&
         ((std::max)(top, rec.top) <= (std::min)(bottom, rec.bottom));
-    };
+    }
 
     bool operator==(const Rect<T>& other) const {
       return left == other.left && right == other.right &&
@@ -613,6 +633,7 @@ namespace Clipper2Lib {
   template<typename T>
   inline double Sqr(T val)
   {
+    CLIPPER2_NO_FP_CONTRACT
     return static_cast<double>(val) * static_cast<double>(val);
   }
 
@@ -697,6 +718,21 @@ namespace Clipper2Lib {
     CheckPrecisionRange(precision, error_code);
   }
 
+  // Rounds like std::nearbyint in the current rounding mode, for val within the int64_t range. The
+  // intrinsics may raise FE_INEXACT, and compilers may move them across fesetround calls.
+  inline int64_t RoundToInt64(double val)
+  {
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC)
+    // std::nearbyint is a library call here unless SSE4.1 is enabled
+    return _mm_cvtsd_si64(_mm_set_sd(val));
+#elif defined(_MSC_VER) && !defined(__clang__) && defined(_M_ARM64)
+    // MSVC calls the CRT for std::nearbyint, where GCC and Clang emit FRINTI
+    return static_cast<int64_t>(vget_lane_f64(vrndi_f64(vdup_n_f64(val)), 0));
+#else
+    return static_cast<int64_t>(std::nearbyint(val));
+#endif
+  }
+
   inline int TriSign(int64_t x) // returns 0, 1 or -1
   {
     return (x > 0) - (x < 0); 
@@ -710,7 +746,7 @@ namespace Clipper2Lib {
     bool operator==(const UInt128Struct& other) const
     {
       return lo == other.lo && hi == other.hi;
-    };
+    }
 
   };
 
@@ -726,65 +762,68 @@ namespace Clipper2Lib {
     return { uint64_t(lo(x3) << 32 | lo(x1)), uint64_t(hi(a) * hi(b) + hi(x2) + hi(x3)) };
   }
 
+  // The signed 128 bit product a * b, split so that (hi, lo) pairs order like the products
+  struct Int128Parts
+  {
+    int64_t hi;
+    uint64_t lo;
+  };
+
+  inline Int128Parts MultiplyInt64(int64_t a, int64_t b)
+  {
+#if defined(__SIZEOF_INT128__)
+    const __int128_t p = static_cast<__int128_t>(a) * b;
+    return { static_cast<int64_t>(p >> 64), static_cast<uint64_t>(p) };
+#elif defined(_MSC_VER) && defined(_M_X64) && !defined(_M_ARM64EC)
+    // MSVC has no 128 bit integer type, but IMUL gives the full product
+    int64_t hi;
+    const int64_t lo = _mul128(a, b, &hi);
+    return { hi, static_cast<uint64_t>(lo) };
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+    // SMULH gives the high half, and the low half is the same for signed and unsigned operands
+    return { __mulh(a, b), static_cast<uint64_t>(a) * static_cast<uint64_t>(b) };
+#else
+    // a negative operand read as unsigned adds 2^64 to it, so the other operand comes off the high half
+    const UInt128Struct p = MultiplyUInt64(static_cast<uint64_t>(a), static_cast<uint64_t>(b));
+    uint64_t hi = p.hi;
+
+    if (a < 0) hi -= static_cast<uint64_t>(b);
+
+    if (b < 0) hi -= static_cast<uint64_t>(a);
+
+    return { static_cast<int64_t>(hi), p.lo };
+#endif
+  }
+
+  // returns 1, 0 or -1 as a * b is greater than, equal to or less than c * d
+  inline int CompareProducts(int64_t a, int64_t b, int64_t c, int64_t d)
+  {
+#if defined(__SIZEOF_INT128__)
+    // GCC and Clang compare whole __int128 values faster than the split halves
+    const __int128_t ab = static_cast<__int128_t>(a) * b;
+    const __int128_t cd = static_cast<__int128_t>(c) * d;
+    return (ab > cd) ? 1 : (ab < cd) ? -1 : 0;
+#else
+    const Int128Parts ab = MultiplyInt64(a, b);
+    const Int128Parts cd = MultiplyInt64(c, d);
+
+    if (ab.hi != cd.hi) return (ab.hi > cd.hi) ? 1 : -1;
+
+    return (ab.lo > cd.lo) ? 1 : (ab.lo < cd.lo) ? -1 : 0;
+#endif
+  }
+
   // returns true if (and only if) a * b == c * d
   inline bool ProductsAreEqual(int64_t a, int64_t b, int64_t c, int64_t d)
   {
-#if (defined(__clang__) || defined(__GNUC__)) && UINTPTR_MAX >= UINT64_MAX
-    const auto ab = static_cast<__int128_t>(a) * static_cast<__int128_t>(b);
-    const auto cd = static_cast<__int128_t>(c) * static_cast<__int128_t>(d);
-    return ab == cd;
-#else
-    // nb: unsigned values needed for calculating overflow carry
-    const auto abs_a = static_cast<uint64_t>(std::abs(a));
-    const auto abs_b = static_cast<uint64_t>(std::abs(b));
-    const auto abs_c = static_cast<uint64_t>(std::abs(c));
-    const auto abs_d = static_cast<uint64_t>(std::abs(d));
-
-    const auto ab = MultiplyUInt64(abs_a, abs_b);
-    const auto cd = MultiplyUInt64(abs_c, abs_d);
-
-    // nb: it's important to differentiate 0 values here from other values
-    const auto sign_ab = TriSign(a) * TriSign(b);
-    const auto sign_cd = TriSign(c) * TriSign(d);
-
-    return ab == cd && sign_ab == sign_cd;
-#endif
+    return CompareProducts(a, b, c, d) == 0;
   }
 
   template <typename T>
   inline int CrossProductSign(const Point<T>& pt1, const Point<T>& pt2, const Point<T>& pt3)
   {
-    const auto a = pt2.x - pt1.x;
-    const auto b = pt3.y - pt2.y;
-    const auto c = pt2.y - pt1.y;
-    const auto d = pt3.x - pt2.x;
-
-#if (defined(__clang__) || defined(__GNUC__)) && UINTPTR_MAX >= UINT64_MAX
-    const auto ab = static_cast<__int128_t>(a) * static_cast<__int128_t>(b);
-    const auto cd = static_cast<__int128_t>(c) * static_cast<__int128_t>(d);
-    if (ab > cd) return 1;
-    else if (ab < cd) return -1;
-    else return 0;
-#else
-    const auto ab = MultiplyUInt64(std::abs(a), std::abs(b));
-    const auto cd = MultiplyUInt64(std::abs(c), std::abs(d));
-
-    const auto sign_ab = TriSign(a) * TriSign(b);
-    const auto sign_cd = TriSign(c) * TriSign(d);
-
-    if (sign_ab == sign_cd)
-    {
-      int result;
-      if (ab.hi == cd.hi)
-      {
-        if (ab.lo == cd.lo) return 0;
-        result = (ab.lo > cd.lo) ? 1 : -1;
-      }
-      else result = (ab.hi > cd.hi) ? 1 : -1;
-      return (sign_ab > 0) ? result : -result;
-    }
-    return (sign_ab > sign_cd) ? 1 : -1;
-#endif
+    return CompareProducts(static_cast<int64_t>(pt2.x - pt1.x), static_cast<int64_t>(pt3.y - pt2.y),
+      static_cast<int64_t>(pt2.y - pt1.y), static_cast<int64_t>(pt3.x - pt2.x));
   }
 
   template <typename T>
@@ -803,6 +842,7 @@ namespace Clipper2Lib {
 
   template <typename T>
   inline double CrossProduct(const Point<T>& pt1, const Point<T>& pt2, const Point<T>& pt3) {
+    CLIPPER2_NO_FP_CONTRACT
     return (static_cast<double>(pt2.x - pt1.x) * static_cast<double>(pt3.y -
       pt2.y) - static_cast<double>(pt2.y - pt1.y) * static_cast<double>(pt3.x - pt2.x));
   }
@@ -810,11 +850,13 @@ namespace Clipper2Lib {
   template <typename T>
   inline double CrossProduct(const Point<T>& vec1, const Point<T>& vec2)
   {
+    CLIPPER2_NO_FP_CONTRACT
     return static_cast<double>(vec1.y * vec2.x) - static_cast<double>(vec2.y * vec1.x);
   }
 
   template <typename T>
   inline double DotProduct(const Point<T>& pt1, const Point<T>& pt2, const Point<T>& pt3) {
+    CLIPPER2_NO_FP_CONTRACT
     return (static_cast<double>(pt2.x - pt1.x) * static_cast<double>(pt3.x - pt2.x) +
       static_cast<double>(pt2.y - pt1.y) * static_cast<double>(pt3.y - pt2.y));
   }
@@ -822,6 +864,7 @@ namespace Clipper2Lib {
   template <typename T>
   inline double DotProduct(const Point<T>& vec1, const Point<T>& vec2)
   {
+    CLIPPER2_NO_FP_CONTRACT
     return static_cast<double>(vec1.x * vec2.x) + static_cast<double>(vec1.y * vec2.y);
   }
 
@@ -835,6 +878,7 @@ namespace Clipper2Lib {
   inline double PerpendicDistFromLineSqrd(const Point<T>& pt,
     const Point<T>& line1, const Point<T>& line2)
   {
+    CLIPPER2_NO_FP_CONTRACT
     //perpendicular distance of point (x³,y³) = (Ax³ + By³ + C)/Sqrt(A² + B²)
     //see https://en.wikipedia.org/wiki/Perpendicular_distance
     double a = static_cast<double>(pt.x - line1.x);
@@ -848,6 +892,7 @@ namespace Clipper2Lib {
   template <typename T>
   inline double Area(const Path<T>& path)
   {
+    CLIPPER2_NO_FP_CONTRACT
     size_t cnt = path.size();
     if (cnt < 3) return 0.0;
     double a = 0.0;
@@ -887,95 +932,249 @@ namespace Clipper2Lib {
     return Area<T>(poly) >= 0;
   }
 
+#if defined(CLIPPER2_HI_PRECISION) && CLIPPER2_HI_PRECISION
+  // the exact sign of (b - a) x (d - c) for floating point coordinates, after Shewchuk's
+  // "Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates",
+  // barring overflow of the differences. It is exact while the nonzero coordinates are within
+  // a factor of 2^480 of each other in double, and further in a wider long double. Beyond that
+  // a scaled product can underflow, though GetLineIntersectPt still clamps to seg1's bounds.
+  template <typename T>
+  inline int CrossProductSignExact(const Point<T>& a, const Point<T>& b,
+    const Point<T>& c, const Point<T>& d)
+  {
+    CLIPPER2_NO_FP_CONTRACT
+    static_assert(std::is_floating_point_v<T>);
+    // float is promoted to double, while long double keeps its own precision
+    using F = std::common_type_t<T, double>;
+
+    // each difference is split into its rounded value and that value's error
+    auto two_diff = [](F p, F q, F* r)
+    {
+      r[0] = p - q;
+      const F q_virt = p - r[0];
+      r[1] = (p - (r[0] + q_virt)) + (q_virt - q);
+    };
+    F ux[2], uy[2], vx[2], vy[2];
+    two_diff(b.x, a.x, ux);
+    two_diff(b.y, a.y, uy);
+    two_diff(d.x, c.x, vx);
+    two_diff(d.y, c.y, vy);
+    const F u_max = (std::max)(std::fabs(ux[0]), std::fabs(uy[0]));
+    const F v_max = (std::max)(std::fabs(vx[0]), std::fabs(vy[0]));
+
+    if (u_max == 0 || v_max == 0) return 0;
+
+    // scaling each vector by a power of two keeps the sign, and keeps the products of short
+    // vectors from underflowing
+    const int u_exp = std::ilogb(u_max);
+    const int v_exp = std::ilogb(v_max);
+
+    for (int i = 0; i < 2; ++i)
+    {
+      ux[i] = std::ldexp(ux[i], -u_exp);
+      uy[i] = std::ldexp(uy[i], -u_exp);
+      vx[i] = std::ldexp(vx[i], -v_exp);
+      vy[i] = std::ldexp(vy[i], -v_exp);
+    }
+
+    const F left = ux[0] * vy[0];
+    const F right = uy[0] * vx[0];
+    const F det = left - right;
+    constexpr F eps = std::numeric_limits<F>::epsilon() / 2;
+    const F detsum = std::fabs(left) + std::fabs(right);
+
+    // the rounded result decides unless it is within its error bound, which only holds when
+    // the products haven't underflowed
+    if (detsum >= (std::numeric_limits<F>::min)() / eps)
+    {
+      const F bound = (3 + 16 * eps) * eps * detsum;
+
+      if (det > bound) return 1;
+
+      if (det < -bound) return -1;
+    }
+
+    // otherwise the products are split with fma and summed without loss into an expansion
+    // whose largest part has the sign
+    F sum[16];
+    int len = 0;
+    auto grow = [&](F q)
+    {
+      int k = 0;
+
+      for (int i = 0; i < len; ++i)
+      {
+        const F s = q + sum[i];
+        const F s_virt = s - q;
+        const F err = (q - (s - s_virt)) + (sum[i] - s_virt);
+        q = s;
+
+        if (err != 0) sum[k++] = err;
+      }
+
+      if (q != 0) sum[k++] = q;
+
+      len = k;
+    };
+
+    for (int i = 0; i < 2; ++i)
+    {
+      for (int j = 0; j < 2; ++j)
+      {
+        const F p = ux[i] * vy[j];
+        const F q = -uy[i] * vx[j];
+        grow(p);
+        grow(std::fma(ux[i], vy[j], -p));
+        grow(q);
+        grow(std::fma(-uy[i], vx[j], -q));
+      }
+    }
+
+    if (len == 0) return 0;
+
+    return sum[len - 1] > 0 ? 1 : -1;
+  }
+#endif
+
   // GetLineIntersectPt - a 'true' result is non-parallel. The 'ip' will also
   // be constrained to seg1. However, it's possible that 'ip' won't be inside
   // seg2, even when 'ip' hasn't been constrained (ie 'ip' is inside seg1).
 
-#if CLIPPER2_HI_PRECISION
-  // caution: this will compromise performance
-  // https://github.com/AngusJohnson/Clipper2/issues/317#issuecomment-1314023253
-  // See also CPP/BenchMark/GetIntersectPtBenchmark.cpp
-  #define CC_MIN(x,y) ((x)>(y)?(y):(x))
-  #define CC_MAX(x,y) ((x)<(y)?(y):(x))
   template<typename T>
-  inline bool GetLineIntersectPt(const Point<T>& ln1a, const Point<T>& ln1b,
-    const Point<T>& ln2a, const Point<T>& ln2b, Point<T>& ip)
+  inline bool GetLineIntersectPt(const Point<T>& seg1a, const Point<T>& seg1b,
+    const Point<T>& seg2a, const Point<T>& seg2b, Point<T>& ip)
   {
-    double ln1dy = static_cast<double>(ln1b.y - ln1a.y);
-    double ln1dx = static_cast<double>(ln1a.x - ln1b.x);
-    double ln2dy = static_cast<double>(ln2b.y - ln2a.y);
-    double ln2dx = static_cast<double>(ln2a.x - ln2b.x);
-    double det = (ln2dy * ln1dx) - (ln1dy * ln2dx);
-    if (det == 0.0) return false;
-    T bb0minx = CC_MIN(ln1a.x, ln1b.x);
-    T bb0miny = CC_MIN(ln1a.y, ln1b.y);
-    T bb0maxx = CC_MAX(ln1a.x, ln1b.x);
-    T bb0maxy = CC_MAX(ln1a.y, ln1b.y);
-    T bb1minx = CC_MIN(ln2a.x, ln2b.x);
-    T bb1miny = CC_MIN(ln2a.y, ln2b.y);
-    T bb1maxx = CC_MAX(ln2a.x, ln2b.x);
-    T bb1maxy = CC_MAX(ln2a.y, ln2b.y);
+    CLIPPER2_NO_FP_CONTRACT
+    // integer segments are evaluated from their bottom end, as the sweep does, so that
+    // a shared edge rounds to the same point whichever way round it is given
+    const bool rev1 = std::is_integral_v<T> &&
+      (seg1b.y > seg1a.y || (seg1b.y == seg1a.y && seg1b.x < seg1a.x));
+    const bool rev2 = std::is_integral_v<T> &&
+      (seg2b.y > seg2a.y || (seg2b.y == seg2a.y && seg2b.x < seg2a.x));
+    const Point<T>& ln1a = rev1 ? seg1b : seg1a;
+    const Point<T>& ln1b = rev1 ? seg1a : seg1b;
+    const Point<T>& ln2a = rev2 ? seg2b : seg2a;
+    const Point<T>& ln2b = rev2 ? seg2a : seg2b;
 
-    if constexpr (std::is_integral_v<T>)
+    // integers are widened to 64 bits so that narrower types can't overflow when subtracted
+    auto wide = [](T v)
     {
-      int64_t originx = (CC_MIN(bb0maxx, bb1maxx) + CC_MAX(bb0minx, bb1minx)) >> 1;
-      int64_t originy = (CC_MIN(bb0maxy, bb1maxy) + CC_MAX(bb0miny, bb1miny)) >> 1;
-      double ln0c = (ln1dy * static_cast<double>(ln1a.x - originx)) +
-        (ln1dx * static_cast<double>(ln1a.y - originy));
-      double ln1c = (ln2dy * static_cast<double>(ln2a.x - originx)) +
-        (ln2dx * static_cast<double>(ln2a.y - originy));
-      double hitx = ((ln1dx * ln1c) - (ln2dx * ln0c)) / det;
-      double hity = ((ln2dy * ln0c) - (ln1dy * ln1c)) / det;
+      if constexpr (std::is_integral_v<T>) return static_cast<int64_t>(v);
+      else return v;
+    };
 
-      ip.x = originx + (T)nearbyint(hitx);
-      ip.y = originy + (T)nearbyint(hity);
-    }
-    else
-    {
-      double originx = (CC_MIN(bb0maxx, bb1maxx) + CC_MAX(bb0minx, bb1minx)) / 2.0;
-      double originy = (CC_MIN(bb0maxy, bb1maxy) + CC_MAX(bb0miny, bb1miny)) / 2.0;
-      double ln0c = (ln1dy * static_cast<double>(ln1a.x - originx)) +
-        (ln1dx * static_cast<double>(ln1a.y - originy));
-      double ln1c = (ln2dy * static_cast<double>(ln2a.x - originx)) +
-        (ln2dx * static_cast<double>(ln2a.y - originy));
-      double hitx = ((ln1dx * ln1c) - (ln2dx * ln0c)) / det;
-      double hity = ((ln2dy * ln0c) - (ln1dy * ln1c)) / det;
-
-      ip.x = originx + static_cast<T>(hitx);
-      ip.y = originy + static_cast<T>(hity);
-    }
-#ifdef USINGZ
-    ip.z = 0;
-#endif
-    return true;
-}
-#else
-  template<typename T>
-  inline bool GetLineIntersectPt(const Point<T>& ln1a, const Point<T>& ln1b,
-    const Point<T>& ln2a, const Point<T>& ln2b, Point<T>& ip)
-  {
     // https://en.wikipedia.org/wiki/Line%E2%80%93line_intersection
-    double dx1 = static_cast<double>(ln1b.x - ln1a.x);
-    double dy1 = static_cast<double>(ln1b.y - ln1a.y);
-    double dx2 = static_cast<double>(ln2b.x - ln2a.x);
-    double dy2 = static_cast<double>(ln2b.y - ln2a.y);
+    double dx1 = static_cast<double>(wide(ln1b.x) - ln1a.x);
+    double dy1 = static_cast<double>(wide(ln1b.y) - ln1a.y);
+    double dx2 = static_cast<double>(wide(ln2b.x) - ln2a.x);
+    double dy2 = static_cast<double>(wide(ln2b.y) - ln2a.y);
 
     double det = dy1 * dx2 - dy2 * dx1;
     if (det == 0.0) return false;
-    double t = ((ln1a.x - ln2a.x) * dy2 - (ln1a.y - ln2a.y) * dx2) / det;
+#if defined(CLIPPER2_HI_PRECISION) && CLIPPER2_HI_PRECISION
+    // a rounded crossing near an end of seg1 can't tell which side of that end it is, but
+    // whether seg1's ends straddle seg2's line can be decided exactly
+    int side_a, side_b, heading;
+
+    if constexpr (std::is_integral_v<T>)
+    {
+      // in 64 bits, so that narrower types can't overflow
+      const Point64 a1(ln1a), b1(ln1b), a2(ln2a), b2(ln2b);
+      side_a = CrossProductSign(a2, b2, a1);
+      side_b = CrossProductSign(a2, b2, b1);
+      heading = CrossProductSign(a1, b1, Point64(b1.x + b2.x - a2.x, b1.y + b2.y - a2.y));
+    }
+    else
+    {
+      side_a = CrossProductSignExact(ln2a, ln2b, ln2a, ln1a);
+      side_b = CrossProductSignExact(ln2a, ln2b, ln2a, ln1b);
+      heading = CrossProductSignExact(ln1a, ln1b, ln2a, ln2b);
+    }
+
+    // only whether 't' falls before, inside or beyond seg1 matters here
+    double t;
+
+    if (side_a == 0) t = 0.0;
+    else if (side_b == 0) t = 1.0;
+    else if (side_a != side_b) t = 0.5;
+    else
+    {
+      // with both ends on one side, the crossing lies beyond the end nearer seg2's line,
+      // which is ln1a when seg1 heads away from that line
+      t = (heading == -side_a) ? 0.0 : 1.0;
+    }
+
+#else
+    const double t = ((wide(ln1a.x) - ln2a.x) * dy2 - (wide(ln1a.y) - ln2a.y) * dx2) / det;
+#endif
     if (t <= 0.0) ip = ln1a;
     else if (t >= 1.0) ip = ln1b;
     else
     {
-      ip.x = static_cast<T>(ln1a.x + t * dx1);
-      ip.y = static_cast<T>(ln1a.y + t * dy1);
+#if defined(CLIPPER2_HI_PRECISION) && CLIPPER2_HI_PRECISION
+      // this compromises performance, see CPP/BenchMark/GetIntersectPtBenchmark.cpp and
+      // https://github.com/AngusJohnson/Clipper2/issues/317#issuecomment-1314023253
+      // The crossing is found relative to the middle of the segments' common extent,
+      // which limits the loss of precision with large coordinates.
+      auto mid = [](T lo, T hi)
+      {
+        if constexpr (std::is_integral_v<T>) return (static_cast<int64_t>(lo) + hi) >> 1;
+        else return (lo + hi) / 2.0;
+      };
+      const auto origin_x = mid((std::max)((std::min)(ln1a.x, ln1b.x), (std::min)(ln2a.x, ln2b.x)),
+        (std::min)((std::max)(ln1a.x, ln1b.x), (std::max)(ln2a.x, ln2b.x)));
+      const auto origin_y = mid((std::max)((std::min)(ln1a.y, ln1b.y), (std::min)(ln2a.y, ln2b.y)),
+        (std::min)((std::max)(ln1a.y, ln1b.y), (std::max)(ln2a.y, ln2b.y)));
+      const double c1 = dy1 * static_cast<double>(ln1a.x - origin_x) - dx1 * static_cast<double>(ln1a.y - origin_y);
+      const double c2 = dy2 * static_cast<double>(ln2a.x - origin_x) - dx2 * static_cast<double>(ln2a.y - origin_y);
+      const double hit_x = (dx2 * c1 - dx1 * c2) / det;
+      const double hit_y = (dy2 * c1 - dy1 * c2) / det;
+
+      // with huge coordinates the crossing of near parallel lines can be carried far outside
+      // seg1, so it's kept within seg1's bounds before it is converted
+      const T min_x = (std::min)(ln1a.x, ln1b.x);
+      const T max_x = (std::max)(ln1a.x, ln1b.x);
+      const T min_y = (std::min)(ln1a.y, ln1b.y);
+      const T max_y = (std::max)(ln1a.y, ln1b.y);
+      const double local_x = std::clamp(hit_x, static_cast<double>(min_x - origin_x),
+        static_cast<double>(max_x - origin_x));
+      const double local_y = std::clamp(hit_y, static_cast<double>(min_y - origin_y),
+        static_cast<double>(max_y - origin_y));
+
+      using O = std::remove_const_t<decltype(origin_x)>;
+
+      if constexpr (std::is_integral_v<T>)
+      {
+        ip.x = static_cast<T>(std::clamp<O>(origin_x + static_cast<O>(RoundToInt64(local_x)), min_x, max_x));
+        ip.y = static_cast<T>(std::clamp<O>(origin_y + static_cast<O>(RoundToInt64(local_y)), min_y, max_y));
+      }
+      else
+      {
+        ip.x = static_cast<T>(std::clamp<O>(origin_x + local_x, min_x, max_x));
+        ip.y = static_cast<T>(std::clamp<O>(origin_y + local_y, min_y, max_y));
+      }
+
+#else
+      // rounding rather than truncating toward zero keeps 'ip' within half a unit, and
+      // rounding the absolute value resolves an exact tie the same way for any segment
+      if constexpr (std::is_integral_v<T>)
+      {
+        ip.x = static_cast<T>(RoundToInt64(ln1a.x + t * dx1));
+        ip.y = static_cast<T>(RoundToInt64(ln1a.y + t * dy1));
+      }
+      else
+      {
+        ip.x = static_cast<T>(ln1a.x + t * dx1);
+        ip.y = static_cast<T>(ln1a.y + t * dy1);
+      }
+
+#endif
 #ifdef USINGZ
       ip.z = 0;
 #endif
     }
     return true;
   }
-#endif
 
   template<typename T>
   inline Point<T> TranslatePoint(const Point<T>& pt, double dx, double dy)
@@ -1008,6 +1207,7 @@ namespace Clipper2Lib {
   inline bool SegmentsIntersect(const Point64& seg1a, const Point64& seg1b,
     const Point64& seg2a, const Point64& seg2b, bool inclusive = false)
   {
+    CLIPPER2_NO_FP_CONTRACT
     double dy1 = static_cast<double>(seg1b.y - seg1a.y);
     double dx1 = static_cast<double>(seg1b.x - seg1a.x);
     double dy2 = static_cast<double>(seg2b.y - seg2a.y);
@@ -1053,6 +1253,7 @@ namespace Clipper2Lib {
   inline Point<T> GetClosestPointOnSegment(const Point<T>& offPt,
     const Point<T>& seg1, const Point<T>& seg2)
   {
+    CLIPPER2_NO_FP_CONTRACT
     if (seg1.x == seg2.x && seg1.y == seg2.y) return seg1;
     double dx = static_cast<double>(seg2.x - seg1.x);
     double dy = static_cast<double>(seg2.y - seg1.y);
@@ -1063,8 +1264,8 @@ namespace Clipper2Lib {
     if (q < 0) q = 0; else if (q > 1) q = 1;
     if constexpr (std::is_integral_v<T>)
       return Point<T>(
-        seg1.x + static_cast<T>(nearbyint(q * dx)),
-        seg1.y + static_cast<T>(nearbyint(q * dy)));
+        seg1.x + static_cast<T>(RoundToInt64(q * dx)),
+        seg1.y + static_cast<T>(RoundToInt64(q * dy)));
     else
       return Point<T>(
         seg1.x + static_cast<T>(q * dx),

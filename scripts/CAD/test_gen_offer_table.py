@@ -292,6 +292,24 @@ class Faults(unittest.TestCase):
         A["verbs"].append({"id": "nothing", "name": "Nothing", "slot": None})
         self.assertFault(A, "nothing", "neither a menu item, a handler (action) nor a tool block")
 
+    # --- creates_feature -------------------------------------------------------------------------
+
+    def test_a_command_that_creates_a_feature_ends_its_details_with_the_note_once(self):
+        b = block(details="Paints.", creates_feature=True)
+        self.assertEqual(json.loads(gen.doc_text(b))["details"], "Paints." + gen.CREATES_FEATURE_NOTE)
+        self.assertEqual(json.loads(gen.doc_text(block(details="Paints.")))["details"], "Paints.")
+        self.assertEqual(b["details"], "Paints.")   # the atlas's own block is not changed
+
+    def test_details_that_repeat_the_note_are_a_fault(self):
+        A = atlas()
+        entry(A, "paint")["tool"] = block(details="Paints." + gen.CREATES_FEATURE_NOTE, creates_feature=True)
+        self.assertFault(A, "paint", "details repeat the note")
+
+    def test_creates_feature_is_true_or_false(self):
+        A = atlas()
+        entry(A, "paint")["tool"] = block(creates_feature="yes")
+        self.assertFault(A, "paint", "creates_feature is true or false")
+
 
 if __name__ == "__main__":
     unittest.main()

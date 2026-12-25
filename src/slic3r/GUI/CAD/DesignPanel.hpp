@@ -25,6 +25,7 @@
 #include <optional>
 
 #include "libslic3r/CAD/CadDocument.hpp"
+#include "libslic3r/CAD/Quotes.hpp"
 #include "libslic3r/CAD/SketchImport.hpp"         // ImportRegions: Text and SVG outlines
 #include "slic3r/GUI/CAD/DesignInteraction.hpp"   // CadLevel: what one Esc press means
 #include "slic3r/GUI/AuiMgr.hpp"
@@ -142,11 +143,16 @@ public:
     // MCP hooks: let the MCP server's Design commands (Mcp/Tools/Design*.cpp) drive and
     // perceive the SAME kernel the GUI uses. Called only on the wx main thread.
     CadDocument& mcp_doc()        { return m_doc; }            // live document (read + mutate)
+    CadUndoRun&  mcp_undo_run()   { return m_mcp_undo_run; }   // the MCP undos in a row on m_doc's history
     // Refresh tree + viewport + status after a change; `ok` false says "Edit rejected: <m_doc.error>".
     void         mcp_after_change(bool ok = true) { after_tree_edit(ok); }
     // The name a card gives the feature it adds ("Extrude 3"), numbered on from the GUI's features.
     std::string  mcp_feature_name(const wxString& kind) { ++m_feature_counter; return feature_name(kind); }
     DesignCanvas* mcp_viewport()  { return m_viewport; }        // live sketch + 3D view
+    // The dimensions of the selected body (every body while none is selected) drawn over the viewport, as a drawing office
+    // draws them (design_show_dimensions). Returns whether they are shown now; the quotes counted are what is drawn.
+    // Refuses, drawing nothing, to show them where the design has no body.
+    bool mcp_show_dimensions(bool show, std::string& why, int* count = nullptr);
     // View state of body b that the recipe does not hold: whether its eye in the Bodies list is
     // on, and whether the Move gizmo, Place on Face or body_place placed it away from where the
     // recipe builds it (Commit and STEP export send it where it is shown).
@@ -633,6 +639,7 @@ private:
     bool       sketch_plane_pick_live() const;   // may a pick made now still open the sketch?
 
     CadDocument m_doc;
+    CadUndoRun  m_mcp_undo_run;   // counts the undos in a row of m_doc's history (Mcp::cad_undo_warnings)
     // While a card edits features[f], the model as it stood just before f, rebuilt, which the viewport's solid pick
     // reads: the feature reads its body indices and face and edge ids there. Null while no card edits a feature,
     // and for a datum's card, whose references are read in the finished model (for_each_body_ref()).
@@ -1072,6 +1079,12 @@ private:
     PlanePick m_plane_pick{PlanePick::None};         // which ref the next solid pick fills
     // Click-selected solid topology (whole/face/edge cycle): face id for up-to-face / dress-up.
     int               m_sel_solid_body{-1};   // which body the face/edge selection is on
+    // The quotes the viewport draws, read off the shapes once per rebuild or change of the selected body.
+    std::vector<Quotes::Quote> m_quote_cache;
+    uint64_t          m_quote_gen{0};
+    int               m_quote_body{-2};
+    size_t            m_quote_nbodies{0};
+    const std::vector<Quotes::Quote>& quotes_for_view();
     int               m_sel_solid_face{-1};
     int               m_sel_solid_edge{-1};
     // The picked edge set (Shift/Ctrl+click), m_sel_solid_edge last. Read through dressup_edges(),

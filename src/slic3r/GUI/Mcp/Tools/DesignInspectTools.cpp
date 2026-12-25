@@ -1,15 +1,18 @@
 // The place Design, its Inspect heading: body_describe, a body's faces and edges with their ids; measure;
-// body_mass_properties; body_section; body_compare, a body against a reference; and interference.
+// body_print_check, whether a body prints and where it overhangs; body_mass_properties; body_section;
+// body_compare, a body against a reference; and interference.
 // inspect_silent_forms() binds them to their tool blocks, and run_design_tool() (DesignTools.cpp) runs them behind the
 // Design commands' gate.
 
 #include "slic3r/GUI/Mcp/Tools/DesignCommon.hpp"
 #include "slic3r/GUI/Mcp/McpToolsDesign.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/Point.hpp"
 #include <stdexcept>
 #include <math.h>
 #include <TopAbs_ShapeEnum.hxx>
 
+#include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -28,9 +31,11 @@
 
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/CAD/DesignPanel.hpp"
+#include "slic3r/GUI/CAD/DesignCanvas.hpp"
 
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "libslic3r/CAD/GeometryEngine.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 
 #include <gp_Pln.hxx>
 #include <BRepAlgoAPI_Section.hxx>
@@ -110,6 +115,24 @@ const TopoDS_Shape& body_shape(const CadDocument& doc, const json& params)
 json body_describe(DesignPanel* panel, const json& params) { return cad_body_describe(panel->mcp_doc(), params); }
 
 json measure(DesignPanel* panel, const json& params) { return cad_measure(panel->mcp_doc(), params); }
+
+json print_check(DesignPanel* panel, const json& params)
+{
+    // Where the Move gizmo or body_place put the body, which is what Commit to Plate sends to print.
+    return cad_print_check(panel->mcp_doc(), params, panel->mcp_body_placement(params.value("body", 0)));
+}
+
+// design_show_dimensions: the viewport's dimension overlay shown or hidden. A view setting, not a step of the history.
+json show_dimensions(DesignPanel* panel, const json& params)
+{
+    const bool show = cad_flag_arg(params, "show", "design_show_dimensions", true);
+    DesignCanvas* vp = panel->mcp_viewport();
+    const bool was = vp != nullptr && vp->quotes_on();
+    std::string why;
+    int         quotes = 0;
+    if (!panel->mcp_show_dimensions(show, why, &quotes)) throw CadPrecondition(why);
+    return json{{"ok", true}, {"shown", show}, {"changed", show != was}, {"quotes", quotes}};
+}
 
 json body_mass_properties(DesignPanel* panel, const json& params)
 {
@@ -584,11 +607,53 @@ json cad_measure(const CadDocument& doc, const json& params)
     return r;
 }
 
+// Read-only, and on a copy of the body's mesh, so the document is never changed.
+json cad_print_check(const CadDocument& doc, const json& params, const Transform3d& placement)
+{
+    const int b = params.value("body", 0);
+    if (b < 0 || b >= int(doc.bodies.size()) || b >= int(doc.display_body_meshes.size()))
+        throw std::runtime_error("no body " + std::to_string(b));
+    const double ang = params.value("overhang_angle", 45.0);
+    TriangleMesh m   = doc.display_body_meshes[b];
+    m.transform(placement);
+    if (params.contains("rotate")) {
+        const json& r = params["rotate"];
+        if (!r.is_array() || r.size() != 3 || !r[0].is_number() || !r[1].is_number() || !r[2].is_number())
+            throw std::runtime_error("'rotate' is [rx, ry, rz] in degrees");
+        const double k = M_PI / 180.0;
+        const Vec3d  c = m.bounding_box().center();
+        Transform3d  t = Transform3d::Identity();
+        t.translate(c);
+        t.rotate(Eigen::AngleAxisd(r[2].get<double>() * k, Vec3d::UnitZ()) * Eigen::AngleAxisd(r[1].get<double>() * k, Vec3d::UnitY()) *
+                 Eigen::AngleAxisd(r[0].get<double>() * k, Vec3d::UnitX()));
+        t.translate(-c);
+        m.transform(t);
+    }
+    const PrintCheck::Report report = PrintCheck::check(doc.bodies[b].shape, m, ang);
+    json                     lv     = json::array();
+    for (const PrintCheck::Level& l : report.levels)
+        lv.push_back(json{{"z", l.z}, {"area_mm2", l.area}, {"min", {l.min.x(), l.min.y()}}, {"max", {l.max.x(), l.max.y()}}});
+    return json{{"body", b}, {"height_mm", report.height}, {"footprint_mm", {report.footprint.x(), report.footprint.y()}},
+                {"bed_contact_mm2", report.bed_contact}, {"overhang_mm2", report.overhang}, {"overhang_pct", report.overhang_pct},
+                {"overhang_angle", ang}, {"overhang_levels", lv}, {"solids", report.solids},
+                {"warnings", report.solids > 1 ? json::array({"the body is " + std::to_string(report.solids) + " disconnected solids"}) : json::array()}};
+}
+
+bool cad_flag_arg(const json& params, const char* name, const char* command, bool fallback)
+{
+    const json v = param(params, name);
+    if (v.is_null()) return fallback;
+    if (!v.is_boolean()) throw std::runtime_error(std::string(command) + ": " + name + " must be true or false");
+    return v.get<bool>();
+}
+
 void inspect_silent_forms(std::vector<SilentForm>& forms)
 {
     forms.insert(forms.end(), {
         {"body_describe",                body_describe},
         {"design_measure",               measure},
+        {"body_print_check",           print_check},
+        {"design_show_dimensions",       show_dimensions},
         {"body_mass_properties",         body_mass_properties},
         {"body_section",                 body_section},
         {"body_compare",                 body_compare},

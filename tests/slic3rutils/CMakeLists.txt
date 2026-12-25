@@ -11,6 +11,8 @@ add_executable(${_TEST_NAME}_tests
     test_creality_print.cpp
     test_dev_mapping.cpp
     test_dev_extruder_system.cpp
+    test_rack_hotend_slots.cpp
+    test_dev_nozzle_system.cpp
     test_device_access.cpp
     test_moonraker_printer_agent.cpp
     test_moonraker_filament_sources.cpp
@@ -22,6 +24,8 @@ add_executable(${_TEST_NAME}_tests
     test_filament_color_picker.cpp
     test_ams_materials_setting.cpp
     test_gcode_preview_colors.cpp
+    # The stops and colours of libvgcode's colour ranges, and the Overhang view's colours.
+    test_libvgcode_color_range.cpp
     # The reduced toolpath set's end bands, from libvgcode's layer table.
     test_libvgcode_layers.cpp
     # The vertex that stands for a role when the solid model takes the toolpaths' colours.
@@ -29,10 +33,12 @@ add_executable(${_TEST_NAME}_tests
     test_device_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp
+    test_media_ctrl3.cpp
     test_part_plate.cpp
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
     test_preview_frame_rate_monitor.cpp
+    test_job_worker.cpp
     test_lazy.cpp
     test_labeled_static_box.cpp
     test_mcp_activity_log.cpp
@@ -89,11 +95,16 @@ add_executable(${_TEST_NAME}_tests
     test_timelapse_codecs.cpp
     test_toolbar_layout.cpp
     test_file_url.cpp
+    test_small_area_infill_flow_compensation.cpp
+    test_hint_notification.cpp
+    test_gcode_viewer.cpp
     test_imgui_wrapper.cpp
     test_user_manager.cpp
     test_sequential_clearance.cpp
     test_object_list.cpp
     test_geometry_import.cpp
+    test_multi_nozzle_sync.cpp
+    test_wipe_tower_dialog.cpp
     ../fff_print/test_helpers.cpp
     )
 
@@ -177,3 +188,6 @@ if (ORCA_BUNDLED_UV_EXECUTABLE)
 endif()
 
 orcaslicer_discover_tests(${_TEST_NAME}_tests)
+
+# Native curve interaction tests also belong to the normal build and CI test artifact.
+add_subdirectory(curve_editor_gui)

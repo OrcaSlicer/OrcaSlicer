@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-GF @Namma ANA 600X",
+  "renamed_from": "Namma N-PETG-GF @Namma ANA 600",
+  "inherits": "Namma N-PETG-GF @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "B1gLm2k9luC16FJy",
+  "filament_id": "OFBBUBcY",
+  "instantiation": "true",
+  "pressure_advance": ["0.02"],
+  "compatible_printers": ["Namma ANA 600X 0.8 nozzle", "Namma ANA 600X 0.8 nozzle - COPY MODE", "Namma ANA 600X 0.8 nozzle - MIRROR MODE", "Namma ANA 600X 1.0 nozzle", "Namma ANA 600X 1.0 nozzle - COPY MODE", "Namma ANA 600X 1.0 nozzle - MIRROR MODE"]
+}

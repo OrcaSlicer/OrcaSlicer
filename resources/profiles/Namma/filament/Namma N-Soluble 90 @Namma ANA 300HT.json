@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-Soluble 90 @Namma ANA 300HT",
+  "inherits": "fdm_filament_soluble_90",
+  "from": "system",
+  "setting_id": "VdXyEt4qMJKW6Yll",
+  "filament_id": "OF7zbSBA",
+  "instantiation": "true",
+  "pressure_advance": ["0.015"],
+  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+}

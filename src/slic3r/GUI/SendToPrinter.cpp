@@ -78,6 +78,7 @@
 #include "DeviceCore/DevStorage.h"
 #include "libslic3r_version.h"
 #include "slic3r/Utils/FileTransferUtils.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <boost/filesystem.hpp>
 #include <nlohmann/json.hpp>
@@ -182,6 +183,10 @@ void SendToPrinterDialog::check_fcous_state(wxWindow* window)
 
 void SendToPrinterDialog::on_rename_click(wxCommandEvent& event)
 {
+    auto* agent = wxGetApp().getAgent();
+    const auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const bool supports_directories = printer_agent && printer_agent->supports_upload_directories();
+    m_rename_input->GetTextCtrl()->SetToolTip(supports_directories ? _L("Use forward slashes ( / ) as a directory separator if needed.") : wxString{});
     m_is_rename_mode = true;
     m_rename_input->GetTextCtrl()->SetValue(m_current_project_name);
     m_rename_switch_panel->SetSelection(1);
@@ -211,12 +216,16 @@ void SendToPrinterDialog::on_rename_enter()
             temp += t;
         }
     }
-    new_file_name = temp;
+    if (new_file_name.find('/') == wxString::npos)
+        new_file_name = temp;
 
     auto     m_valid_type = Valid;
     wxString info_line;
 
-    const char* unusable_symbols = "<>[]:/\\|?*\"";
+    auto* agent = wxGetApp().getAgent();
+    const auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const bool supports_directories = printer_agent && printer_agent->supports_upload_directories();
+    const char* unusable_symbols = supports_directories ? "<>[]:\\|?*\"" : "<>[]:/\\|?*\"";
 
     const std::string unusable_suffix = PresetCollection::get_suffix_modified(); //"(modified)";
     for (size_t i = 0; i < std::strlen(unusable_symbols); i++) {
@@ -225,6 +234,13 @@ void SendToPrinterDialog::on_rename_enter()
             m_valid_type = NoValid;
             break;
         }
+    }
+
+    std::string name = new_file_name.utf8_string();
+    std::string directory;
+    if (m_valid_type == Valid && !split_upload_path(name, directory, supports_directories)) {
+        info_line = _L("Invalid upload path. Use a relative directory and a file name.");
+        m_valid_type = NoValid;
     }
 
     if (m_valid_type == Valid && new_file_name.find(unusable_suffix) != std::string::npos) {
@@ -904,6 +920,19 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
     }
     assert(obj_->get_dev_id() == m_printer_last_select);
 
+    auto* agent = wxGetApp().getAgent();
+    const auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const bool supports_directories = printer_agent && printer_agent->supports_upload_directories();
+    std::string upload_name = m_current_project_name.utf8_string();
+    std::string upload_directory;
+    if (!split_upload_path(upload_name, upload_directory,
+            supports_directories && obj_->is_lan_mode_printer())) {
+        MessageDialog dialog(this, _L("Invalid upload path. Use a relative directory and a file name."), "", wxICON_WARNING | wxOK);
+        dialog.ShowModal();
+        Enable_Send_Button(true);
+        return;
+    }
+
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
     show_status(PrintDialogStatus::PrintStatusSending);
 
@@ -989,7 +1018,7 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
 		file_name = default_output_file_path.filename().string();
     }*/
 
-    if (obj_->is_support_brtc && (m_tcp_try_connect || m_tutk_try_connect))
+    if (upload_directory.empty() && obj_->is_support_brtc && (m_tcp_try_connect || m_tutk_try_connect))
     {
         update_print_status_msg(wxEmptyString, false, false);
 
@@ -1044,7 +1073,8 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
             ? (m_send_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL
                || m_send_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL)
             : m_send_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL;
-        m_send_job->set_project_name(m_current_project_name.utf8_string());
+        m_send_job->set_project_name(upload_name);
+        m_send_job->m_ftp_folder = upload_directory;
 
         enable_prepare_mode = false;
 
@@ -1265,6 +1295,7 @@ void SendToPrinterDialog::on_selection_changed(wxCommandEvent &event)
         return;
     }
 
+    m_pull_filament_pending = true;
     update_show_status();
 }
 
@@ -1292,6 +1323,16 @@ void SendToPrinterDialog::update_show_status()
             show_status(PrintDialogStatus::PrintStatusConnectingServer);
             reset_timeout();
             return;
+        }
+    }
+
+    // Creality K-series printers report nothing until asked, and MachineObject::is_info_ready()
+    // counts those status pushes, so ask before waiting for readiness.
+    if (m_pull_filament_pending && agent->needs_status_pull_before_ready()) {
+        m_pull_filament_pending = false;
+        if (agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
+            wxBusyCursor busy;
+            agent->fetch_filament_info(obj_->get_dev_id());
         }
     }
 
@@ -1670,6 +1711,7 @@ bool SendToPrinterDialog::Show(bool show)
         set_default();
         update_user_machine_list();
         Reset();
+        m_pull_filament_pending = true;
         m_refresh_timer->Start(LIST_REFRESH_INTERVAL);
 
     } else {

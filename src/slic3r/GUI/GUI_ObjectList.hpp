@@ -248,6 +248,10 @@ private:
 
     wxDataViewItem m_last_selected_item {nullptr};
 
+    // The cell the tooltip was last set for: moving to another cell with the same text sets it again, so it follows the pointer.
+    wxDataViewItem          m_tooltip_item {nullptr};
+    const wxDataViewColumn* m_tooltip_col {nullptr};
+
 #ifdef __WXMSW__
     // Workaround for entering the column editing mode on Windows. Simulate keyboard enter when another column of the active line is selected.
     int 	    m_last_selected_column = -1;
@@ -325,6 +329,7 @@ public:
     MeshErrorsInfo      get_mesh_errors_info(const int obj_idx, const int vol_idx = -1, wxString* sidebar_info = nullptr, int* non_manifold_edges = nullptr) const;
     MeshErrorsInfo      get_mesh_errors_info(wxString* sidebar_info = nullptr, int* non_manifold_edges = nullptr);
     void                set_tooltip_for_item(const wxPoint& pt);
+    wxString            get_tooltip_for_item(const wxPoint& pt, const wxDataViewItem& item, const wxDataViewColumn* col) const;
 
     void                selection_changed();
     void                show_context_menu(const bool evt_context_menu);
@@ -424,8 +429,8 @@ public:
     void                delete_all_connectors_for_selection();
     void                delete_all_connectors_for_object(int obj_idx);
 
-    // Through get_mouse_state(), so a click automation delivers to a row acts on the cell it aims at.
-    wxPoint             get_mouse_position_in_control() const { return get_mouse_state().GetPosition() - this->GetScreenPosition(); }
+    // Through get_widget_mouse_state(), so a click automation delivers to a row acts on the cell it aims at.
+    wxPoint             get_mouse_position_in_control() const { return get_widget_mouse_state().GetPosition() - this->GetScreenPosition(); }
     int                 get_selected_obj_idx() const;
     ModelConfig&        get_item_config(const wxDataViewItem& item) const;
 
@@ -439,6 +444,8 @@ public:
     // Add object's volumes to the list
     // Return selected items, if add_to_selection is defined
     wxDataViewItemArray add_volumes_to_object_in_list(size_t obj_idx, std::function<bool(const ModelVolume *)> add_to_selection = nullptr);
+    // Close an open cell editor; call it before deleting the rows it may refer to.
+    void cancel_item_editing();
     // Delete object from the list
     void delete_object_from_list();
     void delete_object_from_list(const size_t obj_idx);
@@ -635,6 +642,7 @@ private:
 
     std::vector<int> m_columns_width;
     wxSize           m_last_size;
+    wxSize           m_last_client_size;
 };
 
 

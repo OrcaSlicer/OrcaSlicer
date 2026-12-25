@@ -5,6 +5,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -817,4 +818,31 @@ TEST_CASE("Imported vertex colors paint every face that touches another filament
         CAPTURE(corner, i);
         CHECK(volume.mmu_segmentation_facets.get_triangle_as_string(int(i)).empty() == ! touches_corner);
     }
+}
+
+TEST_CASE("An object's small perimeter speeds in percent are taken of its own wall and support speeds", "[Model]")
+{
+    // The object's keys come sorted, and small_support_perimeter_speed sorts before support_speed.
+    struct Speeds { const char *base_key; const char *small_key; };
+    const Speeds speeds = GENERATE(Speeds{ "outer_wall_speed", "small_perimeter_speed" },
+                                   Speeds{ "support_speed", "small_support_perimeter_speed" });
+    CAPTURE(speeds.small_key);
+
+    // Every global speed is 50 mm/s, except the base speed at 150 mm/s.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    for (const char *key : { "inner_wall_speed", "outer_wall_speed", "sparse_infill_speed",
+                             "internal_solid_infill_speed", "top_surface_speed", "support_speed" })
+        config.set_key_value(key, new ConfigOptionFloatsNullable{ 50. });
+    config.set_key_value(speeds.base_key, new ConfigOptionFloatsNullable{ 150. });
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    Model::setPrintSpeedTable(config, print_config);
+
+    // The object prints its base speed at 40 mm/s and its small perimeters at twice that, the fastest it prints.
+    Model model;
+    ModelObject *object = model.add_object();
+    object->config.set_key_value(speeds.base_key, new ConfigOptionFloatsNullable{ 40. });
+    object->config.set_key_value(speeds.small_key,
+                                 new ConfigOptionFloatsOrPercentsNullable{ FloatOrPercent(200., true) });
+    CHECK_THAT(Model::findMaxSpeed(object), Catch::Matchers::WithinAbs(80., 1e-9));
 }

@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-ABS-INDUS @Namma ANA 300X 0.4 nozzle",
+  "renamed_from": "Namma N-ABS-INDUS @Namma ANA 300 0.4 nozzle",
+  "inherits": "Namma N-ABS-INDUS @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "5oALpqoVr7X7vVeI",
+  "filament_id": "OF3x8wMZ",
+  "instantiation": "true",
+  "pressure_advance": ["0.025"],
+  "compatible_printers": ["Namma ANA 300X 0.4 nozzle", "Namma ANA 300G 0.4 nozzle", "Namma Lucy 300Y 0.4 nozzle", "Namma ANA 300X 0.4 nozzle - COPY MODE", "Namma ANA 300X 0.4 nozzle - MIRROR MODE"],
+  "filament_max_volumetric_speed": ["15"]
+}
