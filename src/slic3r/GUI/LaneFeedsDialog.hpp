@@ -75,7 +75,7 @@ std::string lane_numbers_text(const std::vector<int> &lanes);
 // A short description of a lane_feeds text, such as "5 lanes, 3 toolheads".
 wxString lane_feeds_summary(const std::string &text, const std::vector<int> &positions_of_toolhead);
 
-// What the selected lane feeds, or the lanes that can feed the selected target, such as "Selection: Toolhead 1 → 2 lanes (1, 2)".
+// What the selected lane feeds, or the lanes that can feed the selected target, such as "Toolhead 1 → 2 lanes (1, 2)".
 // Empty without a selection, which is a negative lane and a target with toolhead 0.
 wxString lane_selection_text(const LaneFeedsModel &model, int lane, const LaneFeed &target);
 
@@ -114,7 +114,7 @@ private:
     };
 
     bool     has_rack() const;
-    // The name of a target in a lane's dropdown.
+    // The name of a target in the list of a lane's dropdown.
     wxString choice_name(const LaneFeed &feed) const;
     void     build_canvas();
     void     build_toolheads(wxBoxSizer *row);

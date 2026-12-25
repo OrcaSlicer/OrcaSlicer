@@ -108,7 +108,15 @@ TEST_CASE("A line keeps its distance from a line to another box that ends at the
         lines[i].target_y     = BOTTOM;
     }
     const std::vector<Route> routes = route_connection_lines(lines, TOP, BOTTOM, SPACING);
-    CHECK(std::abs(routes[0].back().x - routes[1].back().x) >= SPACING / 3);
+    CHECK(std::abs(routes[0].back().x - routes[1].back().x) >= SPACING / 3 * 2);
+}
+
+TEST_CASE("The lines on a crowded box end at even distances", "[ConnectionLines]")
+{
+    // 17 lines share a box where they can be 5 pixels apart.
+    const std::vector<Route> routes = route(std::vector<int>(17, 20));
+    for (size_t i = 1; i < routes.size(); ++i)
+        CHECK(routes[i].back().x - routes[i - 1].back().x == 5);
 }
 
 TEST_CASE("Every line starts near its source and ends on its box, at a place of its own", "[ConnectionLines]")

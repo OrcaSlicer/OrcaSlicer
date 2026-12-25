@@ -16,8 +16,8 @@
 
 namespace Slic3r { namespace GUI {
 
-// The x where each line ends, in the order of the sources on each box, and a third of spacing off every other line's end and
-// source_x where the box has room.
+// The x where each line ends, in the order of the sources on each box. Where the box has room, that is two thirds of spacing
+// off every other line's end, or a third on a crowded box, and a third off every other line's source_x.
 static std::vector<int> target_ends(const std::vector<ConnectionLine> &lines, int spacing)
 {
     std::map<int, std::vector<size_t>> lines_of_target;
@@ -26,21 +26,22 @@ static std::vector<int> target_ends(const std::vector<ConnectionLine> &lines, in
 
     std::vector<int> ends(lines.size());
     std::set<int>    used;
-    const auto       is_free = [&](int x, size_t line, int distance) {
-        const auto near_end = used.upper_bound(x - distance);
-        if (near_end != used.end() && *near_end < x + distance)
+    const auto       is_free = [&](int x, size_t line, int end_distance, int source_distance) {
+        const auto near_end = used.upper_bound(x - end_distance);
+        if (near_end != used.end() && *near_end < x + end_distance)
             return false;
         for (size_t i = 0; i < lines.size(); ++i)
-            if (i != line && std::abs(lines[i].source_x - x) < distance)
+            if (i != line && std::abs(lines[i].source_x - x) < source_distance)
                 return false;
         return true;
     };
+    const int third = std::max(1, spacing / 3);
     // The free x nearest to x, at most reach away and between left and right, or x when there is none.
-    const auto nearest_free = [&](int x, size_t line, int reach, int left, int right) {
-        for (const int distance : {std::max(1, spacing / 3), 1})
+    const auto nearest_free = [&](int x, size_t line, int end_distance, int reach, int left, int right) {
+        for (const auto &[to_end, to_source] : {std::make_pair(end_distance, third), std::make_pair(third, third), std::make_pair(1, 1)})
             for (int d = 0; d <= reach; ++d)
                 for (const int candidate : {x + d, x - d})
-                    if (candidate >= left && candidate <= right && is_free(candidate, line, distance))
+                    if (candidate >= left && candidate <= right && is_free(candidate, line, to_end, to_source))
                         return candidate;
         return x;
     };
@@ -55,8 +56,9 @@ static std::vector<int> target_ends(const std::vector<ConnectionLine> &lines, in
             const size_t line = on_target[k];
             const int    x    = std::clamp(first + gap * int(k), left, right);
             // Less than half the gap, so that the lines of one box keep their order.
-            const int reach = count > 1 ? (gap - 1) / 2 : spacing;
-            ends[line]      = nearest_free(x, line, reach, left, right);
+            const int reach        = count > 1 ? (gap - 1) / 2 : spacing;
+            const int end_distance = count > 1 && gap < spacing ? third : 2 * third;
+            ends[line]             = nearest_free(x, line, end_distance, reach, left, right);
             used.insert(ends[line]);
         }
     }
