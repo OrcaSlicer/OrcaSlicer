@@ -42,6 +42,7 @@
     "test_runtime_lifecycle": {"path": "test_runtime_lifecycle.py", "launch": "own", "args": ["--bin", "{bin}"]},
     "test_send_gcode": {"path": "test_send_gcode.py"},
     "test_set_view_camera": {"path": "test_set_view_camera.py"},
+    "test_search_popups": {"path": "test_search_popups.py", "exclusive": true, "why": "moves the system pointer, which the search popups close by on Windows"},
     "test_set_window": {"path": "test_set_window.py"},
     "test_settings": {"path": "test_settings.py"},
     "test_sidebar_floating": {"path": "test_sidebar_floating.py", "launch": "own", "args": ["--bin", "{bin}"]},

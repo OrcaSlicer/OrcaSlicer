@@ -35,6 +35,7 @@ add_executable(${_TEST_NAME}_tests
     test_config_variant_expansion.cpp
     test_fuzzy_skin.cpp
     test_locales_utils.cpp
+    test_logging.cpp
     test_drc.cpp
     test_drop_oldest_queue.cpp
     test_frame_pacer.cpp

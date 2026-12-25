@@ -324,6 +324,12 @@ static MachineTopology describe_printer_config(const ConfigBase &printer_config)
 
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
 {
+    // The plate icons ask on every frame, so describe the topology only where it can change the answer: neither flag is
+    // set, and a tool can hold several nozzles or the lanes can pick the tools.
+    if (groups_filaments_onto_nozzles || takes_filament_mapping)
+        return true;
+    if (!has_multi_nozzle_extruder(printer_config))
+        return !configured_lane_feeds(printer_config).empty();
     // The filament switcher changes only the extruder_ams_count units, which have no lane_feeds, so it does not change
     // the answer.
     return filament_map_assigns_tools(describe_printer_config(printer_config), groups_filaments_onto_nozzles, takes_filament_mapping);

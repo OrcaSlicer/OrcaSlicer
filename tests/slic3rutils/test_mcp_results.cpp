@@ -50,6 +50,7 @@
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/SceneRaycaster.hpp"
 #include "slic3r/GUI/SyntheticInput.hpp"
+#include "slic3r/GUI/Widgets/TextInput.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "test_utils.hpp"
@@ -2319,6 +2320,130 @@ TEST_CASE("widget_set_value false is refused on a selected radio button, which s
         CHECK(inspector.input(target, false, false)["checked"] == false);
         CHECK(inspector.input(target, true, false)["checked"] == true);
         CHECK(second->GetValue());
+    }
+}
+
+#ifdef __WXMSW__
+TEST_CASE("a click on Windows holds its pointer on the point clicked until the app is idle, then gives back what was held", "[Mcp]")
+{
+    GuiApp app;
+    REQUIRE(app.init.IsOk());
+    SyntheticInput::clear();
+    {
+        ModalTracker modals;
+        UiInspector  inspector(modals, [] { return uint64_t(1); });
+        inspector.capture_menus(true);
+        wxFrame frame(nullptr, wxID_ANY, "pointer", wxDefaultPosition, wxSize(300, 200));
+        auto*   button = new wxButton(&frame, wxID_ANY, "Search", wxPoint(20, 30), wxSize(100, 40));
+        frame.Show();
+        // GTK places a shown window once it has been through the event loop.
+        for (int i = 0; i < 20; ++i) {
+            wxTheApp->Yield(true);
+            wxMilliSleep(10);
+        }
+        wxPoint pressed_at;
+        button->Bind(wxEVT_BUTTON, [&pressed_at](wxCommandEvent&) { pressed_at = get_mouse_state().GetPosition(); });
+        UiTarget target;
+        target.kind   = UiTarget::Kind::Window;
+        target.window = button;
+        const wxSize  size   = button->GetClientSize();
+        const wxPoint centre = button->ClientToScreen(wxPoint(size.x / 2, size.y / 2));
+        auto idle = [] {
+            wxTheApp->ProcessPendingEvents();
+            wxIdleEvent event;
+            wxTheApp->ProcessEvent(event);
+        };
+
+        // The handler reads the click's pointer, which is held after the click returns until the app is idle.
+        inspector.click(target, ClickOptions{});
+        CHECK(pressed_at == centre);
+        REQUIRE(SyntheticInput::is_mouse_held());
+        CHECK(get_mouse_state().GetPosition() == centre);
+        // Idle with something queued keeps the pointer and asks for idle again.
+        wxTheApp->CallAfter([] {});
+        wxIdleEvent queued;
+        wxTheApp->ProcessEvent(queued);
+        CHECK(SyntheticInput::is_mouse_held());
+        CHECK(queued.MoreRequested());
+        idle();
+        CHECK_FALSE(SyntheticInput::is_mouse_held());
+
+        // A press a gesture held before the click is held again once the click's pointer is released.
+        wxMouseState press;
+        press.SetPosition(wxPoint(5, 5));
+        press.SetLeftDown(true);
+        SyntheticInput::set_mouse(press);
+        inspector.click(target, ClickOptions{});
+        CHECK(get_mouse_state().GetPosition() == centre);
+        idle();
+        REQUIRE(SyntheticInput::is_mouse_held());
+        CHECK(get_mouse_state().LeftIsDown());
+        CHECK(get_mouse_state().GetPosition() == wxPoint(5, 5));
+
+        // A press released between two clicks before the app is idle is not held again after the second.
+        inspector.click(target, ClickOptions{});
+        SyntheticInput::clear();
+        inspector.click(target, ClickOptions{});
+        idle();
+        CHECK_FALSE(SyntheticInput::is_mouse_held());
+
+        // A gesture that set the pointer after the click keeps it.
+        inspector.click(target, ClickOptions{});
+        wxMouseState moved;
+        moved.SetPosition(wxPoint(7, 7));
+        SyntheticInput::set_mouse(moved);
+        idle();
+        REQUIRE(SyntheticInput::is_mouse_held());
+        CHECK(get_mouse_state().GetPosition() == wxPoint(7, 7));
+        SyntheticInput::clear();
+
+        // A click while no idle handler would release its pointer holds none.
+        inspector.capture_menus(false);
+        inspector.click(target, ClickOptions{});
+        CHECK_FALSE(SyntheticInput::is_mouse_held());
+        inspector.capture_menus(true);
+
+        // Destroying the inspector before the app is idle releases its click's pointer.
+        inspector.click(target, ClickOptions{});
+        CHECK(SyntheticInput::is_mouse_held());
+    }
+    CHECK_FALSE(SyntheticInput::is_mouse_held());
+    SyntheticInput::clear();
+}
+#endif
+
+TEST_CASE("a text field is named by its hint without its closing dots, after a TextInput's own label and before its text", "[Mcp]")
+{
+#if defined(__linux__)
+    if (!std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+        SKIP("This test needs a display (for example, xvfb-run).");
+#endif
+    GuiApp app;
+    REQUIRE(app.init.IsOk());
+    {
+        wxFrame frame(nullptr, wxID_ANY, "hints");
+        auto*   dots     = new wxTextCtrl(&frame, wxID_ANY, "", wxPoint(0, 0));
+        auto*   ellipsis = new wxTextCtrl(&frame, wxID_ANY, "", wxPoint(0, 30));
+        auto*   plain    = new wxTextCtrl(&frame, wxID_ANY, "", wxPoint(0, 60));
+        dots->SetHint("Search in preset...");
+        ellipsis->SetHint(wxString::FromUTF8("Filter\xE2\x80\xA6"));
+        plain->SetHint("Search plate, object and part.");
+        CHECK(label_of(dots) == "Search in preset");
+        CHECK(label_of(ellipsis) == "Filter");
+        CHECK(label_of(plain) == "Search plate, object and part.");
+        dots->ChangeValue("brim");
+        CHECK(label_of(dots) == "Search in preset");
+#ifndef __WXGTK__
+        // On GTK a TextInput sizes itself from GUI_App, which this test's app is not.
+        // A TextInput's own label, a unit here, comes before a hint that holds a value; its inner field takes no name.
+        auto* unit = new ::TextInput(&frame, "", wxString::FromUTF8("\xE2\x84\x83"), "", wxPoint(0, 90), wxSize(80, -1));
+        unit->GetTextCtrl()->SetHint("45-65");
+        CHECK(label_of(unit) == "\xE2\x84\x83");
+        auto* search = new ::TextInput(&frame, "", "", "", wxPoint(0, 120), wxSize(80, -1));
+        search->GetTextCtrl()->SetHint("Search in preset...");
+        CHECK(label_of(search) == "Search in preset");
+        CHECK(label_of(search->GetTextCtrl()).empty());
+#endif
     }
 }
 

@@ -438,6 +438,14 @@ std::string label_of(wxWindow* w)
         if (std::string l = row_label(w); !l.empty())
             return l;
     }
+    // A text field with neither takes its hint less the closing dots, before a text control's GetLabel() (its text on
+    // Windows) and its tooltip, after a TextInput's own label (a unit); a TextInput's inner field takes none.
+    const bool own_label = dynamic_cast<::TextInput*>(w) != nullptr && !w->GetLabel().Trim().empty();
+    if (kind == "text" && !own_label && dynamic_cast<::TextInput*>(w->GetParent()) == nullptr)
+        if (wxTextEntry* te = text_entry(w); te != nullptr && !te->GetHint().Trim().empty()) {
+            wxString hint = te->GetHint().Trim(), bare;
+            return into_u8(hint.EndsWith("...", &bare) || hint.EndsWith(wxString::FromUTF8("\xE2\x80\xA6"), &bare) ? bare : hint);
+        }
     wxString label = w->GetLabel();
     if (label.Trim().Trim(false).empty() && dynamic_cast<wxStaticText*>(w) == nullptr) {
         // Icon buttons say what they do in their tooltip.
@@ -3593,9 +3601,29 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
         book->SetSelection(size_t(t.page)); // sends the page-changing and page-changed events
         return {{"clicked", t.name}, {"page", t.page}};
     }
+    if (o.at_point && dynamic_cast<wxGLCanvas*>(w) == nullptr && is_native_control(w))
+        throw ToolFailure("x/y clicks a point of a custom-drawn widget; this is a native control, so use widget_click without x/y");
+    struct KeepPointer
+    {
+        const UiInspector* ui = nullptr;
+        ~KeepPointer()
+        {
+            if (ui != nullptr)
+                ui->keep_click_pointer();
+        }
+    } keep_pointer;
+#ifdef __WXMSW__
+    // on_idle(), bound only while menus are captured, releases the pointer; a 3D view's click moves its own.
+    if (m_capturing_menus && dynamic_cast<wxGLCanvas*>(w) == nullptr) {
+        const wxSize size = w->GetClientSize();
+        hold_click_pointer(w->ClientToScreen(o.at_point ? wxPoint(o.x, o.y) : wxPoint(size.x / 2, size.y / 2)));
+        keep_pointer.ui = this;
+    }
+#endif
+    // A person's press focuses a text field, and a synthesized one does not.
+    if (auto* field = dynamic_cast<wxWindow*>(text_entry(w)))
+        field->SetFocus();
     if (o.at_point && dynamic_cast<wxGLCanvas*>(w) == nullptr) {
-        if (is_native_control(w))
-            throw ToolFailure("x/y clicks a point of a custom-drawn widget; this is a native control, so use widget_click without x/y");
         click_window(w, o);
         return {{"clicked", label_of(w)}, {"at", {o.x, o.y}}};
     }
@@ -4226,6 +4254,45 @@ void UiInspector::release_held(const std::string* owner)
         m.event(h.left ? wxEVT_LEFT_UP : h.right ? wxEVT_RIGHT_UP : wxEVT_MIDDLE_UP, h.pos, false, false, false);
 }
 
+void UiInspector::hold_click_pointer(const wxPoint& screen_pos)
+{
+    // A click while the last one's pointer is still held keeps what was held before that one.
+    std::optional<wxMouseState> before = click_pointer_held()              ? m_click_pointer->before :
+                                         SyntheticInput::is_mouse_held() ? std::optional<wxMouseState>(get_mouse_state()) :
+                                                                           std::nullopt;
+    m_click_pointer = ClickPointer{screen_pos, std::move(before), std::chrono::steady_clock::now()};
+    keep_click_pointer();
+}
+
+bool UiInspector::click_pointer_held() const
+{
+    if (!m_click_pointer || !SyntheticInput::is_mouse_held())
+        return false;
+    const wxMouseState held = get_mouse_state();
+    return held.GetPosition() == m_click_pointer->pos && !held.ButtonIsDown(wxMOUSE_BTN_ANY);
+}
+
+void UiInspector::release_click_pointer()
+{
+    // A gesture that set the pointer since the click keeps it.
+    if (click_pointer_held()) {
+        if (m_click_pointer->before)
+            SyntheticInput::set_mouse(*m_click_pointer->before);
+        else
+            SyntheticInput::release_mouse();
+    }
+    m_click_pointer.reset();
+}
+
+void UiInspector::keep_click_pointer() const
+{
+    if (!m_click_pointer)
+        return;
+    wxMouseState pointer;
+    pointer.SetPosition(m_click_pointer->pos);
+    SyntheticInput::set_mouse(pointer);
+}
+
 // ---- popup and context menus ------------------------------------------------------------------
 
 void UiInspector::capture_menus(bool on)
@@ -4237,10 +4304,12 @@ void UiInspector::capture_menus(bool on)
                                           nullptr);
     if (wxTheApp == nullptr)
         return;
-    if (on)
+    if (on) {
         wxTheApp->Bind(wxEVT_IDLE, &UiInspector::on_idle, this);
-    else
+    } else {
         wxTheApp->Unbind(wxEVT_IDLE, &UiInspector::on_idle, this);
+        release_click_pointer();
+    }
 }
 
 void UiInspector::ui_activity(const std::string& tool, bool running)
@@ -4257,8 +4326,9 @@ void UiInspector::ui_activity(const std::string& tool, bool running)
     m_menu_windows.erase(std::next(it).base());
     if (!ended.acts)
         return;
-    ended.running = false;
-    ended.ended   = std::chrono::steady_clock::now();
+    ended.running    = false;
+    ended.ended      = std::chrono::steady_clock::now();
+    ended.menus_open = shown_menus().size();
     // It covers what an earlier one in its loop still waited for.
     m_menu_windows.erase(std::remove_if(m_menu_windows.begin(), m_menu_windows.end(),
                                         [&ended](const MenuWindow& w) { return !w.running && w.loop == ended.loop; }),
@@ -4290,6 +4360,11 @@ void UiInspector::on_idle(wxIdleEvent& event)
     m_menu_windows.erase(std::remove_if(m_menu_windows.begin(), m_menu_windows.end(),
                                         [&](const MenuWindow& w) { return !w.running && (!queued || now - w.ended > kMenuWindowGrace); }),
                          m_menu_windows.end());
+    if (m_click_pointer && (!queued || now - m_click_pointer->at > kMenuWindowGrace))
+        release_click_pointer();
+    // Without more idle, a held pointer would wait for the next event, which may be a person's.
+    if (m_click_pointer)
+        event.RequestMore();
 }
 
 int UiInspector::arm_menu(const std::string& path)
@@ -4357,7 +4432,8 @@ bool UiInspector::on_menu(wxMenu& menu, wxWindow& owner)
     wxEventLoopBase* const loop   = wxEventLoopBase::GetActive();
     const auto             now    = std::chrono::steady_clock::now();
     const auto             window = std::find_if(m_menu_windows.rbegin(), m_menu_windows.rend(), [&](const MenuWindow& w) {
-        return w.acts && w.loop == loop && (w.running || now - w.ended <= kMenuWindowGrace);
+        return w.acts && w.loop == loop &&
+               (w.running || (now - w.ended <= kMenuWindowGrace && shown_menus().size() >= w.menus_open));
     });
     const auto capture = std::find_if(m_menu_captures.rbegin(), m_menu_captures.rend(), [loop](const MenuCapture& c) { return c.loop == loop; });
     // A capture still waiting for its input's menu takes it however late the input's events run: on a
