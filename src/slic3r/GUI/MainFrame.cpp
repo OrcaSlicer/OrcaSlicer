@@ -4928,6 +4928,18 @@ void MainFrame::load_printer_url(wxString url, wxString apikey)
     wxQueueEvent(this, evt);
 }
 
+// Snapmaker integration: when the connection CLI's base URL changes, re-point the
+// printer web view at its fresh device_control page. Ported from the fork.
+void MainFrame::reload_gateway_pages()
+{
+    const auto gateway_service = wxGetApp().gateway_service();
+    if (!gateway_service)
+        return;
+    const wxString device_url = wxString::FromUTF8(gateway_service->web_url("device_control"));
+    if (!device_url.empty())
+        load_printer_url(device_url);
+}
+
 void MainFrame::load_printer_url()
 {
     // Resolve on the GUI thread, after queued agent/machine changes. Do not queue a

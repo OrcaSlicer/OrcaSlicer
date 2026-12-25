@@ -11598,6 +11598,14 @@ void GUI_App::stop_gateway_service()
             worker.join();
     m_gateway_account_refresh_workers.clear();
 
+    // Bump the generation first so queued model station pushes skip the PUT
+    // (the join below then only waits for at most one in-flight request).
+    ++m_model_station_push_generation;
+    for (std::thread& worker : m_model_station_push_workers)
+        if (worker.joinable())
+            worker.join();
+    m_model_station_push_workers.clear();
+
     if (m_gateway_service)
         m_gateway_service->stop();
     m_gateway_service.reset();
@@ -11877,11 +11885,48 @@ void GUI_App::register_gateway_notifications()
             return;
 
         refresh_gateway_account();
+        push_model_station_to_gateway();
 
         const std::string base_url         = m_gateway_service->base_url();
         BOOST_LOG_TRIVIAL(info) << "[gateway] connected, base_url=" << base_url;
+        const bool        endpoint_changed = m_gateway_loaded_base_url != base_url;
         m_gateway_loaded_base_url          = base_url;
         query_gateway_current_device();
+
+        if (endpoint_changed && mainframe != nullptr)
+            mainframe->reload_gateway_pages();
+    });
+}
+
+void GUI_App::push_model_station_to_gateway()
+{
+    push_model_station_to_gateway_async(app_config->get_bool("enable_model_station"));
+}
+
+// Gateway HTTP must stay off the wx event thread: a connected-but-unresponsive
+// CLI would otherwise block the UI for the full HTTP timeout. Every worker carries
+// the generation of its request and re-checks it under the lock before the PUT:
+// only the newest request ever delivers a value. A failed newest push self-heals
+// on the next gateway reconnect, which re-pushes the current value. Workers are
+// joined in stop_gateway_service().
+void GUI_App::push_model_station_to_gateway_async(bool enabled)
+{
+    const std::shared_ptr<Gateway::GatewayService> gateway = m_gateway_service;
+    if (!gateway) {
+        BOOST_LOG_TRIVIAL(warning) << "model station switch change not delivered: connection gateway is not running";
+        return;
+    }
+
+    const std::uint64_t generation = ++m_model_station_push_generation;
+    m_model_station_push_workers.emplace_back([this, gateway, enabled, generation]() {
+        std::lock_guard<std::mutex> lock(m_model_station_push_mutex);
+        if (generation != m_model_station_push_generation.load())
+            return; // superseded by a newer toggle/reconnect push
+        const auto result = gateway->set_app_config("enable_model_station", enabled);
+        if (result.error)
+            BOOST_LOG_TRIVIAL(warning) << "model station switch push failed: " << result.error.message;
+        else
+            BOOST_LOG_TRIVIAL(info) << "model station switch pushed to connection gateway: " << (enabled ? "true" : "false");
     });
 }
 

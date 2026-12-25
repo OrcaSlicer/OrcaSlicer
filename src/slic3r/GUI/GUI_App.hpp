@@ -362,6 +362,12 @@ private:
     GatewayDeviceState                     m_gateway_device;
     std::string                            m_gateway_loaded_base_url;
 
+    // Model-station switch mirror: every toggle/reconnect push carries a generation;
+    // workers re-check it under the mutex so only the newest value ever lands.
+    std::mutex                             m_model_station_push_mutex;
+    std::atomic<std::uint64_t>             m_model_station_push_generation {0};
+    std::vector<std::thread>               m_model_station_push_workers;
+
     Slic3r::DeviceManager* m_device_manager { nullptr };
     Slic3r::UserManager* m_user_manager { nullptr };
     Slic3r::TaskManager* m_task_manager { nullptr };
@@ -475,6 +481,9 @@ public:
     void            apply_gateway_machine_slots(std::vector<ConnectMachineInfo> slots);
     void            clear_gateway_machine_slots();
     void            refresh_gateway_machine_slots_ui();
+    void            push_model_station_to_gateway();
+    void            push_model_station_to_gateway_async(bool enabled);
+    std::shared_ptr<Gateway::GatewayService> gateway_service() const { return m_gateway_service; }
 #ifdef SLIC3R_CAD
     // the saved preference
     bool cad_feature_setting() const { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }
