@@ -180,7 +180,7 @@ public:
                      const Semver& expected_vendor_version, VendorCacheData& data);
 
     // Read only the vendor's own profile, under the same checks as load(),
-    // without deserializing its presets.
+    // without deserializing its presets. Leaves the models' default_bed_type empty.
     static bool load_vendor_profile(const std::string& path, const std::string& expected_vendor_name,
                                     const Semver& expected_vendor_version, VendorProfile& vendor);
 
