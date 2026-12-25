@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFST01_11",
     "instantiation": "true",
-    "chamber_temperatures": [
-        "60"
-    ],
     "eng_plate_temp": [
         "100"
     ],

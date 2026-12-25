@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSB00_42",
     "instantiation": "true",
-    "chamber_temperatures": [
-        "60"
-    ],
     "fan_max_speed": [
         "60",
         "60"

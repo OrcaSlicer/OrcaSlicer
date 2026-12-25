@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSN97_10",
     "instantiation": "true",
-    "chamber_temperatures": [
-        "60"
-    ],
     "fan_max_speed": [
         "35",
         "35"

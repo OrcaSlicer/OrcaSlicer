@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSB98_23",
     "instantiation": "true",
-    "chamber_temperatures": [
-        "60"
-    ],
     "eng_plate_temp": [
         "90"
     ],

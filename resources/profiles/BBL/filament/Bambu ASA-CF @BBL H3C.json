@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSB51_17",
     "instantiation": "true",
-    "chamber_temperatures": [
-        "60"
-    ],
     "filament_change_length": [
         "0"
     ],

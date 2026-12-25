@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFST02_6",
     "instantiation": "true",
-    "chamber_temperatures": [
-        "65"
-    ],
     "filament_change_length": [
         "0"
     ],
