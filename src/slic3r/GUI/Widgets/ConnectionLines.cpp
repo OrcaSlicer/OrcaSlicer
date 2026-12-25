@@ -17,7 +17,7 @@
 namespace Slic3r { namespace GUI {
 
 // The x where each line ends, in the order of the sources on each box. Where the box has room, that is two thirds of spacing
-// off every other line's end, or a third on a crowded box, and a third off every other line's source_x.
+// off every other line's end and source_x, or a third on a crowded box.
 static std::vector<int> target_ends(const std::vector<ConnectionLine> &lines, int spacing)
 {
     std::map<int, std::vector<size_t>> lines_of_target;
@@ -38,7 +38,8 @@ static std::vector<int> target_ends(const std::vector<ConnectionLine> &lines, in
     const int third = std::max(1, spacing / 3);
     // The free x nearest to x, at most reach away and between left and right, or x when there is none.
     const auto nearest_free = [&](int x, size_t line, int end_distance, int reach, int left, int right) {
-        for (const auto &[to_end, to_source] : {std::make_pair(end_distance, third), std::make_pair(third, third), std::make_pair(1, 1)})
+        for (const auto &[to_end, to_source] : {std::make_pair(end_distance, end_distance), std::make_pair(end_distance, third), std::make_pair(third, third),
+                                                 std::make_pair(1, 1)})
             for (int d = 0; d <= reach; ++d)
                 for (const int candidate : {x + d, x - d})
                     if (candidate >= left && candidate <= right && is_free(candidate, line, to_end, to_source))

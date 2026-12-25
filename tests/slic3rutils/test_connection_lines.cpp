@@ -111,6 +111,24 @@ TEST_CASE("A line keeps its distance from a line to another box that ends at the
     CHECK(std::abs(routes[0].back().x - routes[1].back().x) >= SPACING / 3 * 2);
 }
 
+TEST_CASE("A line ends clear of the place where a line to another box starts", "[ConnectionLines]")
+{
+    // Line 1 would end in the middle of its box, 4 pixels from the start of line 2.
+    std::vector<ConnectionLine> lines(2);
+    lines[0].source_x     = 10;
+    lines[0].target_left  = 60;
+    lines[0].target_right = 140;
+    lines[0].target_y     = BOTTOM;
+    lines[1]              = lines[0];
+    lines[1].source_x     = 104;
+    lines[1].target_id    = 1;
+    lines[1].target_left  = 160;
+    lines[1].target_right = 240;
+    const std::vector<Route> routes = route_connection_lines(lines, TOP, BOTTOM, SPACING);
+    CHECK(std::abs(routes[0].back().x - routes[1].front().x) >= SPACING / 3 * 2);
+    CHECK(std::abs(routes[0].back().x - 100) <= SPACING);
+}
+
 TEST_CASE("The lines on a crowded box end at even distances", "[ConnectionLines]")
 {
     // 17 lines share a box where they can be 5 pixels apart.
