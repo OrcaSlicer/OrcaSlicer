@@ -3930,7 +3930,10 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
     auto p_mainframe = wxGetApp().mainframe;
     auto cfg = preset_bundle.printers.get_edited_preset().config;
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
-    const bool use_native_device_tab = preset_bundle.use_bbl_device_tab() || use_printer_agents;
+    // The native MonitorPanel speaks the BBL protocol, so printer agents must not
+    // force it on for non-BBL vendors (e.g. Snapmaker); those keep the web/print-host path.
+    const bool use_native_device_tab = preset_bundle.use_bbl_device_tab()
+                                       || (use_printer_agents && !preset_bundle.is_snapmaker_vendor());
 
     if (preset_bundle.use_bbl_network()) {
         //only show connection button for not-BBL printer
@@ -3965,7 +3968,11 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
             const auto host_type = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type")->value;
             if (cfg.has("printhost_apikey") && (host_type != htSimplyPrint))
                 apikey = cfg.opt_string("printhost_apikey");
-            print_btn_type = (preset_bundle.is_bbl_vendor() || wxGetApp().app_config->get_bool("use_printer_agents"))
+            // Same vendor gate as use_native_device_tab above: agents must not hand a
+            // Snapmaker printer the BBL-style plate print action.
+            print_btn_type = (preset_bundle.is_bbl_vendor()
+                              || (wxGetApp().app_config->get_bool("use_printer_agents")
+                                  && !preset_bundle.is_snapmaker_vendor()))
                                  ? MainFrame::PrintSelectType::ePrintPlate
                                  : MainFrame::PrintSelectType::eSendGcode;
         }

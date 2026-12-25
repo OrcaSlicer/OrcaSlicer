@@ -2212,6 +2212,11 @@ bool MainFrame::can_send_gcode() const
 {
     if (m_plater && !m_plater->model().objects.empty())
     {
+        // Snapmaker printers are reached through their own transport (gateway/MQTT),
+        // not print_host, so they never fail the host check. Ported from the fork.
+        if (wxGetApp().preset_bundle->is_snapmaker_vendor())
+            return true;
+
         auto cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
 
         const auto *print_host_opt = cfg.option<ConfigOptionString>("print_host");

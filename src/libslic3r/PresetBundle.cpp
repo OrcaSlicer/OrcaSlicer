@@ -1264,6 +1264,9 @@ VendorType PresetBundle::get_current_vendor_type()
         
         if(vendor_name.compare("Qidi") == 0)
             t = VendorType::Klipper_Qidi;
+
+        if(vendor_name.compare("Snapmaker") == 0)
+            t = VendorType::Marlin_Snapmaker;
     }
     return t;
 }

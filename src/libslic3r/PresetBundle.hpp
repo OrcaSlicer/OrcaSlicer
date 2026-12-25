@@ -43,7 +43,8 @@ enum class VendorType {
     Klipper,
     Marlin,
     Marlin_BBL,
-    Klipper_Qidi
+    Klipper_Qidi,
+    Marlin_Snapmaker
 };
 namespace Slic3r {
 
@@ -378,6 +379,7 @@ public:
     VendorType get_current_vendor_type();
     // Vendor related handy functions
     bool is_bbl_vendor() { return get_current_vendor_type() == VendorType::Marlin_BBL; }
+    bool is_snapmaker_vendor() { return get_current_vendor_type() == VendorType::Marlin_Snapmaker; }
 
     // Whether using bbl network for print upload
     bool use_bbl_network();
