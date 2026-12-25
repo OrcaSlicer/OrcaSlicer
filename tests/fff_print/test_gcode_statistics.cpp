@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <math.h>
 #include <set>
 #include <string>
 #include <utility>
