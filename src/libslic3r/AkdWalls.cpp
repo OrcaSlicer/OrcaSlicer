@@ -1128,7 +1128,8 @@ ExPolygons parts_with_loops(const ExPolygons &areas, const AkdWallsParams::Width
     return out;
 }
 
-// A line for a part hardly longer than wide. It runs there and back, as one to both ends would reach past them.
+// A line for a part hardly longer than wide, just long enough for its volume. It runs there and back, further apart the less room there is
+// at the ends, as a line to both ends would reach past them.
 ThickPolyline short_line(const ExPolygon &part, const AkdWallsParams::Width &limits)
 {
     const Polygon hull   = Geometry::convex_hull(part.contour.points);
@@ -1147,10 +1148,14 @@ ThickPolyline short_line(const ExPolygon &part, const AkdWallsParams::Width &lim
         }
     }
     const double  width  = std::clamp(part.area() / extent(along), double(limits.min), double(limits.max));
-    const Point   middle = part.contour.centroid(), reach = (along * (0.25 * part.area() / width)).cast<coord_t>();
+    const double  reach  = 0.25 * part.area() / width;
+    const double  apart  = std::max(0., 0.5 * reach - 0.25 * (extent(along) - narrowest));
+    const Point   middle = part.contour.centroid();
+    const Point   ahead  = (along * (reach - apart)).cast<coord_t>(), aside = (Vec2d(-along.y(), along.x()) * apart).cast<coord_t>();
     ThickPolyline line;
-    line.points = { middle - reach, middle + reach, middle - reach };
-    line.width.assign(4, width);
+    line.points = { middle - ahead - aside, middle + ahead - aside, middle + ahead + aside, middle - ahead + aside, middle - ahead - aside };
+    line.remove_duplicate_points();
+    line.width.assign(2 * (line.points.size() - 1), width);
     return line;
 }
 
@@ -1317,6 +1322,24 @@ ThickPolylines middle_lines(const ExPolygon &part, const Polylines &seams, const
     return lines;
 }
 
+// Moves the free ends of a line back to where their round ends touch the outline, which those of a line wider than the part would cross.
+// A short line keeps at least half of its length, as its plastic is needed.
+void fit_ends(ThickPolyline &line, const AABBTreeLines::LinesDistancer<Line> &outline)
+{
+    const double longest = 0.25 * line.length();
+    for (int end = 0; end < 2; ++end) {
+        if (line.endpoints.second) {
+            const Point last  = line.last_point();
+            const Vec2d round = (last - line.points[line.points.size() - 2]).cast<double>().normalized() * (0.5 * line.width.back());
+            if (const auto crossed = outline.intersections_with_line<true>(Line(last, last + round.cast<coord_t>())); ! crossed.empty()) {
+                line.clip_end(std::min(longest, round.norm() - (crossed.front().first - last).cast<double>().norm()));
+                line.width.resize(2 * line.points.size() - 2);
+            }
+        }
+        line.reverse();
+    }
+}
+
 // Whether what a line covers with its round ends is hardly longer than wide.
 bool is_compact(const ThickPolyline &line)
 {
@@ -1380,13 +1403,18 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
             continue;
         ThickPolylines lines = middle_lines(gap, seams, params);
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ThickPolyline &line) { return line.endpoints.first && line.endpoints.second && is_compact(line); }), lines.end());
+        for (ThickPolyline &line : lines) {
+            for (coordf_t &width : line.width)
+                width = std::clamp(width, coordf_t(params.outer.min), coordf_t(params.outer.max));
+            fit_ends(line, contours);
+        }
         if (lines.empty())
             if (ThickPolyline line = short_line(gap, params.outer); std::any_of(outline.begin(), outline.end(), [&line](const ExPolygon &area) { return area.contains(line); }))
                 lines.emplace_back(std::move(line));
         for (const ThickPolyline &line : lines) {
             ExtrusionLine &wall = out.emplace_back(0, true);
             for (size_t j = 0; j < line.points.size(); ++j)
-                wall.junctions.emplace_back(line.points[j], std::clamp(coord_t(line.width[j == 0 ? 0 : 2 * j - 1]), params.outer.min, params.outer.max), 0);
+                wall.junctions.emplace_back(line.points[j], coord_t(line.width[j == 0 ? 0 : 2 * j - 1]), 0);
         }
     }
 }

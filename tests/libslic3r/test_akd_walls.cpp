@@ -14,6 +14,7 @@
 #include "libslic3r/AkdWalls.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Point.hpp"
@@ -755,6 +756,43 @@ TEST_CASE("AKD prints a pin of any shape with its own area", "[AkdWalls]")
 
     CHECK(length_outside(walls, part) < 0.01);
     CHECK_THAT(extruded_area(walls) / area_mm2(part), WithinAbs(1., 0.1));
+}
+
+TEST_CASE("AKD ends a line in a part thinner than the line inside it", "[AkdWalls]")
+{
+    // The narrowest line is 0.24mm wide.
+    const double     thickness = GENERATE(0.15, 0.2);
+    const Polygon    fin   = box(0., 5. - 0.5 * thickness, 2., 5. + 0.5 * thickness);
+    const ExPolygons part  = GENERATE_COPY(ExPolygons{ ExPolygon(fin) }, union_ex(Polygons{ fin, box(1.9, 0., 12., 10.) }));
+    CAPTURE(thickness, part.front().contour.size());
+    const BoundingBox extent = get_extents(printed(generate_akd_walls(part, akd_params(2))));
+
+    CHECK_THAT(unscaled(extent.min.x()), WithinAbs(0., 0.01));
+    CHECK(unscaled(extent.max.x()) < (part.front().contour.size() == 4 ? 2.01 : 12.01));
+}
+
+TEST_CASE("AKD does not shorten a line that ends where the part gets too thin", "[AkdWalls]")
+{
+    // The narrowest printed thickness is 0.13mm, which the wedge has 1.56mm from its wide end.
+    const ExPolygons part{ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(4., 0.09), Point::new_scale(4., 0.11), Point::new_scale(0., 0.2) }) };
+    const AkdWalls   walls = generate_akd_walls(part, akd_params(2));
+
+    CHECK_THAT(unscaled(get_extents(printed(walls)).max.x()), WithinAbs(1.56 + 0.12, 0.01));
+}
+
+TEST_CASE("AKD spreads the line of a short pin to all sides", "[AkdWalls]")
+{
+    const double length = GENERATE(0.45, 0.55, 0.7);
+    CAPTURE(length);
+    const ExPolygons  part   = rectangle(length, 0.45);
+    const AkdWalls    walls  = generate_akd_walls(part, akd_params(2));
+    const BoundingBox extent = get_extents(printed(walls));
+
+    CHECK_THAT(extruded_area(walls), WithinAbs(area_mm2(part), 0.01));
+    CHECK(unscaled(extent.min.x()) > -0.06);
+    CHECK(unscaled(extent.max.x()) < length + 0.06);
+    CHECK(unscaled(extent.min.y()) > -0.06);
+    CHECK(unscaled(extent.max.y()) < 0.45 + 0.06);
 }
 
 TEST_CASE("AKD prints a shallow tab on a thin bar", "[AkdWalls]")

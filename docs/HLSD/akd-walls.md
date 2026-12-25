@@ -54,12 +54,17 @@ wall is better than one more loop.
   minimum width fit. Where the part goes on with a wall on each side, the axis forks around the end of their loop. The line
   is cut back to the fork and led to the middle of that end. The setting for thin walls does not apply.
 - **The thinnest part.** A part thinner than a third of the nozzle is not printed, as with the classic generator, and one just
-  above it gets a line of the minimum width. The outline that the walls start from is smaller by the rounded sides of a line, and
+  above it gets a line of the minimum width. That line is wider than the part, so its axis is cut back at each end until the round end
+  touches the outline. An end that is not at the end of the part, but where a stroke gets too thin to print, stays where it is.
+  Neither end moves by more than a quarter of the line, as a very short line would otherwise lose the plastic that the part needs.
+  The outline that the walls start from is smaller by the rounded sides of a line, and
   so is `min_feature`. A step beside a wall keeps its depth in that outline, so it has a limit of its own, `min_step`. Inside an outer
   wall that is generated on its own, a strip needs the minimum width to get a line, as it does for gap infill.
 - **Pins.** A line up to both ends of a part hardly longer than wide would reach past it. Such a part gets a loop of
   narrow walls if two of the minimum width fit, which keeps its shape. If not, a line runs there and back in its middle,
-  just long enough for the volume of the part. A short gap between the ends of two loops gets such a line too.
+  just long enough for the volume of the part. The less room there is at the ends, the further apart it runs, so on a square pin
+  it is a small square and sticks out equally little on all sides. More passes over the same line would not work, as the
+  simplification of the exported paths drops them. A short gap between the ends of two loops gets such a line too.
 - **Sharp tips.** The loop ends up to one and a half spacings after the point where a tip has no room for two walls of the
   minimum width. What is left of the tip gets a line only if it is longer than three spacings, about 1.2 mm with a 0.4 mm nozzle. A shorter line would be a travel move for a
   dab of plastic, so the print ends slightly before the point. An end wider at its base than two walls of the minimum width is
