@@ -2828,6 +2828,41 @@ TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap
         CHECK(length < 1.);
 }
 
+// The walls leave a strip 0.7mm wide in the 2.3mm plate, 9mm2 in all, which would get solid infill.
+TEST_CASE("AKD walls take the place of small solid infill areas", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("arachne", "akd");
+    CAPTURE(wall_generator);
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "sparse_infill_density",      "15%" },
+        { "minimum_sparse_infill_area", 0 },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(15., 2.3, 4.) }, print, model, config);
+    print.process();
+    const auto infill_area = [&print] {
+        double area = 0.;
+        for (const LayerRegion *region : print.objects().front()->layers()[10]->regions())
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                area += unscaled(unscaled(surface.expolygon.area()));
+        return area;
+    };
+    CHECK(infill_area() > 5.);
+
+    config.set_deserialize_strict("minimum_sparse_infill_area", "15");
+    print.apply(model, config);
+    const bool akd = std::string(wall_generator) == "akd";
+    CHECK(print.objects().front()->is_step_done(posPerimeters) != akd);
+    print.process();
+    CHECK((infill_area() < 0.1) == akd);
+}
+
 // The innermost walls leave a strip for a 1mm wide line, more than 160% of the 0.4mm outer wall nozzle and less than 160% of the
 // 0.8mm inner wall nozzle. The filament of the innermost walls prints gap fill.
 TEST_CASE("AKD limits the gap fill width by the nozzle that prints it", "[Perimeters]")

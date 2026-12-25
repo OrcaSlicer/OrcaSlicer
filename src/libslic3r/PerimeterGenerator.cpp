@@ -2772,6 +2772,8 @@ static AkdWallsParams make_akd_params(const PerimeterGenerator &generator)
     // The outline is already smaller by the rounded sides of the lines.
     params.min_feature   = params.min_step - (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing());
     params.narrow_infill = 2 * generator.solid_infill_flow.scaled_spacing();
+    if (generator.config->sparse_infill_density > 0)
+        params.min_infill_area = generator.config->minimum_sparse_infill_area * Slic3r::sqr(scaled<double>(1.));
     return params;
 }
 

@@ -48,6 +48,8 @@ constexpr double corner_miter_limit = 6.;
 constexpr double hold_margin = 1.02;
 // Walls of the maximum width that fill all but this share of a part leave the rest open, as a line there would make them narrow.
 constexpr double max_open_share = 0.05;
+// Walls close a pocket if wider ones fill at least this share of it.
+constexpr double min_closed_share = 0.5;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 const coord_t    width_step = scaled<coord_t>(0.005);
 
@@ -73,6 +75,9 @@ struct Sharing
     double line      = 0.;
     // What this wall and all the next ones take of one side when nominal.
     double nominal_depth = 0.;
+    // The widest walls close a pocket up to this thickness, if it is smaller than the area.
+    double pocket_to       = 0.;
+    double max_pocket_area = 0.;
     // A shorter side with room for infill between thin parts is the view along another part, as at a bend or a junction.
     double view_length   = 0.;
 
@@ -85,6 +90,15 @@ struct Sharing
 
     // From this thickness on there is room beside the walls whatever their width.
     double room_from() const { return std::max({ open_from, nominal_from, widen_to }); }
+
+    // Lets the walls widen up to pocket_to. Other parts of that thickness must have been measured as open.
+    void close_pockets()
+    {
+        if (widen_from > 0.)
+            widen_to = pocket_to;
+        else
+            open_from = nominal_from = pocket_to;
+    }
 
     // The walls of each side at a thickness, or open_level(). The fewest that fill it, as wider walls are better than more.
     int level(double thickness) const
@@ -271,6 +285,46 @@ bool in_sharp_taper(const Sample &sample)
 {
     const Vec2d across = (sample.facing - sample.point).cast<double>();
     return across.dot(sample.normal) < 0.98769 * across.norm();
+}
+
+// Measures the sides of pockets with room for infill that are too small for it, if wider walls close them. Returns whether there are any.
+bool measure_pockets(std::vector<Samples> &all, const Sharing &sharing, const ExPolygon &area, const AABBTreeLines::LinesDistancer<Line> &contours)
+{
+    const float room = 0.5f * float(sharing.room_from()), widest = 0.5f * float(sharing.pocket_to);
+    bool        found = false;
+    // The middles of the parts that the walls do not close.
+    for (const ExPolygon &middle : offset_ex(area, -room)) {
+        if (middle.area() > sharing.max_pocket_area || ! offset_ex(middle, room - widest).empty())
+            continue;
+        const double pocket_area = Slic3r::area(offset_ex(middle, room - float(sharing.nominal_depth)));
+        if (pocket_area > sharing.max_pocket_area)
+            continue;
+        const ExPolygons                         pocket = offset_ex(middle, room);
+        const BoundingBox                        bounds = get_extents(pocket).inflated(sharing.width.nominal);
+        std::vector<std::pair<Sample *, Sample>> sides;
+        double                                   closed = 0.;
+        for (Samples &samples : all)
+            for (size_t i = 0; i < samples.size(); ++i) {
+                if (samples[i].thickness != open || ! bounds.contains(samples[i].point))
+                    continue;
+                Sample side = samples[i];
+                measure_thickness(side, contours, sharing.pocket_to);
+                if (side.thickness == unknown || side.thickness == open)
+                    continue;
+                const Point centre = (side.point.cast<double>() + side.normal * (0.5 * side.thickness)).cast<coord_t>();
+                if (std::any_of(pocket.begin(), pocket.end(), [&centre](const ExPolygon &part) { return part.contains(centre); })) {
+                    closed += step_length(samples, i) * (0.5 * side.thickness - sharing.nominal_depth);
+                    sides.emplace_back(&samples[i], side);
+                }
+            }
+        // The walls do not reach into a corner of a pocket.
+        if (closed < min_closed_share * pocket_area)
+            continue;
+        for (const auto &[sample, side] : sides)
+            *sample = side;
+        found |= ! sides.empty();
+    }
+    return found;
 }
 
 // Keeps the walls of thin parts wide past a junction or around a bend, where they see along another part.
@@ -747,11 +801,15 @@ public:
             Samples &samples = all.emplace_back(sample_contour(area.contour_or_hole(i).points, 0.5 * nominal));
             for (Sample &sample : samples) {
                 measure_thickness(sample, contours, sharing.room_from());
-                varies |= sample.thickness != unknown && sample.thickness != open;
                 // The walls would widen for a moment only.
                 if (sample.thickness > sharing.widen_from && sample.thickness < sharing.widen_to && in_sharp_taper(sample))
-                    sample.thickness = sharing.widen_to;
+                    sample.thickness = open;
             }
+        }
+        if (sharing.pocket_to > sharing.room_from() && measure_pockets(all, sharing, area, contours))
+            sharing.close_pockets();
+        for (Samples &samples : all) {
+            varies |= std::any_of(samples.begin(), samples.end(), [](const Sample &sample) { return sample.thickness != unknown && sample.thickness != open; });
             ignore_views(samples, sharing, contours);
             varies |= measure_necks(samples, sharing, contours);
         }
@@ -1452,10 +1510,13 @@ AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
             sharing.widen_to   = std::min(2. * sharing.nominal_depth + params.max_gap, sharing.widen_from + 2. * (width.max - width.nominal));
             if (sharing.widen_to <= sharing.widen_from)
                 sharing.widen_to = 0.;
+            sharing.pocket_to  = sharing.widen_from + 2. * (width.max - width.nominal);
         } else {
             sharing.nominal_depth = double(left) * width.nominal;
-            sharing.open_from = sharing.nominal_from = 2. * sharing.nominal_depth + std::min(double(std::max(params.narrow_infill, params.max_gap)), 2. * left * ((1. + max_open_share) * width.max - width.nominal));
+            sharing.pocket_to     = 2. * left * (1. + max_open_share) * width.max;
+            sharing.open_from     = sharing.nominal_from = std::min(2. * sharing.nominal_depth + double(std::max(params.narrow_infill, params.max_gap)), sharing.pocket_to);
         }
+        sharing.max_pocket_area = params.min_infill_area;
 
         if (outer)
             view_length = 1.5 * sharing.room_from();

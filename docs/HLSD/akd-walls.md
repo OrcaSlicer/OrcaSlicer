@@ -43,6 +43,11 @@ wall is better than one more loop.
   counts as thickness taken. Two outer walls that meet get no such distance, as it would be a gap.
 - **Room for infill.** Once all the walls fit and the space between them is wide enough for infill, the walls are
   nominal. Below two lines of solid infill, the walls widen into that space as far as the maximum allows.
+- **Pockets.** Room for infill that is cut off from the rest and smaller than `minimum_sparse_infill_area` would get a small patch
+  of solid infill, or stay empty. Teeth on a thin rim are an example: the walls close the rim, but the tooth is a little too
+  thick. The walls, with the outer one, widen up to the maximum there, if that closes the pocket everywhere it is wide enough for
+  infill and the sides that face each other hold at least half of its area. A pocket in a corner has sides that wider walls do not
+  close, so it stays as it is. Changing that setting therefore generates the walls again.
 - **A slit instead of a gap infill line.** Walls of the maximum width that miss up to 5% of what they should fill keep
   that width and leave the slit, 0.03 mm on each side at most for a 0.4 mm nozzle. A line of gap infill there would need
   much narrower walls beside it.

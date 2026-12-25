@@ -1726,7 +1726,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_expansion"
             || opt_key == "bottom_surface_expansion_margin"
             || opt_key == "bottom_surface_expansion_direction"
-            || opt_key == "minimum_sparse_infill_area"
             || opt_key == "sparse_infill_filament_id"
             || opt_key == "internal_solid_filament_id"
             || opt_key == "top_surface_filament_id"
@@ -1799,6 +1798,11 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skin_infill_density"
                    || opt_key == "infill_lock_depth"
                    || opt_key == "skin_infill_depth") {
+            steps.emplace_back(posPrepareInfill);
+        } else if (opt_key == "minimum_sparse_infill_area") {
+            // Orca: AKD walls close the areas that it makes solid.
+            if (m_config.wall_generator == PerimeterGeneratorType::AKD)
+                steps.emplace_back(posPerimeters);
             steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "sparse_infill_density") {
             // One likely wants to reslice only when switching between zero infill to simulate boolean difference (subtracting volumes),

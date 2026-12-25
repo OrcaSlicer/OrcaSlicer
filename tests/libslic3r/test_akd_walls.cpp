@@ -987,3 +987,48 @@ TEST_CASE("AKD goes on with inner walls or gap fill where both would fit", "[Akd
     CHECK((walls.walls.size() < 2 ? 0 : walls.walls[1].size()) == inner_walls);
     CHECK(open_area(walls, part) < 0.25);
 }
+
+TEST_CASE("AKD walls close a pocket too small for sparse infill", "[AkdWalls]")
+{
+    // The nominal walls leave a strip 0.69mm wide in the teeth, more than the 0.6mm that get gap fill. The rim beside it is closed.
+    const double     min_infill_area = GENERATE(0., 15.);
+    CAPTURE(min_infill_area);
+    const ExPolygons part   = union_ex(Polygons{ box(0., 0., 30., 1.9), box(4., 1.8, 6.3, 5.4), box(12., 1.8, 14.3, 5.4), box(20., 1.8, 22.3, 5.4) });
+    AkdWallsParams   params = default_params();
+    params.min_infill_area  = min_infill_area * Slic3r::sqr(scaled<double>(1.));
+    const AkdWalls   walls  = generate_akd_walls(part, params);
+
+    if (min_infill_area == 0.) {
+        CHECK(walls.inner_area.size() == 3);
+        CHECK(area_mm2(walls.inner_area) > 3. * 2.);
+    } else {
+        CHECK(area_mm2(walls.inner_area) + area_mm2(walls.gaps) < 0.05);
+        CHECK(open_area(walls, part) < 0.6);
+    }
+}
+
+TEST_CASE("AKD leaves an area large enough for sparse infill to it", "[AkdWalls]")
+{
+    // The same strip along a bar between two crosswise ones, 10mm2 or 31mm2 large.
+    auto [length, closed] = GENERATE(table<double, bool>({ { 16., true }, { 46., false } }));
+    CAPTURE(length);
+    AkdWallsParams params  = default_params();
+    params.min_infill_area = 15. * Slic3r::sqr(scaled<double>(1.));
+    const AkdWalls walls   = generate_akd_walls(union_ex(Polygons{ box(0., 0., 12., 1.9), box(5., 1.8, 7.3, 2. + length), box(0., 1.9 + length, 12., 3.8 + length) }), params);
+
+    CHECK((area_mm2(walls.inner_area) < 0.05) == closed);
+}
+
+TEST_CASE("AKD keeps a pocket that wider walls would close only in part", "[AkdWalls]")
+{
+    // The walls around a hole in a square plate leave a pocket in each corner, which has two sides that do not face the hole.
+    Polygon hole = circle(Vec2d(2.985, 2.985), 1.39);
+    hole.reverse();
+    const ExPolygons part{ ExPolygon(box(0., 0., 5.97, 5.97), hole) };
+    AkdWallsParams   params = default_params();
+    const double     before = area_mm2(generate_akd_walls(part, params).inner_area);
+    params.min_infill_area  = 15. * Slic3r::sqr(scaled<double>(1.));
+
+    CHECK(before > 1.);
+    CHECK_THAT(area_mm2(generate_akd_walls(part, params).inner_area), WithinAbs(before, 0.001));
+}

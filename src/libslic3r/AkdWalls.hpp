@@ -31,6 +31,8 @@ struct AkdWallsParams
     coord_t narrow_infill = 0;
     // A strip inside nominal walls narrower than this gets gap fill. The outer walls widen to avoid it.
     coord_t max_gap = 0;
+    // An area between the walls smaller than this gets solid infill. Wider walls close it instead, if they may get that wide.
+    double  min_infill_area = 0.;
 };
 
 struct AkdWalls
