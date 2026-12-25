@@ -703,6 +703,13 @@ void GLWipeTowerVolume::render()
     glsafe(::glCullFace(GL_BACK));
 
     for (int i = 0; i < m_colors.size(); i++) {
+        bool brimModel = i == m_colors.size() - 1 && m_bShowBrim;
+        if (brimModel)
+        {
+            glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+            glsafe(::glPolygonOffset(0.25f, 8.0f));
+        }
+
         if (!picking) {
             ColorRGBA new_color = adjust_color_for_rendering(m_colors[i]);
             this->model_per_colors[i].set_color(new_color);
@@ -710,6 +717,9 @@ void GLWipeTowerVolume::render()
             this->model_per_colors[i].set_color(model.get_color());
         }
         this->model_per_colors[i].render();
+
+        if (brimModel)
+            glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
     }
     
     if (this->is_left_handed())
@@ -887,7 +897,10 @@ int GLVolumeCollection::load_wipe_tower_preview(
         v.model_per_colors[i].init_from(color_part);
     }
     if (show_brim && !colors.empty())
+    {
+        v.setShowBrim(true);
         v.model_per_colors[slab_count].init_from(brim_slab);
+    }
     v.model.init_from(wipe_tower_shell);
     v.mesh_raycaster = std::make_unique<GUI::MeshRaycaster>(std::make_shared<const TriangleMesh>(wipe_tower_shell));
     v.set_convex_hull(wipe_tower_shell);
