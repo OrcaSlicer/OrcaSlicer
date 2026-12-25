@@ -1,17 +1,28 @@
 #!/usr/bin/env bun
 
-// Closes issues that a bot flagged for closing, once nobody has objected for 3 days:
+// Closes issues that a bot flagged for closing, once nobody has objected for 3 days, or what it asked for has not
+// arrived for 7:
 //
 // - Duplicates: the dedupe bot's "Found N possible duplicate(s)" comment (scripts/comment-on-duplicates.sh).
 //   The issue is closed as a duplicate of the first issue the comment names.
-// - Issues orcamon could not reproduce: open issues labelled bot_cant_reproduce, whose not-reproduced
-//   comment carries orcamon's hidden mark. The label and the mark are defined in orcamon's
-//   orcamon/labels.py (github.com/OrcaSlicer/orcamon), which must change together with this script.
-//   The issue is closed as not planned.
+// - Issues orcamon could not reproduce (3 days), or needs more information on (7 days). Each result comment
+//   of orcamon's carries a hidden mark that says which result it is, and only the latest result counts: an
+//   issue it reproduced since stays open. The issue must also still have that result's label, so taking the
+//   label off keeps it open. The marks, labels, days and reactions are defined in orcamon's orcamon/labels.py
+//   (github.com/OrcaSlicer/orcamon), which must change together with this script. The issue is closed as
+//   not planned.
 //
 // An issue stays open when its author reacted 👎 to the bot's latest such comment, or a person (not a bot)
 // commented after it. Other bots' comments don't count: orcamon and the dedupe bot both comment on new
-// issues, in either order.
+// issues, in either order. After orcamon's comment, editing or reopening the issue keeps it open too.
+//
+// An issue that waits for information stays open for what orcamon asked for, not for any reply. orcamon reads
+// each comment of the author's and reacts to it: 🚀 when it starts a run on it, whose result then counts, and
+// 👀 when it found nothing to act on. A comment with that 👀 doesn't keep the issue open, and the 7 days count
+// from the latest one, so an author who announces a file has a week to send it. Without the 👀, or edited
+// after it, the author's comment keeps the issue open like anyone else's.
+//
+// scripts/auto-close-issues.test.ts tests these rules: bun test scripts/auto-close-issues.test.ts
 //
 // DRY_RUN=true logs what would be closed without changing anything.
 
@@ -35,17 +46,51 @@ interface GitHubComment {
   id: number;
   body: string;
   created_at: string;
+  updated_at: string;
   user: { type: string; id: number };
 }
 
 interface GitHubReaction {
   user: { id: number };
   content: string;
+  created_at: string;
 }
 
 const WAIT_DAYS = 3;
-const NOT_REPRODUCED_LABEL = "bot_cant_reproduce";
-const NOT_REPRODUCED_MARK = "<!-- orcamon:not_reproduced -->";
+const NEEDS_INFO_WAIT_DAYS = 7;
+
+const ORCAMON_MARK = /<!-- orcamon:(\w+) -->/g;
+
+// orcamon's reaction to a comment of the author's that it read and found nothing to act on.
+const ORCAMON_READ_REACTION = "eyes";
+
+// The orcamon results that close an issue, by the name in their mark. Any other result closes nothing.
+// asksAuthor: the result asks the author for something, so their replies that bring nothing don't keep the issue open.
+const ORCAMON_RULES: Record<string, {
+  kind: string; label: string; waitDays: number; asksAuthor?: boolean; closingComment: string;
+}> = {
+  not_reproduced: {
+    kind: "not reproduced by orcamon",
+    label: "bot_cant_reproduce",
+    waitDays: WAIT_DAYS,
+    closingComment: `This issue has been automatically closed because orcamon could not reproduce it on the nightly build, and nobody asked to keep it open within ${WAIT_DAYS} days.
+
+If it still happens on the latest nightly, comment here with a project file or the steps that show it, and a maintainer can reopen it.
+
+🤖 OrcaSlicer bot`,
+  },
+  needs_info: {
+    kind: "waiting for information orcamon asked for",
+    label: "Need more information",
+    waitDays: NEEDS_INFO_WAIT_DAYS,
+    asksAuthor: true,
+    closingComment: `This issue has been automatically closed because orcamon needs more information to test it, and it didn't arrive within ${NEEDS_INFO_WAIT_DAYS} days.
+
+If it still happens on the latest nightly, comment here with what orcamon asked for above, and a maintainer can reopen it.
+
+🤖 OrcaSlicer bot`,
+  },
+};
 
 async function githubRequest<T>(endpoint: string, token: string, method: string = 'GET', body?: any): Promise<T> {
   const response = await fetch(`https://api.github.com${endpoint}`, {
@@ -90,8 +135,41 @@ function isDuplicateComment(comment: GitHubComment): boolean {
     comment.body.includes("possible duplicate");
 }
 
-function isNotReproducedComment(comment: GitHubComment): boolean {
-  return comment.user.type === "Bot" && comment.body.includes(NOT_REPRODUCED_MARK);
+function orcamonMarks(comment: GitHubComment): string[] {
+  return comment.user.type === "Bot" ? [...comment.body.matchAll(ORCAMON_MARK)].map(mark => mark[1]) : [];
+}
+
+function daysAgo(days: number): Date {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  return date;
+}
+
+function reactionsTo(owner: string, repo: string, comment: GitHubComment, token: string): Promise<GitHubReaction[]> {
+  return githubRequest(`/repos/${owner}/${repo}/issues/comments/${comment.id}/reactions?per_page=100`, token);
+}
+
+// The author's comments after orcamon's result that orcamon read and found nothing to act on, oldest first.
+// orcamon reacts from the account it comments from. An edit after its reaction may have added what it asked for.
+async function repliesWithNothing(
+  owner: string,
+  repo: string,
+  issue: GitHubIssue,
+  flagged: GitHubComment,
+  comments: GitHubComment[],
+  token: string
+): Promise<GitHubComment[]> {
+  const flaggedAt = new Date(flagged.created_at);
+  const found: GitHubComment[] = [];
+  for (const comment of comments) {
+    if (comment.user.id !== issue.user.id || new Date(comment.created_at) <= flaggedAt) continue;
+    const reactions = await reactionsTo(owner, repo, comment, token);
+    if (reactions.some(r => r.user.id === flagged.user.id && r.content === ORCAMON_READ_REACTION
+        && new Date(r.created_at) >= new Date(comment.updated_at))) {
+      found.push(comment);
+    }
+  }
+  return found;
 }
 
 // Why the issue must stay open despite the bot's comment, or null when nothing stops it closing.
@@ -107,12 +185,42 @@ async function objection(
   if (comments.some(c => c.user.type !== "Bot" && new Date(c.created_at) > flaggedAt)) {
     return "someone commented after the bot";
   }
-  const reactions: GitHubReaction[] = await githubRequest(
-    `/repos/${owner}/${repo}/issues/comments/${flagged.id}/reactions?per_page=100`,
-    token
-  );
+  const reactions = await reactionsTo(owner, repo, flagged, token);
   if (reactions.some(r => r.user.id === issue.user.id && r.content === "-1")) {
     return "the author reacted 👎";
+  }
+  return null;
+}
+
+// Why orcamon's result no longer holds: the issue changed after it without a comment. Reporters often add the
+// file orcamon asked for to the issue itself. The issue's updated_at can't tell, as labels change it too.
+async function changedSince(
+  owner: string,
+  repo: string,
+  issue: GitHubIssue,
+  flagged: GitHubComment,
+  token: string
+): Promise<string | null> {
+  const query = `query($owner: String!, $repo: String!, $number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      issue(number: $number) {
+        lastEditedAt
+        timelineItems(last: 1, itemTypes: REOPENED_EVENT) { nodes { ... on ReopenedEvent { createdAt } } }
+      }
+    }
+  }`;
+  const answer: any = await githubRequest(
+    "/graphql", token, 'POST', { query, variables: { owner, repo, number: issue.number } });
+  if (answer.errors) {
+    throw new Error(`GitHub API request failed: ${JSON.stringify(answer.errors)}`);
+  }
+  const { lastEditedAt, timelineItems } = answer.data.repository.issue;
+  const flaggedAt = new Date(flagged.created_at);
+  if (lastEditedAt && new Date(lastEditedAt) > flaggedAt) {
+    return "the issue was edited after the bot commented";
+  }
+  if (timelineItems.nodes.some((event: { createdAt: string }) => new Date(event.createdAt) > flaggedAt)) {
+    return "someone reopened the issue after the bot commented";
   }
   return null;
 }
@@ -150,13 +258,7 @@ If this is incorrect, please re-open this issue or create a new one.
 🤖 Generated with [Claude Code](https://claude.ai/code)`;
 }
 
-const NOT_REPRODUCED_CLOSING_COMMENT = `This issue has been automatically closed because orcamon could not reproduce it on the nightly build, and nobody asked to keep it open within ${WAIT_DAYS} days.
-
-If it still happens on the latest nightly, comment here with a project file or the steps that show it, and a maintainer can reopen it.
-
-🤖 OrcaSlicer bot`;
-
-async function autoCloseIssues(): Promise<void> {
+export async function autoCloseIssues(): Promise<void> {
   const token = process.env.GITHUB_TOKEN;
   if (!token) {
     throw new Error("GITHUB_TOKEN environment variable is required");
@@ -166,10 +268,8 @@ async function autoCloseIssues(): Promise<void> {
   const dryRun = process.env.DRY_RUN === "true";
   console.log(`[INFO] Repository: ${owner}/${repo}${dryRun ? " (dry run: nothing is changed)" : ""}`);
 
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - WAIT_DAYS);
-
-  // A bot's comment is at least as old as its issue, so only issues older than the wait can be due.
+  // An issue is at least as old as a bot's comment on it, so only issues older than the shortest wait can be due.
+  const cutoff = daysAgo(WAIT_DAYS);
   const issues: GitHubIssue[] = [];
   for (let page = 1; page <= 20; page++) {
     const pageIssues: GitHubIssue[] = await githubRequest(
@@ -186,7 +286,14 @@ async function autoCloseIssues(): Promise<void> {
     if (issue.comments === 0) continue;
     try {
       const comments = await listComments(owner, repo, issue, token);
-      const candidates: { kind: string; flagged: GitHubComment; close: () => Promise<void> }[] = [];
+      const candidates: {
+        kind: string;
+        flagged: GitHubComment;
+        waitDays: number;
+        passedOver?: () => Promise<GitHubComment[]>;
+        changed?: () => Promise<string | null>;
+        close: () => Promise<void>;
+      }[] = [];
 
       const dupe = comments.filter(isDuplicateComment).at(-1);
       const duplicateOf = dupe && extractDuplicateIssueNumber(dupe.body);
@@ -194,27 +301,39 @@ async function autoCloseIssues(): Promise<void> {
         candidates.push({
           kind: `duplicate of #${duplicateOf}`,
           flagged: dupe,
+          waitDays: WAIT_DAYS,
           close: () => closeIssue(owner, repo, issue.number,
             { state_reason: 'duplicate', labels: ['duplicate'] }, duplicateClosingComment(duplicateOf), token),
         });
       }
 
-      const notReproduced = issue.labels.some(l => l.name === NOT_REPRODUCED_LABEL)
-        ? comments.filter(isNotReproducedComment).at(-1)
-        : undefined;
-      if (notReproduced) {
+      // orcamon puts one mark in each comment. Its text is written by an AI that read the issue, which can be made
+      // to repeat a mark from there, so a comment with several closes nothing.
+      const result = comments.filter(c => orcamonMarks(c).length > 0).at(-1);
+      const marks = result ? orcamonMarks(result) : [];
+      const rule = marks.length === 1 ? ORCAMON_RULES[marks[0]] : undefined;
+      if (result && rule && issue.labels.some(l => l.name === rule.label)) {
         candidates.push({
-          kind: "not reproduced by orcamon",
-          flagged: notReproduced,
+          kind: rule.kind,
+          flagged: result,
+          waitDays: rule.waitDays,
+          passedOver: rule.asksAuthor ? () => repliesWithNothing(owner, repo, issue, result, comments, token) : undefined,
+          changed: () => changedSince(owner, repo, issue, result, token),
           close: () => closeIssue(owner, repo, issue.number,
-            { state_reason: 'not_planned' }, NOT_REPRODUCED_CLOSING_COMMENT, token),
+            { state_reason: 'not_planned' }, rule.closingComment, token),
         });
       }
 
-      // Duplicates first: being a duplicate says more than not being reproduced.
+      // Duplicates first: being a duplicate says more than orcamon's result.
       for (const candidate of candidates) {
-        if (new Date(candidate.flagged.created_at) > cutoff) continue;
-        const why = await objection(owner, repo, issue, candidate.flagged, comments, token);
+        if (new Date(candidate.flagged.created_at) > daysAgo(candidate.waitDays)) continue;
+        // The comments that don't keep the issue open; the wait counts from the latest one.
+        const passedOver = await candidate.passedOver?.() ?? [];
+        const latest = passedOver.at(-1);
+        if (latest && new Date(latest.created_at) > daysAgo(candidate.waitDays)) continue;
+        const why = await objection(
+          owner, repo, issue, candidate.flagged, comments.filter(c => !passedOver.includes(c)), token)
+          ?? await candidate.changed?.();
         if (why) {
           console.log(`[INFO] #${issue.number} stays open (${candidate.kind}): ${why}`);
           continue;
@@ -236,7 +355,6 @@ async function autoCloseIssues(): Promise<void> {
   console.log(`[INFO] Done: ${closed} issue(s) ${dryRun ? "would be " : ""}closed`);
 }
 
-autoCloseIssues().catch(console.error);
-
-// Make it a module
-export {};
+if (import.meta.main) {
+  autoCloseIssues().catch(console.error);
+}

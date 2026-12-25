@@ -83,7 +83,8 @@ case ",${GDK_BACKEND:-*}," in
 esac
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && [ -z "${wayland_display}" ]; then
     if command -v xvfb-run >/dev/null 2>&1; then
-        ctest_cmd=(xvfb-run -a ctest)
+        # Without -noreset, Xvfb resets when its last client exits and drops tests still connecting.
+        ctest_cmd=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" ctest)
         # wxWidgets asks the desktop portal for the color scheme as it starts, which under xvfb-run
         # waits for the 25 s D-Bus timeout.
         export DBUS_SESSION_BUS_ADDRESS=disabled:

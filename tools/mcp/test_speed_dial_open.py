@@ -19,8 +19,6 @@ display's D-Bus (the private one of a `--headless` launch, else the caller's), t
 must be the dial's own size: a title bar of KWin's makes the frame taller. Exits 0 when every check passes.
 """
 
-import ctypes
-import ctypes.util
 import os
 import re
 import subprocess
@@ -28,70 +26,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import orca_mcp  # noqa: E402
-from checks import GENERIC_PLA, KLIPPER, KLIPPER_STD, speed_dial, start, until  # noqa: E402
-
-
-def park_pointer(display):
-    """Moves the system pointer to (0, 0), the primary display's top-left corner, and returns where the system then
-    reads it, as (x, y), or a string saying why it could not be moved or read."""
-    if os.name == "nt":
-        from ctypes import wintypes
-        user32 = ctypes.windll.user32
-        if not user32.SetCursorPos(0, 0):
-            return f"SetCursorPos failed ({ctypes.GetLastError()})"
-        point = wintypes.POINT()
-        if not user32.GetCursorPos(ctypes.byref(point)):
-            return f"GetCursorPos failed ({ctypes.GetLastError()})"
-        return (point.x, point.y)
-    if sys.platform == "darwin":
-        class CGPoint(ctypes.Structure):
-            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
-        graphics = ctypes.CDLL(ctypes.util.find_library("CoreGraphics")
-                               or "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-        foundation = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
-        graphics.CGWarpMouseCursorPosition.argtypes = [CGPoint]
-        graphics.CGEventCreate.restype = ctypes.c_void_p
-        graphics.CGEventCreate.argtypes = [ctypes.c_void_p]
-        graphics.CGEventGetLocation.restype = CGPoint
-        graphics.CGEventGetLocation.argtypes = [ctypes.c_void_p]
-        foundation.CFRelease.argtypes = [ctypes.c_void_p]
-        if graphics.CGWarpMouseCursorPosition(CGPoint(0, 0)) != 0:
-            return "CGWarpMouseCursorPosition failed"
-        event = graphics.CGEventCreate(None)
-        if not event:
-            return "CGEventCreate failed"
-        location = graphics.CGEventGetLocation(event)
-        foundation.CFRelease(event)
-        return (round(location.x), round(location.y))
-    path = ctypes.util.find_library("X11")
-    if not path or not display:
-        return "libX11 or the X display is not found"
-    x = ctypes.CDLL(path)
-    x.XOpenDisplay.restype = ctypes.c_void_p
-    x.XOpenDisplay.argtypes = [ctypes.c_char_p]
-    x.XDefaultRootWindow.restype = ctypes.c_ulong
-    x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-    x.XWarpPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
-                               ctypes.c_uint, ctypes.c_uint, ctypes.c_int, ctypes.c_int]
-    x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    ulong, cint, cuint = ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint)
-    x.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ulong, ulong, cint, cint, cint, cint, cuint]
-    x.XCloseDisplay.argtypes = [ctypes.c_void_p]
-    dpy = x.XOpenDisplay(display.encode())
-    if not dpy:
-        return f"the X display {display} does not open"
-    try:
-        root = x.XDefaultRootWindow(dpy)
-        x.XWarpPointer(dpy, 0, root, 0, 0, 0, 0, 0, 0)
-        x.XSync(dpy, 0)
-        root_ret, child = ctypes.c_ulong(), ctypes.c_ulong()
-        rx, ry, wx, wy, mask = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_uint()
-        if not x.XQueryPointer(dpy, root, ctypes.byref(root_ret), ctypes.byref(child), ctypes.byref(rx), ctypes.byref(ry),
-                               ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask)):
-            return "XQueryPointer found the pointer on another screen"
-        return (rx.value, ry.value)
-    finally:
-        x.XCloseDisplay(dpy)
+from checks import GENERIC_PLA, KLIPPER, KLIPPER_STD, park_pointer, speed_dial, start, until  # noqa: E402
 
 
 def kwin_frames(session):

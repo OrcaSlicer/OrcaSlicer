@@ -295,6 +295,7 @@ public:
         m_stats_by_single_extruder.clear();
         m_stats_by_multi_extruder_best.clear();
         m_stats_by_multi_extruder_curr.clear();
+        m_filament_sequence_on_toolheads = nullptr;
     }
 
     // Only valid for non-sequential print:
@@ -326,6 +327,13 @@ public:
     bool 				empty()       const { return m_layer_tools.empty(); }
     std::vector<LayerTools>& layer_tools() { return m_layer_tools; }
     bool 				has_wipe_tower() const { return ! m_layer_tools.empty() && m_first_printing_extruder != (unsigned int)-1 && m_layer_tools.front().has_wipe_tower; }
+
+    // For a printer that flushes per toolhead: the 0-based filaments in the order they would be
+    // printed if filament f fed the 1-based toolhead toolhead_of_filament[f]. Empty otherwise.
+    std::vector<unsigned int> filament_sequence_on_toolheads(const std::vector<int> &toolhead_of_filament) const
+    {
+        return m_filament_sequence_on_toolheads ? m_filament_sequence_on_toolheads(toolhead_of_filament) : std::vector<unsigned int>();
+    }
 
     int                 get_most_used_extruder() const { return most_used_extruder; }
 
@@ -395,6 +403,7 @@ private:
     std::vector<unsigned int> generate_first_layer_tool_order(const PrintObject& object);
 
     std::vector<LayerTools>    m_layer_tools;
+    std::function<std::vector<unsigned int>(const std::vector<int> &)> m_filament_sequence_on_toolheads;
     // First printing extruder, including the multi-material priming sequence.
     unsigned int               m_first_printing_extruder = (unsigned int)-1;
     // Final printing extruder.

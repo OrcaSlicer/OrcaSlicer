@@ -308,6 +308,15 @@ const std::vector<DevNozzle> DevNozzleSystem::CollectNozzles(int ext_loc, Nozzle
     return result;
 }
 
+bool DevNozzleSystem::IsMatchingHotendAt(int addr_id, NozzleFlowType flow_type, float diameter) const
+{
+    for (const DevNozzle& nozzle : CollectNozzles(MAIN_EXTRUDER_ID, flow_type, diameter)) {
+        if (nozzle.GetAddrId() == addr_id)
+            return true;
+    }
+    return false;
+}
+
 std::vector<MultiNozzleUtils::NozzleGroupInfo> DevNozzleSystem::GetNozzleGroups() const
 {
     std::vector<MultiNozzleUtils::NozzleGroupInfo> nozzle_groups;
@@ -820,29 +829,41 @@ std::vector<DevNozzleSystem::RackHotendSlot> DevNozzleSystem::GetRackHotendSlots
     return slots;
 }
 
-// The other direction: slot n of the rack's own AMS and external spool 255 - n feed hotend n; any other AMS
-// feeds the hotend that lists it in bind_ams. The hotend may be in the rack or on the toolhead.
-std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+bool DevNozzleSystem::IsRackOnSoleExtruder() const
+{
+    return m_nozzle_rack->IsDirectConnectedRack() && m_owner && !m_owner->is_multi_extruders();
+}
+
+// The other direction: slot n of the rack's own AMS and external spool 255 - n feed position n; any other AMS
+// feeds the hotend that lists it in bind_ams.
+std::optional<int> DevNozzleSystem::GetRackPositionByBindSlot(const DevAmsSlotId& slot) const
 {
     if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
     auto fila_sys = m_owner->GetFilaSystem();
     if (!fila_sys) { return std::nullopt; }
 
-    auto existing = [this](int addr) -> std::optional<int> {
-        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount() && GetNozzleByAddrId(addr)) { return addr; }
+    auto in_rack = [this](int addr) -> std::optional<int> {
+        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount()) { return addr; }
         return std::nullopt;
     };
 
-    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return existing(255 - slot.first); }
+    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return in_rack(255 - slot.first); }
 
     const DevAms* ams = fila_sys->GetAmsById(std::to_string(slot.first));
     if (!ams) { return std::nullopt; }
-    if (ams->IsRackConnected()) { return existing(slot.second); }
+    if (ams->IsRackConnected()) { return in_rack(slot.second); }
 
     for (int addr = 0; addr < m_nozzle_rack->GetTotalRackNozzleCount(); ++addr) {
         const std::optional<DevNozzle> nozzle = GetNozzleByAddrId(addr);
         if (nozzle && nozzle->IsInBindAms(slot.first)) { return addr; }
     }
     return std::nullopt;
+}
+
+// The hotend may be in the rack or on the toolhead. Empty when the position the slot feeds holds none.
+std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+{
+    const std::optional<int> addr = GetRackPositionByBindSlot(slot);
+    return addr && GetNozzleByAddrId(*addr) ? addr : std::nullopt;
 }
 };

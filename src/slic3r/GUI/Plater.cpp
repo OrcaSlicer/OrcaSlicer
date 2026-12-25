@@ -41,6 +41,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/PrintBase.hpp"
@@ -186,6 +187,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/FilamentGroupUtils.hpp"
+#include "libslic3r/LaneLayout.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Utils.hpp"
@@ -6568,8 +6570,12 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     // Force load ams list
     DeviceManager* devices = wxGetApp().getDeviceManager();
     auto           obj     = devices != nullptr ? devices->get_selected_machine() : nullptr;
-    if (obj)
+    if (obj) {
         GUI::wxGetApp().sidebar().load_ams_list(obj);
+        // Before the sync dialog: the slots' toolheads are known even when the dialog is cancelled.
+        if (p->plater->is_same_printer_for_connected_and_selected(/*popup_warning=*/false))
+            update_lane_feeds_from_printer();
+    }
     if (std::optional<Ops::Refusal> refusal = Ops::ams_sync_refusal(Ops::ams_sync_state(), std::nullopt)) {
         // The warning that says why, with its way to the Device page. With no printer there is none.
         const std::string code = refusal->code;
@@ -6639,6 +6645,65 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     pop_finsish_sync_ams_dialog();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "finish pop_finsish_sync_ams_dialog";
     return std::nullopt;
+}
+
+void Sidebar::update_lane_feeds_from_printer()
+{
+    PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
+    Tab          *printer_tab   = wxGetApp().get_tab(Preset::TYPE_PRINTER);
+    DeviceManager *devices      = wxGetApp().getDeviceManager();
+    NetworkAgent  *agent        = devices != nullptr ? devices->get_agent() : nullptr;
+    if (printer_tab == nullptr || agent == nullptr)
+        return;
+
+    DynamicPrintConfig printer_config = preset_bundle.printers.get_edited_preset().config;
+    PrintConfig        print_config;
+    print_config.apply(printer_config, true);
+    const int toolhead_count = int(print_config.nozzle_diameter.size());
+    // The printer reports no positions, which is all the lanes of a single toolhead with a nozzle rack could list.
+    if (toolhead_count < 2 || !reads_lane_feeds(print_config, nullptr))
+        return;
+
+    const std::string reported = lane_feeds_text(agent->material_units(), toolhead_count);
+    if (reported.empty())
+        return;
+
+    const std::vector<int> reported_toolheads   = parse_lane_feeds(reported, toolhead_count);
+    const std::vector<int> configured_toolheads = configured_lane_feeds(printer_config);
+    const std::string      current              = boost::algorithm::trim_copy(printer_config.opt_string("lane_feeds"));
+    if (configured_toolheads == reported_toolheads)
+        return;
+
+    // A printer whose lane n feeds toolhead n needs no list.
+    std::vector<int> lane_numbers(reported_toolheads.size());
+    std::iota(lane_numbers.begin(), lane_numbers.end(), 1);
+    const std::string wanted = reported_toolheads == lane_numbers ? std::string() : reported;
+    if (current.empty() && wanted.empty())
+        return;
+
+    if (!current.empty()) {
+        const wxString question = wanted.empty() ?
+            // TRN %1% is the list in the printer settings of the toolhead each lane feeds, like "1,1,2,3,4".
+            format_wxstr(_L("The printer reports that no toolhead is fed by several lanes.\nPrinter settings: %1%\n"
+                            "Clear the list in the printer settings?"), from_u8(current)) :
+            // TRN %1% and %2% are lists of the toolhead each lane feeds, like "1,1,2,3,4".
+            format_wxstr(_L("The printer reports a different toolhead for some lanes.\nPrinter: %1%\nPrinter settings: %2%\n"
+                            "Use the list from the printer?"), from_u8(wanted), from_u8(current));
+        MessageDialog dlg(this, question, _L("Toolhead each lane feeds"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+    }
+
+    printer_config.set_key_value("lane_feeds", new ConfigOptionString(wanted));
+    printer_tab->load_config(printer_config);
+    preset_bundle.update_flush_multipliers_on_lane_change(configured_toolheads);
+    // Buttons and print settings that depend on the lanes follow the new list, as after an edit by hand.
+    printer_tab->on_value_change("lane_feeds", wanted);
+
+    if (current.empty())
+        p->plater->get_notification_manager()->push_notification(
+            // TRN "Toolhead each lane feeds" is a printer setting, %1% its new value, like "1,1,2,3,4".
+            into_u8(format_wxstr(_L("Toolhead each lane feeds was read from the printer: %1%"), from_u8(wanted))));
 }
 
 Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, AMSMapInfo> sync_maps, bool every_slot_changed,
@@ -6853,7 +6918,9 @@ bool Sidebar::should_show_SEMM_buttons()
     bool is_bbl_vendor = preset_bundle.is_bbl_vendor();
     auto cfg = preset_bundle.printers.get_edited_preset().config;
 
-    return cfg.opt_bool("single_extruder_multi_material") || is_bbl_vendor;
+    // A toolhead fed by several lanes flushes on a lane change like a single extruder
+    // multi-material printer does.
+    return cfg.opt_bool("single_extruder_multi_material") || is_bbl_vendor || !configured_lane_feeds(cfg).empty();
 }
 
 void Sidebar::show_SEMM_buttons()
@@ -7520,6 +7587,8 @@ struct Plater::priv
     bool m_ignore_event{false};
     bool m_slice_all{false};
     bool m_is_slicing {false};
+    // Timestamp of the psWipeTower step the lane layout advice was last evaluated for.
+    PrintStateBase::TimeStamp m_lane_layout_advice_timestamp {0};
 
     // Automation bookkeeping behind Plater::SliceRun / ExportRun.
     static constexpr std::size_t  kKeepSliceRuns  = 1024; // far more than one Slice All's runs (MAX_PLATE_COUNT)
@@ -7958,6 +8027,8 @@ struct Plater::priv
     void on_slicing_update(SlicingStatusEvent&);
     void on_slicing_completed(wxCommandEvent&);
     void on_process_completed(SlicingProcessCompletedEvent&);
+    // After a plate is sliced: says which lanes to load differently when that flushes clearly less.
+    void show_lane_layout_advice();
     void on_export_began(wxCommandEvent&);
     void on_export_finished(wxCommandEvent&);
     void on_slicing_began();
@@ -8204,7 +8275,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "extruder_clearance_radius",
         "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod",
 		"nozzle_height", "skirt_type", "skirt_loops", "skirt_speed","min_skirt_length", "skirt_distance", "skirt_start_angle",
-        "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "brim_filament_id", "nozzle_diameter", "single_extruder_multi_material", "preferred_orientation",
+        "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "brim_filament_id", "nozzle_diameter", "single_extruder_multi_material", "lane_feeds", "preferred_orientation",
         "enable_prime_tower", "wipe_tower_x", "wipe_tower_y", "prime_tower_width", "prime_tower_brim_width", "prime_tower_skip_points", "prime_tower_enable_framework",
         "prime_tower_infill_gap", "prime_volume",
         "extruder_colour", "filament_colour", "filament_type", "filament_is_support", "material_colour", "printable_height", "extruder_printable_height", "printer_model", "printer_technology",
@@ -8217,7 +8288,9 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "wipe_tower_wall_type", "wipe_tower_extra_rib_length","wipe_tower_rib_width","wipe_tower_fillet_wall",
         "wipe_tower_filament",
         "best_object_pos",  "master_extruder_id",
-        "is_imex"
+        "is_imex",
+        // The bed edge a belt printer opens for its parts, see PartPlate::belt_open_edge().
+        "belt_printer", "belt_printer_infinite_y", "belt_slice_rotation", "belt_slice_rotation_angle"
         }))
     , sidebar(new Sidebar(q))
     , notification_manager(std::make_unique<NotificationManager>(q))
@@ -11973,6 +12046,7 @@ void Plater::priv::update_print_volume_state()
     //BBS: use the plate's bounding box instead of the bed's
     PartPlate* pp = partplate_list.get_curr_plate();
     BuildVolume build_volume(pp->get_shape(), this->bed.build_volume().printable_height(), this->bed.build_volume().extruder_areas(), this->bed.build_volume().extruder_heights());
+    build_volume.set_open_edge(pp->belt_open_edge());
     this->model.update_print_volume_state(build_volume);
 }
 
@@ -12224,6 +12298,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
             return_state |= UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE;
 
         notification_manager->set_slicing_progress_hidden();
+        if (printer_technology == ptFFF && !background_process.fff_print()->is_step_done(psWipeTower))
+            notification_manager->close_notification_of_type(NotificationType::LaneLayoutAdvice);
     }
     else {
         if (preview && preview->get_reload_paint_after_background_process_apply()) {
@@ -14090,6 +14166,9 @@ void Plater::priv::on_slicing_completed(wxCommandEvent & evt)
         return;
     }
 
+    if (this->printer_technology == ptFFF && !m_slice_all)
+        show_lane_layout_advice();
+
     if (view3D->is_dragging()) // updating scene now would interfere with the gizmo dragging
         delayed_scene_refresh = true;
     else {
@@ -14102,6 +14181,47 @@ void Plater::priv::on_slicing_completed(wxCommandEvent & evt)
             this->update_sla_scene();
     }
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format("exit.");
+}
+
+void Plater::priv::show_lane_layout_advice()
+{
+    const Print *print = this->background_process.fff_print();
+    // A run that only exported G-code keeps the step's timestamp, so a notice the user closed stays closed.
+    const PrintStateBase::StateWithTimeStamp wipe_tower_state = print->step_state_with_timestamp(psWipeTower);
+    if (wipe_tower_state.state != PrintStateBase::DONE || wipe_tower_state.timestamp == m_lane_layout_advice_timestamp)
+        return;
+    m_lane_layout_advice_timestamp = wipe_tower_state.timestamp;
+    notification_manager->close_notification_of_type(NotificationType::LaneLayoutAdvice);
+
+    const std::optional<LaneLayoutAdvice> &advice = print->lane_layout_advice();
+    // The search moves filaments only for a layout that flushes less.
+    if (!advice || !advice->moves_filaments())
+        return;
+
+    if (advice->nozzle_sizes_differ) {
+        notification_manager->push_notification(NotificationType::LaneLayoutAdvice,
+            NotificationManager::NotificationLevel::RegularNotificationLevel,
+            _u8L("A different lane layout would flush less, but none is suggested because the toolheads have different nozzle sizes."));
+        return;
+    }
+
+    std::string moves;
+    for (size_t filament = 0; filament < advice->lane_of_filament.size(); ++filament)
+        if (advice->lane_of_filament[filament] != int(filament))
+            moves += (moves.empty() ? "" : ", ") + std::to_string(filament + 1) + " -> " + std::to_string(advice->lane_of_filament[filament] + 1);
+
+    const auto metres = [](const LaneLayoutCost &cost) { return wxString::Format("%.1f", cost.flushed_length / 1000.); };
+    wxString   text   = _L("Loading the lanes differently would flush less on this plate.");
+    // TRN What the loaded lane layout costs. %1% is the number of lane swaps, %2% a filament length in metres.
+    text += "\n" + format_wxstr(_L_PLURAL("Now: %1% lane swap, %2% m flushed", "Now: %1% lane swaps, %2% m flushed", advice->current.lane_swaps),
+                                advice->current.lane_swaps, metres(advice->current));
+    // TRN What the suggested lane layout costs. %1% is the number of lane swaps, %2% a filament length in metres.
+    text += "\n" + format_wxstr(_L_PLURAL("New layout: %1% lane swap, %2% m flushed", "New layout: %1% lane swaps, %2% m flushed", advice->best.lane_swaps),
+                                advice->best.lane_swaps, metres(advice->best));
+    // TRN %1% lists the filaments to move, each as its number and the number of its new lane, like "2 -> 4, 4 -> 2".
+    text += "\n" + format_wxstr(_L("Filament -> lane: %1%"), moves);
+    text += "\n" + _L("Remap the lanes on the printer to match and sync.");
+    notification_manager->push_lane_layout_advice_notification(into_u8(text));
 }
 
 void Plater::priv::on_export_began(wxCommandEvent& evt)
@@ -14918,6 +15038,8 @@ void Plater::priv::on_plate_selected(SimpleEvent&)
 {
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ":received plate selected event\n" ;
     sidebar->obj_list()->on_plate_selected(partplate_list.get_curr_plate_index());
+    notification_manager->close_notification_of_type(NotificationType::LaneLayoutAdvice);
+    m_lane_layout_advice_timestamp = 0;
 }
 
 void Plater::priv::on_action_request_model_id(wxCommandEvent& evt)
@@ -18261,6 +18383,7 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
         _obj->config.set_key_value("detect_thin_wall", new ConfigOptionBool(true));
         _obj->config.set_key_value("filter_out_gap_fill", new ConfigOptionFloat(0));
         _obj->config.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+        _obj->config.set_key_value("fill_multiline", new ConfigOptionInt(1));
         _obj->config.set_key_value("top_surface_line_width", new ConfigOptionFloatOrPercent(infill_line_width, false));
         _obj->config.set_key_value("internal_solid_infill_line_width", new ConfigOptionFloatOrPercent(infill_line_width, false));
         // ORCA: use the pattern parameter
@@ -20437,7 +20560,14 @@ void Plater::remove_selected()
 
     //BBS delete current selected
     // p->view3D->delete_selected();
-    p->get_current_canvas3D()->delete_selected();
+    // A selected painted modifier selects its whole instance in the scene: delete what the object list selects.
+    ObjectList *obj_list = p->sidebar->obj_list();
+    wxDataViewItemArray sels;
+    obj_list->GetSelections(sels);
+    if (std::any_of(sels.begin(), sels.end(), [obj_list](const wxDataViewItem &item) { return obj_list->is_painted_modifier_item(item); }))
+        obj_list->remove();
+    else
+        p->get_current_canvas3D()->delete_selected();
 }
 
 void Plater::increase_instances(size_t num)
@@ -22810,6 +22940,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     bool bed_shape_changed = false;
     bool exclusion_preview_changed = false;
     bool imex_changed = false;
+    bool belt_edge_changed = false;
     bool filament_colour_changed = false;
     bool filament_list_changed = false;
     //bool print_sequence_changed = false;
@@ -22899,6 +23030,11 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             update_scheduled = true;
             //print_sequence_changed = true;
         }
+        else if (opt_key == "belt_printer" || opt_key == "belt_printer_infinite_y" ||
+                 opt_key == "belt_slice_rotation" || opt_key == "belt_slice_rotation_angle") {
+            belt_edge_changed = true;
+            update_scheduled = true;
+        }
         else if (opt_key == "printer_model") {
             p->reset_gcode_toolpaths();
             if (old_nozzle_size != new_nozzle_size) {
@@ -22946,6 +23082,11 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         set_bed_shape();
         get_current_canvas3D()->requires_check_outside_state();
     }
+
+    // The plates remember which parts are outside them, and check a part again only when told about it.
+    if (belt_edge_changed)
+        for (size_t obj_idx = 0; obj_idx < p->model.objects.size(); ++obj_idx)
+            p->sidebar->obj_list()->notify_instance_updated(static_cast<int>(obj_idx));
 
     if (exclusion_preview_changed)
         p->partplate_list.invalidate_exclusion_volume_previews();

@@ -39,13 +39,29 @@
 #include <pybind11/pytypes.h>
 #include <Python.h>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace Slic3r {
+
+#ifdef _WIN32
+static const auto s_dll_shutdown_in_progress = reinterpret_cast<BOOLEAN(NTAPI*)()>(
+    ::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress"));
+#endif
 
 thread_local PythonInterpreter* PythonRuntimeLease::s_owner = nullptr;
 thread_local unsigned int      PythonRuntimeLease::s_depth = 0;
 
 PythonRuntimeLease::PythonRuntimeLease(PythonInterpreter& interpreter)
 {
+    // Statics destroyed before the interpreter can still ask for a lease to release their Python objects.
+    if (PythonInterpreter::process_exiting())
+        return;
+
     if (s_owner == &interpreter) {
         m_interpreter = &interpreter;
         ++s_depth;
@@ -889,7 +905,22 @@ bool PythonInterpreter::initialize()
     }
 }
 
-PythonInterpreter::~PythonInterpreter() { shutdown(); }
+PythonInterpreter::~PythonInterpreter()
+{
+    if (process_exiting())
+        abandon();
+    else
+        shutdown();
+}
+
+bool PythonInterpreter::process_exiting()
+{
+#ifdef _WIN32
+    return s_dll_shutdown_in_progress != nullptr && s_dll_shutdown_in_progress();
+#else
+    return false;
+#endif
+}
 
 void PythonInterpreter::shutdown()
 {

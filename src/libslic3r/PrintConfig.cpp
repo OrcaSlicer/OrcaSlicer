@@ -275,6 +275,17 @@ bool filament_printable_on_extruder(int printable, int extruder_id)
     return (printable >> extruder_id & 1) != 0;
 }
 
+std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices)
+{
+    std::map<int, std::vector<size_t>> filaments_of_toolhead;
+    for (const size_t filament : filament_indices)
+        if (filament < toolheads.size())
+            filaments_of_toolhead[toolheads[filament]].push_back(filament);
+    for (auto it = filaments_of_toolhead.begin(); it != filaments_of_toolhead.end();)
+        it = it->second.size() < 2 ? filaments_of_toolhead.erase(it) : std::next(it);
+    return filaments_of_toolhead;
+}
+
 // Orca: input shaping values types by flavor
 std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)
 {
@@ -8123,7 +8134,9 @@ void PrintConfigDef::init_fff_params()
                      "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
                      "Example: 1,1,2,3,4 means lanes 1 and 2 feed toolhead 1 and lanes 3 to 5 feed toolheads 2 to 4. "
                      "An entry for a toolhead that holds several nozzles can add a colon and the position of the nozzle, counted from 1, as in 1:3. "
-                     "Leave empty when every toolhead has one lane.");
+                     "On a printer with several toolheads, filament 1 prints from lane 1, filament 2 from lane 2 and so on, each on the toolhead its lane feeds. "
+                     "Flushing volumes are then used when a toolhead changes filament. "
+                     "Leave empty when lane 1 feeds toolhead 1, lane 2 feeds toolhead 2 and so on.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 
@@ -8384,6 +8397,19 @@ void PrintConfigDef::init_fff_params()
         "to the first layer, which is printed slowly and hot for adhesion.\n"
         "Enable this only if you need the exact same tool sequence on every layer, including the first, at "
         "the cost of that adhesion optimization."
+    );
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("toolchange_cyclic_reduce_purge", coBool);
+    def->label = L("Optimize tool ordering for reduced purge");
+    def->category = L("Advanced");
+    def->tooltip = L(
+        "With cyclic ordering on a printer whose toolheads are fed from several lanes, the toolheads still print "
+        "in the same order on every layer, but a toolhead that prints several of its filaments on a layer starts "
+        "with the one it already holds. This saves one lane swap, and its purge, per layer on that toolhead.\n"
+        "Its filaments then no longer print at the same point of every layer, which can show as banding on those "
+        "filaments only."
     );
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionBool(false));
@@ -8818,9 +8844,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("belt_printer_infinite_y", coBool);
     def->label = L("Infinite Y axis");
     def->category = L("Printable space");
-    def->tooltip = L("Enable infinite Y axis for belt printers. "
-                     "When enabled, the Y axis build volume limit is effectively removed, "
-                     "allowing objects of any length to be printed along the belt direction.");
+    def->tooltip = L("Lets parts run past the end of the bed along the belt, so they can be longer than the bed. "
+                     "The edge where printing starts and the bed width are still checked.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
@@ -12731,7 +12756,8 @@ void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_
     resize(config.option<ConfigOptionBools>("filament_mixed_gradient_per_part", true));
 }
 
-void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id)
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id,
+                                 const ConfigBase *printer_config)
 {
     if (to_delete_filament_id == size_t(-1))
         to_delete_filament_id = num_filaments;
@@ -12747,8 +12773,10 @@ void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filament
         old_nozzle_nums         = 1;
         old_number_of_filaments = static_cast<size_t>(std::sqrt(static_cast<double>(old_matrix.size())) + EPSILON);
     }
-    if (multipliers.size() != nozzle_nums)
-        multipliers.resize(nozzle_nums, 1.);
+    if (multipliers.size() != nozzle_nums) {
+        const bool lanes_pick_toolheads = !configured_lane_feeds(printer_config != nullptr ? *printer_config : config).empty();
+        multipliers.resize(nozzle_nums, lanes_pick_toolheads && !multipliers.empty() ? multipliers.front() : 1.);
+    }
 
     // The total size alone is not enough: another filament/nozzle split can give the same count
     // (2 filaments x 4 nozzles and 4 x 1 are both 16 values), so the nozzle count must match too.

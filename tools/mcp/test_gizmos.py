@@ -964,7 +964,9 @@ class GizmosTest:
             self.t.equal(f"{label}: the objects", got, [(n, ["part"]) for n, _, _, _ in objects])
             if len(objs) == len(objects):
                 for o, (name, volume, lo, hi) in zip(objs, objects):
-                    self.t.near(f"{label}: {name}'s mesh volume", o["parts"][0]["mesh_volume"], volume, 1)
+                    # MCUT's shift, up to 0.0035 mm on each axis, changes the union's volume by up to 1.75 mm³.
+                    self.t.near(f"{label}: {name}'s mesh volume", o["parts"][0]["mesh_volume"], volume,
+                                0.001 if lo is None else 2)
                     if lo is not None:
                         # The result's, to 0.01 mm: MCUT shifts the cutter by a few micrometres before it cuts.
                         box = o["bbox"]

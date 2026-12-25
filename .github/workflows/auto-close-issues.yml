@@ -1,5 +1,5 @@
 name: Auto-close issues
-description: Auto-closes duplicate issues, and issues orcamon could not reproduce, when nobody objects within 3 days
+description: Auto-closes duplicate issues and issues orcamon could not reproduce when nobody objects within 3 days, and issues orcamon needs more information on when it doesn't arrive within 7 days
 on:
   schedule:
     - cron: "0 9 * * *"
@@ -26,6 +26,9 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+
+      - name: Test the rules before closing anything
+        run: bun test scripts/auto-close-issues.test.ts
 
       - name: Auto-close issues
         run: bun run scripts/auto-close-issues.ts
