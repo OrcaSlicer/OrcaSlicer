@@ -1,4 +1,5 @@
 #include "Preferences.hpp"
+#include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 #include "CloudProvider.hpp"
 #include "ColorPickerDialog.hpp"
@@ -13,8 +14,12 @@
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Format/DRC.hpp"
 #include "Operations/PreferenceOps.hpp"
+#include <wx/bitmap.h>
 #include <wx/dataobj.h>
 #include <wx/gdicmn.h>
+#include <wx/image.h>
+#include <wx/log.h>
+#include <boost/filesystem/path.hpp>
 #include <wx/brush.h>
 #include <wx/colour.h>
 #include <wx/dc.h>
@@ -438,6 +443,8 @@ std::tuple<wxBoxSizer*, ComboBox*> PreferencesDialog::create_item_combobox_base(
 
     combobox->SetSelection(current_index);
 
+    if (param == SETTING_OPENGL_REALISTIC_ENV_MAP) { m_env_map_combobox = combobox; }
+
     m_sizer->Add(combobox, 0, wxALIGN_CENTER);
 
     return {m_sizer, combobox};
@@ -454,14 +461,29 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxString too
         auto iterator = find_if(config_name_index.begin(), config_name_index.end(), compare);
         if (iterator != config_name_index.end())
             current_index = static_cast<unsigned int>(iterator - config_name_index.begin());
+        else if (param == SETTING_OPENGL_REALISTIC_ENV_MAP && config_name_index.size() > 1)
+            // A map no longer there draws the first one, as Plater::get_realistic_env_map_id() resolves it.
+            current_index = 1;
     }
 
     auto [sizer, combobox] = create_item_combobox_base(title, tooltip, param, vlist, current_index);
 
     //// save config
     combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, param, config_name_index, onchange](wxCommandEvent& e) {
-        app_config->set(param, config_name_index[e.GetSelection()]);
-        if (onchange != nullptr) onchange(config_name_index[e.GetSelection()]);
+        const int selection = e.GetSelection();
+        if (selection < 0 || static_cast<size_t>(selection) >= config_name_index.size()) {
+            e.Skip();
+            return;
+        }
+        const std::string& chosen = config_name_index[selection];
+        // Picking the entry that is already in effect is not a change: it must not clear
+        // a skipped version. update_channel's empty value is the Stable entry.
+        if (Ops::same_preference_text(param, app_config->get(param), chosen)) {
+            e.Skip();
+            return;
+        }
+        app_config->set(param, chosen);
+        if (onchange != nullptr) onchange(chosen);
         e.Skip();
     });
 
@@ -490,6 +512,7 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(wxString title, wxS
         wxLANGUAGE_POLISH,
         wxLANGUAGE_CATALAN,
         wxLANGUAGE_BASQUE,
+        wxLANGUAGE_GALICIAN,
         wxLANGUAGE_PORTUGUESE_BRAZILIAN,
         wxLANGUAGE_LITHUANIAN,
         wxLANGUAGE_VIETNAMESE,
@@ -586,6 +609,9 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(wxString title, wxS
         }
         else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_BASQUE)) {
             language_name = wxString::FromUTF8("Euskara");
+        }
+        else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_GALICIAN)) {
+            language_name = wxString::FromUTF8("Galego");
         }
         else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_PORTUGUESE_BRAZILIAN)) {
             language_name = wxString::FromUTF8("Português (Brasil)");
@@ -1174,6 +1200,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
         }
         else if (param == SETTING_OPENGL_OUTLINE_PERSISTENT) {
             if (m_persistent_outline_color_button) m_persistent_outline_color_button->Enable(checkbox->GetValue());
+        }
+        else if (param == SETTING_OPENGL_REALISTIC_PHONG) {
+            update_env_map_rows();
         }
         else if (param == "stealth_mode") {
             bool enabled = app_config->get_stealth_mode();
@@ -1890,7 +1919,6 @@ PreferencesDialog::PreferencesDialog(wxWindow *parent, wxWindowID id, const wxSt
     : DPIDialog(parent, id, _L("Preferences"), pos, size, style)
 {
     SetBackgroundColour(*wxWHITE);
-    SetMinSize(DESIGN_WINDOW_SIZE);
     create();
     wxGetApp().UpdateDlgDarkUI(this);
 }
@@ -1940,8 +1968,13 @@ void PreferencesDialog::create()
 
     SetSizer(m_sizer_body);
     Layout();
-    Fit();
+
+    // Shrink the dialog when it doesn't fit the screen (high UI scaling on a small display).
+    // The pages scroll vertically, so nothing is lost.
+    fit_in_display(*this, DESIGN_WINDOW_SIZE);
+    SetMinSize(GetSize());
     CenterOnParent();
+    clamp_to_work_area(*this);
 }
 
 PreferencesDialog::~PreferencesDialog()
@@ -1998,6 +2031,7 @@ void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) {
         }
     };
     WalkControls(this, 0);
+    update_env_map_thumbnails(); // drawn at the scale they were made for
 
     // Label::Wrap takes pixels, so the AI features texts wrap again at the new scale.
     m_mcp_intro->Wrap(FromDIP(MCP_INTRO_WIDTH));
@@ -2010,6 +2044,10 @@ void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) {
     event.SetInt(sel);
     event.SetEventObject(m_pref_tabs);
     m_pref_tabs->GetEventHandler()->ProcessEvent(event);
+
+    SetMinSize(wxDefaultSize);
+    fit_in_display(*this, DESIGN_WINDOW_SIZE);
+    SetMinSize(GetSize());
 
     Refresh();
 }
@@ -2287,11 +2325,19 @@ wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Op
 
 void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Preference& p, wxBoxSizer* row)
 {
-    if (p.key == "enable_cad_feature") {
+    if (p.key == "enable_high_low_temp_mixed_printing") {
+        auto item_customize_toolbar = create_item_button(_L("Toolbar"), _L("Customize"), "",
+            _L("Choose which toolbar icons are shown and in what order."), [this]() { show_toolbar_customize_dialog(this); });
+        g_sizer->Add(item_customize_toolbar);
+    }
+#ifdef SLIC3R_CAD
+    else if (p.key == "enable_cad_feature") {
         // The checkbox is the saved preference; --cad turns the feature on for this run without changing it.
         if (wxGetApp().cad_feature_set_for_run())
             row->Add(run_override_label(m_parent), 0, wxALIGN_CENTER | wxLEFT, FromDIP(5));
-    } else if (p.key == "mcp_port") {
+    }
+#endif
+    else if (p.key == "mcp_port") {
         auto item_mcp_address = create_item_mcp_address(_L("Server address"),
             _L("The address agents connect to over HTTP, with the access token."));
         g_sizer->Add(item_mcp_address);
@@ -2373,6 +2419,9 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
                                SETTING_OPENGL_SELECTION_OUTLINE_COLOR);
     } else if (p.key == SETTING_OPENGL_SKIP_IDENTICAL_FRAMES) {
         if (m_skip_identical_frames_checkbox) m_skip_identical_frames_checkbox->Enable(app_config->get_bool(SETTING_OPENGL_SCENE_CACHE));
+    } else if (p.key == SETTING_OPENGL_REALISTIC_ENV_MAP) {
+        update_env_map_thumbnails();
+        update_env_map_rows();
     } else if (p.key == SETTING_OPENGL_SHOW_RENDER_TIMINGS) {
         if (wxGetApp().is_editor()) {
             auto item_benchmark = create_item_button(_L("3D scene benchmark"), _L("Run") + " " + dots, "",
@@ -2412,6 +2461,63 @@ void PreferencesDialog::preference_changed(const std::string& key)
         m_filament_height_timer.StartOnce(500);
     else
         Ops::apply_preference(key);
+}
+
+void PreferencesDialog::update_env_map_rows()
+{
+    // The environment map is drawn by the Phong shader only.
+    if (m_env_map_combobox)
+        m_env_map_combobox->Enable(app_config->get_bool(SETTING_OPENGL_REALISTIC_PHONG));
+}
+
+// The height of an environment map's image in its drop-down entry, in DIP. The image is shown twice as wide, the shape
+// of an equirectangular map, whatever the shape of its file.
+static constexpr int ENV_MAP_THUMBNAIL_HEIGHT = 40;
+
+void PreferencesDialog::update_env_map_thumbnails()
+{
+    if (!m_env_map_combobox)
+        return;
+    // DropDown lays its icons out by their size in pixels, except on macOS, where a bitmap carries the backing scale and
+    // is drawn and measured in points.
+#ifdef __APPLE__
+    const double scale = m_env_map_combobox->GetDPIScaleFactor();
+#else
+    const double scale = 1.0;
+#endif
+    const int height = std::max(1, int(std::lround(m_env_map_combobox->FromDIP(ENV_MAP_THUMBNAIL_HEIGHT) * scale)));
+    const int width  = 2 * height;
+    const int frame  = std::max(1, height / ENV_MAP_THUMBNAIL_HEIGHT);
+    // Decoded once per run and size: the dialog is built anew each time it opens, and the maps are listed once per run.
+    static std::map<std::pair<std::string, int>, wxImage> thumbnails;
+
+    const std::vector<boost::filesystem::path> files = Ops::env_map_files();
+    const auto& choices = preference(SETTING_OPENGL_REALISTIC_ENV_MAP).choices; // the combo box's entries, in order
+    for (unsigned int i = 0; i < choices.size() && i < m_env_map_combobox->GetCount(); ++i) {
+        const auto file = std::find_if(files.begin(), files.end(),
+                                       [&](const boost::filesystem::path& f) { return f.filename().string() == choices[i].first; });
+        if (file == files.end()) { // Disabled, or a map no longer in the folder
+            m_env_map_combobox->SetItemBitmap(i, wxNullBitmap);
+            continue;
+        }
+        wxImage& image = thumbnails[{file->string(), height}];
+        if (!image.IsOk()) {
+            wxLogNull no_error_dialog; // an image wx cannot read is shown without one; the renderer logs it once chosen
+            if (image.LoadFile(from_path(*file))) {
+                image.ClearAlpha(); // the reflection takes the color alone
+                image.Rescale(width, height, wxIMAGE_QUALITY_HIGH);
+                // A gray frame, which sets the image off a light list and a dark one alike.
+                const unsigned char gray = 128;
+                image.SetRGB(wxRect(0, 0, width, frame), gray, gray, gray);
+                image.SetRGB(wxRect(0, height - frame, width, frame), gray, gray, gray);
+                image.SetRGB(wxRect(0, 0, frame, height), gray, gray, gray);
+                image.SetRGB(wxRect(width - frame, 0, frame, height), gray, gray, gray);
+            }
+        }
+        m_env_map_combobox->SetItemBitmap(i, image.IsOk() ? wxBitmap(image, -1, scale) : wxNullBitmap);
+    }
+    // Disabled, which has no image, keeps its text in line with the maps' names.
+    m_env_map_combobox->GetDropDown().SetAlignIcon(true);
 }
 
 void PreferencesDialog::create_sync_page()

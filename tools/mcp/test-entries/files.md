@@ -440,3 +440,79 @@ refusal with other words fails at once.
 
 **Strength:** Strong — every export and save is read back from its file, and every refusal by its code or words with
 the state written out after it.
+
+## `test_publish`
+`test_publish.py` · Python
+
+**Tests:** Project > Export's `publish` argument, which writes a published 3MF: the form that takes the settings as
+arguments (`publish: {keys, filaments}` with a path and `silent: true`) writing the file with no dialog, its refusal of
+a call that leaves `silent` out (a session that drives the app publishes through the dialog), the other refusals that
+protect it (a key the project has no value for, a filament slot the project has none for, a mixed filament whose
+component ships no material, a call that also names `format` or `objects`), and the dialog form (`publish: true` with a
+path) opening the Publish 3MF dialog whose rows are reached by `{part: "<setting key>"}`. Each file is read back by the
+test itself: a 3MF archive's `Metadata/` entries and the published metadata it carries, compared with the keys and slots
+the call named. It runs on the default printer and its one Generic PLA slot, plus a second slot the test adds, since
+publishing two filaments is what the material side is about.
+
+**Starts from:** `start(client)`, with the baseline's presets. Beyond the baseline it sets a process key the default
+process does not have at the value it publishes, `settings_set {values: {wall_loops: 5}}`, and reads it back; and it
+adds a second filament slot with `filament_add` (Generic PETG) so that `slots()` is two. The dialog form needs the
+window title `Publish 3MF...`, which `app_state.dialogs` lists once the call is blocked.
+
+**Leaves:** The project's unsaved `wall_loops` edit and its two slots. The files it writes in `W`
+(`tempfile.mkdtemp()`), which it deletes at its end. No preference and no user preset.
+
+**Files:** `W/arg.3mf`, `W/slots.3mf` and `W/dialog.3mf`, which the passing calls write, and the names the refused
+calls would have written (`W/unsilent.3mf`, `W/both.3mf`, `W/missing.3mf`, `W/slot3.3mf`, `W/both_forms.3mf`,
+`W/past.3mf`, `W/closed.3mf`), none of which exist afterwards. It reads nothing from `tests/`; it opens each written
+`.3mf` with `zipfile`.
+
+**Reads:** `published(path)` as a new reader in `checks.py`: it opens the `.3mf` with `zipfile` and parses
+`3D/3dmodel.model`, whose `<metadata name="...">value</metadata>` items hold the published selection, as
+`{flag, keys, materials, config, entries}`: `orca_published` (the flag, `1`), `orca_published_keys` (a JSON array of the published
+keys), `orca_published_material_keys` (a JSON array of `{slot, keys, full, full_keys, publish_type, type, publish_color,
+color, material}`, `slot` 0-based), and `orca_published_config` (the payload: `key = value` lines). That is the file the
+app's own PUB badge reads (`bbs_3mf_is_published()`), not `Metadata/model_settings.config`, which holds the objects'. It
+also reads the archive's entry names, so that a file exported from an unsliced plate reads as no
+`Metadata/plate_1.gcode`. `project()`, `slots()` and `values()` as `test_files` and `test_objects` read them.
+
+**Start of a scenario:** `project_new {discard_changes: true, preset_changes: "discard"}`, `view_set {tab:
+"prepare"}`, one cube `box` 20 at (128, 128), then `settings_set {values: {wall_loops: 5}}`; checked as `[box]`, one
+plate `"" 0 *`, `values([wall_loops])` `5`.
+
+**Scenario: writing from arguments**
+
+| # | Step | Also checked |
+|---|---|---|
+| 1 | `project_export {publish: {keys: ["wall_loops"], filaments: [{slot: 1, keys: ["filament_cost"]}]}, path: W/arg.3mf, silent: true}` | reply `path` the file; `published(W/arg.3mf).keys` `["wall_loops"]`, its payload's `wall_loops` `5`, its `materials` one slot, slot 1, and no `Metadata/plate_1.gcode` (the plate was not sliced) |
+| 2 | the same call without `silent`, to `W/unsilent.3mf` | refused, with the words "add silent: true"; no file; the project as after the start: a session that drives the app publishes through the dialog |
+| 3 | `project_export {publish: {keys: ["wall_loops"], filaments: [{slot: 1, keys: ["filament_cost"]}, {slot: 2, full: true}]}, path: W/slots.3mf, silent: true}` | two material entries, slots 1 and 2; the second's key list holds every non-structural filament preset key the project has and not `filament_settings_id`; its colour is slot 2's |
+| 4 | `project_export {publish: {keys: ["wall_loops"], filaments: [{slot: 2, full: true, keys: ["filament_cost"]}]}, path: W/both.3mf, silent: true}` | refused, with the words "not both and not neither"; no file; the project as after the start |
+| 5 | `project_export {publish: {keys: ["not_a_key"]}, path: W/missing.3mf, silent: true}` | refused, naming `["not_a_key"]`; no file |
+| 6 | `project_export {publish: {keys: ["wall_loops"], filaments: [{slot: 3, full: true}]}, path: W/slot3.3mf, silent: true}` | refused, naming filament 3; no file |
+| 7 | `project_export {publish: {keys: ["wall_loops"]}, format: "3mf", path: W/both_forms.3mf, silent: true}` | refused, naming `format`; no file |
+| 8 | `project_export {publish: {keys: ["filament_retraction_length#9999"]}, path: W/past.3mf, silent: true}` | refused, naming the key: an index past the preset's variants |
+
+**Scenario: the dialog**
+
+| # | Step | Also checked |
+|---|---|---|
+| 1 | `project_export {publish: true, path: W/dialog.3mf}` | the reply is `blocked_by_dialog`; `dialogs()` is one titled `Publish 3MF...` |
+| 2 | `widget_click {target: {label: "Process", within: "Publish 3MF..."}}`, `widget_list {target: "dialog"}`, then `widget_set_value {target: {part: "seam_position"}, value: true}` | on the Process tab, the part is listed as a checkbox of the setting key, unchecked; after the call `widget_list` lists it `[checked]`; a row on a page the tab does not show is not listed |
+| 3 | `dialog_answer` OK; the job is followed to its end | the reply names `W/dialog.3mf`; `published(W/dialog.3mf).keys` `["seam_position", "wall_loops"]`: the row checked here, and `wall_loops`, which the project has changed and not saved, so the dialog pre-checks it; no save dialog opened (a step that answers one instead is `test_person_forms`') |
+| 4 | `project_export {publish: true, path: W/closed.3mf}`, `dialog_answer` Close; the job followed to its end | refused: nothing was published; no file; the project's `wall_loops` still `5`, since the dialog's edits are the project's |
+
+**Not checked:**
+- The dialog's tabs, picker, colour swatch and flag rows beyond one setting row: the parts they draw are checked by
+  `test_gui_tools`' `{part: ...}` case, and the shape of the dialog itself is a person's; no test presses every tab.
+- The mixed-filament refusal: it needs a mixed slot, which `test_filaments` owns; its rule is unit-tested on the
+  selection layer (`tests/libslic3r/test_publish_settings.cpp`, "A mixed filament reports a component that ships no
+  material").
+- What the receiver does with a published file on import: `test_presets` and `test_filaments` own the import side, and
+  no test loads a published 3MF into a second data folder yet.
+- The save dialog the dialog form opens without a path, and the confirm of an existing file: `overwrite` is the same
+  path check as `project_save`'s, checked there.
+
+**Strength:** Partial: every expected value is written down and each file is read back by the test itself, but the
+dialog is driven through one setting row only, and nothing yet checks what the app does with a published file it
+loads.

@@ -57,7 +57,7 @@ hand.
 | `version_bump` | `python3 scripts/orca_profile_tool.py version-check --base <ref>` | a bundle with a changed file (`<Vendor>.json` or anything under `<Vendor>/`, assets included) whose `version` is not newer than at the base, or not four numbers; CI's base is the branch the PR merges into, the script's is where the branch left `upstream/main` (else `origin/main`) unless `--base` says otherwise |
 | `legacy_compat` | `python3 scripts/orca_profile_tool.py legacy-compat --base <v2.4.2 profiles> --check` | `resources/info/legacy_compatible_printers.json` no longer matching what the tree implies against the 2.4.2 profiles, after a filament preset rename or a narrowed `compatible_printers` |
 | `validate_system` | `validator -p resources/profiles -l 2` | load errors, missing filament `compatible_printers`, dangling `inherits` / `compatible_*`, duplicate `filament_id` per printer (`Ambiguous AMS filament match`), printer defaults that name no compatible system filament |
-| `validate_slice` | `validator -p … -s -l 2` | custom G-code expansion and unresolvable printer defaults, by slicing |
+| `validate_slice` | `validator -p … -s --grouping -l 2` | custom G-code expansion, unresolvable printer defaults and the grouping fixtures' presets, by slicing |
 | `validate_filament_subtypes` | `validator -p … -l 2 -f` | nothing extra; see below |
 | `validate_custom` | `validator -p <tree + fixture> -l 2` | a shipped preset name that a past release offered no longer resolving |
 
@@ -104,6 +104,17 @@ explicitly for it fails (`No instantiable printer presets found for vendor OrcaF
 validator logs `[error]` lines that do not fail a check (such as `could not found extruder_type`); only
 each check's PASS or FAIL counts.
 
+`--grouping` then slices each multi-material grouping fixture twice. The fixtures are listed in
+`grouping_fixtures()` in `src/dev-utils/OrcaSlicer_profile_validator.cpp`; each names a shipped printer
+and slices its default process and first default filament. A fixture fails if its printer or filament
+cannot be selected, or if its two slices differ, so renaming or removing a fixture's printer or its
+defaults needs the matching change to `grouping_fixtures()`. CI leaves the fixtures out when the
+nightly validator was built from a different `OrcaSlicer_profile_validator.cpp` than the PR's tree.
+The scripts leave them out when the validator predates `--grouping`, and for a downloaded one when the
+checkout changes that file, when `upstream/main` or `origin/main` has a commit to it that the
+checkout lacks, when git or both refs are missing, or when the download is older than, or less than four hours
+newer than, the checkout's last commit to it.
+
 ## `orca_profile_tool.py check`
 
 `check` is one subcommand of the tool that also owns `fix-variant`, `generate-id`, `normalize`,
@@ -124,7 +135,7 @@ each check's PASS or FAIL counts.
 | a declared `filament_id` longer than 8 characters | per vendor | `check_filament_id_length` |
 | a `default_materials` name, or a `default_filament_profile` name, matching no filament file ([below](#default-material-references)) | per vendor | `check_machine_default_materials` |
 | per-key warnings for ignored options, **filament files only** | per vendor | `check_obsolete_keys` |
-| `setting_id` uniqueness, every `filament_id` rule, and `machine_model` names duplicated across bundles | **tree-wide, ignoring `--vendor` entirely** | `check_setting_id_uniqueness`, `check_filament_ids`, `check_machine_model_name_uniqueness` |
+| `setting_id` uniqueness, every `filament_id` rule, `machine_model` names duplicated across bundles, and a `model_id` that is missing, not the one its bundle and name derive, or shared ignoring case ([rules](machine-profiles.md#model_id)) | **tree-wide, ignoring `--vendor` entirely** | `check_setting_id_uniqueness`, `check_filament_ids`, `check_machine_model_name_uniqueness`, `check_machine_model_ids` |
 
 Because the id and model-name checks stay tree-wide, a vendor-scoped run can and does fail on another
 vendor's files, and it saves seconds, not minutes.
@@ -423,10 +434,16 @@ clean-install check; preserve the normal configuration and user presets.
 | `… names the unknown system filament "<n>" in its "default_materials"` / `… "default_filament_profile"` | name an existing system (not user, not base) filament exactly; `;` separators, exact case |
 | `Missing filament profile: '<n>' referenced in <file>` | the same, caught by `check`; usual causes are `,` instead of `;`, wrong case (`@system`), or a `;`-joined list packed into one array element |
 | `machine_model name "<n>" is declared by N bundles` | model names are unique across the tree; rename the new model |
+| `machine_model "<n>" needs the model_id "<id>" …` / `… has the model_id "<x>" but its bundle and name give "<id>" …` | run `generate-id --model-id`, or paste the id the message gives; never make one up ([rules](machine-profiles.md#model_id)). After a rename this is expected, and printers users added with the old id must be added again |
+| `machine_model "<n>" has no model_id; a BBL model carries the code its printers know it by` (or Flashforge) | write the code the vendor's printers know the model by, as the bundle's other models do |
+| `machine_model "<n>" has a name that gives no model_id` | name the model with ASCII letters or digits |
+| `model_id "<id>" is shared by N machine models` | two names in one bundle differ only by punctuation, or two BBL codes only by case (`N1 / n1`); rename one of the models |
 | `vendor <V>'s config version: <s> invalid` | the `version` string does not parse; write `MM.mm.pp.bb` |
 | `[json.exception.type_error.302] type must be string` | locate the non-string value in the index or a model; see [failure scopes](vendor-bundle.md#failure-scopes) |
 | `Printer "<p>" fell back to a default preset` | the final process or filament selection is a generic Default preset: check the named defaults, their visibility and that compatible presets exist. An incompatible default may instead be replaced without this error |
 | `Printer "<p>" sliced but the filament change never fired (no CP TOOLCHANGE START)` | `change_filament_gcode` never expanded |
+| `Grouping fixture "<f>" failed to slice: … could not be selected` / `… does not exist` / `no system TPU preset is compatible with the printer` | a fixture's printer, its defaults or the TPU it needs were renamed or removed; keep the name, or update the fixture in `grouping_fixtures()` ([`validate_slice`](#validate_slice)) |
+| `Grouping fixture "<f>" sliced differently the second time` | the slicer grouped or ordered the filaments differently on the same input, which is an engine bug |
 
 ## CI
 

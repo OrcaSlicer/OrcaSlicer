@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.26",
+	"version": "02.04.00.36",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -161,6 +161,14 @@
 			"sub_path": "filament/NIT/NIT ABS @base.json"
 		},
 		{
+			"name": "NOVTAU ABS @base",
+			"sub_path": "filament/NOVTAU/NOVTAU ABS @base.json"
+		},
+		{
+			"name": "NOVTAU ABS-GF @base",
+			"sub_path": "filament/NOVTAU/NOVTAU ABS-GF @base.json"
+		},
+		{
 			"name": "Overture ABS Basic @base",
 			"sub_path": "filament/Overture/Overture ABS Basic @base.json"
 		},
@@ -223,6 +231,10 @@
 		{
 			"name": "Generic ASA @System",
 			"sub_path": "filament/Generic ASA @System.json"
+		},
+		{
+			"name": "NOVTAU ASA-CF @base",
+			"sub_path": "filament/NOVTAU/NOVTAU ASA-CF @base.json"
 		},
 		{
 			"name": "Overture ASA @base",
@@ -629,12 +641,44 @@
 			"sub_path": "filament/NIT/NIT PETG @base.json"
 		},
 		{
+			"name": "NOVTAU PET-CF @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PET-CF @base.json"
+		},
+		{
+			"name": "NOVTAU PETG Basic @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Basic @base.json"
+		},
+		{
+			"name": "NOVTAU PETG Marble @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Marble @base.json"
+		},
+		{
+			"name": "NOVTAU PETG Metallic @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Metallic @base.json"
+		},
+		{
+			"name": "NOVTAU PETG Sparkle @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Sparkle @base.json"
+		},
+		{
+			"name": "NOVTAU PETG Translucent @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Translucent @base.json"
+		},
+		{
+			"name": "NOVTAU PETG-CF @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG-CF @base.json"
+		},
+		{
 			"name": "PolyLite PETG @base",
 			"sub_path": "filament/Polymaker/PolyLite PETG @base.json"
 		},
 		{
 			"name": "PrintaLot PETG @base",
 			"sub_path": "filament/Printalot/PrintaLot PETG @base.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @base",
+			"sub_path": "filament/Printalot/PrintaLot PETG-CF @base.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @base",
@@ -997,6 +1041,54 @@
 			"sub_path": "filament/NIT/NIT PLA @base.json"
 		},
 		{
+			"name": "NOVTAU PLA Basic @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Basic @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Glow @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Glow @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Marble @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Marble @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Matte @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Matte @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Pearl @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Pearl @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Photochromic @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Photochromic @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Silk+ @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Silk+ @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Thermochromic @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Thermochromic @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Tough+ @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Tough+ @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Translucent @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Translucent @base.json"
+		},
+		{
+			"name": "NOVTAU PLA Wood @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Wood @base.json"
+		},
+		{
+			"name": "NOVTAU PLA-CF @base",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA-CF @base.json"
+		},
+		{
 			"name": "Numakers PLA+ @base",
 			"sub_path": "filament/Numakers/Numakers PLA+ @base.json"
 		},
@@ -1165,6 +1257,10 @@
 			"sub_path": "filament/Printalot/PrintaLot PLA @base.json"
 		},
 		{
+			"name": "PrintaLot PLA Flex @base",
+			"sub_path": "filament/Printalot/PrintaLot PLA Flex @base.json"
+		},
+		{
 			"name": "Recycling Fabrik rPLA @base",
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rPLA @base.json"
 		},
@@ -1267,6 +1363,10 @@
 		{
 			"name": "Generic PP-GF @base",
 			"sub_path": "filament/Generic PP-GF @base.json"
+		},
+		{
+			"name": "PrintaLot PP @base",
+			"sub_path": "filament/Printalot/PrintaLot PP @base.json"
 		},
 		{
 			"name": "Bambu PPA-CF @base",
@@ -1401,6 +1501,10 @@
 			"sub_path": "filament/Overture/Overture TPU @base.json"
 		},
 		{
+			"name": "PrintaLot Sensaflex @base",
+			"sub_path": "filament/Printalot/PrintaLot Sensaflex @base.json"
+		},
+		{
 			"name": "School House Spools TPU 95A @base",
 			"sub_path": "filament/SchoolHouseSpools/School House Spools TPU 95A @base.json"
 		},
@@ -1521,6 +1625,14 @@
 			"sub_path": "filament/NIT/NIT ABS @System.json"
 		},
 		{
+			"name": "NOVTAU ABS @System",
+			"sub_path": "filament/NOVTAU/NOVTAU ABS @System.json"
+		},
+		{
+			"name": "NOVTAU ABS-GF @System",
+			"sub_path": "filament/NOVTAU/NOVTAU ABS-GF @System.json"
+		},
+		{
 			"name": "Overture ABS Basic @System",
 			"sub_path": "filament/Overture/Overture ABS Basic @System.json"
 		},
@@ -1607,6 +1719,10 @@
 		{
 			"name": "Goofoo ASA @base",
 			"sub_path": "filament/Goofoo/Goofoo ASA @base.json"
+		},
+		{
+			"name": "NOVTAU ASA-CF @System",
+			"sub_path": "filament/NOVTAU/NOVTAU ASA-CF @System.json"
 		},
 		{
 			"name": "Overture ASA @BBL X1",
@@ -2413,6 +2529,34 @@
 			"sub_path": "filament/NIT/NIT PETG @System.json"
 		},
 		{
+			"name": "NOVTAU PET-CF @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PET-CF @System.json"
+		},
+		{
+			"name": "NOVTAU PETG Basic @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Basic @System.json"
+		},
+		{
+			"name": "NOVTAU PETG Marble @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Marble @System.json"
+		},
+		{
+			"name": "NOVTAU PETG Metallic @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Metallic @System.json"
+		},
+		{
+			"name": "NOVTAU PETG Sparkle @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Sparkle @System.json"
+		},
+		{
+			"name": "NOVTAU PETG Translucent @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG Translucent @System.json"
+		},
+		{
+			"name": "NOVTAU PETG-CF @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PETG-CF @System.json"
+		},
+		{
 			"name": "PolyLite PETG @System",
 			"sub_path": "filament/Polymaker/PolyLite PETG @System.json"
 		},
@@ -2511,6 +2655,62 @@
 		{
 			"name": "PrintaLot PETG @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL A1",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A1.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL A1M",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A1M.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL A2L",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A2L.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2C",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2C.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2C 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2C 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2D",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2D.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2DP",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2DP.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL H2S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2S.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL P1P",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL P1P.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL P2S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL P2S.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL X1C",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X1C.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL X2D",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X2D.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @BBL X2D 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PETG-CF @Qidi Q2",
+			"sub_path": "filament/Printalot/Qidi/PrintaLot PETG-CF @Qidi Q2.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @System",
@@ -3521,6 +3721,54 @@
 			"sub_path": "filament/NIT/NIT PLA @System.json"
 		},
 		{
+			"name": "NOVTAU PLA Basic @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Basic @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Glow @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Glow @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Marble @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Marble @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Matte @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Matte @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Pearl @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Pearl @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Photochromic @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Photochromic @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Silk+ @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Silk+ @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Thermochromic @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Thermochromic @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Tough+ @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Tough+ @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Translucent @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Translucent @System.json"
+		},
+		{
+			"name": "NOVTAU PLA Wood @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA Wood @System.json"
+		},
+		{
+			"name": "NOVTAU PLA-CF @System",
+			"sub_path": "filament/NOVTAU/NOVTAU PLA-CF @System.json"
+		},
+		{
 			"name": "Numakers PLA+ @BBL base",
 			"sub_path": "filament/Numakers/BBL/Numakers PLA+ @BBL base.json"
 		},
@@ -4181,6 +4429,94 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA @BBL X2D 0.4 nozzle.json"
 		},
 		{
+			"name": "PrintaLot PLA Flex @BBL A1",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A1 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A1M",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1M.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A1M 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1M 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A2L",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A2L.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL A2L 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A2L 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2C",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2C 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2D",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2D.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2D 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2D 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2DP",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2DP.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2DP 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2DP 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2S.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL H2S 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2S 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P1P",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P1P 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P2S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P2S.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL P2S 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P2S 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL X1C",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X1C.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL X1C 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X1C 0.2 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL X2D",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D.json"
+		},
+		{
+			"name": "PrintaLot PLA Flex @BBL X2D 0.2 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D 0.2 nozzle.json"
+		},
+		{
 			"name": "Recycling Fabrik rPLA @System",
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rPLA @System.json"
 		},
@@ -4283,6 +4619,50 @@
 		{
 			"name": "Generic PP-GF @System",
 			"sub_path": "filament/Generic PP-GF @System.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL A1 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A1 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL A1M 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A1M 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL A2L 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A2L 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL H2C 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2C 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL H2D 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2D 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL H2DP 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2DP 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL H2S 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL P1P 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P1P 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL P2S 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P2S 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL X1C 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X1C 0.4 nozzle.json"
+		},
+		{
+			"name": "PrintaLot PP @BBL X2D 0.4 nozzle",
+			"sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X2D 0.4 nozzle.json"
 		},
 		{
 			"name": "Bambu PPA-CF @System",
@@ -4623,6 +5003,22 @@
 		{
 			"name": "Overture TPU @System",
 			"sub_path": "filament/Overture/Overture TPU @System.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @BBL A1",
+			"sub_path": "filament/Printalot/BBL/PrintaLot Sensaflex @BBL A1.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @BBL P1P",
+			"sub_path": "filament/Printalot/BBL/PrintaLot Sensaflex @BBL P1P.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @BBL P1S",
+			"sub_path": "filament/Printalot/BBL/PrintaLot Sensaflex @BBL P1S.json"
+		},
+		{
+			"name": "PrintaLot Sensaflex @Qidi Q2",
+			"sub_path": "filament/Printalot/Qidi/PrintaLot Sensaflex @Qidi Q2.json"
 		},
 		{
 			"name": "School House Spools TPU 95A @System",

@@ -3,7 +3,7 @@
 	"name": "Anycubic Kobra 2 Neo",
 	"machine_tech": "FFF",
 	"family": "Anycubic",
-	"model_id": "Anycubic Kobra 2 Neo",
+	"model_id": "anycubic-anycubic-kobra-2-neo",
 	"nozzle_diameter": "0.4",
 	"bed_model": "Anycubic Kobra 2 Neo_buildplate_model.stl",
 	"bed_texture": "Anycubic Kobra 2 Neo_buildplate_texture.svg",

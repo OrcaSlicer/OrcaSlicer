@@ -3,7 +3,7 @@
 	"name": "Phrozen Arco",
 	"machine_tech": "FFF",
 	"family": "Phrozen",
-	"model_id": "Phrozen Arco",
+	"model_id": "phrozen-phrozen-arco",
 	"nozzle_diameter": "0.4",
 	"bed_model": "Phrozen Arco_buildplate_model.stl",
 	"bed_texture": "Phrozen Arco_buildplate_texture.svg",

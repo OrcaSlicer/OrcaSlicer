@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "MM BoneKing",
-	"model_id": "MM-BoneKing",
+	"model_id": "magicmaker-mm-boneking",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "magicmaker",

@@ -1,5 +1,7 @@
 #include "ReleaseNote.hpp"
 #include "I18N.hpp"
+#include "format.hpp"
+#include "libslic3r_version.h"
 
 #include "bambu_networking.hpp"
 #include "libslic3r/Utils.hpp"
@@ -9,9 +11,11 @@
 #include "GUI_Preview.hpp"
 #include "MainFrame.hpp"
 #include "Widgets/WebView.hpp"
+#include "Widgets/WebViewHostDialog.hpp"
 #include "Jobs/BoostThreadWorker.hpp"
 #include "Jobs/PlaterWorker.hpp"
 
+#include <libslic3r/UpdateChannel.hpp>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <wx/panel.h>
@@ -317,11 +321,16 @@ UpdateVersionDialog::UpdateVersionDialog(wxWindow *parent)
     m_text_up_info = new Label(this, Label::Head_14, wxEmptyString, LB_AUTO_WRAP);
     m_text_up_info->SetForegroundColour(wxColour(0x26, 0x2E, 0x30));
 
-    // Store builds get updates from the Microsoft Store: wxID_YES opens the Store
-    // product page there (see the EVT_SLIC3R_VERSION_ONLINE handler) instead of GitHub.
+    m_text_channel = new Label(this, Label::Body_12, wxEmptyString);
+    m_text_channel->SetForegroundColour(wxColour(0x26, 0x2E, 0x30));
+
+    // Opens the page without closing the dialog: wxID_YES means install, not browse.
     auto github_link = new HyperLink(this, is_running_in_msix() ? _L("Check on Microsoft Store") : _L("Check on GitHub"), "", LB_AUTO_WRAP);
     github_link->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &e) {
-        EndModal(wxID_YES);
+        if (is_running_in_msix())
+            open_ms_store_product_page();
+        else
+            wxLaunchDefaultBrowser(m_release_url);
     });
 
     m_simplebook_release_note = new wxSimplebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSIMPLE_BORDER);
@@ -384,14 +393,6 @@ UpdateVersionDialog::UpdateVersionDialog(wxWindow *parent)
         EndModal(wxID_NO);
     });
 
-    m_cb_stable_only = new LabeledCheckBox(this, _L("Check for stable updates only"));
-    m_cb_stable_only->SetFont(Label::Body_12);
-    m_cb_stable_only->SetValue(wxGetApp().app_config->get_bool("check_stable_update_only"));
-    m_cb_stable_only->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& e) {
-        wxGetApp().app_config->set_bool("check_stable_update_only", m_cb_stable_only->GetValue());
-        e.Skip();
-    });
-
     m_button_cancel = new Button(this, _L("Cancel"));
     m_button_cancel->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
 
@@ -401,7 +402,6 @@ UpdateVersionDialog::UpdateVersionDialog(wxWindow *parent)
 
     //sizer_button->Add(m_remind_choice, 0, wxALL | wxEXPAND, FromDIP(5));
 
-    sizer_button->Add(m_cb_stable_only     , 0, wxALIGN_CENTER);
     sizer_button->AddStretchSpacer();
     sizer_button->Add(m_button_download    , 0, wxLEFT, FromDIP(10));
     sizer_button->Add(m_button_skip_version, 0, wxLEFT, FromDIP(10));
@@ -409,6 +409,7 @@ UpdateVersionDialog::UpdateVersionDialog(wxWindow *parent)
 
     m_sizer_desc->AddStretchSpacer();
     m_sizer_desc->Add(m_text_up_info, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
+    m_sizer_desc->Add(m_text_channel, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
     m_sizer_desc->Add(github_link);
     m_sizer_desc->AddStretchSpacer();
 
@@ -436,6 +437,8 @@ UpdateVersionDialog::~UpdateVersionDialog() {}
 wxWebView* UpdateVersionDialog::CreateTipView(wxWindow* parent)
 {
 	wxWebView* tipView = WebView::CreateWebView(parent, "");
+	// guide/0 themes on data-orca-theme, so it needs the theme script like every other page host.
+	tipView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::theme_user_script()));
 	tipView->Bind(wxEVT_WEBVIEW_LOADED, &UpdateVersionDialog::OnLoaded, this);
 	tipView->Bind(wxEVT_WEBVIEW_NAVIGATED, &UpdateVersionDialog::OnTitleChanged, this);
 	tipView->Bind(wxEVT_WEBVIEW_ERROR, &UpdateVersionDialog::OnError, this);
@@ -545,6 +548,19 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     m_simplebook_release_note->SetSelection(1);
     if (is_running_in_msix())
         m_text_up_info->SetLabel(wxString::Format(_L("New version available: %s. Please update OrcaSlicer from the Microsoft Store."), version));
+    else if (m_downgrade)
+        // A channel switch can offer an older build: say so, so nobody installs
+        // it thinking it is an update.
+        // TRN %1% is the version on offer, %2% the version installed now.
+        m_text_up_info->SetLabel(format_wxstr(_L("Version %1% is older than the installed version, %2%."), version, SoftFever_VERSION));
+    else if (m_same_version)
+        // A channel switch can offer the build already installed: say so, so nobody takes
+        // the reinstall for an update.
+        // TRN %1% is both the version on offer and the version installed now.
+        m_text_up_info->SetLabel(
+            format_wxstr(_L("Version %1% is already installed. Installing this release replaces it with this channel's build."), version));
+    else if (m_install_in_app)
+        m_text_up_info->SetLabel(wxString::Format(_L("New version available: %s"), version));
     else
         m_text_up_info->SetLabel(wxString::Format(_L("Click to download new version in default browser: %s"), version));
     auto data_buf_in = release_note.utf8_str();
@@ -569,6 +585,37 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     wxGetApp().UpdateDlgDarkUI(this);
     Layout();
     Fit();
+}
+
+void UpdateVersionDialog::set_channel_label(const wxString& label)
+{
+    if (m_text_channel != nullptr)
+        m_text_channel->SetLabel(label);
+}
+
+void UpdateVersionDialog::set_downgrade(bool downgrade)
+{
+    m_downgrade = downgrade;
+}
+
+void UpdateVersionDialog::set_same_version(bool same_version)
+{
+    m_same_version = same_version;
+}
+
+void UpdateVersionDialog::set_release_url(const wxString& url)
+{
+    m_release_url = url;
+}
+
+void UpdateVersionDialog::set_install_in_app(bool in_app)
+{
+    // The info line reads it too, so it is set before the MSIX return.
+    m_install_in_app = in_app;
+    if (is_running_in_msix())
+        return;
+    // TRN Button label: downloads the update, installs it in OrcaSlicer, then restarts.
+    m_button_download->SetLabel(in_app ? _L("Install and restart") : _L("Download"));
 }
 
 SecondaryCheckDialog::SecondaryCheckDialog(wxWindow* parent, wxWindowID id, const wxString& title, enum VisibleButtons btn_style, const wxPoint& pos, const wxSize& size, long style, bool not_show_again_check) // ORCA VisibleButtons instead ButtonStyle 
@@ -1734,7 +1781,7 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
 
     CentreOnParent(wxBOTH);
     Move(wxPoint(GetScreenPosition().x, GetScreenPosition().y - FromDIP(50)));
-    clamp_to_work_area();
+    clamp_to_work_area(*this);
     wxGetApp().UpdateDlgDarkUI(this);
 
     closeTimer = new wxTimer();
@@ -1760,22 +1807,6 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
         Layout();
         Fit();
     });
-}
-
-void InputIpAddressDialog::clamp_to_work_area()
-{
-    // CentreOnParent picks the display from the parent, so the clamp has to use the same one.
-    const wxRect  work_area = wxDisplay(GetParent() ? GetParent() : this).GetClientArea();
-    const wxSize  size      = GetSize();
-    const wxPoint pos       = GetScreenPosition();
-
-    wxPoint clamped = pos;
-    // std::max runs last, so a dialog bigger than the work area keeps its top left corner, and its title bar, on screen.
-    clamped.x = std::max(work_area.x, std::min(clamped.x, work_area.x + work_area.width - size.x));
-    clamped.y = std::max(work_area.y, std::min(clamped.y, work_area.y + work_area.height - size.y));
-
-    if (clamped != pos)
-        Move(clamped);
 }
 
 void InputIpAddressDialog::switch_input_panel(int index)

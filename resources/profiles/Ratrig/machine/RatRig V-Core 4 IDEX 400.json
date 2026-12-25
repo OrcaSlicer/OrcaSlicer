@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "RatRig V-Core 4 IDEX 400",
-	"model_id": "V-Core_4_IDEX_400",
+	"model_id": "ratrig-ratrig-v-core-4-idex-400",
 	"nozzle_diameter": "0.4;0.5;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "RatRig_V-Core",

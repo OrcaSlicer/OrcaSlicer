@@ -16,6 +16,7 @@
 #include "libslic3r/ExPolygon.hpp"
 #include <functional>
 #include <iterator>
+#include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/CustomGCode.hpp"
@@ -32,6 +33,8 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
@@ -654,8 +657,29 @@ void PartPlate::calc_exclude_triangles(const ExPolygon &poly)
 {
     m_exclude_triangles.reset();
 
-    if (!init_model_from_poly(m_exclude_triangles, poly, GROUND_Z))
-		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Unable to create exclude triangles\n";
+    // ORCA improved logging of exclude area
+    const size_t count    = m_exclude_area.size();
+    const bool   is_valid = is_valid_bed_exclude_area(m_exclude_area);
+    const bool   drawn    = init_model_from_poly(m_exclude_triangles, poly, GROUND_Z);
+
+    if (drawn && is_valid)
+        BOOST_LOG_TRIVIAL(info)    << __FUNCTION__ << ": "
+                                   << "configured with " << count << " points";
+    else if (drawn)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << count << " points do not form a simple polygon; exclude area drawn as is";
+    else if (count <= 1) // Empty, or the single-point default "0x0".
+        BOOST_LOG_TRIVIAL(info)    << __FUNCTION__ << ": "
+                                   << "not configured or has 1 point, exclude area not drawn";
+    else if (count < 3)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << "has " << count << " points, at least 3 are needed to form an area; exclude area not drawn";
+    else if (!is_valid)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": "
+                                   << count << " points not forming an area or a simple polygon; exclude area not drawn";
+    else
+        BOOST_LOG_TRIVIAL(error)   << __FUNCTION__ << ": "
+                                   << "failed to triangulate a valid area with " << count << " points";
 }
 
 // Forward declaration (defined later in this file)
@@ -1136,16 +1160,12 @@ Polygon PartPlate::imex_wipe_tower_hull() const
     // for a plate that switched the tower off or prints by object, which would hard-block a
     // plate with nothing drawn on screen to move.
     //
-    // Counts are the ones normalize_fdm_2 is handed: filament slots as authored, so a mixed
-    // slot counts once, and distinct objects rather than instances. filament_is_mixed is a
-    // project option, hence read separately.
+    // Use the plate's effective print sequence and count its printable instances. As in
+    // normalize_fdm_2, each mixed slot counts once. The mixed flags are project settings.
     const auto* mixed_opt = preset_bundle->project_config.option<ConfigOptionBools>("filament_is_mixed");
     const bool  has_mixed = mixed_opt != nullptr && has_any_mixed_filament(mixed_opt->values);
-    std::set<int> plate_objects;
-    for (const auto& pr : obj_to_instance_set)
-        plate_objects.insert(pr.first);
-    if (!prime_tower_is_printed(print_cfg, (int) get_extruders(true, /*expand_mixed_slots=*/false).size(),
-                                (int) plate_objects.size(), has_mixed))
+    if (!prime_tower_is_printed(print_cfg, get_real_print_seq(), (int) get_extruders(true, /*expand_mixed_slots=*/false).size(),
+                                printable_instance_size(), has_mixed))
         return Polygon();
 
     // The estimate's floor counts what is purged, so a mixed slot counts as its components here.
@@ -3525,15 +3545,21 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     if (extruder_count == 0)
         return result;
 
-    const std::vector<int> configured_map = get_real_filament_maps(g_config);
+    std::vector<int> configured_map = get_real_filament_maps(g_config);
     const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
+    // Reads the selected printer, since a print has the previous printer's settings until its next apply().
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-    const bool is_bambu = preset_bundle != nullptr && preset_bundle->is_bbl_vendor();
+    const bool assigns_tools = preset_bundle != nullptr &&
+        filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config,
+                                   Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles(),
+                                   m_plater != nullptr && m_plater->get_partplate_list().get_current_fff_print().takes_filament_mapping());
     const bool automatic = is_auto_filament_map_mode(map_mode);
-    const bool automatic_map_resolved = !automatic || !get_filament_maps().empty();
+    // The printer's lanes fix the toolhead of their filaments, whatever the project's map says.
+    const bool lanes_fix_map = preset_bundle != nullptr && apply_lane_feeds(preset_bundle->printers.get_edited_preset().config, configured_map);
+    const bool automatic_map_resolved = lanes_fix_map || !automatic || !get_filament_maps().empty();
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
         const int extruder_id = bed_exclusion_extruder_for_filament(
-            filament_id, configured_map, map_mode, is_bambu, automatic_map_resolved, extruder_count);
+            filament_id, configured_map, map_mode, assigns_tools, automatic_map_resolved, extruder_count);
         if (extruder_id >= 0)
             result[filament_id] = extruder_id + 1;
     }
@@ -3769,8 +3795,12 @@ bool PartPlate::check_mixture_of_pla_and_petg(const DynamicPrintConfig &config)
     std::vector<int> used_filaments = get_extruders(true); // 1-based
     if (!used_filaments.empty()) {
         const auto *filament_types = config.option<ConfigOptionStrings>("filament_type");
+        const auto *is_support     = config.option<ConfigOptionBools>("filament_is_support");
         for (auto filament_idx : used_filaments) {
             int filament_id = filament_idx - 1;
+            // A support filament such as Support for PLA/PETG takes the type of its base filament
+            if (is_support && is_support->get_at(filament_id))
+                continue;
             if (filament_id < (int)filament_types->values.size()) {
                 const std::string &filament_type = filament_types->values[filament_id];
                 if (filament_type == "PLA") {
@@ -4072,22 +4102,27 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 	// on cramped plates). std::clamp is UB if lo > hi, so keep every hi >= lo.
 	const float margin = WIPE_TOWER_MARGIN + wp_brim_width;
 	BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format("arrange wipe_tower: wp_brim_width %1%") % wp_brim_width;
-	const float x_hi   = std::max(margin, (float) plate_width - w - margin);
-	const float y_hi   = std::max(margin, (float) plate_depth - depth - margin);
+	// The position is in the printer's frame, where a bed may start below 0 (centred origin).
+	const float bed_x  = float(m_bounding_box.min.x() - m_origin.x());
+	const float bed_y  = float(m_bounding_box.min.y() - m_origin.y());
+	const float x_lo   = bed_x + margin;
+	const float y_lo   = bed_y + margin;
+	const float x_hi   = std::max(x_lo, bed_x + plate_width - w - margin);
+	const float y_hi   = std::max(y_lo, bed_y + plate_depth - depth - margin);
 	const float margin_c = (float) WIPE_TOWER_AUTO_MARGIN + wp_brim_width;
-	float x_lo_c = margin_c, x_hi_c = (float) plate_width - w - margin_c;
-	if (x_lo_c > x_hi_c) { x_lo_c = margin; x_hi_c = x_hi; }
-	float y_lo_c = margin_c, y_hi_c = (float) plate_depth - depth - margin_c;
-	if (y_lo_c > y_hi_c) { y_lo_c = margin; y_hi_c = y_hi; }
+	float x_lo_c = bed_x + margin_c, x_hi_c = bed_x + plate_width - w - margin_c;
+	if (x_lo_c > x_hi_c) { x_lo_c = x_lo; x_hi_c = x_hi; }
+	float y_lo_c = bed_y + margin_c, y_hi_c = bed_y + plate_depth - depth - margin_c;
+	if (y_lo_c > y_hi_c) { y_lo_c = y_lo; y_hi_c = y_hi; }
 	// Drag clamps reach this limit through the volume's bounding box (post-slice: the real
 	// mesh, a couple of mm inside this reserved estimate), so a drop can land slightly out
 	// of bounds — snap it onto the bound; only far-out positions get the comfort re-place.
 	const float tol = 5.f;
 	const float saved_x = x, saved_y = y;
-	const bool  replace_x = x < margin - tol || x > x_hi + tol;
-	const bool  replace_y = y < margin - tol || y > y_hi + tol;
-	x = replace_x ? std::clamp(x, x_lo_c, x_hi_c) : std::clamp(x, margin, x_hi);
-	y = replace_y ? std::clamp(y, y_lo_c, y_hi_c) : std::clamp(y, margin, y_hi);
+	const bool  replace_x = x < x_lo - tol || x > x_hi + tol;
+	const bool  replace_y = y < y_lo - tol || y > y_hi + tol;
+	x = replace_x ? std::clamp(x, x_lo_c, x_hi_c) : std::clamp(x, x_lo, x_hi);
+	y = replace_y ? std::clamp(y, y_lo_c, y_hi_c) : std::clamp(y, y_lo, y_hi);
 	if (relocation != nullptr && (replace_x || replace_y)) {
 		relocation->moved = true;
 		// The footprint keeps clear of every object and its brim, and turns about its anchor
@@ -4107,7 +4142,7 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 			std::optional<Point> clear = nearest_clear_wipe_tower_anchor(
 				BoundingBox(Point(scaled(x_lo_c), scaled(y_lo_c)), Point(scaled(x_hi_c), scaled(y_hi_c))), tower, objects, saved);
 			if (!clear)
-				clear = nearest_clear_wipe_tower_anchor(BoundingBox(Point(scaled(margin), scaled(margin)), Point(scaled(x_hi), scaled(y_hi))),
+				clear = nearest_clear_wipe_tower_anchor(BoundingBox(Point(scaled(x_lo), scaled(y_lo)), Point(scaled(x_hi), scaled(y_hi))),
 				                                        tower, objects, saved);
 			if (clear) {
 				x = static_cast<float>(unscaled(clear->x()));
@@ -4528,7 +4563,7 @@ bool PartPlate::check_outside(int obj_id, int instance_id, BoundingBoxf3* boundi
 		return *instance_hull;
 	};
 	BoundingBoxf3 plate_box = get_plate_box();
-	this->open_belt_y(plate_box);
+	this->open_belt_edge(plate_box);
 	if (instance_box.max.z() > plate_box.min.z())
 		plate_box.min.z() += instance_box.min.z(); // not considering outsize if sinking
 
@@ -4537,7 +4572,8 @@ bool PartPlate::check_outside(int obj_id, int instance_id, BoundingBoxf3* boundi
 		// m_height mirrors the printer's printable height and is set in CLI mode too, unlike m_plater.
 		if (plate_box.intersects(instance_box)) {
 			// TODO: FIXME: this does not take exclusion area into account
-			const BuildVolume build_volume(get_shape(), m_height, m_extruder_areas, m_extruder_heights);
+			BuildVolume build_volume(get_shape(), m_height, m_extruder_areas, m_extruder_heights);
+			build_volume.set_open_edge(this->belt_open_edge());
 			const auto state = instance->calc_print_volume_state(build_volume);
 			outside = state == ModelInstancePVS_Partly_Outside;
 		}
@@ -4932,13 +4968,10 @@ void PartPlate::set_vase_mode_related_object_config(int obj_id) {
 	//wxGetApp().obj_list()->update_selections();
 }
 
-int PartPlate::printable_instance_size()
+int PartPlate::printable_instance_size() const
 {
     int size = 0;
-    for (std::set<std::pair<int, int>>::iterator it = obj_to_instance_set.begin(); it != obj_to_instance_set.end(); ++it) {
-        int obj_id      = it->first;
-        int instance_id = it->second;
-
+    for (const auto &[obj_id, instance_id] : obj_to_instance_set) {
         if (!valid_instance(obj_id, instance_id))
             continue;
 
@@ -5275,16 +5308,18 @@ Polygon PartPlate::get_shared_printable_polygon() const
 }
 
 
-bool PartPlate::belt_open_y() const
+std::optional<BedOpenEdge> PartPlate::belt_open_edge() const
 {
-	// Headless (CLI) plates have no plater and no wxApp behind wxGetApp(); the CLI's own belt
-	// handling lives in Print::validate().
+	// Headless (CLI) plates have no plater and no wxApp behind wxGetApp(); the CLI opens the edge
+	// on its own build volume.
 	if (m_plater == nullptr || wxGetApp().preset_bundle == nullptr)
-		return false;
-	const DynamicPrintConfig &printer = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-	const auto *belt       = printer.option<ConfigOptionBool>("belt_printer");
-	const auto *infinite_y = printer.option<ConfigOptionBool>("belt_printer_infinite_y");
-	return belt != nullptr && belt->value && infinite_y != nullptr && infinite_y->value;
+		return std::nullopt;
+	return BeltTransformPipeline::infinite_axis_edge(wxGetApp().preset_bundle->printers.get_edited_preset().config);
+}
+
+void PartPlate::open_belt_edge(BoundingBoxf3 &box) const
+{
+	BuildVolume::open_edge(box, this->belt_open_edge());
 }
 
 bool PartPlate::contains(const Vec3d& point) const
@@ -5306,7 +5341,7 @@ bool PartPlate::contains(const BoundingBoxf3& bb) const
 	print_volume.min(1) -= Slic3r::BuildVolume::BedEpsilon;
 	print_volume.max(0) += Slic3r::BuildVolume::BedEpsilon;
 	print_volume.max(1) += Slic3r::BuildVolume::BedEpsilon;
-	this->open_belt_y(print_volume);
+	this->open_belt_edge(print_volume);
 	return print_volume.contains(bb);
 }
 
@@ -5319,7 +5354,7 @@ bool PartPlate::intersects(const BoundingBoxf3& bb) const
 	print_volume.min(1) -= Slic3r::BuildVolume::BedEpsilon;
 	print_volume.max(0) += Slic3r::BuildVolume::BedEpsilon;
 	print_volume.max(1) += Slic3r::BuildVolume::BedEpsilon;
-	this->open_belt_y(print_volume);
+	this->open_belt_edge(print_volume);
 	return print_volume.intersects(bb);
 }
 

@@ -15,6 +15,7 @@
 #include <fstream>
 #include <ios>
 #include <string>
+#include <vector>
 
 #include <string>
 
@@ -29,6 +30,54 @@ TEST_CASE("Full collision-volume previews are opt-in and retain the user's prefe
     config.set_bool("show_collision_volumes", true);
     config.set_defaults();
     CHECK(config.get_bool("show_collision_volumes"));
+}
+
+TEST_CASE("A false check-stable-only preference leaves the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_bool("check_stable_update_only", false);
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A true check-stable-only preference leaves the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_bool("check_stable_update_only", true);
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A preset update channel keeps its value over the legacy preference", "[AppConfig]")
+{
+    AppConfig config;
+    config.set("update_channel", "stable");
+    config.set_bool("check_stable_update_only", false);
+    config.set_defaults();
+    CHECK(config.update_channel() == "stable");
+}
+
+TEST_CASE("Fresh installs leave the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A saved legacy preference does not seed the prerelease channel on load", "[AppConfig]")
+{
+    ScopedDataDir data_dir("legacy-update-channel");
+    save_main_thread_id();
+    AppConfig config;
+    config.set_bool("check_stable_update_only", false);
+    config.save();
+
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.update_channel().empty());
+
+    reloaded.set_defaults();
+    CHECK(reloaded.update_channel().empty());
 }
 
 TEST_CASE("Persistent outlines are opt-in and use white by default", "[AppConfig][Outline]")
@@ -295,6 +344,18 @@ TEST_CASE("AppConfig Speed Dial recent count defaults, clamps and parses", "[App
     }
 }
 
+TEST_CASE("Favorite sparse infill patterns start with common patterns and keep their order", "[AppConfig]")
+{
+    AppConfig config;
+    CHECK_FALSE(config.get_favorite_sparse_infill_patterns().empty());
+    for (const std::string& pattern : config.get_favorite_sparse_infill_patterns())
+        CHECK(print_config_def.get("sparse_infill_pattern")->has_enum_value(pattern));
+    config.set_favorite_sparse_infill_patterns({"gyroid", "tpmsd", "lightning"});
+    CHECK(config.get_favorite_sparse_infill_patterns() == std::vector<std::string>{"gyroid", "tpmsd", "lightning"});
+    config.set_favorite_sparse_infill_patterns({});
+    CHECK(config.get_favorite_sparse_infill_patterns().empty());
+}
+
 TEST_CASE("peek_bool reads an app boolean from a saved configuration without loading it", "[AppConfig]")
 {
     ScopedDataDir data_dir("peek-bool");
@@ -447,4 +508,18 @@ TEST_CASE("Every forced interference travel option exists in the print config de
         // options whose default is boolean.
         REQUIRE(dynamic_cast<const ConfigOptionBool *>(option_def->default_value.get()) != nullptr);
     }
+TEST_CASE("Signing in releases the pre-wizard stealth default", "[AppConfig]") {
+    AppConfig config;
+    CHECK(config.get_stealth_mode());
+
+    config.set_cloud_logged_in(true);
+    CHECK_FALSE(config.get_stealth_mode());
+}
+
+TEST_CASE("The Stealth mode setting stays on after sign-in", "[AppConfig]") {
+    AppConfig config;
+    config.set("app", "stealth_mode", true);
+    config.set_cloud_logged_in(true);
+
+    CHECK(config.get_stealth_mode());
 }

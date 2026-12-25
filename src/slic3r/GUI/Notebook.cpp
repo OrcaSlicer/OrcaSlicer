@@ -5,6 +5,7 @@
 #include "GUI_App.hpp"
 #include "wxExtensions.hpp"
 #include "Widgets/Button.hpp"
+#include "Widgets/StateColor.hpp"
 
 //BBS set font size
 
@@ -19,6 +20,7 @@
 #include <wx/dcclient.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
+#include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/window.h>
 
@@ -47,7 +49,6 @@ ButtonsListCtrl::ButtonsListCtrl(wxWindow *parent, wxBoxSizer* side_tools) :
     m_line_margin = std::lround(0.1 * em);
 
     m_sizer = new wxBoxSizer(wxHORIZONTAL);
-    this->SetSizer(m_sizer);
 
     m_buttons_sizer = new wxFlexGridSizer(1, m_btn_margin, m_btn_margin);
     m_sizer->Add(m_buttons_sizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxBOTTOM, m_btn_margin);
@@ -63,6 +64,14 @@ ButtonsListCtrl::ButtonsListCtrl(wxWindow *parent, wxBoxSizer* side_tools) :
         }
         m_sizer->Add(side_tools, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxBOTTOM, m_btn_margin);
     }
+
+    m_bottom_border = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1,1));
+    m_bottom_border->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#3B4446")).ChangeLightness(70));
+
+    auto* outer = new wxBoxSizer(wxVERTICAL);
+    outer->Add(m_sizer, 0, wxEXPAND);
+    outer->Add(m_bottom_border, 0, wxEXPAND);
+    SetSizer(outer);
 
     // BBS: disable custom paint
     //this->Bind(wxEVT_PAINT, &ButtonsListCtrl::OnPaint, this);
@@ -124,6 +133,8 @@ void ButtonsListCtrl::Rescale()
     //m_line_margin = std::lround(0.1 * em);
     //m_buttons_sizer->SetVGap(m_btn_margin);
     //m_buttons_sizer->SetHGap(m_btn_margin);
+
+    m_bottom_border->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#3B4446")).ChangeLightness(70));
 
     m_sizer->Layout();
 }

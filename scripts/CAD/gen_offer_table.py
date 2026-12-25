@@ -41,6 +41,10 @@ SECTIONS = ("Document", "Sketch", "Solid", "Surface", "Construct", "Inspect", "B
 # The keys of a tool block that its command's description, schema and examples are made from.
 DOC_KEYS = ("summary", "details", "params", "examples", "ids")
 
+# What every command that creates a feature says last in its details (a block with "creates_feature": true), so that a
+# change of wording is one edit here, not one in every block.
+CREATES_FEATURE_NOTE = " Reply gives the new feature's index; to change it later use feature_edit {feature: index}, do not create another."
+
 # A doc is emitted as adjacent string literals of at most this many characters each, so every
 # compiler takes it (MSVC refuses one literal over 16 KiB) and a change to it shows on its own line.
 DOC_PIECE = 96
@@ -66,6 +70,8 @@ def tstr_design(s):
 def doc_text(block):
     """A tool block's summary, details, params, examples and ids as compact JSON text."""
     doc = {k: block[k] for k in DOC_KEYS}
+    if block.get("creates_feature"):
+        doc["details"] += CREATES_FEATURE_NOTE
     return json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -169,6 +175,10 @@ def faults(A):
             missing = [k for k in DOC_KEYS + ("ok_false",) if k not in block]
             if missing:
                 errs.append(f"{vid}: tool block lacks {missing}")
+            elif not isinstance(block.get("creates_feature", False), bool):
+                errs.append(f"{vid}: creates_feature is true or false")
+            elif block.get("creates_feature") and CREATES_FEATURE_NOTE.strip() in block["details"]:
+                errs.append(f"{vid}: details repeat the note creates_feature adds")
             elif len(doc_text(block).encode("utf-8")) > 60000:
                 errs.append(f"{vid}: tool block over 60000 bytes")
             # nullable false keeps a param's type from admitting null, which only a null default gives it.

@@ -104,6 +104,102 @@ To offer either kind by default, add its name to each model's `default_materials
 machine's `default_filament_profile` only if it should be the preselected filament
 ([machine keys](machine-profiles.md#other-keys)).
 
+## A filament brand's product
+
+A filament maker writes its product's values once, on `<Product> @base` in
+`OrcaFilamentLibrary/filament/<Brand>/`, and inherits everything else from the library's
+`fdm_filament_<material>`. Its printer tunes restate only what a printer, nozzle or hotend changes.
+
+**The `@base` holds the values the brand states**, each written even when it equals the material
+base's: they are the product's values and must not move when the shared material base is retuned
+(`fe77439a8d`). `filament_type` is always written, since it is part of the `filament_id`. A value the
+brand does not state stays inherited; only a printer tune copies values, from its printer's Generic
+([below](#deriving-a-tune-from-a-printer-vendors-generic)).
+
+| Group | Keys | Write |
+| --- | --- | --- |
+| Identity | `filament_vendor`, `filament_type`, `filament_density`, `filament_cost` | always |
+| Nozzle temperature | `nozzle_temperature_range_low`, `nozzle_temperature_range_high`, `nozzle_temperature_initial_layer`, `nozzle_temperature` | always; the range is the datasheet's, and both print temperatures lie inside it |
+| Bed temperature | the [twelve plate keys](#bed-temperature-is-twelve-keys-not-one) | each plate the brand recommends; `0` for a plate it rules out |
+| Flow | `filament_flow_ratio`, `filament_max_volumetric_speed` | always, measured; the speed moves to the printer tunes where it differs by printer or hotend |
+| | `filament_max_external_volumetric_speed` | when outer walls and top surfaces need a lower limit than the rest; `0` is no extra limit |
+| Hardware | `required_nozzle_HRC` | abrasive materials (carbon or glass fibre, metal or glow fillers): the nozzle hardness they need |
+| Chamber | `chamber_temperature`, `activate_chamber_temp_control`, `chamber_minimal_temperature` | materials that want a warm chamber: the target, whether a printer with a chamber heater heats to it, and the temperature printing may start at |
+| Softening | `temperature_vitrification` | the datasheet's softening temperature |
+| Cooling | `fan_min_speed`, `fan_max_speed`, `fan_cooling_layer_time`, `slow_down_layer_time`, `slow_down_min_speed`, `close_fan_the_first_x_layers`, `full_fan_speed_layer`, `overhang_fan_speed`, `overhang_fan_threshold`, `additional_cooling_fan_speed` | the ones the brand's recommendation changes |
+| Ironing | `filament_ironing_flow`, `filament_ironing_spacing`, `filament_ironing_inset`, `filament_ironing_speed` | only when the product irons differently: unset, each takes the process's value |
+| AMS drying | `filament_dev_*` | the brand's drying recommendation, which Bambu Lab's AMS drying dialog shows (0 without it) |
+| Notes | `filament_notes` | one short line: product and diameter, plus advice that belongs to other presets, such as a brim or an adhesive |
+
+**Pressure advance is hardware, not material.** `enable_pressure_advance` with `pressure_advance`, and
+`adaptive_pressure_advance` with `adaptive_pressure_advance_model` (and `_overhangs`, `_bridges`),
+go only on the tune for the hotend they were measured on, at its variant's index. Enabling it
+overrides the printer's own calibration. A value measured on one printer belongs on every printer
+with the same hotend and extruder, or on none.
+
+**Everything else is advanced**: the retraction overrides (`filament_retraction_length` and the other
+`filament_*` overrides, where unset or `nil` keeps the printer's value), shrinkage,
+`filament_soluble`, `filament_is_support`, `idle_temperature`, purge, ramming and prime tower values,
+and filament start and end G-code. Write one only for a reason the brand states, or because the
+printer's Generic needs it ([below](#deriving-a-tune-from-a-printer-vendors-generic)).
+
+**Printer tunes** write `compatible_printers` and what that printer, nozzle or hotend changes: most
+often `filament_max_volumetric_speed`, then flow ratio, pressure advance, retraction and slowdown
+([per nozzle and per variant](#tuning-per-nozzle-and-per-variant)). A value every tune shares goes on
+the `@base` ([levels](shared-bases.md#levels)). `Printalot/PrintaLot PETG @base.json` and its
+`Printalot/BBL/` tunes are a model.
+
+## Deriving a tune from a printer vendor's Generic
+
+A library tune for printers whose vendor keeps its own Generic (`Generic PLA @BBL X1C` in BBL) cannot
+inherit it: a library preset resolves `inherits` only inside the library ([Rule 8](../SKILL.md#rules)).
+It inherits the product's `@base` instead, and so lacks whatever that printer's Generic sets beyond
+the library's material base: the tool-change values its custom G-code reads (nozzle change, long
+retraction on extruder change, prime volumes, flush and tower interface temperatures), cooling, plate
+temperatures, filament start and end G-code, the variant list. A missing one breaks tool changes
+while CI stays green: `de4f7d3400` fixed a tune whose unset `filament_retract_length_nc` printed
+`M620.11 O1 Tnan`, whose long retraction on extruder change was off where the Generic turns it on, and
+whose tower and flush temperatures fell back to 240 °C.
+
+For each printer the tune lists, compare it with the Generic that covers that printer:
+
+```bash
+python3 .claude/skills/orca-profiles/scripts/shared_settings.py diff \
+  "OrcaFilamentLibrary/filament/<Product> @BBL X1C" "BBL/filament/Generic <mat> @BBL X1C"
+```
+
+Every difference left must be a value the brand states (on the `@base` or the tune), identity
+(`filament_vendor`, notes), or a library material-base value the printer never reads. Any other is a
+missing copy: write the Generic's value in the tune, or on the `@base` when every tune needs it. A
+value the Generic ties to its own print temperature, such as a `filament_tower_interface_print_temp`
+equal to its nozzle temperature, follows the product's temperature instead. `diff` reads a key one side lacks as
+its built-in default and skips keys OrcaSlicer does not define. When the vendor retunes its Generic,
+the copies need the same change.
+
+## Values that change nothing
+
+A key whose value the preset would load anyway is noise: it makes the preset look tuned where it is
+not, and a later change to its base or to the printer's G-code passes it by. Four kinds:
+
+- **Restated:** the parent chain already resolves to it. The exception is a product's own values on its
+  `@base` ([above](#a-filament-brands-product)).
+- **The built-in default**, written where no file above writes another value: `filament_prime_volume`
+  45, `filament_change_length` 10, `filament_flush_temp_fast` 0, `long_retractions_when_ec` 0. The
+  default is the option's `set_default_value` in `src/libslic3r/PrintConfig.cpp`.
+- **A key OrcaSlicer does not define**, dropped at load ([Rule 6](../SKILL.md#rules)): other slicers'
+  keys such as `impact_strength_z`, `pre_start_fan_time`, `filament_scarf_seam_type`,
+  `filament_spool_weight`, `counter_coef_*`, `hole_coef_*` and `filament_overhang_*_speed`. A value
+  copied from another slicer's profile is no evidence that its key exists.
+- **A value nothing reads on that printer:** one gated by an option that is off
+  (`volumetric_speed_coefficients` is read only with `filament_adaptive_volumetric_speed` on), and
+  one only custom G-code reads, on a printer whose G-code never uses its placeholder or uses it on a
+  branch that is off. `filament_retract_length_nc` and the other `_nc` values matter only where the
+  printer's `change_filament_gcode` (or the `include` template that supplies it) names them, and
+  `retraction_distances_when_ec` only where that G-code reads it, behind `long_retractions_when_ec` on.
+
+`shared_settings.py candidates --vendor "<Vendor>" --type filament --match "<Product>"` lists the
+first three for each file; the fourth needs a reader.
+
 ## `compatible_printers`
 
 - **Library fallbacks** (`@System`): empty `[]` or absent, so they are offered on all printers except
@@ -272,7 +368,8 @@ bundle do.
   bases to `instantiation: "false"`, strip their `compatible_printers`, `setting_id` and
   `filament_settings_id`, and add `renamed_from` on the surviving selectable preset. A value every
   printer tune of a product shares goes on the product's `@base`
-  ([shared bases](shared-bases.md#levels)).
+  ([shared bases](shared-bases.md#levels)), and a value that changes nothing goes nowhere
+  ([values that change nothing](#values-that-change-nothing)).
 - Prefer the library's `fdm_filament_*` bases over a vendor-local copy; for a new preset, even in a
   bundle whose older presets use one: a local copy drifts from the library's.
 - Canonical key order, written by `orca_profile_tool.py normalize` when it rewrites a file: `type`,

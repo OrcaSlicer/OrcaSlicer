@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Lulzbot Taz 6",
-	"model_id": "Lulzbot-Taz-6",
+	"model_id": "lulzbot-lulzbot-taz-6",
 	"nozzle_diameter": "0.5",
 	"machine_tech": "FFF",
 	"family": "Lulzbot",

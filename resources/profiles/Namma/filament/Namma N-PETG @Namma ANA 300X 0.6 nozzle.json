@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG @Namma ANA 300X 0.6 nozzle",
+  "renamed_from": "Namma N-PETG @Namma ANA 300 0.6 nozzle",
+  "inherits": "Namma N-PETG @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "nBT4YEEOwoAVDtVl",
+  "filament_id": "OFP3Id41",
+  "instantiation": "true",
+  "pressure_advance": ["0.021"],
+  "compatible_printers": ["Namma ANA 300X 0.6 nozzle", "Namma ANA 300G 0.6 nozzle", "Namma ANA 300X 0.6 nozzle - COPY MODE", "Namma ANA 300X 0.6 nozzle - MIRROR MODE", "Namma Lucy 300Y 0.6 nozzle"]
+}

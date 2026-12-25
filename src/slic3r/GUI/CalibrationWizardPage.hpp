@@ -260,6 +260,7 @@ public:
         const wxPoint& pos = wxDefaultPosition,
         const wxSize& size = wxDefaultSize,
         long style = wxTAB_TRAVERSAL);
+    ~CaliPageSendingPanel() override;
     void create(wxWindow* parent);
     void update_print_error_info(int code, const std::string& msg, const std::string& extra);
     void show_send_failed_info(bool show, int code = 0, wxString description = wxEmptyString, wxString extra = wxEmptyString);

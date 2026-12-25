@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-PC @Namma EVA 500 - 3DF09 - 1.2 nozzle",
+  "inherits": "fdm_filament_pc",
+  "from": "system",
+  "setting_id": "DL2pDVBEkqFh3O0b",
+  "filament_id": "OFoydAUq",
+  "instantiation": "true",
+  "pressure_advance": ["0"],
+  "filament_max_volumetric_speed": ["75"],
+  "compatible_printers": ["Namma EVA 500 - 3DF09 - 1.2 nozzle"],
+  "filament_diameter": ["2.85"]
+}

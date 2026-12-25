@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "FLSun QQ-S Pro",
-	"model_id": "FLSun-QQS-Pro",
+	"model_id": "flsun-flsun-qq-s-pro",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "FLSun",

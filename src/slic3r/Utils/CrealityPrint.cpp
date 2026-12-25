@@ -1,6 +1,7 @@
 #include "CrealityPrint.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <boost/asio/io_context.hpp>
 #include <boost/beast/websocket/stream.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
@@ -49,6 +50,7 @@
 #include <boost/asio/ip/tcp.hpp>
 #include <cstdlib>
 #include <iostream>
+#include <set>
 #include <string>
 
 #include <fstream>
@@ -506,6 +508,34 @@ std::string CrealityPrint::model_display_name(const std::string& model)
     auto& names = cfs_capable_models();
     auto it = names.find(model);
     return it != names.end() ? it->second : std::string{};
+}
+
+std::string CrealityPrint::model_code_for(const std::string& model)
+{
+    if (model.empty())
+        return {};
+
+    // A model reaches this check as the firmware code from /info or a saved connection
+    // ("F012"), as the preset model name ("Creality K2 Pro"), or as the model id a saved
+    // printer stores ("creality-creality-k2-pro", the vendor id and the lower-case,
+    // hyphenated model name).
+    for (const auto& entry : cfs_capable_models()) {
+        if (model == entry.first || model == entry.second || model == "Creality " + entry.second)
+            return entry.first;
+        std::string slug = entry.second;
+        std::transform(slug.begin(), slug.end(), slug.begin(), [](unsigned char c) { return std::tolower(c); });
+        std::replace(slug.begin(), slug.end(), ' ', '-');
+        if (model == "creality-creality-" + slug)
+            return entry.first;
+    }
+    return {};
+}
+
+bool CrealityPrint::is_k2_family_model_code(const std::string& code)
+{
+    // The K2 entries of the capability table whose stock firmware runs Moonraker on 4408.
+    static const std::set<std::string> k2_codes{"F008", "F012", "F016", "F021"};
+    return k2_codes.count(code) > 0;
 }
 
 bool CrealityPrint::supports_multi_color_print() const

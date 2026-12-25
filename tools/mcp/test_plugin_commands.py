@@ -68,7 +68,7 @@ def row_named(orca, name):
 def window_rows(orca):
     """The Plugins window's rows: each plugin's key and whether its switch is on, read from its page."""
     code = ("JSON.stringify(Array.from(document.querySelectorAll('.plugin-row')).map(function (r) {"
-            " var box = r.querySelector('input.plugin-checkbox-input:not(.capability-checkbox-input)');"
+            " var box = r.querySelector('.check-cell input[type=\"checkbox\"]');"
             " return {key: r.dataset.pluginKey, enabled: !!(box && box.checked)}; }))")
     view = web_view(orca, "PluginsDialog/index.html")
     if view is None:

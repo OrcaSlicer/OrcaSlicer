@@ -64,8 +64,6 @@ public:
     }
 
     // BBS
-    static ColorRGBA enforcers_color;
-    static ColorRGBA blockers_color;
 
 #ifdef PRUSASLICER_TRIANGLE_SELECTOR_DEBUG
     void render_debug(ImGuiWrapper* imgui);
@@ -115,6 +113,9 @@ class TriangleSelectorPatch : public TriangleSelectorGUI {
 public:
     explicit TriangleSelectorPatch(const TriangleMesh& mesh, const std::vector<ColorRGBA> ebt_colors, float edge_limit = 0.6f)
         : TriangleSelectorGUI(mesh, edge_limit), m_ebt_colors(ebt_colors) {}
+    // ORCA: a selector drawn with the brush colors of the color set
+    explicit TriangleSelectorPatch(const TriangleMesh& mesh, float edge_limit = 0.6f)
+        : TriangleSelectorGUI(mesh, edge_limit) {}
     virtual ~TriangleSelectorPatch() = default;
 
     // Render current selection. Transformation matrices are supposed
@@ -127,6 +128,7 @@ public:
     void update_triangles_per_patch();
 
     void set_ebt_colors(const std::vector<ColorRGBA> ebt_colors) { m_ebt_colors = ebt_colors; }
+    ColorRGBA state_color(size_t idx) const;
     void set_filter_state(bool is_filter_state);
 
     constexpr static float GapAreaMin = 0.f;
@@ -249,8 +251,10 @@ protected:
     virtual void update_model_object() = 0;
     virtual void update_from_model_object(bool first_update) = 0;
 
-    virtual ColorRGBA get_cursor_sphere_left_button_color() const  { return { 0.0f, 0.0f, 1.0f, 0.25f }; }
-    virtual ColorRGBA get_cursor_sphere_right_button_color() const { return { 1.0f, 0.0f, 0.0f, 0.25f }; }
+    virtual ColorRGBA get_cursor_sphere_left_button_color() const;
+    virtual ColorRGBA get_cursor_sphere_right_button_color() const;
+    // ORCA: color painting paints with the filament colors, the other gizmos with the two brush colors
+    bool paints_with_brush_colors() const { return get_painter_type() != PainterGizmoType::MM_SEGMENTATION; }
     // BBS
     virtual ColorRGBA get_cursor_hover_color() const { return { 0.f, 0.f, 0.f, 0.25f }; }
 
@@ -301,6 +305,16 @@ protected:
     ToolType m_tool_type                  = ToolType::BRUSH;
     float    m_smart_fill_angle           = 30.f;
 
+    // ORCA: how the fill tools pick faces. Keep the order of the switch segments.
+    enum class FillMode {
+        Connected, // all connected faces (bucket fill only)
+        Smart,     // connected faces within m_smart_fill_angle
+        Planar,    // all faces on the plane under the cursor
+    };
+    FillMode m_fill_mode                  = FillMode::Smart;
+    float    m_planar_fill_offset         = 0.f;   // ORCA mm, max distance from the plane
+    bool     m_planar_fill_connected      = false; // ORCA only faces connected to the clicked one, see TriangleSelector::coplanar_select_triangles()
+
     bool     m_paint_on_overhangs_only          = false;
     float    m_highlight_by_angle_threshold_deg = 0.f;
     float    get_highlight_angle_limit_deg() const;
@@ -314,10 +328,17 @@ protected:
     static constexpr float SmartFillAngleMin  = 0.0f;
     static constexpr float SmartFillAngleMax  = 90.f;
     static constexpr float SmartFillAngleStep = 1.f;
+    static constexpr float PlanarFillOffsetMin = 0.f;  // ORCA
+    static constexpr float PlanarFillOffsetMax = 10.f; // ORCA
+    static constexpr float PlanarFillOffsetStep = .1f; // ORCA Ctrl + mouse wheel
 
     // Orca: paint behavior enchancement
     bool m_vertical_only = false;
     bool m_horizontal_only = false;
+    // Draws the switch that sets the two flags above. An option that is not shown is also switched off.
+    void render_ortho_switch(float scale, bool show_vertical = true, bool show_horizontal = true);
+    void render_fill_mode_switch(float scale, bool show_connected = false); // ORCA
+    void render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width); // ORCA
 
     // It stores the value of the previous mesh_id to which the seed fill was applied.
     // It is used to detect when the mouse has moved from one volume to another one.

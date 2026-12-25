@@ -278,6 +278,10 @@ public:
     // rotation handles instead of painting); otherwise forwards to the normal painting handling.
     bool on_mouse(const wxMouseEvent &mouse_event) override;
 
+    // Leaves the mouse wheel to the camera while the brush is hidden (seam marking, "Adjust Texture");
+    // otherwise forwards to the normal painting handling.
+    bool gizmo_event(SLAGizmoEventType action, const Vec2d &mouse_position, bool shift_down, bool alt_down, bool control_down) override;
+
 protected:
     void        on_render_input_window(float x, float y, float bottom_limit) override;
     std::string on_get_name() const override;
@@ -649,7 +653,8 @@ private:
     // computation runs in a background TextureDisplacementPreviewJob; this function only queues
     // it and returns immediately, and m_preview_glmodel is updated later when it completes.
     void rebuild_preview();
-    void render_preview_mesh();
+    // `alpha` < 1 draws it see-through (used while painting).
+    void render_preview_mesh(float alpha = 1.f);
 
     // Alternate, GPU-only preview: perturbs shading normals from the active layer's height texture
     // instead of actually moving vertices, using the resources/shaders/*/texture_displacement_shaded.*

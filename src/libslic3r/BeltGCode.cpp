@@ -31,7 +31,7 @@ void BeltGCode::write_belt_header(GCodeOutputStream &file, const Print &print)
     file.write_format("; belt_frame_tilt_angle = %.1f\n", print.config().belt_frame_tilt_angle.value);
 }
 
-void BeltGCode::on_set_origin(const PrintObject * /*obj*/, const Point & /*inst_shift*/)
+void BeltGCode::on_set_origin(const PrintObject *obj, const Point & /*inst_shift*/)
 {
     // Matches the per-instance Z-offset added in PrintObjectSlice.cpp: transform
     // the origin through the belt pipeline so that back_transform(T * origin) =
@@ -41,10 +41,11 @@ void BeltGCode::on_set_origin(const PrintObject * /*obj*/, const Point & /*inst_
     // Adjust origin: transform through belt forward pipeline so that
     // the back-transform correctly recovers model-space positions.
     Transform3d T = BeltTransformPipeline::build_forward_transform(m_config);
-    Vec2d cur_origin = this->origin();
-    Vec3d origin3d(cur_origin.x(), cur_origin.y(), 0.);
-    Vec3d adjusted = T.linear() * origin3d;
-    this->set_origin(Vec2d(adjusted.x(), adjusted.y()));
+    // GCodeWriter subtracts the plate origin from XY before the back-transform.
+    const Vec2d plate_origin = to_2d(obj->print()->get_plate_origin());
+    const Vec2d on_plate     = this->origin() - plate_origin;
+    const Vec3d adjusted     = T.linear() * Vec3d(on_plate.x(), on_plate.y(), 0.);
+    this->set_origin(plate_origin + Vec2d(adjusted.x(), adjusted.y()));
 }
 
 } // namespace Slic3r

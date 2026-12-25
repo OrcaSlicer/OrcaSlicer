@@ -1,0 +1,18 @@
+{
+	"type": "process",
+	"name": "fdm_process_common_2",
+	"inherits": "fdm_process_common",
+	"from": "system",
+	"instantiation": "false",
+	"support_interface_speed": "60",
+	"internal_bridge_speed": "100%",
+	"gap_infill_speed": "50",
+	"support_speed": "60",
+	"travel_speed": "150",
+	"default_acceleration": "0",
+	"initial_layer_infill_speed": "65",
+	"inner_wall_speed": "80",
+	"internal_solid_infill_speed": "100",
+	"sparse_infill_speed": "100",
+	"top_surface_speed": "90"
+}

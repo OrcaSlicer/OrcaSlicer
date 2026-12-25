@@ -15,6 +15,7 @@
 //BBS: add convex hull logic for toolpath check
 
 #include "GUI_App.hpp"
+#include "GUI_Colors.hpp"
 #include "Shortcuts.hpp"
 #include "Plater.hpp"
 #include "Camera.hpp"
@@ -74,6 +75,8 @@
 #include <wx/string.h>
 #include <wx/slider.h>
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Flow.hpp"
+#include "libslic3r/Exception.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include <string_view>
 #include <functional>
@@ -153,6 +156,9 @@ static const char* view_type_msgid(libvgcode::EViewType view_type)
         return L("Layer Height");
     else if (view_type == libvgcode::EViewType::Width)
         return L("Line Width");
+    // Orca: Keep one menu entry; the legend option selects its units and color scale.
+    else if (view_type == libvgcode::EViewType::Overhang)
+        return L("Overhang");
     else if (view_type == libvgcode::EViewType::Speed)
         return L("Speed");
     else if (view_type == libvgcode::EViewType::ActualSpeed)
@@ -203,6 +209,7 @@ static const std::vector<std::pair<std::string, libvgcode::EViewType>>& view_typ
         { "jerk",                         libvgcode::EViewType::Jerk },
         { "height",                       libvgcode::EViewType::Height },
         { "width",                        libvgcode::EViewType::Width },
+        { "overhang",                     libvgcode::EViewType::Overhang },
         { "volumetric_flow_rate",         libvgcode::EViewType::VolumetricFlowRate },
         { "actual_volumetric_flow_rate",  libvgcode::EViewType::ActualVolumetricFlowRate },
         { "layer_time_linear",            libvgcode::EViewType::LayerTimeLinear },
@@ -451,7 +458,7 @@ static std::string to_string(libvgcode::EGCodeExtrusionRole role)
     }
 }
 
-void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type)
+void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type, bool has_overhang_metadata)
 {
     static bool properties_shown = false;
     
@@ -483,6 +490,18 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
             }
         }
         const bool is_extrusion = vertex.is_extrusion();
+        // Orca: A line drawn as several vertices by its overhang profile reads as its largest measured part, in each
+        // unit, found once and only for a readout that shows it. A move that is no extrusion has no overhang.
+        std::optional<LineOverhang> overhang;
+        const bool overhang_shown = view_type == libvgcode::EViewType::Overhang ||
+                                    (properties_shown && has_overhang_metadata);
+        if (is_extrusion && overhang_shown) {
+            if (vertex_id < viewer->get_vertices_count())
+                overhang = line_overhang(vertex_id, viewer->get_vertices_count(),
+                    [viewer](size_t i) -> const libvgcode::PathVertex& { return viewer->get_vertex_at(i); });
+            else if (vertex.has_overhang())
+                overhang = LineOverhang{vertex.overhang_share(), vertex.overhang_degree()};
+        }
 
         const ImGuiStyle& style = ImGui::GetStyle();
 
@@ -507,6 +526,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                     sprintf(detail_buf, "%s%.2f", _u8L("Width: ").c_str(), vertex.width);
                 else
                     sprintf(detail_buf, "%s%s", _u8L("Width: ").c_str(), NA_CSTR);
+                break;
+            // Orca: Match the active legend units at the sequential marker; non-extrusion moves have no overhang.
+            case libvgcode::EViewType::Overhang:
+                if (overhang) {
+                    if (viewer->is_overhang_percentage())
+                        // TRN G-code preview, next to the position marker: the share of the line's width that has
+                        // no material below it. %.1f is the number, %% the percent sign.
+                        sprintf(detail_buf, _u8L("Overhang: %.1f %%").c_str(), overhang->share);
+                    else
+                        // TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+                        // of degrees.
+                        sprintf(detail_buf, _u8L("Overhang: %.1f °").c_str(), overhang->degree);
+                } else
+                    // TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+                    sprintf(detail_buf, _u8L("Overhang: %s").c_str(), NA_CSTR);
                 break;
             case libvgcode::EViewType::VolumetricFlowRate:
                 if (is_extrusion)
@@ -549,7 +583,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         if (properties_shown) {
             float label_w = 0.0f;
             float value_w = 0.0f;
-            properties_rows.reserve(14);
+            properties_rows.reserve(16);
             auto add_row = [&properties_rows, &label_w, &value_w](std::string label, std::string value) {
                  label_w = std::max(label_w, ImGui::CalcTextSize(label.c_str()).x);
                  value_w = std::max(value_w, ImGui::CalcTextSize(value.c_str()).x);
@@ -560,6 +594,24 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
             add_row(_u8L("Line Type"), is_extrusion ? _u8L(to_string(vertex.role)) : NA_TXT);
             if (is_extrusion) sprintf(buff, ("%.3f " + _u8L("mm")).c_str(), vertex.width); else strcpy(buff, NA_CSTR);
             add_row(_u8L("Width"), buff);
+            // Orca: Missing metadata is not evidence of a fully supported wall. Match the selector's
+            // availability rule, but retain both representations for files that actually provide them.
+            if (has_overhang_metadata) {
+                if (overhang)
+                    sprintf(buff, "%.1f %%", overhang->share);
+                else
+                    strcpy(buff, NA_CSTR);
+                // TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+                // share of the line's width with no material below it, in percent.
+                add_row(_u8L("Overhang (%)"), buff);
+                if (overhang)
+                    sprintf(buff, "%.1f %s", overhang->degree, "°");
+                else
+                    strcpy(buff, NA_CSTR);
+                // TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+                // degrees.
+                add_row(_u8L("Overhang (°)"), buff);
+            }
             if (is_extrusion) sprintf(buff, ("%.3f " + _u8L("mm")).c_str(), vertex.height); else strcpy(buff, NA_CSTR);
             add_row(_u8L("Height"), buff);
             // ORCA: Length of the move ending at the current vertex. Arc moves (G2/G3) are discretized
@@ -823,21 +875,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                                                 : (max_value > 9999 ? "%.1f" : max_value > 999 ? "%.2f" : "%.3f");
 
         char xBuf[32];
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(xBuf, precision, pos[0]);
         ImGui::Text("%s", xBuf);
 
         char yBuf[32];
         ImGui::SameLine(axes_width + axes_spacing_x);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(yBuf, precision, pos[1]);
         ImGui::Text("%s", yBuf);
 
         char zBuf[32];
         ImGui::SameLine(2.0f * (axes_width + axes_spacing_x));
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(zBuf, precision, pos[2]);
         ImGui::Text("%s", zBuf);
@@ -878,21 +930,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         const float axes_width = ImGui::CalcTextSize("X 999.999sp").x;
 
         char xBuf[32];
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(xBuf, precision, pos.x());
         ImGui::Text("%s", xBuf);
 
         char yBuf[32]; 
         ImGui::SameLine(axes_width);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(yBuf, precision, pos.y());
         ImGui::Text("%s", yBuf);
 
         char zBuf[32];
         ImGui::SameLine(axes_width * 2);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(zBuf, precision, pos.z());
         ImGui::Text("%s", zBuf);
@@ -1073,7 +1125,9 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     ImGui::SetNextWindowSize(ImVec2(required_width, wnd_height), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::SetNextWindowBgAlpha(0.8f);
-    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
+    // ORCA: taking focus on appearing closes open popups, like the preview menu that shows this window
+    const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | (popup_open ? ImGuiWindowFlags_NoFocusOnAppearing : 0));
 
     // center the text in the window by pushing down the first line
     const float f_lines_count = static_cast<float>(lines_count);
@@ -1158,10 +1212,10 @@ void GCodeViewer::SequentialView::render_marker(const bool has_render_path, int 
     }
 }
 
-void GCodeViewer::SequentialView::render_overlay(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type)
+void GCodeViewer::SequentialView::render_overlay(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type, bool has_overhang_metadata)
 {
     if (has_render_path && m_show_marker)
-        marker.render_position_window(viewer, canvas_width, canvas_height, view_type);
+        marker.render_position_window(viewer, canvas_width, canvas_height, view_type, has_overhang_metadata);
 
     //float bottom = wxGetApp().plater()->get_current_canvas3D()->get_canvas_size().get_height();
     // BBS
@@ -1300,6 +1354,53 @@ std::vector<std::pair<std::string, std::string>> GCodeViewer::default_view_type_
     return choices;
 }
 
+std::vector<libvgcode::EViewType> GCodeViewer::view_type_menu(bool has_overhang_metadata)
+{
+    // BBS initialzed view_type items
+    std::vector<libvgcode::EViewType> items = {
+        libvgcode::EViewType::Summary,
+        libvgcode::EViewType::FeatureType,
+        libvgcode::EViewType::ColorPrint,
+        libvgcode::EViewType::Speed,
+        libvgcode::EViewType::ActualSpeed,
+        libvgcode::EViewType::Acceleration,
+        libvgcode::EViewType::Jerk,
+        libvgcode::EViewType::Height,
+        libvgcode::EViewType::Width,
+    };
+    // Orca: Expose the unified overhang view only when loaded G-code supplies its source data.
+    if (has_overhang_metadata)
+        items.push_back(libvgcode::EViewType::Overhang);
+    items.insert(items.end(), {
+        libvgcode::EViewType::VolumetricFlowRate,
+        libvgcode::EViewType::ActualVolumetricFlowRate,
+        libvgcode::EViewType::LayerTimeLinear,
+        libvgcode::EViewType::LayerTimeLogarithmic,
+        libvgcode::EViewType::FanSpeed,
+        libvgcode::EViewType::Temperature,
+        // ORCA: Add Pressure Advance visualization support
+        libvgcode::EViewType::PressureAdvance,
+    });
+    return items;
+}
+
+// Numeric legend ranges in plate_slice_stats. Both layer time scales share one range.
+std::vector<libvgcode::EViewType> GCodeViewer::range_view_types(bool has_overhang_metadata)
+{
+    using libvgcode::EViewType;
+    auto types = view_type_menu(has_overhang_metadata);
+    types.erase(std::remove_if(types.begin(), types.end(), [](EViewType type) {
+        return type == EViewType::Summary || type == EViewType::FeatureType || type == EViewType::ColorPrint ||
+               type == EViewType::LayerTimeLogarithmic;
+    }), types.end());
+    return types;
+}
+
+libvgcode::EViewType GCodeViewer::available_view_type(libvgcode::EViewType type, bool has_overhang_metadata)
+{
+    return type == libvgcode::EViewType::Overhang && !has_overhang_metadata ? libvgcode::EViewType::FeatureType : type;
+}
+
 void GCodeViewer::select_view_type(libvgcode::EViewType type)
 {
     auto it = std::find(view_type_items.begin(), view_type_items.end(), type);
@@ -1376,6 +1477,13 @@ void GCodeViewer::apply_default_view_type(std::optional<libvgcode::EViewType> ca
         key = multi_material ? "auto_multi_material" : "auto_single_material";
     }
 
+    // A saved overhang preference is available only for G-code carrying its metadata.
+    // Distinguish the fallback so the preference is applied again when metadata becomes available.
+    if (const libvgcode::EViewType available = available_view_type(type, m_has_overhang_metadata); available != type) {
+        type = available;
+        key += "_without_overhang_metadata";
+    }
+
     if (m_applied_default_view_type_key == key)
         return;
 
@@ -1385,35 +1493,29 @@ void GCodeViewer::apply_default_view_type(std::optional<libvgcode::EViewType> ca
 
 void GCodeViewer::update_by_mode(ConfigOptionMode mode)
 {
-    view_type_items.clear();
+    // Orca: Preserve the selected semantic view while rebuilding the menu; indices shift when the
+    // optional overhang entry appears or disappears.
+    const libvgcode::EViewType selected_view_type =
+        m_view_type_sel >= 0 && static_cast<size_t>(m_view_type_sel) < view_type_items_str.size() ?
+            view_type_items[m_view_type_sel] : libvgcode::EViewType::FeatureType;
+
+    view_type_items = view_type_menu(m_has_overhang_metadata);
     view_type_items_str.clear();
     options_items.clear();
-
-    // BBS initialzed view_type items
-    view_type_items.push_back(libvgcode::EViewType::Summary);
-    view_type_items.push_back(libvgcode::EViewType::FeatureType);
-    view_type_items.push_back(libvgcode::EViewType::ColorPrint);
-    view_type_items.push_back(libvgcode::EViewType::Speed);
-    view_type_items.push_back(libvgcode::EViewType::ActualSpeed);
-    view_type_items.push_back(libvgcode::EViewType::Acceleration);
-    view_type_items.push_back(libvgcode::EViewType::Jerk);
-    view_type_items.push_back(libvgcode::EViewType::Height);
-    view_type_items.push_back(libvgcode::EViewType::Width);
-    view_type_items.push_back(libvgcode::EViewType::VolumetricFlowRate);
-    view_type_items.push_back(libvgcode::EViewType::ActualVolumetricFlowRate);
-    view_type_items.push_back(libvgcode::EViewType::LayerTimeLinear);
-    view_type_items.push_back(libvgcode::EViewType::LayerTimeLogarithmic);
-    view_type_items.push_back(libvgcode::EViewType::FanSpeed);
-    view_type_items.push_back(libvgcode::EViewType::Temperature);
-// ORCA: Add Pressure Advance visualization support
-    view_type_items.push_back(libvgcode::EViewType::PressureAdvance);
-    //if (mode == ConfigOptionMode::comDevelop) {
-    //    view_type_items.push_back(EViewType::Tool);
-    //}
 
     for (int i = 0; i < view_type_items.size(); i++) {
         view_type_items_str.push_back(get_view_type_string(view_type_items[i]));
     }
+
+    // Orca: Restore the previous selection by type. An overhang view active for the preceding G-code falls back to
+    // Line Type when the new G-code has no metadata, keeping the roles the user hid, as the default view does: only the
+    // user's own pick of a view in the combo box shows them all again.
+    const libvgcode::EViewType shown_view_type = available_view_type(selected_view_type, m_has_overhang_metadata);
+    const auto selected_it = std::find(view_type_items.begin(), view_type_items.end(), shown_view_type);
+    m_view_type_sel = selected_it != view_type_items.end() ?
+        static_cast<int>(std::distance(view_type_items.begin(), selected_it)) : 0;
+    if (shown_view_type != selected_view_type && m_gl_data_initialized)
+        set_view_type(shown_view_type);
 
     // BBS for first layer inspection
     view_type_items.push_back(libvgcode::EViewType::Tool);
@@ -1465,6 +1567,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_viewer.set_dim_previous_layers(get_app_config()->get_bool("preview_dim_previous_layers"));
     m_viewer.set_dim_previous_layers_brightness(0.01f * std::stoi(get_app_config()->get("preview_dim_previous_layers_brightness")));
     m_viewer.set_translucent_filaments(get_app_config()->get_bool("preview_translucent_filaments"));
+    update_ranges_colors();
 
     // avoid processing if called with the same gcode_result.
     // On a belt printer the toolpath geometry fed to libvgcode also depends on the
@@ -1790,6 +1893,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             // anchor, which is only accurate to a fraction of a millimetre.
             BoundingBoxf3 bed = wxGetApp().plater()->build_volume().bounding_volume();
             bed.offset(1.);
+            BuildVolume::open_edge(bed, BeltTransformPipeline::infinite_axis_edge(print.config()));
             m_contained_in_bed = !m_paths_bounding_box.defined || (bed.contains(m_paths_bounding_box.min) && bed.contains(m_paths_bounding_box.max));
         } else
             m_contained_in_bed = wxGetApp().plater()->build_volume().all_paths_inside(gcode_result, m_paths_bounding_box);
@@ -1801,6 +1905,10 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_last_result_id = gcode_result.id;
     m_last_belt_show_designed = m_belt_show_designed;
     m_gcode_result = &gcode_result;
+    // Orca: Rebuild the selector from parsed metadata instead of the live preset, which may have
+    // changed since this G-code was generated or may not describe an imported file.
+    m_has_overhang_metadata = gcode_result.has_overhang_metadata;
+    update_by_mode(mode);
     m_move_type_counts.fill(0);
     for (auto& move_type_times : m_move_type_times)
         move_type_times.fill(0.0f);
@@ -1845,7 +1953,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // the shell drag mode hides the infill only where the profile covers it: with no top or bottom
     // shell, or no walls, the infill is the surface. Per-object settings are not consulted.
     const PrintRegionConfig& region = print.default_region_config();
-    m_viewer.set_reduced_detail_hide_infill(region.top_shell_layers.value > 0 && region.bottom_shell_layers.value > 0 && region.wall_loops.value > 0);
+    m_reduced_detail_hides_infill = region.top_shell_layers.value > 0 && region.bottom_shell_layers.value > 0 && region.wall_loops.value > 0;
+    m_viewer.set_reduced_detail_hide_infill(m_reduced_detail_hides_infill);
     // Orca hack: Hide filament group for non-bbl printers
     if (!print.is_BBL_printer()) m_nozzle_nums = 1;
     std::vector<int>         filament_maps = print.get_filament_maps();
@@ -2021,6 +2130,7 @@ void GCodeViewer::set_shell_transparency(float alpha) { m_shells.volumes.set_tra
 void GCodeViewer::reset_shell()
 {
     m_shells.volumes.clear();
+    m_shells.flat_face_normal_z.clear();
     m_shells.print_id = -1;
     m_shells.with_wipe_tower = false;
     m_shell_bounding_box = BoundingBoxf3();
@@ -2032,6 +2142,8 @@ void GCodeViewer::reset()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": current result id %1% ")%m_last_result_id;
     m_last_result_id = -1;
     m_belt_layer_zs.clear();
+    m_gcode_result = nullptr;
+    m_has_overhang_metadata = false;
     //BBS: add only gcode mode
     m_only_gcode_in_preview = false;
 
@@ -2542,7 +2654,7 @@ size_t GCodeViewer::shadow_casters_signature() const
     boost::hash_combine(hash, m_viewer.is_reduced_detail());
     boost::hash_combine(hash, static_cast<int>(m_reduced_detail_mode));
     for (size_t i = 0; i < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++i)
-        boost::hash_combine(hash, m_viewer.is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole(i)));
+        boost::hash_combine(hash, m_viewer.is_extrusion_role_drawn(libvgcode::EGCodeExtrusionRole(i)));
     boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::Travels));
     boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::Wipes));
     for (float value : m_clipping_plane)
@@ -2779,7 +2891,7 @@ void GCodeViewer::render_overlay(int canvas_width, int canvas_height, int right_
         m_user_mode = wxGetApp().get_mode();
     }
 
-    m_sequential_view.render_overlay(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, sequential_view_height(canvas_height), right_margin * m_scale, m_viewer.get_view_type());
+    m_sequential_view.render_overlay(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, sequential_view_height(canvas_height), right_margin * m_scale, m_viewer.get_view_type(), m_has_overhang_metadata);
 
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     if (is_legend_shown()) {
@@ -3066,13 +3178,22 @@ void GCodeViewer::update_layers_slider_mode()
     // TODO m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder);
 }
 
+void GCodeViewer::update_ranges_colors()
+{
+    // recolors the whole preview, so only on change
+    if (m_ui_color_set == ui_color_set())
+        return;
+    m_ui_color_set = ui_color_set();
+
+    // view types without a range ignore it
+    for (std::size_t type = 0; type < libvgcode::VIEW_TYPES_COUNT; ++type)
+        m_viewer.set_color_range_palette(static_cast<libvgcode::EViewType>(type), ui_colors().ranges);
+}
+
 void GCodeViewer::set_interacting(bool interacting)
 {
-    // With the mode off nothing changes while dragging. The solid model needs shells to stand in
-    // for the toolpaths and a single height to cut them at; a belt printer's layers are tilted
-    // planes, which no height cuts.
-    const bool usable = m_reduced_detail_mode != libvgcode::EReducedDetailMode::Off &&
-                        (!solid_model_enabled() || (!m_shells.volumes.empty() && m_layers_z_rising && !m_belt_view_enabled));
+    // With the mode off nothing changes while dragging.
+    const bool usable = m_reduced_detail_mode != libvgcode::EReducedDetailMode::Off && (!solid_model_enabled() || solid_mode_usable());
     // sampled afresh as each drag begins: the legend may have recoloured the toolpaths, and the
     // sliders may have moved the span, since the last one
     if (interacting && !m_viewer.is_reduced_detail())
@@ -3432,6 +3553,46 @@ void GCodeViewer::export_toolpaths_to_obj(const char* filename) const
     exporter.export_to(filename);
 }
 
+// The world normal z past which a face of the object counts as flat in the solid model. The strip a
+// layer leaves uncovered by the next is the layer height over the slope's tangent wide, and it
+// prints as a top or bottom surface only where it is wider than the walls that follow the outline.
+// The thinnest layer and the widest walls are taken, so that under a variable layer height a slope
+// that prints as walls on some of its layers keeps the walls' colour. Read from the configuration
+// and the model, which the background slicing does not change, and loaded whatever the drag mode,
+// so a configuration the slicer would reject falls back to the default rather than throwing.
+static float flat_face_normal_z(const PrintObject& object)
+{
+    const float fallback = GLVolumeCollection::FlatFaces().normal_z;
+    double layer_height = object.config().layer_height.value;
+    const ModelObject& model_object = *object.model_object();
+    // the profile holds pairs of z and layer height
+    const std::vector<double> profile = model_object.layer_height_profile.get();
+    for (size_t i = 1; i < profile.size(); i += 2)
+        if (profile[i] > 0.)
+            layer_height = std::min(layer_height, profile[i]);
+    for (const auto& [range, config] : model_object.layer_config_ranges)
+        if (const ConfigOption* height = config.option("layer_height"); height != nullptr && height->getFloat() > 0.)
+            layer_height = std::min(layer_height, height->getFloat());
+    if (layer_height <= 0.)
+        return fallback;
+    double walls = 0.;
+    try {
+        for (const PrintRegion& region : object.all_regions()) {
+            // only_one_wall_top is left out: it drops the inner walls only where the top surface is
+            // wider than min_width_top_surface, which a slope's strip seldom is, and never over a bridge
+            const int    loops = std::max(1, region.config().wall_loops.value);
+            const double outer = region.flow(object, frExternalPerimeter, layer_height).width();
+            const double inner = region.flow(object, frPerimeter, layer_height).spacing();
+            walls              = std::max(walls, outer + (loops - 1) * inner);
+        }
+    } catch (const InvalidArgument&) {
+        return fallback;
+    }
+    if (walls <= 0.)
+        return fallback;
+    return static_cast<float>(walls / std::hypot(walls, layer_height));
+}
+
 void GCodeViewer::load_shells(const Print& print, bool initialized, bool force_previewing)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": initialized=%1%, force_previewing=%2%")%initialized %force_previewing;
@@ -3487,6 +3648,7 @@ void GCodeViewer::load_shells(const Print& print, bool initialized, bool force_p
 
         size_t current_volumes_count = m_shells.volumes.volumes.size();
         m_shells.volumes.load_object(model_obj, object_idx, instance_ids, "object", initialized, false);
+        m_shells.flat_face_normal_z.resize(m_shells.volumes.volumes.size(), flat_face_normal_z(*obj));
 
         // adjust shells' z if raft is present
         const SlicingParameters& slicing_parameters = obj->slicing_parameters();
@@ -3528,6 +3690,9 @@ void GCodeViewer::load_shells(const Print& print, bool initialized, bool force_p
     while (true) {
         GLVolumePtrs::iterator it = std::find_if(m_shells.volumes.volumes.begin(), m_shells.volumes.volumes.end(), [](GLVolume* volume) { return volume->is_modifier; });
         if (it != m_shells.volumes.volumes.end()) {
+            // the cut-offs are kept by volume index, so each goes with its volume
+            if (const size_t index = std::distance(m_shells.volumes.volumes.begin(), it); index < m_shells.flat_face_normal_z.size())
+                m_shells.flat_face_normal_z.erase(m_shells.flat_face_normal_z.begin() + index);
             delete (*it);
             m_shells.volumes.volumes.erase(it);
         }
@@ -3693,6 +3858,8 @@ void GCodeViewer::render_toolpaths()
 
             add_range_property_row("height range", m_viewer.get_color_range(libvgcode::EViewType::Height).get_range());
             add_range_property_row("width range", m_viewer.get_color_range(libvgcode::EViewType::Width).get_range());
+            add_range_property_row(m_viewer.is_overhang_percentage() ? "overhang percentage range" : "overhang degree range",
+                m_viewer.get_color_range(libvgcode::EViewType::Overhang).get_range());
             add_range_property_row("speed range", m_viewer.get_color_range(libvgcode::EViewType::Speed).get_range());
             add_range_property_row("acceleration range", m_viewer.get_color_range(libvgcode::EViewType::Acceleration).get_range());
             add_range_property_row("jerk range", m_viewer.get_color_range(libvgcode::EViewType::Jerk).get_range());
@@ -3932,6 +4099,7 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
     own_colors.reserve(m_shells.volumes.volumes.size());
     // the tower draws itself in its own colours and leaves the volume's at the default; one list per volume
     std::vector<std::vector<ColorRGBA>> own_tower_colors(m_shells.volumes.volumes.size());
+    std::vector<GLVolumeCollection::FlatFaces> flat_faces(m_shells.volumes.volumes.size());
     for (size_t k = 0; k < m_shells.volumes.volumes.size(); ++k) {
         GLVolume* volume = m_shells.volumes.volumes[k];
         own_colors.push_back(volume->color);
@@ -3943,7 +4111,14 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
         }
         volume->color = shade(body.value_or(volume->color));
         volume->set_render_color();
+        for (size_t f = 0; f < 2; ++f) {
+            if (const std::optional<ColorRGBA>& face = colors.bodies[k].faces[f]; face.has_value())
+                flat_faces[k].colors[f] = shade(*face);
+        }
+        if (k < m_shells.flat_face_normal_z.size())
+            flat_faces[k].normal_z = m_shells.flat_face_normal_z[k];
     }
+    m_shells.volumes.set_flat_faces(std::move(flat_faces));
     m_shells.volumes.set_z_range(z_bottom, z_top);
     // the section view cuts the solid as it cuts the toolpaths
     m_shells.volumes.set_clipping_plane({ m_clipping_plane[0], m_clipping_plane[1], m_clipping_plane[2], m_clipping_plane[3] });
@@ -3962,6 +4137,8 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
     shader->set_uniform("z_far", camera.get_far_z());
     shader->set_uniform("z_near", camera.get_near_z());
     m_shells.volumes.render(GLVolumeCollection::ERenderType::Opaque, false, camera.get_view_matrix(), camera.get_projection_matrix());
+    // the program keeps the last body's value, and not every user of it goes through the collection
+    shader->set_uniform("use_flat_face_colors", false);
     shader->stop_using();
 
     // The cut faces, one cap of one body at a time. A pixel looks into a body through a cut where,
@@ -4026,6 +4203,7 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
     }
 
     m_shells.volumes.set_z_range(-FLT_MAX, FLT_MAX);
+    m_shells.volumes.set_flat_faces({});
     for (size_t k = 0; k < m_shells.volumes.volumes.size(); ++k) {
         GLVolume* volume = m_shells.volumes.volumes[k];
         if (auto* tower = dynamic_cast<GLWipeTowerVolume*>(volume); tower != nullptr)
@@ -4036,8 +4214,9 @@ void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
 }
 
 // The solid stands in for the toolpaths, so it takes their colours in the view that colours them by
-// something other than the filament: each body the outer wall's, each layer cap the infill's of the
-// layer it is cut under, sparse if the layer has any, else solid, the section view's cap the
+// something other than the filament: each body the outer wall's, its faces that point up the top
+// surfaces' and those that point down the bridges' or bottom surfaces', each layer cap the infill's
+// of the layer it is cut under, sparse if the layer has any, else solid, the section view's cap the
 // infill's over all the layers, and the tower its own role's, each from the toolpaths within the
 // body's own footprint, so that objects printed at different grades keep their own. The views that
 // colour by filament leave every body its own colour. The bodies and the section view's cap are
@@ -4076,6 +4255,9 @@ void GCodeViewer::update_solid_model_colors(const libvgcode::Interval& whole_lay
     };
     const std::initializer_list<Role> walls = { Role::ExternalPerimeter, Role::Perimeter, Role::OverhangPerimeter };
     const std::initializer_list<Role> tower_role = { Role::WipeTower };
+    const std::initializer_list<Role> up_faces = { Role::TopSolidInfill };
+    // a face that points down above the first layer is printed over air or over a support
+    const std::initializer_list<Role> down_faces = { Role::BridgeInfill, Role::BottomSurface };
     const std::initializer_list<Role> infill = { Role::InternalInfill, Role::SolidInfill, Role::TopSolidInfill, Role::BottomSurface,
                                                  Role::BridgeInfill, Role::InternalBridgeInfill, Role::Ironing };
     for (size_t n = 0; n < volumes.size(); ++n) {
@@ -4089,6 +4271,8 @@ void GCodeViewer::update_solid_model_colors(const libvgcode::Interval& whole_lay
         SolidModelColors::Body& body = colors.bodies[n];
         if (!held) {
             body.body = sample(whole_layers, tower ? tower_role : walls, box);
+            if (!tower)
+                body.faces = { sample(whole_layers, up_faces, box), sample(whole_layers, down_faces, box) };
             // the section view's cut may cross any of the layers, so it is sampled over all of them, as the body is
             body.caps[2] = tower ? std::nullopt : sample(whole_layers, infill, box);
             if (!body.caps[2].has_value())
@@ -5264,6 +5448,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     }
     case libvgcode::EViewType::Height:         { imgui.title(_u8L("Layer height (mm)")); break; }
     case libvgcode::EViewType::Width:          { imgui.title(_u8L("Line width (mm)")); break; }
+    case libvgcode::EViewType::Overhang: { imgui.title(m_viewer.is_overhang_percentage() ? _u8L("Overhang (%)") : _u8L("Overhang (°)")); break; }
     case libvgcode::EViewType::Speed:
     {
         imgui.title(_u8L("Speed (mm/s)"));
@@ -5488,6 +5673,75 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     }
     case libvgcode::EViewType::Height:                   { append_range(m_viewer.get_color_range(libvgcode::EViewType::Height), 2); break; }
     case libvgcode::EViewType::Width:                    { append_range(m_viewer.get_color_range(libvgcode::EViewType::Width), 2); break; }
+    // Orca: Keep units and scale independently selectable, defaulting to a linear angular legend.
+    case libvgcode::EViewType::Overhang:
+    {
+        // Orca: Fractional labels distinguish the closely spaced low-end stops of the logarithmic scale.
+        const bool logarithmic = m_viewer.is_overhang_logarithmic();
+        append_range(m_viewer.get_color_range(libvgcode::EViewType::Overhang), logarithmic ? 1 : 0);
+        // Orca: Lines the G-code does not measure keep their own color.
+        append_item(EItemType::Rect, libvgcode::convert(libvgcode::NO_OVERHANG_COLOR), { { _u8L("N/A"), 0 } });
+        if (ImGui::IsItemHovered())
+            imgui.tooltip(_u8L("Only walls, top and bottom surfaces, and external bridges have overhang data."), ImGui::GetFontSize() * 20.0f);
+        ImGui::Spacing();
+        ImGui::Dummy({ window_padding, window_padding });
+        ImGui::SameLine();
+        offsets = calculate_offsets({ { _u8L("Options"), { _u8L("Show as percentage"), _u8L("Show as logarithmic scale"), _u8L("Hide supports") } },
+            { _u8L("Display"), { "" } } }, icon_size);
+        append_headers({ { _u8L("Options"), offsets[0] }, { _u8L("Display"), offsets[1] } });
+        const bool percentage = m_viewer.is_overhang_percentage();
+        // Orca: An option's tooltip shows over its whole row, the eye icon included, which starts at `row_top`.
+        const auto row_hovered = [](float row_top) {
+            const ImVec2 window = ImGui::GetWindowPos();
+            return ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect({ window.x, row_top },
+                { window.x + ImGui::GetWindowWidth(), ImGui::GetItemRectMax().y });
+        };
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 3.f));
+        const float percentage_row = ImGui::GetCursorScreenPos().y;
+        // TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+        append_item(EItemType::None, ColorRGBA::WHITE(), { { _u8L("Show as percentage"), offsets[0] } },
+            true, predictable_icon_pos, percentage, [this, &imgui, percentage]() {
+                // Orca: Recolor without reslicing and request another frame to refresh the legend and marker too.
+                m_viewer.set_overhang_percentage(!percentage);
+                imgui.set_requires_extra_frame();
+                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+            });
+        if (row_hovered(percentage_row))
+            // TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+            // shows angles.
+            imgui.tooltip(_u8L("On: the share of each line's width that has no material below it. Walls that reach "
+                               "further than a full width show the full share.\n"
+                               "Off: an angle. Outer walls show the angle of their face, inner walls the angle of "
+                               "their own outer edge. Top and bottom surfaces and external bridges show "
+                               "an equivalent angle, which "
+                               "jumps to 90° once they are fully unsupported."),
+                ImGui::GetFontSize() * 20.0f);
+        // Orca: Reuse the legend's option row and refresh immediately without modifying G-code or reslicing.
+        const float logarithmic_row = ImGui::GetCursorScreenPos().y;
+        // TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+        append_item(EItemType::None, ColorRGBA::WHITE(), { { _u8L("Show as logarithmic scale"), offsets[0] } },
+            true, predictable_icon_pos, logarithmic, [this, &imgui, logarithmic]() {
+                m_viewer.set_overhang_logarithmic(!logarithmic);
+                imgui.set_requires_extra_frame();
+                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+            });
+        if (row_hovered(logarithmic_row))
+            // TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+            imgui.tooltip(_u8L("Spreads the colors over small values, so slight overhangs stand out, while steep ones "
+                               "share the last colors."),
+                ImGui::GetFontSize() * 20.0f);
+        const bool hide_supports = m_viewer.hides_overhang_supports();
+        // TRN Overhang preview only. Hides both supports and support interfaces.
+        append_item(EItemType::None, ColorRGBA::WHITE(), { { _u8L("Hide supports"), offsets[0] } },
+            true, predictable_icon_pos, hide_supports, [this, &imgui, hide_supports]() {
+                m_viewer.set_hide_overhang_supports(!hide_supports);
+                update_moves_slider();
+                imgui.set_requires_extra_frame();
+                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+            });
+        ImGui::PopStyleVar(1);
+        break;
+    }
     case libvgcode::EViewType::Speed:       {
         append_range(m_viewer.get_color_range(libvgcode::EViewType::Speed), 0);
         ImGui::Spacing();

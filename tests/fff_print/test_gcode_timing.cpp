@@ -6,10 +6,10 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/catch_message.hpp>
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
-#include "libslic3r/Utils.hpp"
 
 #include "test_utils.hpp"
 
@@ -60,14 +60,8 @@ FullPrintConfig make_config(double load_time, double unload_time, double tool_ch
 
 void run_processor(GCodeProcessor& proc, const FullPrintConfig& config, const char* gcode, bool is_bbl_printer = true)
 {
-    // reserved_tag() selects between two tag tables based on this shared static, and
-    // other tests in the binary mutate it -- pin it so role tags are parsed
-    // deterministically regardless of test execution order.
-    const bool previous_is_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    GCodeProcessor::s_IsBBLPrinter = is_bbl_printer;
-    const ScopeGuard restore_flag([previous_is_bbl_printer] {
-        GCodeProcessor::s_IsBBLPrinter = previous_is_bbl_printer;
-    });
+    // The machine picks the tag table the role tags are parsed with.
+    proc.set_machine(Machine::from_bambu_flag(is_bbl_printer));
     ScopedTemporaryFile temp(".gcode");
     {
         std::ofstream os(temp.string());

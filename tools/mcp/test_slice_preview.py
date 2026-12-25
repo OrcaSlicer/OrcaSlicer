@@ -778,8 +778,8 @@ class SlicePreviewTest:
         self.layers_shown(f"{s} 7: a height between two tops shows up to the upper one", 1, 6)
         self.reply_layers(f"{s} 8", self.run("view_set", layer_range=[60, 20]), [60, 60, 100], [12.0, 12.0])
         self.layers_shown(f"{s} 8: a range given backwards shows its first layer alone", 60, 60)
-        # L switches the layer slider's one-layer mode, which start() does not reset: the second press comes whatever
-        # step 9 meets.
+        # L switches the layer slider's one-layer mode, which the later steps need off, so the second press comes
+        # whatever step 9 meets.
         self.c.call("keyboard_press", keys="L")
         try:
             self.reply_layers(f"{s} 9", self.run("view_set", layer_range=[2, 5]), [2, 5, 100], [0.4, 0.4])
@@ -1300,14 +1300,16 @@ class SlicePreviewTest:
         self.idle()
         W =self.c.call("app_state")["view"]["sidebar_width"]
         self.t.check(f"{s}: the start width is at least 390", W >= 390, W)
-        START = {"gridlines", "axes", "navigator", "gcode_window"}
-        SWITCHES = ["labels", "overhangs", "outline", "wireframe", "gridlines", "axes", "navigator", "gcode_window"]
+        START = {"gridlines", "axes", "navigator", "gcode_window", "idex_toolhead"}
+        SWITCHES = ["labels", "overhangs", "outline", "wireframe", "gridlines", "axes", "navigator", "gcode_window",
+                    "idex_toolhead"]
 
         def V(on=START, projection="perspective", section=False, sidebar_collapsed=False, legend_collapsed=False,
               sidebar_width=W):
             view = {k: k in on for k in SWITCHES}
             view.update(projection=projection, section={"on": section}, sidebar_collapsed=sidebar_collapsed,
-                        legend_collapsed=legend_collapsed, sidebar_width=sidebar_width)
+                        legend_collapsed=legend_collapsed, sidebar_width=sidebar_width, one_layer=False,
+                        belt_raw_gcode=None)
             return view
 
         def view_is(label, want):

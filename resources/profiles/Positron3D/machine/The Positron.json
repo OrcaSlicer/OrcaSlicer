@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "The Positron",
-	"model_id": "thepositron_1",
+	"model_id": "positron3d-the-positron",
 	"nozzle_diameter": "0.4;0.2;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "ThePositron",

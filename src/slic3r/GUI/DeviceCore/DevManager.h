@@ -157,6 +157,12 @@ public:
         std::string access_code);
     static void update_local_machine(const MachineObject& m);
     static void update_local_machine(const MachineObject& m, AppConfig* config);
+    void migrate_local_machine_model(MachineObject& machine, const std::string& agent_id,
+                                     const std::string& model_name, const std::string& model_id);
+    // By dev_id, else agent_id's entry with this address, whose key then replaces dev_id
+    MachineObject* find_local_machine_for_host(const std::string& agent_id, std::string& dev_id) const;
+    // True for Orca agent entries and for other non-Bambu LAN entries keyed by their address
+    static bool local_machine_needs_rebind(const MachineObject& machine, const std::string& agent_id);
 };
 
 class DeviceManagerRefresher : public wxObject

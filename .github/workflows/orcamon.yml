@@ -1,0 +1,120 @@
+# orcamon, OrcaSlicer's issue bot: https://github.com/OrcaSlicer/orcamon
+#
+# It holds only what must live in OrcaSlicer: the triggers, where each job runs, its permissions and the
+# secrets. Everything else is the orcamon action's (OrcaSlicer/orcamon). The jobs are defined here, so
+# the runner group's lock (only this file, on main, may use the orcamon runners) stays as it is.
+#
+# To try the bot on an issue: Actions > orcamon > Run workflow, with the issue's number. "Dry run" is on
+# by default: the bot posts nothing, and the run's summary shows the comment it would post, with a link
+# to a preview of its screenshots and recording. "Check scope first" is on by default too:
+# an issue the gate finds isn't an app bug gets no run; untick it to run the bot anyway.
+#
+# Repository variables:
+#   ORCAMON_DRY_RUN         every run is a dry run until this is set to false
+#   ORCAMON_OSES            the OSes that have orcamon runners: Linux, macOS, Windows (default Linux)
+#   ORCAMON_ALLOW_TRIAGE    true: the triage role may use /bot orcamon too (default: write and above)
+#   ORCAMON_GATE_MODEL, ORCAMON_GATE_EFFORT   the model that decides whether an issue or a reporter's reply
+#                           gets a run, and its effort level (default: orcamon's own)
+#   ORCAMON_MODEL, ORCAMON_EFFORT             the model that does the run, and its effort level (default:
+#                           orcamon's own)
+#
+# Repository secrets:
+#   ORCAMON_READER_APP_ID, ORCAMON_READER_APP_PRIVATE_KEY   orcamon's GitHub App, which can only read: the
+#                           bot looks things up on GitHub with its token (without them, it does without)
+#   ORCAMON_UPLOAD_TOKEN    a person's fine-grained token for this repository with only Issues read and
+#                           write, to upload the comments' screenshots and recordings: GitHub refuses the
+#                           workflow's token for that (without it, comments go up without them)
+name: orcamon
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+      instructions:
+        description: What to do, as after /bot orcamon
+        required: false
+      dry_run:
+        description: "Dry run: post nothing, and show the comment in the run's summary"
+        type: boolean
+        default: true
+      gate:
+        description: Check scope first (untick to run the bot whatever the check says)
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  gate:
+    # Of the comments, only /bot orcamon commands and the reporter's own on an open issue. The gate decides
+    # whether what the reporter wrote calls for the bot to act.
+    if: >-
+      github.repository == 'OrcaSlicer/OrcaSlicer' &&
+      (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/bot orcamon') ||
+      (github.event.comment.user.id == github.event.issue.user.id && github.event.issue.state == 'open' &&
+      !github.event.issue.pull_request))
+    runs-on: [self-hosted, orcamon]
+    permissions:
+      issues: write   # why an issue isn't for the bot, and the reaction to a comment
+    timeout-minutes: 15
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      os: ${{ steps.gate.outputs.os }}
+    steps:
+      - id: gate
+        uses: OrcaSlicer/orcamon@main
+        with:
+          job: gate
+          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_ORCAMON }}
+          dry-run: ${{ (inputs.dry_run && 'true') || vars.ORCAMON_DRY_RUN || 'true' }}
+          oses: ${{ vars.ORCAMON_OSES }}
+          allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
+          gate-model: ${{ vars.ORCAMON_GATE_MODEL }}
+          gate-effort: ${{ vars.ORCAMON_GATE_EFFORT }}
+
+  work:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: [self-hosted, orcamon, "${{ needs.gate.outputs.os }}"]
+    # One run per issue at a time. A request that comes while one waits replaces it, and the run that
+    # starts handles every request no run has handled yet, so nothing is lost.
+    # A job the gate gives no run has a group of its own, so that it can't take the place of one that waits.
+    concurrency:
+      group: orcamon-${{ needs.gate.outputs.run == 'true' && (github.event.issue.number || inputs.issue) || github.run_id }}
+    permissions:
+      actions: read   # the issue's conversation, from the last run's artifact
+      issues: write   # the comment, labels and reactions
+    timeout-minutes: 90
+    env:
+      ORCAMON_READER_APP_ID: ${{ secrets.ORCAMON_READER_APP_ID }}
+    steps:
+      # For the bot's lookups on GitHub: a token of orcamon's App, which can only read this repository's
+      # code, issues and pull requests, and expires within the hour. The App's key stays in this step.
+      # Without the secrets, or if minting fails, the bot runs without the lookups.
+      - id: reader
+        if: env.ORCAMON_READER_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.ORCAMON_READER_APP_ID }}
+          private-key: ${{ secrets.ORCAMON_READER_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: read
+          permission-pull-requests: read
+      - uses: OrcaSlicer/orcamon@main
+        with:
+          job: work
+          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_ORCAMON }}
+          read-token: ${{ steps.reader.outputs.token }}
+          upload-token: ${{ secrets.ORCAMON_UPLOAD_TOKEN }}
+          dry-run: ${{ (inputs.dry_run && 'true') || vars.ORCAMON_DRY_RUN || 'true' }}
+          oses: ${{ vars.ORCAMON_OSES }}
+          allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
+          model: ${{ vars.ORCAMON_MODEL }}
+          effort: ${{ vars.ORCAMON_EFFORT }}

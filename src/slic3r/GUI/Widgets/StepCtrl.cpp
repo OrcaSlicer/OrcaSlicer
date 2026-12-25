@@ -38,9 +38,11 @@ StepCtrlBase::StepCtrlBase(wxWindow *      parent,
     , font_tip(Label::Body_14)
     , clr_bar(0xACACAC)
     , clr_step(0xACACAC)
-    , clr_text(std::make_pair(0x009688, (int) StateColor::Checked),
-            std::make_pair(0x6B6B6B, (int) StateColor::Normal))
-    , clr_tip(0x828280)
+    // ORCA slighly changed brand color so it doesnt get dark variant
+    // dark variant is not readable on dark mode
+    , clr_text(std::make_pair(0x009687, (int) StateColor::Checked),
+            std::make_pair(0x363636, (int) StateColor::Normal))
+    , clr_tip(0x363636)
 {
     SetFont(Label::Body_14);
     border_color     = StateColor(*wxLIGHT_GREY);
@@ -235,8 +237,6 @@ void StepCtrl::doRender(wxDC &dc)
     dc.DrawRectangle(rcBar);
     int circleX = itemWidth / 2;
     int circleY = size.y / 2;
-    dc.SetPen(wxPen(clr_step.colorForStates(states)));
-    dc.SetBrush(wxBrush(clr_step.colorForStates(states)));
     if (!hint.empty()) {
         dc.SetFont(font_tip);
         dc.SetTextForeground(clr_tip.colorForStates(states));
@@ -245,8 +245,10 @@ void StepCtrl::doRender(wxDC &dc)
     }
     for (int i = 0; i < steps.size(); ++i) {
         bool check = (pos_thumb == wxPoint{0, 0} ? step : pos_thumb.y) == i;
+        dc.SetPen(wxPen(clr_step.colorForStates(states)));
+        dc.SetBrush(wxBrush(clr_step.colorForStates(states)));
         dc.DrawEllipse(circleX - radius, circleY - radius, radius * 2, radius * 2);
-        dc.SetFont(GetFont());
+        dc.SetFont(check ? GetFont().Bold() : GetFont()); // ORCA bold font for active item to improve readability
         dc.SetTextForeground(clr_text.colorForStates(states | (check ? StateColor::Checked : 0)));
         wxSize sz = dc.GetTextExtent(steps[i]);
         dc.DrawText(steps[i], circleX - sz.x / 2, circleY + 20);
@@ -255,8 +257,18 @@ void StepCtrl::doRender(wxDC &dc)
             dc.SetTextForeground(clr_tip.colorForStates(states));
             wxSize sz = dc.GetTextExtent(tips[i]);
             dc.DrawText(tips[i], circleX - sz.x / 2, circleY - 20 - sz.y);
-            sz = bmp_thumb.GetBmpSize();
-            dc.DrawBitmap(bmp_thumb.bmp(), circleX - sz.x / 2, circleY - sz.y / 2);
+
+            // ORCA draw thumb directly to support dark mode colors
+            dc.SetPen(wxPen(background_color.colorForStates(0), FromDIP(2)));
+            dc.SetBrush(wxBrush(clr_text.colorForStates(StateColor::Checked)));
+            dc.DrawCircle(wxPoint(circleX, circleY), FromDIP(12));
+
+            dc.SetPen(wxPen(background_color.colorForStates(0)));
+            for (int dx = -1; dx <= 1; ++dx) {
+                int x = circleX + dx * FromDIP(4);
+                dc.DrawLine(wxPoint(x, circleY - FromDIP(4)), wxPoint(x, circleY + FromDIP(4)));
+            }
+
         }
         circleX += itemWidth;
     }
@@ -266,7 +278,7 @@ void StepCtrl::doRender(wxDC &dc)
 
 StepIndicator::StepIndicator(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style)
     : StepCtrlBase(parent, id, pos, size, style)
-    , bmp_ok(this, "step_ok", 12)
+    , bmp_ok(this, "step_ok", 16)
 {
     SetFont(Label::Body_12);
     font_tip = Label::Body_10;
@@ -277,8 +289,8 @@ StepIndicator::StepIndicator(wxWindow *parent, wxWindowID id, const wxPoint &pos
     clr_text = StateColor(
             std::make_pair(0xACACAC, (int) StateColor::Disabled),
             std::make_pair(0x323A3D, (int) StateColor::Checked),
-            std::make_pair(0x6B6B6B, 0));
-    clr_tip = *wxWHITE;
+            std::make_pair(0x363636, 0));
+    clr_tip = wxColour("#FEFEFE"); // ORCA fixed color for visibility
     StaticBox::border_width = 0;
     radius    = bmp_ok.GetBmpHeight() / 2;
     bar_width = bmp_ok.GetBmpHeight() / 20;

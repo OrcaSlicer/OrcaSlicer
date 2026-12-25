@@ -1,0 +1,102 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PLA Flex @base",
+	"inherits": "fdm_filament_pla",
+	"from": "system",
+	"filament_id": "OFSeRnb0",
+	"instantiation": "false",
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"enable_pressure_advance": [
+		"1"
+	],
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
+	"fan_cooling_layer_time": [
+		"60"
+	],
+	"fan_min_speed": [
+		"20"
+	],
+	"filament_adhesiveness_category": [
+		"100"
+	],
+	"filament_dev_ams_drying_ams_limitations": [
+		"1",
+		"0"
+	],
+	"filament_dev_ams_drying_heat_distortion_temperature": [
+		"45"
+	],
+	"filament_dev_ams_drying_temperature": [
+		"45",
+		"45",
+		"45",
+		"45"
+	],
+	"filament_dev_ams_drying_time": [
+		"12",
+		"12",
+		"12",
+		"12"
+	],
+	"filament_dev_chamber_drying_bed_temperature": [
+		"70"
+	],
+	"filament_dev_chamber_drying_time": [
+		"12.0"
+	],
+	"filament_dev_drying_cooling_temperature": [
+		"45"
+	],
+	"filament_dev_drying_softening_temperature": [
+		"50"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n\n"
+	],
+	"filament_flow_ratio": [
+		"0.96"
+	],
+	"filament_notes": [
+		"PrintaLot PLA Flex, 1.75 mm. Physically tested from OrcaSlicer on P1P and A1 with standard 0.4 mm nozzles; other models, diameters and hotend variants are extrapolated starting profiles. 235 C nozzle, textured PEI 45 C, flow 0.96, volumetric limit 14 mm3/s (1.6 mm3/s for 0.2 mm nozzles). Orca PA 0.010 is extrapolated outside the tested setup. A localized bow defect remains on Benchy; rotating the A1 model improved it partially. Keep enclosed printers ventilated according to manufacturer guidance to reduce heat-creep clogging. Generic inherited material-property fields are not measured PLA Flex specifications. Automatic-feeder compatibility is not established by these presets."
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_type": [
+		"PLA Flex"
+	],
+	"filament_vendor": [
+		"PrintaLot"
+	],
+	"nozzle_temperature": [
+		"235"
+	],
+	"nozzle_temperature_initial_layer": [
+		"235"
+	],
+	"overhang_fan_threshold": [
+		"95%"
+	],
+	"pressure_advance": [
+		"0.01"
+	],
+	"reduce_fan_stop_start_freq": [
+		"0"
+	],
+	"slow_down_layer_time": [
+		"8"
+	],
+	"textured_plate_temp": [
+		"45"
+	],
+	"textured_plate_temp_initial_layer": [
+		"45"
+	]
+}

@@ -1,0 +1,31 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PP @BBL H2S 0.4 nozzle",
+	"inherits": "PrintaLot PP @base",
+	"from": "system",
+	"setting_id": "ML5md5khxgVo7cie",
+	"instantiation": "true",
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow",
+		"Direct Drive E3D High Flow"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"first_x_layer_fan_speed": [
+		"40"
+	],
+	"temperature_vitrification": [
+		"50"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2S 0.4 nozzle"
+	]
+}

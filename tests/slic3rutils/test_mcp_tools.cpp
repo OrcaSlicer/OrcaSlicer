@@ -40,6 +40,7 @@
 #include "libslic3r/Point.hpp"
 
 #include <nlohmann/json.hpp>
+#include <pybind11/gil.h>
 #include <wx/gdicmn.h>
 #include <wx/types.h>
 
@@ -336,14 +337,13 @@ TEST_CASE("an action that collects a value takes exactly that argument", "[Mcp][
 TEST_CASE("Go to tab takes the Device tab as device and any other page by its id", "[Mcp][SpeedDial]")
 {
     // The main window's pages as the Speed Dial's tab picker lists them, a plugin's among them.
-    const std::vector<std::string> pages{"home", "design", "prepare", "preview", "monitor", "monitor_web", "multi_device", "project",
+    const std::vector<std::string> pages{"home", "design", "prepare", "preview", "monitor", "multi_device", "project",
                                          "calibration", "a_plugin_page"};
     CHECK(view_tab_page("device", pages) == std::optional<std::string>("monitor"));
     CHECK(view_tab_page("preview", pages) == std::optional<std::string>("preview"));
     // The Device tab's page is reached by its word alone.
     CHECK_FALSE(view_tab_page("monitor", pages).has_value());
     // A page no word names, by its id.
-    CHECK(view_tab_page("monitor_web", pages) == std::optional<std::string>("monitor_web"));
     CHECK(view_tab_page("a_plugin_page", pages) == std::optional<std::string>("a_plugin_page"));
     // An id no page has, and a word whose page the window does not show.
     CHECK_FALSE(view_tab_page("no_such_page", pages).has_value());
@@ -534,7 +534,11 @@ TEST_CASE("opening a project and importing models are two commands", "[Mcp]")
 
 TEST_CASE("the Python API reference covers the orca package with constructors and named instances", "[Mcp][Python]")
 {
-    (void) import_orca_module();
+    ensure_python_initialized();
+    {
+        pybind11::gil_scoped_acquire gil;
+        (void) import_orca_module();
+    }
     const json                  reference = python_api_reference();
     std::map<std::string, json> by_name;
     for (const json& entry : reference)
@@ -584,7 +588,11 @@ TEST_CASE("the Python API reference covers the orca package with constructors an
 
 TEST_CASE("script_list_api lists a module or class at a time and script_describe_api gives one entry", "[Mcp][Python]")
 {
-    (void) import_orca_module();
+    ensure_python_initialized();
+    {
+        pybind11::gil_scoped_acquire gil;
+        (void) import_orca_module();
+    }
     const json reference = python_api_reference();
     const auto names_in  = [&reference](const std::string& within) {
         std::set<std::string> names;
@@ -1232,7 +1240,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         if (!c.listed)
             expected.push_back(c.key);
     CHECK(names == expected);
-    REQUIRE(names.size() == 92);
+    REQUIRE(names.size() == 106);
     CHECK(std::set<std::string>(names.begin(), names.begin() + 4) ==
           std::set<std::string>{"window_save_screenshot", "script_toggle_panel", "settings_toggle_developer_mode", "view_toggle_activity_panel"});
     // Each Design command under its heading, heading by heading in the order tool_list's description indexes them.
@@ -1256,7 +1264,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         INFO(c->key);
         CHECK(item.at("does") == (c->description.size() <= 300 ? c->description : first_sentence(c->description)));
     }
-    CHECK(unlisted_commands(catalog, "design").at("items").size() == 88);
+    CHECK(unlisted_commands(catalog, "design").at("items").size() == 102);
     // The groups the refusal names: every place's and Design.
     try {
         unlisted_commands(catalog, "commands");
@@ -1409,14 +1417,14 @@ TEST_CASE("window_set's reply lists the fields the window changed, with a note o
     CHECK(reply["adjusted"] == json::array({"state"}));
     CHECK(note(reply) == "the window manager did not apply the request within 5 s");
 
-    // A Wayland compositor that refused to activate a minimized window: the note says so and how the person
-    // brings it back, not that the window manager was slow.
+    // A Wayland compositor, or GNOME Shell on X11, that refused to activate a minimized window: the note says
+    // so and how the person brings it back, not that the window manager was slow.
     WindowSettling refused;
     refused.activation = true;
     reply              = {{"size", {800, 600}}, {"state", "minimized"}};
     add_window_notes({{"state", "normal"}}, refused, reply);
     CHECK(reply["adjusted"] == json::array({"state"}));
-    CHECK(note(reply).find("the compositor did not bring the window back") != std::string::npos);
+    CHECK(note(reply).find("the window system did not bring the window back") != std::string::npos);
     CHECK(note(reply).find("taskbar") != std::string::npos);
     CHECK(note(reply).find("window manager") == std::string::npos);
 

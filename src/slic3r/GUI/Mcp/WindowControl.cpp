@@ -214,6 +214,17 @@ void set_maximized_hint(GdkWindow* gdk, bool maximized)
                     int(atoms.size()));
     XFlush(dpy);
 }
+
+// Whether the X11 window manager is GNOME Shell, which leaves a minimized window minimized when the app
+// un-minimizes it and brings it back when the app activates it, as a Wayland compositor does.
+bool x11_restores_by_activation()
+{
+    GdkDisplay* display = gdk_display_get_default();
+    if (display == nullptr || !GDK_IS_X11_DISPLAY(display))
+        return false;
+    const char* name = gdk_x11_screen_get_window_manager_name(gdk_display_get_default_screen(display));
+    return name != nullptr && std::string(name) == "GNOME Shell";
+}
 #endif // wxHAVE_GDK_X11
 
 #endif // __WXGTK__
@@ -257,6 +268,30 @@ const char* window_state(const wxTopLevelWindow& window)
         return "minimized";
 #endif
     return window.IsIconized() ? "minimized" : window.IsMaximized() ? "maximized" : "normal";
+}
+
+bool shown_windows_on_screen()
+{
+#ifdef wxHAVE_GDK_X11
+    for (wxWindow* w : wxTopLevelWindows) {
+        const auto* window = dynamic_cast<const wxTopLevelWindow*>(w);
+        // X11 unmaps a minimized window as well.
+        if (window == nullptr || !window->IsShown() || std::string(window_state(*window)) == "minimized")
+            continue;
+        GtkWidget* widget = gtk_window_of(*window);
+        GdkWindow* gdk    = widget != nullptr ? gtk_widget_get_window(widget) : nullptr;
+        if (gdk == nullptr || !GDK_IS_X11_WINDOW(gdk))
+            continue;
+        GdkDisplay*       display = gdk_window_get_display(gdk);
+        XWindowAttributes attr;
+        gdk_x11_display_error_trap_push(display);
+        const bool read = XGetWindowAttributes(GDK_DISPLAY_XDISPLAY(display), GDK_WINDOW_XID(gdk), &attr) != 0;
+        gdk_x11_display_error_trap_pop_ignored(display);
+        if (read && attr.map_state != IsViewable)
+            return false;
+    }
+#endif
+    return true;
 }
 
 wxSize window_size(wxTopLevelWindow& window)
@@ -341,7 +376,7 @@ bool restore_window(wxTopLevelWindow& window)
     // answers it with the window's current size, which replaces a size asked for right after.
     if (std::string(window_state(window)) == "minimized") {
         // Wayland gives an app no request to un-minimize a window, only to activate it, which brings it
-        // back when the compositor allows the app the focus.
+        // back when the compositor allows the app the focus; GNOME Shell on X11 takes the same way back.
         if (restore_needs_activation()) {
             window.Raise();
         } else {
@@ -395,7 +430,9 @@ void raise_window(wxTopLevelWindow& window)
 
 bool restore_needs_activation()
 {
-#if defined(__WXGTK__)
+#if defined(__WXGTK__) && defined(wxHAVE_GDK_X11)
+    return is_running_on_wayland() || x11_restores_by_activation();
+#elif defined(__WXGTK__)
     return is_running_on_wayland();
 #else
     return false;

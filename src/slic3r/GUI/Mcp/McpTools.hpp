@@ -674,7 +674,7 @@ nlohmann::json view_state(Plater& plater);
 
 // The page of the main window's notebook that view_set's `tab` names, of `pages`, the notebook's page ids: the page
 // of one of the words of kTabWords (CommandCatalog.hpp), device being the page monitor; else the page of that id,
-// when no word names that page (a plugin's page, the web Device page); else nothing.
+// when no word names that page (a plugin's page); else nothing.
 std::optional<std::string> view_tab_page(const std::string& tab, const std::vector<std::string>& pages);
 
 // The camera view_set leaves, as its reply's camera_state and app_state.camera give it: type ("ortho"
@@ -708,7 +708,7 @@ struct WindowSettling
     bool        limited    = false; // the size was held to the window's minimum or maximum size
     bool        held       = false; // the window held still in the state asked for
     bool        drawn      = false; // and the main window's 3D view drew at its size, or needn't
-    bool        activation = false; // the request restored a minimized window by activating it (Wayland)
+    bool        activation = false; // the request restored a minimized window by activating it (Wayland, GNOME Shell)
     int         seconds    = 3;     // how long the wait for the window lasted at most
     std::string undrawn;            // undrawn_window()'s reason the 3D view isn't drawn, or empty
 };

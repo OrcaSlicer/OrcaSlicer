@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PAHT CF @Namma ANA 300X 0.8 nozzle",
+  "renamed_from": "Namma N-PAHT CF @Namma ANA 300 0.8 nozzle",
+  "inherits": "Namma N-PAHT CF @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "VNTceseLZ5H2dWBL",
+  "filament_id": "OFOSJVkq",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300X 0.8 nozzle", "Namma Lucy 300Y 0.8 nozzle", "Namma ANA 300G 0.8 nozzle"],
+  "pressure_advance": ["0.013"]
+}

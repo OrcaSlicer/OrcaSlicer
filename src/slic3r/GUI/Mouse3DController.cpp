@@ -161,6 +161,7 @@ static std::string format_device_string(int vid, int pid)
     case 0xc633: { ret += "spacemouse enterprise"; break; }
     case 0xc635: { ret += "spacemouse compact"; break; }
     case 0xc636: { ret += "spacemouse module"; break; }
+    case 0xc63a: { ret += "spacemouse wireless (Bluetooth)"; break; }
     case 0xc640: { ret += "nulooq"; break; }
     case 0xc652: { ret += "3Dconnexion universal receiver"; break; }
     default:     { ret += "UNKNOWN"; break; }
@@ -1229,9 +1230,10 @@ void Mouse3DController::disconnect_device()
 
 #ifdef HAVE_SPNAV
 // Convert a signed 16bit word from a 3DConnexion mouse HID packet into a double coordinate, apply a dead zone.
-static double convert_spnav_input(int value)
+static double convert_spnav_input(int value, double deadzone)
 {
-    return (double)value/100;
+    // The dead zone is a fraction of the full scale (about 350), like in convert_input() for the HID path.
+    return std::abs(value) / 350.0 > deadzone ? (double)value / 100 : 0.0;
 }
 #endif
 
@@ -1251,11 +1253,11 @@ void Mouse3DController::collect_input()
             spnav_event ev = {};
             switch (spnav_poll_event(&ev)) {
                 case SPNAV_EVENT_MOTION: {
-                    Vec3d translation(-convert_spnav_input(ev.motion.x), convert_spnav_input(ev.motion.y), -convert_spnav_input(ev.motion.z));
+                    Vec3d translation(-convert_spnav_input(ev.motion.x, m_params.translation.deadzone), convert_spnav_input(ev.motion.y, m_params.translation.deadzone), -convert_spnav_input(ev.motion.z, m_params.translation.deadzone));
                     if (!translation.isApprox(Vec3d::Zero())) {
                         m_state.append_translation(translation, m_params.input_queue_max_size);
                     }
-                    Vec3f rotation(convert_spnav_input(ev.motion.rx), convert_spnav_input(ev.motion.ry), -convert_spnav_input(ev.motion.rz));
+                    Vec3f rotation(convert_spnav_input(ev.motion.rx, m_params.rotation.deadzone), convert_spnav_input(ev.motion.ry, m_params.rotation.deadzone), -convert_spnav_input(ev.motion.rz, m_params.rotation.deadzone));
                     if (!rotation.isApprox(Vec3f::Zero())) {
                         m_state.append_rotation(rotation, m_params.input_queue_max_size);
                     }

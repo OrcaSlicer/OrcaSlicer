@@ -4,7 +4,7 @@
 	"machine_tech": "FFF",
 	"family": "Snapmaker",
 	"url": "https://github.com/macdylan",
-	"model_id": "797581801",
+	"model_id": "snapmaker-snapmaker-artisan",
 	"default_materials": "PolyTerra Dual PLA @0.2 nozzle;Snapmaker Dual PLA",
 	"bed_model": "Snapmaker Artisan_bed.stl",
 	"bed_texture": "Snapmaker Artisan_texture.svg",

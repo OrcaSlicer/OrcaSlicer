@@ -167,6 +167,8 @@ public:
     ColorRGBA color;
     // Color used to render this volume.
     ColorRGBA render_color;
+    // When set, replaces the RGB of render_color (alpha kept) and hides any painting, e.g. to mark the parts a gizmo works on.
+    std::optional<ColorRGBA> color_override;
 
     struct CompositeID {
         CompositeID(int object_id, int volume_id, int instance_id) : object_id(object_id), volume_id(volume_id), instance_id(instance_id) {}
@@ -397,11 +399,13 @@ public:
 
     std::vector<GUI::GLModel> model_per_colors;
     bool                              IsTransparent();
+    void setShowBrim(bool flag) { m_bShowBrim = flag; }
     const std::vector<ColorRGBA>&     colors() const { return m_colors; }
     std::vector<ColorRGBA>&           colors() { return m_colors; }
 
 private:
     std::vector<ColorRGBA> m_colors;
+    bool m_bShowBrim = false;
 };
 
 typedef std::vector<GLVolume*> GLVolumePtrs;
@@ -432,6 +436,14 @@ public:
         std::array<float, 2> zs;
     };
 
+    // The G-code preview's solid model: the colours of a volume's faces that point up and down, and
+    // the world normal z past which a face counts as one
+    struct FlatFaces
+    {
+        std::array<std::optional<ColorRGBA>, 2> colors;
+        float                                   normal_z{ 0.985f };
+    };
+
 private:
     PrintVolume m_print_volume;
     PrintVolume m_render_volume;
@@ -447,6 +459,9 @@ private:
     std::array<double, 4> m_color_clip_plane;
     bool m_use_color_clip_plane{ false };
     std::array<ColorRGBA, 2> m_color_clip_plane_colors{ ColorRGBA::RED(), ColorRGBA::BLUE() };
+
+    // per volume, by index; a volume past the end, or an unset colour, keeps its own
+    std::vector<FlatFaces> m_flat_faces;
 
     struct Slope
     {
@@ -541,6 +556,7 @@ public:
         m_color_clip_plane[3] = offset;
     }
     void set_color_clip_plane_colors(const std::array<ColorRGBA, 2>& colors) { m_color_clip_plane_colors = colors; }
+    void set_flat_faces(std::vector<FlatFaces> flat_faces) { m_flat_faces = std::move(flat_faces); }
 
     bool is_slope_GlobalActive() const { return m_slope.isGlobalActive; }
     bool is_slope_active() const { return m_slope.active; }

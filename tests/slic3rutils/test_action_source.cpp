@@ -16,6 +16,8 @@
 #include <wx/string.h>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include <algorithm>
 #include <memory>
 #include <set>
@@ -324,6 +326,7 @@ TEST_CASE("Native command icons resolve to shipped SVGs", "[ActionSource][SpeedD
                               // These previously pointed at blank placeholder SVGs or theme-broken ones.
                               Expected{"obj_delete", "delete"},
                               Expected{"export_gcode", "custom-gcode_gcode"},
+                              Expected{"publish_3mf", "menu_publish"},
                               Expected{"import_file", "menu_open"},
                               Expected{"help_open_config_folder", "open_project"},
                               Expected{"help_check_updates", "refresh"},
@@ -580,4 +583,29 @@ TEST_CASE("Settings above the current mode require a switch", "[ActionSource][Sp
     CHECK_FALSE(requires_mode_switch(comAdvanced, comExpert));
     CHECK_FALSE(requires_mode_switch(comExpert, comExpert));
     CHECK_FALSE(requires_mode_switch(comDevelop, comDevelop));
+}
+
+TEST_CASE("The settings index reads a label outside ASCII as written",
+          "[ActionSource][SettingsIndex][Regression]")
+{
+    using namespace Slic3r;
+
+    const std::string key   = "overhang_1_4_speed";
+    const std::string label = print_config_def.get(key)->full_label;
+    // The en dash (U+2013) of the 10-25% label.
+    REQUIRE(label.find("\xE2\x80\x93") != std::string::npos);
+    DynamicPrintConfig config;
+    config.set_key_value(key, new ConfigOptionFloatsOrPercentsNullable{ FloatOrPercent(60., false) });
+    Search::SettingsIndex index;
+    const std::string     indexed_key = key + "#0";
+    index.add_key(indexed_key, Preset::TYPE_PRINT, "Overhang speed", "Speed");
+    index.init({ { &config, Preset::TYPE_PRINT, comExpert } });
+
+    // The lookup of the unsaved changes dialog.
+    int                   variant_index = -1;
+    const Search::Option &option        = index.get_option(indexed_key, Preset::TYPE_PRINT, variant_index);
+
+    REQUIRE(variant_index == 0);
+    CHECK(wxString(option.label).utf8_string() == label);
+    CHECK(wxString(option.label_local).utf8_string() == label);
 }

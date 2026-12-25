@@ -159,7 +159,7 @@
 	"filament_end_gcode": [
 		";filament end gcode \n"
 	],
-	"activate_chamber_temp_control": "1",
+	"activate_chamber_temp_control": "0",
 	"chamber_temperature": "50",
 	"customized_plate_temp": "0",
 	"customized_plate_temp_initial_layer": "0",

@@ -7,6 +7,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <algorithm>
 #include <iomanip>
 #include <limits>
@@ -20,6 +21,7 @@
 #include <type_traits>
 #include <system_error>
 #include <initializer_list>
+#include <optional>
 #include <string_view>
 
 #include <boost/system/error_code.hpp>
@@ -94,6 +96,11 @@ namespace boost { namespace filesystem { class directory_entry; }}
 namespace Slic3r {
 
 extern void set_logging_level(unsigned int level);
+// Applies the level given on the command line and remembers it, so GUI start-up can prefer it over
+// the log_severity_level preference. An empty level clears it and leaves the level in force.
+extern void set_command_line_logging_level(std::optional<unsigned int> level);
+// The level from --debug, or fallback when no --debug was given.
+extern unsigned int command_line_logging_level(unsigned int fallback);
 extern void set_logging_file(const std::string &file);
 extern unsigned int level_string_to_boost(std::string level);
 extern std::string  get_string_logging_level(unsigned level);
@@ -736,7 +743,22 @@ inline std::string get_bbl_monitor_time_dhm(float time_in_secs)
     return buffer;
 }
 
-std::string get_bbl_monitor_end_time_dhm(float time_in_secs);
+// Clock time as "HH:MM" (24 h) or "hh:MM AM/PM" (12 h).
+inline std::string format_clock_time(int hour, int minute, bool use_12h_format)
+{
+    std::ostringstream stream;
+    stream << std::setfill('0') << std::setw(2) << (use_12h_format ? (hour % 12 == 0 ? 12 : hour % 12) : hour)
+           << ':' << std::setw(2) << minute;
+    if (use_12h_format)
+        stream << (hour >= 12 ? " PM" : " AM");
+    return stream.str();
+}
+
+// The time of day a print ends (24 h, or 12 h when `use_12h_format`), followed by "+N" when that is N days
+// after `now`, e.g. "14:30 +1".
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format, std::time_t now);
+
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format = false);
 
 inline std::string get_bbl_remain_time_dhms(float time_in_secs)
 {

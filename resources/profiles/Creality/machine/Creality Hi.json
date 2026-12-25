@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Creality Hi",
-	"model_id": "Creality-Hi",
+	"model_id": "creality-creality-hi",
 	"nozzle_diameter": "0.8;0.6;0.4;0.2",
 	"machine_tech": "FFF",
 	"family": "Creality",
