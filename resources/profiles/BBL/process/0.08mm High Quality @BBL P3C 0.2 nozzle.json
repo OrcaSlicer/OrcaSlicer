@@ -76,5 +76,6 @@
 	"compatible_printers": [
 		"Bambu Lab P3C 0.2 nozzle"
 	],
-	"enable_arc_fitting": "disabled"
+	"enable_arc_fitting": "disabled",
+	"prime_tower_width": "60"
 }

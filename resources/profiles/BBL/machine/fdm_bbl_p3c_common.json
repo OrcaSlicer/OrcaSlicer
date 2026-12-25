@@ -21,7 +21,7 @@
 	"extruder_clearance_max_radius": "92",
 	"extruder_clearance_dist_to_rod": "56",
 	"enable_long_retraction_when_cut": "2",
-	"enable_pre_heating": "1",
+	"enable_pre_heating": "0",
 	"fan_direction": "left",
 	"extruder_max_nozzle_count": [
 		"7"
@@ -135,7 +135,7 @@
 		"0"
 	],
 	"machine_unload_filament_time": "28",
-	"machine_hotend_change_time": "4",
+	"machine_switch_extruder_time": "4",
 	"nozzle_flush_dataset": [
 		"1",
 		"2"
@@ -220,5 +220,7 @@
 		"Auto Lift",
 		"Auto Lift"
 	],
-	"farthest_point_timelapse": "1"
+	"farthest_point_timelapse": "1",
+	"lane_feeds": "1:1,1:2,1:3,1:4,1:5,1:6,1:7",
+	"default_bed_type": "Textured PEI Plate"
 }

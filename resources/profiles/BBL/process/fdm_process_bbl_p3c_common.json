@@ -9,7 +9,6 @@
 		"6000",
 		"6000"
 	],
-	"prime_tower_width": "60",
 	"prime_tower_line_width": "0.8",
 	"prime_tower_line_ironing": "0",
 	"support_interface_speed": [
@@ -71,5 +70,16 @@
 	"travel_speed_z": [
 		"0",
 		"0"
-	]
+	],
+	"retract_after_outer_wall": "0",
+	"bridge_acceleration": [
+		"0",
+		"0"
+	],
+	"max_volumetric_extrusion_rate_slope": "400",
+	"max_volumetric_extrusion_rate_slope_segment_length": "0.5",
+	"extrusion_rate_smoothing_external_perimeter_only": "1",
+	"prime_tower_side_scrape": "1",
+	"prime_tower_tail_slowdown_volume": "3",
+	"prime_tower_tail_speed_factor": "50%"
 }
