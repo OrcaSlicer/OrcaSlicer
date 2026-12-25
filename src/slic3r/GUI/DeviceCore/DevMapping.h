@@ -1,9 +1,9 @@
 #pragma once
+#include "libslic3r/CommonDefs.hpp"
+#include "libslic3r/ProjectTask.hpp"
 
-#include <vector>
+#include "slic3r/Utils/json_diff.hpp"
 #include <wx/string.h>
-
-namespace Slic3r { struct FilamentInfo; }
 
 namespace Slic3r
 {

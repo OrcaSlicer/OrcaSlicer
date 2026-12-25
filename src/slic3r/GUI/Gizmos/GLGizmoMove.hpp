@@ -4,11 +4,6 @@
 #include "GLGizmoBase.hpp"
 //BBS: add size adjust related
 #include "GizmoObjectManipulation.hpp"
-#include "libslic3r/Point.hpp"
-#include "slic3r/GUI/GLModel.hpp"
-#include <array>
-#include <string>
-#include <wx/event.h>
 
 
 namespace Slic3r {
@@ -34,8 +29,6 @@ class GLGizmoMove3D : public GLGizmoBase
         Vec3d old_center{ Vec3d::Zero() };
     };
     std::array<GrabberConnection, 3> m_grabber_connections;
-    // Unit square previewing the target plane of the hovered align or distribute icon.
-    GLModel m_align_plane;
 
     //BBS: add size adjust related
     GizmoObjectManipulation* m_object_manipulation;
@@ -74,15 +67,13 @@ protected:
     void on_register_raycasters_for_picking() override;
     void on_unregister_raycasters_for_picking() override;
     //BBS: GUI refactor: add object manipulation
-    virtual void on_render_input_window(float x, float y, float bottom_limit) override;
+    virtual void on_render_input_window(float x, float y, float bottom_limit);
 
 private:
     double calc_projection(const UpdateData& data) const;
-    void   render_align_preview();
     void   change_cs_by_selection(); //cs mean Coordinate System
 private:
-    // -1 is a selection without a single volume; -2 is no selection seen yet.
-    int m_last_selected_obejct_idx{-2}, m_last_selected_volume_idx{-2};
+    int m_last_selected_obejct_idx, m_last_selected_volume_idx;
 };
 
 

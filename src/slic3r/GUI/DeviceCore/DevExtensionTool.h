@@ -1,9 +1,8 @@
 #pragma once
-#include <memory>
 #include <optional>
 #include "libslic3r/CommonDefs.hpp"
 
-#include <nlohmann/json.hpp>
+#include "slic3r/Utils/json_diff.hpp"
 #include <wx/string.h>
 
 #include "DevDefs.h"
@@ -32,7 +31,7 @@ protected:
     DevExtensionTool(MachineObject* obj);
 
 private:
-    [[maybe_unused]] MachineObject* m_owner = nullptr;
+    MachineObject* m_owner = nullptr;
 
     enum MountState
     {

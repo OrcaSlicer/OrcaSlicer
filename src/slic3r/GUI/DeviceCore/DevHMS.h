@@ -1,8 +1,7 @@
 #pragma once
+#include "libslic3r/CommonDefs.hpp"
 
-#include <nlohmann/json.hpp>
-#include <vector>
-#include <string>
+#include "slic3r/Utils/json_diff.hpp"
 #include <wx/string.h>
 #include <map>
 
@@ -18,11 +17,11 @@ public:
     DevHMS(MachineObject* obj) : m_object(obj) {}
 
 public:
-    void                           ParseHMSItems(const nlohmann::json& hms_json);
+    void                           ParseHMSItems(const json& hms_json);
     const std::vector<DevHMSItem>& GetHMSItems() const { return m_hms_list; };
 
 private:
-    [[maybe_unused]] MachineObject* m_object = nullptr;
+    MachineObject* m_object = nullptr;
 
     // all hms for this machine
     std::vector<DevHMSItem>  m_hms_list;
@@ -69,7 +68,7 @@ public:
     bool has_read() const { return m_already_read; };
 
 protected:
-    friend void DevHMS::ParseHMSItems(const nlohmann::json& hms_json);
+    friend void DevHMS::ParseHMSItems(const json& hms_json);
     bool parse_hms_info(unsigned attr, unsigned code);
 
 private:

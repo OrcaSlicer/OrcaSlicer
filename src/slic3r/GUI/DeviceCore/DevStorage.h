@@ -1,6 +1,6 @@
 #pragma once
-#include <nlohmann/json_fwd.hpp>
-#include <string>
+#include <nlohmann/json.hpp>
+#include "slic3r/Utils/json_diff.hpp"
 
 namespace Slic3r {
 
@@ -26,21 +26,11 @@ public:
     SdcardState get_sdcard_state() const { return  m_sdcard_state; };
     SdcardState set_sdcard_state(int state);
 
-    static void ParseV1_0(const nlohmann::json &print_json, DevStorage *system);
-
-    bool is_timelapse_storage_low(const std::string& storage) const;
+      static void ParseV1_0(const json &print_json, DevStorage *system);
 
 private:
-    [[maybe_unused]] MachineObject *m_owner;
+    MachineObject *m_owner;
     SdcardState    m_sdcard_state  { NO_SDCARD };
-    // timelapse storage space info (from device push cam data)
-    int tl_internal_free_kb{-1};
-    int tl_internal_total_kb{-1};
-    int tl_external_free_kb{-1};
-    int tl_external_total_kb{-1};
-
-
-
 };
 
 } // namespace Slic3r

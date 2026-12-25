@@ -1,76 +1,25 @@
 #include "GLGizmoMeasure.hpp"
-#include "slic3r/GUI/SyntheticInput.hpp"
-#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
-#include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
-#include "GLGizmoUtils.hpp"
 
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/MeasureUtils.hpp"
 
-#include <cstdio>
-#include <cassert>
-#include <array>
-#include <cstdlib>
-#include <cstddef>
-#include <functional>
-#include <cfloat>
-#include <Eigen/Geometry>
-#include <cmath>
-#include <imgui.h>
-#include <algorithm>
 #include <imgui/imgui_internal.h>
 
-#include "libslic3r/Point.hpp"
-#include "libslic3r/Measure.hpp"
-#include <memory>
-#include "libslic3r/TriangleMesh.hpp"
-#include <map>
-#include "libslic3r/Model.hpp"
-#include <limits>
-#include "libslic3r/Geometry.hpp"
-#include <math.h>
-#include "libslic3r/Color.hpp"
-#include "libslic3r/libslic3r.h"
 #include <numeric>
 
-#include <glad/gl.h>
+#include <GL/glew.h>
 
-#include <string>
-#include <optional>
-#include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
-#include "slic3r/GUI/GLModel.hpp"
-#include "slic3r/GUI/MeshUtils.hpp"
-#include "slic3r/GUI/3DScene.hpp"
-#include "slic3r/GUI/GLShader.hpp"
-#include "slic3r/GUI/OpenGLManager.hpp"
-#include "slic3r/GUI/GUI_Colors.hpp"
-#include "slic3r/GUI/GUI_Geometry.hpp"
 #include <tbb/parallel_for.h>
 
-#include <utility>
-#include <wx/busycursor.h>
-#include <vector>
 #include <wx/clipbrd.h>
-#include <wx/utils.h>
-#include <wx/dataobj.h>
-#include <wx/strconv.h>
-#include "libslic3r/AppConfig.hpp"
-#include "slic3r/GUI/Camera.hpp"
-#include "slic3r/GUI/GUI_Utils.hpp"
-#include "slic3r/GUI/Gizmos/GLGizmosCommon.hpp"
-#include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
-#include "slic3r/GUI/I18N.hpp"
-#include "slic3r/GUI/ImGuiWrapper.hpp"
-#include "slic3r/GUI/SceneRaycaster.hpp"
-#include "slic3r/GUI/Selection.hpp"
 
 namespace Slic3r {
 namespace GUI {
-
 std::string GLGizmoMeasure::format_double(double value)
 {
     char buf[1024];
@@ -141,14 +90,9 @@ Vec3d GLGizmoMeasure::get_feature_offset(const Measure::SurfaceFeature &feature)
     }
     case Measure::SurfaceFeatureType::Edge:
     {
-        // Only polygon edges store an extra point (the polygon centre); plain edges have none.
-        const std::optional<Vec3d> extra = feature.get_extra_point();
-        if (extra.has_value())
-            ret = *extra;
-        else {
-            const auto [pt1, pt2] = feature.get_edge();
-            ret = 0.5 * (pt1 + pt2);
-        }
+        std::optional<Vec3d> p = feature.get_extra_point();
+        assert(p.has_value());
+        ret = *p;
         break;
     }
     case Measure::SurfaceFeatureType::Point:
@@ -265,8 +209,9 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
         if (mouse_event.CmdDown())
             return false;
 
-        if (can_pick()) {
+        if (m_hover_id != -1) {
             m_mouse_left_down = true;
+            m_mouse_left_down_mesh_deal = true;
             auto detect_current_item = [this]() {
                 SelectedFeatures::Item item;
                 if (m_hover_id == SEL_SPHERE_1_ID) {
@@ -297,8 +242,7 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
                     case EMode::FeatureSelection: { item = { false, m_curr_feature, m_curr_feature }; break; }
                     case EMode::PointSelection:   {
                        item = { false, m_curr_feature, Measure::SurfaceFeature(*m_curr_point_on_feature_position)};
-                       const auto &base = m_mesh_measure_transform.at(static_cast<GLVolume *>(m_curr_feature->volume));
-                       auto local_pt = base * m_curr_feature->world_tran.inverse() * (*m_curr_point_on_feature_position);
+                       auto local_pt = m_curr_feature->world_tran.inverse() * (*m_curr_point_on_feature_position);
                        item.feature->origin_surface_feature = std::make_shared<Measure::SurfaceFeature>(local_pt);
                        item.feature->world_tran             = m_curr_feature->world_tran;
                        item.feature->volume                 = m_curr_feature->volume;
@@ -363,7 +307,6 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
                         else {
                             // 2nd feature selection
                             m_selected_features.second = item;
-                            record_hit_volume(item, true);
                             if (requires_sphere_raycaster_for_picking(item)) {
                                 auto pick = std::make_shared<PickRaycaster>(SEL_SPHERE_2_ID, *m_sphere.mesh_raycaster);
                                 m_gripper_id_raycast_map[GripperType::SPHERE_2] = pick;
@@ -396,7 +339,6 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
                 }
                 m_selected_wrong_feature_waring_tip = false;
                 m_selected_features.first = item;
-                record_hit_volume(item, false);
                 if (requires_sphere_raycaster_for_picking(item)) {
                     auto pick = std::make_shared<PickRaycaster>(SEL_SPHERE_1_ID, *m_sphere.mesh_raycaster);
                     m_gripper_id_raycast_map[GripperType::SPHERE_1] = pick;
@@ -408,12 +350,15 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
             m_imgui->set_requires_extra_frame();
             return true;
         }
-        else {
-            m_hover_id = -1;
+        else
             // if the mouse pointer is on any volume, filter out the event to prevent the user to move it
             // equivalent tp: return (m_parent.get_first_hover_volume_idx() != -1);
             return m_curr_feature.has_value();
-        }
+
+        // fix: prevent restart gizmo when reselect object
+        // take responsibility for left up
+        if (m_parent.get_first_hover_volume_idx() >= 0)
+            m_mouse_left_down = true;
     }
     else if (mouse_event.LeftUp()) {
         if (m_mouse_left_down) {
@@ -454,8 +399,7 @@ void GLGizmoMeasure::data_changed(bool is_serializing)
         register_single_mesh_pick();
         reset_all_feature();
     }
-    // reset_all_pick() drops the hovered circle's gripper, and rebuilding the circle adds it back.
-    m_curr_circle.last_circle_feature.reset();
+    m_last_inv_zoom  = 0.0f;
     m_last_plane_idx = -1;
     m_editing_distance                = false;
     m_is_editing_distance_first_frame = true;
@@ -498,16 +442,17 @@ bool GLGizmoMeasure::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_po
 
 bool GLGizmoMeasure::on_init()
 {
-    m_shortcut = Shortcut::GizmoMeasure;
+    m_shortcut_key = WXK_CONTROL_U;
 
-    const wxString shift = GUI::shortkey_shift_prefix();
+    const wxString shift = _L("Shift+");
 
-    m_shortcuts = {
-        {_L("Left mouse button"),           _L("Select")},
-        {shift + _L("Left mouse button"),   _L("Select point")},
-        {_L_CONTEXT("Delete", "Keyboard Shortcut"),                      _L("Restart selection")},
-        {_L_CONTEXT("Esc", "Keyboard Shortcut"),                         _L("Cancel a feature until exit")},
-    };
+    m_desc["feature_selection"]         = _L("Select feature");
+    m_desc["point_selection_caption"]   = shift + _L("Left mouse button");
+    m_desc["point_selection"]           = _L("Select point");
+    m_desc["reset_caption"]             = _L("Delete");
+    m_desc["reset"]                     = _L("Restart selection");
+    m_desc["unselect_caption"]          = _L("Esc");
+    m_desc["unselect"]                  = _L("Cancel a feature until exit");
 
     return true;
 }
@@ -523,12 +468,6 @@ void GLGizmoMeasure::on_set_state()
         m_editing_distance = false;
         m_is_editing_distance_first_frame = true;
         std::map<GLVolume *, std::shared_ptr<Measure::Measuring>>().swap(m_mesh_measure_map);
-        m_mesh_measure_transform.clear();
-        // The raycasters point into the scene's volumes, which a reload frees while the gizmo is
-        // closed; the next open rebuilds them in data_changed(), which must not take the path kept
-        // for the gizmo's own pending transform.
-        reset_all_pick();
-        m_pending_scale = 0;
     }
     else {
         m_mode = EMode::FeatureSelection;
@@ -572,26 +511,26 @@ bool GLGizmoMeasure::on_is_activable() const
 void GLGizmoMeasure::init_circle_glmodel(GripperType gripper_type, const Measure::SurfaceFeature &feature, CircleGLModel &circle_gl_model,float inv_zoom)
 {
     const auto [center, radius, normal] = feature.get_circle();
-    if (circle_gl_model.inv_zoom == inv_zoom && circle_gl_model.last_circle_feature) {
-        const auto [last_center, last_radius, last_normal] = circle_gl_model.last_circle_feature->get_circle();
-        float eps    = 1e-2;
-        if ((last_center - center).norm() < eps && (last_normal - normal).norm() < eps && abs(last_radius - radius) < eps){
-            return;
+    auto cur_feature =const_cast<Measure::SurfaceFeature *>(&feature);
+    if (circle_gl_model.inv_zoom != inv_zoom) {
+        if (circle_gl_model.last_circle_feature) {
+            const auto [last_center, last_radius, last_normal] = circle_gl_model.last_circle_feature->get_circle();
+            float eps    = 1e-2;
+            if ((last_center - center).norm() < eps && (last_normal - normal).norm() < eps && abs(last_radius - radius) < eps){
+                return;
+            }
         }
-    }
-    const bool pickable = gripper_type != GripperType::UNDEFINE;
-    if (pickable)
         reset_gripper_pick(gripper_type);
-    circle_gl_model.circle.reset();
-    GLModel::Geometry circle_geometry = init_torus_data(64, 16, center.cast<float>(), float(radius), 5.0f * inv_zoom, normal.cast<float>(), Transform3f::Identity());
-    if (pickable)
+        circle_gl_model.circle.reset();
+        GLModel::Geometry circle_geometry = init_torus_data(64, 16, center.cast<float>(), float(radius), 5.0f * inv_zoom, normal.cast<float>(), Transform3f::Identity());
         circle_gl_model.circle.mesh_raycaster = std::make_unique<MeshRaycaster>(std::make_shared<const TriangleMesh>(circle_geometry.get_as_indexed_triangle_set()));
-    circle_gl_model.circle.model.init_from(std::move(circle_geometry));
-    if (pickable && circle_gl_model.circle.model.is_initialized()) {
-        m_gripper_id_raycast_map[gripper_type] = std::make_shared<PickRaycaster>(CIRCLE_ID, *circle_gl_model.circle.mesh_raycaster);
+        circle_gl_model.circle.model.init_from(std::move(circle_geometry));
+        if (circle_gl_model.circle.model.is_initialized()) {
+            m_gripper_id_raycast_map[gripper_type] = std::make_shared<PickRaycaster>(CIRCLE_ID, *m_curr_circle.circle.mesh_raycaster);
+        }
+        circle_gl_model.last_circle_feature = cur_feature;
+        circle_gl_model.inv_zoom            = inv_zoom;
     }
-    circle_gl_model.last_circle_feature = feature;
-    circle_gl_model.inv_zoom            = inv_zoom;
 }
 const float MEASURE_PLNE_NORMAL_OFFSET = 0.05;
 void GLGizmoMeasure::init_plane_glmodel(GripperType gripper_type, const Measure::SurfaceFeature &feature, PlaneGLModel &plane_gl_model)
@@ -607,44 +546,19 @@ void GLGizmoMeasure::init_plane_glmodel(GripperType gripper_type, const Measure:
         plane_gl_model.plane.reset();
     }
     if (!plane_gl_model.plane.model.is_initialized()) {
-        const bool pickable = gripper_type != GripperType::UNDEFINE;
         plane_gl_model.plane_idx    = idx;
-        if (pickable)
-            reset_gripper_pick(gripper_type);
+        reset_gripper_pick(gripper_type);
         GLModel::Geometry init_data = init_plane_data(mesh->its, *feature.plane_indices, MEASURE_PLNE_NORMAL_OFFSET);
-        if (pickable)
-            plane_gl_model.plane.mesh_raycaster = std::make_unique<MeshRaycaster>(std::make_shared<const TriangleMesh>(init_data.get_as_indexed_triangle_set()));
+        plane_gl_model.plane.mesh_raycaster = std::make_unique<MeshRaycaster>(std::make_shared<const TriangleMesh>(init_data.get_as_indexed_triangle_set()));
         plane_gl_model.plane.model.init_from(std::move(init_data));
-        if (pickable && plane_gl_model.plane.model.is_initialized()) {
+        if (plane_gl_model.plane.model.is_initialized()) {
             m_gripper_id_raycast_map[gripper_type] = std::make_shared<PickRaycaster>(PLANE_ID, *plane_gl_model.plane.mesh_raycaster, feature.world_tran);
         }
     }
 }
 
-bool GLGizmoMeasure::render_follows_cursor() const
-{
-    // The two raycasts on_render() starts with, without their side effects.
-    if (m_editing_distance)
-        return false;
-
-    const Vec2d mouse_position = m_parent.get_local_mouse_position();
-    const Camera& camera = wxGetApp().plater()->get_camera();
-    Vec3f hit = Vec3f::Zero();
-    Vec3f normal = Vec3f::Zero();
-    for (const auto& item : m_gripper_id_raycast_map) {
-        if (item.second->get_id() > 0 && item.second->get_raycaster()->closest_hit(mouse_position, item.second->get_transform(), camera, hit, normal))
-            return true;
-    }
-    for (const auto& item : m_mesh_raycaster_map) {
-        if (item.second->get_raycaster()->unproject_on_mesh(mouse_position, item.second->get_transform(), camera, hit, normal))
-            return true;
-    }
-    return false;
-}
-
 void GLGizmoMeasure::on_render()
 {
-    m_rendered_this_frame = true;
 #if ENABLE_MEASURE_GIZMO_DEBUG
     render_debug_dialog();
 #endif // ENABLE_MEASURE_GIZMO_DEBUG
@@ -658,36 +572,48 @@ void GLGizmoMeasure::on_render()
     bool mouse_on_object =false;
     {
         if (!m_editing_distance) {
-            // m_hover_id is the closest gripper hit of this frame, or the earlier one on a tie.
-            m_hover_id                          = -1;
+            Vec3f  hit                          = Vec3f::Zero();
             double closest_hit_squared_distance = std::numeric_limits<double>::max();
-            for (const auto &item : m_gripper_id_raycast_map) {
-                const Transform3d &world_tran = item.second->get_transform();
-                Vec3f hit = Vec3f::Zero();
+            for (auto item : m_gripper_id_raycast_map) {
+
+                auto  world_tran = item.second->get_transform();
                 Vec3f normal_on_gripper;
-                if (item.second->get_id() > 0 && item.second->get_raycaster()->closest_hit(mouse_position, world_tran, camera, hit, normal_on_gripper)) {
-                    const double hit_squared_distance = (camera.get_position() - world_tran * hit.cast<double>()).squaredNorm();
+                if (item.second->get_raycaster()->closest_hit(mouse_position, item.second->get_transform(), camera, hit, normal_on_gripper)) {
+                    double hit_squared_distance = (camera.get_position() - world_tran * hit.cast<double>()).squaredNorm();
                     if (hit_squared_distance < closest_hit_squared_distance) {
                         closest_hit_squared_distance = hit_squared_distance;
-                        m_hover_id                   = item.second->get_id();
+                        if (item.second->get_id() > 0) {
+                            m_hover_id       = item.second->get_id();
+                            mouse_on_gripper = true;
+                        }
                     }
                 }
             }
-            mouse_on_gripper = m_hover_id != -1;
         }
     }
     Vec3d  position_on_model;
+    Vec3d  direction_on_model;
     size_t model_facet_idx = -1;
     double closest_hit_distance = std::numeric_limits<double>::max();
     {
         if (!m_editing_distance) {
+            const bool is_assemble_view = m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView;
+            const bool sinking_limit    = !is_assemble_view;
+            const ClippingPlane* clipping_plane = nullptr;
+            if (is_assemble_view) {
+                if (const auto& assemble_view_data = m_parent.get_gizmos_manager().m_assemble_view_data) {
+                    const auto* clipper = assemble_view_data->model_objects_clipper();
+                    if (clipper && clipper->get_position() > 0.)
+                        clipping_plane = clipper->get_clipping_plane();
+                }
+            }
             for (auto item : m_mesh_raycaster_map) {
                 auto   raycaster                    = item.second->get_raycaster();
                 auto   world_tran                   = item.second->get_transform();
                 Vec3f  normal                       = Vec3f::Zero();
                 Vec3f  hit                          = Vec3f::Zero();
                 size_t facet                        = 0;
-                if (raycaster->unproject_on_mesh(mouse_position, world_tran, camera, hit, normal, nullptr, &facet)) {
+                if (raycaster->unproject_on_mesh(mouse_position, world_tran, camera, hit, normal, clipping_plane, &facet, sinking_limit)) {
                     // Is this hit the closest to the camera so far?
                     double hit_squared_distance = (camera.get_position() - world_tran * hit.cast<double>()).norm();
                     if (hit_squared_distance < closest_hit_distance) {
@@ -708,8 +634,44 @@ void GLGizmoMeasure::on_render()
             reset_gripper_pick(GripperType::PLANE);
             reset_gripper_pick(GripperType::CIRCLE);
         }
+        if (m_mouse_left_down_mesh_deal && m_hover_id >= 0) {
+            m_mouse_left_down_mesh_deal = false;
+            if (m_selected_features.second.feature.has_value()) {
+                if (m_hit_order_volumes.size() == 1) {
+                    m_hit_order_volumes.push_back(m_last_hit_volume);
+                } else {
+                    m_hit_order_volumes[1] = m_last_hit_volume;
+                }
+                // deal hit_different_volumes
+                if (m_hit_different_volumes.size() >= 1) {
+                    if (m_last_hit_volume == m_hit_different_volumes[0]) {
+                        if (m_hit_different_volumes.size() == 2) {//hit same volume
+                            m_hit_different_volumes.erase(m_hit_different_volumes.begin() + 1);
+                        }
+                    } else  {
+                        if (m_hit_different_volumes.size() == 2) {
+                            m_hit_different_volumes[1] = m_last_hit_volume;
+                        } else {
+                            m_hit_different_volumes.push_back(m_last_hit_volume);
+                        }
+                    }
+                }
+            }
+            else if (m_selected_features.first.feature.has_value()) {
+                if (m_hit_order_volumes.size() == 0) {
+                    m_hit_order_volumes.push_back(m_last_hit_volume);
+                } else {
+                    m_hit_order_volumes[0] = m_last_hit_volume;
+                }
+                //deal hit_different_volumes
+                if (m_hit_different_volumes.size() == 0) {
+                    m_hit_different_volumes.push_back(m_last_hit_volume);
+                }
+            }
+        }
     }
     //const bool mouse_on_object = m_raycaster->unproject_on_mesh(mouse_position, Transform3d::Identity(), camera, position_on_model, normal_on_model, nullptr, &model_facet_idx);
+    const bool is_hovering_on_feature = m_mode == EMode::PointSelection && m_hover_id != -1;
 
     if (m_mode == EMode::FeatureSelection || m_mode == EMode::PointSelection) {
         if (m_hover_id == SEL_SPHERE_1_ID || m_hover_id == SEL_SPHERE_2_ID) {
@@ -721,13 +683,12 @@ void GLGizmoMeasure::on_render()
         else {
             std::optional<Measure::SurfaceFeature> curr_feature = std::nullopt;
             if (m_curr_measuring) {
-                curr_feature = Slic3r::GUI::get_mouse_state().LeftIsDown() ? m_curr_feature :
-                               mouse_on_object                ? m_curr_measuring->get_feature(model_facet_idx,
-                                                                               m_mesh_measure_transform.at(m_last_hit_volume) * position_on_model,
-                                                                               m_mesh_raycaster_map[m_last_hit_volume]->get_transform() * m_mesh_measure_transform.at(m_last_hit_volume).inverse(), m_only_select_plane) :
+                curr_feature = wxGetMouseState().LeftIsDown() ? m_curr_feature :
+                               mouse_on_object                ? m_curr_measuring->get_feature(model_facet_idx, position_on_model,
+                                                                               m_mesh_raycaster_map[m_last_hit_volume]->get_transform(), m_only_select_plane) :
                                                               std::nullopt;
             }
-            if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY && curr_feature.has_value()) {
+            if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY) {
                 if (m_assembly_mode == AssemblyMode::FACE_FACE) {
                     if (curr_feature->get_type() != Measure::SurfaceFeatureType::Plane) {
                         curr_feature.reset();
@@ -740,41 +701,40 @@ void GLGizmoMeasure::on_render()
                     }
                 }
             }
-            if (m_curr_feature != curr_feature) {
-                reset_hover_gripper_pick();
+            if (m_curr_feature != curr_feature ||
+                (curr_feature.has_value() && curr_feature->get_type() == Measure::SurfaceFeatureType::Circle && (m_curr_feature != curr_feature || m_last_inv_zoom != inv_zoom))) {
+                reset_gripper_pick(GripperType::UNDEFINE, true);
 
                 m_curr_feature = curr_feature;
-                m_curr_point_on_feature_position.reset();
-                // The selected features are drawn below whether or not one is hovered.
-                if (m_curr_feature.has_value()) {
-                    m_curr_feature->volume     = m_last_hit_volume;
-                    m_curr_feature->world_tran = m_mesh_raycaster_map[m_last_hit_volume]->get_transform();
+                if (!m_curr_feature.has_value())
+                    return;
+                m_curr_feature->volume     = m_last_hit_volume;
+                m_curr_feature->world_tran = m_mesh_raycaster_map[m_last_hit_volume]->get_transform();
 
-                    switch (m_curr_feature->get_type()) {
-                    default: { assert(false); break; }
-                    case Measure::SurfaceFeatureType::Point:
-                    {
-                        m_gripper_id_raycast_map[GripperType::POINT] = std::make_shared<PickRaycaster>(POINT_ID, *m_sphere.mesh_raycaster);
-                        break;
-                    }
-                    case Measure::SurfaceFeatureType::Edge:
-                    {
-                        m_gripper_id_raycast_map[GripperType::EDGE] = std::make_shared<PickRaycaster>(EDGE_ID, *m_cylinder.mesh_raycaster);
-                        break;
-                    }
-                    case Measure::SurfaceFeatureType::Circle: {
-                        m_curr_circle.last_circle_feature.reset();
-                        m_curr_circle.inv_zoom            = 0;
-                        init_circle_glmodel(GripperType::CIRCLE, *m_curr_feature, m_curr_circle,inv_zoom);
-                        break;
-                    }
-                    case Measure::SurfaceFeatureType::Plane: {
-                        update_world_plane_features(m_curr_measuring.get(), *m_curr_feature);
-                        m_curr_plane.plane_idx = -1;
-                        init_plane_glmodel(GripperType::PLANE, *m_curr_feature, m_curr_plane);
-                        break;
-                    }
-                    }
+                switch (m_curr_feature->get_type()) {
+                default: { assert(false); break; }
+                case Measure::SurfaceFeatureType::Point:
+                {
+                    m_gripper_id_raycast_map[GripperType::POINT] = std::make_shared<PickRaycaster>(POINT_ID, *m_sphere.mesh_raycaster);
+                    break;
+                }
+                case Measure::SurfaceFeatureType::Edge:
+                {
+                    m_gripper_id_raycast_map[GripperType::EDGE] = std::make_shared<PickRaycaster>(EDGE_ID, *m_cylinder.mesh_raycaster);
+                    break;
+                }
+                case Measure::SurfaceFeatureType::Circle: {
+                    m_curr_circle.last_circle_feature = nullptr;
+                    m_curr_circle.inv_zoom            = 0;
+                    init_circle_glmodel(GripperType::CIRCLE, *m_curr_feature, m_curr_circle,inv_zoom);
+                    break;
+                }
+                case Measure::SurfaceFeatureType::Plane: {
+                    update_world_plane_features(m_curr_measuring.get(), *m_curr_feature);
+                    m_curr_plane.plane_idx = -1;
+                    init_plane_glmodel(GripperType::PLANE, *m_curr_feature, m_curr_plane);
+                    break;
+                }
                 }
             }
         }
@@ -783,8 +743,8 @@ void GLGizmoMeasure::on_render()
     if (m_mode != EMode::PointSelection) {
         m_curr_point_on_feature_position.reset();
     }
-    else {
-        auto position_on_feature = [this, &mouse_position](int feature_type_id, const Camera &camera, std::function<Vec3f(const Vec3f &)> callback = nullptr) -> std::optional<Vec3d> {
+    else if (is_hovering_on_feature) {
+        auto position_on_feature = [this, &mouse_position](int feature_type_id, const Camera &camera, std::function<Vec3f(const Vec3f &)> callback = nullptr) -> Vec3d {
             auto it = m_gripper_id_raycast_map.find((GripperType) feature_type_id); // m_raycasters.find(feature_type_id);
             if (it != m_gripper_id_raycast_map.end() && it->second != nullptr) {
                 Vec3f p;
@@ -797,7 +757,7 @@ void GLGizmoMeasure::on_render()
                     return trafo * p.cast<double>();
                 }
             }
-            return std::nullopt;
+            return Vec3d(DBL_MAX, DBL_MAX, DBL_MAX);
         };
         if (m_curr_feature.has_value()) {
             switch (m_curr_feature->get_type())
@@ -810,23 +770,31 @@ void GLGizmoMeasure::on_render()
             }
             case Measure::SurfaceFeatureType::Edge:
             {
-                if (const std::optional<Vec3d> pos = position_on_feature(GripperType::EDGE, camera, [](const Vec3f &v) { return Vec3f(0.0f, 0.0f, v.z()); }))
-                    m_curr_point_on_feature_position = pos;
+                const std::optional<Vec3d> extra = m_curr_feature->get_extra_point();
+                if (extra.has_value() && m_hover_id == GripperType::POINT)
+                    m_curr_point_on_feature_position = *extra;
+                else {
+                    const Vec3d pos = position_on_feature(GripperType::EDGE, camera, [](const Vec3f &v) { return Vec3f(0.0f, 0.0f, v.z()); });
+                    if (!pos.isApprox(Vec3d(DBL_MAX, DBL_MAX, DBL_MAX)))
+                        m_curr_point_on_feature_position = pos;
+                }
                 break;
             }
             case Measure::SurfaceFeatureType::Plane:
             {
-                if (const std::optional<Vec3d> pos = position_on_feature(GripperType::PLANE, camera))
-                    m_curr_point_on_feature_position = pos;
+                m_curr_point_on_feature_position = position_on_feature(GripperType::PLANE, camera);
                 break;
             }
             case Measure::SurfaceFeatureType::Circle:
             {
                 const auto [center, radius, normal] = m_curr_feature->get_circle();
-                if (const std::optional<Vec3d> world_pof = position_on_feature(GripperType::CIRCLE, camera, [](const Vec3f &v) { return v; })) {
+                if (m_hover_id == POINT_ID)
+                    m_curr_point_on_feature_position = center;
+                else {
+                    const Vec3d world_pof = position_on_feature(GripperType::CIRCLE, camera, [](const Vec3f &v) { return v; });
                     const Eigen::Hyperplane<double, 3> plane(normal, center);
                     const Transform3d local_to_model_matrix = Geometry::translation_transform(center) * Eigen::Quaternion<double>::FromTwoVectors(Vec3d::UnitZ(), normal);
-                    const Vec3d local_proj = local_to_model_matrix.inverse() * plane.projection(*world_pof);
+                    const Vec3d local_proj = local_to_model_matrix.inverse() * plane.projection(world_pof);
                     double angle = std::atan2(local_proj.y(), local_proj.x());
                     if (angle < 0.0)
                         angle += 2.0 * double(M_PI);
@@ -839,9 +807,9 @@ void GLGizmoMeasure::on_render()
             }
         }
     }
-
-    if (!can_pick())
-        m_hover_id = -1;
+    else {
+        m_curr_point_on_feature_position.reset();
+    }
 
     if (!m_curr_feature.has_value() && !m_selected_features.first.feature.has_value()) {
         return;
@@ -911,16 +879,21 @@ void GLGizmoMeasure::on_render()
                 }
                 // render plane feature1 or feature2
                 if (featura_index == 0) { // feature1
-                    init_circle_glmodel(GripperType::UNDEFINE, feature, m_feature_circle_first, inv_zoom);
+                    init_circle_glmodel(GripperType::CIRCLE_1, feature, m_feature_circle_first, inv_zoom);
                     render_glmodel(m_feature_circle_first.circle, colors.front(), tran.get_matrix(), hover);
                 } else if (featura_index == 1) { // feature2
-                    init_circle_glmodel(GripperType::UNDEFINE, feature, m_feature_circle_second, inv_zoom);
+                    init_circle_glmodel(GripperType::CIRCLE_2, feature, m_feature_circle_second, inv_zoom);
                     render_glmodel(m_feature_circle_second.circle, colors.front(), tran.get_matrix(), hover);
                 }
                 // render center
                 if (colors.size() > 1) {
                     const Transform3d center_matrix = Geometry::translation_transform(center) * Geometry::scale_transform(inv_zoom);
                     render_glmodel(m_sphere, colors.back(), center_matrix, hover);
+
+                    Geometry::Transformation tran(center_matrix);
+                    auto it = m_gripper_id_raycast_map.find(GripperType::POINT);
+                    if (it != m_gripper_id_raycast_map.end() && it->second != nullptr)
+                        it->second->set_transform(center_matrix);
                 }
                 break;
             }
@@ -947,6 +920,11 @@ void GLGizmoMeasure::on_render()
                         const Transform3d point_matrix = Geometry::translation_transform(*extra) * Geometry::scale_transform(inv_zoom);
                         Geometry::Transformation tran(point_matrix);
                         render_glmodel(m_sphere, colors.back(), tran.get_matrix(), hover);
+
+                        auto it = m_gripper_id_raycast_map.find(GripperType::POINT);
+                        if (it != m_gripper_id_raycast_map.end() && it->second != nullptr) {
+                            it->second->set_transform(point_matrix);
+                        }
                     }
                 }
                 break;
@@ -958,10 +936,10 @@ void GLGizmoMeasure::on_render()
                 }
                 //render plane feature1 or feature2
                 if (featura_index == 0) {//feature1
-                    init_plane_glmodel(GripperType::UNDEFINE, feature, m_feature_plane_first);
+                    init_plane_glmodel(GripperType::PLANE_1, feature, m_feature_plane_first);
                     render_glmodel(m_feature_plane_first.plane, colors.back(), feature.world_tran, hover);
                 } else if (featura_index == 1) {//feature2
-                    init_plane_glmodel(GripperType::UNDEFINE, feature, m_feature_plane_second);
+                    init_plane_glmodel(GripperType::PLANE_2, feature, m_feature_plane_second);
                     render_glmodel(m_feature_plane_second.plane, colors.back(), feature.world_tran, hover);
                 }
                 break;
@@ -972,12 +950,11 @@ void GLGizmoMeasure::on_render()
     auto hover_selection_color = [this]() {
       return ((m_mode == EMode::PointSelection && !m_selected_features.first.feature.has_value()) ||
               (m_mode != EMode::PointSelection && (!m_selected_features.first.feature.has_value() || *m_curr_feature == *m_selected_features.first.feature))) ?
-          selected_1st_color() : selected_2nd_color();
+          SELECTED_1ST_COLOR : SELECTED_2ND_COLOR;
     };
 
     auto hovering_color = [this, hover_selection_color]() {
-        // ORCA: brighter version of the selection color
-        return (m_mode == EMode::PointSelection) ? lerp(hover_selection_color(), ColorRGBA::WHITE(), 0.6f) : hover_selection_color();
+        return (m_mode == EMode::PointSelection) ? HOVER_COLOR : hover_selection_color();
     };
 
     if (m_curr_feature.has_value()) {
@@ -1018,9 +995,9 @@ void GLGizmoMeasure::on_render()
             case Measure::SurfaceFeatureType::Circle:
             {
                 if (m_selected_features.first.is_center && m_curr_feature == m_selected_features.first.source)
-                    colors = { selected_1st_color(), NEUTRAL_COLOR };
+                    colors = { SELECTED_1ST_COLOR, NEUTRAL_COLOR };
                 else if (m_selected_features.second.is_center && m_curr_feature == m_selected_features.second.source)
-                    colors = { selected_2nd_color(), NEUTRAL_COLOR };
+                    colors = { SELECTED_2ND_COLOR, NEUTRAL_COLOR };
                 else
                     colors = { hovering_color(), hovering_color() };
                 break;
@@ -1045,18 +1022,18 @@ void GLGizmoMeasure::on_render()
         if (m_hover_id == SEL_SPHERE_1_ID && (m_selected_features.first.is_center || is_feature_with_center(*m_selected_features.first.feature))) {
             // hovering over a center
             feature_to_render = m_selected_features.first.source;
-            colors = { NEUTRAL_COLOR, selected_1st_color() };
+            colors = { NEUTRAL_COLOR, SELECTED_1ST_COLOR };
             requires_raycaster_update = true;
         }
         else if (is_feature_with_center(*m_selected_features.first.feature)) {
             // hovering over a feature with center
             feature_to_render = m_selected_features.first.feature;
-            colors = { selected_1st_color(), NEUTRAL_COLOR };
+            colors = { SELECTED_1ST_COLOR, NEUTRAL_COLOR };
             requires_raycaster_update = true;
         }
         else {
             feature_to_render = m_selected_features.first.feature;
-            colors = { selected_1st_color() };
+            colors = { SELECTED_1ST_COLOR };
             requires_raycaster_update = m_selected_features.first.feature->get_type() == Measure::SurfaceFeatureType::Point;
         }
 
@@ -1079,18 +1056,18 @@ void GLGizmoMeasure::on_render()
         if (m_hover_id == SEL_SPHERE_2_ID && (m_selected_features.second.is_center || is_feature_with_center(*m_selected_features.second.feature))) {
             // hovering over a center
             feature_to_render = m_selected_features.second.source;
-            colors = { NEUTRAL_COLOR, selected_2nd_color() };
+            colors = { NEUTRAL_COLOR, SELECTED_2ND_COLOR };
             requires_raycaster_update = true;
         }
         else if (is_feature_with_center(*m_selected_features.second.feature)) {
             // hovering over a feature with center
             feature_to_render = m_selected_features.second.feature;
-            colors = { selected_2nd_color(), NEUTRAL_COLOR };
+            colors = { SELECTED_2ND_COLOR, NEUTRAL_COLOR };
             requires_raycaster_update = true;
         }
         else {
             feature_to_render = m_selected_features.second.feature;
-            colors = { selected_2nd_color() };
+            colors = { SELECTED_2ND_COLOR };
             requires_raycaster_update = m_selected_features.second.feature->get_type() == Measure::SurfaceFeatureType::Point;
         }
 
@@ -1098,13 +1075,13 @@ void GLGizmoMeasure::on_render()
 
         if (requires_raycaster_update) {
             if (m_gripper_id_raycast_map.find(GripperType::SPHERE_2) != m_gripper_id_raycast_map.end()) {
-                m_gripper_id_raycast_map[GripperType::SPHERE_2]->set_transform(Geometry::translation_transform(get_feature_offset(*m_selected_features.second.feature)) *
+                m_gripper_id_raycast_map[GripperType::SPHERE_2]->set_transform(Geometry::translation_transform(get_feature_offset(*m_selected_features.first.feature)) *
                                                                                Geometry::scale_transform(inv_zoom));
             }
         }
     }
 
-    if (m_mode == EMode::PointSelection && m_curr_point_on_feature_position.has_value()) {
+    if (is_hovering_on_feature && m_curr_point_on_feature_position.has_value()) {
         if (m_hover_id != POINT_ID) {
             // render point on feature while SHIFT is pressed
             const Transform3d matrix = Geometry::translation_transform(*m_curr_point_on_feature_position) * Geometry::scale_transform(inv_zoom);
@@ -1217,30 +1194,24 @@ void GLGizmoMeasure::render_dimensioning()
 
         const Transform3d ss_to_ndc_matrix = TransformHelper::ndc_to_ss_matrix_inverse(viewport);
 
-#if !SLIC3R_OPENGL_ES
+#if ENABLE_GL_CORE_PROFILE
         if (OpenGLManager::get_gl_info().is_core_profile()) {
-#endif // !SLIC3R_OPENGL_ES
             shader->stop_using();
 
-#if SLIC3R_OPENGL_ES
-            shader = wxGetApp().get_shader("dashed_lines");
-#else
-             shader = wxGetApp().get_shader("dashed_thick_lines");
-#endif // SLIC3R_OPENGL_ES
+            shader = wxGetApp().get_shader("dashed_thick_lines");
             if (shader == nullptr)
                 return;
 
             shader->start_using();
             shader->set_uniform("projection_matrix", Transform3d::Identity());
+            const std::array<int, 4>& viewport = camera.get_viewport();
             shader->set_uniform("viewport_size", Vec2d(double(viewport[2]), double(viewport[3])));
             shader->set_uniform("width", 1.0f);
             shader->set_uniform("gap_size", 0.0f);
-#if !SLIC3R_OPENGL_ES
         }
         else
-             glsafe(::glLineWidth(2.0f));
-#endif // !SLIC3R_OPENGL_ES
-
+#endif // ENABLE_GL_CORE_PROFILE
+            glsafe(::glLineWidth(2.0f));
         // stem
         shader->set_uniform("view_model_matrix", overlap ?
             ss_to_ndc_matrix * Geometry::translation_transform(v1ss_3) * q12ss * Geometry::translation_transform(-2.0 * TRIANGLE_HEIGHT * Vec3d::UnitX()) * Geometry::scale_transform({ v12ss_len + 4.0 * TRIANGLE_HEIGHT, 1.0f, 1.0f }) :
@@ -1248,9 +1219,8 @@ void GLGizmoMeasure::render_dimensioning()
         m_dimensioning.line.set_color(color);
         m_dimensioning.line.render();
 
-#if !SLIC3R_OPENGL_ES
+#if ENABLE_GL_CORE_PROFILE
         if (OpenGLManager::get_gl_info().is_core_profile()) {
-#endif // !SLIC3R_OPENGL_ES
             shader->stop_using();
 
             shader = wxGetApp().get_shader("flat");
@@ -1258,11 +1228,10 @@ void GLGizmoMeasure::render_dimensioning()
                 return;
 
             shader->start_using();
-#if !SLIC3R_OPENGL_ES
         }
         else
+#endif // ENABLE_GL_CORE_PROFILE
             glsafe(::glLineWidth(1.0f));
-#endif // !SLIC3R_OPENGL_ES
 
         // arrow 1
         if (show_first_tri) {
@@ -1280,7 +1249,7 @@ void GLGizmoMeasure::render_dimensioning()
         const bool use_inches = wxGetApp().app_config->get_bool("use_inches");
         const double curr_value = use_inches ? GizmoObjectManipulation::mm_to_in * distance : distance;
         const std::string curr_value_str = format_double(curr_value);
-        const std::string units = use_inches ? _u8L_CONTEXT("in", "inches") : _u8L("mm");
+        const std::string units = use_inches ? _u8L("in") : _u8L("mm");
         const float value_str_width = 20.0f + ImGui::CalcTextSize(curr_value_str.c_str()).x;
         static double edit_value = 0.0;
 
@@ -1308,7 +1277,7 @@ void GLGizmoMeasure::render_dimensioning()
             m_imgui->text(txt);
             if (m_hit_different_volumes.size() < 2 && wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasView3D) {
                 ImGui::SameLine();
-                if (m_imgui->image_button(ImGui::SliderFloatEditBtnIcon, _L("Edit to scale"), "Edit to scale")) {
+                if (m_imgui->image_button(ImGui::SliderFloatEditBtnIcon, _L("Edit to scale"))) {
                     m_editing_distance = true;
                     edit_value         = curr_value;
                     m_imgui->requires_extra_frame();
@@ -1331,7 +1300,7 @@ void GLGizmoMeasure::render_dimensioning()
                     return;
 
                 const double ratio = new_value / old_value;
-                wxGetApp().plater()->take_snapshot(_u8L_CONTEXT("Scale", "Verb"), UndoRedo::SnapshotType::GizmoAction);
+                wxGetApp().plater()->take_snapshot(_u8L("Scale"), UndoRedo::SnapshotType::GizmoAction);
                 // apply scale
                 TransformationType type;
                 type.set_world();
@@ -1387,10 +1356,10 @@ void GLGizmoMeasure::render_dimensioning()
 
             ImGui::SameLine();
             ImGuiWrapper::push_confirm_button_style();
-            //if (m_imgui->button(_L_CONTEXT(L_CONTEXT("Scale part", "Verb"), "Verb")))
+            //if (m_imgui->button(_CTX(L_CONTEXT("Scale part", "Verb"), "Verb")))
                 //action_scale(edit_value, curr_value, true);
             //ImGui::SameLine();
-            if (m_imgui->button(_L_CONTEXT(L_CONTEXT("Scale all", "Verb"), "Verb")))
+            if (m_imgui->button(_CTX(L_CONTEXT("Scale all", "Verb"), "Verb")))
                 action_scale(edit_value, curr_value, false);
             ImGuiWrapper::pop_confirm_button_style();
             ImGui::SameLine();
@@ -1482,16 +1451,11 @@ void GLGizmoMeasure::render_dimensioning()
         }
 
         const Camera& camera = wxGetApp().plater()->get_camera();
-#if !SLIC3R_OPENGL_ES
+#if ENABLE_GL_CORE_PROFILE
         if (OpenGLManager::get_gl_info().is_core_profile()) {
-#endif // !SLIC3R_OPENGL_ES
             shader->stop_using();
 
-#if SLIC3R_OPENGL_ES
-            shader = wxGetApp().get_shader("dashed_lines");
-#else
             shader = wxGetApp().get_shader("dashed_thick_lines");
-#endif // SLIC3R_OPENGL_ES
             if (shader == nullptr)
                 return;
 
@@ -1501,20 +1465,18 @@ void GLGizmoMeasure::render_dimensioning()
             shader->set_uniform("viewport_size", Vec2d(double(viewport[2]), double(viewport[3])));
             shader->set_uniform("width", 1.0f);
             shader->set_uniform("gap_size", 0.0f);
-#if !SLIC3R_OPENGL_ES
         }
         else
-            glsafe(::glLineWidth(2.0f));
-#endif // !SLIC3R_OPENGL_ES
+#endif // ENABLE_GL_CORE_PROFILE
+          glsafe(::glLineWidth(2.0f));
 
         // arc
         shader->set_uniform("projection_matrix", camera.get_projection_matrix());
         shader->set_uniform("view_model_matrix", camera.get_view_matrix() * Geometry::translation_transform(center));
         m_dimensioning.arc.render();
 
-#if !SLIC3R_OPENGL_ES
+#if ENABLE_GL_CORE_PROFILE
         if (OpenGLManager::get_gl_info().is_core_profile()) {
-#endif // !SLIC3R_OPENGL_ES
             shader->stop_using();
 
             shader = wxGetApp().get_shader("flat");
@@ -1522,11 +1484,10 @@ void GLGizmoMeasure::render_dimensioning()
                 return;
 
             shader->start_using();
-#if !SLIC3R_OPENGL_ES
         }
         else
-            glsafe(::glLineWidth(1.0f));
-#endif // !SLIC3R_OPENGL_ES
+#endif // ENABLE_GL_CORE_PROFILE
+          glsafe(::glLineWidth(1.0f));
 
         // arrows
         auto render_arrow = [this, shader, &camera, &normal, &center, &e1_unit, draw_radius, step, resolution](unsigned int endpoint_id) {
@@ -1721,11 +1682,11 @@ void GLGizmoMeasure::render_dimensioning()
             !(m_measure_mode == EMeasureMode::ONLY_ASSEMBLY && m_assembly_mode == AssemblyMode::FACE_FACE)) {
             auto x_to = dap.from;
             x_to[0]   = dap.to[0];
-            point_point(dap.from, x_to, x_to[0] - dap.from[0], ui_colors().axes[X], false, false); // ORCA match axis color
+            point_point(dap.from, x_to, x_to[0] - dap.from[0], ColorRGBA::RED(), false, false);
             auto y_to = x_to;
             y_to[1]   = dap.to[1];
-            point_point(x_to, y_to, y_to[1] - x_to[1], ui_colors().axes[Y], false, false);         // ORCA match axis color
-            point_point(y_to, dap.to, dap.to[2] - y_to[2], ui_colors().axes[Z], false, false);     // ORCA match axis color
+            point_point(x_to, y_to, y_to[1] - x_to[1], ColorRGBA::GREEN(), false, false);
+            point_point(y_to, dap.to, dap.to[2] - y_to[2], ColorRGBA::BLUE(), false, false);
         }
 
         point_point(dap.from, dap.to, dap.dist, ColorRGBA::WHITE());
@@ -1871,13 +1832,13 @@ void GLGizmoMeasure::show_selection_ui()
         float selection_cap_length = 0;
         if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY) {
             if (m_assembly_mode == AssemblyMode::FACE_FACE) {
-                selection_cap_length = std::max(ImGui::CalcTextSize(_u8L("Face 1 (Fixed)").c_str()).x, ImGui::CalcTextSize(_u8L("Face 2 (Moving)").c_str()).x) * 1.2;
+                selection_cap_length = ImGui::CalcTextSize((_u8L("Selection") + " 1" + _u8L(" (Moving)")).c_str()).x * 1.2;
             } else if (m_assembly_mode == AssemblyMode::POINT_POINT) {
-                selection_cap_length = std::max(ImGui::CalcTextSize(_u8L("Point 1 (Fixed)").c_str()).x, ImGui::CalcTextSize(_u8L("Point 2 (Moving)").c_str()).x) * 1.2;
+                selection_cap_length = ImGui::CalcTextSize((_u8L("Selection") + " 1" + _u8L(" (Moving)")).c_str()).x * 1.2;
             }
         }
         else {
-            selection_cap_length = ImGui::CalcTextSize(_u8L("Selection 1").c_str()).x * 1.2;
+            selection_cap_length = ImGui::CalcTextSize((_u8L("Selection") + " 1").c_str()).x * 1.2;
         }
         auto        feature_first_text        = format_item_text(m_selected_features.first);
         const float feature_first_text_length = ImGui::CalcTextSize((_u8L(feature_first_text)).c_str()).x;
@@ -1885,21 +1846,21 @@ void GLGizmoMeasure::show_selection_ui()
         if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY) {
             m_only_select_plane = m_assembly_mode == AssemblyMode::FACE_FACE ? true : false;
             if (m_assembly_mode == AssemblyMode::FACE_FACE) {
-                m_imgui->text(_u8L("Select 2 faces on objects and\nmake objects assemble together.")); // tip
+                m_imgui->text(_u8L("Select 2 faces on objects and \n make objects assemble together.")); // tip
             } else if (m_assembly_mode == AssemblyMode::POINT_POINT) {
-                m_imgui->text(_u8L("Select 2 points or circles on objects and\nspecify distance between them.")); // tip
+                m_imgui->text(_u8L("Select 2 points or circles on objects and \n specify distance between them.")); // tip
             }
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(selected_1st_color()));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(SELECTED_1ST_COLOR));
         if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY) {
             if (m_assembly_mode == AssemblyMode::FACE_FACE) {
-                m_imgui->text(_u8L("Face 1 (Fixed)"));
+                m_imgui->text(_u8L("Face") + " 1" + _u8L(" (Fixed)"));
             } else if (m_assembly_mode == AssemblyMode::POINT_POINT) {
-                m_imgui->text(_u8L("Point 1 (Fixed)"));
+                m_imgui->text(_u8L("Point") + " 1" + _u8L(" (Fixed)"));
             }
         }
         else {
-            m_imgui->text(_u8L("Selection 1"));
+            m_imgui->text(_u8L("Selection") + " 1");
         }
         ImGui::SameLine(selection_cap_length + space_size);
         ImGui::PushItemWidth(feature_first_text_length);
@@ -1908,7 +1869,7 @@ void GLGizmoMeasure::show_selection_ui()
             ImGui::SameLine(selection_cap_length + feature_first_text_length + space_size * 2);
             ImGui::PushItemWidth(space_size * 2);
             ImGui::PushID("Reset1"); // for image_button
-            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, _L("Reset"), "Reset feature 1")) { reset_feature1(); }
+            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, _L("Reset"))) { reset_feature1(); }
             ImGui::PopID();
         }
         ImGui::PopStyleColor();
@@ -1916,15 +1877,15 @@ void GLGizmoMeasure::show_selection_ui()
         auto        feature_second_text        = format_item_text(m_selected_features.second);
         const float feature_second_text_length = ImGui::CalcTextSize((_u8L(feature_second_text)).c_str()).x;
         ImGui::AlignTextToFramePadding();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(selected_2nd_color()));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(SELECTED_2ND_COLOR));
         if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY) {
             if (m_assembly_mode == AssemblyMode::FACE_FACE) {
-                m_imgui->text(_u8L("Face 2 (Moving)"));
+                m_imgui->text(_u8L("Face") + " 2"+ _u8L(" (Moving)"));
             } else if (m_assembly_mode == AssemblyMode::POINT_POINT) {
-                m_imgui->text(_u8L("Point 2 (Moving)"));
+                m_imgui->text(_u8L("Point") + " 2"+ _u8L(" (Moving)"));
             }
         } else {
-            m_imgui->text(_u8L("Selection 2"));
+            m_imgui->text(_u8L("Selection") + " 2");
         }
         ImGui::SameLine(selection_cap_length + space_size);
         ImGui::PushItemWidth(feature_second_text_length);
@@ -1934,7 +1895,7 @@ void GLGizmoMeasure::show_selection_ui()
             ImGui::SameLine(selection_cap_length + feature_second_text_length + space_size * 2);
             ImGui::PushItemWidth(space_size * 2);
             ImGui::PushID("Reset2");
-            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, _L("Reset"), "Reset feature 2")) { reset_feature2(); }
+            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, _L("Reset"))) { reset_feature2(); }
             ImGui::PopID();
         }
         ImGui::PopStyleColor();
@@ -1950,6 +1911,18 @@ void GLGizmoMeasure::show_selection_ui()
     if (m_show_reset_first_tip) {
         m_imgui->text(_L("Feature 1 has been reset, \nfeature 2 has been feature 1"));
     }
+    if (m_selected_wrong_feature_waring_tip) {
+        if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY) {
+            if (m_assembly_mode == AssemblyMode::FACE_FACE) {
+                m_imgui->warning_text(_L("Warning: please select Plane's feature."));
+            } else if (m_assembly_mode == AssemblyMode::POINT_POINT) {
+                m_imgui->warning_text(_L("Warning: please select Point's or Circle's feature."));
+            }
+        }
+    }
+    if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY && m_hit_different_volumes.size() == 1) {
+        m_imgui->warning_text(_L("Warning: please select two different meshes."));
+    }
 }
 
 void GLGizmoMeasure::show_distance_xyz_ui()
@@ -1964,7 +1937,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
         ImGui::TableSetColumnIndex(1);
         m_imgui->text_colored(col_2_color, col_2);
         ImGui::TableSetColumnIndex(2);
-        if (m_imgui->image_button(m_is_dark_mode ? ImGui::ClipboardBtnDarkIcon : ImGui::ClipboardBtnIcon, _L("Copy to clipboard"), "Copy to clipboard")) {
+        if (m_imgui->image_button(m_is_dark_mode ? ImGui::ClipboardBtnDarkIcon : ImGui::ClipboardBtnIcon, _L("Copy to clipboard"))) {
             wxTheClipboard->Open();
             wxTheClipboard->SetData(new wxTextDataObject(wxString((col_1 + ": " + col_2).c_str(), wxConvUTF8)));
             wxTheClipboard->Close();
@@ -1979,7 +1952,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
             bool volume = m_hit_different_volumes.size() == 1;
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]), "X:"); // ORCA match axis color
+            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()), "X:"); // ORCA match axis color
             ImGui::TableSetColumnIndex(1);
             ImGui::PushItemWidth(m_input_size_max);
             m_imgui->disabled_begin(volume || !m_can_set_xyz_distance); // ORCA disable only input box othervise axis colors rendered dimmed
@@ -1988,7 +1961,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
 
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]), "Y:"); // ORCA match axis color
+            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()), "Y:"); // ORCA match axis color
             ImGui::TableSetColumnIndex(1);
             m_imgui->disabled_begin(volume || !m_can_set_xyz_distance); // ORCA disable only input box othervise axis colors rendered dimmed
             ImGui::BBLInputDouble("##measure_distance_y", &m_buffered_distance[1], 0.0f, 0.0f, "%.2f");
@@ -1996,7 +1969,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
 
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]), "Z:"); // ORCA match axis color
+            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()), "Z:"); // ORCA match axis color
             ImGui::TableSetColumnIndex(1);
             m_imgui->disabled_begin(volume || !(m_same_model_object && m_can_set_xyz_distance)); // ORCA disable only input box othervise axis colors rendered dimmed
             ImGui::BBLInputDouble("##measure_distance_z", &m_buffered_distance[2], 0.0f, 0.0f, "%.2f");
@@ -2158,24 +2131,14 @@ void GLGizmoMeasure::show_face_face_assembly_senior()
 void GLGizmoMeasure::init_render_input_window()
 {
     m_use_inches        = wxGetApp().app_config->get_bool("use_inches");
-    m_units             = " " + (m_use_inches ? _u8L_CONTEXT("in", "inches") : _u8L("mm"));
+    m_units             = m_use_inches ? " " + _u8L("in") : " " + _u8L("mm");
     m_space_size        = ImGui::CalcTextSize("  ").x * 2;
     m_input_size_max    = ImGui::CalcTextSize("-100.00").x * 1.2;
     m_same_model_object = is_two_volume_in_same_model_object();
 }
 
-void GLGizmoMeasure::render_dimensioning_if_scene_reused()
-{
-    // The labels are ImGui and live one frame; the lines drawn with them land under the cached
-    // scene, which is drawn after the overlay is built.
-    if (!m_rendered_this_frame)
-        render_dimensioning();
-    m_rendered_this_frame = false;
-}
-
 void GLGizmoMeasure::on_render_input_window(float x, float y, float bottom_limit)
 {
-    render_dimensioning_if_scene_reused();
     static std::optional<Measure::SurfaceFeature> last_feature;
     static EMode last_mode = EMode::FeatureSelection;
     static SelectedFeatures last_selected_features;
@@ -2206,21 +2169,18 @@ void GLGizmoMeasure::on_render_input_window(float x, float y, float bottom_limit
 
     ImGui::Separator();
     show_distance_xyz_ui();
-
     ImGui::Separator();
-    float f_scale = m_parent.get_gizmos_manager().get_layout_scale();
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 4.0f * f_scale));
 
-    GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, m_shortcuts, x, y);
-
-    ImGui::SameLine();
-    GLGizmoUtils::begin_right_aligned_buttons({ _L("Done") });
-    if (m_imgui->button(_L("Done"))) {
-        m_parent.reset_all_gizmos();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 10.0f));
+    float get_cur_y = ImGui::GetContentRegionMax().y + ImGui::GetFrameHeight() + y;
+    float caption_max    = 0.f;
+    float total_text_max = 0.f;
+    for (const auto &t : std::array<std::string, 3>{"point_selection", "reset", "unselect"}) {
+        caption_max    = std::max(caption_max, m_imgui->calc_text_size(m_desc[t + "_caption"]).x);
+        total_text_max = std::max(total_text_max, m_imgui->calc_text_size(m_desc[t]).x);
     }
-
-    ImGui::PopStyleVar(1); // ImGuiStyleVar_FramePadding
-
+    show_tooltip_information(caption_max, x, get_cur_y);
+    ImGui::PopStyleVar(1);
     if (last_feature != m_curr_feature || last_mode != m_mode || last_selected_features != m_selected_features) {
         // the dialog may have changed its size, ask for an extra frame to render it properly
         last_feature = m_curr_feature;
@@ -2273,75 +2233,55 @@ void GLGizmoMeasure::update_measurement_result()
         m_measurement_result = Measure::get_measurement(*m_selected_features.first.feature, Measure::SurfaceFeature(std::get<0>(m_selected_features.first.feature->get_circle())));
 }
 
+void GLGizmoMeasure::show_tooltip_information(float caption_max, float x, float y)
+{
+    ImTextureID normal_id = m_parent.get_gizmos_manager().get_icon_texture_id(GLGizmosManager::MENU_ICON_NAME::IC_TOOLBAR_TOOLTIP);
+    ImTextureID hover_id  = m_parent.get_gizmos_manager().get_icon_texture_id(GLGizmosManager::MENU_ICON_NAME::IC_TOOLBAR_TOOLTIP_HOVER);
+
+    caption_max += m_imgui->calc_text_size(": "sv).x + 35.f;
+
+    float  scale       = m_parent.get_scale();
+    ImVec2 button_size = ImVec2(25 * scale, 25 * scale); // ORCA: Use exact resolution will prevent blur on icon
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 0, 0 }); // ORCA: Dont add padding
+    ImGui::ImageButton3(normal_id, hover_id, button_size);
+
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip2(ImVec2(x, y));
+        auto draw_text_with_caption = [this, &caption_max](const wxString &caption, const wxString &text) {
+            m_imgui->text_colored(ImGuiWrapper::COL_ACTIVE, caption);
+            ImGui::SameLine(caption_max);
+            m_imgui->text_colored(ImGuiWrapper::COL_WINDOW_BG, text);
+        };
+
+        for (const auto &t : std::array<std::string, 3>{"point_selection", "reset", "unselect"})
+            draw_text_with_caption(m_desc.at(t + "_caption") + ": ", m_desc.at(t));
+        ImGui::EndTooltip();
+    }
+    ImGui::PopStyleVar(2);
+}
+
 void GLGizmoMeasure::reset_all_pick()
 {
    std::map<GLVolume*, std::shared_ptr<PickRaycaster>>().swap(m_mesh_raycaster_map);
-   reset_hover_gripper_pick();
+   reset_gripper_pick(GripperType::UNDEFINE,true);
 }
 
-void GLGizmoMeasure::reset_gripper_pick(GripperType id)
+void GLGizmoMeasure::reset_gripper_pick(GripperType id, bool is_all)
 {
     if (m_gripper_id_raycast_map.find(id) != m_gripper_id_raycast_map.end()) {
         m_gripper_id_raycast_map[id].reset();
         m_gripper_id_raycast_map.erase(id);
     }
-}
-
-void GLGizmoMeasure::reset_hover_gripper_pick()
-{
-    reset_gripper_pick(GripperType::POINT);
-    reset_gripper_pick(GripperType::EDGE);
-    reset_gripper_pick(GripperType::PLANE);
-    reset_gripper_pick(GripperType::CIRCLE);
-}
-
-bool GLGizmoMeasure::can_pick() const
-{
-    if (m_hover_id == SEL_SPHERE_1_ID)
-        return m_selected_features.first.feature.has_value() && m_gripper_id_raycast_map.count(GripperType::SPHERE_1) > 0;
-    if (m_hover_id == SEL_SPHERE_2_ID)
-        return m_selected_features.second.feature.has_value() && m_gripper_id_raycast_map.count(GripperType::SPHERE_2) > 0;
-    return m_curr_feature.has_value() && (m_mode != EMode::PointSelection || m_curr_point_on_feature_position.has_value());
-}
-
-void GLGizmoMeasure::record_hit_volume(const SelectedFeatures::Item &item, bool is_second)
-{
-    // A center item's feature is a new point with no volume, so the volume comes from the feature it is the center of.
-    GLVolume *volume = static_cast<GLVolume *>(item.feature->volume);
-    if (volume == nullptr && item.source.has_value())
-        volume = static_cast<GLVolume *>(item.source->volume);
-    if (volume == nullptr)
-        volume = m_last_hit_volume;
-
-    if (is_second) {
-        if (m_hit_order_volumes.size() == 1) {
-            m_hit_order_volumes.push_back(volume);
-        } else {
-            m_hit_order_volumes[1] = volume;
-        }
-        if (m_hit_different_volumes.size() >= 1) {
-            if (volume == m_hit_different_volumes[0]) {
-                if (m_hit_different_volumes.size() == 2) {
-                    m_hit_different_volumes.erase(m_hit_different_volumes.begin() + 1);
-                }
-            } else  {
-                if (m_hit_different_volumes.size() == 2) {
-                    m_hit_different_volumes[1] = volume;
-                } else {
-                    m_hit_different_volumes.push_back(volume);
-                }
-            }
-        }
-    }
-    else {
-        if (m_hit_order_volumes.size() == 0) {
-            m_hit_order_volumes.push_back(volume);
-        } else {
-            m_hit_order_volumes[0] = volume;
-        }
-        if (m_hit_different_volumes.size() == 0) {
-            m_hit_different_volumes.push_back(volume);
-        }
+    if (id == GripperType ::UNDEFINE && is_all) {
+        reset_gripper_pick(GripperType::POINT);
+        reset_gripper_pick(GripperType::EDGE);
+        reset_gripper_pick(GripperType::PLANE);
+        reset_gripper_pick(GripperType::PLANE_1);
+        reset_gripper_pick(GripperType::PLANE_2);
+        reset_gripper_pick(GripperType::CIRCLE);
+        reset_gripper_pick(GripperType::CIRCLE_1);
+        reset_gripper_pick(GripperType::CIRCLE_2);
     }
 }
 
@@ -2358,17 +2298,10 @@ void GLGizmoMeasure::register_single_mesh_pick()
             } else {
                 const ModelObject*   obj  = selection.get_model()->objects[v->object_idx()];
                 const ModelVolume*   vol  = obj->volumes[v->volume_idx()];
-                indexed_triangle_set mesh = vol->mesh_ptr()->its;
-                Transform3d base = Transform3d::Identity();
-                base.linear() = world_tran.get_matrix().linear();
-                for (Vec3f &vertex : mesh.vertices)
-                    vertex = (base * vertex.cast<double>()).cast<float>();
-                if (base.linear().determinant() < 0.0)
-                    its_flip_triangles(mesh);
-                m_mesh_measure_transform[v] = base;
+                auto                 mesh = vol->mesh_ptr();
                 m_mesh_raycaster_map[v] = std::make_shared<PickRaycaster>(-1, *v->mesh_raycaster, world_tran.get_matrix());
                 m_mesh_raycaster_map[v]->set_transform(world_tran.get_matrix());
-                m_mesh_measure_map[v] = std::make_shared<Measure::Measuring>(mesh);
+                m_mesh_measure_map[v] = std::make_shared<Measure::Measuring>(mesh->its);
             }
         }
     }
@@ -2399,7 +2332,7 @@ void GLGizmoMeasure::reset_feature1_render()
     }
     if (m_feature_circle_first.circle.model.is_initialized()) {
         m_feature_circle_first.circle.model.reset();
-        m_feature_circle_first.last_circle_feature.reset();
+        m_feature_circle_first.last_circle_feature = nullptr;
         m_feature_circle_first.inv_zoom            = 0;
     }
 }
@@ -2412,7 +2345,7 @@ void GLGizmoMeasure::reset_feature2_render()
     }
     if (m_feature_circle_second.circle.model.is_initialized()) {
         m_feature_circle_second.circle.model.reset();
-        m_feature_circle_second.last_circle_feature.reset();
+        m_feature_circle_second.last_circle_feature = nullptr;
         m_feature_circle_second.inv_zoom            = 0;
     }
 }
@@ -2441,6 +2374,8 @@ void GLGizmoMeasure::reset_feature1()
          if (m_hit_order_volumes.size() == 1) {
              m_hit_order_volumes.clear();
          }
+         reset_gripper_pick(GripperType::PLANE_1);
+         reset_gripper_pick(GripperType::CIRCLE_1);
          reset_gripper_pick(GripperType::SPHERE_1);
      }
      update_measurement_result();
@@ -2459,6 +2394,8 @@ void GLGizmoMeasure::reset_feature2()
      m_selected_features.second.reset();
      m_show_reset_first_tip = false;
      m_selected_wrong_feature_waring_tip = false;
+     reset_gripper_pick(GripperType::PLANE_2);
+     reset_gripper_pick(GripperType::CIRCLE_2);
      reset_gripper_pick(GripperType::SPHERE_2);
 
      update_measurement_result();
@@ -2498,7 +2435,7 @@ void GLGizmoMeasure::update_world_plane_features(Measure::Measuring *cur_measuri
             feautre.world_plane_features->clear(); // resize(cur_plane_features->size());
             for (size_t i = 0; i < cur_plane_features->size(); i++) {
                 Measure::SurfaceFeature temp(cur_plane_features->at(i));
-                temp.translate(feautre.world_tran * m_mesh_measure_transform.at(static_cast<GLVolume *>(feautre.volume)).inverse());
+                temp.translate(feautre.world_tran);
                 feautre.world_plane_features->push_back(std::move(temp));
             }
         }
@@ -2516,11 +2453,11 @@ void GLGizmoMeasure::update_feature_by_tran(Measure::SurfaceFeature &feature)
     case Measure::SurfaceFeatureType::Circle:
     case Measure::SurfaceFeatureType::Plane: {
         feature.clone(*feature.origin_surface_feature);
-        feature.translate(feature.world_tran * m_mesh_measure_transform.at(volume).inverse());
+        feature.translate(feature.world_tran);
         if (feature.get_type() == Measure::SurfaceFeatureType::Circle) {
-            m_feature_circle_first.last_circle_feature.reset();
+            m_feature_circle_first.last_circle_feature  = nullptr;
             m_feature_circle_first.inv_zoom             = 0;
-            m_feature_circle_second.last_circle_feature.reset();
+            m_feature_circle_second.last_circle_feature = nullptr;
             m_feature_circle_second.inv_zoom            = 0;
         }
         if (feature.get_type() == Measure::SurfaceFeatureType::Plane) {
@@ -2591,13 +2528,12 @@ void GLGizmoMeasure::set_to_parallel(bool same_model_object, bool take_shot, boo
                 v->set_instance_rotation(rotation);
                 selection->rotate(v->object_idx(), v->instance_idx(), v->get_instance_transformation().get_matrix());
             } else {
-                const Transform3d &instance = v->get_instance_transformation().get_matrix();
-                Transform3d rotated_world = instance * v->get_volume_transformation().get_matrix();
-                // Rotate about the part origin while retaining its position and full affine transform.
-                rotated_world.linear() = rotation_matrix * rotated_world.linear().eval();
-                const Transform3d volume_tran = instance.inverse() * rotated_world;
-                v->set_volume_transformation(volume_tran);
-                selection->rotate(v->object_idx(), v->instance_idx(), v->volume_idx(), volume_tran);
+                Geometry::Transformation world_tran(v->world_matrix());
+                auto        new_tran         = r_m * world_tran.get_rotation_matrix();
+                Transform3d volume_rotation_tran = v->get_instance_transformation().get_rotation_matrix().inverse() * new_tran;
+                Vec3d       rotation             = Geometry::extract_euler_angles(volume_rotation_tran);
+                v->set_volume_rotation(rotation);
+                selection->rotate(v->object_idx(), v->instance_idx(), v->volume_idx(), v->get_volume_transformation().get_matrix());
             }
             wxGetApp().plater()->canvas3D()->do_rotate("");
             register_single_mesh_pick();
