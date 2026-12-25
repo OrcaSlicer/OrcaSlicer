@@ -15,7 +15,8 @@ namespace Slic3r::Geometry {
 
 class MedialAxis {
 public:
-    MedialAxis(double min_width, double max_width, const ExPolygon &expolygon);
+    // The axis breaks where the sides turn from each other, unless it is to stay connected.
+    MedialAxis(double min_width, double max_width, const ExPolygon &expolygon, bool connected = false);
     void build(ThickPolylines* polylines);
     void build(Polylines* polylines);
     
@@ -26,6 +27,7 @@ private:
     // for filtering of the skeleton edges
     double               m_min_width;
     double               m_max_width;
+    bool                 m_connected;
 
     // Voronoi Diagram.
     using VD = VoronoiDiagram;

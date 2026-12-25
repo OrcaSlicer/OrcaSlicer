@@ -2,6 +2,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -17,6 +18,7 @@
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
+#include "libslic3r/Polyline.hpp"
 #include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
@@ -32,8 +34,8 @@ AkdWallsParams akd_params(size_t wall_count)
     params.inner         = params.outer;
     params.wall_count    = wall_count;
     params.min_feature   = scaled<coord_t>(0.13);
+    params.min_step      = params.min_feature;
     params.narrow_infill = scaled<coord_t>(0.8);
-    params.tolerance     = scaled<coord_t>(0.002);
     return params;
 }
 
@@ -45,11 +47,52 @@ AkdWallsParams printer_params()
     params.inner                = { 407079, 197079, 657079 };
     params.wall_count           = 2;
     params.outer_wall_clearance = 21460;
-    params.min_feature          = 133333;
+    params.min_feature          = 90413;
+    params.min_step             = 133333;
     params.narrow_infill        = 754158;
     params.max_gap              = 597079;
-    params.tolerance            = 2400;
     return params;
+}
+
+// The same with the default limits of 75% and 160%.
+AkdWallsParams default_params()
+{
+    AkdWallsParams params = printer_params();
+    params.outer.min = params.inner.min = 257079;
+    params.outer.max = params.inner.max = 597079;
+    return params;
+}
+
+// A 0.62mm outer and inner wall printed by a 0.6mm nozzle, with limits of 75% and 160%.
+AkdWallsParams wide_nozzle_params()
+{
+    AkdWallsParams params;
+    params.outer                = { 555619, 385619, 895619 };
+    params.inner                = params.outer;
+    params.wall_count           = 2;
+    params.outer_wall_clearance = 32190;
+    params.min_feature          = 135619;
+    params.min_step             = 200000;
+    params.narrow_infill        = 1111239;
+    params.max_gap              = 895619;
+    return params;
+}
+
+// A 0.4mm nozzle for the outer wall and a 0.8mm one for the inner walls and gap fill.
+AkdWallsParams two_nozzle_params()
+{
+    AkdWallsParams params = printer_params();
+    params.outer                = { 368496, 248496, 588496 };
+    params.inner                = { 844496, 548496, 1228496 };
+    params.outer_wall_clearance = 0;
+    params.narrow_infill        = 1576991;
+    params.max_gap              = 1228496;
+    return params;
+}
+
+Polygon box(double min_x, double min_y, double max_x, double max_y)
+{
+    return Polygon({ Point::new_scale(min_x, min_y), Point::new_scale(max_x, min_y), Point::new_scale(max_x, max_y), Point::new_scale(min_x, max_y) });
 }
 
 ExPolygons rectangle(double width, double height)
@@ -79,6 +122,50 @@ double extruded_area(const AkdWalls &walls)
 double area_mm2(const ExPolygons &expolygons)
 {
     return area(expolygons) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+Polygon circle(const Vec2d &center, double radius, int facets = 32)
+{
+    Polygon out;
+    for (int i = 0; i < facets; ++i)
+        out.points.push_back(Point::new_scale(center.x() + radius * std::cos(2. * PI * i / facets), center.y() + radius * std::sin(2. * PI * i / facets)));
+    return out;
+}
+
+// Length of the centerlines outside of a part, in mm.
+double length_outside(const AkdWalls &walls, const ExPolygons &part)
+{
+    Polylines lines;
+    for_each_wall(walls, [&lines](const Arachne::ExtrusionLine &line) {
+        Points &points = lines.emplace_back().points;
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            points.push_back(junction.p);
+    });
+    double length = 0.;
+    for (const Polyline &line : diff_pl(lines, offset_ex(part, scaled<float>(0.01))))
+        length += unscaled(line.length());
+    return length;
+}
+
+// What the walls print with their round ends.
+Polygons printed(const AkdWalls &walls)
+{
+    Polygons out;
+    for_each_wall(walls, [&out](const Arachne::ExtrusionLine &line) {
+        for (size_t i = 1; i < line.junctions.size(); ++i)
+            if (const Arachne::ExtrusionJunction &a = line.junctions[i - 1], &b = line.junctions[i]; a.p != b.p)
+                append(out, offset(Polyline(a.p, b.p), 0.25f * float(a.w + b.w), jtRound, 2., etOpenRound));
+    });
+    return out;
+}
+
+// Area of a part that no wall covers and no infill or gap fill would, in mm2.
+double open_area(const AkdWalls &walls, const ExPolygons &part)
+{
+    Polygons covered = printed(walls);
+    append(covered, to_polygons(walls.inner_area));
+    append(covered, to_polygons(walls.gaps));
+    return area_mm2(opening_ex(diff_ex(to_polygons(part), covered), scaled<float>(0.025)));
 }
 
 } // namespace
@@ -390,10 +477,12 @@ TEST_CASE("AKD outer walls stay nominal where a sharp tip gets wide enough for i
 
 TEST_CASE("AKD gives the end of a sharp tip a line only where it is long", "[AkdWalls]")
 {
-    auto [degrees, lines] = GENERATE(table<double, size_t>({ { 10., 2 }, { 20., 1 }, { 22., 1 }, { 28., 1 } }));
-    CAPTURE(degrees);
+    auto [default_limits, degrees, lines] = GENERATE(table<bool, double, size_t>({ { false, 10., 2 }, { false, 20., 1 }, { false, 22., 1 }, { false, 28., 1 },
+        { true, 17., 2 }, { true, 20., 1 }, { true, 28., 1 } }));
+    CAPTURE(default_limits, degrees);
     const double   height = 12. * std::tan(0.5 * degrees * PI / 180.);
-    const AkdWalls walls  = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, printer_params());
+    const AkdWalls walls  = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) },
+                                               default_limits ? default_params() : printer_params());
 
     REQUIRE(! walls.walls.empty());
     CHECK(walls.walls[0].size() == lines);
@@ -599,4 +688,244 @@ TEST_CASE("AKD walls stay at the maximum width where they leave only a slit", "[
             if (std::abs(unscaled(junction.p.x()) - 15.) < 12.)
                 CHECK_THAT(unscaled(junction.w), WithinAbs(width, 0.006));
     });
+}
+
+TEST_CASE("AKD keeps a single line inside the part where its ends face each other", "[AkdWalls]")
+{
+    // A letter C with a stroke of 0.5 and an opening smaller than that.
+    const double opening  = GENERATE(0.2, 0.4);
+    const bool   mirrored = GENERATE(false, true);
+    CAPTURE(opening, mirrored);
+    const double sign = mirrored ? -1. : 1.;
+    Polygon      letter;
+    for (const Vec2d &point : { Vec2d(2., 0.5 * opening), Vec2d(2., 2.), Vec2d(-2., 2.), Vec2d(-2., -2.), Vec2d(2., -2.), Vec2d(2., -0.5 * opening),
+                                Vec2d(1.5, -0.5 * opening), Vec2d(1.5, -1.5), Vec2d(-1.5, -1.5), Vec2d(-1.5, 1.5), Vec2d(1.5, 1.5), Vec2d(1.5, 0.5 * opening) })
+        letter.points.push_back(Point::new_scale(sign * point.x(), point.y()));
+    const ExPolygons part  = union_ex(Polygons{ letter });
+    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+
+    CHECK(length_outside(walls, part) < 0.01);
+    CHECK_THAT(extruded_area(walls) / area_mm2(part), WithinAbs(1., 0.06));
+}
+
+TEST_CASE("AKD prints the whole length of every stroke of a letter", "[AkdWalls]")
+{
+    // A letter I with thinner serifs on both sides of its ends. A single line leaves only its corners open, 0.07 of a serif of 0.8.
+    auto [wide_nozzle, stem, serif] = GENERATE(table<bool, double, double>({ { false, 0.7, 0.25 }, { false, 0.7, 0.3 },
+        { true, 1., 0.4 }, { true, 1., 0.8 }, { true, 1.2, 0.6 }, { true, 1.6, 0.6 } }));
+    CAPTURE(wide_nozzle, stem, serif);
+    const double     reach = wide_nozzle ? 2. : 1.2, height = wide_nozzle ? 12. : 5.;
+    const ExPolygons part  = union_ex(Polygons{ box(-0.5 * stem, 0., 0.5 * stem, height), box(-reach, 0., reach, serif), box(-reach, height - serif, reach, height) });
+    const AkdWalls   walls = generate_akd_walls(part, wide_nozzle ? wide_nozzle_params() : printer_params());
+
+    CHECK(length_outside(walls, part) < 0.01);
+    CHECK(open_area(walls, part) < 0.3);
+}
+
+TEST_CASE("AKD prints a pin of any shape with its own area", "[AkdWalls]")
+{
+    const int    corners = GENERATE(3, 6, 40);
+    const double size    = GENERATE(0.45, 0.55, 0.65, 1.);
+    CAPTURE(corners, size);
+    Polygon pin;
+    for (int i = 0; i < corners; ++i)
+        pin.points.push_back(Point::new_scale(0.5 * size * std::cos(2. * PI * i / corners), 0.5 * size * std::sin(2. * PI * i / corners)));
+    const ExPolygons part{ ExPolygon(pin) };
+    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+
+    CHECK(length_outside(walls, part) < 0.01);
+    CHECK_THAT(extruded_area(walls) / area_mm2(part), WithinAbs(1., 0.1));
+}
+
+TEST_CASE("AKD prints a shallow tab on a thin bar", "[AkdWalls]")
+{
+    const double thickness = GENERATE(0.9, 1.1, 1.3);
+    CAPTURE(thickness);
+    const Polygon    tab   = box(18.3, thickness - 0.01, 19., thickness + 0.3);
+    const ExPolygons part  = union_ex(Polygons{ box(0., 0., 20., thickness), tab });
+    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+
+    CHECK(open_area(walls, part) < 0.75 * unscaled(unscaled(tab.area())));
+}
+
+TEST_CASE("AKD walls go around a step too short for a loop", "[AkdWalls]")
+{
+    const double thickness = GENERATE(1.8, 3., 6.);
+    CAPTURE(thickness);
+    const ExPolygons part  = union_ex(Polygons{ box(0., 0., 20., thickness), box(8., thickness - 0.01, 8.6, thickness + 0.25) });
+    const AkdWalls   walls = generate_akd_walls(part, default_params());
+
+    for_each_wall(walls, [](const Arachne::ExtrusionLine &line) { CHECK(line.is_closed); });
+    // Up to the edge of the step.
+    CHECK(area_mm2(diff_ex(Polygons{ box(8.2, thickness, 8.4, thickness + 0.24) }, printed(walls))) < 0.001);
+}
+
+TEST_CASE("AKD leaves out a step shallower than the thinnest part", "[AkdWalls]")
+{
+    const auto [depth, lines] = GENERATE(table<double, int>({ { 0.11, 0 }, { 0.17, 1 } }));
+    CAPTURE(depth);
+    const ExPolygons part = union_ex(Polygons{ box(0., 0., 20., 5.), box(8., 4.99, 8.37, 5. + depth) });
+    int              open = 0;
+    for_each_wall(generate_akd_walls(part, default_params()), [&open](const Arachne::ExtrusionLine &line) { open += ! line.is_closed; });
+    CHECK(open == lines);
+}
+
+TEST_CASE("AKD prints a stub that leaves a stem at an angle", "[AkdWalls]")
+{
+    const double stem = GENERATE(0.6, 0.8, 1.);
+    CAPTURE(stem);
+    Polygon stub = box(0., -0.25, 1., 0.25);
+    stub.rotate(40. * PI / 180.);
+    stub.translate(Point::new_scale(-0.4, 3.));
+    const ExPolygons part = union_ex(Polygons{ box(-stem, 0., 0., 6.), stub });
+
+    CHECK(open_area(generate_akd_walls(part, default_params()), part) < 0.15);
+}
+
+TEST_CASE("AKD prints the end of a stroke beyond a sharp hook", "[AkdWalls]")
+{
+    // Where the strokes meet, the part is thicker than two lines of the maximum width are wide.
+    Polygon stroke = box(-0.4, 0., 0.4, 1.5);
+    stroke.rotate(220. * PI / 180.);
+    stroke.translate(Point::new_scale(0., 3.4));
+    const ExPolygons part = union_ex(Polygons{ box(-0.25, 0., 0.25, 4.), stroke });
+
+    CHECK(open_area(generate_akd_walls(part, default_params()), part) < 0.6);
+}
+
+TEST_CASE("AKD leads a single line straight to the walls at both of its ends", "[AkdWalls]")
+{
+    // A thin web between two blocks with slanted shoulders.
+    const double thickness = GENERATE(0.35, 0.5);
+    const double degrees   = GENERATE(30., 45., 60.);
+    CAPTURE(thickness, degrees);
+    const double half = 0.5 * thickness, run = 3. / std::tan(degrees * PI / 180.);
+    Polygon      upper;
+    for (const Vec2d &point : { Vec2d(9. + run, 0.), Vec2d(9. + run, half + 3.), Vec2d(3. + run, half + 3.), Vec2d(3., half),
+                                Vec2d(-3., half), Vec2d(-3. - run, half + 3.), Vec2d(-9. - run, half + 3.), Vec2d(-9. - run, 0.) })
+        upper.points.push_back(Point::new_scale(point.x(), point.y()));
+    Polygon lower = upper;
+    lower.rotate(PI);
+    const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ upper, lower }), printer_params());
+
+    size_t lines = 0;
+    for (const Arachne::ExtrusionLine &line : walls.walls.front())
+        if (! line.is_closed) {
+            ++lines;
+            for (const Arachne::ExtrusionJunction &junction : line.junctions)
+                CHECK_THAT(unscaled(junction.p.y()), WithinAbs(0., 0.02));
+        }
+    CHECK(lines == 1);
+    CHECK(open_area(walls, { ExPolygon(box(-3., -half, 3., half)) }) < 0.08);
+}
+
+TEST_CASE("AKD lines around an eyelet end in the middle of the walls beside it", "[AkdWalls]")
+{
+    // A ring that one line fills, between two bars that get walls.
+    const double ring = GENERATE(0.45, 0.5), bar = GENERATE(0.75, 1.);
+    CAPTURE(ring, bar);
+    const ExPolygons part  = diff_ex(Polygons{ circle({ 0., 0. }, 0.6 + ring), box(-8., -0.5 * bar, 8., 0.5 * bar) }, Polygons{ circle({ 0., 0. }, 0.6) });
+    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+
+    CHECK(open_area(walls, part) < 0.06);
+    CHECK(area_mm2(diff_ex(printed(walls), part)) < 0.1);
+}
+
+TEST_CASE("AKD fills the bridge between a hole and an edge", "[AkdWalls]")
+{
+    const double radius = GENERATE(2., 4.);
+    const double bridge = GENERATE(range(0.4, 1.05, 0.1));
+    CAPTURE(radius, bridge);
+    const ExPolygons part  = diff_ex(Polygons{ box(-10., 0., 10., 14.) }, Polygons{ circle({ 0., radius + bridge }, radius) });
+    const AkdWalls   walls = generate_akd_walls(part, wide_nozzle_params());
+
+    CHECK(open_area(walls, { ExPolygon(box(-0.3, 0., 0.3, bridge)) }) < 0.06);
+    // A line in a strip thinner than the minimum width reaches out of it a little.
+    CHECK(area_mm2(diff_ex(printed(walls), offset_ex(part, scaled<float>(0.02)))) < 0.07);
+}
+
+TEST_CASE("AKD walls end with a sharp corner that they cut short", "[AkdWalls]")
+{
+    // A blade with a blunt end, on a thin strut.
+    const double degrees = GENERATE(10., 12., 15.);
+    CAPTURE(degrees);
+    const double     half  = 0.25 + 4. * std::tan(degrees * PI / 180.);
+    const ExPolygons part  = union_ex(Polygons{ box(-4., -0.2, 0.01, 0.2),
+        Polygon({ Point::new_scale(0., -half), Point::new_scale(4., -0.25), Point::new_scale(4., 0.25), Point::new_scale(0., half) }) });
+    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+
+    CHECK(length_outside(walls, part) < 0.01);
+}
+
+TEST_CASE("AKD leaves room for gap fill where the inner walls of a larger nozzle do not fit", "[AkdWalls]")
+{
+    const AkdWallsParams params    = two_nozzle_params();
+    const double         thickness = GENERATE(range(1.2, 1.95, 0.1));
+    CAPTURE(thickness);
+    const ExPolygons part  = rectangle(20., thickness);
+    const AkdWalls   walls = generate_akd_walls(part, params);
+
+    CHECK(open_area(walls, part) < 0.1);
+    // No strip narrower than the narrowest line.
+    CHECK_THAT(area_mm2(opening_ex(walls.gaps, 0.49f * float(params.inner.min))), WithinAbs(area_mm2(walls.gaps), 0.1));
+}
+
+TEST_CASE("AKD widens the outer walls where a line of gap fill would be short or narrow them", "[AkdWalls]")
+{
+    const auto ring = [](double radius, double hole_radius, double offset) {
+        Polygon hole = circle(Vec2d(offset, 0.), hole_radius);
+        hole.reverse();
+        return ExPolygon(circle(Vec2d::Zero(), radius), hole);
+    };
+    const ExPolygon tooth({ Point::new_scale(0., -0.5), Point::new_scale(5., -1.5), Point::new_scale(11., -1.5), Point::new_scale(11., 1.5), Point::new_scale(5., 1.5), Point::new_scale(0., 0.5) });
+    // On the outside of the first ring the thick part is just long enough for a line, on its inside it is not. That of the second is
+    // longer, but only a little thicker than the widest walls fill.
+    const ExPolygon part = GENERATE_COPY(ring(2.5, 1.6, 0.4), ring(3., 2.1, 0.4), tooth);
+
+    CHECK(area_mm2(generate_akd_walls({ part }, two_nozzle_params()).gaps) < 0.35);
+}
+
+TEST_CASE("AKD inner walls of a larger nozzle go all around a ring", "[AkdWalls]")
+{
+    // Its facets do not line up, so the thickness varies around that from which the inner walls fit. As part of a block, a ring just
+    // too thin for them gets gap fill.
+    auto [on_block, thickness] = GENERATE(table<bool, double>({ { false, 1.8 }, { false, 1.835 }, { false, 1.87 }, { true, 1.66 }, { true, 1.72 } }));
+    CAPTURE(on_block, thickness);
+    Polygon hole = circle(Vec2d::Zero(), 8. - thickness);
+    hole.rotate(PI / 32.);
+    hole.reverse();
+    ExPolygons part{ ExPolygon(circle(Vec2d::Zero(), 8.), hole) };
+    if (on_block)
+        part = union_ex(part, Polygons{ box(-20., -10., 0., 10.) });
+    const AkdWalls walls = generate_akd_walls(part, two_nozzle_params());
+
+    REQUIRE(walls.walls.size() == 2);
+    CHECK(walls.walls.back().size() == (thickness == 1.66 ? 1 : 2));
+    CHECK(open_area(walls, part) < 0.25);
+}
+
+TEST_CASE("AKD gives both sides of a ring the same wall count", "[AkdWalls]")
+{
+    // The thickness varies around that up to which the outer walls of a 0.6mm nozzle fill it. The inner ones have a 0.4mm nozzle.
+    AkdWallsParams params  = wide_nozzle_params();
+    params.inner           = default_params().inner;
+    const double thickness = GENERATE(range(1.78, 1.82, 0.004));
+    CAPTURE(thickness);
+    Polygon hole = circle(Vec2d::Zero(), 8. - thickness, 64);
+    hole.rotate(PI / 64.);
+    hole.reverse();
+    const AkdWalls walls = generate_akd_walls({ ExPolygon(circle(Vec2d::Zero(), 8., 64), hole) }, params);
+
+    CHECK((walls.walls.size() < 2 || walls.walls.back().size() == 2));
+}
+
+TEST_CASE("AKD goes on with inner walls or gap fill where both would fit", "[AkdWalls]")
+{
+    auto [sides, inner_walls] = GENERATE(table<double, size_t>({ { 1.4, 0 }, { 2.2, 1 } }));
+    CAPTURE(sides);
+    const ExPolygons part  = union_ex(Polygons{ box(0., -0.5 * sides, 20., 0.5 * sides), box(20., -0.85, 24., 0.85), box(24., -0.5 * sides, 44., 0.5 * sides) });
+    const AkdWalls   walls = generate_akd_walls(part, two_nozzle_params());
+
+    CHECK((walls.walls.size() < 2 ? 0 : walls.walls[1].size()) == inner_walls);
+    CHECK(open_area(walls, part) < 0.25);
 }

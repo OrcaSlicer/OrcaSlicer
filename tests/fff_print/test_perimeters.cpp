@@ -2828,6 +2828,128 @@ TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap
         CHECK(length < 1.);
 }
 
+// The innermost walls leave a strip for a 1mm wide line, more than 160% of the 0.4mm outer wall nozzle and less than 160% of the
+// 0.8mm inner wall nozzle. The filament of the innermost walls prints gap fill.
+TEST_CASE("AKD limits the gap fill width by the nozzle that prints it", "[Perimeters]")
+{
+    auto [wall_loops, filled] = GENERATE(table<int, bool>({ { 1, false }, { 2, true } }));
+    CAPTURE(wall_loops);
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",        "0.4,0.8" },
+        { "filament_diameter",      "1.75,1.75" },
+        { "outer_wall_filament_id", 1 },
+        { "inner_wall_filament_id", 2 },
+        { "outer_wall_line_width",  0.4 },
+        { "inner_wall_line_width",  0.8 },
+        { "wall_loops",             wall_loops },
+        { "gap_infill_speed",       "50" },
+        { "filter_out_gap_fill",    0 },
+        { "akd_min_line_width",     "100%" },
+        { "akd_max_line_width",     "100%" },
+        { "akd_max_gap_fill_width", "160%" },
+    });
+    Print print;
+    init_and_process_print({ make_cube(40., 1. + 2. * 0.4 + (wall_loops - 1) * 2. * 0.8, 2.) }, print, config);
+    double length = 0.;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (entity->role() == erGapFill)
+                length += unscaled(entity->length());
+    if (filled)
+        CHECK(length > 35.);
+    else
+        CHECK(length < 1.);
+}
+
+// A third of a 0.8mm nozzle is 0.267mm.
+TEST_CASE("AKD prints walls down to a third of the nozzle thick", "[Perimeters]")
+{
+    auto [thickness, printed] = GENERATE(table<double, bool>({ { 0.29, true }, { 0.24, false } }));
+    CAPTURE(thickness);
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.8" },
+        { "layer_height",          0.4 },
+        { "outer_wall_line_width", 0.8 },
+        { "inner_wall_line_width", 0.8 },
+        { "akd_min_line_width",    "75%" },
+    });
+    // The block below makes the first layer.
+    TriangleMesh mesh = make_cube(20., 5., 1.);
+    TriangleMesh wall = make_cube(20., thickness, 3.);
+    wall.translate(0.f, 2.f, 1.f);
+    mesh.merge(wall);
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    double length = 0.;
+    for (const LayerRegion *region : print.objects().front()->layers().back()->regions())
+        length += unscaled(collection_length(region->perimeters));
+    if (printed)
+        CHECK(length > 18.);
+    else
+        CHECK(length < 1.);
+}
+
+TEST_CASE("AKD starts single lines at their nearer ends", "[Perimeters]")
+{
+    // A comb with teeth 20mm long and 3mm apart.
+    TriangleMesh comb = make_cube(4., 23.5, 2.);
+    for (int i = 0; i < 8; ++i) {
+        TriangleMesh tooth = make_cube(22., 0.5, 2.);
+        tooth.translate(2.f, 1.f + 3.f * i, 0.f);
+        comb.merge(tooth);
+    }
+    DynamicPrintConfig config = base_config("akd");
+    // Overhang detection may turn an open wall around again.
+    config.set_deserialize_strict("detect_overhang_wall", "0");
+    Print print;
+    init_and_process_print({ comb }, print, config);
+    Points ends;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (! entity->is_loop()) {
+                ends.push_back(entity->first_point());
+                ends.push_back(entity->last_point());
+            }
+    REQUIRE(ends.size() == 16);
+    double travel = 0.;
+    for (size_t i = 2; i < ends.size(); i += 2)
+        travel += unscaled((ends[i] - ends[i - 1]).cast<double>().norm());
+    CHECK(travel < 30.);
+}
+
+TEST_CASE("AKD prints no dabs inside an outer wall generated on its own", "[Perimeters]")
+{
+    // The steps leave pockets of 0.4 x 0.2mm inside the outer wall.
+    TriangleMesh part = make_cube(40., 20., 2.);
+    for (int i = 0; i < 6; ++i) {
+        TriangleMesh step = make_cube(1.2, 1., 2.);
+        step.translate(3.f + 6.f * i, 19.2f, 0.f);
+        part.merge(step);
+    }
+    // The layers below it have a top surface beside it.
+    TriangleMesh top = make_cube(40., 10., 1.);
+    top.translate(0.f, 10.f, 2.f);
+    part.merge(top);
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.42 },
+        { "inner_wall_line_width", 0.45 },
+        { "wall_loops",            3 },
+        { "only_one_wall_top",     true },
+    });
+    Print print;
+    init_and_process_print({ part }, print, config);
+    int dabs = 0;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+                dabs += ! entity->is_loop();
+    CHECK(dabs == 0);
+}
+
 TEST_CASE("AKD closes a strip under a partly covered top surface without gap fill", "[Perimeters]")
 {
     // Four 0.4mm walls leave 0.6mm of the 2.1mm rim, and walls of 160% close it. The outer wall is generated on its own here.

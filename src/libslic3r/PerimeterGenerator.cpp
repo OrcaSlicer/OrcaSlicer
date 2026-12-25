@@ -2753,7 +2753,7 @@ struct VariableWidthWalls
     ExPolygons                               gaps;
 };
 
-static AkdWallsParams make_akd_params(const PerimeterGenerator &generator, double tolerance)
+static AkdWallsParams make_akd_params(const PerimeterGenerator &generator)
 {
     const auto width = [&generator](const Flow &flow) {
         const double nozzle    = flow.nozzle_diameter();
@@ -2768,15 +2768,15 @@ static AkdWallsParams make_akd_params(const PerimeterGenerator &generator, doubl
     params.inner         = width(generator.perimeter_flow);
     if (generator.config->precise_outer_wall && generator.config->wall_sequence == WallSequence::InnerOuter)
         params.outer_wall_clearance = (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing()) / 2;
-    params.min_feature   = scaled<coord_t>(generator.ext_perimeter_flow.nozzle_diameter() / 3.);
+    params.min_step      = scaled<coord_t>(generator.ext_perimeter_flow.nozzle_diameter() / 3.);
+    // The outline is already smaller by the rounded sides of the lines.
+    params.min_feature   = params.min_step - (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing());
     params.narrow_infill = 2 * generator.solid_infill_flow.scaled_spacing();
-    params.tolerance     = coord_t(tolerance);
     return params;
 }
 
-static coord_t max_akd_gap_fill_spacing(const PerimeterGenerator &generator)
+static coord_t max_akd_gap_fill_spacing(const PerimeterGenerator &generator, const Flow &flow)
 {
-    const Flow  &flow  = generator.perimeter_flow;
     const double width = generator.object_config->akd_max_gap_fill_width.get_abs_value(flow.nozzle_diameter());
     // A line narrower than the layer is high has no spacing.
     return width > flow.height() ? flow.with_width(float(width)).scaled_spacing() : 0;
@@ -2840,9 +2840,12 @@ void PerimeterGenerator::process_arachne()
         ExtrusionEntityCollection gap_fill;
     };
     const bool           akd        = this->object_config->wall_generator.value == PerimeterGeneratorType::AKD;
-    AkdWallsParams       akd_params = akd ? make_akd_params(*this, 0.2 * m_scaled_resolution) : AkdWallsParams();
+    AkdWallsParams       akd_params = akd ? make_akd_params(*this) : AkdWallsParams();
+    // The filament of these walls prints gap fill.
+    const bool           inner_gap_fill = this->config->wall_loops > 1;
+    const Flow          &gap_fill_flow  = inner_gap_fill ? this->perimeter_flow : this->ext_perimeter_flow;
     // Strips between the innermost walls narrower than this get gap fill instead of infill.
-    const coord_t        max_gap_fill = akd ? max_akd_gap_fill_spacing(*this) : 0;
+    const coord_t        max_gap_fill = akd ? max_akd_gap_fill_spacing(*this, gap_fill_flow) : 0;
     const bool           has_gap_fill = akd && this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
     if (has_gap_fill)
         akd_params.max_gap = std::max(coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE)), max_gap_fill);
@@ -2856,6 +2859,8 @@ void PerimeterGenerator::process_arachne()
             if (! outer) {
                 walls_params.outer                = walls_params.inner;
                 walls_params.outer_wall_clearance = 0;
+                // As for gap fill, which these strips would get if all walls were generated together.
+                walls_params.min_feature = walls_params.min_step = walls_params.inner.min;
             }
             walls_params.wall_count  = size_t(std::max(count, 0));
             walls_params.later_walls = size_t(later_walls);
@@ -3176,6 +3181,12 @@ void PerimeterGenerator::process_arachne()
             Point             current_position = all_extrusions.empty() ? Point::Zero() : all_extrusions.front()->junctions.front().p; // Some starting position.
             std::vector<PerimeterGeneratorArachneExtrusion> ordered_extrusions;         // To store our result in. At the end we'll std::swap.
             ordered_extrusions.reserve(all_extrusions.size());
+            // ORCA: An open AKD wall starts at its nearer end.
+            const auto starts_at_back = [akd, &current_position](const Arachne::ExtrusionLine &wall) {
+                return akd && ! wall.is_closed && ! wall.junctions.empty() &&
+                       (wall.junctions.back().p - current_position).cast<double>().squaredNorm() <
+                       (wall.junctions.front().p - current_position).cast<double>().squaredNorm();
+            };
 
             while (ordered_extrusions.size() < all_extrusions.size()) {
                 size_t best_candidate = 0;
@@ -3204,7 +3215,7 @@ void PerimeterGenerator::process_arachne()
                         continue;
                     }
 
-                    const Point candidate_position = path->junctions.front().p;
+                    const Point candidate_position = starts_at_back(*path) ? path->junctions.back().p : path->junctions.front().p;
                     double      distance_sqr = (current_position - candidate_position).cast<double>().norm();
                     if (distance_sqr < best_distance_sqr) { // Closer than the best candidate so far.
                         if (path->is_closed || (!path->is_closed && best_distance_sqr != std::numeric_limits<double>::max()) || (!path->is_closed && !is_best_closed)) {
@@ -3216,6 +3227,8 @@ void PerimeterGenerator::process_arachne()
                 }
 
                 auto& best_path = all_extrusions[best_candidate];
+                if (starts_at_back(*best_path))
+                    std::reverse(best_path->junctions.begin(), best_path->junctions.end());
                 ordered_extrusions.push_back({ best_path, best_path->is_contour() });
                 processed[best_candidate] = true;
                 for (size_t unlocked_idx : blocking[best_candidate])
@@ -3411,8 +3424,8 @@ void PerimeterGenerator::process_arachne()
             if (fill_gaps) {
                 append(gaps, unwalled);
                 // Gap fill keeps to the width limits of the walls.
-                const float  narrowest = float(akd_params.inner.min);
-                const double widest    = 2. * perimeter_spacing;
+                const float  narrowest = float((inner_gap_fill ? akd_params.inner : akd_params.outer).min);
+                const double widest    = 2. * gap_fill_flow.scaled_spacing();
                 ThickPolylines gap_lines;
                 for (const ExPolygon &gap : opening_ex(diff_ex(gaps, result.no_overlap, ApplySafetyOffset::Yes), narrowest / 2.f))
                     gap.medial_axis(narrowest, widest, &gap_lines);

@@ -24,14 +24,13 @@ struct AkdWallsParams
     size_t  later_walls = 0;
     // Keeps the inner walls this far from the outer one, see precise_outer_wall.
     coord_t outer_wall_clearance = 0;
-    // The thinnest part to print.
+    // The thinnest part to print, and the shallowest step beside a wall.
     coord_t min_feature = 0;
+    coord_t min_step = 0;
     // An area between the walls narrower than this is closed by wider walls, if they may get that wide.
     coord_t narrow_infill = 0;
     // A strip inside nominal walls narrower than this gets gap fill. The outer walls widen to avoid it.
     coord_t max_gap = 0;
-    // How far simplifying a wall may move it.
-    coord_t tolerance = 0;
 };
 
 struct AkdWalls

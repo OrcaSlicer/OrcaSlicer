@@ -17,7 +17,8 @@ extrusions. It has three settings, against the ten of Arachne:
 them and the gaps that are left. `PerimeterGenerator::process_arachne()` does the rest for both variable width
 generators: wall order, overhangs, fuzzy skin, one wall on top and bottom surfaces, precise outer wall and infill
 overlap. The walls therefore come out as `Arachne::ExtrusionLine`s, with contours clockwise and holes
-counterclockwise. Spiral vase uses the classic generator, whatever the setting.
+counterclockwise. An open wall of this generator starts at its nearer end, to save travel. Spiral vase uses the classic
+generator, whatever the setting.
 
 ## How the space is shared
 
@@ -45,14 +46,31 @@ wall is better than one more loop.
 - **A slit instead of a gap infill line.** Walls of the maximum width that miss up to 5% of what they should fill keep
   that width and leave the slit, 0.03 mm on each side at most for a 0.4 mm nozzle. A line of gap infill there would need
   much narrower walls beside it.
-- **One line.** A part that one line of the maximum width can fill gets a single line along its medial axis, or a
-  straight one where the part is too short for that. Where such strokes meet, as in small letters, they are a little
-  wider, and the lines go through instead of making room for a small loop. A short thin stretch of a part with walls
-  keeps its walls, if two of the minimum width fit. A line stops half its width before the end of the part, since its
-  end is round. Where the part goes on with a wall on each side, it runs up to the end of their loop. The setting for thin walls does not apply.
-- **Sharp tips.** The loop ends where a tip has no room for two walls of the minimum width. What is left of the tip gets a
-  line only if it is longer than 2.5 spacings, about 1 mm. A shorter line would be a travel move for a dab of plastic, so
-  the print ends slightly before the point.
+- **One line.** A part that one line of the maximum width can fill gets a single line along its medial axis. The forks
+  of the axis into the corners are left out, so the line stops half its width before the end of the part, where its
+  round end reaches it. Where such strokes meet, as in small letters, they are a little wider, and the lines go
+  straight through instead of making room for a small loop. `MedialAxis` keeps the axis connected for this, as it otherwise
+  breaks where the sides turn from each other. A short thin stretch of a part with walls keeps its walls, if two of the
+  minimum width fit. Where the part goes on with a wall on each side, the axis forks around the end of their loop. The line
+  is cut back to the fork and led to the middle of that end. The setting for thin walls does not apply.
+- **The thinnest part.** A part thinner than a third of the nozzle is not printed, as with the classic generator, and one just
+  above it gets a line of the minimum width. The outline that the walls start from is smaller by the rounded sides of a line, and
+  so is `min_feature`. A step beside a wall keeps its depth in that outline, so it has a limit of its own, `min_step`. Inside an outer
+  wall that is generated on its own, a strip needs the minimum width to get a line, as it does for gap infill.
+- **Pins.** A line up to both ends of a part hardly longer than wide would reach past it. Such a part gets a loop of
+  narrow walls if two of the minimum width fit, which keeps its shape. If not, a line runs there and back in its middle,
+  just long enough for the volume of the part. A short gap between the ends of two loops gets such a line too.
+- **Sharp tips.** The loop ends up to one and a half spacings after the point where a tip has no room for two walls of the
+  minimum width. What is left of the tip gets a line only if it is longer than three spacings, about 1.2 mm with a 0.4 mm nozzle. A shorter line would be a travel move for a
+  dab of plastic, so the print ends slightly before the point. An end wider at its base than two walls of the minimum width is
+  no tip but a stub, which gets its line however short it is. The line starts one width from the corner of the centerline, as
+  the round outer wall does not reach further. The gaps that inner walls leave in their corners are too thin for a line.
+- **Two nozzle sizes.** When the inner walls have a larger nozzle, there are thicknesses that the widest outer walls cannot
+  fill and that have no room for inner walls yet. There the outer walls leave a strip as wide as one line of the inner
+  nozzle, which prints it as gap infill. A narrower strip would stay open. Where that line would be short, as at a bend or at the
+  end of a tooth, or where the widest walls leave only a slit, the walls widen instead. Parts a little thicker can have either: that
+  line beside nominal outer walls, or inner walls beside narrower ones. Which one depends on the rest of the area, so that the
+  line or the walls go on without a break: if more of it is too thin for inner walls than has room for them, it is the line.
 - **Limits.** They depend on the nozzle, since it decides how narrow or wide a line can print well. A line width set
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
@@ -63,7 +81,8 @@ wall is better than one more loop.
 - **Strips inside the walls.** Once all the walls fit, a strip that they cannot close and that is narrower than
   `akd_max_gap_fill_width` goes to gap infill too, as sparse infill may leave it empty or fill it with a short
   zigzag. At 0 only what is too narrow for any infill line does. The setting is separate from the line width limits,
-  as it trades infill density for solid walls.
+  as it trades infill density for solid walls. The nozzle that counts is the one that prints gap infill: that of the inner
+  walls, or that of the outer wall if it is the only one.
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.
@@ -82,14 +101,13 @@ calm:
 - A sample next to a corner has no thickness of its own. It gets a width between those of its neighbours.
 - A stretch shorter than eight spacings takes the wall count of the longer stretch beside it, if its walls stay
   within the limits. This avoids short extra loops.
-- A short stretch that fits no neighbour takes the count closest to nominal walls instead of the fewest. At a bend it
-  may face along the next part, where wide walls would leave a pocket.
 - A short stretch that seems to have room for infill is the view along another part of the outline, at a bend or a
   T junction, and counts as a corner.
 - The wall count holds up to the end of a side whose last samples are up to 2% thicker than its walls fill. The circle
   there may touch the facing side near a corner and measure a little more, and the walls would give way too early.
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the
-  thickness between them.
+  thickness between them, with the same 2%. If a line of gap infill between them would be too short on one side, the
+  walls of both widen instead. Short stretches that this leaves are merged as above.
 - Widths are averaged over one spacing, so a wall bends to its new position.
 - Opposite a junction, or outside a bend, a wall sees along the other part, which looks like room for infill. Between two
   thin parts such a side keeps their width, unless something faces it a little further on. Otherwise the wall would
@@ -119,9 +137,13 @@ calm:
   with space left beside them afterwards stay pointed. The outline is generated a second time without those.
 
 The centerline is then an offset of the contour by half the width at each vertex (`variable_offset_inner_ex()`), which
-takes a second width for the edge that leaves a corner. In turn the widths of a wall are read along each of its edges,
-from the side of the area that the edge runs along.
-Points of a centerline that nearly coincide and spikes without a width are dropped first, since neither has a side to
-read: with a wrong width there, the next wall would lean along the whole edge.
-Where the two sides of a loop come closer than the minimum width, an opening removes them. Corners keep a high
-miter limit through this, since a rounded tip is material lost.
+takes a second width for the edge that leaves a corner. The offset has a corner where both edges cross, or a step if the
+contour hardly turns there. In turn the widths of a wall are read along each of its edges, from the side of the area that
+the edge runs along.
+Points of an area or a centerline that nearly coincide and spikes without a width are dropped first, since neither has a
+side to read: with a wrong width there, the next wall would lean along the whole edge.
+Where the two sides of a loop come closer than the minimum width, an opening removes them. What it removes comes back if it is
+no longer than one and a half spacings, as in a shallow step, a short neck or the end of a tip. The walls overlap a little there,
+but the wall goes around the step like the outline does, where a separate line would be a travel move for a dab of plastic.
+Corners keep a high miter limit through the opening, since a rounded tip is material lost. A corner sharper than that limit is cut short, and only
+what lies within the area before the opening is kept, as the walls would grow past the cut otherwise.
