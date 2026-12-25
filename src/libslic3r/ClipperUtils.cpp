@@ -1482,13 +1482,17 @@ Points mittered_offset_path_scaled(const Points &contour, const std::vector<floa
 					add_offset_point(pt + nnext * delta_next);
 				} else {
 					double dot = nprev.dot(nnext);
-					if (convex < sin_min_parallel && dot > 0.) {
+					if (delta_next != delta && dot > 0.76604) {
+						// Below 40 degrees the two offset edges cross far away or not at all.
+						add_offset_point(pt + nprev * delta);
+						add_offset_point(pt + nnext * delta_next);
+					} else if (convex < sin_min_parallel && dot > 0.) {
 						// Nearly parallel.
 						add_offset_point((nprev.dot(nnext) > 0.) ? (pt + nprev * delta) : pt);
 					} else {
 						// Convex corner, possibly extremely sharp if convex < sin_min_parallel.
 						double r = 1. + dot;
-					  	if (r >= miter_limit && delta_next != delta && std::abs(sin_a) > EPSILON)
+					  	if (r >= miter_limit && delta_next != delta)
 							// Where the two offset edges cross.
 							add_offset_point(pt + (nprev * (delta - dot * delta_next) + nnext * (delta_next - dot * delta)) / (sin_a * sin_a));
 					  	else if (r >= miter_limit)

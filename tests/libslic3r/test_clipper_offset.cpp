@@ -9,8 +9,10 @@
 #include "libslic3r/Polygon.hpp"
 #include <math.h>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/SVG.hpp"
@@ -243,6 +245,29 @@ TEST_CASE("A hole on the edge of its contour is still cut out when both are offs
 	};
 	CHECK(area(Slic3r::offset_ex(input, float(1. * s), jtMiter, 2.)) == Catch::Approx((22. * 22. - 8. * 8.) * s * s));
 	CHECK(area(Slic3r::offset_ex(input, float(-1. * s), jtMiter, 2.)) == Catch::Approx((18. * 18. - 10. * 12.) * s * s));
+}
+
+TEST_CASE("A variable offset keeps its width along both edges where it changes between them", "[ClipperUtils]") {
+	const double degrees = GENERATE(-20., 0., 10., 30.);
+	CAPTURE(degrees);
+	const Vec2d direction(std::cos(degrees * PI / 180.), std::sin(degrees * PI / 180.));
+	const Point bend(10 * s, 0), end = bend + (direction * (10. * s)).cast<coord_t>();
+	const ExPolygon part({ Point(0, 0), bend, end, Point(end.x(), 20 * s), Point(0, 20 * s) });
+	const std::vector<std::vector<float>> arriving{ { 0.2f * s, 0.2f * s, 0.4f * s, 0.2f * s, 0.2f * s } }, leaving{ { 0.2f * s, 0.4f * s, 0.2f * s, 0.2f * s, 0.2f * s } };
+
+	const ExPolygons output = variable_offset_outer_ex(part, arriving, 2., &leaving);
+	REQUIRE(output.size() == 1);
+	for (const double share : { 0.05, 0.5, 0.95 }) {
+		CAPTURE(share);
+		const auto beside = [share](const Point &a, const Point &b, double distance) {
+			const Vec2d edge = (b - a).cast<double>();
+			return Point((a.cast<double>() + share * edge + Vec2d(edge.y(), -edge.x()).normalized() * (distance * s)).cast<coord_t>());
+		};
+		CHECK(output.front().contains(beside(Point(0, 0), bend, 0.19)));
+		CHECK_FALSE(output.front().contains(beside(Point(0, 0), bend, 0.21)));
+		CHECK(output.front().contains(beside(bend, end, 0.39)));
+		CHECK_FALSE(output.front().contains(beside(bend, end, 0.41)));
+	}
 }
 
 TEST_CASE("A contour grows beside a clockwise polygon of a larger area", "[ClipperUtils]") {
