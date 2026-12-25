@@ -8851,6 +8851,23 @@ std::string GCode::preamble()
     return gcode;
 }
 
+// Orca: The Z of a new layer is normally written with the first travel, which is inside the label block of the
+// next object. Firmware skips that block when the object is excluded. Once another object is finished, every
+// remaining block may be skipped, and the hot nozzle would stay on the finished object until the end of the print.
+// Printing by object is not affected: the travel to the next object is written before its label.
+static bool needs_layer_z_outside_object_labels(const Print &print, coordf_t print_z)
+{
+    const PrintConfig &config = print.config();
+    if (!config.exclude_object || print.is_BBL_printer() || config.print_sequence != PrintSequence::ByLayer ||
+        !(config.gcode_flavor == gcfKlipper || labels_objects_with_m486(config.gcode_flavor)))
+        return false;
+    return std::any_of(print.objects().begin(), print.objects().end(), [print_z](const PrintObject *object) {
+        const coordf_t object_top  = object->layers().empty() ? 0. : object->layers().back()->print_z;
+        const coordf_t support_top = object->support_layers().empty() ? 0. : object->support_layers().back()->print_z;
+        return std::max(object_top, support_top) < print_z - EPSILON;
+    });
+}
+
 // called by GCode::process_layer()
 std::string GCode::change_layer(coordf_t print_z)
 {
@@ -8868,7 +8885,7 @@ std::string GCode::change_layer(coordf_t print_z)
 
     m_writer.add_object_change_labels(gcode);
 
-    if (m_spiral_vase) {
+    if (m_spiral_vase || needs_layer_z_outside_object_labels(*m_curr_print, print_z)) {
         //BBS: force to normal lift immediately in spiral vase mode
         std::ostringstream comment;
         comment << "move to next layer (" << m_layer_index << ")";

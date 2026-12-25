@@ -37,6 +37,7 @@
 #include <ios>
 #include <regex>
 #include <set>
+#include <iterator>
 #include <map>
 #include <math.h>
 #include <optional>
@@ -299,6 +300,93 @@ TEST_CASE("The pressure advance line test labels no objects on any flavor", "[GC
     // The line test prints its own pattern instead of the objects, so none of them start or stop.
     CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
     CHECK(executable_block.find("M486") == std::string::npos);
+}
+
+namespace {
+
+// Z of the nozzle at each layer change when the firmware skips every move inside a label block, keyed by the Z
+// that layer prints at. With every object excluded, only the moves between the blocks are left.
+std::map<double, double> nozzle_z_outside_labels(const std::string &gcode)
+{
+    std::map<double, double> z_by_layer;
+    std::optional<double>    layer_z;
+    double                   nozzle_z  = 0.;
+    bool                     in_object = false;
+    std::istringstream       lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";Z:", 0) == 0) {
+            layer_z = std::stod(line.substr(3));
+        } else if (line.rfind("EXCLUDE_OBJECT_START", 0) == 0 || (line.rfind("M486 S", 0) == 0 && line.rfind("M486 S-1", 0) != 0)) {
+            in_object = true;
+            // The nozzle stays here until this block ends. Objects are defined before the first layer.
+            if (layer_z)
+                z_by_layer.emplace(*layer_z, nozzle_z);
+        } else if (line.rfind("EXCLUDE_OBJECT_END", 0) == 0 || line.rfind("M486 S-1", 0) == 0) {
+            in_object = false;
+        } else if (!in_object && line.rfind("G1 ", 0) == 0) {
+            const size_t z = line.find(" Z");
+            if (z != std::string::npos && z < line.find(';'))
+                nozzle_z = std::stod(line.substr(z + 2));
+        }
+    }
+    return z_by_layer;
+}
+
+} // namespace
+
+TEST_CASE("The nozzle leaves a finished object when the objects still printing are excluded", "[GCode]")
+{
+    const std::string  flavor   = GENERATE(as<std::string>{}, "klipper", "marlin2", "reprapfirmware");
+    const std::string  hop_type = GENERATE(as<std::string>{}, "Normal Lift", "Slope Lift", "Spiral Lift");
+    const std::string  z_hop    = GENERATE(as<std::string>{}, "0", "0.4");
+    DynamicPrintConfig config   = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", flavor},
+        {"exclude_object", "1"},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"z_hop", z_hop},
+        {"z_hop_types", hop_type},
+    });
+    CAPTURE(flavor, hop_type, z_hop);
+
+    // A 2 mm part is finished after 10 layers, beside a part that is 4 mm tall.
+    const double                   short_top = 2., tall_top = 4.;
+    const std::map<double, double> z_by_layer = nozzle_z_outside_labels(
+        Test::slice({make_cube(20., 20., short_top), make_cube(20., 20., tall_top)}, config));
+
+    size_t layers_above_short = 0;
+    for (const auto &[layer_z, nozzle_z] : z_by_layer) {
+        if (layer_z < short_top + EPSILON)
+            continue;
+        ++layers_above_short;
+        CAPTURE(layer_z);
+        CHECK(nozzle_z > layer_z - EPSILON);
+    }
+    CHECK(layers_above_short == 10);
+}
+
+TEST_CASE("The layer change moves Z with the first travel while no object is finished", "[GCode]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", "klipper"},
+        {"exclude_object", "1"},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"z_hop", "0.4"},
+        {"z_hop_types", "Spiral Lift"},
+    });
+
+    // Two 2 mm parts are finished on the same layer, so every layer prints both.
+    const std::map<double, double> z_by_layer = nozzle_z_outside_labels(
+        Test::slice({make_cube(20., 20., 2.), make_cube(20., 20., 2.)}, config));
+
+    REQUIRE(z_by_layer.size() == 10);
+    for (auto it = std::next(z_by_layer.begin()); it != z_by_layer.end(); ++it) {
+        CAPTURE(it->first);
+        CHECK(it->second < it->first - EPSILON);
+    }
 }
 
 // The outline written to EXCLUDE_OBJECT_DEFINE is simplified with exclude_object_tolerance. A larger value must
