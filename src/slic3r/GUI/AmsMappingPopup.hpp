@@ -93,8 +93,8 @@ struct TrayData
     int             ams_id = 0;
     int             slot_id = 0;
     wxString        label;
-    // False for an OPCP slot that holds nothing or whose filament the printer has not reported: no
-    // print is mapped to it (OPCP 06, Empty, unknown and unconfigured slots).
+    // False for an OPCP slot that holds nothing or whose filament the printer has not reported (OPCP 06,
+    // Empty, unknown and unconfigured slots): no print is mapped to it.
     bool            mappable = true;
 };
 

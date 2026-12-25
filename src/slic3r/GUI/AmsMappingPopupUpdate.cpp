@@ -223,8 +223,8 @@ static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
         td.id = tray_id;
     }
 
-    // A slot reported empty, a spool holder's included, is empty; one whose filament the printer
-    // has not reported is not mapped either (OPCP 06, Empty, unknown and unconfigured slots).
+    // A slot reported empty, a spool holder's included, is empty; one whose filament the printer has
+    // not reported (OPCP 06, Empty, unknown and unconfigured slots) is not mapped either.
     // Placeholders stay addressable for multi-machine mapping.
     td.mappable = tray->is_slot_placeholder || (!tray->is_empty && tray->is_tray_info_ready());
     if ((ams_type != EXT_SPOOL && !tray->is_exists) || tray->is_empty) {

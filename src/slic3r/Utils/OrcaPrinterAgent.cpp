@@ -121,7 +121,7 @@ template<typename Read> auto read_capabilities(const std::string& dev_id, Read&&
     return read(it == g_capabilities.end() ? none : it->second);
 }
 
-// The commands a manifest gates (OPCP 04, Command gating), and print.select_extruder, which goes only to
+// The commands a manifest gates (OPCP 05, Summary), and print.select_extruder, which goes only to
 // a printer whose manifest says support_tool_select (OPCP 05, print.select_extruder). Every other
 // command goes without a gate, and a printer refuses one it does not implement. The timelapse storage check is gated in the device
 // layer, which also sees support_timelapse in status.
@@ -150,8 +150,9 @@ bool command_supported(const OrcaDeviceCapabilities& capabilities, const std::st
 }
 
 // A stored name from the project's name, or else the local file's, ending in `ending`. A printer may
-// refuse a name with whitespace, ';', '#', '*' or '\', and '/' would make a folder, so each becomes '_'
-// (OPCP 07, Upload name). Must be a pure function of params, so that an upload and its start agree.
+// refuse to start a name with whitespace, ';', '#', '*' or '\' (OPCP 07, The gcodes root), and '/' would
+// make a folder, so each becomes '_'. Must be a pure function of params, so that an upload and its start
+// agree.
 std::string stored_name(const PrintParams& params, const std::string& local_path, const char* ending)
 {
     std::string name = params.project_name.empty() ? fs::path(local_path).filename().string() :
@@ -204,8 +205,8 @@ std::string http_origin_from_lan_ws(const std::string& ws_url)
 }
 
 // Number for a request this agent numbers itself, such as print.gcode_file. These draw from the same
-// process-wide counter as every other command, so the number stays in the 20000-29999 band the
-// protocol reserves for this app; the Cloud relay drops a sequence_id that is not 1-16 digits.
+// process-wide counter as every other command, so the number stays in the 20000-29999 band by which
+// this app knows the replies to its own; the Cloud relay drops a sequence_id that is not 1-16 digits.
 std::string next_command_sequence_id()
 {
     return std::to_string(PrinterSequenceIds::shared().next());
@@ -1031,7 +1032,7 @@ struct RelayErrorReply
 
 // Whether a printer's message can be placed as OPCP defines it: one known namespace (OPCP 03, Envelope),
 // and in a status report a msg of 0 or 1, which says whether it is a full snapshot or a diff (OPCP 04,
-// Full snapshots and diffs). Any other report is dropped whole, since a client cannot tell which
+// print.push_status). Any other report is dropped whole, since a client cannot tell which
 // command it carries or what to merge it into. A message that is not a JSON object is left to the
 // device layer, which repairs bad UTF-8 before it reads one.
 bool readable_report(const nlohmann::json& envelope)
@@ -1728,7 +1729,7 @@ void OrcaPrinterAgent::emit_connect_sequence(const std::string& dev_id,
                                              std::function<void(const std::string&)> request)
 {
     subscribe(dev_id);
-    // The ids are the ones OPCP's handshake gives these three requests: 20002 to 20004.
+    // OPCP leaves the ids to the client; these are the ones its handshake shows, 20002 to 20004.
     // Neither pushing.start nor pushing.stop is sent: a printer reports to every
     // subscriber by itself, and through the Cloud the two are reserved for the Cloud.
     request(build_pushall(seq(2)));
@@ -2545,9 +2546,10 @@ void log_file_request_failure(const char* request, const OrcaFileApiAnswer& answ
                                << " error=" << answer.error << " body=" << answer.body.substr(0, 256);
 }
 
-// What a failed upload request returns: a refusal the user can act on has a code of its own (OPCP 07,
-// Errors of the file API), anything else is a failed upload. A 409 refuses the upload with the code
-// PRINTER_BUSY when a job is loaded, and otherwise (like a 410) means the upload is stale.
+// What a failed upload request returns: a refusal the user can act on, by its HTTP status (OPCP 07, File
+// commands and transfers), has a code of its own, anything else is a failed upload. OPCP answers 409 both
+// to an upload refused while a job is loaded and to a stale one, and has no code word to tell them apart:
+// a body that names PRINTER_BUSY is read as the first, any other 409 (like a 410) as the second.
 int upload_failure_code(const OrcaFileApiAnswer& answer)
 {
     // The printer may name the cause in {"error":{"code","message"}}; log it, never the whole body,
@@ -2845,8 +2847,8 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
         update_fn(PrintingStageUpload, 0, "Uploading...");
 
     // A job needs room on the printer, and an unknown free space fails closed, as for a printer
-    // without room. The connectivity check's 16 bytes go without it (OPCP 07, Connectivity check
-    // upload): that check also runs for a printer added by address, before any session exists.
+    // without room. The 16 bytes of the connectivity check (OPCP 07, Connectivity check upload) go
+    // without it, since that check also runs for a printer added by address, before any session exists.
     if (!is_connectivity_check(params)) {
         std::uint64_t free_bytes = 0;
         if (!read_free_space(params.dev_id, free_bytes, update_fn, cancel_fn)) {
@@ -3430,7 +3432,7 @@ int OrcaPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, Prin
 }
 
 // A file of the running job's project, which the printer serves from the archive the job runs from, so it
-// needs neither the project's path nor the whole archive (OPCP 07, Files of the running project).
+// needs neither the project's path nor the whole archive (OPCP 07, Files of the current project).
 int OrcaPrinterAgent::read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
 {
     const int result = dispatch_file_request(dev_id, "/files/project_file?file_rel_path=" + Http::url_encode(rel_path),
@@ -3944,8 +3946,8 @@ std::string OrcaPrinterAgent::stored_file_name(const PrintParams& params) const
 }
 
 // Starts a file that lives on the printer: one plate of a sliced project with print.project_file, or a
-// plain G-code with print.gcode_file, the legacy form (OPCP 07, Starting a print). The acknowledgement
-// and the job's progress arrive as print.push_status, which the GUI already reads.
+// plain G-code with print.gcode_file (OPCP 07, Starting a print). The job's progress arrives as
+// print.push_status, which the GUI already reads.
 
 int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {

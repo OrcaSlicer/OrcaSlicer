@@ -102,8 +102,8 @@ inline bool printer_supports_per_print_mapping(const MachineObject* obj)
 }
 
 // Whether an OPCP start carries the print dialog's mapping even when the user picked no slot: the
-// printer reports a box and takes a mapping (OPCP 06, What the Slicer sends).
-// Otherwise the start goes unmapped and the tool numbers decide.
+// printer reports a box and takes a mapping. Otherwise the start goes unmapped and the tool numbers
+// decide (OPCP 06, Per-print filament mapping).
 inline bool sends_automatic_filament_mapping(MachineObject* obj)
 {
     return obj && obj->printer_uses_filament_mapping() && obj->HasAms() && printer_supports_per_print_mapping(obj);
@@ -144,9 +144,9 @@ enum class MappingSendError {
 
 // Applies the send-time mapping policy and normalizes ams_mapping2 in place.
 // Agents that do not speak filament_mapping keep their legacy payload untouched.
-// An OPCP start carries the mapping the print dialog shows, automatic or picked
-// (OPCP 06, What the Slicer sends): one entry per used filament, never a map that
-// covers only some of them, and nothing to a printer with no box. When the printer
+// An OPCP start carries the mapping the print dialog shows, automatic or picked:
+// one entry per used filament, never a map that covers only some of them
+// (OPCP 06, Mapping rules), and nothing to a printer with no box. When the printer
 // does not take a mapping, an automatic mapping is dropped and the start goes
 // unmapped, while a slot the user picked is refused rather than silently dropped.
 // `has_user_selection` says whether the user picked a different slot for at least

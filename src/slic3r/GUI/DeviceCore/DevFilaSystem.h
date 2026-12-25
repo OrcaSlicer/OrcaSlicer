@@ -318,9 +318,8 @@ public:
     std::optional<DryFanStatus> GetFan2Status() const { return m_dry_fan2_status; }
     std::optional<std::vector<CannotDryReason>> GetCannotDryReason() const { return m_dry_cannot_reasons; }
     std::optional<DrySettings> GetDrySettings() const { return m_dry_settings; };
-    // Whether Stop is offered for the unit's drying. An OPCP unit's drying stops while it checks,
-    // dries or has failed (OPCP 06, print.ams_filament_drying); every other unit's whenever it is not
-    // off or cooling down.
+    // Whether Stop is offered for the unit's drying: an OPCP unit's while it checks, dries or has failed
+    // (its dry_status, OPCP 06, Units), every other unit's whenever it is not off or cooling down.
     bool CanStopDrying(const MachineObject* obj) const;
 
     // The hardware serial an OPCP printer's topology gives the unit, empty when it has none. The

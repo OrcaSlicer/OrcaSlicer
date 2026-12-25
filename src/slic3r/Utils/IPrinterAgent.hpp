@@ -190,7 +190,7 @@ struct PrinterPrivateTransportState {
 };
 
 // The printer storage a file call reads: the G-code files the printer prints from, or the timelapse
-// videos it records, which a client only reads and saves (OPCP 07, Timelapse).
+// videos it records, which a client lists, downloads and deletes (OPCP 07, Timelapse).
 enum class PrinterFileRoot { GCodes, Timelapse };
 
 struct PrinterFileEntry {
@@ -626,7 +626,7 @@ public:
 
     /**
      * Whether the printer accepts `paths`, several files in one files.delete or files.metadata
-     * request (OPCP 07, support_files_batch).
+     * request (OPCP 04, Capability flags: support_files_batch).
      */
     virtual bool supports_files_batch(const std::string& dev_id) const
     {

@@ -102,7 +102,7 @@ public:
     // The slot mapping a calibration print sends, one entry per calibrated filament in order. A
     // Bambu printer takes each slot's {ams_id, slot_id}. An OPCP start also names the tool that
     // prints each filament, and carries no mapping to a printer that reports no box, where the tool
-    // numbers decide (OPCP 06, What the Slicer sends).
+    // numbers decide (OPCP 06, Per-print filament mapping).
     static std::string calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos);
 
 private:

@@ -41,7 +41,7 @@ using boost::asio::ip::tcp;
 
 // The Cloud closes a camera viewer socket that sends nothing for 180 s, and the
 // signalling socket is otherwise silent once ICE has finished, so the channel
-// sends the OPCP keepalive at the browsers' cadence. The Cloud matches the
+// sends the Cloud's keepalive at the browsers' cadence. The Cloud matches the
 // text byte for byte.
 static constexpr std::chrono::seconds KEEPALIVE_INTERVAL{30};
 static constexpr std::string_view KEEPALIVE_MESSAGE = R"({"type":"ping"})";
@@ -311,9 +311,9 @@ void OrcaCloudSignalingChannel::send_offer(std::string sdp)
 
 void OrcaCloudSignalingChannel::send_ice(std::string candidate, std::string mid)
 {
-    // OPCP takes a viewer's candidate only as an RTCIceCandidateInit object, the
-    // form browsers produce with RTCIceCandidate.toJSON(); the Cloud forwards it
-    // to the printer unchanged.
+    // The Cloud takes a viewer's candidate only as an RTCIceCandidateInit object, the
+    // form browsers produce with RTCIceCandidate.toJSON(), and forwards it to the
+    // printer unchanged.
     send_json(nlohmann::json{{"type", "webrtc.ice"},
                              {"candidate", {{"candidate", std::move(candidate)}, {"sdpMid", std::move(mid)}}}}
                   .dump());
@@ -440,7 +440,7 @@ void OrcaCloudSignalingChannel::run_sessions()
             refreshed = false;
         if (end.unauthorized) {
             // Refusals no retry can fix end the camera only. It doesn't sign the user out: the
-            // Slicer's own requests recover the sign-in, or not, under its usual policy.
+            // app's own requests recover the sign-in, or not, under its usual policy.
             if (refreshed) {
                 unavailable(CameraUnavailableReason::SignInRefused, "OrcaCloud refused the refreshed sign-in");
                 return;

@@ -1074,8 +1074,8 @@ private:
 
 } // namespace
 
-// An OPCP printer starts a stored file as it is, with no job options (OPCP 07, Starting a print), so it is
-// started here rather than through the print dialog, whose options the printer would ignore. A sliced
+// A stored file of an OPCP printer is started as it is, from here rather than through the print dialog: the
+// start carries no job options, so the printer prints by its own settings (OPCP 07, Job options). A sliced
 // project starts one of the plates it holds G-code for, which the printer lists in the file's metadata;
 // a plain G-code starts whole.
 void MediaFilePanel::printStoredFile(size_t index)

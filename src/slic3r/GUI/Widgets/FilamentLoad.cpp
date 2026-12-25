@@ -90,9 +90,9 @@ void FilamentLoad::SetupSteps(MachineObject* obj_, bool has_fila_to_switch)
     m_filament_unload_steps->DeleteAllItems();
     m_filament_vt_load_steps->DeleteAllItems();
 
-    // Without ams.cfs, the steps OPCP lists for each kind of change in the order they run: a load
-    // from a box into a tool that holds filament, one into an empty tool, a load from a spool holder,
-    // and an unload.
+    // Without ams.cfs, the usual steps of each kind of change, by OPCP's codes (OPCP 04, Filament change
+    // progress), in the order they run: a load from a box into a tool that holds filament, one into an
+    // empty tool, a load from a spool holder, and an unload.
     std::vector<int> load_steps     = has_fila_to_switch ? std::vector<int>{0x02, 0x03, 0x04, 0x05, 0x07} : std::vector<int>{0x02, 0x05, 0x07};
     std::vector<int> vt_load_steps  = {0x02, 0x05, 0x06, 0x07};
     std::vector<int> unload_steps   = {0x02, 0x03, 0x04};

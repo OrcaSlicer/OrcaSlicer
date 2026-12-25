@@ -7,7 +7,8 @@ behaves toward a Printer: what it sends and when, how it reads what comes back, 
 works to, and where it departs from the specification.
 
 Three documents divide the subject. OPCP, in the `docs/OPCP/` submodule, states what any Printer and any
-client must do on the wire; this document links its rules instead of restating them. The printer-agent
+Client must do on the wire; this document links its rules instead of restating them. OrcaSlicer is one such
+Client, and how it uses what OPCP leaves open is described here and not there. The printer-agent
 framework (agent selection, the discovery shared by all agents, the device record, device ownership,
 model identity, the device layer's send funnel, camera playback) is in
 [Printer agents](printer-agent.md). The capture log that records the agent's traffic is in
@@ -67,7 +68,7 @@ printer again, so a network with no Printer sees a search about once a minute ra
 
 Between rounds the agent also listens on port 1900, joined to `239.255.255.250`, for `ssdp:alive`
 announcements, which still arrive on a network that drops this computer's outbound search. OPCP does not
-ask a Slicer to listen for them; an announcement is read like an answer, and the same printer is
+ask a Client to listen for them; an announcement is read like an answer, and the same printer is
 reported from announcements at most once a minute. When another program holds port 1900, the agent only
 searches.
 
@@ -82,7 +83,7 @@ Headers are matched by name without case, on LF or CRLF lines, with values trimm
 wins, an empty value counts as absent, and the status line is not checked. Only the first 4096 bytes of a
 datagram are read, and a printer is recorded at most once per round.
 
-The answer is the whole identity ([Search response](../OPCP/opcp/01-discovery.md#search-response-printer--slicer)):
+The answer is the whole identity ([Search response](../OPCP/opcp/01-discovery.md#search-response-printer--client)):
 the device id from the `USN`, the name from `DEVICE-NAME.ORCASLICER.ORG` and the model from
 `MODEL-ID.ORCASLICER.ORG`. The agent sends the printer no request before it connects. The host in
 `LOCATION` is ignored, because it is often an mDNS name the HTTP client cannot resolve; the printer is
@@ -205,12 +206,12 @@ rule above is all it uses to tell a Printer is gone.
 
 Apart from the PINGRESP deadline, the session notices a dead link only through a socket event; it sets no
 read timeout after the CONNACK. The keep-alive requests run on the device layer's 5 s refresh
-tick and only while the user is signed in to the printer's cloud provider; a Slicer whose user is not
-signed in sends nothing after the connect sequence but PINGREQs, and only the Printer's own messages keep
-it shown as connected. Every inbound message counts as a sign of life. A Printer that has sent a full
-snapshot reads offline at once, without waiting out the 30 s, when it publishes `event.client.disconnected`
-or its LAN session drops: the Device tab, and the *Update* tab's caption, show it offline at once, and its
-next message brings it back ([Keep-alive and liveness](../OPCP/opcp/02-lan-connection.md#keep-alive-and-liveness)).
+tick and only while the user is signed in to the printer's cloud provider; while the user is not signed in,
+OrcaSlicer sends nothing after the connect sequence but PINGREQs, and only the Printer's own messages keep
+it shown as connected. Every inbound message counts as a sign of life, except a `files` reply and
+`event.client.disconnected`. A Printer that has sent a full snapshot reads offline at once, without waiting out
+the 30 s, when it publishes `event.client.disconnected` or its LAN session drops: the Device tab, and the
+*Update* tab's caption, show it offline at once, and its next message brings it back ([Keep-alive and liveness](../OPCP/opcp/02-lan-connection.md#keep-alive-and-liveness)).
 
 ### Losing and ending a session
 
@@ -252,7 +253,7 @@ and wraps ([Message and command flow](printer-agent.md#message-and-command-flow)
 print starts and manifest requests draw from the same counter; only the three connect requests
 keep fixed ids. The agent does not wait for replies to ordinary commands and retries none of them; it
 follows their effect in the status reports
-([Ordering and timeouts](../OPCP/opcp/03-message-envelope.md#ordering-and-timeouts)).
+([Outcome after the reply](../OPCP/opcp/03-message-envelope.md#outcome-after-the-reply)).
 
 ### Typed commands the agent overrides
 
@@ -275,9 +276,9 @@ reports a printer reached through the Cloud, it leaves the connect requests to t
 
 ### What the agent sends and when
 
-The table gives, for each OPCP command, whether OrcaSlicer sends it to an Orca printer and what makes it
-do so. "Manifest" is the capability manifest's `capabilities.flags`, "status" is `push_status`; which
-place each flag is read from is in [Capability flags](#capability-flags). The protocol's own gate of each
+The table gives, for each OPCP command and for a few commands that OPCP does not define, whether OrcaSlicer
+sends it to an Orca printer and what makes it do so. "Manifest" is the capability manifest's
+`capabilities.flags`, "status" is `push_status`; which place each flag is read from is in [Capability flags](#capability-flags). The protocol's own gate of each
 command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 
 | Command | Sent | When |
@@ -419,10 +420,12 @@ reply to the app's own commands, those whose `sequence_id` is in the app's band
   another page, and closing it sends no `system.uiop`.
 - A refused `system.print_cache_set` or `system.set_door_stat` puts its switch back, since no status field
   reports either setting. A camera setting's switch takes a reply's value only from a successful reply.
-- `-19` with the `reason` "unsupported command", which a Printer gives a command it does not implement
-  ([Malformed requests](../OPCP/opcp/03-message-envelope.md#malformed-requests)), records the command for
-  the session. The controls that only an OPCP Printer is offered then hide instead of telling the refusal:
-  *Emergency stop* and *Motors off*, and the *Storage* tab's folder and move actions and its
+- `-19` with the `reason` "unsupported command" records the command for the session as one the Printer does
+  not implement. OPCP gives such a command `-19` ([Unknown fields and forward
+  compatibility](../OPCP/opcp/03-message-envelope.md#unknown-fields-and-forward-compatibility)) but no
+  `reason` of its own, so OrcaSlicer goes by the wording that Printers use, and a refusal worded otherwise
+  counts as an ordinary one. The controls that only an OPCP Printer is offered then hide instead of telling
+  the refusal: *Emergency stop* and *Motors off*, and the *Storage* tab's folder and move actions and its
   *History* view. The *Console* stays, to show what the Printer prints, and takes no more input. A command
   that a manifest flag offers is not hidden this way: the flag decides, and a refusal of it is told like any
   other. Any other `-19` is an ordinary refusal, since a Printer that implements a command may still refuse
@@ -445,7 +448,7 @@ The agent processes each message from either session before forwarding it to the
 A message the agent cannot place is dropped before these steps: one that carries more than one of OPCP's
 namespaces, since nothing tells which command it answers, and a `push_status` without an integer `msg` of 0
 or 1, since nothing tells what to merge it into ([Envelope](../OPCP/opcp/03-message-envelope.md#envelope),
-[Full snapshots and diffs](../OPCP/opcp/04-status-reporting.md#full-snapshots-and-diffs)). A message that is
+[`print.push_status`](../OPCP/opcp/04-status-reporting.md#printpush_status)). A message that is
 not a JSON object goes on to the device layer, which repairs bad UTF-8 before it reads one.
 
 Messages are handed to the device layer on the UI thread. LAN messages from a session that has since been
@@ -455,8 +458,8 @@ replaced are dropped.
 OPCP only: an agent whose printer speaks something else has converted the message before ([Message and command
 flow](printer-agent.md#message-and-command-flow)). The units, tools and nozzles have parsers of their own
 (`DevFilaSystemParser::ParseOpcp`, `ExtderSystemParser::ParseOpcp`, `DevNozzleSystemParser::ParseOpcp`),
-described in [Multi-extruder and multi-AMS device control](multi-extruder-ams.md). Fields OPCP does not
-define, Bambu's packed `home_flag`, `cfg`, `fun`, `aux` and `stat` among them, are ignored.
+described in [Multi-extruder and multi-AMS device control](multi-extruder-ams.md). Bambu's packed
+`home_flag`, `cfg`, `fun`, `aux` and `stat`, which OPCP does not define, are ignored.
 
 ### The merged status document
 
@@ -529,18 +532,18 @@ document on every report
   Printer's `reason`.
 
 The device page, the send and print dialogs and the calibration pages treat a printer as ready once it
-has sent a full snapshot and an `info.get_version` reply with at least one module
-([Initial synchronisation](../OPCP/opcp/04-status-reporting.md#initial-synchronisation)). An
-`info.get_version` reply replaces the module list; a module whose `sw_ver` is empty, or a module other than
-`ota` and `xm` without `sn`, makes the device layer request the version again. A reply with a negative
-`result` ends that and keeps the list the Printer gave before, so a Printer that once reported its modules
-stays ready ([Version reporting](../OPCP/opcp/04-status-reporting.md#version-reporting-infoget_version)).
+has sent a full snapshot and an `info.get_version` reply with at least one module, the answers to two of the
+[handshake](../OPCP/opcp/02-lan-connection.md#handshake) requests. An `info.get_version` reply replaces the
+module list ([Version reporting](../OPCP/opcp/04-status-reporting.md#version-reporting-infoget_version)). A
+module whose `sw_ver` is empty makes the device layer request the version again, and so does a module other
+than `ota` and `xm` without `sn`, which OPCP leaves optional. A reply with a negative `result` ends that and
+keeps the list the Printer gave before, so a Printer that once reported its modules stays ready.
 
 ### Temperatures, lights and parts
 
 - The chamber temperature is shown once status has carried `chamber_temper`
   ([Temperatures](../OPCP/opcp/04-status-reporting.md#temperatures)).
-- `lights_report` lists every light the Printer has ([Fans, speed and
+- `lights_report` lists every light the Printer reports ([Fans, speed and
   lights](../OPCP/opcp/04-status-reporting.md#fans-speed-and-lights)). The lamp switch is shown only while it
   lists `chamber_light`, and reads that light's `mode`; a status without the list, or with a list that
   leaves `chamber_light` out, has no chamber light to switch, and the light reads off. A toggle sets
@@ -594,7 +597,7 @@ and `PRE_FLASH_FAIL`, and for a nonzero `err_code` while the status is not `UPGR
 that reports only `dis_state` leaves the status stale
 ([Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). Retrying a failed update
 sends `upgrade.upgrade_confirm` again, since a Printer updates only to the version it offers. The agent
-never sends a firmware image or URL: a Printer fetches its own update. Beside the printer and its
+never sends a firmware image or URL, which no OPCP message carries. Beside the printer and its
 accessories, the tab lists every other module the Printer marks `visible`, under its display name or the
 name it reports it by ([`info.get_version`](../OPCP/opcp/05-commands.md#infoget_version)).
 
@@ -602,8 +605,9 @@ name it reports it by ([`info.get_version`](../OPCP/opcp/05-commands.md#infoget_
 
 ### Gating and lifetime
 
-The agent keeps one manifest per device and gates commands on its flags in `capabilities.flags`, as OPCP's
-[Command gating](../OPCP/opcp/04-status-reporting.md#command-gating) states: `support_fms` for the feeder
+The agent keeps one manifest per device and gates commands on its flags in `capabilities.flags`, by the
+[gates](../OPCP/opcp/04-status-reporting.md#command-gating) of OPCP's
+[command summary](../OPCP/opcp/05-commands.md#summary): `support_fms` for the feeder
 commands (`print.ams_change_filament`, `print.ams_control`, `print.ams_user_setting`, `print.ams_get_rfid`,
 `print.auto_stop_ams_dry`), `support_filament_slots` for `print.ams_filament_setting`,
 `support_filament_mapping` for `filament_mapping` on a print start, `support_remote_dry` for
@@ -644,9 +648,9 @@ file requests ([Message and command flow](printer-agent.md#message-and-command-f
 The device layer reads the flags of [Capability flags](../OPCP/opcp/04-status-reporting.md#capability-flags)
 from two places, and each writes the device's flags when it is parsed: the manifest's `capabilities.flags`
 when a usable manifest arrives, and the `support_*` fields of the merged status document on every report. A
-manifest is sent whole, so each usable one replaces every flag the device layer takes from a manifest, and a
-flag it leaves out or sends as `null` reads `false` ([Capability
-reporting](../OPCP/opcp/04-status-reporting.md#capability-reporting-infoget_capabilities)). The status fields
+manifest is sent whole, so each usable one replaces every flag the device layer takes from a manifest
+([Manifest lifetime](../OPCP/opcp/04-status-reporting.md#manifest-lifetime)), and a flag it leaves out or
+sends as `null`, which OPCP calls unknown, reads `false`. The status fields
 of the merged document are read again right after it, so a flag present in both the manifest and `push_status`
 ends up with the `push_status` value, as a gate that takes either expects
 ([Summary](../OPCP/opcp/05-commands.md#summary)). In status an absent or `null` flag keeps the value the
@@ -716,7 +720,7 @@ An extension adds data, capabilities or commands of its own under a single name
   implementation to read state and send actions. `command_opcp_extension()` checks the name, action
   and manifest listing before sending.
 - A `system.ext_cmd` reply repeats the extension's `name` and `action` and carries the extension's own
-  result fields. Replies are matched to the Slicer's own pending requests by `sequence_id`; the pending
+  result fields. Replies are matched to OrcaSlicer's own pending requests by `sequence_id`; the pending
   request names the extension and action, so a malformed echo cannot move the reply to another extension.
   Replies are kept apart from status state: a success reply does not update extension state; only
   `print.push_status` does.
@@ -765,11 +769,11 @@ tool, not a lane, so a slot no tool holds has Unload disabled with a message and
 ([`print.ams_change_filament`](../OPCP/opcp/06-filament.md#printams_change_filament--load-or-unload)).
 
 The step panel reads the loading tool's `star` for both the slot it loads and whether it unloads. It lists
-the steps the Printer gives in `ams.cfs`, each an `ams_status` sub code from `0x02` to `0x08`, or, while it
-gives none, the steps OPCP lists for the kind of change that runs: a load into a tool that holds filament,
-one into an empty tool, a load from a spool holder, or an unload, whose page is headed "Unloading"
-([The `ams` object](../OPCP/opcp/06-filament.md#the-ams-object)). Each step carries the name OPCP gives its
-code, and the panel marks the one the current sub names; `0x09`, a step the Printer cannot see, keeps the
+the steps the Printer gives in `ams.cfs`, each an `ams_status` sub code from `0x02` to `0x08`
+([The `ams` object](../OPCP/opcp/06-filament.md#the-ams-object)), or, while it gives none, a list of its own
+for the kind of change that runs: a load into a tool that holds filament, one into an empty tool, a load from
+a spool holder, or an unload, whose page is headed "Unloading". Each step is labelled by what OPCP says its
+code means, and the panel marks the one the current sub names; `0x09`, a step the Printer cannot tell, keeps the
 step last shown, and an `ams_status` whose main code is neither 0 nor 1 names no change
 ([Filament change progress](../OPCP/opcp/04-status-reporting.md#filament-change-progress)). While a change
 runs and the manifest reports `support_fms`, the panel offers *Stop*, `print.ams_control` `abort`, and while
@@ -778,8 +782,8 @@ the Printer waits at `0x06` for the user to see the filament come out, *Done*, w
 
 A tool whose `snow` has slot `0xFF` holds no slot, whatever unit its high byte names, and the page draws its
 empty road on its own spool holder; the unit it held before, its `spre`, keeps no road unless another tool
-still holds one of its slots ([Active slot](../OPCP/opcp/06-filament.md#active-slot)). A tag read names the
-slot by its pair. Its button shows only on a unit whose topology entry has `rfid` `true` while the manifest
+still holds one of its slots ([Tool status](../OPCP/opcp/04-status-reporting.md#tool-status)). A tag read
+names the slot by its pair. Its button shows only on a unit whose topology entry has `rfid` `true` while the manifest
 reports `support_fms`. The page does not judge whether the lane can be read: a Printer that cannot read it
 refuses with its reason, which the page shows ([Replies and refusals](#replies-and-refusals)). The slot's spinner follows its tray's `rfid_state`.
 
@@ -864,8 +868,9 @@ is left out.
 
 The Calibration dialog sends `print.calibration` and recognises a run by the job file (`auto_cali_for_user`)
 without requiring `stg`/`stg_cur`, and reads it as done when `gcode_state` changes to `FINISH` while the job
-is the calibration's own file, since `gcode_state` is an OPCP Printer's only stage
-([`print.calibration`](../OPCP/opcp/05-commands.md#printcalibration)).
+is the calibration's own file ([`print.calibration`](../OPCP/opcp/05-commands.md#printcalibration)), since
+`gcode_state` alone carries the state of a job
+([Print state machine](../OPCP/opcp/04-status-reporting.md#print-state-machine)).
 
 The flow-dynamics and flow-ratio wizards key an OPCP box slot by its pair, `(ams_id << 8) | slot_id`, and a
 spool holder by its own id, as the sidebar's filament list does. A calibration request names each slot by
@@ -912,13 +917,14 @@ are listed under the Device tab's slot labels, in one grid whatever the tool cou
 
 ### A LAN print
 
-A print from the Prepare page to a LAN printer runs a connectivity check, then the upload, then the
-start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job)):
+A print from the Prepare page to a LAN printer is OPCP's upload and start ([A LAN print
+job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job)), with two checks of OrcaSlicer's own before them:
 
 1. **Connectivity check.** The agent uploads a 16-byte file named `verify_job.gcode` through the same
-   path as a real upload and leaves it on the Printer. The same check runs before a store-only send and
-   when the user re-enters a printer's address from the print or send dialogs. It reads no free space,
-   so it needs no session and also runs for a printer added by address.
+   path as a real upload and leaves it on the Printer ([Connectivity check
+   upload](../OPCP/opcp/07-files-and-print-jobs.md#connectivity-check-upload)). The same check runs before a
+   store-only send and when the user re-enters a printer's address from the print or send dialogs. It reads no
+   free space, so it needs no session and also runs for a printer added by address.
 2. **Space.** `files.space` on the printer's LAN session must answer success with an unsigned
    `free_bytes` at least the file's size, or the job fails without uploading
    ([Free space](../OPCP/opcp/07-files-and-print-jobs.md#free-space)). The agent waits up to 30 s for a
@@ -931,8 +937,9 @@ start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job
    can cancel it; progress comes from the bytes sent. Only a `201` from the commit counts as success. A
    commit whose answer is lost or that answers `429`/`503` is sent again, up to three times, waiting
    `Retry-After` (capped at 10 s) or 1 s, and the bytes never are. A file over 1 GiB is refused before
-   connecting. A refusal the user can act on is named in the job's message: a wrong access code (`401`), a
-   busy Printer (`409` with `PRINTER_BUSY`), a file too large (`413`, or over 1 GiB), no room (`507`, or the
+   connecting. A refusal the user can act on is named in the job's message, by its HTTP status: a wrong access
+   code (`401`), a busy Printer (`409` whose body has the code word `PRINTER_BUSY`, which OPCP does not define,
+   as its `error.code` is a number), a file too large (`413`, or over 1 GiB), no room (`507`, or the
    free-space check above), too many requests (`429`), temporarily unavailable (`503`), an expired or
    conflicting upload (`409` without `PRINTER_BUSY`, `410`) and a rejected request (`400`, `404`, `416`);
    the Printer's error code and message go to the log, any other failure is a failed upload
@@ -941,16 +948,18 @@ start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job
    keep-alive, so the session may still be reconnecting when the upload ends; the start then waits for it
    (see [Timers and retries](#timers-and-retries)). A start that was never queued was never sent, so the
    wait cannot start the job twice. The job is reported as sent once the request is published; the reply
-   is not read, and the job's progress comes from status. A second start sent while an earlier one still
-   waits in the firmware is left to the firmware, which runs the first and refuses the second
+   is not read, and the job's progress comes from status. A second start sent before status shows the first
+   changes nothing about it: the Printer refuses the second, or its firmware does
    ([Reply](../OPCP/opcp/07-files-and-print-jobs.md#reply)).
 
 The file uploaded is the sliced project the print dialog exports for the plate, holding that plate's
 G-code under the plate's own number, so the start names `Metadata/plate_<N>.gcode` for plate N. Its name
 on the Printer is the project name with a `.gcode.3mf`, `.3mf` or `.gcode` ending removed, ASCII
 whitespace and `;`, `#`, `*`, `/` and `\` replaced by `_`, `orca_print` when nothing is left, and
-`.gcode.3mf` added; the upload and the start compute it the same way, so the start names exactly the
-stored file ([Upload name](../OPCP/opcp/07-files-and-print-jobs.md#upload-name)). The HTTP requests go to the live
+`.gcode.3mf` added. OPCP leaves the name to the Client; the replaced characters are `/`, which would make a
+folder, and ones for which a Printer may refuse the start ([The `gcodes`
+root](../OPCP/opcp/07-files-and-print-jobs.md#the-gcodes-root)). The upload and the start compute the name the
+same way, so the start names exactly the stored file. The HTTP requests go to the live
 session's host, port and scheme when the session is that printer's, and otherwise to the job's own
 address, without ever turning a TLS session's printer into a plain-HTTP target.
 
@@ -963,8 +972,7 @@ too at 2. The start carries `timelapse`, `auto_bed_leveling`, `extrude_cali_flag
 for the options shown and leaves out the others, so the Printer does as its own settings say for those; the
 choices are kept per printer model, as for a Bambu printer. The agent writes an option only while the latest
 manifest offers it at the value chosen, so the start never carries one the Printer would refuse. A start
-the Printer refuses anyway, `-19` with a reason naming the option, starts nothing and is told like any
-refused start.
+the Printer refuses anyway, with `-19`, starts nothing and is told like any refused start.
 
 When the print records a timelapse, its *Timelapse* option on while the Printer reports `support_timelapse`,
 the print dialog first asks with `camera.ipcam_get_media_info`, the layer count of the plate's G-code and no storage name,
@@ -1354,15 +1362,15 @@ the main thread.
 ## Where the Orca agent departs from OPCP
 
 Each entry is a behaviour of the Orca agent, or of the device layer as the Orca agent uses it, that
-differs from what OPCP specifies or that a Printer has to tolerate to work with OrcaSlicer. Each
-gives what is observable on the wire, its effect, and what a Printer should do about it. An entry is
-removed when the behaviour is fixed. OPCP states only the rules; these entries are OrcaSlicer's.
+differs from what OPCP specifies, or that OPCP allows and a Printer has to tolerate to work with
+OrcaSlicer. Each gives what is observable on the wire, its effect, and what a Printer should do about it. An
+entry is removed when the behaviour is fixed. OPCP states only the rules; these entries are OrcaSlicer's.
 
 ### L-SLICER-01
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
-| The LAN session dials the port of the stored address: the `LOCATION` port of a discovered printer or the port the user typed. Only an address without a port falls back, to the printer preset's print-host port and then 8280. | A Printer that serves its device description or identity page on a port other than 8280 is dialled there for `/mqtt`, and never connects unless it serves `/mqtt` on that port as well. | Serve the device description and the identity page on 8280 and name 8280 in `LOCATION` ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)). |
+| The LAN session dials the port of the stored address: the `LOCATION` port of a discovered printer or the port the user typed. Only an address without a port falls back, to the printer preset's print-host port and then 8280. OPCP allows this. | A Printer that names a port other than 8280 in `LOCATION`, or is added at one, is dialled there for `/mqtt`, and never connects unless it serves `/mqtt` on that port as well. | Serve the identity page on 8280 and name 8280 in `LOCATION` ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)). |
 
 ### L-SLICER-20
 
@@ -1396,8 +1404,8 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
   another client sent in the meantime. It has this computer's time at first, so where the two clocks differ its
   answer can show an earlier time, or stand under another date.
 - A command that the Printer lists with another text shows twice in the console, as it was sent and as it is listed:
-  a Printer cuts a path on its host to the file name. A command that was lost on its way without a refusal stands
-  for the next equal one that another client sends, which then does not show.
+  a Printer keeps the absolute paths of its host out of an entry. A command that was lost on its way without a
+  refusal stands for the next equal one that another client sends, which then does not show.
 - Console entries lost in a diff while later ones arrive are not added afterwards. An answer of more than 2000 lines
   can push out all the others, and if it is too long for a full snapshot, the next one shows those others again.
 - On macOS the console's log goes to its end with each new entry even when the user has scrolled up, since

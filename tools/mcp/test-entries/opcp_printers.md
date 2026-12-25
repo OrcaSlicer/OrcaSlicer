@@ -430,8 +430,8 @@ tab, A1 to A6 for `slot_id` 0 to 5, and picked by that name (see Pressing contro
   extruder_id: 0, curr_temp: 210, tar_temp: 245}`, answered 0. Sampled every 0.2 s, `/status` `ams_status` reads
   the steps 264, 258, 259, 260, 261, 263 in that order (a step may be missed, none out of order), then 0; the step
   panel's title "Filament loading..." shows while they run and hides after; `tools[0]` `{filament: true, slot: {0, 2}}`.
-- Unload: *Unload*: `{ams_id: 0, slot_id: 255, extruder_id: 0, curr_temp: 210, tar_temp: 210}` (an unload's hints
-  are both 210, OPCP 06), answered 0; steps 258, 259, 260, 264, then 0; `tools[0]` `{filament: false, slot: null}`.
+- Unload: *Unload*: `{ams_id: 0, slot_id: 255, extruder_id: 0, curr_temp: 210, tar_temp: 210}` (the app sends 210 for
+  both hints of an unload), answered 0; steps 258, 259, 260, 264, then 0; `tools[0]` `{filament: false, slot: null}`.
 - Tag: `rfid_insert {ams_id: "0", slot_id: "3", type: "PLA", idx: "OFDSrzZ8", color: "0000FF", tmin: "190", tmax:
   "230"}`: A4 reads `rfid_state` `"reading"`, then `{type: "PLA", color: "0000FFFF", rfid_state: "done"}`. A4's
   re-read control, pressed again while a press sends nothing within 3 s (the control ignores a press while it still
@@ -463,8 +463,8 @@ tab, A1 to A6 for `slot_id` 0 to 5, and picked by that name (see Pressing contro
   does not offer it again *(fix in progress, F15)*. Then `speed {value: "1"}`, so the changes below run long
   enough to stall.
 - Stall retried: A2 (PLA) loaded into the empty T0: `{ams_id: 0, slot_id: 1, extruder_id: 0, curr_temp: -1,
-  tar_temp: -1}`: with no slot in the current tool the app lacks one of the two records, so both hints are -1
-  (OPCP 06). While it runs, `change_stall`: `print_error` 117456993; `error_code`
+  tar_temp: -1}`: with no slot in the current tool the app lacks one of the two records, so both hints are -1,
+  which is OPCP 06's "no hint". While it runs, `change_stall`: `print_error` 117456993; `error_code`
   117456993; an error window holds "0700-4061". Escape: `system.uiop` with `err` `"07004061"`, answered 0;
   `error_code` 0. The step panel, opened by its title, *Retry*: `print.ams_control` `{param: "resume"}`, answered
   0; the change ends with `tools[0]` `{filament: true, slot: {0, 1}}`. *Unload*: `tools[0]` empty.
@@ -507,10 +507,10 @@ picked as a person does: its tool's pane by the buttons "T1" to "T5" (T*n* is "T
 - Tool select: the tool selector, a choice of "Toolhead 1" to "Toolhead 5", set to "Toolhead 3":
   `print.select_extruder` `{extruder_index: 2}`, answered 0; `current_tool` 2.
 - Holder unload and load: every tool starts loaded from its own holder. T2's holder (253), *Unload*:
-  `print.ams_change_filament` `{ams_id: 253, slot_id: 255, extruder_id: 2, curr_temp: 210, tar_temp: 210}` (an
-  unload's hints, OPCP 06), answered 0; `tools[2]` `{filament: false, slot: null}`. Picked again, its tool now
+  `print.ams_change_filament` `{ams_id: 253, slot_id: 255, extruder_id: 2, curr_temp: 210, tar_temp: 210}` (the
+  app's hints of an unload), answered 0; `tools[2]` `{filament: false, slot: null}`. Picked again, its tool now
   empty: *Unload* disabled. *Load*: `{ams_id: 253, slot_id: 0, extruder_id: 2, curr_temp: 210, tar_temp: 210}`, both
-  hints from the holder (OPCP 06), answered 0. At
+  hints from the holder, answered 0. At
   `ams_status` 262 the step panel, opened by its title "Filament loading...", offers *Done* and *Retry* (and *Stop*);
   *Done*, pressed within the printer's 20 s wait for it: `print.ams_control` `{param: "done"}`, answered 0. Then
   every tool as deployed.
@@ -579,7 +579,7 @@ picked as a person does: its tool's pane by the buttons "T1" to "T5" (T*n* is "T
   of the shared lamp control.
 - A tool switch refused while busy, and the switch's progress bits: no step makes it deterministic.
 - More than 15 tools: the simulator has none.
-- The load's hints with an empty current tool: both -1 (OPCP 06), which `test_opcp_filament` checks.
+- The load's hints with an empty current tool: both -1, no hint, which `test_opcp_filament` checks.
 - The calibration's stage names as the dialog lists them: `test_opcp_calibration` reads them on the 1T6.
 
 **Strength:** Strong — each tool's state is checked across all five tools, and every load, unload, switch, start
@@ -627,7 +627,8 @@ stored, the failed print's timelapse video, the last print stopped (`FAILED`), t
     option; `value: "true"`: it shows it. The dialog is then closed.
 - Send: `print_start` opens "Send print job"; Timelapse set *On*, Auto Bed Leveling *Auto* and Flow Dynamics
   Calibration *On*, each pressed. The automatic mapping offers the tool's spool holder, so the ABS maps to it and
-  *Send* is enabled. *Send*. Then, in this order, as OPCP's "A LAN print job" gives it:
+  *Send* is enabled. *Send*. Then, in this order, the app's own checks and the upload and start of OPCP 07's "A LAN
+  print job":
   - `camera.ipcam_get_media_info` `{sub_command: "is_timelapse_storage_enough", total_layer: <the plate G-code's
     layer count>}`, answered 0 with `is_enough` true;
   - the connectivity check's upload, with no free-space request before it: the HTTP entries `POST /files/uploads`
