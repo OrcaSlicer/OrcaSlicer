@@ -486,6 +486,15 @@ TEST_CASE("Shape-aware arrangement keeps off obstacles", "[ShapeAwareArrange]")
     params.allow_rotations = true;
     const BoundingBox bed  = bed_mm(150, 150, 0.5);
     ArrangePolygons   fixed;
+    // Run inside each section, so every section asserts.
+    auto keeps_off = [&] {
+        ArrangePolygons items = copies(shaped(l_shape(30, 10), 1.), 24);
+        for (ArrangePolygon &ap : items)
+            ap.height = 30;
+        const Run sa = run(items, bed, params, fixed);
+        CHECK(unarranged(sa.items) == 0);
+        require_valid(sa.items, fixed, box_pts(bed), params);
+    };
     SECTION("a prime tower")
     {
         ArrangePolygon tower = shaped(poly_mm({{100, 100}, {140, 100}, {140, 140}, {100, 140}}));
@@ -493,6 +502,7 @@ TEST_CASE("Shape-aware arrangement keeps off obstacles", "[ShapeAwareArrange]")
         tower.is_virt_object = true;
         tower.is_wipe_tower  = true;
         fixed.push_back(tower);
+        keeps_off();
     }
     SECTION("a compacted prime tower keeps tall objects out of its Y span")
     {
@@ -505,6 +515,7 @@ TEST_CASE("Shape-aware arrangement keeps off obstacles", "[ShapeAwareArrange]")
         params.compacted_tower_growth  = scaled(2.);
         params.clearance_height_to_rod = 20;
         params.clearance_dist_to_rod   = 5;
+        keeps_off();
     }
     SECTION("an exclusion area and a fixed object on plate 2")
     {
@@ -516,13 +527,8 @@ TEST_CASE("Shape-aware arrangement keeps off obstacles", "[ShapeAwareArrange]")
         other.translation    = Point(scaled(70.), scaled(70.));
         other.bed_idx        = 1;
         fixed.push_back(other);
+        keeps_off();
     }
-    ArrangePolygons items = copies(shaped(l_shape(30, 10), 1.), 24);
-    for (ArrangePolygon &ap : items)
-        ap.height = 30;
-    const Run sa = run(items, bed, params, fixed);
-    CHECK(unarranged(sa.items) == 0);
-    require_valid(sa.items, fixed, box_pts(bed), params);
 }
 
 TEST_CASE("Shape-aware arrangement is deterministic, serial or parallel", "[ShapeAwareArrange]")
@@ -1049,24 +1055,26 @@ TEST_CASE("A bed with no room left takes nothing", "[ShapeAwareArrange]")
     ArrangePolygons items      = copies(shaped(l_shape(30, 10), 1.), 3);
     items[1].translation       = Point(scaled(5.), scaled(7.));
     const Polygon   diamond    = poly_mm({{100, 0}, {200, 100}, {100, 200}, {0, 100}});
-    Points          bed;
+    // Run inside each section, so every section asserts.
+    auto takes_nothing = [&](const Points &bed) {
+        const Run r = run(items, bed, params);
+        CHECK(failed);
+        for (size_t i = 0; i < items.size(); ++i)
+            CHECK(r.items[i].translation == items[i].translation);
+        CHECK(shape_aware::fill_bed(items.front(), {}, bed, params).empty());
+        CHECK_FALSE(shape_aware::verify(items, {}, bed, params, shape_aware::defers_bed_shrink(bed, params)).empty());
+    };
     SECTION("a circle smaller than its margin")
     {
         params.bed_shrink_x = params.bed_shrink_y = 150.f;
-        bed                                       = circle_pts(100);
+        takes_nothing(circle_pts(100));
     }
     SECTION("a polygon eroded away")
     {
         params.bed_shrink_x = params.bed_shrink_y = 90.f;
-        bed                                       = diamond.points;
+        takes_nothing(diamond.points);
     }
-    SECTION("points on a line") { bed = {Point(0, 0), Point(scaled(50.), 0), Point(scaled(100.), 0), Point(scaled(200.), 0)}; }
-    const Run r = run(items, bed, params);
-    CHECK(failed);
-    for (size_t i = 0; i < items.size(); ++i)
-        CHECK(r.items[i].translation == items[i].translation);
-    CHECK(shape_aware::fill_bed(items.front(), {}, bed, params).empty());
-    CHECK_FALSE(shape_aware::verify(items, {}, bed, params, shape_aware::defers_bed_shrink(bed, params)).empty());
+    SECTION("points on a line") { takes_nothing({Point(0, 0), Point(scaled(50.), 0), Point(scaled(100.), 0), Point(scaled(200.), 0)}); }
 }
 
 TEST_CASE("A bed or margin that is no usable size is refused before any arranger runs", "[ShapeAwareArrange]")

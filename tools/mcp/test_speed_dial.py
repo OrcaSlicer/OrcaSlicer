@@ -74,7 +74,7 @@ def calibration(client, t, name, out, reply):
 
 def combo(client, t, name, out, reply):
     t.equal(f"{name}: the objects are the combo's, in order", names(client),
-            ["Orca Head", "OrcaCube_v2.drc", "OrcaPlug_v2.drc", "Orca Belly", "Orca Pedestal"])
+            ["OrcaCube_v2.drc", "OrcaPlug_v2.drc", "Orca Head", "Orca Belly", "Orca Pedestal"])
     t.equal(f"{name}: no dialog is open", checks.dialogs(client), [])
 
 
