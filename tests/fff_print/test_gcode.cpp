@@ -1562,11 +1562,20 @@ TEST_CASE("A hotend rack printer flushes only a hotend that held another filamen
 
 TEST_CASE("A hotend rack printer prints a layer hotend by hotend", "[GCode][Rack]")
 {
-    // Four filaments on two hotends. The flush volumes are lowest between filaments of different hotends, so
-    // ordering a layer by the least flush alone goes back to a hotend it already put back on the rack.
+    // A manual nozzle map puts filaments 0 and 2 on one hotend and 1 and 3 on the other. The flush volumes are lowest
+    // between filaments of different hotends, so ordering a layer by the least flush alone goes back to a hotend it
+    // already put back on the rack.
     DynamicPrintConfig config = Test::multifilament_config(4, {
         { "enable_prime_tower", 0 },
         { "extruder_max_nozzle_count", "2" },
+        { "extruder_nozzle_count", "2" },
+        { "extruder_nozzle_slot", "0,1" },
+        { "extruder_nozzle_diameter", "0.4,0.4" },
+        { "extruder_nozzle_volume_type", "Standard,Standard" },
+        { "filament_map_mode", "Nozzle Manual" },
+        { "filament_map", "1,1,1,1" },
+        { "filament_volume_map", "0,0,0,0" },
+        { "filament_nozzle_map", "0,1,0,1" },
         { "flush_volumes_matrix", "0,10,500,10, 10,0,10,500, 500,10,0,10, 10,500,10,0" },
         { "flush_multiplier", "1" },
         { "layer_change_gcode", "; LAYER\n" },
@@ -1581,6 +1590,11 @@ TEST_CASE("A hotend rack printer prints a layer hotend by hotend", "[GCode][Rack
         {{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 3 }}, {{ "extruder", 4 }}};
     Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
     std::istringstream gcode(Test::gcode(print));
+    const auto group = print.get_layered_nozzle_group_result();
+    REQUIRE(group);
+    REQUIRE(group->are_filaments_same_nozzle(0, 2));
+    REQUIRE(group->are_filaments_same_nozzle(1, 3));
+    REQUIRE_FALSE(group->are_filaments_same_nozzle(0, 1));
 
     // The hotend of each filament change, per layer.
     std::vector<std::vector<int>> layers;
