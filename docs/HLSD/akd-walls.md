@@ -121,6 +121,10 @@ calm:
   widths cross, and the wall has two junctions there, one for each width. At a corner flatter than 40 degrees that
   crossing is too far away, so the width returns to nominal over one spacing after the thin part, as it does on a
   rounded or straight side.
+- At an outer corner that crossing is only half the narrow width away from one of the sides, so the round end of the wider
+  line would stick out of the part. The outer wall changes to the narrow width a little before the corner instead, where the
+  round end touches both sides. Inner walls keep the change at the corner: their ends only reach into the wall around them,
+  which helps to fill the corner.
 - Where a thin part leans, one of its sides ends before the other. The walls of that side still run on beyond the corner
   before they turn, by the depth of all the walls, so those facing them stay wide until there or up to their own corner.
 - In the joint of thin parts, as where two bars cross, the sides are further apart than in the parts. Straight sides there

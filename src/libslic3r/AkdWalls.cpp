@@ -847,8 +847,8 @@ public:
                 const Point &prev  = contour.points[(i + n - 1) % n];
                 const Point &point = contour.points[i];
                 const Point &next  = contour.points[(i + 1) % n];
-                const auto [width, at_step] = nearest(point);
-                const bool ambiguous = at_step || left_normal(prev, point).dot(left_normal(point, next)) < facing_cos;
+                const auto [width, unsure] = nearest(point, next - point);
+                const bool ambiguous = unsure || left_normal(prev, point).dot(left_normal(point, next)) < facing_cos;
                 const auto of_edge   = [&, width = width](const Point &other, double direction) {
                     return ambiguous || (other - point).cast<double>().norm() > m_nominal ? beside(point, other, direction, width) : width; };
                 out.push_back(of_edge(prev, -1.), of_edge(next, 1.));
@@ -870,13 +870,14 @@ private:
         return m_line_widths[idx].begin + std::clamp(t, 0., 1.) * (m_line_widths[idx].end - m_line_widths[idx].begin);
     }
 
-    // The width at the nearest side, and whether another one is as near there.
-    std::pair<double, bool> nearest(const Point &point) const
+    // The width at the nearest side, and whether another one is as near there or the centerline does not run along it.
+    std::pair<double, bool> nearest(const Point &point, const Vec2crd &direction) const
     {
         const size_t idx = std::get<1>(m_distancer.distance_from_lines_extra<false>(point));
         const Vec2d  v   = m_lines[idx].vector().cast<double>();
         const double t   = (point - m_lines[idx].a).cast<double>().dot(v) / std::max(1., v.squaredNorm());
-        return { width_on(idx, t), (t <= 0. && m_line_widths[idx].step_before) || (t >= 1. && m_line_widths[idx].step_after) };
+        return { width_on(idx, t), (t <= 0. && m_line_widths[idx].step_before) || (t >= 1. && m_line_widths[idx].step_after) ||
+                                   v.normalized().dot(direction.cast<double>().normalized()) < facing_cos };
     }
 
     // The width of an edge of the centerline next to its end, from the side it runs along, which at a corner may not be the nearest.
@@ -958,15 +959,38 @@ ExtrusionLine closed_wall(const Polygon &centerline, size_t depth, const std::ve
     return line;
 }
 
-// Simplifies a wall without moving the corners where its width changes.
-void simplify_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
+// Where a wall changes its width at an outer corner, the round end of the wider line would stick out, so it ends before the corner.
+void shorten_wider_line(std::vector<ExtrusionJunction> &before, std::vector<ExtrusionJunction> &after)
+{
+    const Point  corner = before.back().p;
+    const Vec2d  in = (corner - before[before.size() - 2].p).cast<double>(), on = (after[1].p - corner).cast<double>();
+    // The part is on the right.
+    const double turn = cross2(on.normalized(), in.normalized());
+    if (turn <= 0.)
+        return;
+    const double excess  = 0.5 * double(before.back().w - after.front().w);
+    const bool   narrows = excess > 0.;
+    // The other end of a single edge may have to move too.
+    const double reach   = narrows ? (before.size() > 2 ? 1. : 0.5) * in.norm() : (after.size() > 2 ? 1. : 0.5) * on.norm();
+    const Point  end     = corner + ((narrows ? in : on).normalized() * (narrows ? -1. : 1.) * std::min(std::abs(excess) / turn, reach)).cast<coord_t>();
+    if (narrows) {
+        before.back().p = end;
+        after.insert(after.begin(), ExtrusionJunction(end, after.front().w, coord_t(after.front().perimeter_index)));
+    } else {
+        after.front().p = end;
+        before.emplace_back(end, before.back().w, coord_t(before.back().perimeter_index));
+    }
+}
+
+// Simplifies a wall without moving the corners where its width changes, and gives those their final shape.
+void finish_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
 {
     const auto changes = [](const ExtrusionJunction &a, const ExtrusionJunction &b) { return a.p == b.p && a.w != b.w; };
     if (! changes(wall.junctions.back(), wall.junctions.front())) {
         wall.simplify(segment, deviation, Arachne::meshfix_maximum_extrusion_area_deviation());
         return;
     }
-    std::vector<ExtrusionJunction> junctions;
+    std::vector<std::vector<ExtrusionJunction>> pieces;
     for (auto begin = wall.junctions.begin(); begin != wall.junctions.end();) {
         auto end = std::adjacent_find(begin, wall.junctions.end(), changes);
         if (end != wall.junctions.end())
@@ -974,9 +998,16 @@ void simplify_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
         ExtrusionLine piece(wall.inset_idx, false);
         piece.junctions.assign(begin, end);
         piece.simplify(segment, deviation, Arachne::meshfix_maximum_extrusion_area_deviation());
-        append(junctions, std::move(piece.junctions));
+        pieces.emplace_back(std::move(piece.junctions));
         begin = end;
     }
+    // An inner wall sticks out into the wall around it only, which helps to fill the corner.
+    if (wall.inset_idx == 0)
+        for (size_t i = 0; i < pieces.size(); ++i)
+            shorten_wider_line(pieces[i], pieces[(i + 1) % pieces.size()]);
+    std::vector<ExtrusionJunction> junctions;
+    for (std::vector<ExtrusionJunction> &piece : pieces)
+        append(junctions, std::move(piece));
     // Clipping the wall against the layer below drops points that coincide. Lines this short are not extruded.
     for (size_t i = 1; i + 1 < junctions.size(); ++i)
         if (changes(junctions[i - 1], junctions[i]))
@@ -1443,7 +1474,7 @@ AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
                 const int64_t deviation = int64_t(Slic3r::sqr(scaled<double>(0.0025)));
                 const int64_t segment   = int64_t(width.nominal) * int64_t(width.nominal);
                 for (ExtrusionLine &wall : walls)
-                    simplify_wall(wall, segment, deviation);
+                    finish_wall(wall, segment, deviation);
                 append(lines, std::move(walls));
             }
         }

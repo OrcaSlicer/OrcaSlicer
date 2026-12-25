@@ -338,6 +338,26 @@ TEST_CASE("AKD walls change their width at the corner where a thin part ends", "
     CHECK(area_mm2(intersection_ex(walls.inner_area, above)) < 0.02);
 }
 
+TEST_CASE("AKD outer walls of two widths stay inside the part at their corner", "[AkdWalls]")
+{
+    // A bar as thick as two wide walls. The step at its end is short, so the wall along the end is narrow. It may lean.
+    const double lean = GENERATE(0., 0.3, -0.3);
+    CAPTURE(lean);
+    const ExPolygons part{ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(8. - lean, 0.), Point::new_scale(8. + lean, 1.55),
+                                       Point::new_scale(7.4 + lean, 1.55), Point::new_scale(7.4, 1.1), Point::new_scale(0., 1.1) }) };
+    const AkdWalls walls = generate_akd_walls(part, akd_params(2));
+    coord_t widest = 0, narrowest = scaled<coord_t>(1.);
+    for_each_wall(walls, [&](const Arachne::ExtrusionLine &line) {
+        for (const Arachne::ExtrusionJunction &junction : line.junctions) {
+            widest    = std::max(widest, junction.w);
+            narrowest = std::min(narrowest, junction.w);
+        }
+    });
+    CHECK(widest - narrowest > scaled<coord_t>(0.15));
+    // Leaning back, the step gets a line of its own.
+    CHECK(area_mm2(intersection_ex(diff_ex(printed(walls), part), ExPolygons{ ExPolygon(box(0., -1., 9., 1.1)) })) < 0.005);
+}
+
 TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWalls]")
 {
     AkdWallsParams params = akd_params(2);
