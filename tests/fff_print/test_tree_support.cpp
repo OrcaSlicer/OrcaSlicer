@@ -509,7 +509,7 @@ TriangleMesh sloped_wing_mesh()
 {
     TriangleMesh post = make_cube(4, 4, 6);
     TriangleMesh wing = make_cube(30, 12, 1.5);
-    wing.rotate_y(float(-25. * M_PI / 180.)); // rises along +X
+    wing.rotate_y(float(-25. * PI / 180.)); // rises along +X
     // The wing overlaps the post rather than resting on it; a coplanar join slices ambiguously.
     wing.translate(1.f, -4.f, 5.5f);
     TriangleMesh mesh = post;
