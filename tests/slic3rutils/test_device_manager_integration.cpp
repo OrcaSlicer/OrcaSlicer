@@ -3834,8 +3834,7 @@ TEST_CASE("A lane that reaches no reported tool is neither loaded nor synced", "
     StatusRig rig;
     MachineObject& object = *rig.object;
     // A printer with 17 tools reports tool 0 alone; unit 0's lane 1 reaches tool 16 only, which takes
-    // no load from the Slicer, unit 1 names no tool at all, and unit 2, behind a switch, reaches tools
-    // 16 and 0.
+    // no load, unit 1 names no tool at all, and unit 2, behind a switch, reaches tools 16 and 0.
     json topology = opcp_topology({{0, 2, {"T0", "T16"}}, {1, 2, {}}, {2, 2, {"T16", "T0"}}}, 17);
     topology["material_units"][0]["lane_feeds"] = json::array({"T0", "T16"});
     json tools = opcp_tools(1);
@@ -3968,7 +3967,7 @@ TEST_CASE("An empty tool's 65535 does not hold tool 0's spool holder", "[DeviceM
 
 TEST_CASE("An OPCP printer keeps its access code when a get_access_code reply passes by", "[DeviceManager][OPCP]")
 {
-    // OPCP has no system.get_access_code, and the Slicer never asks for it: a reply on the report
+    // OPCP has no system.get_access_code, and the app never asks for it: a reply on the report
     // topic answers another client.
     StatusRig rig;
     REQUIRE(rig.object->parse_json("lan", R"({"system":{"command":"get_access_code","sequence_id":"7","access_code":"other-code"}})") == 0);

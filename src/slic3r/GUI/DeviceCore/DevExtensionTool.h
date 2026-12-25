@@ -62,7 +62,7 @@ private:
 class DevExtensionToolParser
 {
 public:
-    // Native OPCP device.extension_modules[].
+    // Reads device.extension_modules[], which OPCP does not define.
     static void ParseOpcp(const nlohmann::json& extension_modules, std::weak_ptr<DevExtensionTool> extension_tool);
 };
 

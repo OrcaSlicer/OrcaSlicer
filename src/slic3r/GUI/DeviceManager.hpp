@@ -458,9 +458,9 @@ public:
     // (support_fms) and the unit's topology entry has rfid true. No spool holder qualifies (OPCP 06,
     // print.ams_get_rfid).
     [[nodiscard]] bool          opcp_unit_reads_tags(int ams_id) const;
-    // The curr_temp and tar_temp hints of a load of the slot, each the midpoint of a slot's nozzle
-    // range: from a spool holder both its own, from a box slot the current tool's slot and the target;
-    // both -1 when a slot they come from has no range (OPCP 06, print.ams_change_filament).
+    // The curr_temp and tar_temp hints of a load of the slot (OPCP 06, print.ams_change_filament), each
+    // the midpoint of a slot's nozzle range: from a spool holder both its own, from a box slot the
+    // current tool's slot and the target; both -1, no hint, when a slot they come from has no range.
     [[nodiscard]] std::pair<int, int> opcp_load_temp_hints(int ams_id, int slot_id);
 
     /*online*/
@@ -980,10 +980,10 @@ public:
     int command_get_version(bool with_retry = true);
     int command_request_push_all(bool request_now = false);
     // A new session of the printer's transport starts its status stream anew. An OPCP printer's diffs
-    // merge only into a full snapshot of the same session, which the session's pushall brings, so the
-    // stored copy is dropped (OPCP 04, Full snapshots and diffs); another printer keeps it. The commands
-    // the printer answered "unsupported command" are offered again, since a new session may be
-    // another firmware's.
+    // merge into the full snapshot before them (OPCP 04, Full snapshots and diffs), and those sent between
+    // two sessions are lost, so the stored copy is dropped and the session's pushall brings a new one;
+    // another printer keeps it. The commands the printer answered "unsupported command" are offered
+    // again, since a new session may be another firmware's.
     void start_status_session();
     int command_clean_print_error(std::string task_id, uint32_t print_error);
     int command_clean_print_error_uiop(uint32_t print_error);
@@ -1412,7 +1412,7 @@ private:
     // fall through over the retained tools for the rest of that status.
     bool m_tools_block_rejected = false;
     // OPCP extensions: the latest manifest's entries, the live state merged from status, the
-    // replies to the Slicer's own system.ext_cmd requests, and those requests by sequence id.
+    // replies to this app's own system.ext_cmd requests, and those requests by sequence id.
     std::map<std::string, nlohmann::json> m_opcp_extension_capabilities;
     json_diff                              m_opcp_extension_state;
     std::map<int, OpcpExtensionRequest>    m_opcp_extension_requests;

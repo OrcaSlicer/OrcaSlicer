@@ -29,7 +29,7 @@ forwards the original report payload, and it adapts only a few typed commands.
 On the wire, `OrcaPrinterAgent` speaks the Orca Printing Communication Protocol (OPCP), the protocol
 OrcaSlicer, printers and the OrcaCloud gateway use with each other. The agent speaks it with a printer
 directly on the LAN, and with the OrcaCloud gateway, over the MQTT connection `OrcaCloudServiceAgent`
-owns, when it reaches a printer through OrcaCloud. The protocol's specification, JSON Schemas and
+owns, when it reaches a printer through OrcaCloud. The protocol's specification, JSON Schema and
 conformance traces are in `docs/OPCP/`, a git submodule of
 [OrcaSlicer/OPCP](https://github.com/OrcaSlicer/OPCP) that follows its `main` branch. Run
 `git submodule update --init docs/OPCP` to check it out, and `git submodule update --remote docs/OPCP`

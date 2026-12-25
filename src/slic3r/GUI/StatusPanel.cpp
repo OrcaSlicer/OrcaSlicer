@@ -4881,7 +4881,7 @@ void StatusPanel::axis_ctrl_z(float distance)
     if (!obj)
         return;
     // The printer refuses to jog an axis it has not homed, so Z is checked first, as X and Y
-    // are (OPCP 04, Homed axes).
+    // are (OPCP 05, print.xyz_ctrl).
     if (!check_axis_z_at_home(obj))
         return;
     // The buttons move the part their label names, and `distance` is the bed's move: up lowers Z. The
@@ -5089,8 +5089,8 @@ void StatusPanel::on_ams_load_curr()
             extruder_id = dialog.GetExtruderID();
         }
 
-        // A load names its slot, slot 0 for a spool holder, with the temperature hints derived from
-        // the slot records (OPCP 06, print.ams_change_filament).
+        // A load names its slot, slot 0 for a spool holder, with the two temperature hints (OPCP 06,
+        // print.ams_change_filament), which opcp_load_temp_hints() derives from the slot records.
         if (curr_ams_id.empty() || curr_can_id.empty())
             return;
         const int ams_id  = std::atoi(curr_ams_id.c_str());
@@ -5327,9 +5327,9 @@ void StatusPanel::on_ams_refresh_rfid(wxCommandEvent &event)
             return;
         }
 
-        // Only a unit that reads tags is asked to, whatever its lanes feed: a printer that cannot
-        // read a lane that feeds a tool refuses with its reason, which the Device tab shows (OPCP
-        // 06, print.ams_get_rfid).
+        // Only a unit that reads tags is asked to (OPCP 06, print.ams_get_rfid), whatever its lanes
+        // feed: a printer that cannot read a lane that feeds a tool refuses, and the Device tab shows
+        // its reason.
         if (!obj->opcp_unit_reads_tags(std::atoi(curr_ams_id.c_str())))
             return;
 
@@ -5621,7 +5621,7 @@ void StatusPanel::on_nozzle_selected(wxCommandEvent &event)
             return;
         }
 
-        // A printer that takes no tool switch from the Slicer is offered none.
+        // A printer that takes no tool switch from this app is offered none.
         if (!obj->offers_tool_switch()) {
             if (indexed_selector)
                 m_generic_nozzle_selector->SetSelection(current_selection);
@@ -6100,7 +6100,7 @@ void StatusPanel::update_tool_roads(MachineObject* obj)
     const auto draw = [this, obj](const DevExtder& ext, int ext_id) {
         DevAmsSlotInfo now = ext.GetSlotNow();
         // A tool with nothing loaded reports 65535 whatever its number, slot 0xFF under tool 0's
-        // spool holder (OPCP 06, Active slot). Its road is drawn on its own spool holder, 255 - its id,
+        // spool holder (OPCP 04, Tool status). Its road is drawn on its own spool holder, 255 - its id,
         // so an empty tool never clears the road of a tool that feeds from tool 0's holder.
         if (now.slot_id == "255") {
             now.ams_id = std::to_string(VIRTUAL_TRAY_MAIN_ID - ext.GetExtId());

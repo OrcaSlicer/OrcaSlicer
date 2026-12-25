@@ -149,7 +149,7 @@ public:
     void  ClearRackNozzles() { m_rack_nozzles.clear(); }
 
 public:
-    // Native OPCP live rack state from device.nozzle.racks[].
+    // Live rack state from device.nozzle.racks[], which OPCP does not define.
     void ParseOpcp(const nlohmann::json& nozzle_json);
     // Static physical racks from capabilities.topology.nozzle_racks[].
     void ParseOpcpTopology(const nlohmann::json& topology);

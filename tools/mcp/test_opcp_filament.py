@@ -430,7 +430,8 @@ def stall(orca, name, slot_id, payload, code, err):
 
 
 def stall_retried(orca):
-    # T0 is empty, so the app holds no record of the current tool's slot and sends both hints as -1 (OPCP 06).
+    # T0 is empty, so the app holds no record of the current tool's slot and sends both hints as -1, OPCP 06's
+    # "no hint".
     stall(orca, "load A2 into the empty T0", 1,
           {"ams_id": 0, "slot_id": 1, "extruder_id": 0, "curr_temp": -1, "tar_temp": -1}, 117456993, "07004061")
     check("stall retried: the step panel offers Retry", expand_steps(orca), main_lines(orca, "Retry"))

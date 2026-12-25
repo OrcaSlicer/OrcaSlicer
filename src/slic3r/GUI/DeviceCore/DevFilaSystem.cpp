@@ -864,7 +864,7 @@ void DevFilaSystemParser::ParseOpcpDrying(const json& unit_json, DevAms* curr_am
 }
 
 // A unit's trays: each slot status lists is present, and its id names one of the unit's
-// `lane_count` lanes (OPCP 06, The ams object).
+// `lane_count` lanes (OPCP 06, Units).
 void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, DevAms* curr_ams, const std::string& ams_id,
                                          int lane_count, bool consume_tray_holds)
 {
