@@ -121,8 +121,8 @@
 #include "libslic3r/GCode/Thumbnails.hpp"
 #include "WipeTowerDialog.hpp"
 #include "SmallAreaInfillFlowCompensationDialog.hpp"
+#include "FilamentMapPanel.hpp"
 #include "LaneFeedsDialog.hpp"
-#include "libslic3r/Machine.hpp"
 
 
 #ifdef WIN32
@@ -9395,9 +9395,7 @@ wxSizer* TabPrinter::create_lane_feeds_widget(wxWindow* parent, std::weak_ptr<Co
     btn->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
     btn->Bind(wxEVT_BUTTON, [this, optgroup](wxCommandEvent&) {
         const std::string old_text = m_config->opt_string("lane_feeds");
-        LaneFeedsDialog   dlg(this, LaneFeedsModel(old_text, toolhead_positions(*m_config),
-                                                   default_lane_feeds(*m_config, Machine::from_bambu_flag(m_preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles(),
-                                                                      wxGetApp().plater()->get_partplate_list().get_current_fff_print().takes_filament_mapping())));
+        LaneFeedsDialog   dlg(this, LaneFeedsModel(old_text, toolhead_positions(*m_config), selected_printer_default_lane_feeds()));
         if (dlg.ShowModal() != wxID_OK || dlg.text() == old_text)
             return;
         // Changes the setting as an edit in a text field does, which updates the undo state.
