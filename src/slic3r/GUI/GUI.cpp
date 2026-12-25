@@ -227,6 +227,10 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
                 }
 				config.option<ConfigOptionStrings>(opt_key)->values = values;
 			}
+			else if (const auto* entries = boost::any_cast<std::vector<std::string>>(&value)) {
+				// The editor of a curve kept per nozzle variant sets the entries of all variants at once.
+				config.option<ConfigOptionStrings>(opt_key)->values = *entries;
+			}
 			else{
                 auto vec_new = std::make_unique<ConfigOptionString>(boost::any_cast<std::string>(value));
 				config.option<ConfigOptionStrings>(opt_key)->set_at(vec_new.get(), opt_index, 0);

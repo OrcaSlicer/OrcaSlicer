@@ -1310,8 +1310,22 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     bool has_overhang_speed = config->opt_bool_nullable("enable_overhang_speed", variant_index);
     const wxString overhang_speed_reason = _L("Enable slowing down for overhangs to use this setting.");
-    for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed"})
-        toggle_line(el, has_overhang_speed, variant_index, overhang_speed_reason);
+    // The speed model replaces the five overhang speeds. They are hidden where the model shows (Expert mode), and
+    // shown disabled in the modes that do not show it.
+    const bool has_overhang_speed_model =
+        has_overhang_speed && config->opt_bool_nullable("enable_overhang_speed_model", variant_index);
+    const bool overhang_speed_model_shown = has_overhang_speed_model && wxGetApp().get_mode() >= comExpert;
+    const wxString overhang_speed_model_reason =
+        _L("Disable the overhang speed model, shown in Expert mode, to use this setting.");
+    for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed",
+                    "overhang_4_4_speed"}) {
+        toggle_line(el, has_overhang_speed && !overhang_speed_model_shown, variant_index,
+                    has_overhang_speed ? overhang_speed_model_reason : overhang_speed_reason);
+        toggle_field(el, !has_overhang_speed_model, variant_index, overhang_speed_model_reason);
+    }
+    toggle_line("enable_overhang_speed_model", has_overhang_speed, variant_index, overhang_speed_reason);
+    toggle_line("overhang_speed_model", has_overhang_speed_model, variant_index,
+                has_overhang_speed ? _L("Enable the overhang speed model to edit it.") : overhang_speed_reason);
 
     toggle_line("slowdown_for_curled_perimeters", has_overhang_speed, variant_index, overhang_speed_reason);
     toggle_line("allow_overhang_speedup", has_overhang_speed, variant_index, overhang_speed_reason);

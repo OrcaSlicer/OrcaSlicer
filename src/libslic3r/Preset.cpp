@@ -1416,6 +1416,8 @@ static std::vector<std::string> s_Preset_print_options{
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    "enable_overhang_speed_model",
+    "overhang_speed_model",
     "initial_layer_infill_speed",
     "enable_volumetric_speeds",
     "initial_layer_volumetric_flow",

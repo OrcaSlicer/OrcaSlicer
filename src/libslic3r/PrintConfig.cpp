@@ -2691,6 +2691,32 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
+    def = this->add("enable_overhang_speed_model", coBools);
+    def->label = L("Use speed model");
+    def->full_label = L("Use overhang speed model");
+    def->category = L("Speed");
+    def->tooltip = L("Set the overhang speeds with a curve of speed against overhang instead of the five overhang "
+                     "speed ranges. While the model is empty, the five ranges apply.");
+    def->mode = comExpert;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionBoolsNullable{ false });
+
+    // One model per nozzle variant, each with the points of a curve, as in "10,90%;100,50%".
+    def = this->add("overhang_speed_model", coStrings);
+    def->gui_type = ConfigOptionDef::GUIType::curve;
+    def->label = L("Speed model");
+    def->full_label = L("Overhang speed model");
+    def->category = L("Speed");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% "
+                     "to 100%. It starts at the wall speed at 0% and passes smoothly through its points without "
+                     "overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed "
+                     "after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with "
+                     "Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table "
+                     "in the editor that the button opens.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionStrings{ "" });
+
     def = this->add("bridge_speed", coFloats);
     def->label = L("External");
     def->category = L("Speed");
@@ -11410,6 +11436,8 @@ std::set<std::string> print_options_with_variant = {
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    "enable_overhang_speed_model",
+    "overhang_speed_model", //coStrings
     "slowdown_for_curled_perimeters",
     "allow_overhang_speedup",
     "bridge_speed",
@@ -12179,7 +12207,12 @@ int DynamicPrintConfig::update_values_from_single_to_multi(DynamicPrintConfig& m
                 if (src_opt) {
                     ConfigOptionStrings* opt = this->option<ConfigOptionStrings>(key, true);
 
-                    opt->values = src_opt->values;
+                    // The variant list takes the new layout, while a value of each variant, such as an overhang speed
+                    // model, is this config's own.
+                    if (key == variant_name || opt->empty())
+                        opt->values = src_opt->values;
+                    else
+                        opt->resize(variant_count, opt);
                 }
                 break;
             }
@@ -12383,7 +12416,21 @@ int DynamicPrintConfig::update_values_from_multi_to_multi(DynamicPrintConfig& ne
                 ConfigOptionStrings* opt = this->option<ConfigOptionStrings>(key, true);
 
                 //assert(variant_count == opt->size());
+                const std::vector<std::string> old_values = opt->values;
                 opt->values = src_opt->values;
+                // The variant list takes the new layout. A value of each variant, such as an overhang speed model, is
+                // kept for a new variant from the first old one of that variant with a value, as a switch is kept on.
+                if (key != variant_name)
+                    for (int i = 0; i < new_extruder_count; i++) {
+                        const int new_variant_index = new_variant_indices[i];
+                        if (new_variant_index == -1 || new_variant_index >= (int)opt->values.size())
+                            continue;
+                        for (int idx : extruder_variant_indices[i])
+                            if (idx < (int)old_values.size() && !old_values[idx].empty()) {
+                                opt->values[new_variant_index] = old_values[idx];
+                                break;
+                            }
+                    }
             }
             break;
         }
@@ -12608,6 +12655,29 @@ int DynamicPrintConfig::update_values_from_multi_to_multi_2(const std::vector<st
                     if(has_value)
                         dst_values[dst_idx] = target_value;
                 }
+                opt->values = dst_values;
+                break;
+            }
+            case coStrings:
+            {
+                // A string has no nil to inherit the destination's value with, so a variant this config has no value
+                // of, such as an overhang speed model, takes the destination's one, its first one past its row.
+                ConfigOptionStrings* opt = this->option<ConfigOptionStrings>(key);
+                const auto* dst_opt = dst_config.option<ConfigOptionStrings>(key);
+                if (!dst_opt) {
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
+                        << boost::format(", Line %1%: %2% missing from destination config") % __LINE__ % key;
+                    break;
+                }
+                std::vector<std::string> dst_values = dst_opt->values;
+                const std::string first_value = dst_values.empty() ? std::string() : dst_values.front();
+                dst_values.resize(dst_variant_count, first_value);
+                for (size_t dst_idx = 0; dst_idx < same_variant_indices.size(); ++dst_idx)
+                    for (int idx : same_variant_indices[dst_idx])
+                        if (idx < (int)opt->values.size()) {
+                            dst_values[dst_idx] = opt->values[idx];
+                            break;
+                        }
                 opt->values = dst_values;
                 break;
             }

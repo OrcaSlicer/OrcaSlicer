@@ -97,6 +97,7 @@ add_executable(${_TEST_NAME}_tests
     test_file_url.cpp
     test_small_area_infill_flow_compensation.cpp
     test_hint_notification.cpp
+    test_overhang_speed_model_gui.cpp
     test_gcode_viewer.cpp
     test_imgui_wrapper.cpp
     test_user_manager.cpp

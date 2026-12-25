@@ -5797,6 +5797,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "A beállítás használatához kapcsold be a „Lassítás túlnyúlásoknál” lehetőséget."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "A beállítás használatához kapcsold ki a túlnyúlási sebességmodellt, amely Szakértő módban látható."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Kapcsold be a túlnyúlási sebességmodellt a szerkesztéséhez."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Ez a beállítás nem a globális nyomtatási beállításokban, hanem az objektumbeállításokban érhető el."
 
@@ -16870,6 +16878,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Célsebesség, amikor a fal vonalszélességének 87%-a nincs alátámasztva. 75% és 87% között a sebesség lineárisan interpolálódik az előző vezérlőponttól erre az értékre. Ha a „Lassítás felkunkorodó kerületeknél” ki van kapcsolva, a sebesség a 87%-nál érvényes értéktől a 100%-nál érvényes külső áthidalási sebességig interpolálódik; az áthidalási célsebességet a szerszámút eredeti sebessége korlátozza. Ha be van kapcsolva, ez az érték a teljes 87–100%-os tartományban érvényes, azzal a kivétellel, hogy a falsebességnél nagyobb érték 100%-nál a szerszámút eredeti sebességére esik vissza. A 0 érték ebben a vezérlőpontban a falsebességet használja, a meglévő sebességkorlátok mellett. A szomszédos célsebességek a vezérlőpontok közötti sebességet ettől még módosíthatják. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Sebességmodell használata"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Túlnyúlási sebességmodell használata"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "A túlnyúlási sebességeket az öt túlnyúlási sebességtartomány helyett a sebesség–túlnyúlás görbe adja meg. Amíg a modell üres, az öt tartomány érvényes."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Sebességmodell"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Túlnyúlási sebességmodell"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "A falsebesség görbéje a túlnyúlás függvényében; a túlnyúlás a fal vonalszélességének alá nem támasztott része, 0% és 100% között. A görbe 0%-nál a falsebességről indul, és túllövés nélkül, simán halad át a pontjain. A sebességek mm/s-ban vagy a falsebesség %-ában adhatók meg; ez a külső vagy belső fal sebessége a volumetrikus és az átlapolt varrat korlátai után. A falsebességnél nagyobb sebességgel csak akkor nyomtat gyorsabban, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva. A pontokat a gomb által megnyitott szerkesztőben szerkesztheted grafikonon vagy táblázatban."
 
 # AI Translated
 msgid ""
@@ -39108,6 +39141,10 @@ msgid "Could not write the CSV file."
 msgstr "A CSV-fájl nem írható."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "A vágólap nem olvasható. Lehet, hogy egy másik program használja. Kérlek, próbáld újra."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -39143,6 +39180,46 @@ msgstr "Extrúziós hossz (mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Áramláskorrekciós szorzó"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Sebesség (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Túlnyúlási sebességmodell"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Húzd a pontokat a grafikonon, vagy szerkeszd őket a táblázatban. A 0% túlnyúlás teljesen alátámasztott fal, a 100% a semmi fölött nyomtatott fal."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Betölti a szülő előbeállítás öt túlnyúlási sebességének görbéjét, ezeknek a beállításoknak a fal- és áthidalási sebességével."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "A fúvókaváltozat, amelynek görbéjét a szerkesztő mutatja."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Sebesség mértékegysége"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "A sebességek a falsebesség százalékában vagy mm/s-ban. Váltáskor a pontok átszámolódnak."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Ennek a fúvókaváltozatnak nincs falsebessége, ezért a pontjai nem számolhatók át."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "%1%%%-ig (sraffozva) a szeletelési pontatlanság a teljesen alátámasztott falakon is túlnyúlásnak látszik: az itt megadott sebesség ezeket a falakat is lassítja."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39204,6 +39281,77 @@ msgstr "Üres modell. Nincs áramláskompenzáció."
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Áramláskompenzációs modell: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "A túlnyúlás legfeljebb 100% lehet."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "A túlnyúlásoknak szigorúan növekedniük kell."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "A sebességeknek 0-nál nagyobbnak kell lenniük."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "A sebesség legfeljebb 1000% lehet."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "A sebesség legfeljebb 2000 mm/s lehet."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "Az utolsó túlnyúlásnak 100%-nak kell lennie."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Minden pont egy túlnyúlásból és egy sebességből áll, vesszővel elválasztva."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Az összes sebességet vagy %-ban, vagy mm/s-ban kell megadni."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Túlnyúlási sebességmodell: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Túlnyúlási sebességmodell, %1%. extruder (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "A(z) %1% objektum túlnyúlási sebességmodellje, %2%. extruder (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "A(z) %1% objektum túlnyúlási sebességmodellje: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "Az első pont a falsebesség 0% túlnyúlásnál, és nem módosítható."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "A modell üres. Az öt tartomány túlnyúlási sebességei érvényesek."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -39615,6 +39763,7 @@ msgstr "Túlnyúlás: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Túlnyúlás (%)"
 

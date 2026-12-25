@@ -74,6 +74,13 @@ const t_field& OptionsGroup::build_field(const t_config_option_key& id, const Co
     case ConfigOptionDef::GUIType::printer_agent_select: m_fields.emplace(
             id, PrinterAgentChoice::Create<PrinterAgentChoice>(this->ctrl_parent(), opt, id));
         break;
+    case ConfigOptionDef::GUIType::curve:
+        // A curve saved as one string per nozzle variant; a serialized one keeps its text field.
+        if (opt.gui_flags != "serialized") {
+            m_fields.emplace(id, CurveField::Create<CurveField>(this->ctrl_parent(), opt, id));
+            break;
+        }
+        [[fallthrough]];
     default:
         switch (opt.type) {
             case coFloatOrPercent:
@@ -148,6 +155,11 @@ const t_field& OptionsGroup::build_field(const t_config_option_key& id, const Co
     if (auto plugin_config_field = dynamic_cast<PluginConfigField*>(field.get()))
         if (auto config_group = dynamic_cast<ConfigOptionsGroup*>(this))
             plugin_config_field->set_preset_type(config_group->config_type());
+
+    if (auto curve_field = dynamic_cast<CurveField*>(field.get()))
+        curve_field->set_editor([this](const std::string& opt_id) {
+            if (edit_curve) edit_curve(opt_id);
+        });
 
     // assign function objects for callbacks, etc.
     return field;

@@ -5822,6 +5822,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "이 설정을 사용하려면 '오버행에서 감속'을 활성화하세요."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "이 설정을 사용하려면 전문가 모드에 표시되는 오버행 속도 모델을 비활성화하세요."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "편집하려면 오버행 속도 모델을 활성화하세요."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "이 설정은 전역 출력 설정이 아닌 객체 설정에서 사용할 수 있습니다."
 
@@ -17062,6 +17070,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "벽 선 너비의 87%가 지지되지 않을 때의 목표 속도입니다. 75%에서 87% 사이에서는 이전 제어점에서 이 값까지 속도가 선형 보간됩니다. \"구부러진 둘레에서 감속\"이 비활성화된 경우, 속도는 87%에서의 이 값부터 100%에서의 외부 브릿지 속도까지 보간되며, 이 브릿지 목표 속도는 원래 경로 속도를 넘지 않습니다. 활성화된 경우에는 87%에서 100%까지 전 구간에서 이 값을 사용하지만, 벽 속도보다 높은 값은 100%에서 원래 경로 속도로 돌아갑니다. 0으로 설정하면 이 제어점에서 벽 속도를 사용하며, 기존 속도 제한이 적용됩니다. 제어점 사이의 속도는 인접한 목표 속도에 따라 여전히 달라질 수 있습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "속도 모델 사용"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "오버행 속도 모델 사용"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "다섯 개의 오버행 속도 범위 대신 오버행에 대한 속도 곡선으로 오버행 속도를 설정합니다. 모델이 비어 있는 동안에는 다섯 개의 범위가 적용됩니다."
+
+# AI Translated
+msgid "Speed model"
+msgstr "속도 모델"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "오버행 속도 모델"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "오버행(벽 선 너비 중 지지되지 않는 부분, 0%~100%)에 대한 벽 속도 곡선입니다. 0%에서는 벽 속도로 시작하며, 각 점을 넘어서지 않고 부드럽게 통과합니다. 속도는 mm/s 또는 벽 속도에 대한 %로 지정합니다. 벽 속도는 압출 속도와 스카프 조인트 제한을 적용한 뒤의 외벽 또는 내벽 속도입니다. 벽 속도보다 빠른 속도로 출력되려면 '벽 속도보다 빠른 오버행 속도 허용'이 활성화되어 있어야 합니다. 점은 버튼을 누르면 열리는 편집기의 그래프나 표에서 편집합니다."
 
 # AI Translated
 msgid ""
@@ -39428,6 +39461,10 @@ msgid "Could not write the CSV file."
 msgstr "CSV 파일을 쓸 수 없습니다."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "클립보드를 읽을 수 없습니다. 다른 프로그램이 사용 중일 수 있습니다. 다시 시도하세요."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -39463,6 +39500,46 @@ msgstr "압출 길이(mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "압출량 보정 계수"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "속도 (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "오버행 속도 모델"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "그래프에서 점을 끌거나 표에서 편집하세요. 오버행 0%는 완전히 지지되는 벽이고, 100%는 아무것도 없는 허공 위에 출력되는 벽입니다."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "상위 사전 설정의 다섯 오버행 속도 곡선을 이 설정의 벽 속도와 브릿지 속도로 불러옵니다."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "편집기에 곡선을 표시할 노즐 변형입니다."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "속도 단위"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "속도를 벽 속도에 대한 % 또는 mm/s로 지정합니다. 전환하면 점이 변환됩니다."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "이 노즐 변형에는 벽 속도가 없어 점을 변환할 수 없습니다."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "%1%%%까지(빗금 영역)는 슬라이싱 오차 때문에 완전히 지지되는 벽도 오버행으로 인식됩니다. 이 구간에 속도를 설정하면 해당 벽도 느려집니다."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39524,6 +39601,77 @@ msgstr "모델이 비어 있습니다. 압출량 보상이 적용되지 않습�
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "압출량 보상 모델: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "오버행은 100% 이하여야 합니다."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "오버행은 이전 값보다 커야 합니다."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "속도는 0보다 커야 합니다."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "속도는 1000% 이하여야 합니다."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "속도는 2000 mm/s 이하여야 합니다."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "마지막 오버행은 100%여야 합니다."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "각 점은 오버행과 속도를 쉼표로 구분해 입력해야 합니다."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "속도는 모두 %로 지정하거나 모두 mm/s로 지정해야 합니다."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "오버행 속도 모델: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "오버행 속도 모델, 압출기 %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "객체 %1%의 오버행 속도 모델, 압출기 %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "객체 %1%의 오버행 속도 모델: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "첫 번째 점은 오버행 0%에서의 벽 속도이며 변경할 수 없습니다."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "모델이 비어 있습니다. 다섯 범위의 오버행 속도가 적용됩니다."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -39931,6 +40079,7 @@ msgstr "오버행: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "오버행 (%)"
 

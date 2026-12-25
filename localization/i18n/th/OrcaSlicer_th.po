@@ -5768,6 +5768,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "เปิดใช้งานลดความเร็วสำหรับส่วนยื่นเพื่อใช้การตั้งค่านี้"
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "ปิดใช้งานแบบจำลองความเร็วส่วนยื่น ซึ่งแสดงในโหมดผู้เชี่ยวชาญ เพื่อใช้การตั้งค่านี้"
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "เปิดใช้งานแบบจำลองความเร็วส่วนยื่นเพื่อแก้ไข"
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "การตั้งค่านี้มีให้ในการตั้งค่าของวัตถุ ไม่ใช่ในการตั้งค่าการพิมพ์ส่วนกลาง"
 
@@ -16787,6 +16795,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "ความเร็วเป้าหมายเมื่อ 87% ของความกว้างเส้นผนังไม่มีส่วนรองรับ ระหว่าง 75% ถึง 87% ความเร็วจะถูกประมาณค่าในช่วงแบบเชิงเส้นจากจุดควบคุมก่อนหน้าไปยังค่านี้ เมื่อปิดใช้งาน \"ชะลอความเร็วลงสำหรับขอบเขตที่โค้งงอ\" ความเร็วจะถูกประมาณค่าในช่วงจากค่านี้ที่ 87% ไปยังความเร็วสะพานภายนอกที่ 100% โดยค่าเป้าหมายของสะพานจะถูกจำกัดไม่ให้เกินความเร็วเดิมของเส้นทางเครื่องมือ เมื่อเปิดใช้งาน จะใช้ค่านี้ตลอดช่วง 87% ถึง 100% ยกเว้นค่าที่สูงกว่าความเร็วผนังจะกลับไปใช้ความเร็วเดิมของเส้นทางเครื่องมือที่ 100% ค่า 0 จะใช้ความเร็วผนัง ณ จุดควบคุมนี้ ภายใต้ขีดจำกัดความเร็วที่มีอยู่ ค่าเป้าหมายที่อยู่ติดกันยังคงเปลี่ยนความเร็วระหว่างจุดควบคุมได้ ค่าเปอร์เซ็นต์สัมพันธ์กับความเร็วผนังอ้างอิง ค่าเป้าหมายที่สูงกว่าความเร็วนี้จะทำให้พิมพ์เร็วขึ้นเฉพาะเมื่อเปิดใช้งาน \"อนุญาตความเร็วส่วนยื่นที่สูงกว่าความเร็วผนัง\" เท่านั้น และยังถูกจำกัดโดยอัตราการไหลเชิงปริมาตร การระบายความร้อน และ \"ชะลอความเร็วลงสำหรับขอบเขตที่โค้งงอ\""
+
+# AI Translated
+msgid "Use speed model"
+msgstr "ใช้แบบจำลองความเร็ว"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "ใช้แบบจำลองความเร็วส่วนยื่น"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "กำหนดความเร็วส่วนยื่นด้วยเส้นโค้งของความเร็วเทียบกับส่วนยื่น แทนช่วงความเร็วส่วนยื่นทั้งห้าช่วง ขณะที่แบบจำลองว่างเปล่า จะใช้ห้าช่วงนั้น"
+
+# AI Translated
+msgid "Speed model"
+msgstr "แบบจำลองความเร็ว"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "แบบจำลองความเร็วส่วนยื่น"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "เส้นโค้งของความเร็วผนังเทียบกับส่วนยื่น ซึ่งคือสัดส่วนของความกว้างเส้นผนังที่ไม่มีส่วนรองรับ ตั้งแต่ 0% ถึง 100% เส้นโค้งเริ่มที่ความเร็วผนังเมื่อ 0% และผ่านจุดต่าง ๆ อย่างราบรื่นโดยไม่เกินจุดเหล่านั้น ความเร็วเป็นมม./วินาที หรือเป็น % ของความเร็วผนัง คือความเร็วผนังด้านนอกหรือด้านในหลังจากใช้ขีดจำกัดความเร็วปริมาตรและขีดจำกัดของรอยต่อ Scarf แล้ว ความเร็วที่สูงกว่าความเร็วผนังจะพิมพ์เร็วขึ้นก็ต่อเมื่อเปิดใช้งาน \"อนุญาตความเร็วส่วนยื่นที่สูงกว่าความเร็วผนัง\" แก้ไขจุดได้บนกราฟหรือในตารางในตัวแก้ไขที่เปิดจากปุ่ม"
 
 # AI Translated
 msgid ""
@@ -38920,6 +38953,10 @@ msgid "Could not write the CSV file."
 msgstr "เขียนไฟล์ CSV ไม่ได้"
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "อ่านคลิปบอร์ดไม่ได้ โปรแกรมอื่นอาจกำลังใช้งานอยู่ โปรดลองอีกครั้ง"
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -38957,6 +38994,46 @@ msgstr "ความยาวการอัดรีด (มม.)"
 # Needs human review: Check the mathematical wording for finite values and strictly increasing points.
 msgid "Flow correction factor"
 msgstr "ตัวคูณแก้ไขการไหล"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "ความเร็ว (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "แบบจำลองความเร็วส่วนยื่น"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "ลากจุดบนกราฟหรือแก้ไขในตาราง ส่วนยื่น 0% คือผนังที่มีส่วนรองรับเต็มที่ ส่วนยื่น 100% คือผนังที่พิมพ์เหนือที่ว่าง"
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "โหลดเส้นโค้งของความเร็วส่วนยื่นทั้งห้าของพรีเซ็ตแม่ ที่ความเร็วผนังและความเร็วสะพานของการตั้งค่าเหล่านี้"
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "รุ่นหัวฉีดที่ตัวแก้ไขแสดงเส้นโค้งของมัน"
+
+# AI Translated
+msgid "Speed unit"
+msgstr "หน่วยความเร็ว"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "ความเร็วเป็นเปอร์เซ็นต์ของความเร็วผนังหรือเป็นมม./วินาที การสลับจะแปลงค่าของจุด"
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "หัวฉีดรุ่นนี้ไม่มีความเร็วผนัง จึงแปลงค่าของจุดไม่ได้"
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "ในช่วงส่วนยื่นไม่เกิน %1%%% (บริเวณที่แรเงา) ความคลาดเคลื่อนจากการสไลซ์ทำให้ผนังที่มีส่วนรองรับเต็มที่ถูกอ่านเป็นส่วนยื่นด้วย ความเร็วที่ตั้งไว้ในช่วงนี้จึงทำให้ผนังเหล่านั้นช้าลงเช่นกัน"
 
 # AI Translated
 # Needs human review: Check technical wording and concise UI phrasing.
@@ -39026,6 +39103,77 @@ msgstr "แบบจำลองว่าง จะไม่ชดเชยก�
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "แบบจำลองการชดเชยการไหล: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "ส่วนยื่นต้องไม่เกิน 100%"
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "ส่วนยื่นต้องเพิ่มขึ้นทุกจุด"
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "ความเร็วต้องมากกว่า 0"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "ความเร็วต้องไม่เกิน 1000%"
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "ความเร็วต้องไม่เกิน 2000 มม./วินาที"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "ส่วนยื่นสุดท้ายต้องเป็น 100%"
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "แต่ละจุดต้องเป็นส่วนยื่นและความเร็วที่คั่นด้วยเครื่องหมายจุลภาค"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "ความเร็วทั้งหมดต้องเป็น % หรือเป็นมม./วินาทีทั้งหมด"
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "แบบจำลองความเร็วส่วนยื่น: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "แบบจำลองความเร็วส่วนยื่น ชุดดันเส้น %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "แบบจำลองความเร็วส่วนยื่นของวัตถุ %1% ชุดดันเส้น %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "แบบจำลองความเร็วส่วนยื่นของวัตถุ %1%: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "จุดแรกคือความเร็วผนังเมื่อส่วนยื่น 0% และเปลี่ยนไม่ได้"
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "แบบจำลองว่างเปล่า จะใช้ความเร็วส่วนยื่นของห้าช่วง"
 
 # AI Translated
 #: resources/data/hints.ini: [hint:Precise wall]
@@ -39430,6 +39578,7 @@ msgstr "ส่วนยื่น: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "ส่วนยื่น (%)"
 

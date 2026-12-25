@@ -57,6 +57,7 @@
 #include "Time.hpp"
 #include "GCode/ExtrusionProcessor.hpp"
 #include "GCode/OverhangMetadata.hpp"
+#include "GCode/OverhangSpeedModel.hpp"
 #include <Eigen/Geometry>
 #include <Shiny/ShinyMacros.h>
 #include <algorithm>
@@ -10221,8 +10222,46 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             if (slow_curled_perimeters && path.role() != erBridgeInfill)
                 dynamic_overhang_speeds.values.back() = dynamic_overhang_speeds.values[4];
 
+            // ORCA: The overhang speed model replaces the five overhang speeds where it is on and has points. Its
+            // samples are close enough together to be followed linearly, from the path speed at 0%, as with the 0-10%
+            // speed, to its point at 100%. That point speeds walls up like the others, and bridge infill keeps the
+            // bridge speed there.
+            const OverhangSpeedCurves::Samples *speed_model = nullptr;
+            if (NOZZLE_CONFIG(enable_overhang_speed) && NOZZLE_CONFIG(enable_overhang_speed_model) &&
+                !NOZZLE_CONFIG(overhang_speed_model).empty()) {
+                speed_model = &m_overhang_speed_curves.samples(NOZZLE_CONFIG(overhang_speed_model), ref_speed);
+                if (speed_model->points.size() < 2)
+                    speed_model = nullptr;
+            }
+            // ORCA: The overhang a supported wall can read, as its contours are simplified. The curve editor shades
+            // it, so the overhang speed model applies as drawn from 0%. A path speed other than the wall speed is not
+            // drawn: the ramp from it starts beyond the error, as with the 0-10% speed, and reaches the curve at its
+            // first sample beyond it.
+            const bool   drawn_from_zero = speed_model != nullptr && std::abs(speed - ref_speed) <= EPSILON;
+            const double contour_error   = drawn_from_zero ? 0. :
+                overhang_contour_error(m_config.resolution.value,
+                                       m_config.wall_generator.value == PerimeterGeneratorType::Arachne,
+                                       m_config.wall_maximum_deviation.value);
             const double mild_overhang_speed = NOZZLE_CONFIG(overhang_0_4_speed).get_abs_value(ref_speed);
-            if (NOZZLE_CONFIG(enable_overhang_speed) && mild_overhang_speed >= 0.5) {
+            if (speed_model != nullptr) {
+                const bool percent = speed_model->unit == OverhangSpeedUnit::Percent;
+                overhang_overlap_levels.values.clear();
+                dynamic_overhang_speeds.values.clear();
+                const double ramp_start = 100. * contour_error / path.width; // % of the line width
+                for (const auto &[overhang, model_speed] : speed_model->points) {
+                    if (overhang > 0. && overhang <= ramp_start && overhang < 100.)
+                        continue;
+                    overhang_overlap_levels.values.push_back(100. - overhang);
+                    // The estimator rounds speeds to whole mm/s, and one below 0.5mm/s would be written as a feed
+                    // rate of 0, which firmware such as Klipper rejects; the curve's speeds start at 1mm/s.
+                    const FloatOrPercent point{model_speed, percent};
+                    dynamic_overhang_speeds.values.push_back(point.get_abs_value(ref_speed) < 1. ?
+                                                                 FloatOrPercent{1., false} : point);
+                }
+                dynamic_overhang_speeds.values.front() = FloatOrPercent{speed, false};
+                if (path.role() == erBridgeInfill)
+                    dynamic_overhang_speeds.values.back() = FloatOrPercent{FEATURE_SPEED(bridge, _mm3_per_mm), false};
+            } else if (NOZZLE_CONFIG(enable_overhang_speed) && mild_overhang_speed >= 0.5) {
                 // Anchor 0% to the actual path speed (including resonance avoidance and small
                 // perimeter limits), while percentage settings still resolve against ref_speed.
                 dynamic_overhang_speeds.values.front() = FloatOrPercent{mild_overhang_speed, false};
@@ -10245,18 +10284,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 sloped == nullptr && std::abs(speed - ref_speed) <= EPSILON;
             const double volumetric_speed = max_volumetric_speed > 0 ? max_volumetric_speed / _mm3_per_mm :
                                                                         std::numeric_limits<double>::infinity();
-            // ORCA: A wall and the contours of the layer below it are simplified separately: the wall by the
-            // resolution, or by Arachne within the maximum wall deviation if that is larger, and the contours when
-            // slicing by 0.0025mm (see params_base.resolution in PrintObjectSlice.cpp). Slicing skips that at the
-            // finest resolutions, where the 0.0025mm still counts as a small margin, as the tooltip says.
-            double wall_error = m_config.resolution.value;
-            if (m_config.wall_generator.value == PerimeterGeneratorType::Arachne)
-                wall_error = std::max(wall_error, m_config.wall_maximum_deviation.value);
-            const double contour_error = wall_error + 0.0025;
 
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
-                allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
+                allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error),
+                speed_model != nullptr);
             if (!NOZZLE_CONFIG(enable_overhang_speed))
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;

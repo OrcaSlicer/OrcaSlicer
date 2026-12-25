@@ -5715,6 +5715,14 @@ msgstr "Bu ayarı kullanmak için diğer akış oranlarını ayarlamayı etkinle
 msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Bu ayarı kullanmak için çıkıntılarda yavaşlamayı etkinleştirin."
 
+# AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "Bu ayarı kullanmak için Uzman modunda görünen çıkıntı hızı modelini devre dışı bırakın."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Düzenlemek için çıkıntı hızı modelini etkinleştirin."
+
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Bu ayar genel baskı ayarlarında değil, nesne ayarlarında bulunur."
 
@@ -16696,6 +16704,31 @@ msgstr "%75–100"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Duvar çizgi genişliğinin %87'si desteklenmediğinde hedef hız. %75 ile %87 arasında hız, önceki kontrol noktasından bu değere doğrusal olarak interpole edilir. “Kıvrılmış dış duvarlarda hızı düşür” devre dışıyken hız, %87'deki bu değerden %100'deki dış köprü hızına interpole edilir; köprü hedefi orijinal yol hızıyla sınırlıdır. Etkinken bu değer %87 ile %100 arasındaki aralığın tamamında kullanılır; ancak duvar hızının üzerindeki bir değer %100'de orijinal yol hızına geri döner. 0 değeri, bu kontrol noktasında mevcut hız sınırlarına tabi olarak duvar hızını kullanır. Komşu hedefler kontrol noktaları arasındaki hızı yine de değiştirebilir. Yüzde değerleri referans duvar hızına göredir. Bu hızın üzerindeki hedefler yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırma sağlar; bu da hacimsel akış, soğutma ve “Kıvrılmış dış duvarlarda hızı düşür” ayarıyla sınırlıdır."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Hız modelini kullan"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Çıkıntı hızı modelini kullan"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "Çıkıntı hızlarını, beş çıkıntı hızı aralığı yerine hızın çıkıntıya göre değişen bir eğrisiyle ayarlayın. Model boşken beş aralık geçerlidir."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Hız modeli"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Çıkıntı hızı modeli"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Duvar hızının çıkıntıya göre eğrisi. Çıkıntı, duvar çizgi genişliğinin desteklenmeyen kısmıdır (%0 ile %100 arası). Eğri %0'da duvar hızıyla başlar ve noktalarından aşmadan, yumuşakça geçer. Hızlar mm/s veya duvar hızının yüzdesi olarak girilir; duvar hızı, hacimsel ve eğik birleşimli dikiş sınırları uygulandıktan sonraki dış veya iç duvar hızıdır. Duvar hızından yüksek hızlar, yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırılır. Noktalar, düğmenin açtığı düzenleyicide grafik veya tablo üzerinde düzenlenir."
 
 # AI Translated
 msgid ""
@@ -39005,6 +39038,10 @@ msgid "Could not write the CSV file."
 msgstr "CSV dosyası yazılamadı."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Pano okunamadı. Başka bir program panoyu kullanıyor olabilir. Lütfen tekrar deneyin."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -39040,6 +39077,46 @@ msgstr "Ekstrüzyon boyu (mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Akış düzeltme kats."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Hız (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Çıkıntı hızı modeli"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Noktaları grafik üzerinde sürükleyin veya tabloda düzenleyin. %0 çıkıntı tamamen desteklenen duvardır, %100 ise hiçbir şeyin üzerine yazdırılmayan, havadaki duvardır."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Üst ön ayarın beş çıkıntı hızının eğrisini, bu ayarların duvar ve köprü hızlarında yükler."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "Düzenleyicinin eğrisini gösterdiği nozul varyantı."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Hız birimi"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "Hızlar duvar hızının yüzdesi veya mm/s olarak. Geçiş yapmak noktaları dönüştürür."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Bu nozul varyantının duvar hızı yok, bu yüzden noktaları dönüştürülemez."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "%%%1% değerine kadar (taralı bölge), dilimleme hatası tam desteklenen duvarlarda da çıkıntı olarak algılanır: bu aralıkta ayarlanan bir hız bu duvarları da yavaşlatır."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39101,6 +39178,77 @@ msgstr "Model boş. Akış telafisi uygulanmayacak."
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Akış telafisi modeli: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "Çıkıntılar en fazla %100 olmalıdır."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "Her çıkıntı bir öncekinden büyük olmalıdır."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "Hızlar 0'dan büyük olmalıdır."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "Hızlar en fazla %1000 olmalıdır."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "Hızlar en fazla 2000 mm/s olmalıdır."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "Son çıkıntı %100 olmalıdır."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Her nokta, virgülle ayrılmış bir çıkıntı ve bir hızdan oluşmalıdır."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Tüm hızlar % cinsinden veya tümü mm/s cinsinden olmalıdır."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Çıkıntı hızı modeli: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Çıkıntı hızı modeli, %1% numaralı ekstruder (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "%1% nesnesinin çıkıntı hızı modeli, %2% numaralı ekstruder (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "%1% nesnesinin çıkıntı hızı modeli: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "İlk nokta, %0 çıkıntıdaki duvar hızıdır ve değiştirilemez."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "Model boş. Beş aralığın çıkıntı hızları geçerlidir."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -39512,6 +39660,7 @@ msgstr "Çıkıntı: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Çıkıntı (%)"
 

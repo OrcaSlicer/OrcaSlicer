@@ -1554,7 +1554,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "gap_infill_volumetric_flow"
             // Layer::is_perimeter_compatible() groups the walls of regions by these.
             || opt_key == "allow_overhang_speedup"
-            || opt_key == "overhang_0_4_speed") {
+            || opt_key == "overhang_0_4_speed"
+            || opt_key == "enable_overhang_speed_model"
+            || opt_key == "overhang_speed_model") {
             steps.emplace_back(posPerimeters);
         } else if (
             opt_key == "small_area_infill_flow_compensation_model") {

@@ -38,6 +38,7 @@
 #include <chrono>
 #include <optional>
 #include "GCode/GCodeProcessor.hpp"
+#include "GCode/OverhangSpeedModel.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "ExtrusionEntity.hpp"
 #include <math.h>
@@ -2104,6 +2105,54 @@ static StringObjectException validate_range_spiral_vase_regions(const Print &pri
     return {};
 }
 
+// The first nozzle variant of a region whose overhang speed model is on with a saved value that does not read. Which
+// nozzle prints the object is decided only during slicing, so every variant counts. A value the region takes from the
+// process is told apart from one of the object, which the message names. The variant is named where it has a value of
+// its own.
+static StringObjectException overhang_speed_model_error(const PrintRegionConfig &config,
+                                                        const PrintRegionConfig &process, const PrintObject &object)
+{
+    const std::vector<std::string> &variants  = process.print_extruder_variant.values;
+    const std::vector<int>         &extruders = process.print_extruder_id.values;
+    const size_t                    columns   = config.overhang_speed_model.size();
+    for (size_t column = 0; column < columns; ++column) {
+        if (!config.enable_overhang_speed.get_at(column) || !config.enable_overhang_speed_model.get_at(column))
+            continue;
+        const std::string &value  = config.overhang_speed_model.get_at(column);
+        const std::string  reason = overhang_speed_curve_error(value);
+        if (reason.empty())
+            continue;
+        const bool from_process = value == process.overhang_speed_model.get_at(column) &&
+            config.enable_overhang_speed.get_at(column) == process.enable_overhang_speed.get_at(column) &&
+            config.enable_overhang_speed_model.get_at(column) == process.enable_overhang_speed_model.get_at(column);
+        const bool named_variant = columns > 1 && column < variants.size() && column < extruders.size();
+        StringObjectException error;
+        error.opt_key = "overhang_speed_model";
+        if (from_process && named_variant)
+            // TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+            // model is invalid.
+            error.string = Slic3r::format(_u8L("Overhang speed model, extruder %1% (%2%): %3%"), extruders[column],
+                                          variants[column], reason);
+        else if (from_process)
+            // TRN %s is the reason the overhang speed model is invalid.
+            error.string = Slic3r::format(_u8L("Overhang speed model: %s"), reason);
+        else {
+            error.object = &object;
+            const std::string &name = object.model_object()->name;
+            if (named_variant)
+                // TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+                // reason the overhang speed model is invalid.
+                error.string = Slic3r::format(_u8L("Overhang speed model of the object %1%, extruder %2% (%3%): %4%"),
+                                              name, extruders[column], variants[column], reason);
+            else
+                // TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+                error.string = Slic3r::format(_u8L("Overhang speed model of the object %1%: %2%"), name, reason);
+        }
+        return error;
+    }
+    return {};
+}
+
 // Precondition: Print::validate() requires the Print::apply() to be called its invocation.
 //BBS: refine seq-print validation logic
 // The exception's own message is just "Errors"; the detail is in the per-object errors,
@@ -2352,6 +2401,14 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             return err;
         }
     }
+
+    // An overhang speed model that does not read would stop slicing at the first wall that uses it.
+    for (const PrintObject *object : m_objects)
+        for (const PrintRegion &region : object->all_regions()) {
+            StringObjectException err = overhang_speed_model_error(region.config(), m_default_region_config, *object);
+            if (!err.string.empty())
+                return err;
+        }
 
     // IDEX/IQEX: block multi-color in non-primary parallel modes when the active
     // configuration can't physically support it (no within-gantry toolchange path

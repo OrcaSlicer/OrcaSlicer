@@ -6038,6 +6038,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "啟用「懸空處降速」後，才能使用此設定。"
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "停用專家模式下顯示的懸空速度模型後，才能使用此設定。"
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "啟用懸空速度模型後才能編輯。"
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "此設定只能在物件設定中修改，全域列印設定中沒有此項。"
 
@@ -17532,6 +17540,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "牆線寬有 87% 未被支撐時的目標速度。在 75% 到 87% 之間，速度會從前一個控制點線性內插到此值。停用「翹邊處降速」時，速度會從 87% 處的此值內插到 100% 處的外部橋接速度；此橋接目標速度不會超過原始路徑速度。啟用時，在 87% 到 100% 的整個範圍內都使用此值，但若此值高於牆速度，則在 100% 處改回原始路徑速度。設為 0 時，會在此控制點使用牆速度，並仍受現有的速度限制。相鄰的目標速度仍可能改變控制點之間的速度。如果以 % 表示，將以牆的參考速度為基準計算。僅在啟用「允許懸空列印速度高於牆速度」時，高於參考速度的目標速度才會加快列印，且仍受體積流量、冷卻與「翹邊處降速」的限制。"
+
+# AI Translated
+msgid "Use speed model"
+msgstr "使用速度模型"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "使用懸空速度模型"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "以速度隨懸空變化的曲線設定懸空速度，取代五個懸空速度範圍。模型為空時，會套用這五個範圍。"
+
+# AI Translated
+msgid "Speed model"
+msgstr "速度模型"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "懸空速度模型"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "牆速度隨懸空（牆線寬中未被支撐的比例，0% 至 100%）變化的曲線。曲線在 0% 處從牆速度開始，平滑地經過各點而不會超出。速度以 mm/s 或牆速度的 % 表示。牆速度是套用體積流量與斜拼接縫限制後的外牆或內牆速度。唯有啟用「允許懸空列印速度高於牆速度」後，高於牆速度的速度才會以更快速度列印。可在按下按鈕開啟的編輯器中，透過圖形或表格編輯各點。"
 
 # AI Translated
 msgid ""
@@ -40291,6 +40324,10 @@ msgid "Could not write the CSV file."
 msgstr "無法寫入 CSV 檔案。"
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "無法讀取剪貼簿。其他程式可能正在使用它，請重試。"
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -40326,6 +40363,46 @@ msgstr "擠出長度（mm）"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "流量修正係數"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "速度 (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "懸空速度模型"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "在圖形上拖曳各點，或在表格中編輯。懸空 0% 為完全受支撐的牆，100% 為懸空列印的牆。"
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "依這些設定的牆速度與橋接速度，載入父預設五個懸空速度對應的曲線。"
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "編輯器中顯示其曲線的噴嘴變體。"
+
+# AI Translated
+msgid "Speed unit"
+msgstr "速度單位"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "速度以牆速度的百分比或 mm/s 表示。切換時會轉換各點。"
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "此噴嘴變體沒有牆速度，無法轉換各點。"
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "%1%%%以內（斜線區域）：切片誤差也會使完全受支撐的牆被判定為懸空，在此範圍設定的速度同樣會使這些牆減速。"
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -40387,6 +40464,77 @@ msgstr "模型為空，將不套用流量補償。"
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "流量補償模型：%s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "懸空不得超過 100%。"
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "懸空必須嚴格遞增。"
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "速度必須大於 0。"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "速度不得超過 1000%。"
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "速度不得超過 2000 mm/s。"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "最後一個懸空必須為 100%。"
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "每個點必須是以逗號分隔的懸空與速度。"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "速度必須全部使用 %，或全部使用 mm/s。"
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "懸空速度模型：%s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "懸空速度模型，擠出機 %1%（%2%）：%3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "物件 %1% 的懸空速度模型，擠出機 %2%（%3%）：%4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "物件 %1% 的懸空速度模型：%2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "第一個點是 0% 懸空處的牆速度，無法更改。"
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "模型為空，會套用五個範圍的懸空速度。"
 
 # AI Translated
 #: resources/data/hints.ini: [hint:Precise wall]
@@ -40747,6 +40895,7 @@ msgstr "懸空：%s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "懸空 (%)"
 

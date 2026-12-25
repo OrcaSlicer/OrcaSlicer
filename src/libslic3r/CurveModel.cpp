@@ -29,6 +29,14 @@ CurveModel::Row split_point(const std::string& parameter)
             boost::algorithm::trim_copy(parameter.substr(comma + 1, parameter.find(',', comma + 1) - comma - 1))};
 }
 
+// The text of a cell as it is saved: without spaces around it and with a decimal point.
+std::string saved_cell(const std::string& text)
+{
+    std::string saved = boost::algorithm::trim_copy(text);
+    std::replace(saved.begin(), saved.end(), ',', '.');
+    return saved;
+}
+
 bool split_csv_row(const std::string& line, char separator, CurveModel::Row& row)
 {
     std::vector<std::string> cells;
@@ -111,11 +119,7 @@ std::vector<std::string> CurveModel::encode_rows(const Rows& rows, const std::ve
         if (row < initial.size() && rows[row] == split_point(initial[row]))
             output.push_back(initial[row]);
         else {
-            std::string x = boost::algorithm::trim_copy(rows[row].first);
-            std::string y = boost::algorithm::trim_copy(rows[row].second);
-            std::replace(x.begin(), x.end(), ',', '.');
-            std::replace(y.begin(), y.end(), ',', '.');
-            output.push_back((row == 0 ? "" : "\n") + x + "," + y);
+            output.push_back((row == 0 ? "" : "\n") + saved_cell(rows[row].first) + "," + saved_cell(rows[row].second));
         }
     }
     return output;
@@ -239,6 +243,45 @@ bool CurveModel::move_point(int row, double proposed_x, double proposed_y, const
     return true;
 }
 
+void CurveModel::record_rows(const Rows& rows)
+{
+    if (!m_steps.empty()) {
+        const Step& current = m_steps[m_step];
+        const auto same = [](const Row& a, const Row& b) {
+            return saved_cell(a.first) == saved_cell(b.first) && saved_cell(a.second) == saved_cell(b.second);
+        };
+        if (current.mode == rows_mode() &&
+            std::equal(rows.begin(), rows.end(), current.rows.begin(), current.rows.end(), same))
+            return;
+        m_steps.resize(m_step + 1);
+        // The oldest rows are only what the first step goes back to.
+        if (m_steps.size() > maximum_steps) m_steps.erase(m_steps.begin());
+    }
+    m_steps.push_back({rows, rows_mode()});
+    m_step = m_steps.size() - 1;
+}
+
+void CurveModel::take_step(size_t step, Rows& rows)
+{
+    m_step = step;
+    set_rows_mode(m_steps[step].mode);
+    rows = m_steps[step].rows;
+}
+
+bool CurveModel::undo_rows(Rows& rows)
+{
+    if (m_step == 0) return false;
+    take_step(m_step - 1, rows);
+    return true;
+}
+
+bool CurveModel::redo_rows(Rows& rows)
+{
+    if (m_step + 1 >= m_steps.size()) return false;
+    take_step(m_step + 1, rows);
+    return true;
+}
+
 const char* CurveModel::read_csv(const std::string& text, Rows& rows, int& line) const
 {
     const std::string content = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? text.substr(3) : text;
@@ -301,6 +344,12 @@ const char* CurveModel::read_csv(const std::string& text, Rows& rows, int& line)
     }
     line = 0;
     if (candidate.empty() && !header) return L("The CSV file contains no points.");
+    if (const size_t points_read = candidate.size(); points_read > 0) {
+        complete_points(candidate);
+        // An error in a point added in front names the first line read.
+        const int first_line = line_numbers.front();
+        line_numbers.insert(line_numbers.begin(), candidate.size() - points_read, first_line);
+    }
     std::vector<double> x, y;
     int row = -1;
     if (const char* error = read_points(candidate, x, y, row)) {

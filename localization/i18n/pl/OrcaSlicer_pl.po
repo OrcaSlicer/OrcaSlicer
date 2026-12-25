@@ -5880,6 +5880,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Włącz zwalnianie przy nawisach, aby użyć tego ustawienia."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "Wyłącz model szybkości nawisów (widoczny w trybie „Eksperckie”), aby użyć tego ustawienia."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Włącz model szybkości nawisów, aby go edytować."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "To ustawienie jest dostępne w ustawieniach obiektu, a nie w globalnych ustawieniach druku."
 
@@ -17163,6 +17171,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Prędkość docelowa, gdy 87% szerokości linii ściany nie ma podparcia. Między 75% a 87% prędkość zmienia się liniowo od poprzedniego punktu kontrolnego do tej wartości. Gdy opcja „Zwalnienie na łukach” jest wyłączona, prędkość zmienia się od tej wartości przy 87% do prędkości zewnętrznych mostów przy 100%; docelowa prędkość mostu jest przy tym ograniczona do pierwotnej prędkości ścieżki. Gdy jest włączona, ta wartość obowiązuje w całym zakresie od 87% do 100%, z tym że wartość wyższa od prędkości ściany zostaje przy 100% zastąpiona pierwotną prędkością ścieżki. Wartość 0 oznacza prędkość ściany w tym punkcie kontrolnym, z zachowaniem dotychczasowych ograniczeń prędkości. Sąsiednie prędkości docelowe nadal mogą zmieniać prędkość między punktami kontrolnymi. Wartości w % są obliczane względem prędkości odniesienia ściany. Prędkości docelowe wyższe od prędkości odniesienia przyspieszają druk tylko przy włączonej opcji „Zezwól na prędkość nawisów wyższą niż prędkość ścian”, z uwzględnieniem prędkości przepływu, chłodzenia i opcji „Zwalnienie na łukach”."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Użyj modelu szybkości"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Użyj modelu szybkości nawisów"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "Ustawia prędkości nawisów krzywą zależności prędkości od nawisu zamiast pięciu zakresów prędkości nawisów. Gdy model jest pusty, obowiązuje pięć zakresów."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Model szybkości"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Model szybkości nawisów"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Krzywa zależności prędkości ściany od nawisu, czyli niepodpartej części szerokości linii ściany, od 0% do 100%. Przy 0% zaczyna się od prędkości ściany i płynnie przechodzi przez swoje punkty, nie wychodząc poza ich wartości. Prędkości podaje się w mm/s lub w % prędkości ściany, zewnętrznej albo wewnętrznej, po uwzględnieniu ograniczeń prędkości przepływu i szwu ukośnego. Prędkości wyższe niż prędkość ściany drukują szybciej tylko po włączeniu opcji „Zezwól na prędkość nawisów wyższą niż prędkość ścian”. Punkty edytuje się na wykresie lub w tabeli w edytorze otwieranym przyciskiem."
 
 # AI Translated
 msgid ""
@@ -39537,6 +39570,10 @@ msgid "Could not write the CSV file."
 msgstr "Nie można zapisać CSV."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Nie można odczytać schowka. Być może używa go inny program. Spróbuj ponownie."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -39572,6 +39609,46 @@ msgstr "Dł. ekstruzji (mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Wsp. korekty przepływu"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Prędkość (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Model szybkości nawisów"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Przeciągaj punkty na wykresie lub edytuj je w tabeli. Nawis 0% to w pełni podparta ściana, 100% to ściana nad pustką."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Wczytaj krzywą z pięciu prędkości nawisów profilu nadrzędnego, przy prędkościach ścian i mostów z tych ustawień."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "Wariant dyszy, którego krzywą pokazuje edytor."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Jednostka prędkości"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "Prędkości w procentach prędkości ściany lub w mm/s. Przełączenie przelicza punkty."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Ten wariant dyszy nie ma prędkości ściany, więc jego punktów nie można przeliczyć."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "Do %1%%% (kreskowanie) niedokładność cięcia jest też odczytywana jako nawis na w pełni podpartych ścianach: prędkość ustawiona w tym zakresie spowalnia także te ściany."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39633,6 +39710,77 @@ msgstr "Model jest pusty. Brak kompensacji przepływu."
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Model Kompensacji Przepływu: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "Nawisy muszą wynosić co najwyżej 100%."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "Nawisy muszą ściśle rosnąć."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "Prędkości muszą być większe niż 0."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "Prędkości muszą wynosić co najwyżej 1000%."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "Prędkości muszą wynosić co najwyżej 2000 mm/s."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "Ostatni nawis musi wynosić 100%."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Każdy punkt musi składać się z nawisu i prędkości oddzielonych przecinkiem."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Wszystkie prędkości muszą być w % albo wszystkie w mm/s."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Model szybkości nawisów: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Model szybkości nawisów, ekstruder %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "Model szybkości nawisów obiektu %1%, ekstruder %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "Model szybkości nawisów obiektu %1%: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "Pierwszy punkt to prędkość ściany przy nawisie 0% i nie można jej zmienić."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "Model jest pusty. Obowiązują prędkości nawisów pięciu zakresów."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -40050,6 +40198,7 @@ msgstr "Nawis: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Nawis (%)"
 

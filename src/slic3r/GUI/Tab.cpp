@@ -9,8 +9,10 @@
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/ObjectID.hpp"
 #include "libslic3r/PublishSettings.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/OverhangSpeedModel.hpp"
 
 #include "Search.hpp"
 #include "OG_CustomCtrl.hpp"
@@ -121,6 +123,7 @@
 #include "libslic3r/GCode/Thumbnails.hpp"
 #include "WipeTowerDialog.hpp"
 #include "SmallAreaInfillFlowCompensationDialog.hpp"
+#include "OverhangSpeedModelDialog.hpp"
 
 
 #ifdef WIN32
@@ -128,6 +131,7 @@
 #endif // WIN32
 
 #include <algorithm>
+#include <numeric>
 #include <cstdlib>
 #include <unordered_set>
 #include "slic3r/GUI/GUI_Utils.hpp"
@@ -2516,6 +2520,10 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             m_config_manipulation.apply(m_config, &new_conf);
         }
 
+        if (opt_key.substr(0, opt_key.find('#')) == "enable_overhang_speed_model")
+            if (auto* print_tab = dynamic_cast<TabPrint*>(this))
+                print_tab->overhang_speed_model_flag_changed();
+
         // Keep this preset's plugin manifest in sync when a plugin picker changes, so full_config() and
         // save_to_json() always find resolved "name;uuid;capability" references and rebuild it nowhere else.
         // Also drop any plugin config override entries for a capability the change just stopped
@@ -3735,6 +3743,11 @@ void TabPrint::build()
 
         optgroup->append_single_option_line("slowdown_for_curled_perimeters", "speed_settings_overhang_speed#slow-down-for-curled-perimeters", 0);
         optgroup->append_single_option_line("allow_overhang_speedup", "speed_settings_overhang_speed#allow-overhang-speeds-above-wall-speed", 0);
+        optgroup->append_single_option_line("enable_overhang_speed_model",
+                                            "speed_settings_overhang_speed#overhang-speed-model", 0);
+        optgroup->append_single_option_line("overhang_speed_model",
+                                            "speed_settings_overhang_speed#overhang-speed-model", 0);
+        optgroup->edit_curve = [this](const t_config_option_key&) { edit_overhang_speed_model(); };
         Line line = { L("Overhang speed"),
             // xgettext:no-c-format, no-boost-format
             L("Overhang is the unsupported fraction of the wall line width. "
@@ -4224,6 +4237,186 @@ int TabPrint::extruder_variant_index(int extruder_id, NozzleVolumeType nozzle_ty
                                             "print_extruder_variant");
 }
 
+// The nozzle diameter of an extruder of the edited printer, 0 when unknown.
+static double printer_nozzle_diameter(const PresetBundle& bundle, int extruder)
+{
+    const auto* diameters = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    return diameters == nullptr || diameters->empty() ? 0. : diameters->get_at(size_t(std::max(extruder, 0)));
+}
+
+// The curve of a variant's five overhang speed ranges as config sets them, for a nozzle.
+static std::string overhang_speed_ranges(const DynamicPrintConfig& config, size_t column, double nozzle)
+{
+    return overhang_speed_curve_from_config(config, column, overhang_speed_supported_limit(config, nozzle));
+}
+
+void TabPrint::overhang_speed_model_flag_changed()
+{
+    const int column = m_extruder_switch ? int(intptr_t(m_extruder_switch->GetClientData())) : 0;
+    if (column >= 0)
+        fill_overhang_speed_model(size_t(column), m_config->opt_bool_nullable("enable_overhang_speed_model", column));
+}
+
+void TabPrint::fill_overhang_speed_model(size_t column, bool on)
+{
+    const auto* models = m_config->option<ConfigOptionStrings>("overhang_speed_model");
+    if (models == nullptr || column >= models->size())
+        return;
+    const auto* saved = m_presets->get_selected_preset().config.option<ConfigOptionStrings>("overhang_speed_model");
+    const double nozzle = printer_nozzle_diameter(*m_preset_bundle, get_current_active_extruder());
+    const std::string model = overhang_speed_model_for_flag(models->values[column], on,
+                                                            overhang_speed_ranges(*m_config, column, nozzle),
+                                                            m_overhang_speed_model_starts[{nullptr, column}],
+                                                            saved != nullptr && !saved->empty() ?
+                                                                saved->get_at(column) : std::string());
+    if (model == models->values[column])
+        return;
+    DynamicPrintConfig new_conf = *m_config;
+    new_conf.option<ConfigOptionStrings>("overhang_speed_model")->values[column] = model;
+    m_config_manipulation.apply(m_config, &new_conf);
+}
+
+void TabPrint::load_overhang_speed_models(const std::vector<std::string>& models)
+{
+    load_key_value("overhang_speed_model", models);
+    update_changed_ui();
+}
+
+void TabPrint::edit_overhang_speed_model()
+{
+    const auto* models = m_config->option<ConfigOptionStrings>("overhang_speed_model");
+    const auto* wall_speeds = m_config->option<ConfigOptionFloats>("outer_wall_speed");
+    if (models == nullptr || wall_speeds == nullptr || models->empty())
+        return;
+    const int current = m_extruder_switch ? int(intptr_t(m_extruder_switch->GetClientData())) : 0;
+    // The variants of the switch and their columns. The variant the tab shows edits the column the tab shows, another
+    // one without a column of its own is left out. Each column remembers an extruder of its variants for its nozzle.
+    std::vector<OverhangSpeedModelDialog::Variant> variants;
+    std::vector<int> extruders(models->size(), -1);
+    size_t selected = 0;
+    // A publish tab passes on the edit of the variant it shows only, so there the editor shows that variant alone.
+    if (m_extruder_switch && variant_switch_active() && !m_publish_host) {
+        const int shown = m_extruder_switch->GetSelection();
+        for (unsigned int option = 0; option < m_extruder_switch->GetCount(); ++option) {
+            int extruder_id = 0;
+            NozzleVolumeType nozzle_type = NozzleVolumeType::nvtStandard;
+            parse_extruder_selection(int(option), extruder_id, nozzle_type);
+            const int column = int(option) == shown ? current : extruder_variant_index(extruder_id, nozzle_type);
+            if (column < 0 || size_t(column) >= models->size())
+                continue;
+            if (int(option) == shown)
+                selected = variants.size();
+            variants.push_back({m_extruder_switch->GetOptionText(option), size_t(column)});
+            if (extruders[size_t(column)] < 0)
+                extruders[size_t(column)] = extruder_id;
+        }
+    }
+    if (variants.empty()) {
+        if (current < 0 || size_t(current) >= models->size())
+            return;
+        variants.push_back({wxEmptyString, size_t(current)});
+        extruders[size_t(current)] = get_current_active_extruder();
+    }
+    // Reset to defaults loads the curve of the parent preset's five overhang speed ranges, read with the other
+    // settings edited here, such as the wall speed of the preset or of the object.
+    const Preset* parent = m_preset_bundle->prints.get_selected_preset_parent();
+    const DynamicPrintConfig& parent_config = parent != nullptr ? parent->config : *m_config;
+    std::vector<OverhangSpeedModelDialog::Column> columns;
+    for (size_t column = 0; column < models->size(); ++column) {
+        const double nozzle = printer_nozzle_diameter(*m_preset_bundle, extruders[column]);
+        const double limit = overhang_speed_supported_limit(*m_config, nozzle);
+        columns.push_back({models->get_at(column), wall_speeds->get_at(column),
+                           overhang_speed_default_curve(*m_config, parent_config, column, limit), limit});
+    }
+    OverhangSpeedModelDialog dialog(this, std::move(columns), std::move(variants), selected);
+    if (dialog.ShowModal() == wxID_OK && dialog.values_modified())
+        load_overhang_speed_models(dialog.values());
+}
+
+// The settings an object prints with: the process's with the object's own options over them, as slicing applies them.
+// An option per nozzle variant takes the object's entries that are not nil, or its one value for every variant.
+static DynamicPrintConfig object_print_config(const DynamicPrintConfig& process, const DynamicPrintConfig& object)
+{
+    DynamicPrintConfig config = process;
+    for (const std::string& key : object.keys()) {
+        ConfigOption* target = config.option(key);
+        const ConfigOption* own = object.option(key);
+        if (target == nullptr || own == nullptr || target->type() != own->type())
+            continue;
+        if (target->is_scalar() || print_options_with_variant.count(key) == 0) {
+            target->set(own);
+            continue;
+        }
+        auto& target_vector = static_cast<ConfigOptionVectorBase&>(*target);
+        const auto& own_vector = static_cast<const ConfigOptionVectorBase&>(*own);
+        if (own_vector.empty())
+            continue;
+        std::vector<int> columns(target_vector.size());
+        std::iota(columns.begin(), columns.end(), 0);
+        set_variant_override(target_vector, own_vector, columns);
+    }
+    return config;
+}
+
+void TabPrintModel::load_overhang_speed_models(const std::vector<std::string>& models)
+{
+    const auto* shown = m_config->option<ConfigOptionStrings>("overhang_speed_model");
+    const auto* process = m_parent_tab->m_config->option<ConfigOptionStrings>("overhang_speed_model");
+    if (m_object_configs.empty() || shown == nullptr || process == nullptr)
+        return;
+    wxGetApp().plater()->take_snapshot(std::string("Change Option overhang_speed_model"));
+    // The models the editor changed go to every object, which keeps its own others.
+    const auto take = [&models, shown](std::vector<std::string>& own) {
+        for (size_t column = 0; column < std::min(own.size(), models.size()); ++column)
+            if (column >= shown->size() || models[column] != shown->values[column])
+                own[column] = models[column];
+    };
+    for (const auto& object : m_object_configs)
+        edit_overhang_speed_model_override(*object.second, *process, take);
+    update_model_config();
+    // As an edit in a field: the tab updates, the plates are to be sliced again and the object list shows the change.
+    TabPrint::on_value_change("overhang_speed_model", boost::any(models));
+    for (auto config : m_object_configs) {
+        config.second->touch();
+        notify_changed(config.first);
+    }
+    wxGetApp().params_panel()->notify_object_config_changed();
+}
+
+void TabPrintModel::fill_overhang_speed_model(size_t column, bool on)
+{
+    const DynamicPrintConfig& process = *m_parent_tab->m_config;
+    const auto* process_models = process.option<ConfigOptionStrings>("overhang_speed_model");
+    if (m_object_configs.empty() || process_models == nullptr || column >= process_models->size())
+        return;
+    // Each object by its own settings and model: where the selected objects differ, the tab shows those of one of
+    // them. The model an object saves is the process's, which it falls back on.
+    const std::string& saved = process_models->values[column];
+    const double nozzle = printer_nozzle_diameter(*m_preset_bundle, get_current_active_extruder());
+    const auto fill = [&](const ModelConfig& own, std::vector<std::string>& models) {
+        const std::string ranges = overhang_speed_ranges(object_print_config(process, own.get()), column, nozzle);
+        std::string& start = m_overhang_speed_model_starts[{&own, column}];
+        // An object without a flag of its own, as once that is reset, follows the process: it needs no curve either.
+        const auto* flags = dynamic_cast<const ConfigOptionBoolsNullable*>(own.option("enable_overhang_speed_model"));
+        const bool own_flag = flags != nullptr && !flags->empty() &&
+                              !flags->is_nil(column < flags->size() ? column : 0);
+        std::string model = overhang_speed_model_for_flag(models[column], on && own_flag, ranges, start, saved);
+        // An object gives up the curve its flag filled for the process's model, which can have points by now.
+        if (model.empty() && !models[column].empty())
+            model = saved;
+        models[column] = std::move(model);
+    };
+    bool changed = false;
+    for (const auto& object : m_object_configs) {
+        ModelConfig& own = *object.second;
+        if (edit_overhang_speed_model_override(own, *process_models,
+                                               [&](std::vector<std::string>& models) { fill(own, models); }))
+            changed = true;
+    }
+    if (changed)
+        update_model_config();
+}
+
 void TabPrint::clear_pages()
 {
     Tab::clear_pages();
@@ -4521,13 +4714,21 @@ void TabPrintModel::on_value_change(const std::string& opt_id, const boost::any&
             for (auto config : m_object_configs)
                 config.second->erase(opt_key);
         } else {
+            // Strings have no nil entry: the object takes the entry of the process, and drops the option once all
+            // its entries are those of the process.
+            const auto null_vec = null_vecs.find(tab_opt->type());
+            const ConfigOption* process_opt = m_parent_tab->m_config->option(opt_key);
             for (auto config : m_object_configs) {
                 auto opt  = config.second->option(opt_key);
                 if (opt) {
                     auto opt2 = opt->clone();
                     dynamic_cast<ConfigOptionVectorBase *>(opt2)->resize(tab_opt->size());
-                    dynamic_cast<ConfigOptionVectorBase *>(opt2)->set_at(null_vecs[tab_opt->type()], opt_index, 0);
-                    if (opt2->is_nil()) {
+                    if (null_vec != null_vecs.end())
+                        dynamic_cast<ConfigOptionVectorBase *>(opt2)->set_at(null_vec->second, opt_index, 0);
+                    else if (process_opt != nullptr)
+                        dynamic_cast<ConfigOptionVectorBase *>(opt2)->set_at(process_opt, opt_index, opt_index);
+                    if (opt2->is_nil() ||
+                        (null_vec == null_vecs.end() && process_opt != nullptr && *opt2 == *process_opt)) {
                         delete opt2;
                         config.second->erase(opt_key);
                     } else {
@@ -4542,9 +4743,12 @@ void TabPrintModel::on_value_change(const std::string& opt_id, const boost::any&
             for (auto config : m_object_configs)
                 config.second->apply_only(*m_config, {opt_key});
         } else {
+            // Strings have no nil entry: an object without the option starts from the entries the tab shows.
+            const auto null_vec = null_vecs.find(tab_opt->type());
             for (auto config : m_object_configs) {
                 auto opt = config.second->option(opt_key);
-                auto opt2 = opt ? opt->clone() : null_vecs[tab_opt->type()]->clone();
+                auto opt2 = opt ? opt->clone() :
+                            null_vec != null_vecs.end() ? null_vec->second->clone() : tab_opt->clone();
                 dynamic_cast<ConfigOptionVectorBase *>(opt2)->resize(tab_opt->size());
                 dynamic_cast<ConfigOptionVectorBase *>(opt2)->set_at(tab_opt, opt_index, opt_index);
                 config.second->set_key_value(opt_key, opt2);

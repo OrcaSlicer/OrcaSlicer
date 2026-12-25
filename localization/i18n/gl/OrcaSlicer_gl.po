@@ -6953,6 +6953,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Active a redución de velocidade nos voadizos para usar este axuste."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "Desactive o modelo de velocidade nos voadizos, visible no modo Experto, para usar este axuste."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Active o modelo de velocidade nos voadizos para editalo."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Este axuste está dispoñible na configuración do obxecto e non na configuración global de impresión."
 
@@ -19935,6 +19943,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Velocidade obxectivo cando o 87% da largura de liña do perímetro queda sen soporte. Entre o 75% e o 87%, a velocidade interpólase linealmente desde o punto de control anterior ata este valor. Con «Reducir a velocidade nos perímetros curvados» desactivado, a velocidade interpólase desde este valor no 87% ata a velocidade de ponte externa no 100%; o obxectivo de ponte limítase á velocidade orixinal da traxectoria. Con esa opción activada, este valor úsase en todo o intervalo do 87% ao 100%, agás que un valor superior á velocidade do perímetro volve á velocidade orixinal da traxectoria no 100%. Un valor de 0 usa a velocidade do perímetro neste punto de control, respectando os límites de velocidade existentes. Os obxectivos adxacentes aínda poden cambiar a velocidade entre os puntos de control. Os valores en % son relativos á velocidade de referencia do perímetro. Os obxectivos superiores a ela só imprimen máis rápido se está activado «Permitir velocidades de voadizo superiores á do perímetro», e están suxeitos ao fluxo volumétrico, á refrixeración e á redución de velocidade nos perímetros curvados."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Usar modelo de velocidade"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Usar modelo de velocidade nos voadizos"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "Define as velocidades nos voadizos cunha curva de velocidade segundo o voadizo, en lugar dos cinco intervalos de velocidade nos voadizos. Mentres o modelo estea baleiro, aplícanse os cinco intervalos."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Modelo de velocidade"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Modelo de velocidade nos voadizos"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Curva da velocidade do perímetro segundo o voadizo, a fracción da largura de liña do perímetro que queda sen apoio, do 0% ao 100%. Comeza na velocidade do perímetro no 0% e pasa suavemente polos seus puntos sen superalos. As velocidades exprésanse en mm/s ou en % da velocidade do perímetro, a do perímetro externo ou interno despois de aplicar os límites volumétricos e de costura en bisel. As velocidades superiores á do perímetro só imprimen máis rápido se está activado «Permitir velocidades de voadizo superiores á do perímetro». Os puntos edítanse nunha gráfica ou nunha táboa, no editor que abre o botón."
 
 # AI Translated
 msgid ""
@@ -43897,6 +43930,10 @@ msgid "Could not write the CSV file."
 msgstr "Non se puido escribir o ficheiro CSV."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Non se puido ler o portapapeis. Pode que outro programa o estea a usar. Ténteo de novo."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, possible-c-format, possible-boost-format
 msgid "Table row %d: %s"
@@ -43932,6 +43969,46 @@ msgstr "Lonxitude de extrusión (mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Factor de corrección do fluxo"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Velocidade (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Modelo de velocidade nos voadizos"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Arrastre os puntos na gráfica ou edíteos na táboa. Un voadizo do 0% é un perímetro totalmente apoiado; do 100%, un perímetro sobre o baleiro."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Carga a curva das cinco velocidades nos voadizos do perfil pai, coas velocidades de perímetro e de ponte destes axustes."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "A variante de boquilla cuxa curva amosa o editor."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Unidade de velocidade"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "Velocidades en porcentaxe da velocidade do perímetro ou en mm/s. Ao cambiar de unidade convértense os puntos."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Esta variante de boquilla non ten velocidade de perímetro, polo que os seus puntos non se poden converter."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "Ata o %1%%% (zona raiada), a imprecisión do laminado tamén se le como voadizo nos perímetros totalmente apoiados: unha velocidade fixada aí tamén reduce a velocidade deses perímetros."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -43994,6 +44071,77 @@ msgstr "O modelo está baleiro. Non se aplicará ningunha compensación do fluxo
 #, possible-c-format, possible-boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Modelo de compensación do fluxo: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "Os voadizos deben ser como máximo do 100%."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "Os voadizos deben aumentar estritamente."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "As velocidades deben ser maiores ca 0."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "As velocidades deben ser como máximo do 1000%."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "As velocidades deben ser como máximo de 2000 mm/s."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "O último voadizo debe ser do 100%."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Cada punto debe ser un voadizo e unha velocidade separados por unha coma."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Todas as velocidades deben estar en % ou todas en mm/s."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Modelo de velocidade nos voadizos: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Modelo de velocidade nos voadizos, extrusor %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "Modelo de velocidade nos voadizos do obxecto %1%, extrusor %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "Modelo de velocidade nos voadizos do obxecto %1%: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "O primeiro punto é a velocidade do perímetro co 0% de voadizo e non se pode cambiar."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "O modelo está baleiro. Aplícanse as velocidades nos voadizos dos cinco intervalos."
 
 # AI Translated
 #: resources/data/hints.ini: [hint:Precise wall]
@@ -44286,6 +44434,7 @@ msgstr "Voadizo: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Voadizo (%)"
 

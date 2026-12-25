@@ -5787,6 +5787,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Увімкніть «Сповільнюватись для нависань», щоб використовувати цей параметр."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "Вимкніть модель швидкості нависань (її показано в експертному режимі), щоб використовувати цей параметр."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Увімкніть модель швидкості нависань, щоб змінити її."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Цей параметр доступний у налаштуваннях обʼєкта, а не в глобальних налаштуваннях друку."
 
@@ -17082,6 +17090,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Цільова швидкість, коли 87% ширини лінії стінки не має опори. Від 75% до 87% швидкість лінійно змінюється від попередньої контрольної точки до цього значення. Якщо параметр «Уповільнення для нависаючих периметрів» вимкнено, швидкість змінюється від цього значення при 87% до швидкості зовнішніх мостів при 100%; при цьому цільова швидкість мосту не перевищує початкову швидкість лінії. Якщо його увімкнено, це значення діє в усьому діапазоні від 87% до 100%, але значення, вище за швидкість стінки, при 100% замінюється початковою швидкістю лінії. Значення 0 означає швидкість стінки в цій контрольній точці з урахуванням чинних обмежень швидкості. Сусідні цільові швидкості все одно можуть змінювати швидкість між контрольними точками. Значення у % задаються відносно базової швидкості стінки. Цільові швидкості, вищі за базову, пришвидшують друк лише з увімкненим параметром «Дозволити швидкість нависань понад швидкість стінок», з урахуванням обʼємної швидкості, охолодження та уповільнення для нависаючих периметрів."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Використовувати модель швидкості"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Використовувати модель швидкості нависань"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "Задає швидкості нависань кривою залежності швидкості від нависання замість пʼяти діапазонів швидкості нависань. Поки модель порожня, діють пʼять діапазонів."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Модель швидкості"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Модель швидкості нависань"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Крива залежності швидкості стінки від нависання — частки ширини лінії стінки без опори, від 0% до 100%. У точці 0% вона починається зі швидкості стінки й плавно проходить через свої точки, не виходячи за їхні значення. Швидкості задаються в мм/с або у % від швидкості стінки — зовнішньої чи внутрішньої, з урахуванням обмежень обʼємної швидкості та шарфового шва. Швидкість понад швидкість стінки друкується швидше, лише якщо ввімкнено «Дозволити швидкість нависань понад швидкість стінок». Точки редагуються на графіку або в таблиці в редакторі, який відкриває кнопка."
 
 # AI Translated
 msgid ""
@@ -39596,6 +39629,10 @@ msgid "Could not write the CSV file."
 msgstr "Не вдалося записати CSV."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Не вдалося прочитати буфер обміну. Можливо, його використовує інша програма. Будь ласка, спробуйте ще раз."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -39631,6 +39668,46 @@ msgstr "Довж. екструзії (мм)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Коеф. корекції потоку"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Швидкість (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Модель швидкості нависань"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Перетягуйте точки на графіку або редагуйте їх у таблиці. Нависання 0% — повністю підтримувана стінка, 100% — стінка над порожнечею."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Завантажити криву з пʼяти швидкостей нависань батьківського пресету за швидкостей стінок і мостів із цих налаштувань."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "Варіант сопла, криву якого показує редактор."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Одиниця швидкості"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "Швидкість у відсотках від швидкості стінки або в мм/с. Перемикання перераховує точки."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Цей варіант сопла не має швидкості стінки, тому його точки не можна перерахувати."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "До %1%%% (штриховка) похибка нарізки також сприймається як нависання на повністю підтримуваних стінках: швидкість, задана там, сповільнює й ці стінки."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39692,6 +39769,77 @@ msgstr "Модель порожня. Компенсація потоку не д
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Модель компенсації потоку: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "Нависання мають бути не більшими за 100%."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "Нависання мають строго зростати."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "Швидкості мають бути більшими за 0."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "Швидкості мають бути не більшими за 1000%."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "Швидкості мають бути не більшими за 2000 мм/с."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "Останнє нависання має бути 100%."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Кожна точка має складатися з нависання та швидкості, розділених комою."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Усі швидкості мають бути у % або всі в мм/с."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Модель швидкості нависань: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Модель швидкості нависань, екструдер %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "Модель швидкості нависань обʼєкта %1%, екструдер %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "Модель швидкості нависань обʼєкта %1%: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "Перша точка — це швидкість стінки за нависання 0%, її не можна змінити."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "Модель порожня. Діють швидкості нависань пʼяти діапазонів."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -40117,6 +40265,7 @@ msgstr "Нависання: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Нависання (%)"
 

@@ -3,8 +3,10 @@
 #include <string>
 #include <vector>
 #include <set>
+#include <utility>
 #include <cmath>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
@@ -824,6 +826,140 @@ TEST_CASE("update_values_from_multi_to_multi_2 sizes the destination row to the 
 
         CHECK(object_config.update_values_from_multi_to_multi_2(src_variants, {}, dst, keys) == -1);
     }
+}
+
+TEST_CASE("Each nozzle variant takes its own overhang speed model", "[Config][VariantExpansion]")
+{
+    DynamicPrintConfig config = make_hybrid_printer_config();
+    add_print_variant_columns(config);
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"10,90%;100,50%", "", "5,180;100,40",
+                                                                                "20,70%;100,30%"};
+
+    std::vector<std::vector<NozzleVolumeType>> nozzle_volume_types;
+    const int count = config.get_extruder_nozzle_volume_count(2, nozzle_volume_types);
+    const std::vector<int> variant_index = config.update_values_to_printer_extruders(
+        config, 2, count, nozzle_volume_types, print_options_with_variant, "print_extruder_id",
+        "print_extruder_variant");
+
+    REQUIRE(variant_index == std::vector<int>({0, 2, 3}));
+    CHECK(config.option<ConfigOptionStrings>("overhang_speed_model")->values ==
+          std::vector<std::string>({"10,90%;100,50%", "5,180;100,40", "20,70%;100,30%"}));
+}
+
+// A string has no nil to inherit the process's value with, so the variants of an object's override that the old printer
+// lacks take the process's value.
+TEST_CASE("An object's overhang speed models follow the nozzle variants of another printer",
+          "[Config][VariantExpansion]")
+{
+    // A Standard nozzle on each of two extruders, and a High Flow one on the first.
+    const std::vector<std::string> src_variants{"Direct Drive Standard", "Direct Drive High Flow",
+                                                "Direct Drive Standard"};
+    const std::vector<std::string> dst_variants{"Direct Drive High Flow", "Direct Drive Standard", "Bowden Standard"};
+    const std::set<std::string>    keys{"overhang_speed_model"};
+    DynamicPrintConfig object_config;
+    object_config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"10,90%;100,50%", "",
+                                                                                       "15,70%;100,40%"};
+
+    // A variant the object has more than once takes its first model, as it takes the first value of a switch.
+    SECTION("a variant keeps the object's model, another one takes the process's") {
+        DynamicPrintConfig process;
+        process.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"20,70%;100,30%", "5,180;100,40",
+                                                                                     "30,60%;100,20%"};
+        REQUIRE(object_config.update_values_from_multi_to_multi_2(src_variants, dst_variants, process, keys) == 0);
+        // The High Flow variant keeps the object's empty model, which leaves the five overhang speed ranges in place.
+        CHECK(object_config.option<ConfigOptionStrings>("overhang_speed_model")->values ==
+              std::vector<std::string>({"", "10,90%;100,50%", "30,60%;100,20%"}));
+    }
+    // The process's row is narrower than the variant list until the print preset is selected again for the new printer.
+    SECTION("a variant past the process's row takes its first model") {
+        DynamicPrintConfig process;
+        process.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"20,70%;100,30%"};
+        REQUIRE(object_config.update_values_from_multi_to_multi_2(src_variants, dst_variants, process, keys) == 0);
+        CHECK(object_config.option<ConfigOptionStrings>("overhang_speed_model")->values ==
+              std::vector<std::string>({"", "10,90%;100,50%", "20,70%;100,30%"}));
+    }
+}
+
+namespace {
+
+// A Standard and a High Flow column for each of two extruders.
+const std::vector<int>         two_extruder_ids{1, 1, 2, 2};
+const std::vector<std::string> two_extruder_variants{"Direct Drive Standard", "Direct Drive High Flow",
+                                                     "Direct Drive Standard", "Direct Drive High Flow"};
+
+// A process laid out for the given variants, with an overhang speed model for each.
+DynamicPrintConfig process_with_models(std::vector<int> ids, std::vector<std::string> variants,
+                                       std::vector<std::string> models)
+{
+    DynamicPrintConfig config;
+    config.option<ConfigOptionInts>("print_extruder_id", true)->values        = std::move(ids);
+    config.option<ConfigOptionStrings>("print_extruder_variant", true)->values = std::move(variants);
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values   = std::move(models);
+    return config;
+}
+
+} // namespace
+
+// The command line moves a project's process to the layout of the printer it slices for.
+TEST_CASE("A process's overhang speed model goes to every nozzle variant of a printer with more of them",
+          "[Config][VariantExpansion]")
+{
+    DynamicPrintConfig process = process_with_models({1}, {"Direct Drive Standard"}, {"10,90%;100,50%"});
+    DynamicPrintConfig system_process = process_with_models(two_extruder_ids, two_extruder_variants, {"", "", "", ""});
+    std::set<std::string> keys{"print_extruder_id", "print_extruder_variant", "overhang_speed_model"};
+
+    REQUIRE(process.update_values_from_single_to_multi(system_process, keys, "print_extruder_id",
+                                                       "print_extruder_variant") == 0);
+
+    CHECK(process.option<ConfigOptionStrings>("print_extruder_variant")->values ==
+          system_process.option<ConfigOptionStrings>("print_extruder_variant")->values);
+    CHECK(process.option<ConfigOptionStrings>("overhang_speed_model")->values ==
+          std::vector<std::string>(4, "10,90%;100,50%"));
+}
+
+// Where the old process has several columns of a nozzle variant, the first one with a model gives it, as overhang speed
+// on in any of them turns it on.
+TEST_CASE("A process's overhang speed models stay with their nozzle variants on another printer",
+          "[Config][VariantExpansion]")
+{
+    DynamicPrintConfig process = process_with_models(two_extruder_ids, two_extruder_variants,
+                                                     {"", "10,90%;100,50%", "5,180;100,40", "20,70%;100,30%"});
+    DynamicPrintConfig system_process = process_with_models(two_extruder_ids, two_extruder_variants,
+                                                            {"30,60%;100,20%", "", "", "40,50%;100,10%"});
+    std::set<std::string>    keys{"print_extruder_id", "print_extruder_variant", "overhang_speed_model"};
+    // The first extruder of the new printer holds a High Flow nozzle, the second one a Standard one.
+    std::vector<std::string> extruder_variants{"Direct Drive High Flow", "Direct Drive Standard"};
+
+    REQUIRE(process.update_values_from_multi_to_multi(system_process, keys, "print_extruder_id",
+                                                      "print_extruder_variant", extruder_variants) == 0);
+
+    // The columns of the nozzles the printer has take the process's first model of their variant; the others keep the
+    // system process's.
+    CHECK(process.option<ConfigOptionStrings>("overhang_speed_model")->values ==
+          std::vector<std::string>({"30,60%;100,20%", "10,90%;100,50%", "5,180;100,40", "40,50%;100,10%"}));
+}
+
+TEST_CASE("An empty overhang speed model gives way to one of the same nozzle variant, then to the system process's",
+          "[Config][VariantExpansion]")
+{
+    // The models of the High Flow columns of the two extruders, and the one the new printer's High Flow nozzle gets.
+    const auto [first, second, expected] = GENERATE(table<std::string, std::string, std::string>({
+        {"10,90%;100,50%", "20,70%;100,30%", "10,90%;100,50%"},
+        {"", "20,70%;100,30%", "20,70%;100,30%"},
+        {"", "", "30,60%;100,20%"},
+    }));
+    CAPTURE(first, second);
+    DynamicPrintConfig process = process_with_models(two_extruder_ids, two_extruder_variants,
+                                                     {"5,180;100,40", first, "5,180;100,40", second});
+    DynamicPrintConfig system_process =
+        process_with_models({1}, {"Direct Drive High Flow"}, {"30,60%;100,20%"});
+    std::set<std::string>    keys{"print_extruder_id", "print_extruder_variant", "overhang_speed_model"};
+    std::vector<std::string> extruder_variants{"Direct Drive High Flow"};
+
+    REQUIRE(process.update_values_from_multi_to_multi(system_process, keys, "print_extruder_id",
+                                                      "print_extruder_variant", extruder_variants) == 0);
+
+    CHECK(process.option<ConfigOptionStrings>("overhang_speed_model")->values == std::vector<std::string>{expected});
 }
 
 TEST_CASE("get_index_for_extruder returns -1 when no variant column matches the extruder", "[Config]")

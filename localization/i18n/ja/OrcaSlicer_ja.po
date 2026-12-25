@@ -5995,6 +5995,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "この設定を使用するには、「オーバーハング減速」を有効にしてください。"
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "この設定を使用するには、エキスパートモードで表示される「オーバーハング速度モデル」を無効にしてください。"
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "編集するには、「オーバーハング速度モデル」を有効にしてください。"
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "この設定は、全体の造形設定ではなく、オブジェクトの設定で使用できます。"
 
@@ -17441,6 +17449,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "壁の線幅の87%が支持されていないときの目標速度です。75%から87%の間では、前の制御点からこの値まで速度が線形補間されます。「カールした外周のスローダウン」が無効な場合、速度は87%でのこの値から100%での外部ブリッジの速度まで補間されます。このブリッジの目標速度は、元のパス速度を上限とします。有効な場合は、87%から100%の範囲全体でこの値が使用されますが、壁の速度を超える値は100%で元のパス速度に戻ります。0にすると、この制御点では壁の速度が使用され、既存の速度制限が適用されます。ただし、制御点の間の速度は隣接する目標速度によって変わることがあります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
+
+# AI Translated
+msgid "Use speed model"
+msgstr "速度モデルを使用"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "オーバーハング速度モデルを使用"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "5つのオーバーハング速度の範囲の代わりに、オーバーハングに対する速度の曲線でオーバーハング速度を設定します。モデルが空の間は、5つの範囲が適用されます。"
+
+# AI Translated
+msgid "Speed model"
+msgstr "速度モデル"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "オーバーハング速度モデル"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "オーバーハング(壁の線幅のうち支持されていない部分の割合、0%~100%)に対する壁の速度の曲線です。0%では壁の速度から始まり、各点をオーバーシュートせずに滑らかに通ります。速度はmm/s、または壁の速度に対する%で指定します。壁の速度は、体積速度とスカーフ継ぎ目の制限を適用した後の外壁または内壁の速度です。壁の速度を超える速度で速く印刷されるのは、「壁の速度を超えるオーバーハング速度を許可」が有効な場合のみです。点は、ボタンで開くエディターのグラフまたは表で編集します。"
 
 # AI Translated
 msgid ""
@@ -40299,6 +40332,10 @@ msgid "Could not write the CSV file."
 msgstr "CSVファイルを書けません。"
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "クリップボードを読み取れませんでした。他のプログラムが使用中の可能性があります。もう一度お試しください。"
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -40334,6 +40371,46 @@ msgstr "押出長(mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "流量補正係数"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "速度 (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "オーバーハング速度モデル"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "グラフ上の点をドラッグするか、表で編集します。オーバーハング0%は完全に支持された壁、100%は何もない空中に印刷される壁です。"
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "親プリセットの5つのオーバーハング速度の曲線を、この設定の壁速度とブリッジ速度で読み込みます。"
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "エディターに曲線を表示するノズルのバリエーションです。"
+
+# AI Translated
+msgid "Speed unit"
+msgstr "速度の単位"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "速度を壁の速度に対する%またはmm/sで指定します。切り替えると点が変換されます。"
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "このノズルのバリエーションには壁の速度がないため、点を変換できません。"
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "%1%%%まで(斜線部)は、スライスの誤差により、完全に支持された壁もオーバーハングとして扱われます。この範囲に速度を設定すると、それらの壁も遅くなります。"
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -40395,6 +40472,77 @@ msgstr "モデルが空です。流量補正は適用されません。"
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "流量補正モデル: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "オーバーハングは100%以下にしてください。"
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "オーバーハングは必ず前の値より大きくしてください。"
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "速度は0より大きくしてください。"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "速度は1000%以下にしてください。"
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "速度は2000 mm/s以下にしてください。"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "最後のオーバーハングは100%にしてください。"
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "各点は、オーバーハングと速度をカンマで区切って指定してください。"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "速度はすべて%、またはすべてmm/sで指定してください。"
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "オーバーハング速度モデル: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "オーバーハング速度モデル、押出機%1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "オブジェクト %1% のオーバーハング速度モデル、押出機%2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "オブジェクト %1% のオーバーハング速度モデル: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "最初の点はオーバーハング0%での壁の速度で、変更できません。"
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "モデルが空です。5つの範囲のオーバーハング速度が適用されます。"
 
 # AI Translated
 #: resources/data/hints.ini: [hint:Precise wall]
@@ -40816,6 +40964,7 @@ msgstr "オーバーハング: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "オーバーハング (%)"
 

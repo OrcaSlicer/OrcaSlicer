@@ -10,6 +10,9 @@
 #include <utility>
 #include <vector>
 #include <wx/app.h>
+#include <wx/clipbrd.h>
+#include <wx/dataobj.h>
+#include <wx/defs.h>
 #include <wx/event.h>
 #include <wx/evtloop.h>
 #include <wx/file.h>
@@ -23,6 +26,7 @@
 #include <wx/init.h>
 #include <wx/string.h>
 #include <wx/stopwatch.h>
+#include <wx/unichar.h>
 #include <wx/utils.h>
 
 #include "libslic3r/CurveModel.hpp"
@@ -257,6 +261,29 @@ TEST_CASE("Escape abandons only the active table cell edit and preserves other d
     CHECK_FALSE(CurveEditorUtils::cancel_cell_edit(grid));
 }
 
+TEST_CASE("The undo and redo keys of the curve editor", "[CurveEditorGUI]")
+{
+    using CurveEditorUtils::HistoryStep;
+    struct Key { int code; bool ctrl, shift, alt; HistoryStep step; };
+    const Key key = GENERATE(values<Key>({
+        {'Z', true, false, false, HistoryStep::Undo},
+        {'z', true, false, false, HistoryStep::Undo},
+        {'Y', true, false, false, HistoryStep::Redo},
+        {'Z', true, true, false, HistoryStep::Redo},
+        {'Z', false, false, false, HistoryStep::None},
+        {'Z', true, false, true, HistoryStep::None}, // AltGr types a character
+        {'Y', true, true, false, HistoryStep::None},
+        {'V', true, false, false, HistoryStep::None},
+    }));
+    wxKeyEvent event(wxEVT_CHAR_HOOK);
+    event.m_keyCode = key.code;
+    event.SetControlDown(key.ctrl);
+    event.SetShiftDown(key.shift);
+    event.SetAltDown(key.alt);
+    INFO(char(key.code) << (key.ctrl ? " ctrl" : "") << (key.shift ? " shift" : "") << (key.alt ? " alt" : ""));
+    CHECK(CurveEditorUtils::history_step(event) == key.step);
+}
+
 TEST_CASE("Cached graph geometry follows changes to its font size and navigation limits", "[CurveEditorGUI][RequiresDisplay][Regression]")
 {
     Fixture f;
@@ -275,6 +302,15 @@ TEST_CASE("Cached graph geometry follows changes to its font size and navigation
     CHECK(f.plot_rect().x > larger_font.x);
     f.resize({800, 450});
     CHECK(f.plot_rect().height > larger_font.height);
+}
+
+TEST_CASE("Cached graph geometry follows a new appearance", "[CurveEditorGUI][RequiresDisplay][Regression]")
+{
+    Fixture f;
+    const auto before = f.plot_rect();
+    f.panel->set_appearance(
+        CurveEditorAppearance{"Length", "Factor", 1.0, "a reference label wider than the ticks", 0, 1});
+    CHECK(f.plot_rect().x > before.x);
 }
 
 TEST_CASE("Middle-button dragging follows the pointer on both axes without editing points", "[CurveEditorGUI][RequiresDisplay]")
@@ -955,6 +991,65 @@ TEST_CASE("Alternative wheel modifiers do not navigate the graph", "[CurveEditor
     f.panel->GetEventHandler()->ProcessEvent(event);
     CHECK(f.pans.empty());
     CHECK(f.zooms.empty());
+}
+
+namespace {
+// A clipboard of the test's own, which leaves the system's alone.
+class TestClipboard : public wxClipboard
+{
+public:
+    bool opens = true, has_text = true, reads = true;
+    wxString content = wxString::FromUTF8(u8"20,0.2\n\u0442\u043e\u0447\u043a\u0430");
+
+    bool Open() override { return m_open = opens; }
+    void Close() override { m_open = false; }
+    bool IsOpened() const override { return m_open; }
+    bool IsSupported(const wxDataFormat& format) override { return has_text && format == wxDF_UNICODETEXT; }
+    bool GetData(wxDataObject& data) override
+    {
+        if (!reads) return false;
+        static_cast<wxTextDataObject&>(data).SetText(content);
+        return true;
+    }
+
+private:
+    bool m_open = false;
+};
+} // namespace
+
+TEST_CASE("Pasting tells a clipboard that cannot be read from one without text", "[CurveEditorGUI][RequiresDisplay][Regression]")
+{
+    using CurveEditorUtils::ClipboardText;
+    Fixture f;
+    TestClipboard clipboard;
+    std::string text = "kept";
+
+    SECTION("text") {
+        CHECK(CurveEditorUtils::read_clipboard_text(clipboard, text) == ClipboardText::Read);
+        CHECK(text == u8"20,0.2\n\u0442\u043e\u0447\u043a\u0430");
+    }
+    SECTION("text that ends with a null character") {
+        clipboard.content = "20,0.2";
+        clipboard.content.append(1, wxUniChar(0));
+        CHECK(CurveEditorUtils::read_clipboard_text(clipboard, text) == ClipboardText::Read);
+        CHECK(text == "20,0.2");
+    }
+    SECTION("no text, such as a picture") {
+        clipboard.has_text = clipboard.reads = false;
+        CHECK(CurveEditorUtils::read_clipboard_text(clipboard, text) == ClipboardText::None);
+        CHECK(text == "kept");
+    }
+    SECTION("text that another program keeps from being read") {
+        clipboard.reads = false;
+        CHECK(CurveEditorUtils::read_clipboard_text(clipboard, text) == ClipboardText::Failed);
+        CHECK(text == "kept");
+    }
+    SECTION("a clipboard that does not open") {
+        clipboard.opens = false;
+        CHECK(CurveEditorUtils::read_clipboard_text(clipboard, text) == ClipboardText::Failed);
+        CHECK(text == "kept");
+    }
+    CHECK_FALSE(clipboard.IsOpened());
 }
 
 namespace {

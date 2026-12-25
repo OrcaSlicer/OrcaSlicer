@@ -13,7 +13,6 @@
 #include <vector>
 #include <wx/colour.h>
 #include <wx/clipbrd.h>
-#include <wx/dataobj.h>
 #include <wx/dc.h>
 #include <wx/dcclient.h>
 #include <wx/defs.h>
@@ -33,6 +32,7 @@
 #include <wx/stattext.h>
 #include <wx/string.h>
 #include <wx/textctrl.h>
+#include <wx/textentry.h>
 #include <wx/tglbtn.h>
 #include <wx/toplevel.h>
 #include <wx/window.h>
@@ -171,12 +171,21 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     auto* actions_area = new_panel(footer);
     m_actions_panel = new_panel(actions_area);
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    auto* help = new wxStaticText(m_content, wxID_ANY, help_text);
+    m_help = new wxStaticText(m_content, wxID_ANY, help_text);
+    auto* help = m_help;
     help->SetFont(Label::Body_14);
     help->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#262E30")));
     help->Wrap(FromDIP(870));
     sizer->Add(help, 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(15));
     sizer->AddSpacer(FromDIP(10));
+    m_header = new_panel(m_content);
+    m_header->Hide();
+    sizer->Add(m_header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    m_note = new wxStaticText(m_content, wxID_ANY, wxEmptyString);
+    m_note->SetFont(Label::Body_12);
+    m_note->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
+    m_note->Hide();
+    sizer->Add(m_note, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
 
     auto* editors = new wxBoxSizer(wxHORIZONTAL);
     auto* plot_panel = new_panel(m_content);
@@ -231,20 +240,17 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
             paste_points();
             return;
         }
+        // A cell or a field being edited undoes its own text.
+        const auto step = CurveEditorUtils::history_step(event);
+        if (step != CurveEditorUtils::HistoryStep::None && dynamic_cast<wxTextEntry*>(FindFocus()) == nullptr) {
+            step_history(step);
+            return;
+        }
         event.Skip();
     });
     plot_sizer->Add(m_chart, 1, wxEXPAND);
 
-    // Orca widgets rasterise their icons and pick theme-dependent styles when rescaled.
-    // Rescale each one on DPI changes, and again when the theme changes.
-    auto rescale_on_change = [this](wxWindow* widget, std::function<void()> rescale) {
-        widget->Bind(wxEVT_DPI_CHANGED, [rescale](wxDPIChangedEvent& event) {
-            rescale();
-            event.Skip();
-        });
-        m_theme_rescales.push_back(std::move(rescale));
-    };
-    auto make_button = [rescale_on_change](wxWindow* button_parent, const wxString& label) {
+    auto make_button = [this](wxWindow* button_parent, const wxString& label) {
         auto* button = new Button(button_parent, label);
         button->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
         size_editor_button(*button);
@@ -274,7 +280,8 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     add_title(_L("Maximum"));
     ranges->AddSpacer(0);
     for (int axis = 0; axis < 2; ++axis) {
-        auto range_label = new wxStaticText(range_panel, wxID_ANY, axis == 0 ? appearance.x_label : appearance.y_label);
+        auto* range_label = m_range_labels[axis] =
+            new wxStaticText(range_panel, wxID_ANY, axis == 0 ? appearance.x_label : appearance.y_label);
         range_label->SetFont(Label::Body_12);
         range_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#363636")));
         ranges->Add(range_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
@@ -339,7 +346,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     range_panel->Hide();
 
     auto* view_actions = new wxBoxSizer(wxHORIZONTAL);
-    auto make_view_checkbox = [this, plot_panel, view_actions, rescale_on_change](const wxString& label, bool checked, int spacing) {
+    auto make_view_checkbox = [this, plot_panel, view_actions](const wxString& label, bool checked, int spacing) {
         auto* checkbox = new CheckBox(plot_panel);
         rescale_on_change(checkbox, [checkbox] { checkbox->Rescale(); });
         checkbox->SetName(label);
@@ -393,7 +400,8 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         if (wxGetApp().app_config)
             wxGetApp().app_config->set("curve_editor_touchpad_controls", event.IsChecked() ? "1" : "0");
     });
-    auto make_action_button = [rescale_on_change](wxWindow* parent, const wxString& label, const wxString& icon, int horizontal_padding = 5) {
+    auto make_action_button = [this](wxWindow* parent, const wxString& label, const wxString& icon,
+                                     int horizontal_padding = 5) {
         auto* button = new Button(parent, label, icon, 0, 16);
         button->SetStyle(ButtonStyle::Regular, ButtonType::Icon);
         size_editor_button(*button, horizontal_padding);
@@ -405,6 +413,10 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     };
     const wxString ctrl = wxString::FromUTF8(KeyChord::modifier_name(wxMOD_CONTROL));
     const wxString shift = wxString::FromUTF8(KeyChord::modifier_name(wxMOD_SHIFT));
+    const auto shortcut_help = [](int key, const wxString& action) {
+        // TRN %1% is a keyboard shortcut, such as Ctrl+Z, %2% is what it does.
+        return format_wxstr(_L("%1%: %2%"), wxString::FromUTF8(KeyChord{key, wxMOD_CONTROL}.display()), action);
+    };
     const wxString controls_help = wxString::Format(
         // TRN The four %s are names of modifier keys, in this order: Shift (move vertically), Ctrl (zoom horizontally),
         // then Ctrl and Shift (zoom vertically). Ctrl is the Command key on macOS. Keep the placeholders in this order.
@@ -417,7 +429,8 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
            "Show table: show or hide the point values.\n"
            "Reset View: show the full curve.\n"
            "Reset to defaults: restore the model's default points."), shift, ctrl, ctrl, shift) + "\n\n" +
-        _L("Middle mouse button: drag to pan both axes.") + "\n\n" + touchpad_help;
+        _L("Middle mouse button: drag to pan both axes.") + "\n\n" +
+        shortcut_help('Z', _L("Undo")) + "\n" + shortcut_help('Y', _L("Redo")) + "\n\n" + touchpad_help;
     auto* help_button = make_action_button(m_actions_panel, wxEmptyString, "thermal_question");
     help_button->SetName(_L("Graph controls"));
     help_button->SetToolTip(controls_help);
@@ -468,18 +481,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     });
     m_grid->GetGridWindow()->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
         event.Skip();
-        wxRecursionGuard guard(m_grid_resize_depth);
-        if (guard.IsInside()) return;
-        const int available = m_grid->GetGridWindow()->GetClientSize().x;
-        if (available > 0) {
-            const int first = available * m_column_widths[0] / (m_column_widths[0] + m_column_widths[1]);
-            if (m_grid->GetColSize(0) != first)
-                m_grid->SetColSize(0, first);
-            if (m_grid->GetColSize(1) != available - first)
-                m_grid->SetColSize(1, available - first);
-            if (available != m_grid->GetGridWindow()->GetClientSize().x)
-                m_grid->GetGridWindow()->SendSizeEvent(wxSEND_EVENT_POST);
-        }
+        fit_grid_columns();
     });
     grid_sizer->Add(m_grid, 1, wxEXPAND | wxALL, FromDIP(2));
     grid_frame->SetSizer(grid_sizer);
@@ -536,7 +538,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         }
         update_preview();
     });
-    add_button(_L("Reset to defaults"), "reset_gray", [this](wxCommandEvent&) {
+    m_reset = add_button(_L("Reset to defaults"), "reset_gray", [this](wxCommandEvent&) {
         finish_edit();
         load_points(m_model->default_rows());
         update_preview();
@@ -570,6 +572,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         // unwrapped when wxWidgets skips wrapping again at the same width.
         // Native static text adds a pixel to its measured width on Windows.
         help->Wrap(std::max(FromDIP(240), width - FromDIP(30) - 1));
+        m_note->Wrap(std::max(FromDIP(240), width - FromDIP(20) - 1));
         editors->SetOrientation(wxHORIZONTAL);
         auto* plot_item = editors->GetItem(plot_panel);
         auto* table_item = editors->GetItem(m_table_panel);
@@ -626,6 +629,82 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         Move(wxPoint(std::clamp(rect.x, area.x, std::max(area.x, area.GetRight() + 1 - rect.width)),
                      std::clamp(rect.y, area.y, std::max(area.y, area.GetBottom() + 1 - rect.height))));
     }
+}
+
+void CurveEditorDialog::rescale_on_change(wxWindow* widget, std::function<void()> rescale)
+{
+    // Orca widgets rasterise their icons and pick theme-dependent styles when rescaled.
+    // Rescale each one on DPI changes, and again when the theme changes.
+    widget->Bind(wxEVT_DPI_CHANGED, [rescale](wxDPIChangedEvent& event) {
+        rescale();
+        event.Skip();
+    });
+    m_theme_rescales.push_back(std::move(rescale));
+}
+
+bool CurveEditorDialog::swap_model(std::unique_ptr<CurveModel>& model)
+{
+    // Ended later, a drag would be recorded in the history of the other model.
+    m_chart->finish_drag();
+    finish_edit();
+    std::vector<double> x, y;
+    if (!read_points(x, y)) return false;
+    m_model->accept_rows(read_rows());
+    std::swap(m_model, model);
+    load_model();
+    return true;
+}
+
+bool CurveEditorDialog::rewrite_rows(const std::function<bool(Rows&)>& rewrite)
+{
+    m_chart->finish_drag();
+    finish_edit();
+    Rows rows = read_rows();
+    if (!rewrite(rows)) return false;
+    m_model->accept_rows(rows);
+    load_model();
+    return true;
+}
+
+void CurveEditorDialog::load_model()
+{
+    m_chart->set_view_limits(m_model->view_limits());
+    update_range_tooltips();
+    load_points(m_model->rows());
+    update_preview();
+    fit_chart();
+}
+
+void CurveEditorDialog::set_appearance(const CurveEditorAppearance& appearance)
+{
+    m_appearance = appearance;
+    m_chart->set_appearance(appearance);
+    m_grid->SetColLabelValue(0, appearance.x_label);
+    m_grid->SetColLabelValue(1, appearance.y_label);
+    m_range_labels[0]->SetLabel(appearance.x_label);
+    m_range_labels[1]->SetLabel(appearance.y_label);
+    update_grid_metrics();
+    // Also names the axes in the tooltips of the points again.
+    update_preview();
+    layout_content();
+}
+
+void CurveEditorDialog::show_header()
+{
+    // The dialog was coloured before the derived dialog filled the header.
+    wxGetApp().UpdateDarkUIWin(m_header);
+    m_header->Show();
+    layout_content();
+}
+
+void CurveEditorDialog::set_note(const wxString& note)
+{
+    m_note->SetLabel(note);
+    // A new label is not wrapped again at the width the old one was: forget that width.
+    m_note->Wrap(-1);
+    m_note->Show(!note.empty());
+    // The content's size handler wraps the note and lays it out.
+    m_content->SendSizeEvent();
 }
 
 CurveEditorDialog::~CurveEditorDialog()
@@ -741,6 +820,24 @@ void CurveEditorDialog::update_grid_metrics()
     m_grid->SetColLabelSize(dc.GetTextExtent("Ag").y + FromDIP(8));
     m_grid->SetMinSize(wxSize(std::max(FromDIP(280), m_column_widths[0] + m_column_widths[1] +
         m_grid->GetRowLabelSize() + wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, m_grid)), FromDIP(180)));
+    // A new appearance keeps the grid's size, so no size event fits the columns again.
+    fit_grid_columns();
+}
+
+void CurveEditorDialog::fit_grid_columns()
+{
+    // The columns fill the grid in the proportion of their widths.
+    wxRecursionGuard guard(m_grid_resize_depth);
+    if (guard.IsInside()) return;
+    const int available = m_grid->GetGridWindow()->GetClientSize().x;
+    if (available <= 0) return;
+    const int first = available * m_column_widths[0] / (m_column_widths[0] + m_column_widths[1]);
+    if (m_grid->GetColSize(0) != first)
+        m_grid->SetColSize(0, first);
+    if (m_grid->GetColSize(1) != available - first)
+        m_grid->SetColSize(1, available - first);
+    if (available != m_grid->GetGridWindow()->GetClientSize().x)
+        m_grid->GetGridWindow()->SendSizeEvent(wxSEND_EVENT_POST);
 }
 
 void CurveEditorDialog::update_grid_colours()
@@ -799,15 +896,15 @@ void CurveEditorDialog::export_csv()
 
 void CurveEditorDialog::paste_points()
 {
-    wxTextDataObject data;
-    {
-        wxClipboardLocker clipboard;
-        // The format wxTextDataObject reads. On GTK this check also accepts a source offering only a plain STRING.
-        if (!clipboard || !wxTheClipboard->IsSupported(wxDF_UNICODETEXT) || !wxTheClipboard->GetData(data)) return;
-    }
+    using CurveEditorUtils::ClipboardText;
+    std::string text;
+    const ClipboardText clipboard = CurveEditorUtils::read_clipboard_text(*wxTheClipboard, text);
+    if (clipboard == ClipboardText::Failed)
+        show_error(this, _L("Could not read the clipboard. Another program may be using it. Please try again."));
+    if (clipboard != ClipboardText::Read) return;
     Rows rows;
     int line = 0;
-    if (const char* message = m_model->read_csv(into_u8(data.GetText()), rows, line)) {
+    if (const char* message = m_model->read_csv(text, rows, line)) {
         const wxString error = line > 0 ? wxString::Format(_L("CSV line %d: %s"), line, _L(message)) : _L(message);
         show_error(this, error);
         return;
@@ -824,6 +921,34 @@ void CurveEditorDialog::finish_edit()
         m_grid->SaveEditControlValue();
         m_grid->HideCellEditControl();
         m_grid->DisableCellEditControl();
+    }
+}
+
+void CurveEditorDialog::step_history(CurveEditorUtils::HistoryStep step)
+{
+    // A drag or a cell edit ends first, as an edit of its own.
+    m_chart->finish_drag();
+    finish_edit();
+    const Rows before = read_rows();
+    const int mode = m_model->rows_mode();
+    Rows rows;
+    if (!(step == CurveEditorUtils::HistoryStep::Undo ? m_model->undo_rows(rows) : m_model->redo_rows(rows))) return;
+    load_points(rows);
+    if (!rows.empty()) {
+        // The cursor shows the first row that changed.
+        const auto changed = std::mismatch(rows.begin(), rows.end(), before.begin(), before.end()).first;
+        const int row = std::min(int(changed - rows.begin()), int(rows.size()) - 1);
+        m_grid->SetGridCursor(row, 0);
+        if (m_table_panel->IsShown()) m_grid->MakeCellVisible(row, 0);
+    }
+    if (m_model->rows_mode() != mode) {
+        m_chart->set_view_limits(m_model->view_limits());
+        update_range_tooltips();
+        update_preview();
+        on_mode_changed();
+        fit_chart();
+    } else {
+        update_preview();
     }
 }
 
@@ -889,6 +1014,8 @@ void CurveEditorDialog::refresh_chart_data(const std::vector<double>& x, const s
 void CurveEditorDialog::update_preview()
 {
     auto rows = read_rows();
+    // Every edit ends here, and so does a point drag as a whole.
+    m_model->record_rows(rows);
     m_remove_point->Enable(!rows.empty());
     // Enable Add point only when it can seed an empty table or insert a valid point.
     int row = 0;
@@ -1012,6 +1139,37 @@ void CurveEditorDialog::layout_content()
     // Scrollbars can change the available width. Rewrap after the current layout completes.
     if (width != m_content->GetClientSize().x) m_content->SendSizeEvent(wxSEND_EVENT_POST);
     layout_actions();
+}
+
+void CurveEditorDialog::fit_content_height()
+{
+    layout_content();
+    const int missing = m_content->GetVirtualSize().y - m_content->GetClientSize().y;
+    // A maximized dialog keeps its size and place.
+    if (missing <= 0 || IsMaximized())
+        return;
+    wxRect rect = GetRect();
+    rect.height += missing;
+    // Until the dialog shows, GTK may place it on no display: the first one bounds it then, as when it is restored.
+    const int display = wxDisplay::GetFromWindow(this);
+    const wxRect area = wxDisplay(display == wxNOT_FOUND ? 0u : static_cast<unsigned>(display)).GetClientArea();
+    rect.height = std::min(rect.height, std::max(area.height, GetSize().y));
+    rect.y = std::max(area.y, std::min(rect.y, area.GetBottom() + 1 - rect.height));
+    SetSize(rect);
+}
+
+void CurveEditorDialog::set_help_font(const wxFont& font)
+{
+    m_help->SetFont(font);
+    // The help is not wrapped again at the width it was wrapped at in the old font: forget that width.
+    m_help->Wrap(-1);
+    // The content's size handler wraps the help and lays it out.
+    m_content->SendSizeEvent();
+}
+
+void CurveEditorDialog::set_reset_tooltip(const wxString& tooltip)
+{
+    m_reset->SetToolTip(tooltip);
 }
 
 int CurveEditorDialog::grid_height() const

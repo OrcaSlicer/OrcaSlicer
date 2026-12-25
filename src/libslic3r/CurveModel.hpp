@@ -37,7 +37,8 @@ public:
 
     Rows rows() const { return decode_rows(m_parameters); }
     void accept_rows(const Rows& rows);
-    bool is_modified() const { return m_parameters != m_initial_parameters; }
+    // Models with editable state outside the rows, such as a unit, also count its changes.
+    virtual bool is_modified() const { return m_parameters != m_initial_parameters; }
     const std::vector<std::string>& parameters() const { return m_parameters; }
     const std::string& serialized_parameters() const { return m_serialized_parameters; }
 
@@ -70,6 +71,17 @@ public:
     // otherwise leave them unchanged.
     bool move_point(int row, double proposed_x, double proposed_y, const CurveView& view,
                     std::vector<double>& x, std::vector<double>& y, Row& point) const;
+    // The history of the rows an editor shows, with the mode they are in. The editor records them when it opens and
+    // after every edit: rows that differ from the last recorded ones by more than spaces or a decimal comma add a
+    // step, and drop the steps undone before. The history keeps the last maximum_steps steps.
+    static constexpr size_t maximum_steps = 100;
+    void record_rows(const Rows& rows);
+    // Gives the rows before the last step, or after the last one undone, and takes the mode they are in. Fails,
+    // changing nothing, without such a step.
+    bool undo_rows(Rows& rows);
+    bool redo_rows(Rows& rows);
+    // State of the model that an edit changes along with the rows, such as the unit of their numbers.
+    virtual int rows_mode() const { return 0; }
     // CSV uses stable column identifiers and locale-independent export. Failed reads/writes
     // leave the output untouched; line is a physical CSV line, row is a table row (zero-based).
     // read_csv() also takes the saved text of comma-separated pairs with ';' between them.
@@ -99,12 +111,30 @@ public:
     virtual const char* empty_message() const { return nullptr; }
     virtual const char* validate_view(const CurveView& view) const;
 
+protected:
+    // Completes the points read_csv() read, at least one, before it validates them. A model may rewrite their texts
+    // and add points in front.
+    virtual void complete_points(Rows&) const {}
+    // Takes the mode of rows of the history, as rows_mode() gave it, without converting anything.
+    virtual void set_rows_mode(int) {}
+
 private:
     bool insert_beside_point(Rows& rows, int& row) const;
+
+    struct Step
+    {
+        Rows rows;
+        int  mode = 0;
+    };
+    // The rows and the mode of a step become the current ones.
+    void take_step(size_t step, Rows& rows);
 
     std::vector<std::string> m_initial_parameters;
     std::vector<std::string> m_parameters;
     std::string m_serialized_parameters;
+    // The recorded rows, oldest first; those after m_step are undone.
+    std::vector<Step> m_steps;
+    size_t m_step = 0;
 };
 
 } // namespace Slic3r

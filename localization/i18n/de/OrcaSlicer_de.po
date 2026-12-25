@@ -5729,6 +5729,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Aktivieren Sie „Verlangsamen bei Überhängen“, um diese Einstellung zu verwenden."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "Deaktivieren Sie das im Expertenmodus angezeigte Überhanggeschwindigkeitsmodell, um diese Einstellung zu verwenden."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Aktivieren Sie das Überhanggeschwindigkeitsmodell, um es zu bearbeiten."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Diese Einstellung ist in den Objekteinstellungen statt in den globalen Druckeinstellungen verfügbar."
 
@@ -16701,6 +16709,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Zielgeschwindigkeit, wenn 87% der Linienbreite der Wand nicht gestützt sind. Zwischen 75% und 87% wird die Geschwindigkeit linear vom vorherigen Kontrollpunkt bis zu diesem Wert interpoliert. Ist „Langsamer Druck für gekrümmte Umfänge“ deaktiviert, wird die Geschwindigkeit von diesem Wert bei 87% bis zur Geschwindigkeit externer Brücken bei 100% interpoliert; die Zielgeschwindigkeit der Brücke ist dabei auf die ursprüngliche Pfadgeschwindigkeit begrenzt. Ist die Option aktiviert, gilt dieser Wert im gesamten Bereich von 87% bis 100%, außer dass ein Wert über der Wandgeschwindigkeit bei 100% auf die ursprüngliche Pfadgeschwindigkeit zurückfällt. Bei 0 wird an diesem Kontrollpunkt die Wandgeschwindigkeit verwendet, wobei die bestehenden Geschwindigkeitsgrenzen gelten. Benachbarte Zielgeschwindigkeiten können die Geschwindigkeit zwischen den Kontrollpunkten dennoch verändern. Prozentwerte beziehen sich auf die Bezugsgeschwindigkeit der Wand. Zielgeschwindigkeiten oberhalb davon führen nur dann zu schnellerem Druck, wenn „Überhanggeschwindigkeiten über der Wandgeschwindigkeit zulassen“ aktiviert ist, und unterliegen dabei den Grenzen durch Volumenstrom, Kühlung und die Verlangsamung für gekrümmte Umfänge."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Geschwindigkeitsmodell verwenden"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Überhanggeschwindigkeitsmodell verwenden"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "Legt die Überhanggeschwindigkeiten mit einer Kurve aus Geschwindigkeit über Überhang fest, statt mit den fünf Überhangbereichen. Solange das Modell leer ist, gelten die fünf Bereiche."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Geschwindigkeitsmodell"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Überhanggeschwindigkeitsmodell"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Eine Kurve der Wandgeschwindigkeit über dem Überhang, dem nicht gestützten Anteil der Linienbreite der Wand, von 0% bis 100%. Sie beginnt bei 0% mit der Wandgeschwindigkeit und verläuft sanft durch ihre Punkte, ohne sie zu überschwingen. Die Geschwindigkeiten sind in mm/s oder in % der Wandgeschwindigkeit angegeben, also der Geschwindigkeit der Außen- oder Innenwand nach den Begrenzungen durch volumetrische Geschwindigkeit und Schrägnaht. Geschwindigkeiten über der Wandgeschwindigkeit drucken nur dann schneller, wenn „Überhanggeschwindigkeiten über der Wandgeschwindigkeit zulassen“ aktiviert ist. Die Punkte werden in einem Diagramm oder in einer Tabelle im Editor bearbeitet, den die Schaltfläche öffnet."
 
 # AI Translated
 msgid ""
@@ -38694,6 +38727,10 @@ msgid "Could not write the CSV file."
 msgstr "CSV-Datei nicht schreibbar."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Die Zwischenablage konnte nicht gelesen werden. Möglicherweise wird sie von einem anderen Programm verwendet. Bitte versuchen Sie es erneut."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -38729,6 +38766,46 @@ msgstr "Extrusionslänge (mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Flusskorrekturfaktor"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Geschwindigkeit (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Überhanggeschwindigkeitsmodell"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Punkte im Diagramm ziehen oder in der Tabelle bearbeiten. 0% Überhang ist eine vollständig gestützte Wand, 100% eine Wand über dem Nichts."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Lädt die Kurve aus den fünf Überhanggeschwindigkeiten des übergeordneten Profils, bei den Wand- und Brückengeschwindigkeiten dieser Einstellungen."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "Die Düsenvariante, deren Kurve der Editor anzeigt."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Geschwindigkeitseinheit"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "Geschwindigkeiten in Prozent der Wandgeschwindigkeit oder in mm/s. Beim Umschalten werden die Punkte umgerechnet."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Diese Düsenvariante hat keine Wandgeschwindigkeit, daher können ihre Punkte nicht umgerechnet werden."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "Bis %1%%% (schraffiert) erscheint eine Ungenauigkeit beim Slicen auch an vollständig gestützten Wänden als Überhang: Eine dort eingestellte Geschwindigkeit verlangsamt auch diese Wände."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -38790,6 +38867,77 @@ msgstr "Modell ist leer. Keine Flusskompensation."
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Flusskompensationsmodell: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "Überhänge dürfen höchstens 100% betragen."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "Die Überhänge müssen streng aufsteigen."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "Geschwindigkeiten müssen größer als 0 sein."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "Geschwindigkeiten dürfen höchstens 1000% betragen."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "Geschwindigkeiten dürfen höchstens 2000 mm/s betragen."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "Der letzte Überhang muss 100% betragen."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Jeder Punkt muss aus einem Überhang und einer Geschwindigkeit bestehen, durch ein Komma getrennt."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Alle Geschwindigkeiten müssen in % oder alle in mm/s angegeben sein."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Überhanggeschwindigkeitsmodell: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Überhanggeschwindigkeitsmodell, Extruder %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "Überhanggeschwindigkeitsmodell des Objekts %1%, Extruder %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "Überhanggeschwindigkeitsmodell des Objekts %1%: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "Der erste Punkt ist die Wandgeschwindigkeit bei 0% Überhang und kann nicht geändert werden."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "Das Modell ist leer. Es gelten die Überhanggeschwindigkeiten der fünf Bereiche."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -39199,6 +39347,7 @@ msgstr "Überhang: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Überhang (%)"
 

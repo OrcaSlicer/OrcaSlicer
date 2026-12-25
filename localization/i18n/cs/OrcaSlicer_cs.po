@@ -5850,6 +5850,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Pro použití tohoto nastavení povolte zpomalení pro převisy."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "Pro použití tohoto nastavení vypněte model rychlosti převisů (zobrazuje se v expertním režimu)."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Pro úpravu povolte model rychlosti převisů."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Toto nastavení je dostupné v nastavení objektu, nikoli v globálním nastavení tisku."
 
@@ -17012,6 +17020,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Cílová rychlost, když 87% šířky čáry stěny nemá oporu. Mezi 75% a 87% se rychlost lineárně mění od předchozího řídicího bodu k této hodnotě. Je-li možnost „Zpomalit pro zkroucené obvody“ vypnutá, rychlost se mění od této hodnoty při 87% k rychlosti vnějších můstků při 100%; cílová rychlost můstku je přitom omezena původní rychlostí dráhy. Je-li zapnutá, platí tato hodnota v celém rozsahu od 87% do 100%, jen hodnota vyšší než rychlost stěny se při 100% vrací na původní rychlost dráhy. Hodnota 0 použije v tomto řídicím bodě rychlost stěny při zachování stávajících omezení rychlosti. Sousední cílové rychlosti mohou rychlost mezi řídicími body přesto měnit. Hodnoty v % jsou vztaženy k referenční rychlosti stěny. Cílové rychlosti vyšší než referenční zrychlí tisk jen při zapnuté možnosti „Povolit rychlost převisů vyšší než rychlost stěn“, s ohledem na objemovou rychlost, chlazení a zpomalení pro zkroucené obvody."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Použít model rychlosti"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Použít model rychlosti převisů"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "Nastaví rychlosti převisů křivkou závislosti rychlosti na převisu místo pěti rozsahů rychlosti převisů. Dokud je model prázdný, platí těchto pět rozsahů."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Model rychlosti"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Model rychlosti převisů"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Křivka závislosti rychlosti stěny na převisu, tedy nepodepřené části šířky čáry stěny, od 0% do 100%. Při 0% začíná na rychlosti stěny a hladce prochází svými body, aniž by je překmitla. Rychlosti se zadávají v mm/s nebo v % rychlosti stěny, vnější či vnitřní, po uplatnění omezení objemové rychlosti a šikmého spoje švu. Rychlosti nad rychlostí stěny tisknou rychleji, jen když je zapnuto „Povolit rychlost převisů vyšší než rychlost stěn“. Body se upravují v grafu nebo v tabulce v editoru, který otevře tlačítko."
 
 # AI Translated
 msgid ""
@@ -39379,6 +39412,10 @@ msgid "Could not write the CSV file."
 msgstr "Nelze zapsat soubor CSV."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Schránku nelze přečíst. Možná ji používá jiný program. Zkuste to prosím znovu."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -39414,6 +39451,46 @@ msgstr "Délka extruze (mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Faktor korekce průtoku"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Rychlost (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Model rychlosti převisů"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Body přetahujte v grafu nebo je upravte v tabulce. Převis 0% je zcela podepřená stěna, 100% stěna nad prázdnem."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Načíst křivku z pěti rychlostí převisů nadřazené předvolby při rychlostech stěn a můstků z tohoto nastavení."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "Varianta trysky, jejíž křivku editor zobrazuje."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Jednotka rychlosti"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "Rychlosti v procentech rychlosti stěny nebo v mm/s. Přepnutím se body přepočítají."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Tato varianta trysky nemá rychlost stěny, proto nelze její body přepočítat."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "Do %1%%% (šrafováno) se nepřesnost slicování projevuje jako převis i na zcela podepřených stěnách: rychlost nastavená v této oblasti zpomalí i tyto stěny."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39475,6 +39552,77 @@ msgstr "Model je prázdný. Průtok se nebude kompenzovat."
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Model kompenzace průtoku: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "Převisy nesmí přesáhnout 100%."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "Převisy musí přísně růst."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "Rychlosti musí být větší než 0."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "Rychlosti nesmí přesáhnout 1000%."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "Rychlosti nesmí přesáhnout 2000 mm/s."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "Poslední převis musí být 100%."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Každý bod musí být převis a rychlost oddělené čárkou."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Všechny rychlosti musí být v % nebo všechny v mm/s."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Model rychlosti převisů: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Model rychlosti převisů, extruder %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "Model rychlosti převisů objektu %1%, extruder %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "Model rychlosti převisů objektu %1%: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "První bod je rychlost stěny při převisu 0% a nelze ji změnit."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "Model je prázdný. Platí rychlosti převisů pěti rozsahů."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -39892,6 +40040,7 @@ msgstr "Převis: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Převis (%)"
 

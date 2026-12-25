@@ -5858,6 +5858,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Activeu \"Alentir la velocitat als voladissos\" per utilitzar aquest ajustament."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "Desactiveu el model de velocitat de voladís, visible en mode Expert, per utilitzar aquest ajustament."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Activeu el model de velocitat de voladís per editar-lo."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Aquest ajustament està disponible a la configuració de l'objecte i no a la configuració d'impressió global."
 
@@ -16974,6 +16982,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Velocitat objectiu quan el 87% de l'amplada de línia del perímetre no té suport. Entre el 75% i el 87%, la velocitat s'interpola linealment des del punt de control anterior fins a aquest valor. Si l'opció \"Alentir la velocitat per a perímetres corbats\" està desactivada, la velocitat s'interpola des d'aquest valor al 87% fins a la velocitat dels ponts externs al 100%; aquesta velocitat objectiu del pont es limita a la velocitat original de la trajectòria. Si està activada, aquest valor s'utilitza en tot l'interval del 87% al 100%, excepte que un valor superior a la velocitat del perímetre torna a la velocitat original de la trajectòria al 100%. Un valor de 0 fa servir la velocitat del perímetre en aquest punt de control, dins dels límits de velocitat existents. Les velocitats objectiu adjacents encara poden canviar la velocitat entre punts de control. Els valors en % són relatius a la velocitat de referència del perímetre. Les velocitats objectiu superiors a aquesta només acceleren la impressió si l'opció \"Permetre velocitats de voladís superiors a la velocitat del perímetre\" està activada, i continuen limitades pel flux volumètric, la refrigeració i l'alentiment per a perímetres corbats."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Utilitza el model de velocitat"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Utilitza el model de velocitat de voladís"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "Defineix les velocitats de voladís amb una corba de velocitat segons el voladís, en lloc dels cinc intervals de velocitat de voladís. Mentre el model estigui buit, s'apliquen els cinc intervals."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Model de velocitat"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Model de velocitat de voladís"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Corba de la velocitat del perímetre segons el voladís, la fracció sense suport de l'amplada de línia del perímetre, de 0% a 100%. Comença a la velocitat del perímetre al 0% i passa suaument pels seus punts sense sobrepassar-los. Les velocitats són en mm/s o en % de la velocitat del perímetre, exterior o interior, després dels límits volumètrics i de la unió en bisell. Les velocitats superiors a la del perímetre només imprimeixen més de pressa amb \"Permetre velocitats de voladís superiors a la velocitat del perímetre\" activat. Els punts s'editen en un gràfic o en una taula, a l'editor que obre el botó."
 
 # AI Translated
 msgid ""
@@ -39239,6 +39272,10 @@ msgid "Could not write the CSV file."
 msgstr "No es pot escriure el CSV."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "No es pot llegir el porta-retalls. Potser l'utilitza un altre programa. Torneu-ho a provar."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -39274,6 +39311,46 @@ msgstr "Long. extruïda (mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Factor corr. del flux"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Velocitat (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Model de velocitat de voladís"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Arrossegueu els punts al gràfic o editeu-los a la taula. Un voladís de 0% és un perímetre totalment suportat; 100%, un perímetre sobre el buit."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Carrega la corba de les cinc velocitats de voladís del perfil pare, amb les velocitats de perímetre i de pont d'aquests paràmetres."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "La variant de broquet de la qual l'editor mostra la corba."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Unitat de velocitat"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "Velocitats en percentatge de la velocitat del perímetre o en mm/s. En canviar, es converteixen els punts."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Aquesta variant de broquet no té velocitat de perímetre, de manera que no es poden convertir els seus punts."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "Fins a %1%%% (zona ratllada), la imprecisió del laminat també es llegeix com a voladís en perímetres totalment suportats: una velocitat definida allà també alenteix aquests perímetres."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39335,6 +39412,77 @@ msgstr "Model buit. No s'aplicarà compensació de flux."
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Model de Compensació de Flux: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "Els voladissos han de ser com a màxim 100%."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "Els voladissos han d'augmentar estrictament."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "Les velocitats han de ser més grans que 0."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "Les velocitats han de ser com a màxim 1000%."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "Les velocitats han de ser com a màxim 2000 mm/s."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "L'últim voladís ha de ser 100%."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Cada punt ha de ser un voladís i una velocitat separats per una coma."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Totes les velocitats han de ser en % o totes en mm/s."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Model de velocitat de voladís: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Model de velocitat de voladís, extrusor %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "Model de velocitat de voladís de l'objecte %1%, extrusor %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "Model de velocitat de voladís de l'objecte %1%: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "El primer punt és la velocitat del perímetre amb 0% de voladís i no es pot canviar."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "El model és buit. S'apliquen les velocitats de voladís dels cinc intervals."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -39745,6 +39893,7 @@ msgstr "Voladís: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Voladís (%)"
 

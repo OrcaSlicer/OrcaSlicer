@@ -4,12 +4,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/ArcFitter.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Circle.hpp"
+#include "libslic3r/Exception.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCode/ExtrusionProcessor.hpp"
@@ -46,6 +48,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Layer.hpp"
@@ -4269,6 +4272,45 @@ TEST_CASE("Walls printed with overhang speed on match a print with it always on 
     }
 }
 
+namespace {
+
+// Two filaments, each on a nozzle of its own with a process column of its own, with overhang_speed as the overhang
+// speed switch of each column. The second nozzle prints the walls, the first the infill.
+DynamicPrintConfig two_nozzle_overhang_config(const char *overhang_speed)
+{
+    DynamicPrintConfig config = caged_overhang_config("classic", multifilament_config(2));
+    config.set_deserialize_strict({
+        {"nozzle_diameter", "0.4,0.4"},
+        {"printer_extruder_id", "1,2"},
+        {"printer_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+        {"extruder_printable_height", "0,0"},
+        {"filament_self_index", "1,2"},
+        {"single_extruder_multi_material", 0},
+        // Each filament on its own nozzle: left to the automatic grouping, both may share one.
+        {"filament_map_mode", "Manual"},
+        {"filament_map", "1,2"},
+        {"enable_prime_tower", 0},
+        // A process column per nozzle, or every nozzle reads the first overhang speed switch.
+        {"print_extruder_id", "1,2"},
+        {"print_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+        {"enable_overhang_speed", overhang_speed},
+        // The overhang fan has every layer prepared for overhang detection, whether overhang speed is on or not.
+        {"enable_overhang_bridge_fan", "0"},
+        {"outer_wall_filament_id", 2},
+        {"inner_wall_filament_id", 2},
+        {"sparse_infill_filament_id", 1},
+        {"internal_solid_filament_id", 1},
+        {"top_surface_filament_id", 1},
+        {"bottom_surface_filament_id", 1},
+        {"skirt_loops", 0},
+        {"brim_type", "no_brim"},
+    });
+    size_flush_to_nozzles(config);
+    return config;
+}
+
+} // namespace
+
 // Regression: process_layer() prepared the estimator only when overhang speed was on for the nozzle active before the
 // layer's tool changes. Here the second nozzle prints the walls and slows down for overhangs, the first prints the
 // infill and has overhang speed off. A layer starts with the nozzle that ended the layer below, so every other layer
@@ -4277,37 +4319,10 @@ TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with i
           "[ExtrusionProcessor][Regression]")
 {
     const auto two_nozzle_gcode = [](const char *overhang_speed) {
-        DynamicPrintConfig config = caged_overhang_config("classic", multifilament_config(2));
-        config.set_deserialize_strict({
-            {"nozzle_diameter", "0.4,0.4"},
-            {"printer_extruder_id", "1,2"},
-            {"printer_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
-            {"extruder_printable_height", "0,0"},
-            {"filament_self_index", "1,2"},
-            {"single_extruder_multi_material", 0},
-            // Each filament on its own nozzle: left to the automatic grouping, both may share one.
-            {"filament_map_mode", "Manual"},
-            {"filament_map", "1,2"},
-            {"enable_prime_tower", 0},
-            // A process column per nozzle, or every nozzle reads the first overhang speed switch.
-            {"print_extruder_id", "1,2"},
-            {"print_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
-            {"enable_overhang_speed", overhang_speed},
-            // The overhang fan has every layer prepared for overhang detection, whether overhang speed is on or not.
-            {"enable_overhang_bridge_fan", "0"},
-            {"outer_wall_filament_id", 2},
-            {"inner_wall_filament_id", 2},
-            {"sparse_infill_filament_id", 1},
-            {"internal_solid_filament_id", 1},
-            {"top_surface_filament_id", 1},
-            {"bottom_surface_filament_id", 1},
-            {"skirt_loops", 0},
-            {"brim_type", "no_brim"},
-        });
-        size_flush_to_nozzles(config);
         Print print;
         Model model;
-        init_print(std::vector<TriangleMesh>{wedge_mesh()}, print, model, config, nullptr, false);
+        init_print(std::vector<TriangleMesh>{wedge_mesh()}, print, model, two_nozzle_overhang_config(overhang_speed),
+                   nullptr, false);
         return gcode(print);
     };
     const std::string mixed     = two_nozzle_gcode("0,1");
@@ -4346,6 +4361,386 @@ TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with i
         for (size_t i = 0; i < actual.size(); ++i)
             CHECK_THAT(actual[i], Catch::Matchers::WithinAbs(expected[i], 1.));
     }
+}
+
+namespace {
+
+// The shallow prism's front face overhangs 20% of the line width on every layer when it moves out this far over its 1mm
+// height.
+constexpr double speed_model_overhang   = 0.2;
+constexpr double speed_model_top_offset = speed_model_overhang * shallow_wall_width / shallow_layer_height;
+
+// The shallow prism's settings with the overhang speed model `model` switched on or off. The five overhang speeds keep
+// every wall at the wall speed.
+DynamicPrintConfig speed_model_config(const char *wall_generator, bool model_on, const std::string &model)
+{
+    DynamicPrintConfig config = shallow_overhang_config(wall_generator, 0.);
+    config.set_deserialize_strict({{"enable_overhang_speed_model", model_on}});
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {model};
+    return config;
+}
+
+std::string shallow_prism_gcode(const DynamicPrintConfig &config, double top_offset)
+{
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(top_offset)}, print, model, config, nullptr, false);
+    return gcode(print);
+}
+
+// The lines of G-code without their comments, which list the settings.
+std::vector<std::string> gcode_commands(const std::string &gcode)
+{
+    std::vector<std::string> commands;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        line.erase(std::min(line.find(';'), line.size()));
+        while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back())))
+            line.pop_back();
+        if (!line.empty())
+            commands.push_back(line);
+    }
+    return commands;
+}
+
+// The first command that differs between two G-codes, or nothing when they have the same commands.
+std::string first_different_command(const std::vector<std::string> &actual, const std::vector<std::string> &expected)
+{
+    const auto [a, e] = std::mismatch(actual.begin(), actual.end(), expected.begin(), expected.end());
+    if (a == actual.end() && e == expected.end())
+        return {};
+    std::ostringstream difference;
+    difference << "command " << (a - actual.begin()) << ": '" << (a == actual.end() ? std::string() : *a)
+               << "' instead of '" << (e == expected.end() ? std::string() : *e) << "'";
+    return difference.str();
+}
+
+} // namespace
+
+TEST_CASE("Walls print at the speed the overhang speed model gives their overhang",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    // Flat from 10% to 30% overhang, so the speed of the walls' 20% overhang is that of the two points.
+    const auto [model, speed] = GENERATE(table<std::string, double>({
+        {"10,50%;30,50%;100,20%", 0.5 * shallow_outer_wall_speed},
+        {"10,24;30,24;100,12", 24.},
+    }));
+    INFO("wall generator: " << wall_generator << ", model: " << model);
+
+    const std::string gcode =
+        shallow_prism_gcode(speed_model_config(wall_generator, true, model), speed_model_top_offset);
+    const std::vector<double> overhang_feed_rates  = shallow_face_feed_rates(gcode, true);
+    const std::vector<double> supported_feed_rates = shallow_face_feed_rates(gcode, false);
+    info_feed_rates("overhanging face", overhang_feed_rates);
+    info_feed_rates("supported face", supported_feed_rates);
+
+    REQUIRE_FALSE(overhang_feed_rates.empty());
+    REQUIRE_FALSE(supported_feed_rates.empty());
+    for (double feed_rate : overhang_feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(speed, shallow_speed_rounding));
+    // A wall that does not overhang keeps the wall speed, the speed of the model at 0%.
+    for (double feed_rate : supported_feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_outer_wall_speed, 0.1));
+}
+
+// The contour error delays the five overhang speeds' first ramp, but the curve editor shows where it lies instead.
+TEST_CASE("The overhang speed model applies as drawn from 0 percent overhang", "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    INFO("wall generator: " << wall_generator);
+
+    // PCHIP draws a straight line from the wall speed to 80% at 10%, as the slopes on either side of 10% match: 2% of
+    // the wall speed slower for each 1% of overhang.
+    const std::string gcode =
+        shallow_prism_gcode(speed_model_config(wall_generator, true, "10,80%;20,60%;100,40%"), 0.5);
+    const std::vector<double> feed_rates = shallow_face_feed_rates(gcode, true);
+    info_feed_rates("overhanging face", feed_rates);
+
+    // The front face moves 0.01mm per layer, about 4.3% of the 0.23mm line width: 54.8mm/s.
+    const double expected = shallow_outer_wall_speed * (1. - 2. * 0.01 / shallow_wall_width);
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(expected, shallow_speed_rounding));
+}
+
+TEST_CASE("The overhang speed model starts from the speed resonance avoidance gives a wall beyond the contours' error",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const double wall_speed = GENERATE(80., 100.);
+    // A curve in mm/s is drawn from the wall speed too, so it has the same straight line.
+    const bool percent = GENERATE(true, false);
+    CAPTURE(wall_generator, wall_speed, percent);
+
+    // Resonance avoidance lowers 80 to 70 and raises 100 to 120. The model's straight line from 0% to 80% of the wall
+    // speed at 10% starts from there. That start is not drawn, so like the 0-10% speed it ramps only beyond what a
+    // supported wall can read, and supported walls keep the speed resonance avoidance gives them.
+    const double path_speed = wall_speed == 80. ? 70. : 120.;
+    const double expected =
+        path_speed + (0.8 * wall_speed - path_speed) * shallow_ramp_fraction(wall_generator, 0.05);
+    const std::string model = percent         ? "10,80%;20,60%;100,40%" :
+                              wall_speed == 80. ? "10,64;20,48;100,32" :
+                                                  "10,80;20,60;100,40";
+    DynamicPrintConfig config = speed_model_config(wall_generator, true, model);
+    config.set_deserialize_strict({
+        {"outer_wall_speed", wall_speed},
+        {"resonance_avoidance", "1"},
+        {"min_resonance_avoidance_speed", "70"},
+        {"max_resonance_avoidance_speed", "120"},
+        {"small_perimeter_threshold", "0"},
+    });
+    const std::string gcode = shallow_prism_gcode(config, 0.05 * shallow_wall_width / shallow_layer_height);
+    const std::vector<double> overhang_feed_rates  = shallow_face_feed_rates(gcode, true);
+    const std::vector<double> supported_feed_rates = shallow_face_feed_rates(gcode, false);
+    info_feed_rates("overhanging face", overhang_feed_rates);
+
+    REQUIRE_FALSE(overhang_feed_rates.empty());
+    REQUIRE_FALSE(supported_feed_rates.empty());
+    for (double feed_rate : overhang_feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(expected, shallow_speed_rounding));
+    for (double feed_rate : supported_feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(path_speed, 0.1));
+}
+
+// Simplified contours put supported curved walls up to about 0.014mm out, and a curve that bends near 0% is sampled
+// within that. A wall that resonance avoidance raises from 100 to 120mm/s is not drawn, so it keeps its speed there.
+TEST_CASE("The overhang speed model leaves curved walls raised by resonance avoidance at their speed",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    INFO("wall generator: " << wall_generator);
+
+    DynamicPrintConfig config = caged_overhang_config(wall_generator);
+    config.set_deserialize_strict({
+        {"resolution", "0.012"},
+        {"outer_wall_speed", "100"},
+        {"small_perimeter_threshold", "0"},
+        {"resonance_avoidance", "1"},
+        {"min_resonance_avoidance_speed", "70"},
+        {"max_resonance_avoidance_speed", "120"},
+        {"enable_overhang_speed_model", "1"},
+    });
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"5,60%;10,55%;100,40%"};
+    Print print;
+    Model model;
+    init_print({wavy_prism_mesh()}, print, model, config, nullptr, false);
+    const auto above_first_layer = [](const GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        return line.new_Z(self) > 1.5 * caged_layer_height;
+    };
+    // The facets of a curved wall are short, so count moves down to 0.05mm.
+    const std::vector<double> feed_rates = outer_wall_feed_rates(gcode(print), above_first_layer, 0.05);
+    info_feed_rates("vertical wall", feed_rates);
+
+    REQUIRE_FALSE(feed_rates.empty());
+    const auto [slowest, fastest] = std::minmax_element(feed_rates.begin(), feed_rates.end());
+    CHECK_THAT(*slowest / MM_PER_MIN, Catch::Matchers::WithinAbs(120., 0.1));
+    CHECK_THAT(*fastest / MM_PER_MIN, Catch::Matchers::WithinAbs(120., 0.1));
+}
+
+TEST_CASE("Overhang speed model speeds above the wall speed print faster only where speed-ups are allowed",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const bool allowed = GENERATE(false, true);
+    // The point at 100% is the user's like the others, so the curve is followed up to it.
+    const std::string model = GENERATE("10,150%;30,150%;100,50%", "10,150%;100,150%");
+    INFO("speed-ups allowed: " << allowed << ", model " << model);
+    DynamicPrintConfig config = speed_model_config("classic", true, model);
+    config.set_deserialize_strict({{"allow_overhang_speedup", allowed}});
+
+    const std::vector<double> feed_rates =
+        shallow_face_feed_rates(shallow_prism_gcode(config, speed_model_top_offset), true);
+    info_feed_rates("overhanging face", feed_rates);
+
+    const double expected = allowed ? 1.5 * shallow_outer_wall_speed : shallow_outer_wall_speed;
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(expected, shallow_speed_rounding));
+}
+
+// Overhang detection also runs for the overhang fan alone, which must find the walls where it did. The five overhang
+// speeds slow the walls' 20% overhang to 40mm/s, and a model would to 30mm/s or, without points, not at all.
+TEST_CASE("The overhang speed model changes nothing unless it is on with points and overhang speed is on",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const std::string unused = GENERATE("model off", "model empty", "model blank", "overhang speed off");
+    INFO(unused);
+    const bool overhang_speed = unused != "overhang speed off";
+    const std::string model = unused == "model empty" ? "" : unused == "model blank" ? " ; " : "10,50%;30,50%;100,20%";
+    DynamicPrintConfig without = speed_model_config("classic", false, "");
+    DynamicPrintConfig with = speed_model_config("classic", unused != "model off", model);
+    for (DynamicPrintConfig *config : {&without, &with})
+        config->set_deserialize_strict({
+            {"enable_overhang_speed", overhang_speed},
+            {"overhang_1_4_speed", "30"},
+            {"enable_overhang_bridge_fan", !overhang_speed},
+            {"overhang_fan_threshold", "10%"},
+        });
+
+    const std::vector<std::string> expected = gcode_commands(shallow_prism_gcode(without, speed_model_top_offset));
+    const std::vector<std::string> actual   = gcode_commands(shallow_prism_gcode(with, speed_model_top_offset));
+    REQUIRE_FALSE(expected.empty());
+    CHECK(first_different_command(actual, expected).empty());
+}
+
+TEST_CASE("Bridge infill keeps the bridge speed under the overhang speed model",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"initial_layer_print_height", "0.2"},
+        {"layer_height", "0.2"},
+        {"enable_overhang_speed", "1"},
+        {"enable_overhang_speed_model", "1"},
+        {"inner_wall_speed", "100"},
+        {"bridge_speed", "45"},
+        {"filament_max_volumetric_speed", "1000"},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
+    });
+    // 10mm/s at 100% overhang, 10% of the inner wall speed bridge infill measures speeds in % against.
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"10,100%;100,10%"};
+
+    const std::vector<double> feed_rates = bridge_center_feed_rates(slice({TestMesh::bridge}, config));
+
+    REQUIRE_FALSE(feed_rates.empty());
+    for (const double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(45.0, 0.5));
+}
+
+TEST_CASE("An overhang speed model that does not read stops the export only while it is in use",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const std::string broken = "10,50%;90,40%";
+    SECTION("on") {
+        REQUIRE_THROWS_MATCHES(
+            shallow_prism_gcode(speed_model_config("classic", true, broken), speed_model_top_offset), SlicingError,
+            Catch::Matchers::Message("Overhang speed model: Table row 3: The last overhang must be 100%. [90,40%]"));
+    }
+    SECTION("off") {
+        CHECK_NOTHROW(shallow_prism_gcode(speed_model_config("classic", false, broken), speed_model_top_offset));
+    }
+    SECTION("on without overhang speed") {
+        // Overhang detection still runs for the overhang fan.
+        DynamicPrintConfig config = speed_model_config("classic", true, broken);
+        config.set_deserialize_strict({
+            {"enable_overhang_speed", "0"},
+            {"enable_overhang_bridge_fan", "1"},
+            {"overhang_fan_threshold", "10%"},
+        });
+        CHECK_NOTHROW(shallow_prism_gcode(config, speed_model_top_offset));
+    }
+}
+
+namespace {
+
+using ObjectOverrides = std::vector<std::vector<ConfigBase::SetDeserializeItem>>;
+
+// Print::validate() for two shallow prisms, each with its overrides. A value of the overhang speed model there is
+// one entry per process column: ';' separates the columns.
+StringObjectException speed_model_validation(DynamicPrintConfig config, const ObjectOverrides &overrides, Print &print)
+{
+    // Relative extrusion distances must be reset on each layer.
+    config.set_deserialize_strict({{"layer_change_gcode", "G92 E0"}});
+    Model model;
+    init_print({shallow_overhang_mesh(), shallow_overhang_mesh()}, print, model, config, &overrides);
+    return print.validate();
+}
+
+const std::string unread_model_message = "The last overhang must be 100%.";
+
+} // namespace
+
+TEST_CASE("Slicing tells before it starts that an overhang speed model in use does not read",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const std::string broken = "10,50%;90,40%";
+    Print print;
+    SECTION("the process's") {
+        const StringObjectException error =
+            speed_model_validation(speed_model_config("classic", true, broken), {}, print);
+        CHECK(error.string == "Overhang speed model: Table row 3: " + unread_model_message + " [90,40%]");
+        CHECK(error.object == nullptr);
+        CHECK(error.opt_key == "overhang_speed_model");
+    }
+    SECTION("an object's, which names the object") {
+        const StringObjectException error = speed_model_validation(
+            speed_model_config("classic", true, "10,80%;100,50%"), {{}, {{"overhang_speed_model", "90,40%"}}}, print);
+        CHECK(error.string ==
+              "Overhang speed model of the object object.stl: Table row 2: " + unread_model_message + " [90,40%]");
+        REQUIRE(print.objects().size() == 2);
+        CHECK(error.object == print.objects()[1]);
+        CHECK(error.opt_key == "overhang_speed_model");
+    }
+    SECTION("none in use") {
+        DynamicPrintConfig config = speed_model_config("classic", true, broken);
+        ObjectOverrides    overrides;
+        const int          unused = GENERATE(0, 1, 2);
+        if (unused == 0)
+            config.set_deserialize_strict({{"enable_overhang_speed_model", "0"}});
+        else if (unused == 1)
+            config.set_deserialize_strict({{"enable_overhang_speed", "0"}});
+        else
+            overrides = {{{"enable_overhang_speed_model", "0"}}, {{"enable_overhang_speed_model", "0"}}};
+        INFO("unused = " << unused);
+        CHECK(speed_model_validation(config, overrides, print).string.empty());
+    }
+}
+
+TEST_CASE("Slicing names the extruder of the nozzle variant whose overhang speed model does not read",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    DynamicPrintConfig config = two_nozzle_overhang_config("1,1");
+    config.set_deserialize_strict({{"enable_overhang_speed_model", "1,1"}});
+    std::vector<std::string> &models = config.option<ConfigOptionStrings>("overhang_speed_model", true)->values;
+    Print print;
+    SECTION("the process's") {
+        models = {"10,80%;100,50%", "10,50%;90,40%"};
+        CHECK(speed_model_validation(config, {}, print).string ==
+              "Overhang speed model, extruder 2 (Direct Drive Standard): Table row 3: " + unread_model_message +
+                  " [90,40%]");
+    }
+    SECTION("none where the variant does not use its model") {
+        models = {"10,80%;100,50%", "10,50%;90,40%"};
+        const std::string unused = GENERATE(as<std::string>{}, "enable_overhang_speed_model", "enable_overhang_speed");
+        INFO("off: " << unused);
+        config.set_deserialize_strict(unused, "1,0");
+        CHECK(speed_model_validation(config, {}, print).string.empty());
+    }
+    SECTION("an object's") {
+        models = {"10,80%;100,50%", "100,50%"};
+        CHECK(speed_model_validation(config, {{}, {{"overhang_speed_model", "90,40%;100,50%"}}}, print).string ==
+              "Overhang speed model of the object object.stl, extruder 1 (Direct Drive Standard): Table row 2: " +
+                  unread_model_message + " [90,40%]");
+    }
+}
+
+// A speed that rounds to 0mm/s would be written as a feed rate of 0, which firmware rejects.
+TEST_CASE("Overhang speed model speeds below 1mm/s print at 1mm/s", "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    // 0.5% of the 60mm/s wall speed is 0.3mm/s too.
+    const std::string model = GENERATE(as<std::string>{}, "10,0.3;30,0.3;100,0.3", "10,0.5%;30,0.5%;100,0.5%");
+    INFO("model: " << model);
+
+    const std::string gcode = shallow_prism_gcode(speed_model_config("classic", true, model), speed_model_top_offset);
+    const std::vector<double> feed_rates = shallow_face_feed_rates(gcode, true);
+    info_feed_rates("overhanging face", feed_rates);
+
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(1., shallow_speed_rounding));
+    std::vector<std::string> stopped;
+    for (const std::string &command : gcode_commands(gcode)) {
+        std::istringstream words(command);
+        for (std::string word; words >> word;) {
+            // A word of a firmware command can start with F too.
+            const bool feed_rate = word.size() > 1 && word[0] == 'F' &&
+                                   word.find_first_not_of("0123456789.", 1) == std::string::npos;
+            if (feed_rate && std::stod(word.substr(1)) < 0.5)
+                stopped.push_back(command);
+        }
+    }
+    CHECK(stopped.empty());
 }
 
 TEST_CASE("Benchmark caged overhang interior sampling", "[ExtrusionProcessor][!benchmark]"){

@@ -5780,6 +5780,14 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Abilita \"Rallenta in caso di sporgenze\" per usare questa impostazione."
 
 # AI Translated
+msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
+msgstr "Disattiva il modello di velocità sulle sporgenze, visibile in modalità Esperta, per usare questa impostazione."
+
+# AI Translated
+msgid "Enable the overhang speed model to edit it."
+msgstr "Attiva il modello di velocità sulle sporgenze per modificarlo."
+
+# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Questa impostazione è disponibile nelle impostazioni dell'oggetto anziché nelle impostazioni di stampa globali."
 
@@ -16790,6 +16798,31 @@ msgstr "75–100%"
 #, no-c-format, no-boost-format
 msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
 msgstr "Velocità obiettivo quando l'87% della larghezza della linea della parete non è supportato. Tra il 75% e l'87%, la velocità viene interpolata linearmente dal punto di controllo precedente a questo valore. Con \"Rallenta per pareti incurvate\" disabilitato, la velocità viene interpolata da questo valore all'87% fino alla velocità dei ponti esterni al 100%; questo obiettivo di ponte è limitato alla velocità originale del percorso. Con l'opzione abilitata, questo valore viene usato in tutto l'intervallo dall'87% al 100%, ma al 100% un valore superiore alla velocità della parete torna alla velocità originale del percorso. Il valore 0 usa la velocità della parete in questo punto di controllo, fermi restando i limiti di velocità esistenti. Gli obiettivi adiacenti possono comunque variare la velocità tra i punti di controllo. Se il valore è espresso come una %, verrà calcolato sulla velocità di riferimento della parete. Un obiettivo superiore a questo riferimento stampa più velocemente solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" abilitato, nel rispetto dei limiti di portata volumetrica, del raffreddamento e del rallentamento per pareti incurvate."
+
+# AI Translated
+msgid "Use speed model"
+msgstr "Usa modello di velocità"
+
+# AI Translated
+msgid "Use overhang speed model"
+msgstr "Usa modello di velocità sulle sporgenze"
+
+# AI Translated
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgstr "Imposta le velocità sulle sporgenze con una curva di velocità in funzione della sporgenza, invece dei cinque intervalli di velocità sulle sporgenze. Finché il modello è vuoto, si applicano i cinque intervalli."
+
+# AI Translated
+msgid "Speed model"
+msgstr "Modello di velocità"
+
+# AI Translated
+msgid "Overhang speed model"
+msgstr "Modello di velocità sulle sporgenze"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Curva della velocità della parete in funzione della sporgenza, la frazione non supportata della larghezza della linea della parete, da 0% a 100%. Parte dalla velocità della parete a 0% e passa in modo continuo per i suoi punti senza superarli. Le velocità sono in mm/s o in % della velocità della parete, esterna o interna, dopo i limiti volumetrici e della cucitura obliqua. Le velocità superiori alla velocità della parete stampano più veloci solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" attivo. I punti si modificano in un grafico o in una tabella, nell'editor aperto dal pulsante."
 
 # AI Translated
 msgid ""
@@ -38943,6 +38976,10 @@ msgid "Could not write the CSV file."
 msgstr "Impossibile scrivere il CSV."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Impossibile leggere gli appunti. Potrebbero essere in uso da un altro programma. Riprovare."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
@@ -38978,6 +39015,46 @@ msgstr "Lungh. estrusa (mm)"
 # AI Translated
 msgid "Flow correction factor"
 msgstr "Fatt. corr. del flusso"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speed (%)"
+msgstr "Velocità (%)"
+
+# AI Translated
+msgid "Overhang Speed Model"
+msgstr "Modello di velocità sulle sporgenze"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
+msgstr "Trascina i punti sul grafico o modificali nella tabella. Una sporgenza dello 0% è una parete completamente supportata; 100%, una parete sul vuoto."
+
+# AI Translated
+msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Carica la curva delle cinque velocità sulle sporgenze del profilo padre, con le velocità della parete e del ponte di queste impostazioni."
+
+# AI Translated
+msgid "The nozzle variant whose curve the editor shows."
+msgstr "La variante dell'ugello di cui l'editor mostra la curva."
+
+# AI Translated
+msgid "Speed unit"
+msgstr "Unità di velocità"
+
+# AI Translated
+msgid "Speeds in percent of the wall speed or in mm/s. Switching converts the points."
+msgstr "Velocità in percentuale della velocità della parete o in mm/s. Il cambio converte i punti."
+
+# AI Translated
+msgid "This nozzle variant has no wall speed, so its points cannot be converted."
+msgstr "Questa variante dell'ugello non ha una velocità della parete, quindi i suoi punti non possono essere convertiti."
+
+# AI Translated
+#. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
+#, boost-format
+msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
+msgstr "Fino a %1%%% (area tratteggiata), l'imprecisione dell'elaborazione viene letta come sporgenza anche sulle pareti completamente supportate: una velocità impostata lì rallenta anche quelle pareti."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39039,6 +39116,77 @@ msgstr "Modello vuoto. Nessuna compensazione del flusso."
 #, c-format, boost-format
 msgid "Flow Compensation Model: %s"
 msgstr "Modello di compensazione del flusso: %s"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhangs must be at most 100%."
+msgstr "Le sporgenze devono essere al massimo 100%."
+
+# AI Translated
+msgid "Overhangs must strictly increase."
+msgstr "Le sporgenze devono crescere strettamente."
+
+# AI Translated
+msgid "Speeds must be greater than 0."
+msgstr "Le velocità devono essere maggiori di 0."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds must be at most 1000%."
+msgstr "Le velocità devono essere al massimo 1000%."
+
+# AI Translated
+msgid "Speeds must be at most 2000 mm/s."
+msgstr "Le velocità devono essere al massimo 2000 mm/s."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The last overhang must be 100%."
+msgstr "L'ultima sporgenza deve essere 100%."
+
+# AI Translated
+msgid "Each point must be an overhang and a speed separated by a comma."
+msgstr "Ogni punto deve essere una sporgenza e una velocità separate da una virgola."
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "All speeds must be in % or all in mm/s."
+msgstr "Le velocità devono essere tutte in % o tutte in mm/s."
+
+# AI Translated
+#. TRN %s is the reason the overhang speed model is invalid.
+#, c-format, boost-format
+msgid "Overhang speed model: %s"
+msgstr "Modello di velocità sulle sporgenze: %s"
+
+# AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Modello di velocità sulle sporgenze, estrusore %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "Modello di velocità sulle sporgenze dell'oggetto %1%, estrusore %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "Modello di velocità sulle sporgenze dell'oggetto %1%: %2%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The first point is the wall speed at 0% overhang and cannot be changed."
+msgstr "Il primo punto è la velocità della parete con sporgenza 0% e non può essere modificato."
+
+# AI Translated
+msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgstr "Il modello è vuoto. Si applicano le velocità sulle sporgenze dei cinque intervalli."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
@@ -39449,6 +39597,7 @@ msgstr "Sporgenza: %s"
 # AI Translated
 #. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
 #. share of the line's width with no material below it, in percent.
+#, no-c-format, no-boost-format
 msgid "Overhang (%)"
 msgstr "Sporgenza (%)"
 

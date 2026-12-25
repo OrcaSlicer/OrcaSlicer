@@ -3313,8 +3313,11 @@ TEST_CASE("Changing G-code precision invalidates only G-code export", "[Print][R
 // redid only the G-code export, so a part or modifier changed on its own kept the walls it shared with another region.
 TEST_CASE("Changing the overhang speed-up settings generates the walls again", "[Print][Regression]")
 {
-    const std::string key   = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
-    const std::string value = key == "allow_overhang_speedup" ? "1" : "50";
+    const std::string key   = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed",
+                                       "enable_overhang_speed_model", "overhang_speed_model");
+    const std::string value = key == "overhang_0_4_speed"   ? "50" :
+                              key == "overhang_speed_model" ? "\"10,50%;100,25%\"" :
+                                                              "1";
     CAPTURE(key);
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     Print print;

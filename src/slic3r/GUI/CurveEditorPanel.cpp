@@ -560,6 +560,14 @@ void CurveEditorPanel::set_view_limits(const CurveViewLimits& limits)
     Refresh();
 }
 
+void CurveEditorPanel::set_appearance(const CurveEditorAppearance& appearance)
+{
+    m_appearance = appearance;
+    // The plot leaves room for the reference label.
+    m_plot_rect.reset();
+    Refresh();
+}
+
 void CurveEditorPanel::finish_drag()
 {
     cancel_pan();
