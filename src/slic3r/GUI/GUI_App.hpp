@@ -28,6 +28,7 @@
 #include "slic3r/GUI/Mcp/AutomationRuntimePtr.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
+#include "slic3r/Utils/GatewayAccount.hpp"
 #include "slic3r/Utils/GatewayService.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/UpdateChannel.hpp"
@@ -346,6 +347,21 @@ private:
     // Snapmaker connection gateway (external snapmaker_control CLI process).
     mutable std::shared_ptr<Gateway::GatewayService> m_gateway_service;
 
+    // Gateway state mirrored from notify.* frames and API polls.
+    struct GatewayDeviceState {
+        bool          connected             = false;
+        std::string   serial_number;
+        std::string   watched_serial_number;
+        std::uint64_t generation            = 0;
+        bool          objects_query_active  = false;
+        bool          objects_refresh_pending = false;
+    };
+    mutable Gateway::AccountSnapshot       m_gateway_account {};
+    std::atomic<std::uint64_t>             m_gateway_account_refresh_generation {0};
+    std::vector<std::thread>               m_gateway_account_refresh_workers;
+    GatewayDeviceState                     m_gateway_device;
+    std::string                            m_gateway_loaded_base_url;
+
     Slic3r::DeviceManager* m_device_manager { nullptr };
     Slic3r::UserManager* m_user_manager { nullptr };
     Slic3r::TaskManager* m_task_manager { nullptr };
@@ -449,6 +465,13 @@ public:
     bool            start_gateway_service(bool restart = false);
     void            stop_gateway_service();
     wxString        gateway_web_url(const wxString& page_key) const;
+    void            apply_gateway_account(const Gateway::AccountSnapshot& snapshot);
+    void            refresh_gateway_account();
+    std::string     gateway_locale() const;
+    void            query_gateway_current_device();
+    void            query_gateway_device_objects();
+    void            clear_gateway_device();
+    void            register_gateway_notifications();
 #ifdef SLIC3R_CAD
     // the saved preference
     bool cad_feature_setting() const { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }
