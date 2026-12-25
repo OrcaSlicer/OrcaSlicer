@@ -93,6 +93,10 @@ wall is better than one more loop.
   zigzag. At 0 only what is too narrow for any infill line does. The setting is separate from the line width limits,
   as it trades infill density for solid walls. The nozzle that counts is the one that prints gap infill: that of the inner
   walls, or that of the outer wall if it is the only one.
+- **Lines of gap infill.** They follow the middle of a gap as the lines of thin walls do: straight through the joints, without the
+  short forks into the corners, and up to the ends of the gap. `ExPolygon::medial_axis()` does not suit them. It drops every line shorter
+  than twice the widest point of the whole gap, so a wide joint would take the arms around it along. Only a gap that is
+  itself hardly longer than wide gets no line.
 - **Holes.** Where thick bars cross, the walls turn around the corners at their maximum width and may leave a hole in the
   middle. A line of gap infill does not suit it: the hole has no long axis, and `filter_out_gap_fill` drops such short lines. The hole
   gets one loop that follows its shape, as wide as its area needs, which prints as an inner wall. The areas of the walls have

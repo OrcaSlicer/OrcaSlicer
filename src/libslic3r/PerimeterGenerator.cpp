@@ -3426,11 +3426,11 @@ void PerimeterGenerator::process_arachne()
             if (fill_gaps) {
                 append(gaps, unwalled);
                 // Gap fill keeps to the width limits of the walls.
-                const float  narrowest = float((inner_gap_fill ? akd_params.inner : akd_params.outer).min);
-                const double widest    = 2. * gap_fill_flow.scaled_spacing();
+                const coord_t               spacing = gap_fill_flow.scaled_spacing();
+                const AkdWallsParams::Width limits  = { spacing, (inner_gap_fill ? akd_params.inner : akd_params.outer).min, 2 * spacing };
                 ThickPolylines gap_lines;
-                for (const ExPolygon &gap : opening_ex(diff_ex(gaps, result.no_overlap, ApplySafetyOffset::Yes), narrowest / 2.f))
-                    gap.medial_axis(narrowest, widest, &gap_lines);
+                for (const ExPolygon &gap : opening_ex(diff_ex(gaps, result.no_overlap, ApplySafetyOffset::Yes), 0.5f * float(limits.min)))
+                    append(gap_lines, akd_gap_lines(gap, limits));
                 gap_lines.erase(std::remove_if(gap_lines.begin(), gap_lines.end(), [this](const ThickPolyline &line) {
                     return line.length() < scale_(config->filter_out_gap_fill.value); }), gap_lines.end());
                 variable_width(gap_lines, erGapFill, this->solid_infill_flow, result.gap_fill.entities);

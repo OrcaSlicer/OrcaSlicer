@@ -1670,4 +1670,31 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
     return out;
 }
 
+ThickPolylines akd_gap_lines(const ExPolygon &gap, const AkdWallsParams::Width &limits)
+{
+    AkdWallsParams params;
+    params.outer         = limits;
+    params.min_feature   = limits.min;
+    ThickPolylines lines = middle_lines(gap, {}, params);
+    const AABBTreeLines::LinesDistancer<Line> edge(to_lines(gap));
+    for (ThickPolyline &line : lines) {
+        for (coordf_t &width : line.width)
+            width = std::min(width, coordf_t(limits.max));
+        for (int end = 0; end < 2; ++end) {
+            if (line.endpoints.first) {
+                const Point first = line.first_point();
+                const Vec2d ahead = (first - line.points[1]).cast<double>().normalized() * double(limits.max);
+                if (const auto crossed = edge.intersections_with_line<true>(Line(first, first + ahead.cast<coord_t>())); ! crossed.empty()) {
+                    line.points.insert(line.points.begin(), crossed.front().first);
+                    line.width.insert(line.width.begin(), 2, line.width.front());
+                }
+            }
+            line.reverse();
+        }
+    }
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ThickPolyline &line) {
+        return line.endpoints.first && line.endpoints.second && line.length() < 2. * *std::max_element(line.width.begin(), line.width.end()); }), lines.end());
+    return lines;
+}
+
 } // namespace Slic3r

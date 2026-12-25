@@ -6,6 +6,7 @@
 
 #include "Arachne/utils/ExtrusionLine.hpp"
 #include "ExPolygon.hpp"
+#include "Polyline.hpp"
 #include "libslic3r.h"
 
 namespace Slic3r {
@@ -46,6 +47,9 @@ struct AkdWalls
 };
 
 AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &params);
+
+// Lines of gap fill for a gap, straight through its joints and up to its ends. A gap hardly longer than wide gets none.
+ThickPolylines akd_gap_lines(const ExPolygon &gap, const AkdWallsParams::Width &limits);
 
 } // namespace Slic3r
 

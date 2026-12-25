@@ -18,6 +18,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Line.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
@@ -1095,4 +1096,47 @@ TEST_CASE("AKD leaves a strip between the walls to one line of gap fill", "[AkdW
 
     CHECK((walls.walls.size() < 2 ? 0 : walls.walls[1].size()) == loops);
     CHECK_THAT(area_mm2(walls.gaps), WithinAbs(loops > 0 ? 0. : length * 0.9, 0.1));
+}
+
+TEST_CASE("AKD gap fill lines reach the end of every arm of a gap", "[AkdWalls]")
+{
+    // What the walls of a snowflake leave in the middle, from the end of one arm on. The corners beside the upper arm split its axis.
+    const std::vector<Vec2d> quarter = {
+        { 9.209, 0. }, { 9.51, 0.532 }, { 8.918, 0.53 }, { 0.918, 0.53 }, { 1.351, 1.28 }, { 2.817, 3.819 }, { 3.119, 4.343 },
+        { 3.635, 5.235 }, { 4.918, 7.458 }, { 5.216, 7.97 }, { 4.605, 7.975 }, { 4.294, 8.502 }, { 4., 7.988 }, { 2.992, 6.242 },
+        { 2.913, 6.104 }, { 2.882, 5.973 }, { 2.883, 5.729 }, { 2.319, 4.591 }, { 2.179, 4.834 }, { 1.899, 4.349 }, { 0.433, 1.81 }, { 0., 1.06 } };
+    Polygon half, star;
+    for (const Vec2d &point : quarter)
+        half.points.push_back(Point::new_scale(point.x(), point.y()));
+    for (size_t i = quarter.size() - 1; i-- > 1;)
+        half.points.push_back(Point::new_scale(-quarter[i].x(), quarter[i].y()));
+    star = half;
+    for (const Point &point : half.points)
+        star.points.push_back(-point);
+    const ExPolygon gap(star);
+    REQUIRE(gap.is_valid());
+
+    const ThickPolylines lines = akd_gap_lines(gap, { 844496, 548496, 1688992 });
+    CHECK(lines.size() == 3);
+    Polygons printed;
+    for (const ThickPolyline &line : lines) {
+        CHECK(unscaled(line.length()) > 18.);
+        CHECK(*std::max_element(line.width.begin(), line.width.end()) <= 1688992.);
+        for (const ThickLine &piece : line.thicklines())
+            append(printed, offset(Polyline(piece.a, piece.b), float(0.25 * (piece.a_width + piece.b_width))));
+    }
+    CHECK(area_mm2(diff_ex(ExPolygons{ gap }, printed)) < 0.05 * area_mm2({ gap }));
+}
+
+TEST_CASE("AKD gap fill lines leave out gaps hardly longer than wide", "[AkdWalls]")
+{
+    const AkdWallsParams::Width limits = { 844496, 548496, 1688992 };
+    // Left between three walls, with tips that make it long enough.
+    const ExPolygon      corner({ Point::new_scale(0.68, 0.39), Point::new_scale(0.05, 0.73), Point::new_scale(-0.75, 0.74), Point::new_scale(-0.36, 0.2),
+                                  Point::new_scale(-0.15, -0.09), Point::new_scale(0.22, -0.79) });
+    const ThickPolylines lines = akd_gap_lines(corner, limits);
+    REQUIRE(lines.size() == 1);
+    CHECK(unscaled(lines.front().length()) > 1.6);
+    CHECK(akd_gap_lines(rectangle(1., 1.).front(), limits).empty());
+    CHECK(akd_gap_lines(ExPolygon(circle(Vec2d(0., 0.), 0.6)), limits).empty());
 }
