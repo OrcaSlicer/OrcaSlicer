@@ -33,7 +33,6 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
-#include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
@@ -91,6 +90,7 @@
 
 #include "I18N.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "BackgroundSlicingProcess.hpp"
@@ -796,10 +796,9 @@ void PartPlate::refresh_imex_icon()
     if (!m_plater) return;
     PresetBundle* preset = wxGetApp().preset_bundle;
     if (!preset) return;
-    bool dual_bbl = preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2;
     auto* is_imex_opt = preset->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex");
     if (is_imex_opt && is_imex_opt->value) {
-        int imex_slot = dual_bbl ? 7 : 6;
+        int imex_slot = m_shows_filament_map_icon ? 7 : 6;
         calc_vertex_for_icons(imex_slot, m_imex_mode_icon);
         calc_vertex_for_imex_warn_badge(imex_slot, m_imex_warn_icon);
 
@@ -811,6 +810,38 @@ void PartPlate::refresh_imex_icon()
                                                   picking_id_component(PLATE_IMEX_MODE_ID));
             register_model_for_picking(*canvas, m_imex_mode_icon, picking_id_component(PLATE_IMEX_MODE_ID));
         }
+    }
+}
+
+// Places the filament map icon and the icons below it, which move up a slot on a printer that does not show it.
+void PartPlate::place_filament_map_icons()
+{
+    calc_vertex_for_icons(m_shows_filament_map_icon ? 5 : 6, m_plate_filament_map_icon);
+    calc_vertex_for_icons(m_shows_filament_map_icon ? 6 : 5, m_move_front_icon);
+    auto* is_imex_opt = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex");
+    if (is_imex_opt && is_imex_opt->value) {
+        int imex_slot = m_shows_filament_map_icon ? 7 : 6;
+        calc_vertex_for_icons(imex_slot, m_imex_mode_icon);
+        calc_vertex_for_imex_warn_badge(imex_slot, m_imex_warn_icon);
+    }
+}
+
+// Shows or hides the filament map icon when the selected printer's answer changes. The answer can depend on what the
+// printer reports, which the print has only after its apply(), so set_shape() is too early to ask: it also runs while
+// a project load has no plates to ask.
+void PartPlate::refresh_filament_map_icon()
+{
+    const bool shows = selected_printer_shows_filament_map();
+    if (shows == m_shows_filament_map_icon)
+        return;
+    m_shows_filament_map_icon = shows;
+    place_filament_map_icons();
+
+    // Placing an icon destroys the MeshRaycaster that SceneRaycaster holds by raw pointer, so register them all again.
+    if (GLCanvas3D *canvas = m_plater->get_view3D_canvas3D()) {
+        for (int idx = 0; idx < int(GRABBER_COUNT); ++idx)
+            canvas->remove_raycasters_for_picking(SceneRaycaster::EType::Bed, picking_id_component(idx));
+        register_raycasters_for_picking(*canvas);
     }
 }
 
@@ -2601,9 +2632,8 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
                     render_icon_texture(m_lock_icon.model, m_partplate_list->m_lockopen_texture);
             }
 
-            PresetBundle* preset = wxGetApp().preset_bundle;
-            bool dual_bbl = (preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
-            if (dual_bbl) {
+            refresh_filament_map_icon();
+            if (m_shows_filament_map_icon) {
                 if (hover_id == PLATE_FILAMENT_MAP_ID){
                     render_icon_texture(m_plate_filament_map_icon.model, m_partplate_list->m_plate_set_filament_map_hovered_texture);
                     set_hover_tooltip(_u8L("Filament grouping"));
@@ -2995,13 +3025,12 @@ void PartPlate::register_raycasters_for_picking(GLCanvas3D &canvas)
 		register_model_for_picking(canvas, m_plate_name_edit_icon, picking_id_component(6));
     register_model_for_picking(canvas, m_move_front_icon, picking_id_component(7));
 
-    // Only register filament map button for H2D (dual-extruder Bambu Lab) printers
-    PresetBundle* preset = wxGetApp().preset_bundle;
-    bool dual_bbl = (preset && preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
-    if (dual_bbl)
+    // Only register the filament map button for printers that show the filament map dialog.
+    if (m_shows_filament_map_icon)
         register_model_for_picking(canvas, m_plate_filament_map_icon, picking_id_component(PLATE_FILAMENT_MAP_ID));
 
     // Register IDEX/IQEX mode icon only when IDEX/IQEX is active and geometry is initialized.
+    PresetBundle* preset = wxGetApp().preset_bundle;
     if (preset) {
         auto* is_imex_opt = preset->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex");
         if (is_imex_opt && is_imex_opt->value && m_imex_mode_icon.mesh_raycaster)
@@ -3547,14 +3576,10 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
 
     std::vector<int> configured_map = get_real_filament_maps(g_config);
     const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
-    // Reads the selected printer, since a print has the previous printer's settings until its next apply().
-    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-    const bool assigns_tools = preset_bundle != nullptr &&
-        filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config,
-                                   Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles(),
-                                   m_plater != nullptr && m_plater->get_partplate_list().get_current_fff_print().takes_filament_mapping());
+    const bool assigns_tools = selected_printer_assigns_tools();
     const bool automatic = is_auto_filament_map_mode(map_mode);
     // The printer's lanes fix the toolhead of their filaments, whatever the project's map says.
+    const PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     const bool lanes_fix_map = preset_bundle != nullptr && apply_lane_feeds(preset_bundle->printers.get_edited_preset().config, configured_map);
     const bool automatic_map_resolved = lanes_fix_map || !automatic || !get_filament_maps().empty();
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
@@ -5248,19 +5273,7 @@ bool PartPlate::set_shape(const Pointfs& shape, const Pointfs& exclude_areas, co
 			calc_vertex_for_icons(3, m_lock_icon);
 			calc_vertex_for_icons(4, m_plate_settings_icon);
 			// ORCA also change bed_icon_count number in calc_vertex_for_icons() after adding or removing icons for circular shaped beds that uses vertical alingment for icons
-			bool dual_bbl = false;
-			PresetBundle* preset = wxGetApp().preset_bundle;
-			dual_bbl = (preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
-			calc_vertex_for_icons(dual_bbl ? 5 : 6, m_plate_filament_map_icon);
-			calc_vertex_for_icons(dual_bbl ? 6 : 5, m_move_front_icon);
-			{
-				auto* is_imex_opt = preset->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex");
-				if (is_imex_opt && is_imex_opt->value) {
-					int imex_slot = dual_bbl ? 7 : 6;
-					calc_vertex_for_icons(imex_slot, m_imex_mode_icon);
-					calc_vertex_for_imex_warn_badge(imex_slot, m_imex_warn_icon);
-				}
-			}
+			place_filament_map_icons();
 
 			calc_vertex_for_number(0, false, m_plate_idx_icon);
 			// calc vertex for plate name
