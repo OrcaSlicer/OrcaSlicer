@@ -21,6 +21,7 @@
 #include "WebViewDialog.hpp"
 #include "slic3r/Utils/BBLCloudServiceAgent.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
+#include "slic3r/Utils/GatewayDevice.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "GUI_Init.hpp"
 #include "GUI_ObjectList.hpp"
@@ -11745,11 +11746,14 @@ void GUI_App::query_gateway_device_objects()
                                        return;
                                    }
 
-                                   // Machine-slot application into the preset bundle is a later phase.
-                                   // (GatewayDevice.hpp pulls in FilamentColorLibrary.hpp whose
-                                   // FilamentColor collides with EncodedFilament.hpp's, so we do not
-                                   // parse here; GatewayDevice.cpp validates the protocol path.)
-                                   BOOST_LOG_TRIVIAL(info) << "[gateway][device-status] device objects received";
+                                   // Machine-slot application into the preset bundle is a later phase;
+                                   // validate the protocol path here.
+                                   std::vector<ConnectMachineInfo> slots;
+                                   if (!Gateway::GatewayDevice::parse_machine_slots(result, slots)) {
+                                       BOOST_LOG_TRIVIAL(warning) << "[gateway][device-status] device objects cannot build machine slots";
+                                   } else {
+                                       BOOST_LOG_TRIVIAL(info) << "[gateway][device-status] parsed " << slots.size() << " machine slots";
+                                   }
                                    if (refresh_again)
                                        query_gateway_device_objects();
                                });
@@ -11788,10 +11792,11 @@ void GUI_App::register_gateway_notifications()
                                                 [this](const nlohmann::json&) { query_gateway_current_device(); });
     m_gateway_service->set_notification_handler("notify.device.current_changed",
                                                 [this](const nlohmann::json&) { query_gateway_current_device(); });
-    // notify.device.object.changed omitted here: its handler needs
-    // GatewayDevice::delta_affects_machine_slots, which pulls FilamentColorLibrary
-    // into this TU where EncodedFilament.hpp's FilamentColor collides. Re-add once
-    // the two FilamentColor definitions are reconciled.
+    m_gateway_service->set_notification_handler("notify.device.object.changed", [this](const nlohmann::json& params) {
+        if (!m_gateway_device.connected || !Gateway::GatewayDevice::delta_affects_machine_slots(params))
+            return;
+        query_gateway_device_objects();
+    });
     m_gateway_service->set_notification_handler("notify.device.disconnected", [this](const nlohmann::json& params) {
         const std::string serial_number = Gateway::parse_device_sn(params);
         if (serial_number.empty() || m_gateway_device.serial_number == serial_number)

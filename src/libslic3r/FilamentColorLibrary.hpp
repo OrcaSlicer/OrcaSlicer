@@ -22,7 +22,7 @@ std::string GetFilamentMatchName(const std::string& name);
 FilamentColorMode FilamentColorModeFromConfig(int modeValue);
 int FilamentColorModeToConfig(FilamentColorMode mode);
 
-struct FilamentColor
+struct SnapFilamentColor
 {
     std::vector<std::string> colors;
     FilamentColorMode mode { FilamentColorMode::Segment };
@@ -32,11 +32,11 @@ struct FilamentColor
     bool IsGradient() const;
     std::string PrimaryColor(const std::string& fallbackColor = "#26A69A") const;
     std::string ToMultiColorsString() const;
-    bool Matches(const FilamentColor& other) const;
+    bool Matches(const SnapFilamentColor& other) const;
 
-    static FilamentColor FromColors(const std::vector<std::string>& colors, FilamentColorMode mode,
+    static SnapFilamentColor FromColors(const std::vector<std::string>& colors, FilamentColorMode mode,
                                     const std::string& fallbackColor = "#26A69A");
-    static FilamentColor FromMultiColors(const std::string& multiColors, FilamentColorMode mode,
+    static SnapFilamentColor FromMultiColors(const std::string& multiColors, FilamentColorMode mode,
                                          const std::string& fallbackColor = "#26A69A");
 };
 
@@ -46,7 +46,7 @@ struct FilamentColorItem
     std::string sku;
     std::vector<std::string> legacyPrimaryColors; // "legacy_filament_color": earlier swatches of this SKU, for migrating saved projects.
     double tdValue = 0.0;                         // "TD"
-    FilamentColor colorData;
+    SnapFilamentColor colorData;
     std::string fullSpectrumMaterialId;           // "full_spectrum_material_id": K/S calibration record; empty for uncalibrated materials.
 };
 

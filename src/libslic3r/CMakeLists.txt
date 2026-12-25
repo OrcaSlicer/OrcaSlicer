@@ -209,6 +209,16 @@ set(lisbslic3r_sources
     FilamentMixer.cpp
     FilamentMixer.hpp
     FilamentMixerModel.hpp
+    FilamentColorLibrary.cpp
+    FilamentColorLibrary.hpp
+    FullSpectrumKSPairResidual.cpp
+    FullSpectrumKSPairResidual.hpp
+    FullSpectrumICCPolynomialEstimator.cpp
+    FullSpectrumICCPolynomialEstimator.hpp
+    FilamentHotBedNozzleRules.cpp
+    FilamentHotBedNozzleRules.hpp
+    FilamentRulesManager.cpp
+    FilamentRulesManager.hpp
     ColorDecomposeRecipe.cpp
     ColorDecomposeRecipe.hpp
     TexturePainting.hpp

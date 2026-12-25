@@ -3,6 +3,9 @@
 #include "Preset.hpp"
 #include "PresetBundle.hpp"
 #include "Utils.hpp"
+// Vendor bundle name used by the hot-bed nozzle rules (fork had it as PresetBundle::SM_BUNDLE).
+constexpr const char* FilamentRuleVendorBundle = "Snapmaker";
+
 
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/predicate.hpp>
@@ -24,12 +27,12 @@ namespace {
 static std::string filament_hot_bed_nozzles_json_path()
 {
     namespace fs = boost::filesystem;
-    const fs::path user_path = (fs::path(Slic3r::data_dir()) / PRESET_SYSTEM_DIR / PresetBundle::SM_BUNDLE / "filament" /
+    const fs::path user_path = (fs::path(Slic3r::data_dir()) / PRESET_SYSTEM_DIR / FilamentRuleVendorBundle / "filament" /
                                 "filament_hot_bed_nozzles.json")
                                  .make_preferred();
     if (fs::exists(user_path))
         return user_path.string();
-    return (fs::path(Slic3r::resources_dir()) / "profiles" / PresetBundle::SM_BUNDLE / "filament" / "filament_hot_bed_nozzles.json")
+    return (fs::path(Slic3r::resources_dir()) / "profiles" / FilamentRuleVendorBundle / "filament" / "filament_hot_bed_nozzles.json")
         .make_preferred()
         .string();
 }
@@ -526,12 +529,12 @@ bool FilamentHotBedNozzleRules::evaluate_nozzle_filament_mismatch_detail(const P
         }
 
         const std::string preset_name = resolve_filament_preset_full_name(normalized, filament_collection);
-        if (!is_nozzle_filament_warning(nozzle_key_fid, preset_name, cfg.nozzle_type.value))
+        if (!is_nozzle_filament_warning(nozzle_key_fid, preset_name, (cfg.nozzle_type.values.empty() ? static_cast<Slic3r::NozzleType>(0) : static_cast<Slic3r::NozzleType>(cfg.nozzle_type.values.front()))))
             continue;
 
         out.has_mismatch           = true;
         out.nozzle_diameter_mm     = nozzle_diameter_mm_display(cur_mm);
-        auto nit                   = NozzleTypeEumnToStr.find(cfg.nozzle_type.value);
+        auto nit                   = NozzleTypeEumnToStr.find((cfg.nozzle_type.values.empty() ? static_cast<Slic3r::NozzleType>(0) : static_cast<Slic3r::NozzleType>(cfg.nozzle_type.values.front())));
         out.nozzle_type_key        = (nit != NozzleTypeEumnToStr.end()) ? nit->second : std::string("undefine");
         out.filament_preset_name   = preset_name;
         return true;

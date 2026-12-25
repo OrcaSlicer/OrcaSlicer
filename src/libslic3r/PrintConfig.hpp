@@ -562,6 +562,10 @@ enum BedType {
     btPTE,
     btPCT,
     btSuperTack,
+    // Snapmaker integration: appended AFTER btSuperTack so existing serialized
+    // bed-type integers keep their meaning (the fork inserts GESP mid-enum;
+    // we append to preserve upstream stability).
+    btGESP,
     btCount
 };
 
