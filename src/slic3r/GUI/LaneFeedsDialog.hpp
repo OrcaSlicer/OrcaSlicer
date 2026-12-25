@@ -100,7 +100,7 @@ private:
         ::Button       *remove{nullptr};
         ::ComboBox     *feed{nullptr};
     };
-    // A toolhead with one nozzle, or one hotend of a rack.
+    // A toolhead, or one hotend of a rack.
     struct TargetCard
     {
         LaneFeed   feed;
@@ -113,11 +113,13 @@ private:
         wxBoxSizer *area{nullptr};
     };
 
-    bool     has_rack() const;
+    // Whether target is a toolhead with a rack, where the canvas draws one border around the toolhead and its hotends.
+    bool     holds_rack(const LaneFeed &target) const;
     // The name of a target in the list of a lane's dropdown.
     wxString choice_name(const LaneFeed &feed) const;
     void     build_canvas();
     void     build_toolheads(wxBoxSizer *row);
+    void     add_target_card(wxBoxSizer *row, const LaneFeed &target);
     void     add_lane_card();
     // Selecting a lane or a target clears the other selection.
     void     select_lane(int lane);

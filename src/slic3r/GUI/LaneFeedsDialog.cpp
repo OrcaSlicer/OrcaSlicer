@@ -109,6 +109,12 @@ public:
     }
 };
 
+static void show_selected(StaticBox &box, bool selected)
+{
+    box.SetBorderWidth(box.FromDIP(selected ? 2 : 1));
+    box.SetBorderColor(StateColor(selected ? ACCENT_COLOR : BORDER_COLOR));
+}
+
 LaneFeedsModel::LaneFeedsModel(std::string text, std::vector<int> positions_of_toolhead, std::vector<LaneFeed> default_lanes)
     : m_positions(std::move(positions_of_toolhead)), m_default_lanes(std::move(default_lanes)), m_original_text(text)
 {
@@ -388,10 +394,9 @@ void LaneFeedsDialog::on_sys_color_changed()
     Refresh();
 }
 
-bool LaneFeedsDialog::has_rack() const
+bool LaneFeedsDialog::holds_rack(const LaneFeed &target) const
 {
-    const std::vector<int> &positions = m_model.positions_of_toolhead();
-    return std::any_of(positions.begin(), positions.end(), [](int count) { return count > 1; });
+    return target.position == 0 && m_model.positions_of_toolhead()[size_t(target.toolhead - 1)] > 1;
 }
 
 wxString LaneFeedsDialog::choice_name(const LaneFeed &feed) const
@@ -460,79 +465,75 @@ void LaneFeedsDialog::build_canvas()
 void LaneFeedsDialog::build_toolheads(wxBoxSizer *row)
 {
     const std::vector<int> &positions = m_model.positions_of_toolhead();
-    const auto select_on_click = [this](wxWindow *window, const LaneFeed &feed) {
-        window->Bind(wxEVT_LEFT_DOWN, [this, feed](wxMouseEvent &event) {
-            select_target(feed);
-            event.Skip();
-        });
-    };
-    const auto add_card = [this, select_on_click](wxBoxSizer *cards, const LaneFeed &feed, const wxString &name, bool in_rack) {
-        TargetCard card;
-        card.feed = feed;
-        card.box  = new CardBox(m_canvas);
-        card.box->SetBackgroundColor(StateColor(in_rack ? HOTEND_COLOR : CARD_COLOR));
-        card.box->SetCornerRadius(FromDIP(6));
-        if (in_rack)
-            card.box->SetBackgroundColour(CARD_COLOR); // what shows outside the rounded corners
-
-        auto *sizer = new wxBoxSizer(wxVERTICAL);
-        sizer->AddSpacer(FromDIP(8));
-        if (!in_rack) {
-            auto *icon = new wxStaticBitmap(card.box, wxID_ANY, create_scaled_bitmap("single_nozzle_n", card.box, 40));
-            icon->SetBackgroundColour(CARD_COLOR);
-            sizer->Add(icon, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, FromDIP(4));
-        }
-        sizer->Add(new Label(card.box, Label::Head_13, name), 0, wxALIGN_CENTER_HORIZONTAL);
-        int width = m_card_width;
-        if (in_rack) {
-            auto *caption = new Label(card.box, Label::Body_12, _L("Hotend"));
-            sizer->Add(caption, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(2));
-            width = std::max(width, caption->GetBestSize().x + FromDIP(12));
-        }
-        card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE);
-        card.lanes->SetForegroundColour(DIMMED_TEXT_COLOR);
-        card.lanes->SetMinSize(wxSize(width - FromDIP(5), card.lanes->GetTextExtent("0").y));
-        sizer->Add(card.lanes, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP | wxBOTTOM, FromDIP(4));
-        sizer->AddSpacer(FromDIP(4));
-        card.box->SetSizer(sizer);
-        card.box->SetMinSize(wxSize(width, sizer->GetMinSize().y));
-        select_on_click(card.box, feed);
-        for (wxWindow *child : card.box->GetChildren())
-            select_on_click(child, feed);
-        cards->Add(card.box, 0, wxLEFT | wxRIGHT, FromDIP(4));
-        m_target_cards.push_back(card);
-    };
-
     for (size_t i = 0; i < positions.size(); ++i) {
-        LaneFeed feed;
-        feed.toolhead       = int(i) + 1;
-        const wxString name = toolhead_name(feed.toolhead);
-        if (positions[i] < 2) {
-            add_card(row, feed, name, false);
+        LaneFeed target;
+        target.toolhead = int(i) + 1;
+        if (!holds_rack(target)) {
+            add_target_card(row, target);
             continue;
         }
         // The canvas paints the rack's box, so that lines can go through it to a hotend.
         Rack rack;
-        rack.toolhead = feed.toolhead;
-        rack.area     = new wxBoxSizer(wxVERTICAL);
+        rack.toolhead = target.toolhead;
+        rack.area     = new wxBoxSizer(wxHORIZONTAL);
+        add_target_card(rack.area, target);
         auto *hotends = new wxBoxSizer(wxHORIZONTAL);
-        for (feed.position = 1; feed.position <= positions[i]; ++feed.position)
-            add_card(hotends, feed, wxString::Format("%d", feed.position), true);
-        rack.area->Add(hotends, 0, wxALL, FromDIP(12));
-        auto *title  = new wxBoxSizer(wxHORIZONTAL);
-        auto *icon   = new wxStaticBitmap(m_canvas, wxID_ANY, create_scaled_bitmap("single_nozzle_n", m_canvas, 24));
-        auto *label  = new Label(m_canvas, Label::Head_13, name);
-        icon->SetBackgroundColour(CARD_COLOR);
-        label->SetBackgroundColour(CARD_COLOR);
-        feed.position = 0;
-        select_on_click(icon, feed);
-        select_on_click(label, feed);
-        title->Add(icon, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-        title->Add(label, 0, wxALIGN_CENTER_VERTICAL);
-        rack.area->Add(title, 0, wxALIGN_CENTER_HORIZONTAL | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
+        for (target.position = 1; target.position <= positions[i]; ++target.position)
+            add_target_card(hotends, target);
+        rack.area->Add(hotends, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM, FromDIP(12));
+        rack.area->AddSpacer(FromDIP(8));
         row->Add(rack.area, 0, wxLEFT | wxRIGHT, FromDIP(4));
         m_racks.push_back(rack);
     }
+}
+
+void LaneFeedsDialog::add_target_card(wxBoxSizer *row, const LaneFeed &target)
+{
+    const bool is_hotend = target.position > 0;
+    const bool in_rack   = is_hotend || holds_rack(target);
+    const int  margin    = holds_rack(target) ? FromDIP(4) : 0; // keeps the card off the rack's border
+    TargetCard card;
+    card.feed = target;
+    card.box  = new CardBox(m_canvas);
+    card.box->SetBackgroundColor(StateColor(is_hotend ? HOTEND_COLOR : CARD_COLOR));
+    card.box->SetCornerRadius(FromDIP(6));
+    if (in_rack)
+        card.box->SetBackgroundColour(CARD_COLOR); // what shows outside the rounded corners
+    if (holds_rack(target))
+        card.box->SetBorderWidth(0);
+
+    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->AddSpacer(FromDIP(8) - margin);
+    if (!is_hotend) {
+        auto *icon = new wxStaticBitmap(card.box, wxID_ANY, create_scaled_bitmap("single_nozzle_n", card.box, 40));
+        icon->SetBackgroundColour(CARD_COLOR);
+        sizer->Add(icon, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, FromDIP(4));
+    }
+    const wxString name = is_hotend ? wxString::Format("%d", target.position) : toolhead_name(target.toolhead);
+    sizer->Add(new Label(card.box, Label::Head_13, name), 0, wxALIGN_CENTER_HORIZONTAL);
+    int width = m_card_width;
+    if (is_hotend) {
+        auto *caption = new Label(card.box, Label::Body_12, _L("Hotend"));
+        sizer->Add(caption, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(2));
+        width = std::max(width, caption->GetBestSize().x + FromDIP(12));
+    }
+    card.lanes = new Label(card.box, Label::Body_12, wxString(), wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE);
+    card.lanes->SetForegroundColour(DIMMED_TEXT_COLOR);
+    card.lanes->SetMinSize(wxSize(width - FromDIP(5), card.lanes->GetTextExtent("0").y));
+    sizer->Add(card.lanes, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP | wxBOTTOM, FromDIP(4));
+    sizer->AddSpacer(FromDIP(4) - margin);
+    card.box->SetSizer(sizer);
+    card.box->SetMinSize(wxSize(width, sizer->GetMinSize().y));
+
+    const auto on_click = [this, target](wxMouseEvent &event) {
+        select_target(target);
+        event.Skip();
+    };
+    card.box->Bind(wxEVT_LEFT_DOWN, on_click);
+    for (wxWindow *child : card.box->GetChildren())
+        child->Bind(wxEVT_LEFT_DOWN, on_click);
+    row->Add(card.box, 0, wxLEFT | wxRIGHT | (holds_rack(target) ? wxTOP | wxBOTTOM : 0), FromDIP(4));
+    m_target_cards.push_back(card);
 }
 
 void LaneFeedsDialog::add_lane_card()
@@ -751,16 +752,11 @@ void LaneFeedsDialog::update_hint()
 
 void LaneFeedsDialog::update_selection()
 {
-    for (size_t i = 0; i < m_lane_cards.size(); ++i) {
-        const bool selected = is_selected(i);
-        m_lane_cards[i].box->SetBorderWidth(FromDIP(selected ? 2 : 1));
-        m_lane_cards[i].box->SetBorderColor(StateColor(selected ? ACCENT_COLOR : BORDER_COLOR));
-    }
-    for (const TargetCard &card : m_target_cards) {
-        const bool selected = selected_feed() == card.feed;
-        card.box->SetBorderWidth(FromDIP(selected ? 2 : 1));
-        card.box->SetBorderColor(StateColor(selected ? ACCENT_COLOR : BORDER_COLOR));
-    }
+    for (size_t i = 0; i < m_lane_cards.size(); ++i)
+        show_selected(*m_lane_cards[i].box, is_selected(i));
+    for (const TargetCard &card : m_target_cards)
+        if (!holds_rack(card.feed))
+            show_selected(*card.box, selected_feed() == card.feed);
     const wxString selection = lane_selection_text(m_model, m_selected_lane, m_selected_target);
     m_selection->SetLabel(selection);
     if (selection.empty())
@@ -853,12 +849,8 @@ void LaneFeedsDialog::paint_canvas(wxPaintEvent &)
             if (card.feed == lanes[i])
                 target = card.box->GetRect();
         for (const Rack &rack : m_racks)
-            if (rack.toolhead == lanes[i].toolhead) {
-                const wxRect area(rack.area->GetPosition(), rack.area->GetSize());
-                bottom = std::min(bottom, area.y);
-                if (lanes[i].position == 0)
-                    target = area;
-            }
+            if (rack.toolhead == lanes[i].toolhead)
+                bottom = std::min(bottom, rack.area->GetPosition().y);
         top    = std::max(top, lane.y + lane.height);
         bottom = std::min(bottom, target.y);
 
