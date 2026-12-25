@@ -30,7 +30,7 @@
 #include <map>
 #include <wx/sizer.h>
 #include "libslic3r/PrintConfig.hpp"
-#ifdef __WXGTK__
+#ifdef __WXGTK3__
 #include <gtk/gtk.h>
 #endif
 #include <wx/anybutton.h>
@@ -351,7 +351,7 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
     auto results_window = new wxScrolledWindow(m_grid_panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL);
     results_window->SetBackgroundColour(*wxWHITE);
     results_window->SetScrollRate(COLUMN_GAP, 0);
-#ifdef __WXGTK__
+#ifdef __WXGTK3__
     // GTK hides an overlay scroll bar until the mouse is over it, so results outside the view are easy to miss.
     gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(results_window->m_widget), FALSE);
 #endif
