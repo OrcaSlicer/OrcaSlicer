@@ -3977,6 +3977,16 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
                                  : MainFrame::PrintSelectType::eSendGcode;
         }
 
+        // Snapmaker printers are served by their own connection gateway CLI, not a
+        // print host; route the device web view there when the gateway has health.
+        if (preset_bundle.is_snapmaker_vendor()) {
+            const wxString gw_url = wxGetApp().gateway_web_url("device_control");
+            if (!gw_url.empty()) {
+                url = gw_url;
+                apikey.clear();
+            }
+        }
+
         if (use_printer_agents)
             p_mainframe->load_printer_url();
         else if (!use_native_device_tab)

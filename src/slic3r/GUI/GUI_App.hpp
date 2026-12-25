@@ -28,6 +28,7 @@
 #include "slic3r/GUI/Mcp/AutomationRuntimePtr.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
+#include "slic3r/Utils/GatewayService.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/UpdateChannel.hpp"
 
@@ -341,6 +342,10 @@ private:
 
     //BBS
     std::atomic<bool> m_is_closing {false};
+
+    // Snapmaker connection gateway (external snapmaker_control CLI process).
+    mutable std::shared_ptr<Gateway::GatewayService> m_gateway_service;
+
     Slic3r::DeviceManager* m_device_manager { nullptr };
     Slic3r::UserManager* m_user_manager { nullptr };
     Slic3r::TaskManager* m_task_manager { nullptr };
@@ -437,6 +442,13 @@ public:
     // their unsaved project, wait for their next launch.
     bool launched_for_run() const { return this->init_params != nullptr && !this->init_params->mcp.run_file.empty(); }
     inline bool     is_enable_multi_machine() { return this->app_config&& this->app_config->get("enable_multi_machine") == "true"; }
+
+    // Snapmaker connection gateway (ported from the fork). The CLI process
+    // (resources/snapmaker_control_linux_x64) serves device pages over HTTP;
+    // these expose its lifecycle and page URLs to the rest of the app.
+    bool            start_gateway_service(bool restart = false);
+    void            stop_gateway_service();
+    wxString        gateway_web_url(const wxString& page_key) const;
 #ifdef SLIC3R_CAD
     // the saved preference
     bool cad_feature_setting() const { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }

@@ -3464,6 +3464,11 @@ bool GUI_App::on_init_inner()
 
     // If load_language() fails, the application closes.
     load_language(wxString(), true);
+    // Snapmaker device pages are served by the external connection CLI; start it
+    // early so health/pages exist by the time a printer is selected. Failure is
+    // non-fatal: the web view falls back to print_host / missing_connection.
+    if (!start_gateway_service())
+        BOOST_LOG_TRIVIAL(warning) << "failed to start connection gateway during application startup";
 #ifdef _MSW_DARK_MODE
 
 #ifndef __WINDOWS__
@@ -11530,6 +11535,75 @@ Vec3d build_plate_tilt_up_direction()
     if (tilt_x == 0. && tilt_y == 0.)
         return Vec3d::UnitZ();
     return Vec3d(std::tan(Geometry::deg2rad(tilt_y)), std::tan(Geometry::deg2rad(tilt_x)), 1.).normalized();
+}
+
+// ---------------------------------------------------------------------------
+// Snapmaker connection gateway (ported from the fork, minimal form).
+// Spawns/manages the external snapmaker_control CLI and exposes its page URLs.
+// ---------------------------------------------------------------------------
+
+bool GUI_App::start_gateway_service(bool restart)
+{
+    if (m_gateway_service && !restart)
+        return true;
+
+    if (restart)
+        stop_gateway_service();
+
+    try {
+        Gateway::GatewayService::Dependencies dependencies;
+        Gateway::ConnectionProcessManager::Config process_config;
+        process_config.executable = boost::filesystem::path{Slic3r::resources_dir()} /
+                                    Gateway::ConnectionProcessManager::cli_executable_name();
+        dependencies.process_manager = std::make_shared<Gateway::ConnectionProcessManager>(process_config);
+        dependencies.http      = std::make_shared<Gateway::LibcurlHttpTransport>();
+        dependencies.websocket = std::make_shared<Gateway::GatewayWebSocketTransport>();
+        dependencies.dispatcher = [this](std::function<void()> task) {
+            // A task may still be pending when shutdown starts; do not touch dying GUI windows.
+            CallAfter([this, task = std::move(task)]() mutable {
+                if (is_closing())
+                    return;
+                task();
+            });
+        };
+
+        m_gateway_service = std::make_shared<Gateway::GatewayService>(Gateway::GatewayService::Config{}, std::move(dependencies));
+
+        std::string locale = "en-US";
+        if (app_config) {
+            const wxString lang = app_config->get("language");
+            locale = lang.StartsWith("zh") ? "zh-CN" : "en-US";
+        }
+        BOOST_LOG_TRIVIAL(info) << "starting connection gateway with locale " << locale;
+        if (!m_gateway_service->start(locale)) {
+            m_gateway_service.reset();
+            return false;
+        }
+        BOOST_LOG_TRIVIAL(info) << "connection gateway startup requested";
+        return true;
+    } catch (const std::exception& exception) {
+        BOOST_LOG_TRIVIAL(error) << "failed to start connection gateway: " << exception.what();
+        m_gateway_service.reset();
+        return false;
+    }
+}
+
+void GUI_App::stop_gateway_service()
+{
+    if (m_gateway_service)
+        m_gateway_service->stop();
+    m_gateway_service.reset();
+}
+
+wxString GUI_App::gateway_web_url(const wxString& page_key) const
+{
+    if (m_gateway_service) {
+        const std::string url = m_gateway_service->web_url(into_u8(page_key));
+        if (!url.empty())
+            return from_u8(url);
+    }
+    // No gateway health yet: callers keep their own fallback URL.
+    return {};
 }
 
 } // GUI
