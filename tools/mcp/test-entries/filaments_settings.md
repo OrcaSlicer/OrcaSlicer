@@ -592,7 +592,10 @@ print, and the flush settings and the mixes in the project file.
 filament slot's, and the settings an object and a region take; then `settings_set` and `settings_get` on an object, a
 part, a modifier and a height range, named by index and taken from the selection, with each value's `effective` and
 `source` in the order the slicer applies them; what the targets' settings do in the print; and the height ranges
-replaced, the range that stays keeping its settings. It runs on the Generic Klipper Printer 0.4 with the process
+replaced, the range that stays keeping its settings. It checks the sparse pattern selector against the slice
+and the complete action description across density, preset and plate changes, including an open Speed Dial
+across delayed updates. It starts on the Generic
+Klipper Printer 0.4 with the process
 0.20mm Standard @MyKlipper (`layer_height` 0.2, `wall_loops` 3, `sparse_infill_density` 15%, `top_shell_layers` 4):
 nothing it checks is a Bambu Lab printer's own.
 
@@ -605,10 +608,10 @@ in Simple mode again.
 **Leaves:** what the targets scenario leaves on the baseline its `start()` set: the Klipper printer with `0.20mm
 Standard @MyKlipper` and one slot of `B`, and `settings.3mf` open as the project, with its cube, saved in the test's
 temporary folder and deleted with it, in the recent projects, with that folder as the last one opened. It saves no
-preset, installs nothing and sets no preference: `Generic PETG @System`, which the first scenario puts in slot 2, is
+preset and installs nothing. `Generic PETG @System`, which the first scenario puts in slot 2, is
 shown for the app's session only. The cooling slowdown the targets scenario turns off on the filament preset is an
-unsaved change, reset at step 12 and, where a failed step left it, discarded by the next test's `start()`; so it
-restores nothing in a `finally`.
+unsaved change, reset at step 12 and, where a failed step left it, discarded by the next test's `start()`. The sparse pattern
+scenario restores the original Speed Dial footer expansion if changed and closes the dial in a `finally`.
 
 Nothing it reads is a list another test adds to: the settings lists are the app's own, the objects a new project's and
 the presets those `start()` selects. A run again on the data folder a failed run left meets only what `start()`
@@ -642,6 +645,80 @@ project with a cube in the test's temporary folder. Its `Metadata/project_settin
 three filament overrides and the 10 mm printer length. The next scenario's start discards the edits and clears
 the cube. The file is removed with the temporary folder and its name stays in recent projects. This scenario
 does not slice the cube or depend on a specific toolchange G-code sequence.
+
+**Scenario: sparse pattern availability at full density**
+
+Start on the baseline Klipper printer and add a 20 × 20 × 4 mm box. Check its size and single part in
+`object_list` and that the cube inherits 15% from Global without a density override. Open Global → Strength.
+Set the sparse pattern to Concentric and the internal solid pattern to Monotonic. Set sparse density to
+20%, 99.999%, then 100%.
+After each change, read all three process values back with `settings_get`. In `widget_list` the sparse pattern
+must be editable at the first two densities and disabled at 100%. At 100% its setting action's disabled reason
+must name Internal solid infill pattern. Save a project and check the same three values in
+`Metadata/project_settings.config`.
+
+Keep global density at 100% and set only the cube's density to 20%. Check the density's stored value,
+effective value and source on object 0 are `20%`, `20%`, `object`. The global sparse pattern must be editable.
+Clear the override and check the same three fields are `null`, `100%`, `global` and the global selector is disabled
+with the same explanation. At both steps the cube's sparse pattern must read `null`, `concentric`, `global` and
+the process values must still be `100%`, `concentric`, `monotonic`. Set global density to 0%, then 20%.
+The sparse row must be absent at zero and editable again at 20%. At every step the process must retain both
+patterns and the solid pattern must be editable. Wait for idle before checking Global Strength. The sparse
+setting action must be present throughout, with a hidden reason at zero and no restriction when editable.
+Compare the **whole** sparse pattern action description throughout, including secondary lines. Expect the
+setting's static help from `settings_get` alone when editable. When hidden, expect “Hidden: This setting is
+hidden because sparse infill density is zero.” and when disabled, “Disabled: At 100% density, use Internal
+solid infill pattern.” followed in each case by one blank line and that help. No other restriction belongs.
+The wording of the static help itself is outside this comparison.
+
+Commit the following densities through the Global widget, slice between edits, then return to Prepare. Read
+the typed field before slicing, the three process values and the selector states after slicing, and the
+actual slice through `layers()`. Each slice must succeed and have layers. Sparse means at least one layer
+has positive Sparse infill time. A small edit can move the preset across the solid threshold while the
+applied region keeps its last density. Keep Monotonic for internal solid infill. In each row the field reads the typed number and its serialized form adds a percent sign, except 99.99999 serializes
+as 100%. The Grid-only edit has no typed density to check and the process still reads 100%. At the intermediate
+20 verify 20%, Grid, Monotonic, editable before typing the next density.
+
+| Edit, in order | Sparse pattern | Sparse in slice | Selector |
+|---|---|---|---|
+| 99.9999 from 20 | Concentric | yes | editable |
+| 99.99999 | Concentric | yes | editable |
+| Set only the sparse pattern to Grid in the process | Grid | yes | editable |
+| 100 | Grid | yes | editable |
+| 20, then 99.99999 | Grid | no | disabled |
+| 99.9999 | Grid | no | editable |
+| 100 | Grid | no | disabled |
+
+After that disabled state, switch to `0.12mm Fine @MyKlipper`, discarding the process edits. Without reopening
+Strength, check the selected preset, 15%, Cross Hatch, Monotonic and both selectors editable.
+Set Global to 0%, check 0%, Cross Hatch, Monotonic and the hidden sparse row. Select plate 0 under Objects
+and keep that panel visible.
+Change the process through 100%, 0%, 20% and 100%. At each step wait for idle and check the process density,
+Cross Hatch (`crosshatch`), Monotonic and the action description for disabled, hidden, editable and disabled
+respectively. Require the Objects switch and plate Spiral vase checkbox to stay visible through these changes
+and the next two. Enable plate spiral mode, accepting the required adjustments, and clear the resulting
+cube density override. Check with `plate_get_settings` that spiral is explicitly true and effective and the action is unrestricted.
+Clear plate spiral and check it is unset and effectively false and only the disabled reason returns. At both
+steps the process must still read 100%, Cross Hatch, Monotonic, and the stored density, effective density
+and source on object 0 must be `null`, `100%`, `global`.
+
+Open Speed Dial with Space over the canvas as soon as plate Spiral vase is enabled and the adjustment
+prompt has been accepted, before waiting for idle or clearing the cube override. Wait for the dialog, search
+for `Sparse infill pattern` once and keep it open. Expand the footer if collapsed. After idle, require the query, selected row title and visible footer text in the page to be
+`Sparse infill pattern`, `Sparse infill pattern` and the complete unrestricted help. Check the same three
+values again after clearing the cube override. Clear plate spiral with this result still open and require the
+disabled description above. Then change the process to 20% with the result still open. Require unrestricted
+help again, 20%, Cross Hatch, Monotonic, the plate panel and the unrestricted action. For each footer check,
+wait for idle and the expected rendered text, including the full restriction and help where applicable.
+In a `finally`, restore and check the collapsed state if changed, then close with Escape and check that the dial is gone.
+
+The two edits with a confirmed visible result exercise both directions across apply regardless of machine
+speed. No maximum opening time is assumed. The initial opening can also fall after the first apply.
+This checks the displayed text, not clipping, keyboard navigation or the exact instant a frame is painted.
+
+The next start discards the edits, resets the dialog rules and returns to Global. The saved project's name
+`infill.3mf` stays in recent projects after the temporary folder is removed. This checks slice roles, not exact motion
+coordinates, native tooltip rendering or layout.
 
 **Scenario: a type's settings, whole**
 
@@ -711,7 +788,9 @@ layer of `layers()` 0.2 mm high to 0.001 mm, and the layers at z 3.0 and 15.0 mm
 **Not checked:**
 - Refusals of a key a target does not take, a missing height range and a null `layer_height` on a range:
   `test_additions_refusals`.
-- A setting's meta, searches, comparisons and per-variant values: `test_presets`.
+- Empty or multiple plates, overlapping modifiers and height ranges can have ambiguous or mixed densities and
+  keep the selector editable. Locked Zag has separate width validation. Native tooltip rendering varies by platform.
+- A setting's meta beyond using static help as a reference, searches, comparisons and per-variant values: `test_presets`.
 - The values of the object and region lists beyond the few known ones: they are compared with `listed(process)`, the
   same process read through another view, so a value wrong in both views passes.
 - The modifier's `wall_loops` in the print: inside the infill a modifier with settings of its own becomes a region of
@@ -723,4 +802,5 @@ layer of `layers()` 0.2 mm high to 0.001 mm, and the layers at z 3.0 and 15.0 mm
 
 **Strength:** Strong — it compares every target's settings whole after each step, asserts each value's effective value,
 source and note exactly, checks the lists whole and paged against each other and known values, and shows the targets'
-walls, infill and layer heights in the print against a control slice.
+walls, infill and layer heights in the print against a control slice. It also checks the sparse pattern against
+sliced layer roles after consecutive edits.

@@ -728,6 +728,7 @@ public:
 	void		reload_config() override;
 	void		update_description_lines() override;
 	void		toggle_options() override;
+    void        update_sparse_infill_pattern();
 	void		update() override;
 	void		clear_pages() override;
 	bool 		supports_printer_technology(const PrinterTechnology tech) const override { return tech == ptFFF; }

@@ -4,6 +4,7 @@
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/FilamentMixer.hpp"
@@ -13,6 +14,7 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 
 #include "Search.hpp"
+#include "SpeedDialDialog.hpp"
 #include "OG_CustomCtrl.hpp"
 
 #include "libslic3r/Config.hpp"
@@ -34,6 +36,7 @@
 #include "libslic3r/Preset.hpp"
 #include <boost/log/trivial.hpp>
 #include <wx/anybutton.h>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <functional>
@@ -4075,6 +4078,51 @@ void TabPrint::update_description_lines()
 
 }
 
+// Local tabs can show a mixed density or a modifier's parent density. Only gate the global
+// selector, and keep it editable if a sparse region could inherit the pattern.
+void TabPrint::update_sparse_infill_pattern()
+{
+    if (m_type != Preset::TYPE_PRINT || m_publish_host || !m_config || !wxGetApp().plater())
+        return;
+
+    // Check only configuration keys on simple parts. Don't resolve modifier overlaps or height ranges here.
+    const auto inherits_density = [](const ModelObject* object) {
+        if (object->config.has("sparse_infill_density") || !object->layer_config_ranges.empty() || object->volumes.size() != 1)
+            return false;
+        const ModelVolume* part = object->volumes.front();
+        return part->is_model_part() && !part->config.has("sparse_infill_density") && !part->material();
+    };
+
+    const double density = m_config->option<ConfigOptionPercent>("sparse_infill_density")->value;
+    // Speed Dial may already be showing the state from before the background apply.
+    auto* const    dial         = wxGetApp().m_speed_dial_dialog;
+    const bool     refresh_dial = dial && dial->IsShown();
+    const wxString previous     = refresh_dial ? m_option_state_registry.description("sparse_infill_pattern") : wxString();
+
+    // The inactive Global tab skips ConfigManipulation's visibility pass. Keep this row's
+    // hidden reason in sync with its disabled reason for search and Speed Dial.
+    if (!m_active_page)
+        toggle_line("sparse_infill_pattern", density > 0., -1, _L("This setting is hidden because sparse infill density is zero."));
+
+    // Locked Zag still validates its skin and skeleton widths even at full density.
+    const auto&  plates  = wxGetApp().plater()->get_partplate_list().get_plate_list();
+    const auto&  objects = wxGetApp().model().objects;
+    const Print* print   = plates.size() == 1 ? plates.front()->fff_print() : nullptr;
+    bool solid_only = is_approx(density, 100.) && m_config->opt_enum<InfillPattern>("sparse_infill_pattern") != ipLockedZag &&
+                      !m_config->opt_bool("spiral_mode") && print && !plates.front()->get_spiral_vase_mode() &&
+                      !objects.empty() && std::all_of(objects.begin(), objects.end(), inherits_density) && print->num_print_regions() > 0;
+
+    // A small edit can cross the solid threshold without changing the applied region.
+    // Check the same densities as LayerRegion::prepare_fill_surfaces, even for an edit to exactly 100%.
+    for (std::size_t i = 0; solid_only && i < print->num_print_regions(); ++i)
+        solid_only = is_approx(print->get_print_region(i).config().sparse_infill_density.value, 100.);
+
+    // xgettext:no-c-format, no-boost-format
+    toggle_option("sparse_infill_pattern", !solid_only, -1, _L("At 100% density, use Internal solid infill pattern."));
+    if (refresh_dial && previous != m_option_state_registry.description("sparse_infill_pattern"))
+        dial->refresh_setting_description(*this, "sparse_infill_pattern");
+}
+
 void TabPrint::toggle_options()
 {
     if (!m_active_page) return;
@@ -4085,6 +4133,7 @@ void TabPrint::toggle_options()
     }
 
     m_config_manipulation.toggle_print_fff_options(m_config, int(intptr_t(m_extruder_switch->GetClientData())), m_type < Preset::TYPE_COUNT);
+    update_sparse_infill_pattern();
 
     if (m_type == Preset::TYPE_PLATE) {
         const auto &printer_config = m_preset_bundle->printers.get_edited_preset().config;

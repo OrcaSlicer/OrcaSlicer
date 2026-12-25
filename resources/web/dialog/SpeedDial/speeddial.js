@@ -813,6 +813,16 @@ window.HandleStudio = function (payload) {
         }
         render({ resize: true, resetScroll: true });
         focusInput();
+    } else if (payload.command === "setting_description") {
+        // A delayed settings update must leave the search, selection and any second phase alone.
+        var action = byId(payload.action.id);
+        if (action && action.desc !== payload.action.desc) {
+            action.desc = payload.action.desc;
+            if (currentDetailAction() === action) {
+                renderDetail();
+                requestResize();
+            }
+        }
     } else if (payload.command === "closed") {
         // An open ended: the next one starts with an empty field.
         query = "";
