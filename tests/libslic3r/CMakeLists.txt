@@ -20,6 +20,7 @@ add_executable(${_TEST_NAME}_tests
     test_appconfig.cpp
     test_arachne_walls.cpp
     test_arrange.cpp
+    test_shape_aware_arrange.cpp
     test_assemble_list.cpp
     test_bambu_networking.cpp
     test_belt_brim.cpp

@@ -2135,6 +2135,8 @@ void GLCanvas3D::load_arrange_settings()
     load_bool("allow_multi_materials_on_same_plate", m_arrange_settings_fff_seq_print.allow_multi_materials_on_same_plate);
     load_bool("avoid_extrusion_cali_region",         m_arrange_settings_fff.avoid_extrusion_cali_region);
     load_bool("avoid_extrusion_cali_region",         m_arrange_settings_fff_seq_print.avoid_extrusion_cali_region);
+    load_bool("shape_aware_arrangement",             m_arrange_settings_fff.shape_aware);
+    load_bool("shape_aware_arrangement",             m_arrange_settings_fff_seq_print.shape_aware);
 
     //BBS: add specific arrange settings
     m_arrange_settings_fff_seq_print.is_seq_print = true;
@@ -2159,6 +2161,12 @@ GLCanvas3D::ArrangeSettings& GLCanvas3D::get_arrange_settings()
     return *ptr;
 }
 
+void GLCanvas3D::set_shape_aware_arrangement(bool on)
+{
+    m_arrange_settings_fff.shape_aware          = on;
+    m_arrange_settings_fff_seq_print.shape_aware = on;
+}
+
 void GLCanvas3D::store_arrange_settings()
 {
     // The panel's keys: spacing and rotation carry the print mode's postfix, the material rule is
@@ -2170,8 +2178,10 @@ void GLCanvas3D::store_arrange_settings()
     AppConfig*              appcfg   = wxGetApp().app_config;
     appcfg->set("arrange", "min_object_distance" + postfix, float_to_string_decimal_point(settings.distance));
     appcfg->set("arrange", "enable_rotation" + postfix, settings.enable_rotation);
-    if (ptech == ptFFF)
+    if (ptech == ptFFF) {
         appcfg->set("arrange", "allow_multi_materials_on_same_plate", settings.allow_multi_materials_on_same_plate);
+        appcfg->set("arrange", "shape_aware_arrangement", settings.shape_aware);
+    }
 }
 
 int GLCanvas3D::GetHoverId()
@@ -7648,6 +7658,7 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
     std::string dist_key = "min_object_distance", rot_key = "enable_rotation";
     std::string multi_material_key = "allow_multi_materials_on_same_plate";
     std::string avoid_extrusion_key = "avoid_extrusion_cali_region";
+    std::string shape_aware_key = "shape_aware_arrangement";
     std::string postfix;
     //BBS:
     bool seq_print = false;
@@ -7706,6 +7717,23 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
         if (settings_out.enable_rotation == true) { imgui->disabled_end(); }
     }
 
+    // Shape-aware arrangement applies to printing by layer only, and not on belt printers.
+    if (ptech == ptFFF) {
+        const auto *belt = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("belt_printer");
+        const bool  unavailable = seq_print || (belt && belt->value);
+        imgui->disabled_begin(unavailable);
+        if (imgui->bbl_checkbox(_L("Shape-aware arrangement"), settings_out.shape_aware)) {
+            set_shape_aware_arrangement(settings_out.shape_aware);
+            appcfg->set("arrange", shape_aware_key.c_str(), settings_out.shape_aware);
+        }
+        imgui->disabled_end();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            imgui->tooltip(unavailable ? _L("Only available when printing by layer, and not on belt printers.") :
+                                         _L("Nest objects by their true outlines, into each other's concave areas and holes, "
+                                            "instead of by their convex hulls."),
+                           imgui->scaled(20.f));
+    }
+
     ImGui::Separator();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(15.0f, 10.0f));
     if (imgui->button(_L("Arrange"))) {
@@ -7730,6 +7758,8 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
         appcfg->erase("arrange", rot_key);
         appcfg->erase("arrange", multi_material_key);
         appcfg->erase("arrange", avoid_extrusion_key);
+        appcfg->erase("arrange", shape_aware_key);
+        set_shape_aware_arrangement(false);
     }
     ImGui::PopStyleVar(1);
     imgui->end();

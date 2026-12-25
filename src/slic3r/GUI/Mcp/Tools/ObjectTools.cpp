@@ -514,8 +514,15 @@ ArrangeStart start_arrange(Plater& plater, const json& args)
 
     // Applied and saved as the panel does, once the call is known to go ahead.
     GLCanvas3D::ArrangeSettings& settings = canvas.get_arrange_settings();
-    start.note                            = apply_arrange_args(settings, args);
-    if (args.contains("spacing") || args.contains("rotate") || args.contains("multi_material"))
+    // One plate goes by its own print sequence; an arrange of every plate skips those that differ from the project's.
+    const int        target    = fill ? plates.find_instance(start.fill_object, 0) : plate;
+    PartPlate* const target_pp = target >= 0 ? plates.get_plate(target) : fill ? plates.get_curr_plate() : nullptr;
+    const bool       by_object = target_pp ? target_pp->get_real_print_seq() == PrintSequence::ByObject : settings.is_seq_print;
+    const auto*      belt      = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("belt_printer");
+    start.note                 = apply_arrange_args(settings, args, by_object, belt && belt->value);
+    if (args.contains("shape_aware"))
+        canvas.set_shape_aware_arrangement(settings.shape_aware);
+    if (args.contains("spacing") || args.contains("rotate") || args.contains("multi_material") || args.contains("shape_aware"))
         canvas.store_arrange_settings();
     start.settings              = arrange_settings_json(settings);
     start.settings["by_object"] = settings.is_seq_print;
@@ -951,7 +958,7 @@ json objects_by_plate(const Model& model, const std::vector<std::string>& plate_
     return out;
 }
 
-std::string apply_arrange_args(GLCanvas3D::ArrangeSettings& settings, const json& args)
+std::string apply_arrange_args(GLCanvas3D::ArrangeSettings& settings, const json& args, bool by_object, bool belt)
 {
     if (args.contains("spacing"))
         settings.distance = std::max(0.f, args["spacing"].get<float>());
@@ -961,10 +968,16 @@ std::string apply_arrange_args(GLCanvas3D::ArrangeSettings& settings, const json
         settings.allow_multi_materials_on_same_plate = args["multi_material"].get<bool>();
     if (args.contains("align_y"))
         settings.align_to_y_axis = args["align_y"].get<bool>();
+    if (args.contains("shape_aware"))
+        settings.shape_aware = args["shape_aware"].get<bool>();
+    std::string note;
     // The panel disables Align to Y axis while rotation is on, and clears it.
     if (settings.apply_option_rules() && arg_bool(args, "align_y", false))
-        return "align_y is off while rotate is on, as in the Arrange options panel.";
-    return {};
+        note = "align_y is off while rotate is on, as in the Arrange options panel.";
+    if (arg_bool(args, "shape_aware", false) && (by_object || belt))
+        note += std::string(note.empty() ? "" : " ") + "shape_aware stays set but does not apply " +
+                (belt ? "on a belt printer" : "when printing by object") + ": this arrange goes by convex hulls.";
+    return note;
 }
 
 json arrange_settings_json(const GLCanvas3D::ArrangeSettings& settings)
@@ -972,7 +985,8 @@ json arrange_settings_json(const GLCanvas3D::ArrangeSettings& settings)
     return {{"spacing", std::round(double(settings.distance) * 100.) / 100.},
             {"rotate", settings.enable_rotation},
             {"align_y", settings.align_to_y_axis},
-            {"multi_material", settings.allow_multi_materials_on_same_plate}};
+            {"multi_material", settings.allow_multi_materials_on_same_plate},
+            {"shape_aware", settings.shape_aware}};
 }
 
 Vec3d size_factors(const Vec3d& current, const json& size)
@@ -3121,7 +3135,7 @@ void register_object_tools(CommandCatalog& catalog)
         "object_arrange", L("Arrange objects or fill the bed"),
         "Arrange the objects of every unlocked plate as the toolbar's Arrange does, or of one plate (plates: an index or "
         "\"current\") as its Arrange icon does. With `fill_object` (or `fill_object_id`), fill that object's plate with more of it instead, as Fill "
-        "bed with instances (or copies, by `fill_with`) does (reply: added, how many). spacing, rotate, `align_y` and `multi_material` are the Arrange options "
+        "bed with instances (or copies, by `fill_with`) does (reply: added, how many). spacing, rotate, `align_y`, `multi_material` and `shape_aware` are the Arrange options "
         "panel's settings: the values given stay in the panel, so later arranges use them too. Waits for the arrangement "
         "(a longer one replies with a job). Reply: the settings in force, instances left off every plate, plates the "
         "all-plates arrange skipped and the job's notifications. An arrange may reorder objects, so `object_list` again. "
@@ -3132,6 +3146,7 @@ void register_object_tools(CommandCatalog& catalog)
                        {"rotate", prop("boolean", "Auto rotate for arrangement.")},
                        {"align_y", prop("boolean", "Align to Y axis (off while rotate is on).")},
                        {"multi_material", prop("boolean", "Allow multiple materials on same plate.")},
+                       {"shape_aware", prop("boolean", "Shape-aware arrangement: nest by true outlines, concave areas and holes included (printing by layer only).")},
                        {"fill_object", {{"type", "integer"}, {"minimum", 0}, {"description", "An object index: instead of arranging, fill that object's plate with more of it."}}},
                        {"fill_object_id", id_prop("object")},
                        {"fill_with", enum_prop({"instances", "copies"}, "Default instances.")},

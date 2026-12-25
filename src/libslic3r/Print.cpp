@@ -58,6 +58,7 @@
 #include "Exception.hpp"
 #include "IMEXHelpers.hpp"
 #include "IMEXZones.hpp"
+#include "ShapeAwareArrange.hpp"
 #include "Print.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
@@ -1722,6 +1723,64 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         wrapping_poly.points.emplace_back(scale_(pt.x() + print_origin.x()), scale_(pt.y() + print_origin.y()));
     }
 
+    // Orca: the instances checked so far, each with the hulls of its parts as they are sliced.
+    struct Checked
+    {
+        const PrintInstance *inst;
+        Polygons             hulls;
+        BoundingBox          bbox;
+    };
+    // The hulls of each object by its trafo(), filament shrinkage compensation included, as the
+    // outlines below are, or parts that only grow into each other would never be compared.
+    std::map<const PrintObject *, Polygons> object_hulls;
+    auto sliced_hulls = [&object_hulls](const PrintInstance &inst) {
+        auto [it, added] = object_hulls.try_emplace(inst.print_object);
+        if (added)
+            for (const ModelVolume *v : inst.print_object->model_object()->volumes)
+                if (v->is_model_part())
+                    it->second.push_back(v->get_convex_hull_2d(inst.print_object->trafo()));
+        Checked out{&inst, it->second, {}};
+        for (Polygon &hull : out.hulls)
+            hull.translate(inst.shift - inst.print_object->center_offset());
+        out.bbox = get_extents(out.hulls);
+        return out;
+    };
+    // The silhouette of each object, projected once by its trafo(), filament shrinkage compensation
+    // included, and shifted to each instance. Empty when the projection fails.
+    std::map<const PrintObject *, ExPolygons> silhouettes;
+    auto silhouette = [&silhouettes](const PrintInstance &inst) {
+        auto it = silhouettes.find(inst.print_object);
+        if (it == silhouettes.end()) {
+            ExPolygons shape;
+            try {
+                shape = arrangement::object_silhouette(*inst.print_object->model_object(), inst.print_object->trafo(),
+                                                       inst.print_object->config().slicing_mode.value == SlicingMode::CloseHoles);
+            } catch (const std::exception &) {
+                shape.clear();
+            }
+            it = silhouettes.emplace(inst.print_object, std::move(shape)).first;
+        }
+        ExPolygons out = it->second;
+        translate(out, inst.shift - inst.print_object->center_offset());
+        return out;
+    };
+    // Supports and rafts reach past the outline, so those objects keep the convex hull check, and so
+    // does a pair whose outlines could not be had.
+    auto too_close = [&silhouette](const Checked &a, const Checked &b) {
+        if (!a.bbox.overlap(b.bbox) || intersection(a.hulls, b.hulls).empty())
+            return false;
+        if (a.inst->print_object->has_support_material() || b.inst->print_object->has_support_material())
+            return true;
+        const ExPolygons sa = silhouette(*a.inst), sb = silhouette(*b.inst);
+        if (sa.empty() || sb.empty())
+            return true;
+        if (!get_extents(sa).overlap(get_extents(sb)))
+            return false;
+        return !intersection_ex(sa, sb).empty();
+    };
+    std::vector<Checked> checked;
+    checked.reserve(print_instances_ordered.size());
+    // Every hull, for the prime tower check below.
     Polygons convex_hulls_other;
     // Orca: check convex hull intersection for each instance individually
     for (auto& inst : print_instances_ordered) {
@@ -1752,7 +1811,10 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
             return {message + "\n", inst->model_instance};
         }
 
-        if (!intersection(convex_hulls_other, current_instance_hulls).empty()) {
+        // Hulls that meet are a collision only where the true outlines meet too, as a concave object
+        // may hold another in its hollow.
+        Checked current = sliced_hulls(*inst);
+        if (std::any_of(checked.begin(), checked.end(), [&](const Checked &other) { return too_close(other, current); })) {
             if (warning) {
                 if (warning->string.empty()) {
                     warning->string = (boost::format(L("%1% is too close to others, and collisions may be caused.")) % inst->model_instance->get_object()->name).str();
@@ -1768,7 +1830,8 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
                 warning->type = STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
             }
         }
-        append(convex_hulls_other, current_instance_hulls);
+        append(convex_hulls_other, std::move(current_instance_hulls));
+        checked.push_back(std::move(current));
     }
 
     //BBS: add the wipe tower check logic

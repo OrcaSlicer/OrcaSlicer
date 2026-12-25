@@ -185,6 +185,12 @@ ArrangePolygon get_instance_arrange_poly(ModelInstance* instance, const Slic3r::
     auto enable_support = supp_type_ptr->getBool();
     int support_int = support_type_ptr->getInt();
 
+    // Orca: for shape-aware arrangement, the same test as PrintObject::has_support_material(): enforced
+    // support layers print supports even with enable_support off, and a raft grows past the outline.
+    const auto *enforce_ptr = obj->get_config_value<ConfigOptionInt>(config, "enforce_support_layers");
+    const auto *raft_ptr    = obj->get_config_value<ConfigOptionInt>(config, "raft_layers");
+    ap.has_support          = enable_support || (enforce_ptr && enforce_ptr->value > 0) || (raft_ptr && raft_ptr->value > 0);
+
     if (enable_support && (support_type == stNormalAuto || support_type == stNormal))
         ap.brim_width = 6.0;
     else if (enable_support) {
@@ -199,6 +205,22 @@ ArrangePolygon get_instance_arrange_poly(ModelInstance* instance, const Slic3r::
     ap.has_z_range = bbox.defined;
     ap.name = obj->name;
     return ap;
+}
+
+ModelInstance *add_fill_copy(Model &model, ModelObject &object, const ModelInstance &instance, const ArrangePolygon &ap, bool as_instance)
+{
+    ModelInstance *copy = nullptr;
+    if (as_instance)
+        copy = object.add_instance(instance);
+    else {
+        // A copy of the object carries every instance it has: keep the one being filled with only.
+        ModelObject *added = model.add_object(object);
+        added->name        = object.name + " " + std::to_string(ap.itemid);
+        added->clear_instances();
+        copy = added->add_instance(instance);
+    }
+    copy->apply_arrange_result(ap.translation.cast<double>(), ap.rotation);
+    return copy;
 }
 
 } // namespace Slic3r

@@ -2,13 +2,17 @@
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/GCode/WipeTower.hpp"
+#include "libslic3r/IMEXArrange.hpp"
 #include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/ShapeAwareArrange.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "libnest2d/common.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <boost/log/trivial.hpp>
 #include "libslic3r/BoundingBox.hpp"
 #include <cstddef>
@@ -20,6 +24,7 @@
 #include <exception>
 #include "libslic3r/LifecycleEvents.hpp"
 #include <numeric>
+#include <set>
 #include "slic3r/GUI/Jobs/ArrangeJob.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include <utility>
@@ -46,8 +51,15 @@ void FillBedJob::prepare()
     m_selected.clear();
     m_unselected.clear();
     m_bedpts.clear();
+    m_fill_fixed.clear();
+    m_fill_template = {};
+    m_copy_template = {};
+    m_needed_items  = 0;
+    m_imex          = {};
 
     params = init_arrange_params(m_plater);
+    // From the config init_arrange_params() read, before the plate changes below.
+    const bool sparse_layers_skipped = wipe_tower_sparse_layers_skipped(plate_list.get_current_fff_print().config());
 
     m_object_idx = m_plater->get_selected_object_idx();
     if (m_object_idx == -1)
@@ -63,7 +75,26 @@ void FillBedJob::prepare()
 
     PartPlate* plate = plate_list.get_curr_plate();
     Model& model = m_plater->model();
+    // Shape-aware arrangement applies to plates printed by layer: the plate's own sequence decides.
+    // init_arrange_params() read the project's or that of the plate selected before, so what depends on
+    // it is set again, as there. With the option off the fill goes by what it read, as it always did.
+    if (params.shape_aware) {
+        bool       same_as_project = true;
+        const bool by_object       = plate->get_real_print_seq(&same_as_project) == PrintSequence::ByObject;
+        params.is_seq_print        = by_object;
+        params.bed_shrink_x        = by_object ? BED_SHRINK_SEQ_PRINT : arrangement::ArrangeParams().bed_shrink_x;
+        params.bed_shrink_y        = by_object ? BED_SHRINK_SEQ_PRINT : arrangement::ArrangeParams().bed_shrink_y;
+        // The spacing set is for the project's sequence. The clearance by object is added to it later,
+        // by update_selected_items_inflation().
+        params.min_obj_distance    = same_as_project ? scaled(m_plater->canvas3D()->get_arrange_settings().distance) : 0;
+        params.compacted_tower     = !by_object && sparse_layers_skipped;
+    }
+    m_shape_aware = arrangement::shape_aware::enabled(params);
+    // The convex hull fill goes through arrangement::arrange() too.
+    params.shape_aware = m_shape_aware;
+    m_plate_origin = Point(scaled(plate->get_origin().x()), scaled(plate->get_origin().y()));
     BoundingBox plate_bb = plate->get_bounding_box_crd();
+    const Polygons plate_outline{plate_bb.polygon()};
     int plate_cols = plate_list.get_plate_cols();
     int cur_plate_index = plate->get_index();
 
@@ -83,6 +114,15 @@ void FillBedJob::prepare()
             set_arrange_polygon_bed_exclusion_extruders(ap, *mo, *plate, global_config);
             BoundingBox ap_bb = ap.transformed_poly().contour.bounding_box();
             ap.name = mo->name;
+            // Shape-aware fill keeps every instance where it is, the filled object's too, and out of
+            // the way of the copies as soon as a part of it is on the plate.
+            if (m_shape_aware && !intersection(Polygons{ap.transformed_poly().contour}, plate_outline).empty()) {
+                ArrangePolygon fixed   = ap;
+                fixed.footprint_source = arrangement::capture_footprint_source(*mo->instances[inst_idx], global_config);
+                fixed.translation -= m_plate_origin;
+                fixed.bed_idx = 0;
+                m_fill_fixed.emplace_back(std::move(fixed));
+            }
 
             if (selected)
             {
@@ -189,8 +229,10 @@ void FillBedJob::prepare()
     double fixed_area = unsel_area + m_selected.size() * poly_area;
     double bed_area   = Polygon{m_bedpts}.area() / sc;
 
-    // This is the maximum number of items, the real number will always be close but less.
-    int needed_items = (bed_area - fixed_area) / poly_area;
+    // This is the maximum number of items, the real number will always be close but less. A degenerate
+    // template or a full plate needs none, and the count is kept to what an int holds.
+    const double room         = poly_area > 0. && std::isfinite(poly_area) ? (bed_area - fixed_area) / poly_area : 0.;
+    int          needed_items = room > 0. && std::isfinite(room) ? int(std::min(room, 1e6)) : 0;
 
     //int sel_id = m_plater->get_selection().get_instance_idx();
     // if the selection is not a single instance, choose the first as template
@@ -199,28 +241,55 @@ void FillBedJob::prepare()
     ArrangePolygon template_ap = get_instance_arrange_poly(mi, global_config);
     set_arrange_polygon_bed_exclusion_extruders(template_ap, *model_object, *plate, global_config);
 
-    for (int i = 0; i < needed_items; ++i) {
-        ArrangePolygon ap = template_ap;
-        ap.poly = m_selected.front().poly;
-        ap.bed_idx = PartPlateList::MAX_PLATES_COUNT;
-        ap.itemid = -1;
-        ap.setter = [this, mi](const ArrangePolygon &p) {
-            ModelObject *mo = m_plater->model().objects[m_object_idx];
-            if (m_instances) {
-                ModelInstance *new_instance = mo->add_instance(*mi);
-                new_instance->apply_arrange_result(p.translation.cast<double>(), p.rotation);
-            } else {
-                ModelObject* newObj = m_plater->model().add_object(*mo);
-                newObj->name = mo->name +" "+ std::to_string(p.itemid);
-                for (ModelInstance *new_instance : newObj->instances)
-                    new_instance->apply_arrange_result(p.translation.cast<double>(), p.rotation);
+    // Adds one copy of the source instance, alone in its object when copying objects.
+    template_ap.setter = [this, mi](const ArrangePolygon &p) {
+        add_fill_copy(m_plater->model(), *m_plater->model().objects[m_object_idx], *mi, p, m_instances);
+    };
+
+    if (m_shape_aware) {
+        // The scene Arrange prepares: the keep-out areas and the prime tower as prepared, the
+        // calibration regions, the plate's IDEX/IQEX zones; the real objects come from m_fill_fixed,
+        // in plate-local coordinates.
+        for (const ArrangePolygon &ap : m_unselected)
+            if (ap.is_virt_object || ap.is_bed_exclusion || ap.is_extrusion_cali_object)
+                m_fill_fixed.push_back(ap);
+        if (wxGetApp().preset_bundle->is_bbl_vendor() && params.avoid_extrusion_cali_region && global_config.opt_bool("scan_first_layer"))
+            plate_list.preprocess_nonprefered_areas(m_fill_fixed, 1);
+        // No prime tower drawn yet: the one the plate would get, when its objects and the copies use
+        // more than one filament or a smooth timelapse needs it.
+        const bool has_tower = std::any_of(m_fill_fixed.begin(), m_fill_fixed.end(), [](const ArrangePolygon &ap) { return ap.is_wipe_tower; });
+        const auto *prime_tower = global_config.option<ConfigOptionBool>("enable_prime_tower");
+        const auto *timelapse   = global_config.option<ConfigOptionEnum<TimelapseType>>("timelapse_type");
+        const auto *belt        = global_config.option<ConfigOptionBool>("belt_printer");
+        if (!has_tower && prime_tower && prime_tower->value && !(belt && belt->value)) {
+            std::set<int> extruders(template_ap.extrude_ids.begin(), template_ap.extrude_ids.end());
+            for (const ArrangePolygon &ap : m_fill_fixed)
+                if (!ap.is_virt_object && !ap.is_bed_exclusion)
+                    extruders.insert(ap.extrude_ids.begin(), ap.extrude_ids.end());
+            if (extruders.size() > 1 || (timelapse && timelapse->value == TimelapseType::tlSmooth)) {
+                ArrangePolygon tower = estimate_wipe_tower_info(cur_plate_index, extruders);
+                tower.name           = "WipeTower";
+                tower.is_virt_object = true;
+                tower.is_wipe_tower  = true;
+                tower.bed_idx        = 0;
+                grow_compacted_wipe_tower(tower, params, m_selected);
+                m_fill_fixed.push_back(std::move(tower));
             }
-            //m_plater->sidebar().obj_list()->paste_objects_into_list({m_plater->model().objects.size()-1});
-        };
-        m_selected.emplace_back(ap);
+        }
+        m_imex                           = capture_imex_zones({plate}, false);
+        m_fill_template                  = template_ap;
+        m_fill_template.name             = model_object->name;
+        m_fill_template.priority         = 0;
+        m_fill_template.footprint_source = arrangement::capture_footprint_source(*mi, global_config);
     }
 
-    m_status_range = m_selected.size();
+    m_copy_template = template_ap;
+    m_copy_template.poly = m_selected.front().poly;
+    m_needed_items  = needed_items;
+    // The convex hull fill's copies wait for it to run: the shape-aware fill makes its own.
+    if (!m_shape_aware)
+        add_fill_copies();
+    m_status_range = std::max<int>(1, int(m_selected.size()) + (m_shape_aware ? std::max(0, needed_items) : 0));
 
     // The strides have to be removed from the fixed items. For the
     // arrangeable (selected) items bed_idx is ignored and the
@@ -232,6 +301,17 @@ void FillBedJob::prepare()
             p.translation(X) -= p.bed_idx * stride;*/
 }
 
+void FillBedJob::add_fill_copies()
+{
+    for (int i = 0; i < m_needed_items; ++i) {
+        ArrangePolygon ap = m_copy_template;
+        ap.bed_idx        = PartPlateList::MAX_PLATES_COUNT;
+        ap.itemid         = -1;
+        m_selected.emplace_back(std::move(ap));
+    }
+    m_needed_items = 0;
+}
+
 void FillBedJob::process(Ctl &ctl)
 {
     auto statustxt = _u8L("Filling");
@@ -239,6 +319,11 @@ void FillBedJob::process(Ctl &ctl)
     ctl.update_status(0, statustxt);
 
     if (m_object_idx == -1 || m_selected.empty()) return;
+
+    if (m_shape_aware && process_shape_aware(ctl))
+        return;
+    add_fill_copies();
+    m_status_range = std::max<int>(1, int(m_selected.size()));
 
     update_arrange_params(params, m_plater->config(), m_selected);
 
@@ -340,6 +425,51 @@ void FillBedJob::process(Ctl &ctl)
                                        _u8L("Bed filling done."));
 }
 
+// The copies prepare() made for the convex hull fill stay in m_selected until this succeeds, so a
+// failure here falls back to that fill unchanged.
+bool FillBedJob::process_shape_aware(Ctl &ctl)
+{
+    const auto                 canceled = [&ctl]() { return ctl.was_canceled(); };
+    arrangement::ArrangeParams p        = params;
+    p.stopcondition                     = canceled;
+    p.progressind                       = [](unsigned, std::string) {};
+    p.on_packed                         = nullptr;
+
+    ArrangePolygons templ{m_fill_template};
+    update_arrange_params(p, m_plater->config(), templ);
+    // As Arrange does: turned to the Y axis first, then measured for its inflation.
+    update_selected_items_axis_align(templ, m_plater->config(), p);
+    update_selected_items_inflation(templ, m_plater->config(), p);
+    update_unselected_items_inflation(m_fill_fixed, m_plater->config(), p);
+    Points bedpts = get_shrink_bedpts(m_plater->config(), p);
+
+    try {
+        // Inside the plate's IDEX/IQEX primary zone and out of its collision strips.
+        const ImexArranger imex(m_imex, p, bedpts);
+        bedpts = imex.bed_shape();
+        ArrangePolygons fixed = m_fill_fixed;
+        imex.add_keep_outs(fixed);
+        ArrangePolygons copies;
+        if (arrangement::build_footprints(templ, canceled) && arrangement::build_footprints(fixed, canceled))
+            copies = arrangement::shape_aware::fill_bed(templ.front(), fixed, bedpts, p);
+        // Plate-local to world, numbered from 1 in the names of copied objects.
+        for (ArrangePolygon &ap : copies) {
+            ap.setter = m_copy_template.setter;
+            ap.translation += m_plate_origin;
+            ap.itemid += 1;
+            ap.priority = 0;
+        }
+        m_selected = ctl.was_canceled() ? ArrangePolygons() : std::move(copies);
+        ctl.update_status(100, ctl.was_canceled() ? _u8L("Bed filling canceled.") : _u8L("Bed filling done."));
+        return true;
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(error) << "fill bed: shape-aware arrangement failed, filling by convex hulls: " << e.what();
+    }
+    m_shape_aware      = false;
+    params.shape_aware = false;
+    return false;
+}
+
 FillBedJob::FillBedJob(bool instances) : m_plater{wxGetApp().plater()}, m_instances{instances} {}
 
 void FillBedJob::finalize(bool canceled, std::exception_ptr &eptr)
@@ -378,7 +508,7 @@ void FillBedJob::finalize(bool canceled, std::exception_ptr &eptr)
             else
                 ap.bed_idx = cur_plate;
 
-            if (m_selected.size() <= 100) {
+            if (!m_shape_aware && m_selected.size() <= 100) {
                 ap.row = ap.bed_idx / plate_cols;
                 ap.col = ap.bed_idx % plate_cols;
                 ap.translation(X) += bed_stride_x(m_plater) * ap.col;
