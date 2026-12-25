@@ -3223,7 +3223,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("ensure_walls_foundation", coBool);
     def->label    = L("Ensure walls foundation");
     def->category = L("Strength");
-    def->tooltip  = L("Generate additional support under the walls in the sparse infill to ensure their rigidity. ");
+    def->tooltip  = L("Generate additional support under the walls in the sparse infill to ensure their rigidity.");
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
