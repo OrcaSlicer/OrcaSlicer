@@ -5392,12 +5392,7 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
         m_explosion_ratio = rotation < 0.f
             ? std::max(1., m_explosion_ratio - 0.01)
             : std::min(3., m_explosion_ratio + 0.01);
-        if (m_explosion_ratio != GLVolume::explosion_ratio) {
-            for (GLVolume* volume : m_volumes.volumes) {
-                volume->set_bounding_boxes_as_dirty();
-            }
-            GLVolume::explosion_ratio = m_explosion_ratio;
-        }
+        _apply_explosion_ratio();
         return;
     }
     // Calculate the zoom delta and apply it to the current zoom factor
@@ -13260,12 +13255,27 @@ void GLCanvas3D::_render_assemble_control()
     ImGuiWrapper::pop_toolbar_style();
 
     //BBS check ratio changed
-    if (m_explosion_ratio != GLVolume::explosion_ratio) {
-        for (GLVolume* volume : m_volumes.volumes) {
-            volume->set_bounding_boxes_as_dirty();
-        }
-        GLVolume::explosion_ratio = m_explosion_ratio;
+    _apply_explosion_ratio();
+}
+
+void GLCanvas3D::_apply_explosion_ratio()
+{
+    if (m_explosion_ratio == GLVolume::explosion_ratio)
+        return;
+
+    for (GLVolume* volume : m_volumes.volumes) {
+        volume->set_bounding_boxes_as_dirty();
     }
+    GLVolume::explosion_ratio = m_explosion_ratio;
+
+    // Orca: The raycasters used to pick with a click keep the transform given when the scene was loaded.
+    // Move them with the volumes, or a click picks the objects where they were before the explosion.
+    if (auto* raycasters = get_raycasters_for_picking(SceneRaycaster::EType::Volume))
+        for (const std::shared_ptr<SceneRaycasterItem>& item : *raycasters) {
+            const int i = SceneRaycaster::decode_id(SceneRaycaster::EType::Volume, item->get_id());
+            if (0 <= i && i < int(m_volumes.volumes.size()))
+                item->set_transform(m_volumes.volumes[i]->world_matrix());
+        }
 }
 void GLCanvas3D::_render_assemble_info() const
 {

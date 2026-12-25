@@ -1824,6 +1824,7 @@ private:
     void _render_paint_toolbar() const;
     float _render_assembly_tooltip_button(ImGuiWrapper* imgui_wrapper) const;
     void _render_assemble_control();
+    void _apply_explosion_ratio();
     void _render_assemble_info() const;
 #if ENABLE_SHOW_CAMERA_TARGET
     void _render_camera_target();
