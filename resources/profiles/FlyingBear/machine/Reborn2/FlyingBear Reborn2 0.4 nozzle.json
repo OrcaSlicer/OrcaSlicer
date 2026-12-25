@@ -1,0 +1,359 @@
+{
+	"type": "machine",
+	"name": "FlyingBear Reborn2 0.4 nozzle",
+	"inherits": "fdm_marlin_common",
+	"from": "system",
+	"setting_id": "VVpBGEauuGnhVoV3",
+	"instantiation": "true",
+	"nozzle_diameter": [
+		"0.4"
+	],
+	"printer_model": "FlyingBear Reborn2",
+	"printer_variant": "0.4",
+	"default_filament_profile": [
+		"Generic PLA @System"
+	],
+	"default_print_profile": "0.25mm Draft @FlyingBear Reborn2 0.4",
+	"bed_exclude_area": [
+		"0x0"
+	],
+	"bed_exclude_volume_mode": "shared",
+	"bed_exclude_volumes": "",
+	"bed_mesh_max": "99999,99999",
+	"bed_mesh_min": "-99999,-99999",
+	"bed_mesh_probe_distance": "50,50",
+	"bed_temperature_formula": "by_highest_temp",
+	"before_layer_change_gcode": "; G92 E0 ; Reset extrusion\n",
+	"belt_frame_tilt_angle": "45",
+	"belt_frame_tilt_decouple": "0",
+	"belt_printer": "0",
+	"belt_printer_infinite_y": "1",
+	"belt_slice_rotation": "x",
+	"belt_slice_rotation_angle": "45",
+	"belt_support_floor_offset": "0",
+	"best_object_pos": "0.5,0.2",
+	"build_plate_tilt_x": "0",
+	"build_plate_tilt_y": "0",
+	"change_extrusion_role_gcode": "",
+	"change_filament_gcode": "",
+	"cooling_filter_enabled": "0",
+	"cooling_tube_length": "5",
+	"cooling_tube_retraction": "91.5",
+	"default_bed_type": "",
+	"default_nozzle_volume_type": [
+		"Standard"
+	],
+	"deretract_speed_extruder_change": [
+		"0"
+	],
+	"deretraction_speed": [
+		"40"
+	],
+	"disable_m73": "0",
+	"emit_machine_limits_to_gcode": "1",
+	"enable_belt_purge_tower": "0",
+	"enable_filament_ramming": "0",
+	"enable_long_retraction_when_cut": "0",
+	"enable_power_loss_recovery": "printer_configuration",
+	"enable_pre_heating": "0",
+	"extra_loading_move": "-2",
+	"extruder_bed_exclude_volumes": [
+		""
+	],
+	"extruder_clearance_dist_to_rod": "40",
+	"extruder_clearance_height_to_lid": "300",
+	"extruder_clearance_height_to_rod": "40",
+	"extruder_clearance_radius": "60",
+	"extruder_colour": [
+		""
+	],
+	"extruder_max_nozzle_count": [
+		"1"
+	],
+	"extruder_nozzle_stats": [
+		"Standard#1"
+	],
+	"extruder_offset": [
+		"0x0"
+	],
+	"extruder_printable_area": [],
+	"extruder_printable_height": [
+		"0"
+	],
+	"extruder_type": [
+		"Direct Drive"
+	],
+	"extruder_variant_list": [
+		"Direct Drive Standard"
+	],
+	"fan_direction": "undefine",
+	"fan_kickstart": "0",
+	"fan_speedup_overhangs": "1",
+	"fan_speedup_time": "0",
+	"farthest_point_timelapse": "0",
+	"file_start_gcode": "; PRINT SUMMARY\n; -------------\n; Object : [input_filename_base]\n; Filament : [filament_preset]\n; Preset : [print_preset]\n; Layer height : [layer_height]\n; Seam : [seam_position]\n; Seam gap : [seam_gap]\n; Walls : [wall_loops]\n; Tops : [top_shell_layers] ({top_shell_layers * layer_height} mm)\n; Bottoms : [bottom_shell_layers] ({bottom_shell_layers * layer_height} mm)\n; Infill : [sparse_infill_pattern]\n; Density : [sparse_infill_density]\n; Speed inner : {inner_wall_speed[0]}\n; Speed outer : {outer_wall_speed[0]}\n; Speed infill : {sparse_infill_speed[0]}\n; Speed travel : {travel_speed[0]}\n; Time : [print_time]\n; Mass : [total_weight] g\n\n; // SUMMARY //\n;",
+	"flashforge_serial_number": "",
+	"gcode_flavor": "marlin2",
+	"gcode_remap_x": "pos_x",
+	"gcode_remap_y": "pos_y",
+	"gcode_remap_z": "pos_z",
+	"gcode_skip_config_block": "0",
+	"grab_length": [
+		"0"
+	],
+	"group_algo_with_time": "0",
+	"head_wrap_detect_zone": [],
+	"high_current_on_filament_swap": "0",
+	"host_type": "octoprint",
+	"hotend_cooling_rate": [
+		"2"
+	],
+	"hotend_heating_rate": [
+		"2"
+	],
+	"imex_carriage_margin": "0",
+	"imex_firmware_managed_zones": "0",
+	"imex_gantry_count": "1",
+	"imex_mode_active_tools": [],
+	"imex_mode_gcodes": [],
+	"imex_mode_names": [],
+	"imex_nozzle_clearance_x": "30",
+	"imex_nozzle_clearance_y": "30",
+	"imex_tool_layout": "front-left",
+	"imex_tools_per_gantry": "2",
+	"imex_viz_theme": "standard",
+	"input_shaping_damp_x": "0.1",
+	"input_shaping_damp_y": "0.1",
+	"input_shaping_emit": "0",
+	"input_shaping_freq_x": "0",
+	"input_shaping_freq_y": "0",
+	"input_shaping_type": "ZV",
+	"is_imex": "0",
+	"layer_change_gcode": "",
+	"long_retractions_when_cut": [
+		"0"
+	],
+	"machine_bed_mass_Y": "0",
+	"machine_end_gcode": "; ## CUSTOM END ##\n; ================\nG4 ; Wait to finish\nM104 S0 ; Hotend temp\nM140 S0 ; Bed temp\nG91 ; Relative mode\nG92 E0 ; Reset Extruder\nG1 F3000 E-20 ; Retract\nG1 F1200 Z1 ; Raise Z\nM300 P50 ; Short beep\nM220 S100 ; Reset speed factor (100%)\nM221 S100 ; Reset extruder factor (100%)\nG90 ; Absolute mode\nM83 ; Relative E\nG1 X10 Y{print_bed_size[1] - 10} E-10 F3000 ; Park and present the print\nG1 F3000 E-15 ; Retract\nG4 ; Wait to finish\nM84 ; Steppers OFF\nM117 Cooling ; Msg\n; M190 S30 ; Wait for Bed cooling\nM300 P50 ; Short beep\nG4 P200 ; Pause 200ms\nM300 P50 ; Short beep\nM117 Print over ; Msg\n; M140 S0 ; Final Bed temp\nM77 ; Stop job\n; M108 ; Break\n\n; // CUSTOM END //\n;",
+	"machine_hotend_change_time": "0",
+	"machine_load_filament_time": "0",
+	"machine_max_acceleration_e": [
+		"10000",
+		"-9.23638e-311"
+	],
+	"machine_max_acceleration_extruding": [
+		"5000",
+		"10000"
+	],
+	"machine_max_acceleration_retracting": [
+		"5000",
+		"1000"
+	],
+	"machine_max_acceleration_travel": [
+		"5000",
+		"0"
+	],
+	"machine_max_acceleration_x": [
+		"5000",
+		"-2.11875e-310"
+	],
+	"machine_max_acceleration_y": [
+		"5000",
+		"-3.80407e-311"
+	],
+	"machine_max_acceleration_z": [
+		"5000",
+		"-1.41255e-310"
+	],
+	"machine_max_force_Y": "0",
+	"machine_max_jerk_e": [
+		"10",
+		"-2.82495e-310"
+	],
+	"machine_max_jerk_x": [
+		"20",
+		"-7.06194e-251"
+	],
+	"machine_max_jerk_y": [
+		"20",
+		"-1.52119e-310"
+	],
+	"machine_max_jerk_z": [
+		"5",
+		"-2.93359e-310"
+	],
+	"machine_max_junction_deviation": [
+		"0.04",
+		"0.1"
+	],
+	"machine_max_printed_mass": "0",
+	"machine_max_speed_e": [
+		"100",
+		"60"
+	],
+	"machine_max_speed_x": [
+		"500",
+		"200"
+	],
+	"machine_max_speed_y": [
+		"500",
+		"200"
+	],
+	"machine_max_speed_z": [
+		"12",
+		"12"
+	],
+	"machine_min_extruding_rate": [
+		"0",
+		"0"
+	],
+	"machine_min_travel_rate": [
+		"0",
+		"0"
+	],
+	"machine_pause_gcode": "",
+	"machine_prepare_compensation_time": "260",
+	"machine_start_gcode": "; ## CUSTOM START ##\n; ==================\n\n; INITIALIZING\n; -------------\nM117 Preparing... ; Msg\nM300 P50 ; Short beep\n\n; PREHEAT\n; ---------\nM104 S[nozzle_temperature_initial_layer] ; Extruder temp (temporary)\nM140 S[bed_temperature_initial_layer_single] ; Bed temp\n\n; PREPARE\n; ---------\nG28 ; Home all\n; M420 S1 ; Enable MBL (after G28, not needed when autolevel is ON)\n; G29 P5 ; Autolevel (P5 = 5x5 matrix)\n; G29 A L0 ; Enable UBL & load mesh\nG90 ; Absolute mode\nM83 ; Relative extrusion\nG92 E0 ; Reset extruder\nM109 S[nozzle_temperature_initial_layer] ; Wait for extruder temp (usually longer than bed)\nM190 S[bed_temperature_initial_layer_single] ; Wait for bed temp\nM300 P50 ; Short beep\nG4 P200 ; Pause 200ms\nM300 P50 ; Short beep\nG1 Z5 F300 ; Secure nozzle\nG1 F240 E30 ; Prime\n\n; ADAPTIVE PURGE LINE\n; -----------------------\n; G1 X{round(print_bed_size[0] / 4)} Y{first_layer_print_min[1] - 1.5} Z0.25 F6000 ; Go to start position\n; G1 F1200 E0.5 ; Start extruding a bit\n; G1 X{round(print_bed_size[0] / 1.333)} F1200.0 E{(print_bed_size[0] / 1.333 - print_bed_size[0] / 4) * 0.05} ; Draw line 1 (estimated extrusion factor based on distance)\n; G1 Y{first_layer_print_min[1] - 1.5 + 0.5} F2400.0 ; Side move\n; G1 X{first_layer_print_min[0]} F1200.0 E{(print_bed_size[0] / 1.333 - first_layer_print_min[0]) * 0.05} ; Draw line 2 (estimated extrusion factor based on distance)\n; G92 E0 ; Reset extruder (better before retraction if using absolute extrusion)\n; G1 F2400 E-1.5 ; Retract\n; G1 Z5 ; Lift Z\n\n; START POSITION\n;------------------\nM300 P50 ; Short beep\nG4 P200 ; Pause 200ms\nG1 X{first_layer_print_min[0]} Y{first_layer_print_min[1]} G1 Z[initial_layer_print_height] F6000 ; Go to print start position\n; G1 F2400 E1.5 ; UnRetract (compensates retraction from the adaptive purge line sequence if needed)\nM117 Printing ; Msg\n\n; // CUSTOM START //\n;",
+	"machine_tool_change_time": "0",
+	"machine_unload_filament_time": "0",
+	"manual_filament_change": "1",
+	"master_extruder_id": "1",
+	"max_layer_height": [
+		"0.4"
+	],
+	"max_resonance_avoidance_speed": "120",
+	"min_layer_height": [
+		"0.1"
+	],
+	"min_resonance_avoidance_speed": "70",
+	"nozzle_flush_dataset": [
+		"0"
+	],
+	"nozzle_height": "2.5",
+	"nozzle_hrc": "0",
+	"nozzle_type": [
+		"brass"
+	],
+	"nozzle_volume": [
+		"0"
+	],
+	"parallel_printheads_bed_exclude_areas": [],
+	"parallel_printheads_count": "1",
+	"parking_pos_retraction": "92",
+	"part_cooling_fan_min_pwm": "0",
+	"pellet_modded_printer": "0",
+	"physical_extruder_map": [
+		"0"
+	],
+	"preferred_orientation": "0",
+	"print_host": "127.0.0.1:5000",
+	"print_host_webui": "",
+	"printable_area": [
+		"0x0",
+		"330x0",
+		"330x330",
+		"0x330"
+	],
+	"printable_height": "350",
+	"printer_agent": "",
+	"printer_extruder_id": [
+		"1"
+	],
+	"printer_extruder_variant": [
+		"Direct Drive Standard"
+	],
+	"printer_notes": "By default, this profile assumes your printer is running a recent Marlin version that uses Junction Deviation. Disable it and use Jerk otherwise.\nI plan to publish a custom build for this printer on my git in the early year of 2027.\n\nProfile created by Zendama (aka ilko)\nVisit my blog for more stuff : https://ilkos-home.blogspot.com",
+	"printer_plugin_config_overrides": "",
+	"printer_settings_id": "",
+	"printer_structure": "CoreXY",
+	"printer_technology": "FFF",
+	"printhost_apikey": "ABCDEFG-HIJK1234567890LMNOPQR-abcd123efgh45",
+	"printhost_authorization_type": "key",
+	"printhost_cafile": "",
+	"printhost_password": "",
+	"printhost_port": "",
+	"printhost_ssl_ignore_revoke": "0",
+	"printhost_user": "",
+	"printing_by_object_gcode": "",
+	"purge_in_prime_tower": "0",
+	"resonance_avoidance": "0",
+	"retract_after_wipe": [
+		"0%"
+	],
+	"retract_before_wipe": [
+		"100%"
+	],
+	"retract_length_toolchange": [
+		"10"
+	],
+	"retract_lift_above": [
+		"0"
+	],
+	"retract_lift_below": [
+		"349"
+	],
+	"retract_lift_enforce": [
+		"All Surfaces"
+	],
+	"retract_restart_extra": [
+		"0"
+	],
+	"retract_restart_extra_toolchange": [
+		"0"
+	],
+	"retract_when_changing_layer": [
+		"0"
+	],
+	"retraction_distances_when_cut": [
+		"18"
+	],
+	"retraction_length": [
+		"1.5"
+	],
+	"retraction_minimum_travel": [
+		"2"
+	],
+	"retraction_speed": [
+		"40"
+	],
+	"scan_first_layer": "0",
+	"single_extruder_multi_material": "1",
+	"support_air_filtration": "1",
+	"support_chamber_temp_control": "0",
+	"support_cooling_filter": "0",
+	"support_fast_purge_mode": "0",
+	"support_multi_bed_types": "0",
+	"support_object_skip_flush": "0",
+	"support_parallel_printheads": "0",
+	"template_custom_gcode": "",
+	"thumbnails": "",
+	"thumbnails_format": "PNG",
+	"time_cost": "0",
+	"time_lapse_gcode": "",
+	"tool_change_on_wipe_tower": "0",
+	"travel_slope": [
+		"3"
+	],
+	"upward_compatible_machine": [],
+	"use_3mf": "0",
+	"use_firmware_retraction": "0",
+	"use_relative_e_distances": "0",
+	"wait_for_temp_on_wipe_tower": "0",
+	"wipe": [
+		"0"
+	],
+	"wipe_distance": [
+		"1"
+	],
+	"wipe_tower_type": "type2",
+	"wrapping_detection_gcode": "",
+	"wrapping_detection_layers": "20",
+	"wrapping_exclude_area": [],
+	"z_hop": [
+		"0.25"
+	],
+	"z_hop_types": [
+		"Normal Lift"
+	],
+	"z_offset": "0"
+}

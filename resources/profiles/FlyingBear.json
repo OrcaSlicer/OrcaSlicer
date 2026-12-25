@@ -1,6 +1,6 @@
 {
 	"name": "FlyingBear",
-	"version": "02.04.00.09",
+	"version": "02.05.00.00",
 	"force_update": "1",
 	"description": "FlyingBear configurations",
 	"machine_model_list": [
@@ -11,6 +11,10 @@
 		{
 			"name": "FlyingBear Ghost7",
 			"sub_path": "machine/Ghost7/FlyingBear Ghost7.json"
+		},
+		{
+			"name": "FlyingBear Reborn2",
+			"sub_path": "machine/Reborn2/FlyingBear Reborn2.json"
 		},
 		{
 			"name": "FlyingBear Reborn3",
@@ -53,6 +57,10 @@
 		{
 			"name": "0.24mm Draft @FlyingBear Reborn3",
 			"sub_path": "process/0.24mm Draft @FlyingBear Reborn3.json"
+		},
+		{
+			"name": "0.25mm Draft @FlyingBear Reborn2 0.4",
+			"sub_path": "process/Reborn2/0.25mm Draft @FlyingBear Reborn2 0.4.json"
 		},
 		{
 			"name": "fdm_process_marlin_common",
@@ -373,6 +381,10 @@
 		{
 			"name": "FlyingBear Ghost 6 0.4 nozzle",
 			"sub_path": "machine/FlyingBear Ghost 6 0.4 nozzle.json"
+		},
+		{
+			"name": "FlyingBear Reborn2 0.4 nozzle",
+			"sub_path": "machine/Reborn2/FlyingBear Reborn2 0.4 nozzle.json"
 		},
 		{
 			"name": "FlyingBear Ghost7 0.4 nozzle",
