@@ -281,6 +281,8 @@ set(lisbslic3r_sources
     GCode/ExtrusionProcessor.hpp
     GCode/FanMover.cpp
     GCode/FanMover.hpp
+    GCode/SmoothZSpeed.cpp
+    GCode/SmoothZSpeed.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp

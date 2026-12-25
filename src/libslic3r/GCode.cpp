@@ -11,6 +11,7 @@
 #include "GCode/PressureEqualizer.hpp"
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
 #include "GCode/CoolingBuffer.hpp"
+#include "GCode/SmoothZSpeed.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
 #include "CustomGCode.hpp"
 #include "GCode/TimelapsePosPicker.hpp"
@@ -4706,6 +4707,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     startup_position.position.y() += plate_offset.y();
     m_pending_start_gcode_position = !m_last_pos_defined && startup_position.has_known_xy() ?
         std::optional<GCodeProcessor::PositionState>(startup_position) : std::nullopt;
+
+    // The processor has just been read for the startup position, so everything up to here has to
+    // have reached it already. Buffer the body from this point on and smooth it in flush(): a
+    // gaussian filter over the whole print can only run once every layer exists, and this is the
+    // last moment before the layer loop starts writing.
+    if (m_config.smooth_speed_along_z.value)
+        file.enable_z_smoothing();
 
     this->m_objsWithBrim.clear();
     m_brim_done = false;
@@ -9549,6 +9557,14 @@ std::string GCode::GCodeOutputStream::last_error() const
 
 void GCode::GCodeOutputStream::flush()
 {
+    // Drain the smoothing buffer first, so everything written since enable_z_smoothing() reaches
+    // the file and the gcode processor together. They must agree on the speeds: the processor turns
+    // them into the time estimates, and the file is what actually prints.
+    if (m_z_smoothing && !m_z_buffer.empty()) {
+        std::string smoothed = smooth_wall_speeds_along_z(std::move(m_z_buffer));
+        m_z_buffer.clear();
+        this->write_through(smoothed.c_str());
+    }
     // Cleared first, so a failure that sets no error code does not report an older one.
     errno = 0;
     if (::fflush(this->f) != 0 && m_write_errno == 0)
@@ -9557,6 +9573,9 @@ void GCode::GCodeOutputStream::flush()
 
 void GCode::GCodeOutputStream::close()
 {
+    // Only still full when the export failed: the caller removes the partial file, so the
+    // unsmoothed tail is dropped instead of written.
+    m_z_buffer.clear();
     if (this->f) {
         ::fclose(this->f);
         this->f = nullptr;
@@ -9565,16 +9584,25 @@ void GCode::GCodeOutputStream::close()
 
 void GCode::GCodeOutputStream::write(const char *what)
 {
-    if (what != nullptr) {
-        const char* gcode = what;
-        // writes string to file
-        const size_t len = ::strlen(gcode);
-        errno = 0;
-        if (::fwrite(gcode, 1, len, this->f) != len && m_write_errno == 0)
-            m_write_errno = errno;
-        //FIXME don't allocate a string, maybe process a batch of lines?
-        m_processor.process_buffer(std::string(gcode));
+    if (what == nullptr)
+        return;
+    if (m_z_smoothing) {
+        m_z_buffer += what;
+        return;
     }
+    this->write_through(what);
+}
+
+void GCode::GCodeOutputStream::write_through(const char *what)
+{
+    const char* gcode = what;
+    // writes string to file
+    const size_t len = ::strlen(gcode);
+    errno = 0;
+    if (::fwrite(gcode, 1, len, this->f) != len && m_write_errno == 0)
+        m_write_errno = errno;
+    //FIXME don't allocate a string, maybe process a batch of lines?
+    m_processor.process_buffer(std::string(gcode));
 }
 
 void GCode::GCodeOutputStream::writeln(const std::string &what)

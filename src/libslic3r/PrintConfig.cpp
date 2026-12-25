@@ -6972,6 +6972,15 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("smooth_speed_along_z", coBool);
+    def->label = L("Smooth wall speed along Z");
+    def->category = L("Speed");
+    def->tooltip = L("Smooths the outer wall speed from layer to layer so an overhang transition does not leave a visible speed band.\n"
+                     "Matches Bambu Studio and Creality Print. Speeds are only ever lowered and overhang walls are left alone, "
+                     "so a wall never prints faster with this on than with it off.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("unsupported_wall_last", coBool);
     def->label = L("Print unsupported walls last");
     def->category = L("Quality");

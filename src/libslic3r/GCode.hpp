@@ -449,6 +449,12 @@ protected:
         void flush();
         void close();
 
+        // From here on, hold every line back instead of writing it, so that the whole body can be
+        // smoothed along Z before the file and the gcode processor ever see it. That keeps the
+        // printed speeds, the preview and the time estimates in agreement. Called once the start
+        // gcode is out, which is the last point the processor is read mid-export.
+        void enable_z_smoothing() { m_z_smoothing = true; }
+
         // Write a string into a file.
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
@@ -462,9 +468,14 @@ protected:
         void write_format(const char* format, ...);
 
     private:
+        // Write `what` to the file and hand it to the gcode processor, as one block.
+        void write_through(const char* what);
+
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
         int m_write_errno = 0;
+        bool m_z_smoothing = false;
+        std::string m_z_buffer;
     };
 
     // Virtual hooks for belt printer subclass (BeltGCode).
