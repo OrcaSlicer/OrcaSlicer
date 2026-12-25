@@ -353,7 +353,7 @@ void LaneFeedsDialog::add_lane_card()
     card.remove->SetToolTip(format_wxstr(_L("Remove lane %1%"), lane + 1));
     card.feed = new ::ComboBox(card.box, wxID_ANY, wxString(), wxDefaultPosition, FromDIP(wxSize(40, 26)), 0, nullptr, wxCB_READONLY);
     card.feed->SetFont(Label::Body_12);
-    // The Tab key reaches the dropdown first, which scrolls to its card.
+    // Tab focuses the dropdown first, which scrolls to its card.
     card.feed->MoveBeforeInTabOrder(card.remove);
     card.feed->GetDropDown().SetUseContentWidth(true);
     for (const LaneFeed &feed : m_choices)
@@ -596,7 +596,7 @@ bool LaneFeedsDialog::fit_to_content()
     m_scroll->FitInside();
     m_scroll->Layout();
     m_canvas->Layout();
-    // The end of a wxWindowUpdateLocker repaints a dialog's children, not the dialog.
+    // The end of a wxWindowUpdateLocker repaints only a dialog's children.
     if (GetSize() != old_size)
         Refresh();
     return grows;

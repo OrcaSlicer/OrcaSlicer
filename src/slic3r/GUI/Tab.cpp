@@ -9422,6 +9422,7 @@ void TabPrinter::update_lane_feeds_summary()
 {
     if (m_lane_feeds_summary == nullptr)
         return;
+    // A settings row ignores sizer borders, so a space widens the gap to the button.
     const wxString summary = " " + lane_feeds_summary(m_config->opt_string("lane_feeds"), toolhead_positions(*m_config));
     if (m_lane_feeds_summary->GetLabel() == summary)
         return;

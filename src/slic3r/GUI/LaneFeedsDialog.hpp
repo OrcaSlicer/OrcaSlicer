@@ -60,7 +60,7 @@ private:
         wxBoxSizer *area{nullptr};
     };
 
-    // Whether target is a toolhead with a rack, where the canvas draws one border around the toolhead and its hotends.
+    // Whether target is a toolhead with a rack, whose border the canvas draws.
     bool     holds_rack(const LaneFeed &target) const;
     void     build_canvas();
     void     build_toolheads(wxBoxSizer *row);

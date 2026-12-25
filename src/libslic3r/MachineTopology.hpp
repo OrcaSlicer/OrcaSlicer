@@ -67,7 +67,7 @@ struct MachineTopology
 
     // Whether any tool holds more than one nozzle.
     bool has_nozzle_rack() const;
-    // The nozzle positions of each tool, as parse_lane_feed_list() takes them.
+    // The number of nozzle positions on each tool.
     std::vector<int> tool_positions() const;
     // Whether a unit lists the tool of each lane, on a printer with more than one tool.
     bool lanes_pick_tools() const;

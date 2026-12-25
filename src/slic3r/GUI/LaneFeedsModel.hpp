@@ -52,9 +52,9 @@ private:
     Source                m_source{Source::Default};
 };
 
-// The name on a lane card, such as "T2:3" for hotend 3 of toolhead 2, which the lane list has as "2:3".
+// The name on a card, such as "T2:3" for hotend 3 of toolhead 2, which the lane list has as "2:3".
 wxString lane_feed_short_name(const LaneFeed &feed);
-// The name in a list of targets, such as "T2, hotend 3", without the toolhead where the printer has only one.
+// The name in a lane's dropdown, such as "T2, hotend 3", without the toolhead where the printer has only one.
 wxString lane_feed_choice_name(const LaneFeed &feed, const std::vector<int> &positions_of_toolhead);
 // The same with the toolhead written out, such as "Toolhead 2, hotend 3".
 wxString lane_feed_full_name(const LaneFeed &feed, const std::vector<int> &positions_of_toolhead);
