@@ -35,6 +35,8 @@ set(lisbslic3r_sources
     Algorithm/LineSplit.hpp
     Algorithm/RegionExpansion.cpp
     Algorithm/RegionExpansion.hpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
     AnyPtr.hpp
     AppConfig.cpp
     AppConfig.hpp
@@ -168,6 +170,8 @@ set(lisbslic3r_sources
     Fill/FillConcentric.hpp
     Fill/FillSpiralInset.cpp
     Fill/FillSpiralInset.hpp
+    Fill/FillWave.cpp
+    Fill/FillWave.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
     Fill/FillCornerSmoothing.cpp
@@ -281,6 +285,7 @@ set(lisbslic3r_sources
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
     GCode/GCodeStatistics.hpp
+    GCode/OverhangMetadata.hpp
     GCode/ElegooGCodeProcessorHelper.cpp
     GCode.hpp
     GCode/PchipInterpolatorHelper.cpp
@@ -355,6 +360,8 @@ set(lisbslic3r_sources
     InstanceLock.hpp
     Int128.hpp
     KDTreeIndirect.hpp
+    LaneLayout.cpp
+    LaneLayout.hpp
     Layer.cpp
     Layer.hpp
     LayerRegion.cpp

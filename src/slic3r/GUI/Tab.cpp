@@ -2,6 +2,7 @@
 #include "Tab.hpp"
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BeltTransform.hpp"
@@ -2647,9 +2648,12 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         update_wiping_button_visibility();
 
 
-    if (opt_key == "single_extruder_multi_material"  ){
+    // All four decide whether a toolhead is fed by several lanes.
+    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds" || opt_key == "is_imex") {
         wxGetApp().sidebar().show_SEMM_buttons();
         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
+        // update() only marks the lines to show, this shows or hides them on the open page.
+        wxGetApp().get_tab(Preset::TYPE_PRINT)->update_visibility();
     }
 
     if(opt_key == "purge_in_prime_tower")
@@ -3545,6 +3549,7 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Walls and surfaces"), L"param_wall_surface");
         optgroup->append_single_option_line("wall_sequence", "quality_settings_wall_and_surfaces#walls-printing-order");
         optgroup->append_single_option_line("is_infill_first", "quality_settings_wall_and_surfaces#print-infill-first");
+        optgroup->append_single_option_line("first_layer_infill_first", "quality_settings_wall_and_surfaces#print-infill-first-on-first-layer");
         optgroup->append_single_option_line("wall_direction", "quality_settings_wall_and_surfaces#wall-loop-direction");
         optgroup->append_single_option_line("print_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
         optgroup->append_single_option_line("top_solid_infill_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio", 0);
@@ -3591,10 +3596,12 @@ void TabPrint::build()
         optgroup->append_single_option_line("bridge_density", "quality_settings_bridging#bridge-density");
         optgroup->append_single_option_line("internal_bridge_density", "quality_settings_bridging#bridge-density");
         optgroup->append_single_option_line("bridge_pattern", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("cantilever_bridge_pattern", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("bridge_fill_order", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("bridge_global_fill", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("thick_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("thick_internal_bridges", "quality_settings_bridging#thick-bridges");
+        optgroup->append_single_option_line("thick_wave_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("enable_extra_bridge_layer", "quality_settings_bridging#extra-bridge-layers");
         optgroup->append_single_option_line("dont_filter_internal_bridges", "quality_settings_bridging#filter-out-small-internal-bridges");
         optgroup->append_single_option_line("counterbore_hole_bridging", "quality_settings_bridging#bridge-counterbore-hole");
@@ -3754,6 +3761,7 @@ void TabPrint::build()
         line.append_option(optgroup->get_option("bridge_volumetric_flow", 0));
         line.append_option(optgroup->get_option("internal_bridge_volumetric_flow", 0));
         optgroup->append_line(line);
+        optgroup->append_single_option_line("wave_bridge_speed", "speed_settings_overhang_speed#bridge-speed", 0);
 
         optgroup = page->new_optgroup(L("Travel speed"), L"param_travel_speed", 15);
         optgroup->append_single_option_line("travel_speed", "speed_settings_travel", 0);
@@ -3878,8 +3886,6 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Prime tower"), L"param_tower");
         optgroup->append_single_option_line("enable_prime_tower", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_tower_skip_points", "multimaterial_settings_prime_tower#skip-points");
-        optgroup->append_single_option_line("prime_tower_line_width", "multimaterial_settings_prime_tower");
-        optgroup->append_single_option_line("prime_tower_line_ironing", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("enable_tower_interface_features", "multimaterial_settings_prime_tower#enable-tower-interface-features");
         optgroup->append_single_option_line("enable_tower_interface_cooldown_during_tower", "multimaterial_settings_prime_tower#cool-down-from-interface-boost-during-prime-tower");
         optgroup->append_single_option_line("prime_tower_enable_framework", "multimaterial_settings_prime_tower#internal-ribs");
@@ -3917,6 +3923,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("toolchange_ordering", "multimaterial_settings_advanced#toolchange-ordering");
         optgroup->append_single_option_line("toolchange_cyclic_order", "multimaterial_settings_advanced#toolchange-order");
         optgroup->append_single_option_line("toolchange_cyclic_first_layer", "multimaterial_settings_advanced#toolchange-order");
+        optgroup->append_single_option_line("toolchange_cyclic_reduce_purge", "multimaterial_settings_advanced#toolchange-order");
         optgroup->append_single_option_line("interface_shells", "multimaterial_settings_advanced#interface-shells");
         optgroup->append_single_option_line("mmu_segmented_region_interlocking_depth", "multimaterial_settings_advanced#interlocking-depth-of-segmented-region");
         optgroup->append_single_option_line("interlocking_beam_width", "multimaterial_settings_advanced#interlocking-beam-width");
@@ -3985,6 +3992,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("gcode_label_objects", "others_settings_g_code_output#label-objects");
         optgroup->append_single_option_line("exclude_object", "others_settings_g_code_output#exclude-objects");
         optgroup->append_single_option_line("exclude_object_tolerance", "others_settings_g_code_output#outline-tolerance");
+        optgroup->append_single_option_line("gcode_overhangs", "others_settings_g_code_output#overhang-metadata");
         Option option = optgroup->get_option("filename_format");
         // option.opt.full_width = true;
         option.opt.is_code = true;
@@ -5400,7 +5408,7 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("supertack_plate_temp"));
         optgroup->append_line(line);
 
-        line = { L("Cool Plate"),
+        line = { L("Smooth Cool Plate"),
                  L("This is the bed temperature when the Cool Plate is installed. A value of 0 means the filament does not support printing on the Cool Plate.") };
         line.label_path = "material_temperatures#bed";
         line.append_option(optgroup->get_option("cool_plate_temp_initial_layer"));
@@ -5421,7 +5429,7 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("eng_plate_temp"));
         optgroup->append_line(line);
 
-        line = { L("Smooth PEI Plate / High Temp Plate"),
+        line = { L("Smooth High Temp Plate"),
                  L("This is the bed temperature when the Smooth PEI Plate/High Temperature Plate is installed. A value of 0 means the filament does not support printing on the Smooth PEI Plate/High Temp Plate.") };
         line.label_path = "material_temperatures#bed";
         line.append_option(optgroup->get_option("hot_plate_temp_initial_layer"));
@@ -6608,6 +6616,10 @@ if (is_marlin_flavor)
             if (!optgroup_sh)
                 return;
 
+            // The plater's config still has the lanes from before the edit.
+            if (opt_key == "lane_feeds" && !m_publish_host)
+                m_preset_bundle->update_flush_multipliers_on_lane_change(configured_lane_feeds(*wxGetApp().plater()->config()));
+
             // optgroup->get_value() return int for def.type == coInt,
             // Thus, there should be boost::any_cast<int> !
             // Otherwise, boost::any_cast<size_t> causes an "unhandled unknown exception"
@@ -6673,6 +6685,7 @@ if (is_marlin_flavor)
                 }
             });
         };
+        optgroup->append_single_option_line("lane_feeds", "printer_multimaterial_setup#toolhead-each-lane-feeds");
         optgroup->append_single_option_line("manual_filament_change", "printer_multimaterial_setup#manual-filament-change");
         optgroup->append_single_option_line("bed_temperature_formula", "printer_basic_information_advanced#bed-temperature-type");
 
@@ -7078,8 +7091,7 @@ void TabPrinter::on_preset_loaded()
 
     // Sidebar nozzle-count badge on the extruder cards. The `extruder_nozzle_stats` key is session-only —
     // saved presets never carry it, so any preset switch rebuilds the edited config without it — so
-    // re-baseline it whenever it is missing (each extruder gets extruder_max_nozzle_count nozzles of its
-    // selected volume type), then refresh the badges. Idempotent, so run on every preset load.
+    // re-baseline it whenever it is missing, then refresh the badges. Idempotent, so run on every preset load.
     if (wxGetApp().plater())
         wxGetApp().plater()->sidebar().enable_nozzle_count_edit(has_multiple_nozzle);
     const auto *nozzle_stats = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats");
@@ -7474,6 +7486,10 @@ void TabPrinter::toggle_options()
         const wxString tool_change_tower_reason = _L("Use multiple extruders with wipe tower Type 2 on a non-Bambu printer and disable single extruder multimaterial mode.");
         toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1, -1, tool_change_tower_reason);
         toggle_option("wait_for_temp_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1, -1, tool_change_tower_reason);
+        PrintConfig printer_config;
+        printer_config.apply(*m_config, true);
+        toggle_line("lane_feeds", reads_lane_feeds(printer_config, nullptr), -1,
+                    _L("Use multiple extruders and disable single extruder multimaterial mode."));
     }
     if (m_active_page->title() == L("Extruder") && m_extruders_count > 0)
     {
@@ -8310,6 +8326,11 @@ bool Tab::select_preset(
 
         // check if there is something in the cache to move to the new selected preset
         apply_config_from_cache();
+
+        // The plater's config still has the lanes of the previous printer. Comes before update_selections(), so that the
+        // flush multipliers remembered for the new printer are used as they are.
+        if (printer_tab)
+            m_preset_bundle->update_flush_multipliers_on_lane_change(configured_lane_feeds(*wxGetApp().plater()->config()));
 
         // Orca: update presets for the selected printer
         if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {

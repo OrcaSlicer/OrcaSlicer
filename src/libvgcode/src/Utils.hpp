@@ -22,6 +22,13 @@
 
 namespace libvgcode {
 
+inline bool is_support(EGCodeExtrusionRole role)
+{
+    return role == EGCodeExtrusionRole::SupportMaterial ||
+           role == EGCodeExtrusionRole::SupportMaterialInterface ||
+           role == EGCodeExtrusionRole::SupportTransition;
+}
+
 extern void add_vertex(const Vec3& position, const Vec3& normal, std::vector<float>& vertices);
 extern void add_triangle(uint16_t v1, uint16_t v2, uint16_t v3, std::vector<uint16_t>& indices);
 extern Vec3 normalize(const Vec3& v);

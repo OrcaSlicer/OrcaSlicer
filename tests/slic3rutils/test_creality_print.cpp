@@ -27,6 +27,7 @@
 #include <boost/beast/core/buffers_to_string.hpp>
 #include <boost/beast/core/error.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
+#include <boost/beast/http/field.hpp>
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/read.hpp>
 #include <boost/beast/http/status.hpp>
@@ -74,6 +75,13 @@ struct Message
     std::string payload;
 };
 
+// An HTTP request the printer received: its target and Authorization header, if any.
+struct HttpRequest
+{
+    std::string target;
+    std::string authorization;
+};
+
 // Serves the printer's HTTP API and its websocket on one port. With file_lists, each G-code file list query gets the next one,
 // and the last one once they run out.
 class FakeCrealityPrinter
@@ -111,6 +119,12 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_http_requests;
+    }
+
+    std::vector<HttpRequest> http_history()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_http_history;
     }
 
     int websocket_requests()
@@ -234,6 +248,7 @@ private:
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             ++m_http_requests;
+            m_http_history.push_back({std::string(request.target()), std::string(request[http::field::authorization])});
         }
         http::response<http::string_body> response{http::status::ok, request.version()};
         response.keep_alive(false);
@@ -268,6 +283,7 @@ private:
     std::condition_variable m_changed;
     std::vector<Message> m_messages;
     int m_http_requests = 0;
+    std::vector<HttpRequest> m_http_history;
     int m_websocket_requests = 0;
     std::size_t m_file_list_replies = 0;
     bool m_released = false;
@@ -292,9 +308,11 @@ DynamicPrintConfig host_config(const std::string& url)
     return config;
 }
 
-std::unique_ptr<TestHost> make_host(const FakeCrealityPrinter& printer, std::chrono::milliseconds deadline)
+std::unique_ptr<TestHost> make_host(const FakeCrealityPrinter& printer, std::chrono::milliseconds deadline,
+                                    const std::string& api_key = "")
 {
     DynamicPrintConfig config      = host_config(printer.base_url());
+    config.set_key_value("printhost_apikey", new ConfigOptionString(api_key));
     auto host                      = std::make_unique<TestHost>(&config);
     host->ws_settings.port         = printer.port();
     host->ws_settings.connect      = deadline;
@@ -678,6 +696,28 @@ TEST_CASE("Starting a print asks once for a file list in a format this host does
     CHECK(upload_and_print(*host, error));
     CHECK(error.empty());
     CHECK(file_list_queries(printer) == 1);
+}
+
+TEST_CASE("An upload goes to /upload/<name> on the print host and carries the access code as a Bearer token",
+          "[CrealityPrint]")
+{
+    FakeCrealityPrinter printer(Behavior::Answers, "F012", {R"({"retGcodeFileInfo2":[]})"});
+    const auto host = make_host(printer, 5s, "secret-key");
+    wxString  error;
+
+    CHECK(upload_and_print(*host, error, {}, "part.gcode"));
+    CHECK(error.empty());
+
+    const std::vector<HttpRequest> history = printer.http_history();
+    INFO("HTTP requests: " << [&] {
+        std::string listed;
+        for (const HttpRequest& request : history) listed += request.target + " ";
+        return listed;
+    }());
+    const auto upload = std::find_if(history.begin(), history.end(), [](const HttpRequest& request) { return request.target.find("/upload/") == 0; });
+    REQUIRE(upload != history.end());
+    CHECK(upload->target == "/upload/part.gcode");
+    CHECK(upload->authorization == "Bearer secret-key");
 }
 
 namespace {

@@ -4,6 +4,7 @@
 #include "DeviceCore/DevConfigUtil.h"
 #include "format.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/MaterialType.hpp"
@@ -831,6 +832,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : { "extra_perimeters_on_overhangs", "ensure_vertical_shell_thickness", "detect_thin_wall", "detect_overhang_wall",
         "seam_position", "staggered_inner_seams", "wall_sequence", "outer_wall_line_width" })
         toggle_field(el, have_perimeters, -1, wall_loops_reason);
+    toggle_line("first_layer_infill_first", config->opt_bool("is_infill_first"));
     for (auto el : { "inner_wall_speed", "outer_wall_speed", "small_perimeter_speed", "small_perimeter_threshold",
                      "inner_wall_volumetric_flow", "outer_wall_volumetric_flow" })
         toggle_field(el, have_perimeters, variant_index, wall_loops_reason);
@@ -981,9 +983,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("top_surface_global_fill", has_top_shell && can_fill_globally("top_surface_pattern", "top_surface_fill_order"), -1, _L("Use a top shell with nonzero surface density, and the Monotonic line, Rectilinear or Aligned Rectilinear surface pattern, or the Contour Concentric, Archimedean Chords or Octagram Spiral surface pattern with the Default fill order."));
     toggle_line("bottom_surface_global_fill", has_bottom_shell && can_fill_globally("bottom_surface_pattern", "bottom_surface_fill_order"), -1, _L("Use bottom shell layers, and the Monotonic line, Rectilinear or Aligned Rectilinear surface pattern, or the Contour Concentric, Archimedean Chords or Octagram Spiral surface pattern with the Default fill order."));
 
-    const bool bridge_has_loops = is_centered_fill(config->opt_enum<InfillPattern>("bridge_pattern"));
-    toggle_line("bridge_fill_order", bridge_has_loops, -1, _L("Use the Contour Concentric or Spiral Inset external bridge pattern."));
-    toggle_line("bridge_global_fill", ! bridge_has_loops, -1, _L("Use the Rectilinear external bridge pattern."));
+    const InfillPattern bridge_pattern = config->opt_enum<InfillPattern>("bridge_pattern");
+    InfillPattern cantilever_pattern = config->opt_enum<InfillPattern>("cantilever_bridge_pattern");
+    if (bridge_pattern == ipAuto || cantilever_pattern == ipSame)
+        cantilever_pattern = bridge_pattern;
+    toggle_line("cantilever_bridge_pattern", bridge_pattern != ipAuto, -1, _L("Use an external bridge pattern other than Auto."));
+    toggle_line("bridge_fill_order", is_centered_fill(bridge_pattern) || is_centered_fill(cantilever_pattern), -1, _L("Use the Contour Concentric or Spiral Inset external bridge pattern."));
+    toggle_line("bridge_global_fill", bridge_pattern == ipAuto || bridge_pattern == ipRectilinear || cantilever_pattern == ipRectilinear, -1, _L("Use the Rectilinear or Auto external bridge pattern."));
+    auto can_be_wave = [](InfillPattern p) { return p == ipAuto || is_wave_pattern(p); };
+    toggle_line("wave_bridge_speed", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern), variant_index, _L("Use the Auto, Wave or Wave Zig Zag pattern for external or cantilever bridges."));
+    toggle_line("thick_wave_bridges", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern), -1, _L("Use the Auto, Wave or Wave Zig Zag pattern for external or cantilever bridges."));
 
     const wxString infill_or_shell_reason = _L("Use nonzero sparse infill density or top or bottom shell layers to edit this setting.");
     for (auto el : { "infill_direction", "sparse_infill_line_width", "gap_fill_target","filter_out_gap_fill","infill_wall_overlap",
@@ -1250,12 +1259,6 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : {"prime_tower_width", "prime_tower_brim_width", "prime_tower_skip_points", "wipe_tower_wall_type", "prime_tower_infill_gap","prime_tower_enable_framework", "enable_tower_interface_features"})
         toggle_line(el, have_prime_tower && !is_belt_printer, -1, prime_tower_reason);
 
-    const bool have_type1_tower = have_prime_tower && !supports_wipe_tower_2 && !is_belt_printer;
-    const wxString type1_tower_reason = _L("Enable a Type 1 prime tower on a non-belt printer to use this setting.");
-    toggle_line("prime_tower_line_width", have_type1_tower, -1, type1_tower_reason);
-    toggle_line("prime_tower_line_ironing", have_type1_tower && config->opt_bool("prime_tower_skip_points"), -1,
-                _L("Enable a Type 1 prime tower with skip points to use this setting."));
-
     toggle_line("enable_tower_interface_cooldown_during_tower",
                 have_prime_tower && !is_belt_printer && config->opt_bool("enable_tower_interface_features"), -1, _L("Enable the prime tower and tower interface features on a non-belt printer to use this setting."));
 
@@ -1286,6 +1289,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     const wxString cyclic_order_reason = _L("Select Cyclic tool change ordering to use this setting.");
     toggle_line("toolchange_cyclic_order", use_cyclic_ordering, -1, cyclic_order_reason);
     toggle_line("toolchange_cyclic_first_layer", use_cyclic_ordering, -1, cyclic_order_reason);
+    const std::vector<int> lane_toolheads = configured_lane_feeds(preset_bundle->printers.get_edited_preset().config);
+    const bool has_shared_toolhead = std::set<int>(lane_toolheads.begin(), lane_toolheads.end()).size() < lane_toolheads.size();
+    toggle_line("toolchange_cyclic_reduce_purge", use_cyclic_ordering && has_shared_toolhead, -1,
+                _L("Select Cyclic tool change ordering on a printer with a toolhead fed by several lanes to use this setting."));
 
     toggle_line("prime_volume",have_prime_tower && (!purge_in_primetower || !bSEMM), -1, _L("Enable the prime tower and either disable purging in the prime tower or disable single extruder multimaterial mode."));
     // Orca: the Type 1 tower takes the prime volume of each filament instead.

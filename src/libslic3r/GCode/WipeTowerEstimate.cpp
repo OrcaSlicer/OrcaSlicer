@@ -138,6 +138,8 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     const auto  *nozzle_opt       = floats_of("nozzle_diameter");
     const double nozzle_diameter  = (nozzle_opt != nullptr && !nozzle_opt->values.empty()) ? nozzle_opt->values.front() : 0.4;
     const bool   dual_nozzle      = nozzle_opt != nullptr && nozzle_opt->values.size() == 2;
+    // A hotend rack changes hotends on one toolhead, so nozzle_diameter has one entry there.
+    const bool   hotend_rack      = opt_bool("handle_hotend_as_extruder");
     const bool   rib_wall         = opt_enum("wipe_tower_wall_type", int(WipeTowerWallType::wtwRectangle)) == int(WipeTowerWallType::wtwRib);
     const bool   smooth_timelapse = opt_enum("timelapse_type", int(TimelapseType::tlTraditional)) == int(TimelapseType::tlSmooth);
     const bool   wrapping         = opt_bool("enable_wrapping_detection");
@@ -170,7 +172,9 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // The Type1 planner wipes each filament's own prime volume after changing to it, in a block
     // per adhesiveness category. On a two-nozzle printer the leaving filament is also rammed at
     // every nozzle change; the tool order groups filaments by nozzle, so a layer crosses
-    // (nozzles used - 1) times, charged here to the longest ramming.
+    // (nozzles used - 1) times, charged here to the longest ramming. On a hotend rack the hotends
+    // are not known before slicing, so every filament counts as its own hotend, as in Bambu Studio's
+    // plate estimate.
     std::vector<WipeTower::PurgeEstimate> purges;
     if (type1 && filaments_cnt > 1) {
         const bool    saving_mode = opt_enum("prime_volume_mode", int(PrimeVolumeMode::pvmDefault)) == int(PrimeVolumeMode::pvmSaving);
@@ -183,8 +187,8 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             purge.category          = int_at("filament_adhesiveness_category", id, 0);
             purge.filament_diameter = float(float_at("filament_diameter", id, 1.75));
             purges.push_back(purge);
-            if (dual_nozzle) {
-                nozzles.insert(int_at("filament_map", id, 1));
+            if (dual_nozzle || hotend_rack) {
+                nozzles.insert(dual_nozzle ? int_at("filament_map", id, 1) : int(i));
                 if (float_at("filament_change_length", id, 0.) > float_at("filament_change_length", filament_ids[longest_ramming], 0.))
                     longest_ramming = i;
             }
@@ -194,6 +198,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     }
 
     const double min_depth      = WipeTower::get_limit_depth_by_height(float(max_object_height));
+    // The Type1 tower lays its lines at prime_tower_line_width when set (WipeTower::set_extruder).
     const float  configured_line_width = type1 ? float(opt_float("prime_tower_line_width")) : 0.f;
     const float  perimeter_width = WipeTower::perimeter_width(float(nozzle_diameter), configured_line_width);
     // With nothing to purge, plan_tower_new sizes the tower for wrapping detection or the

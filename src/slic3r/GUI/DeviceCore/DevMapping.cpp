@@ -109,9 +109,13 @@ namespace Slic3r
             {
                 result.id = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + slot_id;
             }
-            else if (type == DevAmsType::ZMULTI_B)
+            else if (type == DevAms::ZMULTI_A)
             {
-                result.id = AMS_3P_TRAY_INDEX_OFFSET + slot_id;
+                result.id = 28 + slot_id; // rack AMS, as Bambu Studio
+            }
+            else if (type == DevAms::ZMULTI_B)
+            {
+                result.id = 37 + slot_id;
             }
             else
             {
@@ -153,13 +157,17 @@ namespace Slic3r
                 {
                     tray_index = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id;
                 }
-                else if (ams_type == DevAmsType::ZMULTI_B)
-                {
-                    tray_index = AMS_3P_TRAY_INDEX_OFFSET + tray_id;
-                }
                 else if (ams_type == DevAms::N3S)
                 {
                     tray_index = ams_id + tray_id;
+                }
+                else if (ams_type == DevAms::ZMULTI_A)
+                {
+                    tray_index = 28 + tray_id; // rack AMS, as Bambu Studio
+                }
+                else if (ams_type == DevAms::ZMULTI_B)
+                {
+                    tray_index = 37 + tray_id;
                 }
                 else
                 {

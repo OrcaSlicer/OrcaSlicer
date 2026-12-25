@@ -8884,10 +8884,7 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 // config value; the grouping result rounds it to the nearest of {0.2,0.4,0.6,0.8} for its
                 // internal matching key, so reading that back would rewrite a non-standard nozzle
                 // (e.g. 0.5 -> 0.4). Use this flag to keep the exact config value in that case.
-                auto* extruder_max_nozzle_count_option = dynamic_cast<const ConfigOptionInts*>(config.option("extruder_max_nozzle_count"));
-                const bool has_multi_nozzle_extruder = extruder_max_nozzle_count_option &&
-                    std::any_of(extruder_max_nozzle_count_option->values.begin(), extruder_max_nozzle_count_option->values.end(),
-                                [](int v) { return v > 1; });
+                const bool has_multi_nozzle_extruder = Slic3r::has_multi_nozzle_extruder(config);
 
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PRINTER_MODEL_ID_ATTR       << "\" " << VALUE_ATTR << "=\"" << plate_data->printer_model_id << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << NOZZLE_DIAMETERS_ATTR       << "\" " << VALUE_ATTR << "=\"" << nozzle_diameters_str << "\"/>\n";
@@ -9509,11 +9506,10 @@ private:
 
     ~_BBS_Backup_Manager() {
 #ifdef _WIN32
-        // Runs at DLL unload, after ExitProcess killed the worker, which may have died holding m_mutex.
-        if (!m_mutex.try_lock()) {
-            m_thread.detach();
-            return;
-        }
+        // In a DLL this runs after ExitProcess has killed the worker, possibly while it held m_mutex.
+        while (!m_mutex.try_lock())
+            if (m_thread.timed_join(boost::posix_time::milliseconds(1)))
+                return;
         m_mutex.unlock();
 #endif
         push_task({Exit});

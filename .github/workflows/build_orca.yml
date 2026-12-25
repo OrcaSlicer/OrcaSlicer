@@ -595,7 +595,10 @@ jobs:
             Out-File -Append -FilePath $env:GITHUB_OUTPUT -Encoding utf8
           # The publisher the updater pins is the leaf certificate's simple name, which is
           # what CertGetNameStringW(CERT_NAME_SIMPLE_DISPLAY_TYPE) reports to the helper.
-          $leaf = [System.Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPemFile($cert)
+          $leaf = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cert)
+          if ($leaf.Extensions | Where-Object { $_ -is [System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension] -and $_.CertificateAuthority }) {
+            throw "The first certificate in WINDOWS_SIGN_CERT_CHAIN is a CA, not the signing certificate."
+          }
           $publisher = $leaf.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
           if (-not $publisher) { throw "The signing certificate has no simple name to pin." }
           "ORCA_UPDATER_PUBLISHER=$publisher" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
@@ -974,11 +977,6 @@ jobs:
         with:
           asset_path: ./build/OrcaSlicer_Linux_AppImage${{ env.ubuntu-ver-str }}${{ env.arch_suffix }}_${{ env.ver }}.AppImage
           asset_name: OrcaSlicer_Linux_AppImage${{ env.ubuntu-ver-str }}${{ env.arch_suffix }}_nightly.AppImage
-      - name: Deploy Ubuntu release
-        if: ${{ github.repository == 'OrcaSlicer/OrcaSlicer' && ! env.ACT && github.ref == 'refs/heads/main' && runner.os == 'Linux' && !vars.SELF_HOSTED && inputs.arch != 'aarch64' }}
-        run: |
-          git -c user.name="${GITHUB_ACTOR}" -c user.email="${GITHUB_ACTOR}@users.noreply.github.com" tag -f -a nightly-builds "${GITHUB_SHA}" -m nightly-builds
-          git push -f origin refs/tags/nightly-builds
 
       - name: Deploy Ubuntu OrcaSlicer_profile_validator release
         if: ${{ github.repository == 'OrcaSlicer/OrcaSlicer' && ! env.ACT && github.ref == 'refs/heads/main' && runner.os == 'Linux' && !vars.SELF_HOSTED && inputs.arch != 'aarch64' }}
@@ -986,6 +984,14 @@ jobs:
         with:
           asset_path: ./build/src/Release/OrcaSlicer_profile_validator
           asset_name: OrcaSlicer_profile_validator_Linux${{ env.ubuntu-ver-str }}_nightly
+
+      # check_profiles.yml reads the tag as the commit the nightly validator was built from, so the tag
+      # moves only after that validator is uploaded.
+      - name: Deploy Ubuntu release
+        if: ${{ github.repository == 'OrcaSlicer/OrcaSlicer' && ! env.ACT && github.ref == 'refs/heads/main' && runner.os == 'Linux' && !vars.SELF_HOSTED && inputs.arch != 'aarch64' }}
+        run: |
+          git -c user.name="${GITHUB_ACTOR}" -c user.email="${GITHUB_ACTOR}@users.noreply.github.com" tag -f -a nightly-builds "${GITHUB_SHA}" -m nightly-builds
+          git push -f origin refs/tags/nightly-builds
 
       - name: Deploy Ubuntu generate_system_cache release
         if: ${{ github.repository == 'OrcaSlicer/OrcaSlicer' && ! env.ACT && github.ref == 'refs/heads/main' && runner.os == 'Linux' && !vars.SELF_HOSTED && inputs.arch != 'aarch64' }}

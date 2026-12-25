@@ -128,6 +128,8 @@ struct FillParams
     SurfaceFillOrder fill_order { SurfaceFillOrder::Default };
     // Orca: fill with lines in a single sweep across the holes.
     bool            global_fill{ false };
+    // Orca: slices of the layer below, for the bridge patterns that depend on where a bridge is held.
+    const ExPolygons *lower_slices{ nullptr };
 
     float           horiz_move{0.0}; //move infill to get cross zag pattern
     bool            symmetric_infill_y_axis{false};

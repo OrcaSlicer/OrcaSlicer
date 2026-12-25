@@ -358,7 +358,10 @@ inline Vec3f its_face_normal(const indexed_triangle_set &its, const int face_idx
 // face where igl compares every pair.
 // Degenerate faces, faces with NaN or infinite coordinates, and every face of a mesh with an index outside its
 // vertices get zero normals.
-std::vector<Vec3f> its_smooth_corner_normals(const indexed_triangle_set &its, double threshold_degrees);
+// With rounding, the step the coordinates were rounded to, a face too thin to tell its direction from such coordinates
+// first takes the one of the much thicker face it continues. The long slivers that join a flat face to a hole in it would
+// otherwise shade as wrinkles, as around a vertex that only slivers share there is no good normal to average.
+std::vector<Vec3f> its_smooth_corner_normals(const indexed_triangle_set &its, double threshold_degrees, double rounding = 0.);
 
 indexed_triangle_set    its_make_cube(double x, double y, double z);
 indexed_triangle_set    its_make_prism(float width, float length, float height);

@@ -401,7 +401,9 @@ running an action, so its recent actions are as they were. The system pointer is
   - "the tab is shown": `app_state.tab` reads `home` within 30 s of the click on Home's tab, and then the page's tab
     within 30 s of the click on it.
   - The first `[focused]` line in `widget_list` contains `name=OrcaSceneCanvas`.
-  - Within 30 s of Space, `window_list` shows a web dialog with no title.
+  - Within 30 s of Space, `window_list` shows a web dialog with no title. Under X11 the window manager maps the dial a
+    moment after it opens, and `window_list` waits up to 2 s for that map before it replies, so Escape goes to a dial a
+    person can see. A dial hidden before that map would stay shown to wx while off screen.
   - Within 30 s of Escape sent to the dial's ref, it is gone.
   - Each "within 30 s" is `until()`, which fails its check when the 30 s pass.
 - On a native Wayland display, where an app can neither move the pointer nor read where it is, each focus check

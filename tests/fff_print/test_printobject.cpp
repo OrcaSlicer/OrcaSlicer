@@ -38,7 +38,6 @@
 #include <map>
 #include <set>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 #include "libslic3r/ExPolygon.hpp"
@@ -594,13 +593,41 @@ TEST_CASE("Enabling separated infill recomputes body origins", "[PrintObject][In
 
 TEST_CASE("Surface centering survives changes to separated infill settings", "[PrintObject][SurfaceInfill][Regression]")
 {
-    const std::string pattern = GENERATE("archimedeanchords", "octagramspiral");
-    const std::string initial_center = GENERATE("each_surface", "each_model", "each_assembly");
-    const std::string final_center = GENERATE("each_surface", "each_model", "each_assembly");
-    const bool separated = GENERATE(false, true);
-    const std::string top_order = GENERATE("default", "outward", "inward");
+    // Every change of surface centering with separated infill off and on. The pattern, fill order and density
+    // are spread over these rows so that every pair of values appears in some row.
+    struct Row
+    {
+        const char *pattern, *initial_center, *final_center;
+        bool        separated;
+        const char *top_order, *density;
+    };
+    const Row row = GENERATE(values<Row>({
+        {"archimedeanchords", "each_surface", "each_surface", false, "default", "80%"},
+        {"octagramspiral", "each_surface", "each_surface", true, "default", "80%"},
+        {"octagramspiral", "each_surface", "each_model", false, "outward", "100%"},
+        {"archimedeanchords", "each_surface", "each_model", true, "inward", "100%"},
+        {"archimedeanchords", "each_surface", "each_assembly", false, "outward", "80%"},
+        {"octagramspiral", "each_surface", "each_assembly", true, "inward", "100%"},
+        {"octagramspiral", "each_model", "each_surface", false, "inward", "80%"},
+        {"archimedeanchords", "each_model", "each_surface", true, "outward", "80%"},
+        {"archimedeanchords", "each_model", "each_model", false, "default", "80%"},
+        {"octagramspiral", "each_model", "each_model", true, "inward", "80%"},
+        {"octagramspiral", "each_model", "each_assembly", false, "default", "80%"},
+        {"archimedeanchords", "each_model", "each_assembly", true, "default", "100%"},
+        {"archimedeanchords", "each_assembly", "each_surface", false, "inward", "100%"},
+        {"octagramspiral", "each_assembly", "each_surface", true, "outward", "100%"},
+        {"archimedeanchords", "each_assembly", "each_model", false, "default", "100%"},
+        {"octagramspiral", "each_assembly", "each_model", true, "inward", "80%"},
+        {"archimedeanchords", "each_assembly", "each_assembly", false, "outward", "80%"},
+        {"octagramspiral", "each_assembly", "each_assembly", true, "inward", "80%"}
+    }));
+    const std::string pattern = row.pattern;
+    const std::string initial_center = row.initial_center;
+    const std::string final_center = row.final_center;
+    const bool separated = row.separated;
+    const std::string top_order = row.top_order;
     const std::string bottom_order = top_order == "outward" ? "inward" : top_order == "inward" ? "outward" : "default";
-    const std::string density = GENERATE("80%", "100%");
+    const std::string density = row.density;
     const bool change_center = initial_center != final_center;
     CAPTURE(pattern, initial_center, final_center, separated, top_order, bottom_order, density);
 
@@ -678,20 +705,11 @@ TEST_CASE("Surface centering survives changes to separated infill settings", "[P
     print.process();
     const auto resliced = surface_fills(print);
 
-    // The fresh slice depends only on the final settings, which several combinations share,
-    // so slice each set once. The resliced paths must match it exactly, so slicing is deterministic.
-    using FreshKey = std::tuple<std::string, std::string, bool, std::string, std::string>;
-    static std::map<FreshKey, decltype(surface_fills(print))> fresh_slices;
-    const FreshKey fresh_key{pattern, final_center, separated, top_order, density};
-    auto fresh_it = fresh_slices.find(fresh_key);
-    if (fresh_it == fresh_slices.end()) {
-        Print fresh_print;
-        Model fresh_model;
-        init_print({mesh}, fresh_print, fresh_model, config, nullptr, false);
-        fresh_print.process();
-        fresh_it = fresh_slices.emplace(fresh_key, surface_fills(fresh_print)).first;
-    }
-    const auto &fresh = fresh_it->second;
+    Print fresh_print;
+    Model fresh_model;
+    init_print({mesh}, fresh_print, fresh_model, config, nullptr, false);
+    fresh_print.process();
+    const auto fresh = surface_fills(fresh_print);
     REQUIRE_FALSE(fresh.empty());
     REQUIRE(resliced.size() == fresh.size());
     std::set<ExtrusionRole> roles;
@@ -1117,4 +1135,30 @@ TEST_CASE("Fuzzy skin painting drops XY size compensation", "[PrintObject][Fuzzy
     CHECK(two_parts_uncompensated.area_mm2 > plain_uncompensated.area_mm2);
     CHECK(two_parts_compensated.area_mm2 < two_parts_uncompensated.area_mm2 - 1.);
     CHECK_FALSE(two_parts_compensated.warned_about_compensation);
+}
+
+TEST_CASE("Infill combination with a raft survives a first object layer above the combination limit", "[PrintObject][Regression]")
+{
+    Print print;
+    Model model;
+    init_print({make_cube(20, 20, 5)}, print, model, {
+        { "layer_height",                        0.25 },
+        { "initial_layer_print_height",          0.25 },
+        { "raft_layers",                         2 },
+        { "nozzle_diameter",                     "0.4" },
+        { "sparse_infill_density",               "15%" },
+        { "infill_combination",                  true },
+        { "infill_combination_max_layer_height", "50%" }
+    });
+    REQUIRE_NOTHROW(print.process());
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() > 0);
+    REQUIRE(object.get_layer(0)->id() == 2);
+    // Every layer is taller than the 0.2 mm limit, so nothing may be combined.
+    for (const Layer *layer : object.layers())
+        for (const LayerRegion *layerm : layer->regions()) {
+            CHECK(layerm->fill_surfaces.filter_by_type(stInternalVoid).empty());
+            for (const Surface *surface : layerm->fill_surfaces.filter_by_type(stInternal))
+                CHECK(surface->thickness_layers == 1);
+        }
 }

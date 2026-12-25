@@ -1,17 +1,21 @@
 """What the sweep's Python tests use to apply the read-back rule of tools/mcp/TESTS.md: named checks with the test's
 exit code, scenarios that fail on their own, refusals asserted by their code or words, waits that fail when they run
-out of time, and readers that give the app's state in a fixed shape."""
+out of time, and readers that give the app's state in a fixed shape or decode its screenshots."""
 
 import contextlib
+import ctypes
+import ctypes.util
 import html
 import json
 import os
 import re
 import socket
 import subprocess
+import struct
 import sys
 import time
 import traceback
+import zlib
 
 import orca_mcp
 
@@ -228,6 +232,120 @@ def launched(datadir, binary, token, launch_args=(), env=None):
     finally:
         if os.path.exists(session):
             harness(app, "stop")
+
+
+def png_raw(path):
+    """(width, height, channels, data) of an 8-bit RGB or RGBA PNG, its data inflated but its rows still filtered:
+    each a filter byte, then width * channels bytes."""
+    with open(path, "rb") as f:
+        data = f.read()
+    pos, idat, width, height, channels = 8, b"", 0, 0, 0
+    while pos < len(data):
+        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, colour = struct.unpack(">IIBB", body[:10])
+            if depth != 8 or colour not in (2, 6):
+                raise ValueError(f"{path}: a PNG of depth {depth} and colour type {colour}")
+            channels = 3 if colour == 2 else 4
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + length
+    return width, height, channels, zlib.decompress(idat)
+
+
+def png_pixels(path):
+    """(width, height, channels, rows) of an 8-bit RGB or RGBA PNG, its rows defiltered."""
+    width, height, channels, raw = png_raw(path)
+    stride = width * channels
+    rows, prev = [], bytearray(stride)
+    for y in range(height):
+        kind = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if kind == 1:
+            for i in range(channels, stride):
+                line[i] = (line[i] + line[i - channels]) & 255
+        elif kind == 2:
+            for i in range(stride):
+                line[i] = (line[i] + prev[i]) & 255
+        elif kind == 3:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                line[i] = (line[i] + ((left + prev[i]) >> 1)) & 255
+        elif kind == 4:
+            for i in range(stride):
+                a = line[i - channels] if i >= channels else 0
+                b = prev[i]
+                c = prev[i - channels] if i >= channels else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(bytes(line))
+        prev = line
+    return width, height, channels, rows
+
+
+def park_pointer(display):
+    """Moves the system pointer to (0, 0), the primary display's top-left corner, and returns where the system then
+    reads it, as (x, y), or a string saying why it could not be moved or read."""
+    if os.name == "nt":
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        if not user32.SetCursorPos(0, 0):
+            return f"SetCursorPos failed ({ctypes.GetLastError()})"
+        point = wintypes.POINT()
+        if not user32.GetCursorPos(ctypes.byref(point)):
+            return f"GetCursorPos failed ({ctypes.GetLastError()})"
+        return (point.x, point.y)
+    if sys.platform == "darwin":
+        class CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+        graphics = ctypes.CDLL(ctypes.util.find_library("CoreGraphics")
+                               or "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        foundation = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
+        graphics.CGWarpMouseCursorPosition.argtypes = [CGPoint]
+        graphics.CGEventCreate.restype = ctypes.c_void_p
+        graphics.CGEventCreate.argtypes = [ctypes.c_void_p]
+        graphics.CGEventGetLocation.restype = CGPoint
+        graphics.CGEventGetLocation.argtypes = [ctypes.c_void_p]
+        foundation.CFRelease.argtypes = [ctypes.c_void_p]
+        if graphics.CGWarpMouseCursorPosition(CGPoint(0, 0)) != 0:
+            return "CGWarpMouseCursorPosition failed"
+        event = graphics.CGEventCreate(None)
+        if not event:
+            return "CGEventCreate failed"
+        location = graphics.CGEventGetLocation(event)
+        foundation.CFRelease(event)
+        return (round(location.x), round(location.y))
+    path = ctypes.util.find_library("X11")
+    if not path or not display:
+        return "libX11 or the X display is not found"
+    x = ctypes.CDLL(path)
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x.XDefaultRootWindow.restype = ctypes.c_ulong
+    x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x.XWarpPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                               ctypes.c_uint, ctypes.c_uint, ctypes.c_int, ctypes.c_int]
+    x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    ulong, cint, cuint = ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint)
+    x.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ulong, ulong, cint, cint, cint, cint, cuint]
+    x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    dpy = x.XOpenDisplay(display.encode())
+    if not dpy:
+        return f"the X display {display} does not open"
+    try:
+        root = x.XDefaultRootWindow(dpy)
+        x.XWarpPointer(dpy, 0, root, 0, 0, 0, 0, 0, 0)
+        x.XSync(dpy, 0)
+        root_ret, child = ctypes.c_ulong(), ctypes.c_ulong()
+        rx, ry, wx, wy, mask = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_uint()
+        if not x.XQueryPointer(dpy, root, ctypes.byref(root_ret), ctypes.byref(child), ctypes.byref(rx), ctypes.byref(ry),
+                               ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask)):
+            return "XQueryPointer found the pointer on another screen"
+        return (rx.value, ry.value)
+    finally:
+        x.XCloseDisplay(dpy)
 
 
 def read_conf(datadir):

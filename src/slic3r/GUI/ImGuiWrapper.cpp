@@ -2214,7 +2214,7 @@ void ImGuiWrapper::search_list(const ImVec2& size_, bool (*items_getter)(int, co
 }
 
 // ORCA: Row of labeled segments in one rounded track, exactly one of them selected.
-bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& labels, int& selected)
+bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& labels, int& selected, const float min_btn_width)
 {
     if (labels.empty())
         return false;
@@ -2223,7 +2223,7 @@ bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& 
     const float       gap    = style.FrameBorderSize;
     const float       item_h = ImGui::GetTextLineHeight() + style.FramePadding.y;
     // Minimum segment width, so a two-character label (common in Chinese) is not too narrow.
-    const float       min_w  = ImGui::CalcTextSize("0000000").x;
+    const float       min_w  = min_btn_width > 0.f ? min_btn_width : ImGui::CalcTextSize("0000000").x;
 
     std::vector<float> widths;
     float total_w = gap;
@@ -2945,6 +2945,8 @@ void ImGuiWrapper::on_change_color_mode(bool is_dark)
     m_is_dark_mode = is_dark;
 }
 
+bool ImGuiWrapper::is_dark_mode() { return m_is_dark_mode; }
+
 void ImGuiWrapper::push_toolbar_style(const float scale)
 {
     if (m_is_dark_mode) {
@@ -3194,6 +3196,21 @@ void ImGuiWrapper::pop_radio_style()
 {
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(1);
+}
+
+void ImGuiWrapper::push_multi_switch_style(float scale)
+{
+    ImGui::PushStyleColor(ImGuiCol_FrameBg      , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
+    ImGui::PushStyleColor(ImGuiCol_Button       , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
+    ImGui::PushStyleColor(ImGuiCol_Text         , m_is_dark_mode ? ImVec4(1.f, 1.f, 1.f, .55f)       : ImVec4(0.f, 0.f, 0.f, .55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
+}
+
+void ImGuiWrapper::pop_multi_switch_style()
+{
+    ImGui::PopStyleVar(1);
+    ImGui::PopStyleColor(4);
 }
 
 void ImGuiWrapper::init_font(bool compress)

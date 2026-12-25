@@ -201,6 +201,8 @@ enum class NotificationType
     // action that opens the update dialog. Not registered in basic_notifications: it is
     // pushed with the explicit level, text, hypertext and callback overload.
     AppUpdateReady,
+    // The lanes of a multi-toolhead printer could be loaded so that the sliced plate flushes less.
+    LaneLayoutAdvice,
     NotificationTypeCount
 
 };
@@ -326,6 +328,8 @@ public:
 	// fps is the measured frame rate, shown in the text.
 	// mode: the drag mode the notification offers, "shell" or "solid"
 	void push_preview_slow_render_notification(int fps, const std::string& mode);
+	// Stays until the user closes it or close_notification_of_type(NotificationType::LaneLayoutAdvice).
+	void push_lane_layout_advice_notification(const std::string& text);
 	void push_orca_sync_conflict_notification(const std::string& text,
 		int conflict_code,
 		std::function<bool(wxEvtHandler*)> pull_callback,

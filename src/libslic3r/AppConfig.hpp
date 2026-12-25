@@ -32,6 +32,7 @@
 #define SETTING_NETWORK_PLUGIN_REMIND_LATER "network_plugin_remind_later"
 #define SETTING_USE_ENCRYPTED_TOKEN_FILE "use_encrypted_token_file"
 #define SETTING_CLOUD_PROVIDERS "cloud_providers"
+#define SETTING_FAVORITE_SPARSE_INFILL_PATTERNS "favorite_sparse_infill_patterns"
 #define SETTING_OPENGL_AA_SAMPLES "opengl_antialiasing_samples"
 #define SETTING_OPENGL_FXAA_ENABLED "opengl_fxaa_enabled"
 #define SETTING_OPENGL_FPS_CAP "opengl_fps_cap"
@@ -49,6 +50,11 @@
 #define SETTING_OPENGL_PHONG_SMOOTH_NORMALS "opengl_phong_smooth_normals"
 #define SETTING_OPENGL_REALISTIC_PREVIEW "opengl_realistic_preview"
 #define SETTING_OPENGL_REALISTIC_GLOSS "opengl_realistic_gloss"
+// whether realistic view draws the bed as a textured build sheet
+#define SETTING_OPENGL_REALISTIC_TEXTURED_BED "opengl_realistic_textured_bed"
+// "disable" or the file name of an environment map, one of Ops::env_map_files()
+#define SETTING_OPENGL_REALISTIC_ENV_MAP "opengl_realistic_env_map"
+#define SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED "disable"
 #define SETTING_OPENGL_OUTLINE_PERSISTENT "opengl_outline_persistent"
 #define SETTING_OPENGL_OUTLINE_COLOR "opengl_outline_color"
 #define SETTING_OPENGL_SELECTION_OUTLINE_COLOR "opengl_selection_outline_color"
@@ -83,6 +89,10 @@ struct BBLocalMachine
     std::string dev_ip;
     std::string dev_id; /* serial number */
     std::string printer_type; /* model_id */
+    // Firmware model code reported by /info when the host was discovered (e.g. "F012"),
+    // e.g. to recognise the printer's hardware family. Empty when unknown; printer_type
+    // stays the preset's model_id, which the UI compares against the selected preset.
+    std::string model_code;
     std::string printer_agent_id; /* id of the IPrinterAgent that discovered/bound this device, e.g. "bbl"; empty for non-Bambu entries persisted before this field existed */
     // Access code, scoped to printer_agent_id above - so a code saved while bound under one
     // printer agent isn't treated as valid for a different, independent agent talking to the
@@ -98,7 +108,8 @@ struct BBLocalMachine
     bool operator==(const BBLocalMachine& other) const
     {
         return dev_name == other.dev_name && dev_ip == other.dev_ip && dev_id == other.dev_id && printer_type == other.printer_type &&
-               printer_agent_id == other.printer_agent_id && access_code == other.access_code && ca_file == other.ca_file;
+               model_code == other.model_code && printer_agent_id == other.printer_agent_id && access_code == other.access_code &&
+               ca_file == other.ca_file;
     }
     bool operator!=(const BBLocalMachine& other) const { return !operator==(other); }
 };
@@ -412,6 +423,10 @@ public:
 
     std::vector<std::string> get_recent_projects() const;
     void set_recent_projects(const std::vector<std::string>& recent_projects);
+
+    // Orca: keys of the favorite sparse infill patterns, listed first in the pattern list.
+    std::vector<std::string> get_favorite_sparse_infill_patterns() const;
+    void set_favorite_sparse_infill_patterns(const std::vector<std::string>& patterns);
 
 	void set_mouse_device(const std::string& name, double translation_speed, double translation_deadzone, float rotation_speed, float rotation_deadzone, double zoom_speed, bool swap_yz, bool invert_x, bool invert_y, bool invert_z, bool invert_yaw, bool invert_pitch, bool invert_roll);
 	std::vector<std::string> get_mouse_device_names() const;

@@ -149,10 +149,11 @@ if(WIN32)
     set(ORCA_UV_BINARY "${ORCA_UV_DOWNLOAD_DIR}/uv.exe")
 endif()
 
-# Older configures FORCE-cached the auto-downloaded path; any cache entry
-# under .uv/ is that legacy value -- clear it so auto-download re-resolves
-# (user-provided paths never live under .uv/).
-if(ORCA_BUNDLED_UV_EXECUTABLE MATCHES "/\\.uv/")
+# Clear the uv path older configures FORCE-cached, which is always under this
+# tree's own .uv/; a path anywhere else was set by the user.
+string(FIND "${ORCA_BUNDLED_UV_EXECUTABLE}" "${CMAKE_BINARY_DIR}/.uv/" _orca_uv_legacy_pos)
+if(_orca_uv_legacy_pos EQUAL 0)
+    message(STATUS "Clearing the old auto-downloaded uv path from the cache: ${ORCA_BUNDLED_UV_EXECUTABLE}")
     set(ORCA_BUNDLED_UV_EXECUTABLE "" CACHE FILEPATH "Path to the auto-downloaded uv executable" FORCE)
 endif()
 
@@ -166,6 +167,9 @@ if(FLATPAK AND NOT ORCA_BUNDLED_UV_EXECUTABLE AND EXISTS "${ORCA_UV_FLATPAK_BINA
 endif()
 
 if(NOT ORCA_BUNDLED_UV_EXECUTABLE)
+    # Removes what a configure killed during the extract left behind.
+    set(_orca_uv_extract_dir "${ORCA_UV_DOWNLOAD_DIR}/extract")
+    file(REMOVE_RECURSE "${_orca_uv_extract_dir}")
     if(NOT EXISTS "${ORCA_UV_BINARY}")
         # Select uv by TARGET arch. On macOS universal builds each leg sets a single
         # CMAKE_OSX_ARCHITECTURES (and the x86_64 leg cross-builds on an arm64 runner),
@@ -204,12 +208,25 @@ if(NOT ORCA_BUNDLED_UV_EXECUTABLE)
             set(ORCA_UV_ARCHIVE "${ORCA_UV_DOWNLOAD_DIR}/uv-archive.${ORCA_UV_EXT}")
             file(MAKE_DIRECTORY "${ORCA_UV_DOWNLOAD_DIR}")
             message(STATUS "Downloading uv ${ORCA_UV_VERSION} from ${ORCA_UV_URL} ...")
-            file(DOWNLOAD "${ORCA_UV_URL}" "${ORCA_UV_ARCHIVE}" STATUS ORCA_UV_DL_STATUS TLS_VERIFY ON)
-            list(GET ORCA_UV_DL_STATUS 0 ORCA_UV_DL_CODE)
-            list(GET ORCA_UV_DL_STATUS 1 ORCA_UV_DL_MSG)
+            set(_orca_uv_attempts 2)
+            foreach(_orca_uv_attempt RANGE 1 ${_orca_uv_attempts})
+                file(DOWNLOAD "${ORCA_UV_URL}" "${ORCA_UV_ARCHIVE}" STATUS ORCA_UV_DL_STATUS TLS_VERIFY ON INACTIVITY_TIMEOUT 60)
+                list(GET ORCA_UV_DL_STATUS 0 ORCA_UV_DL_CODE)
+                list(GET ORCA_UV_DL_STATUS 1 ORCA_UV_DL_MSG)
+                if(ORCA_UV_DL_CODE EQUAL 0 OR _orca_uv_attempt EQUAL _orca_uv_attempts)
+                    break()
+                endif()
+                message(STATUS "uv download failed, trying again: ${ORCA_UV_DL_MSG}")
+            endforeach()
             if(NOT ORCA_UV_DL_CODE EQUAL 0)
                 file(REMOVE "${ORCA_UV_ARCHIVE}")
-                message(FATAL_ERROR "Failed to download uv: ${ORCA_UV_DL_MSG}")
+                message(FATAL_ERROR
+                    "Failed to download uv: ${ORCA_UV_DL_MSG}\n"
+                    "To get past this, download\n"
+                    "  ${ORCA_UV_URL}\n"
+                    "extract uv from it to\n"
+                    "  ${ORCA_UV_BINARY}\n"
+                    "and configure again.")
             else()
                 file(SHA256 "${ORCA_UV_ARCHIVE}" _orca_uv_actual_sha256)
                 if(NOT _orca_uv_actual_sha256 STREQUAL "${ORCA_UV_SHA256_${ORCA_UV_ARCH}}")
@@ -221,16 +238,18 @@ if(NOT ORCA_BUNDLED_UV_EXECUTABLE)
                         "Possible tampering or a stale pin; refusing to bundle.")
                 endif()
                 message(STATUS "Extracting uv ...")
-                file(ARCHIVE_EXTRACT INPUT "${ORCA_UV_ARCHIVE}" DESTINATION "${ORCA_UV_DOWNLOAD_DIR}")
+                # Only a complete uv is renamed to ORCA_UV_BINARY, because later
+                # configures trust any file there.
+                file(ARCHIVE_EXTRACT INPUT "${ORCA_UV_ARCHIVE}" DESTINATION "${_orca_uv_extract_dir}")
                 file(REMOVE "${ORCA_UV_ARCHIVE}")
-                # Pinned archives have a fixed layout: the tarballs hold
-                # uv-<triple>/uv, the Windows zip holds uv.exe at the root
-                # (already at ORCA_UV_BINARY). A layout change implies a new
-                # archive, hence a hash bump -- and RENAME fails loudly.
-                if(NOT WIN32)
-                    file(RENAME "${ORCA_UV_DOWNLOAD_DIR}/uv-${ORCA_UV_ARCH}/uv" "${ORCA_UV_BINARY}")
-                    file(REMOVE_RECURSE "${ORCA_UV_DOWNLOAD_DIR}/uv-${ORCA_UV_ARCH}")
+                # The tarballs hold uv-<triple>/uv and the Windows zip holds
+                # uv.exe at the root; RENAME fails if a new pin changes that.
+                if(WIN32)
+                    file(RENAME "${_orca_uv_extract_dir}/uv.exe" "${ORCA_UV_BINARY}")
+                else()
+                    file(RENAME "${_orca_uv_extract_dir}/uv-${ORCA_UV_ARCH}/uv" "${ORCA_UV_BINARY}")
                 endif()
+                file(REMOVE_RECURSE "${_orca_uv_extract_dir}")
             endif()
         endif()
     endif()
