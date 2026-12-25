@@ -9465,7 +9465,12 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
             camera = &framebuffer_camera;
         }
 
-        _render_volumes_for_picking(*camera);
+        // Orca: A Shift + click is a rectangle that was not dragged. It selects only the frontmost volume
+        // under the pointer. With Ctrl it adds to the selection, so the selected volumes are left
+        // out: clicking again reaches the next one behind.
+        const bool dragged = m_rectangle_selection.get_width() > Mouse::Drag::MoveThresholdPx ||
+                             m_rectangle_selection.get_height() > Mouse::Drag::MoveThresholdPx;
+        _render_volumes_for_picking(*camera, nullptr, !dragged && Slic3r::GUI::get_key_state(WXK_CONTROL));
         //BBS: remove the bed picking logic
         //_render_bed_for_picking(!wxGetApp().plater()->get_camera().is_looking_downward());
 
@@ -9520,9 +9525,9 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
             }
 #endif // USE_PARALLEL
 
-            // Orca: The colors show only the frontmost volume at each pixel. Draw the other volumes
-            // without the depth test, to select the ones hidden behind too.
-            if (!idxs.empty()) {
+            // Orca: The colors show only the frontmost volume at each pixel. For a dragged rectangle,
+            // draw the other volumes without the depth test, to select the ones hidden behind too.
+            if (dragged && !idxs.empty()) {
                 // without a framebuffer, the viewport is the whole canvas
                 glsafe(::glEnable(GL_SCISSOR_TEST));
                 glsafe(::glScissor(left, top, width, height));
@@ -11494,7 +11499,7 @@ void GLCanvas3D::_render_style_editor()
     ImGui::End();
 }
 
-void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>* found_idxs) const
+void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>* found_idxs, bool skip_selected) const
 {
     GLShaderProgram* shader = wxGetApp().get_shader("flat_clip");
     if (shader == nullptr)
@@ -11558,6 +11563,8 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
                 //BBS: remove the bed picking logic
                 const unsigned int id = volume.second.first;
                 //const unsigned int id = 1 + volume.second.first;
+                if (skip_selected && m_selection.contains_volume(id))
+                    continue;
                 if (found_idxs != nullptr) {
                     // the wipe tower can not be selected together with objects
                     if (!volume.first->is_active || volume.first->is_wipe_tower || found_idxs->count((int)id) > 0)

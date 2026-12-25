@@ -1802,7 +1802,7 @@ private:
     void _render_overlay_toolbars();
     size_t _overlay_signature(const ImDrawData* draw_data) const;
     void _render_style_editor();
-    void _render_volumes_for_picking(const Camera& camera, std::set<int>* found_idxs = nullptr) const;
+    void _render_volumes_for_picking(const Camera& camera, std::set<int>* found_idxs = nullptr, bool skip_selected = false) const;
     void _render_current_gizmo() const;
     void _render_gizmos_overlay();
     void _place_main_toolbar();
