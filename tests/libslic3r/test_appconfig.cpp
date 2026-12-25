@@ -508,6 +508,8 @@ TEST_CASE("Every forced interference travel option exists in the print config de
         // options whose default is boolean.
         REQUIRE(dynamic_cast<const ConfigOptionBool *>(option_def->default_value.get()) != nullptr);
     }
+}
+
 TEST_CASE("Signing in releases the pre-wizard stealth default", "[AppConfig]") {
     AppConfig config;
     CHECK(config.get_stealth_mode());
