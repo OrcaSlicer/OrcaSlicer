@@ -41,7 +41,7 @@ public:
     bool upload(PrintHostUpload upload_data, ProgressFn prorgess_fn, ErrorFn error_fn, InfoFn info_fn) const override;
 
     // Send G-code commands to printer
-    bool send_gcodes(const std::vector<std::string>& codes, std::string& extraInfo) override;
+    bool send_gcodes(const std::vector<std::string>& codes, std::string& extraInfo);
 
     // Configuration getters
     bool has_auto_discovery() const override { return true; }
@@ -52,28 +52,28 @@ public:
     const std::string& get_cafile() const { return m_cafile; }
 
     // set auth info
-    virtual void set_auth_info(const nlohmann::json& info) override {};
+    virtual void set_auth_info(const nlohmann::json& info) {};
 
     // Connect/disconnect from printer
-    virtual bool connect(wxString& msg, const nlohmann::json& params) override;
-    virtual bool disconnect(wxString& msg, const nlohmann::json& params) override { return true; }
+    virtual bool connect(wxString& msg, const nlohmann::json& params);
+    virtual bool disconnect(wxString& msg, const nlohmann::json& params) { return true; }
 
-    virtual void async_server_files_get_status(std::function<void(const nlohmann::json& response)> callback) override {}
-    virtual void async_subscribe_machine_info(const std::string& hash, std::function<void(const nlohmann::json&)>) override {}
-    virtual void async_unsubscribe_machine_info(const std::string& hash, std::function<void(const nlohmann::json&)>) override {}
-    virtual void async_send_gcodes(const std::vector<std::string>& scripts, std::function<void(const nlohmann::json&)>) override{}
+    virtual void async_server_files_get_status(std::function<void(const nlohmann::json& response)> callback) {}
+    virtual void async_subscribe_machine_info(const std::string& hash, std::function<void(const nlohmann::json&)>) {}
+    virtual void async_unsubscribe_machine_info(const std::string& hash, std::function<void(const nlohmann::json&)>) {}
+    virtual void async_send_gcodes(const std::vector<std::string>& scripts, std::function<void(const nlohmann::json&)>){}
 
-    virtual void async_start_print_job(const std::string& filename, std::function<void(const nlohmann::json&)>) override{}
+    virtual void async_start_print_job(const std::string& filename, std::function<void(const nlohmann::json&)>){}
 
-    virtual void async_pause_print_job(std::function<void(const nlohmann::json&)>) override{}
+    virtual void async_pause_print_job(std::function<void(const nlohmann::json&)>){}
 
-    virtual void async_resume_print_job(std::function<void(const nlohmann::json&)>) override{}
+    virtual void async_resume_print_job(std::function<void(const nlohmann::json&)>){}
 
-    virtual void async_cancel_print_job(std::function<void(const nlohmann::json&)>) override{}
+    virtual void async_cancel_print_job(std::function<void(const nlohmann::json&)>){}
 
-    virtual void test_async_wcp_mqtt_moonraker(const nlohmann::json& mqtt_request_params, std::function<void(const nlohmann::json&)>) override {}
+    virtual void test_async_wcp_mqtt_moonraker(const nlohmann::json& mqtt_request_params, std::function<void(const nlohmann::json&)>) {}
 
-    virtual bool check_sn_arrived() override { return false; }
+    virtual bool check_sn_arrived() { return false; }
 
     // system
     virtual void async_machine_files_roots(std::function<void(const nlohmann::json& response)>) {}
@@ -220,31 +220,31 @@ public:
     Moonraker_Mqtt(DynamicPrintConfig* config, bool change_engine =  true);
 
     // set auth info
-    virtual void set_auth_info(const nlohmann::json& info) override;
+    virtual void set_auth_info(const nlohmann::json& info);
 
     // get auth info
-    virtual nlohmann::json get_auth_info() override;
+    virtual nlohmann::json get_auth_info();
 
     // Override connection methods
-    virtual bool connect(wxString& msg, const nlohmann::json& params) override;
-    virtual bool disconnect(wxString& msg, const nlohmann::json& params) override;
+    virtual bool connect(wxString& msg, const nlohmann::json& params);
+    virtual bool disconnect(wxString& msg, const nlohmann::json& params);
 
-    virtual void async_server_files_get_status(std::function<void(const nlohmann::json& response)> callback) override;
-    virtual void async_subscribe_machine_info(const std::string& hash, std::function<void(const nlohmann::json&)>) override;
-    virtual void async_unsubscribe_machine_info(const std::string& hash, std::function<void(const nlohmann::json&)>) override;
-    virtual void async_send_gcodes(const std::vector<std::string>& scripts, std::function<void(const nlohmann::json&)>) override;
+    virtual void async_server_files_get_status(std::function<void(const nlohmann::json& response)> callback);
+    virtual void async_subscribe_machine_info(const std::string& hash, std::function<void(const nlohmann::json&)>);
+    virtual void async_unsubscribe_machine_info(const std::string& hash, std::function<void(const nlohmann::json&)>);
+    virtual void async_send_gcodes(const std::vector<std::string>& scripts, std::function<void(const nlohmann::json&)>);
 
-    virtual void async_start_print_job(const std::string& filename, std::function<void(const nlohmann::json&)> cb) override;
+    virtual void async_start_print_job(const std::string& filename, std::function<void(const nlohmann::json&)> cb);
 
-    virtual void async_pause_print_job(std::function<void(const nlohmann::json&)> cb) override;
+    virtual void async_pause_print_job(std::function<void(const nlohmann::json&)> cb);
 
-    virtual void async_resume_print_job(std::function<void(const nlohmann::json&)> cb) override;
+    virtual void async_resume_print_job(std::function<void(const nlohmann::json&)> cb);
 
-    virtual void async_cancel_print_job(std::function<void(const nlohmann::json&)> cb) override;
+    virtual void async_cancel_print_job(std::function<void(const nlohmann::json&)> cb);
 
-    virtual void test_async_wcp_mqtt_moonraker(const nlohmann::json& mqtt_request_params, std::function<void(const nlohmann::json&)>) override;
+    virtual void test_async_wcp_mqtt_moonraker(const nlohmann::json& mqtt_request_params, std::function<void(const nlohmann::json&)>);
 
-    virtual bool check_sn_arrived() override;
+    virtual bool check_sn_arrived();
 
     virtual void async_machine_files_roots(std::function<void(const nlohmann::json& response)>) override;
 
@@ -266,9 +266,9 @@ public:
 
     virtual void async_start_cloud_print(const nlohmann::json& targets, std::function<void(const nlohmann::json& response)>) override;
 
-    virtual void async_start_local_print(const nlohmann::json& targets, std::function<void(const nlohmann::json& response)>) override;
+    virtual void async_start_local_print(const nlohmann::json& targets, std::function<void(const nlohmann::json& response)>);
 
-    virtual void async_machine_heartbeat(const nlohmann::json& targets, std::function<void(const nlohmann::json& response)>) override;
+    virtual void async_machine_heartbeat(const nlohmann::json& targets, std::function<void(const nlohmann::json& response)>);
 
     virtual void async_cancel_pull_cloud_file(std::function<void(const nlohmann::json& response)>) override;
 
@@ -284,9 +284,9 @@ public:
 
     virtual void async_defect_detaction_config(const nlohmann::json& targets, std::function<void(const nlohmann::json& response)>) override;
 
-    void set_connection_lost(std::function<void()> callback) override;
+    void set_connection_lost(std::function<void()> callback);
 
-    std::string get_sn() override;
+    std::string get_sn() const override;
 
     // new
     virtual void async_set_device_name(const std::string& device_name, std::function<void(const nlohmann::json& response)>) override;

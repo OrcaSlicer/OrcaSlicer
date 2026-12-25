@@ -679,6 +679,17 @@ enum NozzleVolumeType {
     nvtMaxNozzleVolumeType = nvtExtraHighFlow
 };
 
+// Snapmaker SSWCP compatibility: flow-mode string constants and the legacy
+// filament volume type enum used by the gateway protocol code. Values mirror
+// NozzleVolumeType (standard/high-flow) so the two can be compared safely.
+constexpr const char* FLOW_MODE_STANDARD  = "standard";
+constexpr const char* FLOW_MODE_HIGH_FLOW = "high_flow";
+
+enum FilamentVolumeType {
+    fvtStandard = 0,
+    fvtHighFlow = 1,
+};
+
 enum FilamentMapMode {
     fmmAutoForFlush,
     fmmAutoForMatch,

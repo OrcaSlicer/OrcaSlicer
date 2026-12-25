@@ -955,6 +955,23 @@ set(SLIC3R_GUI_SOURCES
     Utils/OrcaMqttConnection.hpp
     Utils/Obico.cpp
     Utils/Obico.hpp
+    Utils/GatewayAccount.cpp
+    Utils/GatewayAccount.hpp
+    Utils/GatewayDevice.cpp
+    Utils/GatewayDevice.hpp
+    Utils/GatewayProtocol.cpp
+    Utils/GatewayProtocol.hpp
+    Utils/GatewayService.cpp
+    Utils/GatewayService.hpp
+    Utils/ConnectionProcessManager.cpp
+    Utils/ConnectionProcessManager.hpp
+    Utils/MoonRaker.cpp
+    Utils/MoonRaker.hpp
+    Utils/MoonrakerFilamentSources.hpp
+    Utils/MQTT.cpp
+    Utils/MQTT.hpp
+    Utils/OrcaMqttConnection.cpp
+    Utils/OrcaMqttConnection.hpp
     Utils/OctoPrint.cpp
     Utils/OctoPrint.hpp
     Utils/PresetUpdater.cpp
@@ -1140,6 +1157,11 @@ endif()
 
 target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed)
 target_include_directories(libslic3r_gui SYSTEM PRIVATE ${ASYNC_MQTT_INCLUDE_DIR})
+
+# Snapmaker gateway stack: vendored Paho MQTT C++ client.
+target_link_libraries(libslic3r_gui paho-mqttpp3-static)
+target_include_directories(libslic3r_gui PRIVATE ${PAHO_MQTT_CPP_PATH}/include)
+target_include_directories(libslic3r_gui PRIVATE ${PAHO_MQTT_C_PATH}/src)
 
 # MCP recordings encode their frames with libjpeg directly. libslic3r links it privately, and imported
 # targets are scoped to the directory that found them.

@@ -11,6 +11,11 @@ add_subdirectory(dev-utils)
 
 find_package(libnoise REQUIRED)
 
+# Snapmaker integration: vendored Paho MQTT C++ client used by the gateway stack.
+add_subdirectory(mqtt)
+set(PAHO_MQTT_CPP_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt" CACHE PATH "Paho MQTT C++ path")
+set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CACHE PATH "Paho MQTT C path")
+
 add_subdirectory(libslic3r)
 
 if (SLIC3R_GUI)

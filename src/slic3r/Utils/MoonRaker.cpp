@@ -2949,7 +2949,7 @@ void Moonraker_Mqtt::set_connection_lost(std::function<void()> callback) {
 }
 
 
-std::string Moonraker_Mqtt::get_sn() {
+std::string Moonraker_Mqtt::get_sn() const{
     auto& wcp_loger = GUI::WCP_Logger::getInstance();
     std::string res = "";
     m_sn_mtx.lock();

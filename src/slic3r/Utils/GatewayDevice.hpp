@@ -6,7 +6,21 @@
 #include <string>
 #include <vector>
 
-struct ConnectMachineInfo;
+#include "libslic3r/FilamentColorLibrary.hpp"
+
+// Machine slot record parsed from gateway machine_slots results (was defined in
+// the fork's PresetBundle.hpp; kept here so the Utils layer stays self-contained).
+struct ConnectMachineInfo
+{
+    std::string filament_info {""};
+    std::string filament_type {""};
+    std::string nozzle_info {""};
+    std::string nozzle_volume_type {""};
+    std::string color_info{""};
+    std::vector<std::string> multiColors;
+    Slic3r::FilamentColorMode colorMode { Slic3r::FilamentColorMode::Segment };
+    int index {0};
+};
 
 namespace Slic3r {
 
