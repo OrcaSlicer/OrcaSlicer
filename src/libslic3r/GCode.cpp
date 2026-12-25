@@ -4850,6 +4850,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 // and export G-code into file.
                 tool_ordering.cal_most_used_extruder(print.config());
                 m_printed_objects.emplace_back(&object);
+                m_object_layer_count = count_printed_layers(std::vector<const PrintObject *>{&object}, tool_ordering);
+                m_object_layer_index = 0;
                 this->process_layers(print, tool_ordering, collect_layers_to_print(object, print.config().belt_printer.value), *print_object_instance_sequential_active - object.instances().data(), file,
                                      prime_extruder);
                 {
@@ -6447,6 +6449,16 @@ std::string GCode::process_layer_change_gcode(const Print &print, coordf_t print
         + "\n";
 }
 
+// Orca: Z restarts for every object in sequential prints, so report the layer within the object.
+std::string GCode::object_layer_info_gcode()
+{
+    if (m_object_layer_count == 0 || m_writer.get_gcode_flavor() != gcfKlipper)
+        return {};
+    ++m_object_layer_index;
+    return "SET_PRINT_STATS_INFO TOTAL_LAYER=" + std::to_string(m_object_layer_count) +
+           " CURRENT_LAYER=" + std::to_string(m_object_layer_index) + "\n";
+}
+
 // Belt printers: emit one brim-only apron layer.  On a tilted belt the brim ahead
 // of the part lands at slicing Z below the object's first layer, because the
 // object's layer 0 IS its leading contact with the belt.  Those layers carry brim
@@ -6537,6 +6549,7 @@ LayerResult GCode::process_belt_brim_layer(
 
     if (! m_config.layer_change_gcode.value.empty())
         gcode += this->process_layer_change_gcode(print, print_z, most_used_extruder, layer_tools.has_wipe_tower && m_wipe_tower);
+    gcode += this->object_layer_info_gcode();
 
     // Objects sharing this apron Z may use different brim filaments; print each in its own tool.
     for (const unsigned int brim_extruder : layer_tools.extruders) {
@@ -7086,6 +7099,9 @@ LayerResult GCode::process_layer(
 
     if (!m_config.layer_change_gcode.value.empty())
         gcode += this->process_layer_change_gcode(print, print_z, most_used_extruder, has_wipe_tower);
+
+    // After the layer change G-code, as many profiles report the whole-print layer there.
+    gcode += this->object_layer_info_gcode();
 
     // Belt printers: ordinary-layer apron bands (a band whose print_z coincides with an
     // object/support layer, so it takes this path rather than the brim-only branch) are
