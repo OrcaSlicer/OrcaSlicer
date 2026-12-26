@@ -103,6 +103,7 @@ class GLGizmoCut3D : public GLGizmoBase
     std::vector<std::shared_ptr<SceneRaycasterItem>> m_raycasters;
 
     GLModel m_circle;
+    GLModel m_concentric_cylinder;
     GLModel m_scale;
     GLModel m_snap_radii;
     GLModel m_reference_radius;
@@ -134,6 +135,9 @@ class GLGizmoCut3D : public GLGizmoBase
     // Input params for cut with tongue and groove
     Cut::Groove m_groove;
     bool m_groove_editing { false };
+
+    // Input params for a cut along a circular surface
+    double m_concentric_radius{ 10.0 };
 
     bool m_is_slider_editing_done { false };
 
@@ -229,8 +233,8 @@ class GLGizmoCut3D : public GLGizmoBase
     enum class CutMode {
         cutPlanar
         , cutTongueAndGroove
+        , cutConcentric
         //, cutGrig
-        //,cutRadial
         //,cutModular
     };
 
@@ -345,6 +349,8 @@ protected:
     void update_raycasters_for_picking_transform();
 
     void update_plane_model();
+    void update_concentric_model();
+    void render_concentric_preview();
 
     void on_render_input_window(float x, float y, float bottom_limit) override;
     void render_tooltip_button(float x, float y);
