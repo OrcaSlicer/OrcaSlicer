@@ -132,9 +132,15 @@ enum InfillPattern : int {
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
     ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipWave, ipWaveZigZag, ipOneWayRectilinear,
     ipSupportBase, ipConcentricInternal,
     ipCount,
+    // Orca: no patterns of their own, but the one that suits each bridge, and that of the other external bridges.
+    ipAuto, ipSame,
 };
+
+// Orca: Bridge patterns that spread from the supported edges, printed before the walls they hold.
+inline bool is_wave_pattern(InfillPattern pattern) { return pattern == ipWave || pattern == ipWaveZigZag; }
 
 // Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
 inline bool is_global_fill_pattern(InfillPattern pattern)
@@ -1159,7 +1165,10 @@ void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_
 // filament and flush_multiplier to one per nozzle, keeping the cells the old layout had for the pairs and
 // nozzles it shares with the new one; a new cell is the sum of the pair's per-filament flush volumes.
 // to_delete_filament_id is the slot the old layout had and the new one lacks, or size_t(-1) for none.
-void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id = size_t(-1));
+// A new nozzle gets the flush multiplier 1, or the first nozzle's where lanes pick the toolheads of printer_config
+// (config when null).
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id = size_t(-1),
+                                 const ConfigBase *printer_config = nullptr);
 
 extern void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPrintConfig& dest_config, std::vector<int> variant_index, std::set<std::string>& key_set1, int stride = 1);
 extern void compute_filament_override_value(const std::string& opt_key, const ConfigOption *opt_old_machine, const ConfigOption *opt_new_machine, const ConfigOption *opt_new_filament, const DynamicPrintConfig& new_full_config,
@@ -1605,6 +1614,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                internal_bridge_flow))
     ((ConfigOptionFloatsNullable,       bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_speed))
+    ((ConfigOptionFloatsOrPercentsNullable, wave_bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, bridge_volumetric_flow))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_volumetric_flow))
     ((ConfigOptionEnum<EnsureVerticalShellThickness>,   ensure_vertical_shell_thickness))
@@ -1617,8 +1627,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 top_surface_global_fill))
     ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
+    ((ConfigOptionEnum<InfillPattern>,  cantilever_bridge_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
     ((ConfigOptionBool,                 bridge_global_fill))
+    ((ConfigOptionBool,                 thick_wave_bridges))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     ((ConfigOptionFloatsNullable,       outer_wall_speed))
@@ -1776,6 +1788,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<CounterboreHoleBridgingOption>, counterbore_hole_bridging))
     ((ConfigOptionEnum<WallSequence>,  wall_sequence))
     ((ConfigOptionBool,                is_infill_first))
+    ((ConfigOptionBool,                first_layer_infill_first))
     ((ConfigOptionBool,                small_area_infill_flow_compensation))
     ((ConfigOptionEnum<WallDirection>,  wall_direction))
 
@@ -2002,6 +2015,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<ToolChangeOrderingType>, toolchange_ordering))
     ((ConfigOptionString,              toolchange_cyclic_order))
     ((ConfigOptionBool,                toolchange_cyclic_first_layer))
+    ((ConfigOptionBool,                toolchange_cyclic_reduce_purge))
     ((ConfigOptionBool,                wipe_tower_no_sparse_layers))
     ((ConfigOptionBool,                wipe_tower_sparse_layers_combination))
     ((ConfigOptionString,              change_filament_gcode))
@@ -2016,6 +2030,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnumsGenericNullable,nozzle_type))
     ((ConfigOptionInt,                 nozzle_hrc))
     ((ConfigOptionBool,                auxiliary_fan))
+    ((ConfigOptionBool,                sync_auxiliary_fan_to_second_fan))
     ((ConfigOptionEnum<FanDirection>,  fan_direction))
     ((ConfigOptionBool,                support_air_filtration))
     ((ConfigOptionBool,                support_cooling_filter))
@@ -2355,6 +2370,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,                gcode_label_objects))
     ((ConfigOptionBool,                exclude_object))
     ((ConfigOptionFloat,               exclude_object_tolerance))
+    ((ConfigOptionBool,                gcode_overhangs))
     ((ConfigOptionFloats,             grab_length))
     ((ConfigOptionBool,                gcode_comments))
     ((ConfigOptionInt,                 slow_down_layers))
@@ -3033,16 +3049,22 @@ struct LaneFeed
 {
     int toolhead = 0;
     int position = 0;
+
+    bool operator==(const LaneFeed &rhs) const { return toolhead == rhs.toolhead && position == rhs.position; }
 };
 // The lanes of a lane_feeds text, each entry a toolhead as in "1,1,2,3,4" or a toolhead and a position on it as in
 // "1:3", given the position count of each toolhead; empty when the text is blank, has more than MAXIMUM_EXTRUDER_NUMBER
 // entries, or an entry names no toolhead of the printer, no position of the toolhead, or a position on a toolhead that
 // holds one nozzle.
 std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::vector<int> &positions_of_toolhead);
+// The lane_feeds text that parse_lane_feed_list() reads as lanes.
+std::string lane_feed_list_text(const std::vector<LaneFeed> &lanes);
 // The toolhead (1-based) of each lane of a list of plain entries, so "1,1,2,3,4" is {1,1,2,3,4}; empty when the text
 // is blank, has more than MAXIMUM_EXTRUDER_NUMBER entries, an entry is not an integer in 1..toolhead_count, or an entry
 // names a position.
 std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
+// The filaments among filament_indices that each toolhead (1-based) prints, for toolheads that print more than one.
+std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices);
 
 } // namespace Slic3r
 

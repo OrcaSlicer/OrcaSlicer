@@ -290,6 +290,19 @@ std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::v
     return parse_lane_feed_entries(text, int(positions_of_toolhead.size()), &positions_of_toolhead);
 }
 
+std::string lane_feed_list_text(const std::vector<LaneFeed> &lanes)
+{
+    std::string text;
+    for (const LaneFeed &lane : lanes) {
+        if (!text.empty())
+            text += ',';
+        text += std::to_string(lane.toolhead);
+        if (lane.position > 0)
+            text += ':' + std::to_string(lane.position);
+    }
+    return text;
+}
+
 std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count)
 {
     std::vector<int> toolheads;
@@ -305,6 +318,17 @@ bool filament_printable_on_extruder(int printable, int extruder_id)
     if (extruder_id >= 2 && (unsigned(printable) >> 2) == 0)
         return true;
     return (printable >> extruder_id & 1) != 0;
+}
+
+std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices)
+{
+    std::map<int, std::vector<size_t>> filaments_of_toolhead;
+    for (const size_t filament : filament_indices)
+        if (filament < toolheads.size())
+            filaments_of_toolhead[toolheads[filament]].push_back(filament);
+    for (auto it = filaments_of_toolhead.begin(); it != filaments_of_toolhead.end();)
+        it = it->second.size() < 2 ? filaments_of_toolhead.erase(it) : std::next(it);
+    return filaments_of_toolhead;
 }
 
 // Orca: input shaping values types by flavor
@@ -489,7 +513,12 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "spiralinset", ipSpiralInset },
     { "hilbertcurve", ipHilbertCurve },
     { "archimedeanchords", ipArchimedeanChords },
-    { "octagramspiral", ipOctagramSpiral }
+    { "octagramspiral", ipOctagramSpiral },
+    { "wave", ipWave },
+    { "wavezigzag", ipWaveZigZag },
+    { "onewayrectilinear", ipOneWayRectilinear },
+    { "auto", ipAuto },
+    { "same", ipSame }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
@@ -2725,13 +2754,26 @@ void PrintConfigDef::init_fff_params()
     def = this->add("internal_bridge_speed", coFloatsOrPercents);
     def->label = L("Internal");
     def->category = L("Speed");
-    def->tooltip = L("Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
+    def->tooltip = L("Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "bridge_speed";
     def->min = 1;
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(150, true)});
+
+    def = this->add("wave_bridge_speed", coFloatsOrPercents);
+    def->label = L("Wave bridge");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the external bridges printed as waves. If expressed as a percentage, it will be calculated on the external bridge speed.\n"
+                     "Each line of a wave has to cool before the next one holds on to it, so waves may need a very low speed.\n\n"
+                     "The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "bridge_speed";
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(7, false)});
 
     def = this->add("brim_width", coFloat);
     def->label = L("Brim width");
@@ -3422,24 +3464,57 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
-    def = this->add("bridge_pattern", coEnum);
+    auto def_bridge_pattern = def = this->add("bridge_pattern", coEnum);
     def->label = L("External bridge pattern");
     def->category = L("Strength");
     def->tooltip = L("Line pattern of external bridges.\n\n"
+                     "- Auto: Rectilinear between supports, and Wave where the bridge is held from one side only, such as a ledge. "
+                     "With supports enabled, Rectilinear everywhere.\n"
                      "- Rectilinear: Straight lines from support to support, in the bridge direction.\n"
+                     "- One-way Rectilinear: The same lines, each printed on its own and all starting on the same side, so each one has "
+                     "time to cool before the next. The extra travel takes longer.\n"
                      "- Contour Concentric: Loops that follow the outer edge of the bridge, interrupted at its holes.\n"
-                     "- Spiral Inset: Loops that follow all the edges of the bridge, joined into a spiral.\n\n"
+                     "- Spiral Inset: Loops that follow all the edges of the bridge, joined into a spiral.\n"
+                     "- Wave: Lines that spread like waves from where the bridge rests on the layer below. They can also reach out into "
+                     "the air from one side, so an overhang may need no support. The walls are printed after them.\n"
+                     "- Wave Zig Zag: The same lines, joined at their ends.\n\n"
                      "The loops ignore the bridge direction, and each one holds on to the one before it. They suit openings with "
-                     "walls all around, such as round ones.");
+                     "walls all around, such as round ones.\n\n"
+                     "Waves need time to cool: use a very low wave bridge speed and full cooling. With Thick wave bridges, their lines "
+                     "are round and thicker than the layer, whatever Thick external bridges says.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values.push_back("auto");
     def->enum_values.push_back("rectilinear");
+    def->enum_values.push_back("onewayrectilinear");
     def->enum_values.push_back("contourconcentric");
     def->enum_values.push_back("spiralinset");
+    def->enum_values.push_back("wave");
+    def->enum_values.push_back("wavezigzag");
+    def->enum_labels.push_back(L("Auto"));
     def->enum_labels.push_back(L("Rectilinear"));
+    def->enum_labels.push_back(L("One-way Rectilinear"));
     def->enum_labels.push_back(L("Contour Concentric"));
     def->enum_labels.push_back(L("Spiral Inset"));
+    def->enum_labels.push_back(L("Wave"));
+    def->enum_labels.push_back(L("Wave Zig Zag"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+
+    def = this->add("cantilever_bridge_pattern", coEnum);
+    def->aliases = { "one_sided_bridge_pattern" };
+    def->label = L("Cantilever bridge pattern");
+    def->category = L("Strength");
+    def->tooltip = L("Line pattern of the external cantilever bridges where lines from support to support would end in the air: ledges "
+                     "held from one side, caps on posts held in the middle, and bridges with holes that nothing holds.\n"
+                     "By default, it is the same as the external bridge pattern. Auto uses Wave without supports and the external bridge "
+                     "pattern with supports enabled. Wave always uses Wave. The other patterns are those of the external bridge pattern.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values = def_bridge_pattern->enum_values;
+    def->enum_labels = def_bridge_pattern->enum_labels;
+    def->enum_values.insert(def->enum_values.begin(), "same");
+    def->enum_labels.insert(def->enum_labels.begin(), L("Same as external bridge pattern"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipSame));
 
     def = this->add("bridge_fill_order", coEnum);
     def->label = L("External bridge fill order");
@@ -3460,9 +3535,19 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Fills each external bridge in a single sweep across its holes, instead of filling the areas around the "
                      "holes one after the other, so every line is printed next to the one before it. The extra travel "
                      "takes longer.\n"
-                     "Available for the Rectilinear pattern. Contour Concentric already prints this way, and Spiral Inset goes around the holes.");
+                     "Available for the Rectilinear pattern. One-way Rectilinear and Contour Concentric already print this way, and Spiral Inset "
+                     "goes around the holes.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("thick_wave_bridges", coBool);
+    def->label = L("Thick wave bridges");
+    def->category = L("Quality");
+    def->tooltip = L("If enabled, waves are round lines thicker than the layer, laid closer than they are wide so that each one melts "
+                     "into the one before it, as in the wave overhang research.\n"
+                     "If disabled, waves use the same lines as the other external bridges, which follow Thick external bridges.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
 
 	def                = this->add("internal_solid_infill_pattern", coEnum);
     def->label         = L("Internal solid infill pattern");
@@ -3734,9 +3819,16 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("is_infill_first",coBool);
     def->label    = L("Print infill first");
-    def->tooltip  = L("Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part.");
+    def->tooltip  = L("Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part.\n\nThe first layer still prints its walls first, for bed adhesion, unless \"Print infill first on first layer\" is enabled.");
     def->category = L("Quality");
     def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool{false});
+
+    def = this->add("first_layer_infill_first", coBool);
+    def->label    = L("Print infill first on first layer");
+    def->tooltip  = L("Also print the infill before the walls on the first layer. When unchecked, the first layer always prints its walls first, which helps them stick to the bed.");
+    def->category = L("Quality");
+    def->mode     = comExpert;
     def->set_default_value(new ConfigOptionBool{false});
 
     def = this->add("wall_direction", coEnum);
@@ -4834,9 +4926,9 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("lateral-honeycomb");
     def->enum_values.push_back("lateral-lattice");
     def->enum_values.push_back("crosshatch");
+    def->enum_values.push_back("gyroid");
     def->enum_values.push_back("tpmsd");
     def->enum_values.push_back("tpmsfk");
-    def->enum_values.push_back("gyroid");
     def->enum_values.push_back("concentric");
     def->enum_values.push_back("hilbertcurve");
     def->enum_values.push_back("archimedeanchords");
@@ -4860,9 +4952,9 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Lateral Honeycomb"));
     def->enum_labels.push_back(L("Lateral Lattice"));
     def->enum_labels.push_back(L("Cross Hatch"));
+    def->enum_labels.push_back(L("Gyroid"));
     def->enum_labels.push_back(L("TPMS-D"));
     def->enum_labels.push_back(L("TPMS-FK"));
-    def->enum_labels.push_back(L("Gyroid"));
     def->enum_labels.push_back(L("Concentric"));
     def->enum_labels.push_back(L("Hilbert Curve"));
     def->enum_labels.push_back(L("Archimedean Chords"));
@@ -5539,6 +5631,13 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // The P3C has a second auxiliary fan, fan 10, that has to run with the auxiliary fan.
+    def = this->add("sync_auxiliary_fan_to_second_fan", coBool);
+    def->label = L("Sync auxiliary fan to second fan");
+    def->tooltip = L("Enable this if the printer has a second auxiliary part cooling fan that should use the same speed as the auxiliary fan.\nG-code command: M106 P10 S(0-255).");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("fan_direction", coEnum);
     def->label = L("Fan direction");
     def->tooltip = L("Cooling fan direction of the printer");
@@ -5719,6 +5818,12 @@ void PrintConfigDef::init_fff_params()
     def->max = 5;
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionFloat(0.1));
+
+    def = this->add("gcode_overhangs", coBool);
+    def->label = L("Overhang metadata");
+    def->tooltip = L("Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("gcode_comments", coBool);
     def->label = L("Verbose G-code");
@@ -6686,8 +6791,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Smoothing segment length");
     def->tooltip = L("A lower value results in smoother extrusion rate transitions. "
                      "However, this results in a significantly larger G-code file and more instructions for the printer to process.\n\n"
-                     "Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n\n"
-                     "Allowed values: 0.5-5");
+                     "A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.");
     def->min = 0.5;
     def->max = 5;
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
@@ -7605,7 +7709,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Seam gap");
     def->category = L("Quality");
     def->tooltip = L("In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-                     "This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%.");
+                     "This amount can be specified in millimeters or as a percentage of the nozzle diameter.");
     def->sidetext = L("mm or %");
     def->min = 0;
     def->mode = comAdvanced;
@@ -7637,7 +7741,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     def->tooltip = L(
         "This option sets the threshold angle for applying a conditional scarf joint seam.\nIf the maximum angle within the perimeter loop "
-        "exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°.");
+        "exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used.");
     def->mode = comAdvanced;
     def->sidetext = u8"°";	// degrees, don't need translation
     def->min = 0;
@@ -7649,7 +7753,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion "
-                       "of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% "
+                       "of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage "
                        "of the external wall's width. Due to performance considerations, the degree of overhang is estimated.");
     def->sidetext = "%";
     def->min = 0;
@@ -7664,7 +7768,7 @@ void PrintConfigDef::init_fff_params()
          "mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the "
          "outer or inner walls.\n\nIf the speed specified here is higher than the speed of the outer or inner walls, the printer will default "
          "to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective "
-         "outer or inner wall speed. The default value is set to 100%.");
+         "outer or inner wall speed.");
     def->sidetext = L("mm/s or %");
     def->min = 1;
     def->mode = comAdvanced;
@@ -7683,7 +7787,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Scarf start height");
     def->category = L("Quality");
     def->tooltip = L("Start height of the scarf.\n"
-                     "This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0.");
+                     "This amount can be specified in millimeters or as a percentage of the current layer height.");
     def->sidetext = L("mm or %");
     def->ratio_over = "layer_height";
     def->min = 0;
@@ -7794,8 +7898,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Wipe speed");
     def->category = L("Speed");
     def->tooltip = L("The wipe speed is determined by the speed setting specified in this configuration. "
-                     "If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. "
-                     "The default value for this parameter is 80%.");
+                     "If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "travel_speed";
     def->min = 0;
@@ -8110,7 +8213,12 @@ void PrintConfigDef::init_fff_params()
                      "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
                      "Example: 1,1,2,3,4 means lanes 1 and 2 feed toolhead 1 and lanes 3 to 5 feed toolheads 2 to 4. "
                      "An entry for a toolhead that holds several nozzles can add a colon and the position of the nozzle, counted from 1, as in 1:3. "
-                     "Leave empty when every toolhead has one lane.");
+                     "On a printer with several toolheads, filament 1 prints from lane 1, filament 2 from lane 2 and so on, each on the toolhead its lane feeds. "
+                     "Flushing volumes are then used when a toolhead changes filament. "
+                     "Leave empty when lane 1 feeds toolhead 1, lane 2 feeds toolhead 2 and so on, "
+                     "or when any lane can feed any toolhead and the filament grouping picks the toolhead for each filament.");
+    // A setting edited with a button shows a reset arrow only with this flag.
+    def->gui_flags = "serialized";
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 
@@ -8375,6 +8483,19 @@ void PrintConfigDef::init_fff_params()
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("toolchange_cyclic_reduce_purge", coBool);
+    def->label = L("Optimize tool ordering for reduced purge");
+    def->category = L("Advanced");
+    def->tooltip = L(
+        "With cyclic ordering on a printer whose toolheads are fed from several lanes, the toolheads still print "
+        "in the same order on every layer, but a toolhead that prints several of its filaments on a layer starts "
+        "with the one it already holds. This saves one lane swap, and its purge, per layer on that toolhead.\n"
+        "Its filaments then no longer print at the same point of every layer, which can show as banding on those "
+        "filaments only."
+    );
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("slice_closing_radius", coFloat);
     def->label = L("Slice gap closing radius");
     def->category = L("Quality");
@@ -8562,7 +8683,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("support_interface_loop_pattern", coBool);
     def->label = L("Loop pattern interface");
     def->category = L("Support");
-    def->tooltip = L("This covers the top contact layer of the supports with loops. It is disabled by default.");
+    def->tooltip = L("This covers the top contact layer of the supports with loops.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -8805,9 +8926,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("belt_printer_infinite_y", coBool);
     def->label = L("Infinite Y axis");
     def->category = L("Printable space");
-    def->tooltip = L("Enable infinite Y axis for belt printers. "
-                     "When enabled, the Y axis build volume limit is effectively removed, "
-                     "allowing objects of any length to be printed along the belt direction.");
+    def->tooltip = L("Lets parts run past the end of the bed along the belt, so they can be longer than the bed. "
+                     "The edge where printing starts and the bed width are still checked.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
@@ -9057,7 +9177,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("tree_support_wall_count", coInt);
     def->label = L("Support wall loops");
     def->category = L("Support");
-    def->tooltip = L("This setting specifies the count of support walls in the range of [0,2]. 0 means auto.");
+    def->tooltip = L("This setting specifies the count of support walls. 0 means auto.");
     def->min = 0;
     def->max = 2;
     def->mode = comAdvanced;
@@ -9993,7 +10113,7 @@ void PrintConfigDef::init_fff_params()
     "A short wall that is all there is of an island, such as the tip of a spike, is always kept.\n\n"
     "NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. "
     "Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. "
-    "'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled.");
+    "'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled.");
     def->mode = comAdvanced;
     def->min = 0.0;
     def->max = 25.0;
@@ -11376,6 +11496,7 @@ std::set<std::string> print_options_with_variant = {
     "allow_overhang_speedup",
     "bridge_speed",
     "internal_bridge_speed",
+    "wave_bridge_speed", //coFloatsOrPercents
     "gap_infill_speed",
     "support_speed",
     "support_interface_speed",
@@ -12717,7 +12838,8 @@ void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_
     resize(config.option<ConfigOptionBools>("filament_mixed_gradient_per_part", true));
 }
 
-void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id)
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id,
+                                 const ConfigBase *printer_config)
 {
     if (to_delete_filament_id == size_t(-1))
         to_delete_filament_id = num_filaments;
@@ -12733,8 +12855,10 @@ void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filament
         old_nozzle_nums         = 1;
         old_number_of_filaments = static_cast<size_t>(std::sqrt(static_cast<double>(old_matrix.size())) + EPSILON);
     }
-    if (multipliers.size() != nozzle_nums)
-        multipliers.resize(nozzle_nums, 1.);
+    if (multipliers.size() != nozzle_nums) {
+        const bool lanes_pick_toolheads = !configured_lane_feeds(printer_config != nullptr ? *printer_config : config).empty();
+        multipliers.resize(nozzle_nums, lanes_pick_toolheads && !multipliers.empty() ? multipliers.front() : 1.);
+    }
 
     // The total size alone is not enough: another filament/nozzle split can give the same count
     // (2 filaments x 4 nozzles and 4 x 1 are both 16 values), so the nozzle count must match too.
@@ -13955,6 +14079,9 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
 
     if (! print_config_def.get("bridge_pattern")->has_enum_value(cfg.bridge_pattern.serialize())) {
         error_message.emplace("bridge_pattern", _u8L("invalid value ") + cfg.bridge_pattern.serialize());
+    }
+    if (! print_config_def.get("cantilever_bridge_pattern")->has_enum_value(cfg.cantilever_bridge_pattern.serialize())) {
+        error_message.emplace("cantilever_bridge_pattern", _u8L("invalid value ") + cfg.cantilever_bridge_pattern.serialize());
     }
 
     // --soild-fill-pattern

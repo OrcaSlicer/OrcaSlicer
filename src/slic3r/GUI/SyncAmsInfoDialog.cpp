@@ -1284,6 +1284,8 @@ void SyncAmsInfoDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &resul
         }
         return;
     }
+    DeviceManager*       dev = wxGetApp().getDeviceManager();
+    const MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
     for (auto f = result.begin(); f != result.end(); f++) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "ams_mapping f id = " << f->id << ", tray_id = " << f->tray_id << ", color = " << f->color << ", type = " << f->type;
 

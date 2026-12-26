@@ -141,8 +141,10 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"make_overhang_printable", "", 11},
        {"bridge_density", "", 1},
        {"bridge_pattern", "", 1},
+       {"cantilever_bridge_pattern", "", 1},
        {"bridge_fill_order", "", 1},
        {"bridge_global_fill", "", 1},
+       {"thick_wave_bridges", "", 1},
        {"ironing_expansion", "", 14},
        {"zaa_enabled", "", 1},
        {"zaa_minimize_perimeter_height", "", 2},
@@ -219,7 +221,8 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"gap_infill_speed", "", 14},
        {"gap_infill_volumetric_flow", "", 14},
        {"internal_bridge_speed", "", 15},
-       {"internal_bridge_volumetric_flow", "", 15}}}};
+       {"internal_bridge_volumetric_flow", "", 15},
+       {"wave_bridge_speed", "", 16}}}};
 
 std::vector<std::string> SettingsFactory::get_options(const bool is_part)
 {

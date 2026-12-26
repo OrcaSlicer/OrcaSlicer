@@ -26,9 +26,8 @@ public:
     using FailureFn = std::function<void()>;
     void set_failure_callback(FailureFn fn) { m_failure_callback = std::move(fn); }
 
-    // Turns the snapshot view's frames as the video view turns its own: rotated clockwise by a quarter-turn
-    // `rotation` (0, 90, 180 or 270; anything else is none), then mirrored. It applies at once while a
-    // snapshot plays, and otherwise at the next Play().
+    // How the camera is mounted, applied at once while a snapshot plays, and otherwise at the next Play()
+    void set_orientation(const CameraOrientation& orientation);
     void set_orientation(bool flip_horizontal, bool flip_vertical, int rotation);
 
     void Play() override;
@@ -39,9 +38,7 @@ private:
     wxWebView* m_webview = nullptr;
     std::string m_url;
     CameraStreamMode m_stream_mode = CameraStreamMode::http;
-    bool m_flip_horizontal = false;
-    bool m_flip_vertical   = false;
-    int  m_rotation        = 0;
+    CameraOrientation m_orientation;
     // True while the snapshot page is shown, so an orientation change can be applied to it.
     bool m_playing = false;
     FailureFn m_failure_callback;

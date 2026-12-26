@@ -343,7 +343,12 @@ commands don't reach: a dialog, a gizmo's panel, a web page, a menu item with no
   control's semantic event), and only custom-drawn widgets and the 3D views get synthesized mouse events, since a
   native control acts on what the system tells it. An element gets the state a person would see before it is listed
   or clicked. `SyntheticInput` holds the keys and buttons of a gesture for the code that reads hardware state, and a
-  press is released by whoever made it or when its owner ends. The camera is turned with `view_set`, never a drag,
+  press is released by whoever made it or when its owner ends. On Windows the settings and object searches close as
+  they open unless the pointer is over them, and wx judges that again from an event it queues when the popup loses
+  activation, after the click returns. So there a click on a widget leaves its pointer on the point clicked until the
+  app is next idle with nothing queued, or for at most a second, then gives back what was held before; a person's own
+  input handled in that time reads the click's pointer too. A click in a text field gives it the focus, as a
+  person's does, which is what opens the object list's search. The camera is turned with `view_set`, never a drag,
   since what a drag does is the user's mouse setting.
 - **Menus.** A native menu loop holds the UI thread until a person closes the menu, so a menu a call opens is
   captured instead of shown: listed in the reply, or its item dispatched as a pick from a shown menu is. Other menus

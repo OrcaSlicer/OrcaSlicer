@@ -203,6 +203,7 @@ struct Caninfo
     std::vector<wxColour> material_cols;
     // Orca: the tools this lane can feed. Empty means unknown/legacy, where nozzle_id decides.
     std::vector<int> tool_ids;
+    bool            can_refresh = true; // Orca: the printer can re-read this slot on request
 
 public:
     bool operator==(const Caninfo& other) const
@@ -219,7 +220,8 @@ public:
             k == other.k &&
             n == other.n &&
             material_cols == other.material_cols &&
-            tool_ids == other.tool_ids)
+            tool_ids == other.tool_ids &&
+            can_refresh == other.can_refresh)
         {
             return true;
         }
@@ -406,10 +408,9 @@ protected:
     std::vector<ScalableBitmap> m_rfid_bitmap_list;
 
     wxString         m_refresh_id;
+    bool             m_disable_mode{ false };
     wxBoxSizer *     m_size_body;
     virtual void     DoSetSize(int x, int y, int width, int height, int sizeFlags = wxSIZE_AUTO);
-
-    bool m_disable_mode{ false };
 };
 
 //AMSExtImage upon ext lib

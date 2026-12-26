@@ -57,6 +57,7 @@ struct AmsTrayData {
     std::string filament_sub_type;   // Optional: raw sub type reported with the spool
     int         bed_temp = 0;        // Optional
     int         nozzle_temp = 0;     // Optional
+    int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
 };
 
 struct SlotUnit {

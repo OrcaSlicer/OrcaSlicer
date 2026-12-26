@@ -311,8 +311,11 @@ void DevNozzleMappingCtrl::ParseAutoNozzleMapping(const json& print_jj)
     }
 
     m_flush_weight_base = GetFlushWeight(m_obj);
-    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: result=" << m_result_code
-                             << ", errno=" << m_errno;
+    if (m_result_code == 0)
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": get_auto_nozzle_mapping: result=" << m_result_code;
+    else
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: result=" << m_result_code
+                                 << ", errno=" << m_errno;
 }
 
 void DevNozzleMappingCtrl::Clear()

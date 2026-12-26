@@ -58,6 +58,34 @@ namespace Slic3r
             bool operator<(const MachineFilamentInfo& other) const;
         };
 
+        // A filament the printer reports ready at one hotend of a nozzle rack: loaded in the hotend, on a lane or
+        // external spool that feeds it, or in a unit bound to it. nozzle_id is the hotend's address on the rack's
+        // tool (the topology's addr_id); the grouping looks the hotend up by it. The Auto For Match mode prints each
+        // filament on the hotend whose loaded filament matches it. Ported from Bambu Studio; any printer that reports
+        // what each hotend holds can fill it.
+        struct NozzleLoadedFilamentInfo : public FilamentInfo
+        {
+            int         nozzle_id = -1;
+            std::string filament_id;
+            bool        valid = false;
+            // Whether the filament takes a place of its own on the hotend, as each tray of a unit bound to that hotend
+            // alone does. The filament in the hotend, its lane and its external spool share the hotend's one place.
+            bool        own_place = false;
+
+            bool operator==(const NozzleLoadedFilamentInfo& other) const
+            {
+                return nozzle_id == other.nozzle_id &&
+                    filament_id == other.filament_id &&
+                    valid == other.valid &&
+                    own_place == other.own_place &&
+                    color == other.color &&
+                    type == other.type &&
+                    is_support == other.is_support &&
+                    usage_type == other.usage_type &&
+                    diameter == other.diameter;
+            }
+        };
+
 
         class FilamentGroupException: public std::exception {
         public:

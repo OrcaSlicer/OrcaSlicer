@@ -3,6 +3,7 @@
 #include "PopupWindow.hpp"
 #include "../I18N.hpp"
 #include "slic3r/GUI/Widgets/StaticBox.hpp"
+#include <algorithm>
 #include <utility>
 #include <string>
 #include <wx/anybutton.h>
@@ -190,7 +191,7 @@ void TempInput::SetFinish()
 {
     wxCommandEvent event(wxCUSTOMEVT_SET_TEMP_FINISH);
     event.SetInt(temp_type);
-    event.SetString(wxString::Format("%d", m_input_type));
+    event.SetString(wxString::Format("%d", m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE ? m_extruder_id : int(m_input_type)));
     // N-extruder temp controls all share TEMP_OF_NORMAL_TYPE, so the string payload above can't
     // tell them apart; carry widget identity so the listener can find which one fired.
     event.SetEventObject(this);
@@ -252,17 +253,42 @@ void TempInput::SetCurrType(TempInputType type) {
     m_input_type = type;
 }
 
+void TempInput::SetBadgeText(const wxString& text)
+{
+    if (m_badge_text != text) {
+        m_badge_text = text;
+        Refresh();
+    }
+}
+
+void TempInput::SetBadgeActive(bool active)
+{
+    if (m_badge_active != active) {
+        m_badge_active = active;
+        Refresh();
+    }
+}
+
 wxString TempInput::badge_text() const
 {
     if (m_input_type == TEMP_OF_MAIN_NOZZLE_TYPE)
         return "R";
     if (m_input_type == TEMP_OF_DEPUTY_NOZZLE_TYPE)
         return "L";
+    if (m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE)
+        return "";
     return m_display_id_text;
 }
 
 int TempInput::badge_width(wxDC &dc) const
 {
+    if (m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE) {
+        // Wide enough for "T15", so the toolheads' temperatures line up
+        const int round = round_scale_hint_icon.GetBmpSize().x;
+        dc.SetFont(::Label::Body_12);
+        const int text = std::max(dc.GetTextExtent(m_badge_text).x, dc.GetTextExtent("T15").x);
+        return std::max(round, text + FromDIP(8));
+    }
     const wxString text = badge_text();
     if (text.IsEmpty())
         return 0;
@@ -535,6 +561,26 @@ void TempInput::render(wxDC &dc)
         dc.SetTextBackground(clr);
         dc.DrawText(display_id, pt.x + (badge_width - text_size.x) / 2, (size.y - text_size.y) / 2);
         pt.x += badge_width + 3;
+    }
+
+    if (m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE) {
+        // A pill naming the toolhead: the brand colour for the active one, grey for those in standby
+        const int    width  = badge_width(dc);
+        const int    height = round_scale_hint_icon.GetBmpSize().y;
+        const wxRect badge(pt.x, (size.y - height) / 2, width, height);
+        const bool   dark   = Slic3r::GUI::wxGetApp().dark_mode();
+        const wxColour fill = !IsEnabled() ? wxColour(0xAC, 0xAC, 0xAC) :
+                              m_badge_active ? wxColour(0x00, 0x96, 0x88) :
+                                               (dark ? wxColour(0x5C, 0x63, 0x66) : wxColour(0x9A, 0xA0, 0xA2));
+        dc.SetPen(wxPen(fill));
+        dc.SetBrush(wxBrush(fill));
+        dc.DrawRoundedRectangle(badge, height / 2.0);
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.SetFont(::Label::Body_12);
+        const wxSize text_size = dc.GetTextExtent(m_badge_text);
+        dc.SetTextForeground(*wxWHITE);
+        dc.DrawText(m_badge_text, badge.x + (badge.width - text_size.x) / 2, badge.y + (badge.height - text_size.y) / 2);
+        pt.x += width + 3;
     }
 
     // label

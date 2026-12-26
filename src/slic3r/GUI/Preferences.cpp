@@ -514,6 +514,7 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(wxString title, wxS
         wxLANGUAGE_POLISH,
         wxLANGUAGE_CATALAN,
         wxLANGUAGE_BASQUE,
+        wxLANGUAGE_GALICIAN,
         wxLANGUAGE_PORTUGUESE_BRAZILIAN,
         wxLANGUAGE_LITHUANIAN,
         wxLANGUAGE_VIETNAMESE,
@@ -610,6 +611,9 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(wxString title, wxS
         }
         else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_BASQUE)) {
             language_name = wxString::FromUTF8("Euskara");
+        }
+        else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_GALICIAN)) {
+            language_name = wxString::FromUTF8("Galego");
         }
         else if (vlist[i] == wxLocale::GetLanguageInfo(wxLANGUAGE_PORTUGUESE_BRAZILIAN)) {
             language_name = wxString::FromUTF8("Português (Brasil)");

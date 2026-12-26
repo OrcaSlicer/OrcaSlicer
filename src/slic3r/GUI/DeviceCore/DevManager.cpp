@@ -172,6 +172,7 @@ namespace Slic3r
             // A saved identity is not confirmed until this session sees the printer advertise it.
             obj->printer_type           = m.printer_type;
             obj->printer_model_advertised = false;
+            obj->model_code          = m.model_code;
             obj->dev_connection_type = "lan";
             obj->bind_state          = "free";
             obj->bind_sec_link       = "secure";
@@ -199,6 +200,7 @@ namespace Slic3r
                     local_machine.dev_name         = m.get_dev_name();
                     local_machine.dev_ip           = m.get_dev_ip();
                     local_machine.printer_type     = m.printer_type;
+                    local_machine.model_code       = m.model_code;
                     local_machine.printer_agent_id = m.printer_agent_id;
                     local_machine.access_code      = m.get_access_code();
                     local_machine.ca_file          = m.get_ca_file();
@@ -686,6 +688,8 @@ namespace Slic3r
             obj->printer_model_advertised = false;
             obj->reported_printer_model.clear();
         }
+        if (!machine.model_code.empty())
+            obj->model_code = machine.model_code;
         seed_agent_device_identity(m_agent, obj->printer_agent_id, *obj);
         obj->dev_connection_type = connection_type == "farm" ? "lan":connection_type;
         obj->bind_state          = connection_type == "farm" ? "free":bind_state;

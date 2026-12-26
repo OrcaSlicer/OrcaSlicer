@@ -36,6 +36,7 @@ public:
         std::string filament_type; // "PLA", "ABS", "PETG", ... or "" if the printer cannot name the spool
         std::string brand_name;    // "Hyper PLA", ... or ""
         std::string vendor;        // "Creality", "eSUN", or "" if unknown
+        int         remain = -1;   // Filament left on the spool, 0..100; -1 when the box did not measure it
     };
 
     explicit CrealityPrintAgent(std::string log_dir);
@@ -49,14 +50,17 @@ public:
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
 
-    // K2 firmware uploads to /upload/<file> and does not implement Moonraker's
-    // /server/files/directory, so its free space is unknown rather than absent.
+    // K2 firmware uploads to /upload/<file>; Moonraker's free space is not queried, so it
+    // is unknown rather than absent.
     bool queries_free_space() const override { return false; }
     // The K2 validates the access code on the real /upload transfer; the Moonraker-style
     // probe would only leave a stray "verify_job" file on the printer.
     bool requires_upload_check() const override { return false; }
     // Stock firmware may offer no Moonraker status, and then only a filament pull makes the printer ready.
     bool needs_status_pull_before_ready() const override { return true; }
+    // command_ams_refresh_rfid() is not implemented here.
+    bool supports_ams_slot_refresh() const override { return false; }
+    std::string ams_unit_name(int ams_id) const override { return "CFS " + std::to_string(ams_id + 1); }
     bool upload_gcode(const std::string& local_path,
                       const std::string& filename,
                       const std::string& directory,
@@ -64,8 +68,12 @@ public:
                       const std::string& api_key,
                       OnUpdateStatusFn update_fn,
                       WasCancelledFn cancel_fn) override;
-    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not
-    // Moonraker's /printer/gcode/script (which answers 501).
+    // The port Moonraker is reached on: the entered one, or the stock K2 port when a K2 is
+    // given a bare address over http. Other Creality models keep the entered port.
+    static std::string moonraker_port_for(const std::string& model_code, const std::string& entered_port, bool use_ssl);
+    // A bare address names Creality's own web server; a K2 has Moonraker on another port.
+    bool init_device_info(const PrinterConnectionParams& params) override;
+    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket.
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
 
     // The colorMatch_n entries of a print start, which tell the firmware the CFS slot each tool feeds from.

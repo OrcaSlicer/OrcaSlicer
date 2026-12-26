@@ -84,6 +84,12 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusRackNozzleMappingWaiting,
     PrintStatusRackNozzleMappingError,
     PrintStatusRackReading,
+    PrintStatusRackMoving,
+    PrintStatusNoAvailableHotend,
+    PrintStatusHotendLost,
+    PrintStatusCutterLost,
+    PrintStatusPenLost,
+    PrintStatusNoneHotendDockingCali,
     PrintStatusFilaSwitcherError,
     PrintStatusPrinterErrorEnd,
 
@@ -138,6 +144,10 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusSmartNozzleBlobNeedAuto,
     PrintStatusFilamentWarningRemainNotEnough,
     PrintStatusPrintTimeEstimateWarning,
+    PrintStatusRackAmsNeedManualUnloadWarning,
+    PrintStatusRackAmsMixExtAmsWarning,
+    PrintStatusTpuSlipOnToolChangeWarning,
+    PrintStatusFilamentWarningHotendLowTempResidue,
     PrintStatusFilamentWarningEnd,
 
     PrintStatusWarningEnd,//->end error<-

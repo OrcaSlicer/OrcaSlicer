@@ -26,20 +26,29 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectTask.hpp"
+#include <optional>
+#include <string>
+#include <vector>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <catch2/catch_all.hpp>
 
+#include <wx/colour.h>
 #include <wx/timer.h>
 
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevMapping.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/GUI/Widgets/AMSItem.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -731,4 +740,239 @@ TEST_CASE("An external spool is suppressed when its tool has unit filament", "[D
     REQUIRE(suppressed.size() == 1);
     CHECK(suppressed[0].ams_id == "2");
     CHECK(suppressed[0].tray_id == opcp_slot_key(2, 0));
+}
+
+TEST_CASE("Tray colours decode with or without a leading hash", "[DevFilaSystem]")
+{
+    // The printer reports "RRGGBBAA"; the send dialog stores a picked slot's colour as "#RRGGBBAA".
+    const wxColour red(0xE0, 0x30, 0x20, 0xFF);
+    CHECK(DevAmsTray::decode_color("E03020FF") == red);
+    CHECK(DevAmsTray::decode_color("#E03020FF") == red);
+    CHECK(DevAmsTray::decode_color("#E03020") == wxColour(255, 255, 255, 255));
+    CHECK(DevAmsTray::decode_color("") == wxColour(255, 255, 255, 255));
+}
+
+// Sets the rack topology: a direct-connected rack feeds each hotend from its own AMS slot,
+// while a shared rack (H2C) takes hotends from either.
+static void set_rack_topology(MachineObject& obj, bool direct, int positions = 5)
+{
+    json position_list = json::array();
+    for (int id = 0; id < positions; ++id)
+        position_list.push_back({{"id", id}, {"tools", {"T0"}}});
+    json rack = {{"id", "rack0"}, {"kind", direct ? "direct" : "shared"}, {"positions", position_list}};
+    obj.GetNozzleSystem()->ParseOpcpRackTopology(json{{"nozzle_racks", json::array({rack})}});
+}
+
+static bool parse_opcp_extruders(MachineObject& obj, int count, int mounted_nozzle)
+{
+    json info = json::array();
+    for (int id = 0; id < count; ++id) {
+        const bool mounted = id == 0 && mounted_nozzle >= 0;
+        info.push_back({{"id", id},
+                        {"temp", 0},
+                        {"info", mounted ? 1 << 3 : 0},
+                        {"snow", 65535},
+                        {"star", 65535},
+                        {"spre", 65535},
+                        {"hnow", mounted ? mounted_nozzle : 0}});
+    }
+    return ExtderSystemParser::ParseOpcp(json{{"state", count}, {"info", info}}, obj.GetExtderSystem());
+}
+
+// A canonical device.nozzle with one nozzle at each occupied position; `occupied` maps rack
+// position to nozzle id, and positions not listed are empty.
+static json opcp_nozzle_report(const std::map<int, int>& occupied)
+{
+    json info = json::array();
+    json positions = json::array();
+    for (const auto& [position, nozzle] : occupied) {
+        info.push_back({{"id", nozzle},
+                        {"diameter", 0.4},
+                        {"type", "HS01"},
+                        {"home_position", {{"rack_id", "rack0"}, {"position_id", position}}}});
+    }
+    for (int position = 0; position < 7; ++position) {
+        json entry = {{"id", position}, {"occupied", false}, {"connected", true}};
+        if (const auto it = occupied.find(position); it != occupied.end()) {
+            entry["occupied"]  = true;
+            entry["nozzle_id"] = it->second;
+        }
+        positions.push_back(std::move(entry));
+    }
+    json rack = {{"id", "rack0"},
+                 {"position", "center"},
+                 {"state", "idle"},
+                 {"calibrated", true},
+                 {"positions", positions}};
+    return json{{"info", info}, {"racks", json::array({rack})}};
+}
+
+static void parse_device_report(MachineObject& obj, const json& nozzle, int extruder_count, int mounted_nozzle)
+{
+    REQUIRE(DevNozzleSystemParser::ParseOpcp(nozzle, obj.GetNozzleSystem()));
+    REQUIRE(parse_opcp_extruders(obj, extruder_count, mounted_nozzle));
+    DevNozzleSystemParser::MountOpcp(obj.GetNozzleSystem(), obj.GetExtderSystem()->GetOpcpMountedNozzles());
+}
+
+TEST_CASE("The rack topology kind decides a direct-connected rack", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    auto rack = obj.GetNozzleSystem()->GetNozzleRack();
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+
+    set_rack_topology(obj, true);
+    CHECK(rack->IsDirectConnectedRack());
+
+    set_rack_topology(obj, false);
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+
+    rack->Reset();
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+}
+
+TEST_CASE("A direct-connected rack on the only extruder holds every filament", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+
+    set_rack_topology(obj, true);
+    CHECK(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+    CHECK(obj.GetNozzleSystem()->GetRackLogicExtruderId() == LOGIC_UNIQUE_EXTRUDER_ID);
+
+    REQUIRE(parse_opcp_extruders(obj, 2, -1));
+    CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+    CHECK(obj.GetNozzleSystem()->GetRackLogicExtruderId() == LOGIC_R_EXTRUDER_ID);
+}
+
+TEST_CASE("A docked direct-connected rack on one extruder reports every hotend present", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    set_rack_topology(obj, true);
+    parse_device_report(obj, opcp_nozzle_report({{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}}), 1, -1);
+
+    const auto rack = obj.GetNozzleSystem()->GetNozzleRack();
+    CHECK(rack->IsDirectConnectedRack());
+    CHECK(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+    CHECK(obj.GetNozzleSystem()->GetRackLogicExtruderId() == LOGIC_UNIQUE_EXTRUDER_ID);
+    CHECK(obj.GetNozzleSystem()->GetExtNozzles().empty());
+
+    const auto& rack_nozzles = rack->GetRackNozzles();
+    CHECK(rack_nozzles.size() == 5);
+    for (const auto& [id, nozzle] : rack_nozzles) {
+        CAPTURE(id);
+        CHECK(nozzle.IsExist());
+        CHECK_FALSE(nozzle.IsToolLostInHolder());
+    }
+}
+
+TEST_CASE("A hotend left on the toolhead after a cancelled print is not reported lost", "[DevNozzleRack][Regression]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    set_rack_topology(obj, true);
+    parse_device_report(obj, opcp_nozzle_report({{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}}), 1, 0);
+    const DevNozzleSystem* nozzle_sys = obj.GetNozzleSystem();
+
+    // The toolhead holds a hotend, so Send does not report that no hotend is available.
+    const auto& toolhead = nozzle_sys->GetExtNozzles();
+    REQUIRE(toolhead.count(0) == 1);
+    CHECK(toolhead.at(0).IsExist());
+    CHECK(toolhead.at(0).IsHotend());
+
+    // Its holder stays connected, but no rack entry is left without its hotend.
+    const auto& rack_nozzles = nozzle_sys->GetNozzleRack()->GetRackNozzles();
+    CHECK(rack_nozzles.size() == 4);
+    for (const auto& [id, nozzle] : rack_nozzles) {
+        CAPTURE(id);
+        CHECK_FALSE(nozzle.IsToolLostInHolder());
+    }
+
+    // The toolhead hotend is still found by the rack position it came from.
+    const auto at_position_0 = nozzle_sys->GetNozzleByAddrId(0);
+    REQUIRE(at_position_0.has_value());
+    CHECK(at_position_0->GetNozzleId() == 0);
+}
+
+TEST_CASE("A slot's hotend must itself match the sliced nozzle", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    set_rack_topology(obj, true);
+    json nozzle = opcp_nozzle_report({{0, 0}, {1, 1}, {2, 2}, {3, 3}});
+    for (auto& entry : nozzle["info"])
+        if (entry["id"].get<int>() == 3)
+            entry["diameter"] = 0.2;
+    // Position 4 is occupied by a hotend whose identity the printer did not report.
+    nozzle["racks"][0]["positions"][4]["occupied"] = true;
+    parse_device_report(obj, nozzle, 1, 0);
+    const DevNozzleSystem* nozzle_sys = obj.GetNozzleSystem();
+
+    CHECK(nozzle_sys->IsMatchingHotendAt(0, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK(nozzle_sys->IsMatchingHotendAt(1, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK_FALSE(nozzle_sys->IsMatchingHotendAt(3, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK(nozzle_sys->IsMatchingHotendAt(3, NozzleFlowType::S_FLOW, 0.2f));
+    CHECK_FALSE(nozzle_sys->IsMatchingHotendAt(4, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK_FALSE(nozzle_sys->IsMatchingHotendAt(5, NozzleFlowType::S_FLOW, 0.4f));
+}
+
+static void parse_rack_ams(MachineObject& obj)
+{
+    json unit = {{"ams_id", 33}, {"model", "AMS-3P"}, {"lane_count", 7}, {"feeds", {"T0"}}};
+    DevFilaSystemParser::ParseTopology(json{{"material_units", json::array({unit})}}, obj.GetFilaSystem().get());
+    json slot = {{"id", "33"}, {"tray", json::array()}};
+    DevFilaSystemParser::ParseOpcp(json{{"ams", {{"ams", json::array({slot})}}}}, &obj, obj.GetFilaSystem().get(), false);
+}
+
+TEST_CASE("A rack AMS slot feeds the rack position with its number", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    set_rack_topology(obj, true, 7);
+    parse_device_report(obj, opcp_nozzle_report({{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}}), 1, 0);
+    parse_rack_ams(obj);
+
+    // One external spool per position, as the printer reports them: 255 down to 249.
+    obj.vt_slot.clear();
+    for (int id = 255; id >= 249; --id)
+        obj.vt_slot.emplace_back(std::to_string(id));
+
+    const DevNozzleSystem* nozzle_sys = obj.GetNozzleSystem();
+    for (int position = 0; position < 7; ++position) {
+        CAPTURE(position);
+        const std::optional<int> hotend = position < 5 ? std::optional<int>(position) : std::nullopt;
+        for (const DevAmsSlotId& slot : {DevAmsSlotId{33, position}, DevAmsSlotId{255 - position, 0}}) {
+            CHECK(nozzle_sys->GetRackPositionByBindSlot(slot) == std::optional<int>(position));
+            CHECK(nozzle_sys->GetAddrIdByBindSlot(slot) == hotend);
+        }
+    }
+    CHECK_FALSE(nozzle_sys->GetRackPositionByBindSlot({33, 7}).has_value());
+}
+
+TEST_CASE("A direct-connected rack on a printer with two extruders does not hold every filament", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    set_rack_topology(obj, true);
+    REQUIRE(parse_opcp_extruders(obj, 2, -1));
+
+    REQUIRE(obj.GetExtderSystem()->GetTotalExtderCount() == 2);
+    CHECK(obj.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+    CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+    CHECK(obj.GetNozzleSystem()->GetRackLogicExtruderId() == LOGIC_R_EXTRUDER_ID);
+}
+
+TEST_CASE("The slots of a rack AMS have tray ids of their own", "[DevFilaSystem]")
+{
+    // The send dialog labels a rack AMS tray by its unit and slot, never a flat index.
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    parse_rack_ams(obj);
+
+    const DevAms* ams = obj.GetFilaSystem()->GetAmsById("33");
+    REQUIRE(ams != nullptr);
+    CHECK(ams->IsRackAms());
+    REQUIRE(ams->GetSlotCount() == 7);
+
+    const auto tray_map = obj.GetFilaSystem()->GetTrayIndexMap();
+    for (int slot = 0; slot < ams->GetSlotCount(); ++slot) {
+        CAPTURE(slot);
+        const auto tray = tray_map.find(opcp_slot_key(33, slot));
+        REQUIRE(tray != tray_map.end());
+        CHECK(tray->second == DevAmsSlotId{33, slot});
+    }
 }

@@ -4132,4 +4132,11 @@ bool OrcaPrinterAgent::get_camera_orientation(bool& flip_horizontal, bool& flip_
     return cloud && cloud->printer_camera_orientation(cloud_dev_id, flip_horizontal, flip_vertical, rotation);
 }
 
+CameraOrientation OrcaPrinterAgent::get_camera_orientation() const
+{
+    CameraOrientation orientation;
+    get_camera_orientation(orientation.flip_horizontal, orientation.flip_vertical, orientation.rotation);
+    return orientation;
+}
+
 } // namespace Slic3r

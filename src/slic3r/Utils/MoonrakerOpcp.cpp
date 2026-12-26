@@ -422,6 +422,8 @@ json tray_json(const std::string& id, const AmsTrayData& tray)
         out["nozzle_temp_max"] = std::to_string(tray.nozzle_temp);
     if (tray.bed_temp > 0)
         out["bed_temp"] = std::to_string(tray.bed_temp);
+    if (tray.remain >= 0 && tray.remain <= 100)
+        out["remain"] = tray.remain;
     return out;
 }
 

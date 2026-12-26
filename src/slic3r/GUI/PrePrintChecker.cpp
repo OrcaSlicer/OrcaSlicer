@@ -75,6 +75,12 @@ std::string PrePrintChecker::get_print_status_info(PrintDialogStatus status)
     case PrintStatusNozzleNoMatchedHotends: return "PrintStatusNozzleNoMatchedHotends";
     case PrintStatusNozzleRackMaximumInstalled: return "PrintStatusNozzleRackMaximumInstalled";
     case PrintStatusRackReading: return "PrintStatusRackReading";
+    case PrintStatusRackMoving: return "PrintStatusRackMoving";
+    case PrintStatusNoAvailableHotend: return "PrintStatusNoAvailableHotend";
+    case PrintStatusHotendLost: return "PrintStatusHotendLost";
+    case PrintStatusCutterLost: return "PrintStatusCutterLost";
+    case PrintStatusPenLost: return "PrintStatusPenLost";
+    case PrintStatusNoneHotendDockingCali: return "PrintStatusNoneHotendDockingCali";
     case PrintStatusRackNozzleNumUnmeetWarning: return "PrintStatusRackNozzleNumUnmeetWarning";
     case PrintStatusHasUnreliableNozzleWarning: return "PrintStatusHasUnreliableNozzleWarning";
     case PrintStatusOptionalPrinterModel: return "PrintStatusOptionalPrinterModel";
@@ -85,6 +91,10 @@ std::string PrePrintChecker::get_print_status_info(PrintDialogStatus status)
     case PrintStatusSmartNozzleBlobNeedAuto: return "PrintStatusSmartNozzleBlobNeedAuto";
     case PrintStatusFilamentWarningRemainNotEnough: return "PrintStatusFilamentWarningRemainNotEnough";
     case PrintStatusPrintTimeEstimateWarning: return "PrintStatusPrintTimeEstimateWarning";
+    case PrintStatusRackAmsNeedManualUnloadWarning: return "PrintStatusRackAmsNeedManualUnloadWarning";
+    case PrintStatusRackAmsMixExtAmsWarning: return "PrintStatusRackAmsMixExtAmsWarning";
+    case PrintStatusTpuSlipOnToolChangeWarning: return "PrintStatusTpuSlipOnToolChangeWarning";
+    case PrintStatusFilamentWarningHotendLowTempResidue: return "PrintStatusFilamentWarningHotendLowTempResidue";
     case PrintStatusReadingFinished: return "PrintStatusReadingFinished";
     case PrintStatusSendingCanceled: return "PrintStatusSendingCanceled";
     case PrintStatusAmsMappingSuccess: return "PrintStatusAmsMappingSuccess";

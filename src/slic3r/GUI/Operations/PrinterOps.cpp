@@ -294,7 +294,8 @@ std::optional<PrinterStatus> printer_status(MachineObject* printer)
     status.stage_code        = printer->stage_list_info.empty() ? 255 : printer->stage_curr;
     status.stage             = status.stage_code;
     status.percent           = printer->mc_print_percent;
-    status.remaining_seconds = printer->mc_left_time;
+    if (printer->mc_left_time >= 0)
+        status.remaining_seconds = printer->mc_left_time;
     status.layer             = printer->curr_layer;
     status.total_layers      = printer->total_layers;
     status.file              = printer->subtask_name;
