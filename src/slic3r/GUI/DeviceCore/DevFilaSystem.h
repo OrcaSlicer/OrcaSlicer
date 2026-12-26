@@ -325,6 +325,7 @@ private:
     std::set<int> m_binded_extruder_set;
     std::optional<DevFilaSwitch::SwitchPos> m_binded_switcher_pos;
     bool          m_exist = false;
+    bool          m_nine_slot_rack = false; // The H3C reports its second nine-slot unit with the same type as the seven-slot AMS-3P.
     bool          m_rack_connected = false; // see IsRackConnected()
 
     // slots and trays

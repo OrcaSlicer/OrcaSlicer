@@ -231,8 +231,10 @@ int DevAms::GetSlotCount() const
 {
     // GetAmsType() maps AMS_LITE_MIXED -> AMS_LITE, so N9 reports 4 slots like AMS-Lite.
     auto ams_type = GetAmsType();
+    if (ams_type == DevAmsType::ZMULTI_A)
+        return 9;
     if (ams_type == DevAmsType::ZMULTI_B)
-        return 7;
+        return m_nine_slot_rack ? 9 : 7;
     if (ams_type == AMS || ams_type == AMS_LITE || ams_type == N3F)
     {
         return 4;
@@ -242,7 +244,7 @@ int DevAms::GetSlotCount() const
         return 1;
     }
 
-    // other types (e.g. ZMULTI_A/B, 9 slots) report what the printer sent, as Bambu Studio
+    // Other types report the trays the printer sent.
     if (!m_trays.empty())
     {
         return (int)m_trays.size();
@@ -681,6 +683,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                     curr_ams->m_binded_extruder_set = binded_extruder_set;
                     curr_ams->m_binded_switcher_pos = binded_switcher_pos;
                     curr_ams->m_rack_connected = rack_connected;
+                    curr_ams->m_nine_slot_rack = obj->printer_type == "N10";
 
 
                     /*set ams exist flag*/
