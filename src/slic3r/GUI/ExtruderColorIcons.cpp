@@ -1,3 +1,5 @@
+#include "GUI.hpp"
+#include "format.hpp"
 #include "wxExtensions.hpp"
 #include "BitmapCache.hpp"
 #include "GUI_App.hpp"
@@ -81,7 +83,7 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
 
     // Determine the split between physical and mixed filaments.
     const std::vector<std::string> physical_colors =
-        Slic3r::GUI::wxGetApp().plater()->get_extruder_colors_from_plater_config(nullptr, false);
+        Slic3r::GUI::wxGetApp().plater()->get_extruder_colors_from_plater_config();
     const size_t num_physical = physical_colors.size();
 
     const Slic3r::DynamicPrintConfig* config = Slic3r::GUI::wxGetApp().preset_bundle != nullptr ?
@@ -113,6 +115,7 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
             // Mixed filament — try to draw a gradient icon.
             const size_t mixed_idx = color_idx - num_physical;
             const auto* pb = Slic3r::GUI::wxGetApp().preset_bundle;
+#ifdef ORCA_MIXED_FILAMENT_MANAGER
             if (pb != nullptr) {
                 const auto& mfs = pb->mixed_filaments.mixed_filament_legacy_rows();
                 size_t visible = 0;
@@ -137,6 +140,7 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
                 }
                 if (bmps.size() > color_idx) continue;
             }
+#endif // ORCA_MIXED_FILAMENT_MANAGER
         }
 
         bmps.push_back(get_extruder_color_icon(color, label, icon_width, icon_height));

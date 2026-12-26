@@ -7,7 +7,8 @@
 #include <ColorSpaceConvert.hpp>
 #include "MixedFilamentColorMapPanel.hpp"
 #include "GUI_App.hpp"
-#include "PresetBundle.hpp"
+#include "libslic3r/TriangleSelector.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -27,6 +28,33 @@
 #include "libslic3r/SupportFilamentRules.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp" // GetFilamentMatchName (family preset scan)
+// Vendor bundle name used by color-match rules (fork had it as PresetBundle::SM_BUNDLE).
+constexpr const char* SnapmakerRuleVendorBundle = "Snapmaker";
+
+// ---------------------------------------------------------------------------
+// Compatibility shim: the fork's PresetBundle carries a MixedFilamentManager
+// member (`mixed_filaments`); upstream main does not. When ORCA_MIXED_FILAMENT_MANAGER
+// is defined, route through the real member; otherwise provide an empty stand-in so
+// this file compiles against main until the manager lands upstream.
+// ---------------------------------------------------------------------------
+#ifdef ORCA_MIXED_FILAMENT_MANAGER
+#define MIXED_FILAMENT_MEMBER_OK 1
+#else
+namespace Slic3r { struct EmptyMixedFilamentStub {
+    void clear() {}
+    template<class T> void push_back(T&&) {}
+    const MixedFilament* mixed_filament_from_id(unsigned int, unsigned int) const { return nullptr; }
+    size_t total_filaments(size_t physical) const { return physical; }
+}; }
+#endif
+
+#ifdef MIXED_FILAMENT_MEMBER_OK
+#define MIXED_FS (wxGetApp().preset_bundle->mixed_filaments)
+#else
+#define MIXED_FS (Slic3r::EmptyMixedFilamentStub())
+#endif
+
+
 
 namespace Slic3r { namespace GUI {
 namespace {
@@ -1332,10 +1360,10 @@ static void load_filament_compatibility()
     try {
         // Prefer user data dir (where PresetUpdater deploys updates), fall back to bundled resources
         const boost::filesystem::path user_path = (boost::filesystem::path(Slic3r::data_dir()) / PRESET_SYSTEM_DIR
-                                                    / PresetBundle::SM_BUNDLE / "filament"
+                                                    / SnapmakerRuleVendorBundle / "filament"
                                                     / "filament_compatibility.json").make_preferred();
         const boost::filesystem::path rsrc_path = (boost::filesystem::path(Slic3r::resources_dir()) / "profiles"
-                                                    / PresetBundle::SM_BUNDLE / "filament"
+                                                    / SnapmakerRuleVendorBundle / "filament"
                                                     / "filament_compatibility.json").make_preferred();
         const std::string path = (boost::filesystem::exists(user_path) ? user_path : rsrc_path).string();
 
@@ -1722,8 +1750,8 @@ std::vector<ModelColorEntry> extract_model_colors(const Print& print)
 {
     std::vector<ModelColorEntry> colors;
     // Volume extruder ids cover physical slots and virtual mixed recipes.
-    static constexpr int    MAX_EXTRUDER_ID = int(MAXIMUM_FILAMENT_NUMBER);
-    static constexpr size_t MAX_COLORS      = MAXIMUM_FILAMENT_NUMBER;
+    static constexpr int    MAX_EXTRUDER_ID = int((int(Slic3r::EnforcerBlockerType::ExtruderMax)+1));
+    static constexpr size_t MAX_COLORS      = (int(Slic3r::EnforcerBlockerType::ExtruderMax)+1);
 
     auto& filament_colours = print.config().filament_colour.values;
 
@@ -1765,7 +1793,7 @@ std::vector<ModelColorEntry> extract_model_colors(const Print& print)
                     if (pb == nullptr) {
                         continue;
                     }
-                    const MixedFilament* mf = pb->mixed_filaments.mixed_filament_from_id(
+                    const MixedFilament* mf = MIXED_FS.mixed_filament_from_id(
                         static_cast<unsigned int>(eid), filament_colours.size());
                     if (mf && !mf->display_color.empty())
                         color_hex = mf->display_color;
@@ -2139,7 +2167,7 @@ void apply_batch_match_to_model(const BatchMatchResult& result)
     ConfigOptionStrings* co = pb->project_config.option<ConfigOptionStrings>("filament_colour");
     if (!co || co->values.empty()) return;
     const size_t num_physical    = co->values.size();
-    const size_t total_filaments = pb->mixed_filaments.total_filaments(num_physical);
+    const size_t total_filaments = MIXED_FS.total_filaments(num_physical);
 
     // Build EnforcerBlockerStateMap: identity by default, remap where needed
     constexpr size_t MAX_EBT = static_cast<size_t>(EnforcerBlockerType::ExtruderMax);
@@ -2216,9 +2244,15 @@ void apply_batch_match_to_model(const BatchMatchResult& result)
                     if (vol_opt && vol_opt->getInt() > 0)
                         continue; // owns a non-default filament
 
+                    // Fork-only API has_facets_including_implicit_none; conservative stand-in.
+#ifdef ORCA_MIXED_FILAMENT_MANAGER
                     const bool has_default_regions =
                         !is_part || mv->mmu_segmentation_facets.empty() ||
                         mv->mmu_segmentation_facets.has_facets_including_implicit_none(*mv);
+#else
+                    const bool has_default_regions =
+                        !is_part || mv->mmu_segmentation_facets.empty();
+#endif
                     if (!has_default_regions)
                         continue;
 
@@ -2235,8 +2269,11 @@ void apply_batch_match_to_model(const BatchMatchResult& result)
 
             // Level 1: triangle-level MMU data (MODEL_PART only — modifiers
             // carry no paint data).
-            if (is_part && !mv->mmu_segmentation_facets.empty())
+            if (is_part && !mv->mmu_segmentation_facets.empty()) {
+#ifdef ORCA_MIXED_FILAMENT_MANAGER
                 mv->remap_extruder_ids(total_filaments, state_map);
+#endif
+            }
 
             // Level 2: config-level extruder for parts and modifiers.
             if (!is_part && !is_modifier) continue;

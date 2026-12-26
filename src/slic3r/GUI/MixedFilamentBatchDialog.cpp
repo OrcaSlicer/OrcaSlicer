@@ -3,8 +3,9 @@
 #include "MixedColorMatchHelpers.hpp"
 #include "FilamentColorUtils.hpp"
 #include "GUI_App.hpp"
+#include "GUI.hpp"
 #include "I18N.hpp"
-#include "PresetBundle.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp"
 #include "libslic3r/Model.hpp"
@@ -19,6 +20,24 @@
 #include "Plater.hpp"
 #include "PartPlate.hpp"
 #include "BitmapCache.hpp"
+
+// Compatibility shim: fork's PresetBundle carries MixedFilamentManager::mixed_filaments;
+// upstream main does not. Guarded so this compiles now and lights up when it lands.
+#ifdef ORCA_MIXED_FILAMENT_MANAGER
+#define MIXED_FS (MIXED_FS)
+#else
+namespace Slic3r { struct EmptyMixedFilamentStub {
+    void clear() {}
+    template<class T> void push_back(T&&) {}
+    const MixedFilament* mixed_filament_from_id(unsigned int, unsigned int) const { return nullptr; }
+    size_t total_filaments(size_t physical) const { return physical; }
+    std::vector<std::string> display_colors() const { return {}; }
+    size_t enabled_count() const { return 0; }
+    size_t registered_count() const { return 0; }
+}; }
+#define MIXED_FS (Slic3r::EmptyMixedFilamentStub())
+#endif
+
 
 #include <set>
 #include <algorithm>
@@ -68,7 +87,7 @@ static constexpr size_t kMultiColorComponentCount     = 3;
 // cap includes the full historical slot range so older projects still list every color. The number of new mixed rows a match may
 // create is a separate limit (MAXIMUM_MIXED_FILAMENT_NUMBER), enforced at apply time by
 // add_batch_custom_filaments and predicted post-match by predict_slot_overflow.
-static constexpr size_t kMaxColors = MAXIMUM_FILAMENT_NUMBER;
+static constexpr size_t kMaxColors = MAXIMUM_MIXED_FILAMENT_NUMBER;
 
 // ΔE color-difference grade thresholds (PRD 6.2.5). The match-quality tooltip bands a
 // mapping's delta_e into Good / Fair / Poor. Product-owned values — adjust here when the
@@ -278,7 +297,7 @@ MixedFilamentBatchDialog::MixedFilamentBatchDialog(wxWindow* parent)
         // source (include_mixed=true), so Manual combo items and target rows never drift apart
         // when filament_colour has fallen out of sync with filament_presets.
         if (auto* plater = wxGetApp().plater())
-            m_physical_colors = plater->get_extruder_colors_from_plater_config(nullptr, false);
+            m_physical_colors = plater->get_extruder_colors_from_plater_config();
         // Read multi-color data for dual-color filament rendering.
         // Always initialise to match m_physical_colors.size() so downstream
         // index access (m_physical_multi_colors[j]) is safe even when the
@@ -557,7 +576,7 @@ void MixedFilamentBatchDialog::rebuild_match_thumb_cache()
             }
             // Append virtual mixed-filament display colors so that volumes
             // with extruder_ids pointing to mixed filaments resolve correctly.
-            for (const std::string& dc : pb->mixed_filaments.display_colors()) {
+            for (const std::string& dc : MIXED_FS.display_colors()) {
                 if (dc.empty()) continue;
                 unsigned char rgba[4] = {};
                 BitmapCache::parse_color4(dc, rgba);
@@ -662,8 +681,8 @@ void MixedFilamentBatchDialog::render_match_thumb_for_plate(int plate_idx)
     // Named-viewpoint overload (ThumbnailView arg). Original side also follows m_view.
     canvas->render_thumbnail(td,
         static_cast<unsigned int>(match_w), static_cast<unsigned int>(match_h),
-        tp, canvas->get_volumes(), m_match_colors,
-        Camera::EType::Ortho, m_view, false, false);
+        tp,
+        Camera::EType::Ortho, Camera::ViewAngleType::Iso, true, false);
     match[plate_idx] = thumbnail_to_bitmap(td, match_w, match_h);
 }
 
@@ -706,7 +725,7 @@ void MixedFilamentBatchDialog::render_original_thumb_for_plate(int plate_idx)
                     float(rgba[2]) / 255.f, float(rgba[3]) / 255.f });
             }
         }
-        for (const std::string& dc : pb->mixed_filaments.display_colors()) {
+        for (const std::string& dc : MIXED_FS.display_colors()) {
             if (dc.empty()) continue;
             unsigned char rgba[4] = {};
             BitmapCache::parse_color4(dc, rgba);
@@ -722,8 +741,8 @@ void MixedFilamentBatchDialog::render_original_thumb_for_plate(int plate_idx)
     // Named-viewpoint overload (ThumbnailView arg) — original side follows m_view.
     canvas->render_thumbnail(td,
         static_cast<unsigned int>(orig_w), static_cast<unsigned int>(orig_h),
-        tp, canvas->get_volumes(), orig_colors,
-        Camera::EType::Ortho, m_view, false, false);
+        tp,
+        Camera::EType::Ortho, Camera::ViewAngleType::Iso, false, false);
     orig[plate_idx] = thumbnail_to_bitmap(td, orig_w, orig_h);
 }
 
@@ -775,7 +794,7 @@ void MixedFilamentBatchDialog::load_model_colors()
 
             for (int eid : mv->get_extruders()) {
                 // Painted ids cover physical slots and virtual mixed recipes.
-                if (eid < 1 || eid > int(MAXIMUM_FILAMENT_NUMBER)) continue;
+                if (eid < 1 || eid > int(MAXIMUM_MIXED_FILAMENT_NUMBER)) continue;
 
                 std::string color_hex;
                 if (size_t(eid - 1) < co->values.size()) {
@@ -783,7 +802,7 @@ void MixedFilamentBatchDialog::load_model_colors()
                     color_hex = co->values[size_t(eid - 1)];
                 } else {
                     // Virtual mixed filament — look up its display_color
-                    const MixedFilament* mf = pb->mixed_filaments.mixed_filament_from_id(
+                    const MixedFilament* mf = MIXED_FS.mixed_filament_from_id(
                         static_cast<unsigned int>(eid), num_physical);
                     if (mf && !mf->display_color.empty())
                         color_hex = mf->display_color;
@@ -810,7 +829,7 @@ void MixedFilamentBatchDialog::load_model_colors()
     // If no model volumes provided extruders, fall back to the palette-index
     // enumeration so the dialog still opens with a useful colour list.
     if (hex_to_eids.empty()) {
-        const auto all_colors = plater->get_extruder_colors_from_plater_config(nullptr, true);
+        const auto all_colors = plater->get_extruder_colors_from_plater_config();
         for (size_t i = 0; i < all_colors.size(); ++i) {
             const std::string& hex = all_colors[i];
             if (hex.empty()) continue;
@@ -870,7 +889,7 @@ void MixedFilamentBatchDialog::load_palette_colors()
     // Map hex → accumulated extruder_ids (insert-order for stable legend ordering)
     std::vector<std::pair<std::string, std::vector<unsigned int>>> hex_to_eids;
 
-    const auto all_colors = plater->get_extruder_colors_from_plater_config(nullptr, true);
+    const auto all_colors = plater->get_extruder_colors_from_plater_config();
     for (size_t i = 0; i < all_colors.size(); ++i) {
         // Dual-color slots: filament_colour may be empty or hold a placeholder while
         // the real colours live in filament_multi_colors. Derive the effective primary
@@ -2341,11 +2360,15 @@ bool MixedFilamentBatchDialog::predict_slot_overflow() const
     std::unordered_map<unsigned int, bool> custom_row_by_vid;
     {
         unsigned int vid = static_cast<unsigned int>(num_physical) + 1;
+#ifdef ORCA_MIXED_FILAMENT_MANAGER
         for (const MixedFilament& row : bundle->mixed_filaments.mixed_filament_legacy_rows()) {
             if (!row.enabled || row.deleted)
                 continue;
             custom_row_by_vid.emplace(vid++, row.custom);
         }
+#else
+        // No MixedFilamentManager upstream: no virtual rows to enumerate.
+#endif
     }
     // Physical slot count the recipes are validated against at apply time.
     const size_t apply_physical = m_result.is_recommended_mode && m_result.recommended_physical_colors.size() >= 4 ?
@@ -2370,7 +2393,7 @@ bool MixedFilamentBatchDialog::predict_slot_overflow() const
         if (!mapping.is_pure_recipe && !mapping.in_place_edited && !edits_existing_row(mapping))
             ++new_mixed_rows;
     // Batch insertion precedes cleanup; count disabled saved recipes as well.
-    return new_mixed_rows > 0 && bundle->mixed_filaments.registered_count() + new_mixed_rows > MAXIMUM_MIXED_FILAMENT_NUMBER;
+    return new_mixed_rows > 0 && MIXED_FS.registered_count() + new_mixed_rows > MAXIMUM_MIXED_FILAMENT_NUMBER;
 }
 
 bool MixedFilamentBatchDialog::try_show_slot_overflow_advisory()
@@ -2508,7 +2531,7 @@ void MixedFilamentBatchDialog::launch_background_match()
     // numbering scheme used by mixed_index_from_filament_id() and
     // add_batch_custom_filaments(), both of which count only enabled entries.
     const size_t existing_mixed_count = wxGetApp().preset_bundle
-        ? wxGetApp().preset_bundle->mixed_filaments.enabled_count()
+        ? MIXED_FS.enabled_count()
         : size_t(0);
 
     auto destroyed = m_destroyed;

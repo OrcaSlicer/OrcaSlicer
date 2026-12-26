@@ -3,6 +3,7 @@
 #include "MixedFilamentColorMapPanel.hpp"
 #include "MixedGradientSelector.hpp"
 #include "GUI_App.hpp"
+#include "GUI.hpp"
 #include "I18N.hpp"
 
 #include <wx/dcbuffer.h>

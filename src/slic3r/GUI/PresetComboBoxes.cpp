@@ -10,6 +10,8 @@
 #include <cstddef>
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/LocalesUtils.hpp"
+#include "FilamentColorUtils.hpp"
 #include <map>
 #include <iterator>
 #include <deque>
@@ -1470,6 +1472,64 @@ void PlaterPresetComboBox::update()
         auto     alias_it      = preset_aliases.find(selected_full);
         wxString selected_alias = alias_it != preset_aliases.end() ? from_u8(alias_it->second) : selected_full;
         selected_in_ams = add_ams_filaments(into_u8(selected_alias), true);
+    }
+
+    // Snapmaker gateway integration: when a device reports connected machine slots,
+    // surface its filaments in this combobox under a "Machine Filament" section,
+    // filtered by the edited printer's nozzle diameter. Ported from the fork.
+    if (m_type == Preset::TYPE_FILAMENT && m_preset_bundle->m_connect_machine_info_list.size() > 0) {
+        const int marker_id = Append(_L("Machine Filament"), wxNullBitmap);
+        set_label_marker(marker_id);
+        auto& filaments           = m_collection->get_presets();
+        auto& machine_nozzles_list = m_preset_bundle->m_connect_machine_info_list;
+        m_first_ams_filament       = GetCount();
+
+        std::string currentNozzleInfo;
+        if (const auto* nd_opt = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+            nd_opt && !nd_opt->values.empty()) {
+            currentNozzleInfo = float_to_string_decimal_point(nd_opt->values.front(), 2);
+            while (!currentNozzleInfo.empty() && currentNozzleInfo.back() == '0')
+                currentNozzleInfo.pop_back();
+            if (!currentNozzleInfo.empty() && currentNozzleInfo.back() == '.')
+                currentNozzleInfo.pop_back();
+        }
+
+        for (int i = 0; i < machine_nozzles_list.size(); i++) {
+            std::string filament_name   = machine_nozzles_list[i].filament_info;
+            std::string machine_nozzles = machine_nozzles_list[i].nozzle_info;
+
+            // Filter by nozzle for display only; slot state stays owned by device sync.
+            if (currentNozzleInfo != machine_nozzles)
+                continue;
+
+            auto item_iter = std::find_if(filaments.begin(), filaments.end(),
+                [&filament_name, &machine_nozzles](auto& f) {
+                    if (f.name == filament_name + " @U1 " + machine_nozzles + " nozzle")
+                        return f.is_compatible;
+                    if (f.name == filament_name + " @U1 " + machine_nozzles)
+                        return f.is_compatible;
+                    if (f.name == filament_name + " @U1")
+                        return f.is_compatible;
+                    if (f.name == filament_name)
+                        return f.is_compatible;
+                    return false;
+                });
+
+            if (item_iter != filaments.end()) {
+                const_cast<Preset&>(*item_iter).is_visible = true;
+                const ConnectMachineInfo& machineInfo = machine_nozzles_list[i];
+                std::vector<std::string> colors = machineInfo.multiColors;
+                if (colors.empty() && !machineInfo.color_info.empty())
+                    colors.emplace_back(machineInfo.color_info);
+                const std::string name = std::to_string(i + 1);
+                wxBitmap* icon = FilamentColorUtils::GetFilamentColorIcon(colors, machineInfo.colorMode, name, 24, 16);
+                if (icon == nullptr)
+                    icon = get_extruder_color_icon(machineInfo.color_info, name, 24, 16);
+                wxBitmap bmp(*icon);
+                Append(get_preset_name(*item_iter), bmp, static_cast<void*>(&m_first_ams_filament + i));
+            }
+        }
+        m_last_ams_filament = GetCount();
     }
 
     std::vector<wxString> filament_orders = {"Bambu PLA Basic", "Bambu PLA Matte", "Bambu PETG HF",    "Bambu ABS",      "Bambu PLA Silk", "Bambu PLA-CF",

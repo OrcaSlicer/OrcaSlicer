@@ -213,8 +213,24 @@ set(lisbslic3r_sources
     FilamentColorLibrary.hpp
     FullSpectrumKSPairResidual.cpp
     FullSpectrumKSPairResidual.hpp
+    SupportFilamentRules.cpp
+    SupportFilamentRules.hpp
     FullSpectrumICCPolynomialEstimator.cpp
     FullSpectrumICCPolynomialEstimator.hpp
+    MixedFilament/Common.cpp
+    MixedFilament/Definition.cpp
+    MixedFilament/Display.cpp
+    MixedFilament/Gradient.cpp
+    MixedFilament/GradientPreview.cpp
+    MixedFilament/LegacyRow.cpp
+    MixedFilament/Manager.cpp
+    MixedFilament/Pattern.cpp
+    MixedFilament/Preview.cpp
+    MixedFilament/Resolver.cpp
+    MixedFilament/Recommendations.cpp
+    MixedFilament/Serialization.cpp
+    MixedFilament/Slicing.cpp
+    MixedFilament.cpp
     FilamentHotBedNozzleRules.cpp
     FilamentHotBedNozzleRules.hpp
     FilamentRulesManager.cpp

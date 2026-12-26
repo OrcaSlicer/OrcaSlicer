@@ -958,6 +958,22 @@ set(SLIC3R_GUI_SOURCES
     Utils/GatewayAccount.cpp
     Utils/GatewayAccount.hpp
     Utils/SentryNoopFallback.cpp
+    GUI/FilamentColorUtils.cpp
+    GUI/FilamentColorUtils.hpp
+    GUI/ExtruderColorIcons.cpp
+    GUI/MixedFilamentBadge.cpp
+    GUI/MixedFilamentBadge.hpp
+    GUI/MixedColorMatchHelpers.cpp
+    GUI/MixedGradientSelector.cpp
+    GUI/MixedFilamentColorMapPanel.cpp
+    GUI/SupportFilamentDialogs.cpp
+    GUI/MixedFilamentManageWidgets.cpp
+    GUI/MixedFilamentBatchDialog.cpp
+    GUI/filamentsync/FilamentColorMapBox.cpp
+    GUI/filamentsync/FilamentColorMapBoxGroup.cpp
+    GUI/filamentsync/MachineFilamentPicker.cpp
+    GUI/MixedColorMatchPanel.cpp
+    GUI/MixedGradientStops.hpp
     Utils/GatewayDevice.cpp
     Utils/GatewayDevice.hpp
     Utils/GatewayProtocol.cpp

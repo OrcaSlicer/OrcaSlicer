@@ -1,6 +1,7 @@
 #include "SupportFilamentDialogs.hpp"
 
 #include "GUI_App.hpp"
+#include "GUI.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
 #include "libslic3r/Preset.hpp"
