@@ -12194,3 +12194,25 @@ TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule 
     CHECK(doc.repeats_of(h2) == std::vector<int>{h1});
     CHECK(doc.repeats_of(h3).empty());
 }
+
+// A mesh becomes one OCCT face per triangle. Measured on the Design tab: 27.8k triangles import in about
+// 3 s, a 459k-triangle scan froze the window for about 6 minutes. The MCP import has no confirm dialog,
+// so it refuses past a ceiling and says what to do instead.
+TEST_CASE("a mesh past the import ceiling is refused with the way out; below it is accepted", "[CadDocument][MeshImport]")
+{
+    using GE = GeometryEngine;
+    const size_t ceiling = GE::MESH_IMPORT_TRIANGLE_LIMIT;
+
+    CHECK(GE::mesh_import_limit_error(0).empty());
+    CHECK(GE::mesh_import_limit_error(27800).empty());
+    CHECK(GE::mesh_import_limit_error(ceiling).empty());   // the ceiling itself is still allowed
+
+    const std::string err = GE::mesh_import_limit_error(ceiling + 1);
+    INFO("error text: " << err);
+    REQUIRE_FALSE(err.empty());
+    CHECK(err.find(std::to_string(ceiling + 1)) != std::string::npos);   // names the mesh's size
+    CHECK(err.find(std::to_string(ceiling)) != std::string::npos);       // and the limit
+    CHECK(err.find("decimate") != std::string::npos);                    // and the way out
+
+    CHECK(ceiling > GE::MESH_IMPORT_TRIANGLE_WARN);   // the GUI's warn level stays below the MCP's hard stop
+}

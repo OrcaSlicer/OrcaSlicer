@@ -1288,11 +1288,12 @@ static const DesignTool kDesignTools[] = {
      ":\"/path/to/part.step\"}}],\"needs\":\"a STEP file of the part\"}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
     {"design_import_mesh", L_CONTEXT("Import mesh", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, true,
      "{\"summary\":\"Convert a triangle mesh (STL/OBJ) into an editable B-rep body.\",\"details\":\"Reports w"
-     "hether the result is a real solid or an open shell, and why.\",\"params\":[{\"name\":\"path\",\"type\":\"s"
-     "tring\",\"description\":\"absolute path\"},{\"name\":\"tolerance\",\"type\":\"number\",\"default\":0.01},{\"name"
-     "\":\"merge_angle_deg\",\"type\":\"number\",\"default\":5.0}],\"examples\":[{\"title\":\"An STL mesh turned int"
-     "o an editable body\",\"calls\":[{\"tool\":\"design_import_mesh\",\"args\":{\"path\":\"/path/to/part.stl\"}}],"
-     "\"needs\":\"an STL or OBJ mesh file\"}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
+     "hether the result is a real solid or an open shell, and why. A mesh of more than 200000 triangle"
+     "s is refused: reduce it first.\",\"params\":[{\"name\":\"path\",\"type\":\"string\",\"description\":\"absolute"
+     " path\"},{\"name\":\"tolerance\",\"type\":\"number\",\"default\":0.01},{\"name\":\"merge_angle_deg\",\"type\":\"nu"
+     "mber\",\"default\":5.0}],\"examples\":[{\"title\":\"An STL mesh turned into an editable body\",\"calls\":[{"
+     "\"tool\":\"design_import_mesh\",\"args\":{\"path\":\"/path/to/part.stl\"}}],\"needs\":\"an STL or OBJ mesh fi"
+     "le\"}],\"ids\":false}", nullptr, nullptr, "Document", false, nullptr},
     {"sketch_blend_curve", L_CONTEXT("Sketch blend curve", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, true,
      "{\"summary\":\"Build a cubic-Bezier G1 bridge (BSpline) between two sketch-entity endpoints within "
      "a sketch feature.\",\"details\":\"\",\"params\":[{\"name\":\"sketch\",\"type\":\"integer\",\"description\":\"sketc"

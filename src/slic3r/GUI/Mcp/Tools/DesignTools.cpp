@@ -470,6 +470,9 @@ json import_mesh(DesignPanel* panel, const json& params)
         throw std::runtime_error("unsupported mesh format (want .stl or .obj): " + ext);
     }
 
+    // No dialog to ask here: a mesh past the ceiling is refused before any work, not after minutes of it.
+    const std::string too_big = GeometryEngine::mesh_import_limit_error(mesh.its.indices.size());
+    if (!too_big.empty()) throw std::runtime_error(too_big);
     GeometryEngine::MeshBrepStats st;
     const TopoDS_Shape shape = GeometryEngine::mesh_to_brep(mesh.its, tolerance, merge_angle_deg, st);
     if (shape.IsNull()) throw std::runtime_error("mesh conversion produced no geometry");

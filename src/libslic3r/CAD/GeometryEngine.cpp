@@ -140,6 +140,17 @@ std::vector<TopoDS_Shape> GeometryEngine::read_step_solids(const std::string& pa
 //     `area < tolerance^2` test rejects legitimate thin CAD slivers whenever tolerance is coarse
 //     relative to them, turning a watertight input into a falsely-open shell — a real regression
 //     mesh2step hit on a 62k-triangle mechanical part.
+std::string GeometryEngine::mesh_import_limit_error(size_t n_tris)
+{
+    if (n_tris <= MESH_IMPORT_TRIANGLE_LIMIT)
+        return {};
+    return "mesh has " + std::to_string(n_tris) + " triangles, over the " +
+           std::to_string(MESH_IMPORT_TRIANGLE_LIMIT) + "-triangle import limit: every triangle becomes a B-rep "
+           "face and the conversion would freeze the window for minutes. Nothing was imported. "
+           "Reduce the mesh first (decimate it below the limit, e.g. with the Simplify tool in Prepare) "
+           "and import the reduced file.";
+}
+
 TopoDS_Shape GeometryEngine::mesh_to_brep(const indexed_triangle_set& its,
                                           double tolerance,
                                           double merge_angle_deg,
