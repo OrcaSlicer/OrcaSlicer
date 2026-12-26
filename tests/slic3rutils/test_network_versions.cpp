@@ -5,6 +5,7 @@
 #include <boost/nowide/fstream.hpp>
 #include <vector>
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Semver.hpp"
 #include <cstddef>
 
 #include <catch2/catch_test_macros.hpp>
@@ -65,6 +66,22 @@ TEST_CASE("Series and managed classification", "[NetworkVersions]")
     CHECK(network_plugin_series("02.08.01.52-dev")  == "02.08.01");
     CHECK(network_plugin_series(BAMBU_NETWORK_AGENT_VERSION_LEGACY) == BAMBU_NETWORK_AGENT_VERSION_LEGACY);
     CHECK(network_plugin_series("").empty());
+
+    // The cloud OTA query version is always 4-component AA.BB.CC.00, even when given an 8-char series.
+    CHECK(network_plugin_query_version("02.08.04")        == "02.08.04.00");
+    CHECK(network_plugin_query_version("02.08.04.53")     == "02.08.04.00");
+    CHECK(network_plugin_query_version("02.03.00")        == "02.03.00.00");
+    CHECK(network_plugin_query_version("02.08.04_custom") == "02.08.04.00");
+    CHECK(network_plugin_query_version(BAMBU_NETWORK_AGENT_VERSION_LEGACY)
+          == std::string(BAMBU_NETWORK_AGENT_VERSION_LEGACY).substr(0, 9) + "00");
+    CHECK(network_plugin_query_version("").empty());
+
+    // 4-component Semver parsing gives the same CC prefix for the query version and a cached build.
+    const Semver query_semver(network_plugin_query_version(get_latest_network_version()));
+    const Semver cached_semver(std::string(get_latest_network_version()) + ".53");
+    CHECK(query_semver.maj() == cached_semver.maj());
+    CHECK(query_semver.min() == cached_semver.min());
+    CHECK(query_semver.patch() / 100 == cached_semver.patch() / 100);
 
     // Only pure dotted-numeric builds collapse into their series entry; legacy and any
     // custom-named build keep their own identity.
