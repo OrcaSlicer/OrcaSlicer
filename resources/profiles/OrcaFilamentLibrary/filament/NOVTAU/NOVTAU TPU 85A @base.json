@@ -1,0 +1,53 @@
+{
+	"type": "filament",
+	"name": "NOVTAU TPU 85A @base",
+	"inherits": "fdm_filament_tpu",
+	"from": "system",
+	"filament_id": "OFZuXwDM",
+	"instantiation": "false",
+	"filament_vendor": [
+		"NOVTAU"
+	],
+	"filament_type": [
+		"TPU"
+	],
+	"filament_max_volumetric_speed": [
+		"2.5"
+	],
+	"nozzle_temperature": [
+		"225"
+	],
+	"nozzle_temperature_initial_layer": [
+		"225"
+	],
+	"nozzle_temperature_range_low": [
+		"210"
+	],
+	"nozzle_temperature_range_high": [
+		"235"
+	],
+	"hot_plate_temp": [
+		"50"
+	],
+	"hot_plate_temp_initial_layer": [
+		"50"
+	],
+	"textured_plate_temp": [
+		"50"
+	],
+	"textured_plate_temp_initial_layer": [
+		"50"
+	],
+	"cool_plate_temp": [
+		"35"
+	],
+	"cool_plate_temp_initial_layer": [
+		"35"
+	],
+	"eng_plate_temp": [
+		"50"
+	],
+	"eng_plate_temp_initial_layer": [
+		"50"
+	]
+}

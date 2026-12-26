@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU TPU Antibacterial @System",
+	"inherits": "NOVTAU TPU Antibacterial @base",
+	"from": "system",
+	"setting_id": "x508xObCdgIj19tN",
+	"instantiation": "true",
+	"compatible_printers": []
+}

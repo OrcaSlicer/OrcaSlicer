@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PLA Metal @System",
+	"inherits": "NOVTAU PLA Metal @base",
+	"from": "system",
+	"setting_id": "pSI0AxCtkvbF6kK1",
+	"instantiation": "true",
+	"compatible_printers": []
+}

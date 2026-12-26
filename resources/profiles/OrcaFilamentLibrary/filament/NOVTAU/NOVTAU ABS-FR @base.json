@@ -1,0 +1,50 @@
+{
+	"type": "filament",
+	"name": "NOVTAU ABS-FR @base",
+	"inherits": "fdm_filament_abs",
+	"from": "system",
+	"filament_id": "OFHi6zxs",
+	"instantiation": "false",
+	"filament_vendor": [
+		"NOVTAU"
+	],
+	"filament_type": [
+		"ABS"
+	],
+	"nozzle_temperature": [
+		"245"
+	],
+	"nozzle_temperature_initial_layer": [
+		"245"
+	],
+	"nozzle_temperature_range_low": [
+		"235"
+	],
+	"nozzle_temperature_range_high": [
+		"255"
+	],
+	"hot_plate_temp": [
+		"100"
+	],
+	"hot_plate_temp_initial_layer": [
+		"100"
+	],
+	"textured_plate_temp": [
+		"100"
+	],
+	"textured_plate_temp_initial_layer": [
+		"100"
+	],
+	"cool_plate_temp": [
+		"0"
+	],
+	"cool_plate_temp_initial_layer": [
+		"0"
+	],
+	"eng_plate_temp": [
+		"100"
+	],
+	"eng_plate_temp_initial_layer": [
+		"100"
+	]
+}

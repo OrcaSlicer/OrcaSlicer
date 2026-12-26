@@ -1,0 +1,50 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PEBA @base",
+	"inherits": "fdm_filament_tpu",
+	"from": "system",
+	"filament_id": "OFf7PBGh",
+	"instantiation": "false",
+	"filament_vendor": [
+		"NOVTAU"
+	],
+	"filament_type": [
+		"PEBA"
+	],
+	"nozzle_temperature": [
+		"240"
+	],
+	"nozzle_temperature_initial_layer": [
+		"240"
+	],
+	"nozzle_temperature_range_low": [
+		"225"
+	],
+	"nozzle_temperature_range_high": [
+		"250"
+	],
+	"hot_plate_temp": [
+		"50"
+	],
+	"hot_plate_temp_initial_layer": [
+		"50"
+	],
+	"textured_plate_temp": [
+		"50"
+	],
+	"textured_plate_temp_initial_layer": [
+		"50"
+	],
+	"cool_plate_temp": [
+		"40"
+	],
+	"cool_plate_temp_initial_layer": [
+		"40"
+	],
+	"eng_plate_temp": [
+		"50"
+	],
+	"eng_plate_temp_initial_layer": [
+		"50"
+	]
+}
