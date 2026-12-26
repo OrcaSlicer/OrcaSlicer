@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <utility>
 #include <vector>
@@ -498,4 +499,79 @@ TEST_CASE("Hybrid tree support first layer expansion stays on the bed", "[TreeSu
     // Without the expansion the support stops near the ledge's edge at 54 mm, so this shows the expansion ran.
     REQUIRE(max_x > 55.);
     CHECK(max_x <= bed_max_x);
+}
+
+namespace {
+
+// A thin wing rising at 25° from a post, like a miniature's wing. Each layer adds only a narrow strip of
+// overhang, so Hybrid supports it with branches rather than with a polygon node.
+TriangleMesh sloped_wing_mesh()
+{
+    TriangleMesh post = make_cube(4, 4, 6);
+    TriangleMesh wing = make_cube(30, 12, 1.5);
+    wing.rotate_y(float(-25. * PI / 180.)); // rises along +X
+    // The wing overlaps the post rather than resting on it; a coplanar join slices ambiguously.
+    wing.translate(1.f, -4.f, 5.5f);
+    TriangleMesh mesh = post;
+    mesh.merge(wing);
+    return mesh;
+}
+
+// The default line widths are 0, which leaves tree branches no room to move sideways at all, so a test
+// of how branches steer sets them.
+void slice_with_preferred_angle(const TriangleMesh &mesh, Slic3r::Print &print, const char *style, double preferred_angle)
+{
+    slice_with_tree_support(mesh, print, style, 30, 1, 0,
+                            { { "line_width", 0.42 },
+                              { "support_line_width", 0.42 },
+                              { "tree_support_branch_angle", 40 },
+                              { "tree_support_preferred_branch_angle", preferred_angle } });
+}
+
+// Width along X of the support on the first support layer.
+coord_t first_layer_support_width(const Slic3r::Print &print)
+{
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        if (!layer->base_areas.empty())
+            return get_extents(layer->base_areas).size().x();
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("A preferred branch angle at or above the branch angle leaves tree support unchanged", "[TreeSupport]")
+{
+    const char *style = GENERATE("tree_hybrid", "tree_slim", "tree_strong");
+    CAPTURE(style);
+    const TriangleMesh mesh = sloped_wing_mesh();
+    Slic3r::Print off, at_branch_angle, low;
+    slice_with_preferred_angle(mesh, off, style, 0);
+    slice_with_preferred_angle(mesh, at_branch_angle, style, 40);
+    slice_with_preferred_angle(mesh, low, style, 5);
+    const Points off_points = support_points(off);
+    const Points at_points  = support_points(at_branch_angle);
+    REQUIRE(off_points.size() > 1000); // without support the comparison below passes vacuously
+    // Branches merge at the full branch angle either way, so the toolpaths match point for point.
+    REQUIRE(at_points.size() == off_points.size());
+    REQUIRE(first_difference(off_points, at_points) == off_points.size());
+    // Branches here do steer towards each other, so a low angle changes them. Without this the
+    // comparison above would also pass if branches could not move at all.
+    const Points low_points = support_points(low);
+    REQUIRE(first_difference(off_points, low_points) < off_points.size());
+}
+
+TEST_CASE("A low preferred branch angle keeps hybrid tree branches under the overhang they support", "[TreeSupport]")
+{
+    // With the setting off, the wing's branches steer towards each other and the post at the full 40°,
+    // so they reach the plate gathered together. At 10° they stay closer to vertical and reach the plate
+    // spread out under the wing.
+    const TriangleMesh mesh = sloped_wing_mesh();
+    Slic3r::Print merged, upright;
+    slice_with_preferred_angle(mesh, merged, "tree_hybrid", 0);
+    slice_with_preferred_angle(mesh, upright, "tree_hybrid", 10);
+    const coord_t merged_width  = first_layer_support_width(merged);
+    const coord_t upright_width = first_layer_support_width(upright);
+    CAPTURE(unscaled(merged_width), unscaled(upright_width));
+    REQUIRE(merged_width > 0);
+    REQUIRE(upright_width > merged_width);
 }

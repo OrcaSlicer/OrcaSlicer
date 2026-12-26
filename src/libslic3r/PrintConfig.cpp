@@ -9023,6 +9023,21 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(25));
 
+    def = this->add("tree_support_preferred_branch_angle", coFloat);
+    def->label = L("Preferred Branch Angle");
+    def->category = L("Support");
+    // TRN PrintSettings: "Tree supports" > "Preferred Branch Angle", for the Slim, Strong and Hybrid styles
+    def->tooltip = L("The preferred angle of the branches while they grow towards each other to merge. "
+                     "Branches still use the full branch angle to avoid the model. "
+                     "Use a lower angle to keep branches more vertical, so more trunks reach the build plate on their own "
+                     "instead of merging through long horizontal branches. "
+                     "Set to 0 to merge at the full branch angle.");
+    def->sidetext = u8"°";	// degrees, don't need translation
+    def->min = 0;
+    def->max = 60;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
     def           = this->add("tree_support_branch_distance", coFloat);
     def->label    = L("Tree support branch distance");
     def->category = L("Support");

@@ -1395,6 +1395,7 @@ static std::vector<std::string> s_Preset_print_options{
     "enable_mixed_color_sublayer",
     "tree_support_branch_angle",
     "tree_support_angle_slow",
+    "tree_support_preferred_branch_angle",
     "tree_support_wall_count",
     "tree_support_top_rate",
     "tree_support_branch_distance",
