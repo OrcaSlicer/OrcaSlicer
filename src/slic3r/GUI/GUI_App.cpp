@@ -9820,6 +9820,24 @@ int GUI_App::FilterEvent(wxEvent& event)
     if ((!event.IsCommandEvent() && (event.GetEventCategory() & wxEVT_CATEGORY_USER_INPUT)) ||
         (event.GetEventType() == wxEVT_SIZE && event.GetEventObject() == mainframe))
         m_last_input = std::chrono::steady_clock::now();
+#ifdef __APPLE__
+    // Re-activating the app via Cmd+Tab orders the main frame front and buries an open dialog; AppKit keeps
+    // a child window above its parent. Every wxDialog, not only DPIDialog, sends this event once Show(true)
+    // has put it on screen. wx detaches the window in Show(false) and on destroy.
+    if (event.GetEventType() == wxEVT_INIT_DIALOG) {
+        auto* dialog = dynamic_cast<wxDialog*>(event.GetEventObject());
+        if (dialog && dialog->IsShown()) {
+            wxWindow* owner = wxGetTopLevelParent(dialog->GetParent());
+            if (!owner && dialog->IsModal())
+                owner = GetTopWindow();
+            if (owner && owner != dialog && owner->IsShown())
+                keep_window_above(dialog->GetHandle(), owner->GetHandle(), true);
+        }
+    } else if (event.GetEventType() == wxEVT_ACTIVATE_APP && static_cast<wxActivateEvent&>(event).GetActive()) {
+        if (wxWindow* top = GetTopWindow())
+            sync_child_window_levels(top->GetHandle());
+    }
+#endif
     return Event_Skip;
 }
 

@@ -100,6 +100,22 @@ void keep_window_above(void * window, void * parent, bool keep)
         [owner removeChildWindow:child];
 }
 
+static NSInteger lower_to_child_windows(NSWindow* window)
+{
+    NSInteger level = [window level];
+    for (NSWindow* child in [window childWindows])
+        level = MIN(level, lower_to_child_windows(child));
+    if (level < [window level])
+        [window setLevel:level];
+    return level;
+}
+
+void sync_child_window_levels(void * window)
+{
+    if (NSWindow* top = [(NSView*) window window])
+        lower_to_child_windows(top);
+}
+
 // AppKit animates a window as it opens and closes, on a dispatch worker paced by the screen's
 // display link. A sleeping screen never fires that link, and the link stays silent after the
 // screen wakes, so each window shown or hidden while the screens sleep blocks a worker for good.

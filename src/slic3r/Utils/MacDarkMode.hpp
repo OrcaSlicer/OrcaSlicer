@@ -27,6 +27,10 @@ void set_title_colour_after_set_title(void * window);
 // window: it stays in sight when the parent is raised and moves with it. wx never attaches dialogs this
 // way (it broke modal dialogs across Spaces), so a macOS dialog otherwise falls behind a raised parent.
 void keep_window_above(void * window, void * parent, bool keep);
+// Lowers each window from `window` (a GetHandle()) down that sits at a higher level than its own child window, which it
+// would cover. Activating the app does that to a dialog opened from a wxWindowDisabler one: wx recorded the
+// modal level AppKit had given the latter as its own, and restores it, but puts its child back at the normal level.
+void sync_child_window_levels(void * window);
 // Turns AppKit's window open and close animations off while the screens sleep. Called once, at startup.
 void pause_window_animations_while_screens_sleep();
 void initGestures(void * view,  wxEvtHandler * handler);
