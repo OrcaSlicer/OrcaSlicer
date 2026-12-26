@@ -773,7 +773,7 @@ PresetBundle::PresetBundle()
     for (size_t i = 0; i < 1; ++i) {
         // The following ugly switch is to avoid printers.preset(0) to return the edited instance, as the 0th default is the current one.
         Preset &preset = this->printers.default_preset(i);
-        for (const char *key : {"printer_settings_id", "printer_model", "printer_variant", "thumbnails"}) preset.config.optptr(key, true);
+        for (const char *key : {"printer_settings_id", "printer_model", "printer_variant", "user_printer_model", "thumbnails"}) preset.config.optptr(key, true);
         //if (i == 0) {
             preset.config.optptr("default_print_profile", true);
             preset.config.option<ConfigOptionStrings>("default_filament_profile", true);
@@ -1403,6 +1403,25 @@ PresetBundle::LegacyUserFilamentPresetMigration PresetBundle::migrate_legacy_use
                 result.failed.push_back(legacy.preset);
     }
     filaments.apply_legacy_user_filament_presets(written);
+    return result;
+}
+
+PresetBundle::UserPrinterMigration PresetBundle::migrate_flat_user_printers(const std::vector<FlatUserPrinter> &flat_printers)
+{
+    UserPrinterMigration result;
+    const std::string    zip_path = data_dir() + "/printer_preset_migration_" +
+                                    Utils::time2str(Utils::TimeZone::utc, Utils::TimeFormat::iso8601Z) + "_backup.zip";
+    // Before the lock: zipping a large folder takes longer than a guard may be held.
+    if (!backup_user_folder_to_zip(zip_path))
+        return result;
+    result.backup = zip_path;
+    // One hold for every write, as migrate_legacy_user_filament_presets() takes it.
+    const std::string lock_path = user_presets_lock_path();
+    InstanceLock      instance_lock(lock_path);
+    if (!lock_path.empty() && !instance_lock.locked())
+        return result;
+    result.locked = true;
+    result.failed = printers.convert_flat_user_printers(flat_printers);
     return result;
 }
 
@@ -3496,17 +3515,23 @@ void PresetBundle::remove_users_preset(AppConfig &config, std::map<std::string, 
     std::string preset_folder_user_id = config.get("preset_folder");
     std::string printer_selected_preset_name = printers.get_selected_preset().name;
     bool need_reset_printer_preset = false;
+    // Orca: a user printer whose last nozzle size is removed goes with it.
+    std::set<std::string> user_printer_models;
     for (auto it = printers.begin(); it != printers.end();) {
         if (it->is_user() && it->user_id.compare(preset_folder_user_id) == 0 && check_removed(*it)) {
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(":printers erase %1%, type %2%， user_id %3%") % it->name % Preset::get_type_string(it->type) % it->user_id;
             if (it->name == printer_selected_preset_name)
                 need_reset_printer_preset = true;
+            user_printer_models.insert(it->user_printer_model());
             it = printers.erase(it);
         }
         else {
             it++;
         }
     }
+
+    for (const std::string &model_name : user_printer_models)
+        printers.delete_unused_user_printer_model(model_name);
 
     if (need_reset_printer_preset) {
         std::string default_printer_model = ORCA_DEFAULT_PRINTER_MODEL;
@@ -4618,6 +4643,144 @@ void PresetBundle::export_selections(AppConfig &config)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": printer %1%, print %2%, filaments[0] %3% ")%printers.get_selected_preset_name() % prints.get_selected_preset_name() %filament_presets[0];
 }
 
+int PresetBundle::rename_user_printer_model(const std::string &old_model, const std::string &new_model, AppConfig &config)
+{
+    // The printer and its presets first; what refers to those presets by name follows.
+    std::vector<std::pair<std::string, std::string>> renames;
+    const int n = printers.rename_user_printer_model(old_model, new_model, &renames);
+    if (n == 0 || renames.empty())
+        return n;
+
+    std::map<std::string, std::string> name_map;
+    for (const auto &r : renames)
+        name_map.emplace(r.first, r.second);
+
+    // (1) App-config per-printer settings are keyed by preset name: move each submap old->new so the
+    // renamed printer keeps its remembered process/filament pairing, bed type, colors, etc.; repoint the
+    // submap's self-referential printer-name field and the last-selected-printer key.
+    for (const auto &r : renames) {
+        config.rename_printer_settings(r.first, r.second);
+        if (config.has_printer_settings(r.second))
+            config.set_printer_setting(r.second, PRESET_PRINTER_NAME, r.second);
+    }
+    if (config.has("presets", PRESET_PRINTER_NAME)) {
+        auto it = name_map.find(config.get("presets", PRESET_PRINTER_NAME));
+        if (it != name_map.end())
+            config.set("presets", PRESET_PRINTER_NAME, it->second);
+    }
+
+    // (2) A user filament/process preset may list a renamed printer by name in compatible_printers;
+    // rewrite those old->new so it stays compatible (system/library presets match via the parent-inherits
+    // clause and need no change). Re-save each changed preset as a diff vs its parent.
+    auto fixup = [&](PresetCollection &coll) {
+        for (Preset &preset : coll) {
+            if (!preset.is_user())
+                continue;
+            auto *cp = dynamic_cast<ConfigOptionStrings*>(preset.config.option("compatible_printers"));
+            if (cp == nullptr || cp->values.empty())
+                continue;
+            bool changed = false;
+            for (std::string &v : cp->values) {
+                auto it = name_map.find(v);
+                if (it != name_map.end()) { v = it->second; changed = true; }
+            }
+            if (!changed)
+                continue;
+            // Save the compatible_printers change in place (preset.file is the path it was loaded from);
+            // its name is unchanged, so no rename/re-sort is needed.
+            const std::string inherits = Preset::inherits(preset.config);
+            Preset *parent = inherits.empty() ? nullptr : coll.find_preset(inherits, false, true);
+            preset.save(parent ? &parent->config : nullptr);
+        }
+    };
+    fixup(prints);
+    fixup(filaments);
+
+    // (3) Dependent user process/filament presets often carry the printer preset name in their OWN
+    // name ("0.20mm Standard @<printer>"). Rename those too, so their labels don't keep showing the
+    // old printer name. Same two-pass batch as the printer rename: collect targets + parents while
+    // the deque is still sorted, then rename and re-sort once.
+    auto rename_dependents = [&](PresetCollection &coll) {
+        struct Item { Preset *preset; const DynamicPrintConfig *parent; std::string target; };
+        std::vector<Item>     items;
+        std::set<std::string> claimed;
+        const std::string sel_old = coll.get_selected_preset_name();
+        std::string       sel_new = sel_old;
+        for (Preset &preset : coll) {
+            if (!preset.is_user())
+                continue;
+            std::string target = preset.name;
+            for (const auto &r : renames) {
+                const std::string tag = "@" + r.first;
+                const size_t      pos = target.find(tag);
+                if (pos != std::string::npos) {
+                    target.replace(pos, tag.size(), "@" + r.second);
+                    break;
+                }
+            }
+            if (target == preset.name)
+                continue;
+            auto taken = [&](const std::string &t) {
+                if (claimed.count(t)) return true;
+                const Preset *e = coll.find_preset(t, false);
+                return e != nullptr && e->name != preset.name;
+            };
+            if (taken(target)) {
+                const std::string base = target;
+                int m = 2;
+                while (taken(base + " (" + std::to_string(m) + ")")) ++m;
+                target = base + " (" + std::to_string(m) + ")";
+            }
+            claimed.insert(target);
+            const std::string inherits = Preset::inherits(preset.config);
+            Preset *parent = inherits.empty() ? nullptr : coll.find_preset(inherits, false, true);
+            items.push_back({ &preset, parent ? &parent->config : nullptr, std::move(target) });
+        }
+        std::map<std::string, std::string> renamed;
+        for (Item &it : items) {
+            const std::string old_name = it.preset->name;
+            if (coll.rename_user_preset_files(*it.preset, it.target, it.parent)) {
+                renamed.emplace(old_name, it.target);
+                if (sel_old == old_name) sel_new = it.target;
+            }
+        }
+        if (!renamed.empty())
+            coll.resort_after_rename(sel_new);
+        return renamed;
+    };
+    const std::map<std::string, std::string> print_renames    = rename_dependents(prints);
+    const std::map<std::string, std::string> filament_renames = rename_dependents(filaments);
+
+    // (4) Repoint references to the renamed dependents: the per-slot filament selections and the
+    // remembered per-printer process/filament pairing in app-config (stored under the printer's — now
+    // new — name as PRESET_PRINT_NAME / PRESET_FILAMENT_NAME / "filament_NN" keys).
+    for (std::string &f : filament_presets) {
+        auto it = filament_renames.find(f);
+        if (it != filament_renames.end()) f = it->second;
+    }
+    if (!print_renames.empty() || !filament_renames.empty()) {
+        for (const auto &r : renames) {
+            if (!config.has_printer_settings(r.second))
+                continue;
+            auto repoint = [&](const std::string &key, const std::map<std::string, std::string> &map) {
+                auto it = map.find(config.get_printer_setting(r.second, key));
+                if (it != map.end()) config.set_printer_setting(r.second, key, it->second);
+            };
+            repoint(PRESET_PRINT_NAME, print_renames);
+            repoint(PRESET_FILAMENT_NAME, filament_renames);
+            for (unsigned i = 1; i < 64; ++i) {
+                char key[64];
+                sprintf(key, "filament_%02u", i);
+                if (config.get_printer_setting(r.second, key).empty())
+                    break;
+                repoint(key, filament_renames);
+            }
+        }
+    }
+
+    return n;
+}
+
 void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
 {
     unsigned old_filament_count = this->filament_presets.size();
@@ -5633,6 +5796,29 @@ bool PresetBundle::check_filament_temp_equation_by_printer_type_and_nozzle_for_m
 
 Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std::string printer_variant)
 {
+    // Orca: a nozzle change on a user printer stays among that printer's own nozzle sizes, and never
+    // falls back to a preset of another printer.
+    if (const std::string user_model = printers.get_selected_preset().user_printer_model();
+        printer_model.empty() && !printer_variant.empty() && !user_model.empty()) {
+        for (Preset &preset : printers.m_presets)
+            if (preset.user_printer_model() == user_model && preset.config.opt_string("printer_variant") == printer_variant)
+                return &preset;
+        return nullptr;
+    }
+    // Orca: a user printer picked by its name is opened at the selected nozzle size when it has that
+    // size, at its first one otherwise.
+    if (printers.find_user_printer_model(printer_model) != nullptr) {
+        const std::string wanted = printer_variant.empty() ? printers.get_selected_preset().config.opt_string("printer_variant") : printer_variant;
+        Preset           *first  = nullptr;
+        for (Preset &preset : printers.m_presets)
+            if (preset.user_printer_model() == printer_model) {
+                if (preset.config.opt_string("printer_variant") == wanted)
+                    return &preset;
+                if (first == nullptr)
+                    first = &preset;
+            }
+        return first;
+    }
     if (printer_model.empty())
         printer_model = printers.get_selected_preset().config.opt_string("printer_model");
     if (printer_model.empty()) // ORCA ensure a compatible model exist. fixes switches to blank preset if preset has no inherited value
@@ -5665,6 +5851,34 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
     return printer_presets.begin()->second;
 }
 
+std::vector<std::pair<std::string, std::string>> PresetBundle::user_printer_nozzles(const std::string &model_name) const
+{
+    const std::vector<const Preset*> presets = printers.user_printer_variants(model_name);
+    std::map<std::string, int>       presets_of_size;
+    for (const Preset *preset : presets)
+        ++presets_of_size[preset->config.opt_string("printer_variant")];
+
+    std::vector<std::pair<std::string, std::string>> nozzles;
+    std::map<std::string, int>                       presets_of_label;
+    for (const Preset *preset : presets) {
+        const std::string &size  = preset->config.opt_string("printer_variant");
+        std::string        label = size;
+        if (presets_of_size[size] > 1) {
+            label = boost::starts_with(preset->name, model_name + " ") ? preset->name.substr(model_name.size() + 1) : preset->name;
+            if (!boost::starts_with(label, size))
+                label = size + " " + label;
+        }
+        ++presets_of_label[label];
+        nozzles.emplace_back(std::move(label), preset->name);
+    }
+    // Two names that shorten to one label are listed whole.
+    for (auto &[label, name] : nozzles)
+        if (presets_of_label[label] > 1)
+            label = name;
+    std::sort(nozzles.begin(), nozzles.end());
+    return nozzles;
+}
+
 // ORCA: the variant a printer preset stands for where a nozzle is picked. A user preset that changed its nozzle
 // diameter keeps the printer_variant of the preset it is based on ("0.4" on a 0.8 copy of the 0.4 preset): it stands
 // for its nozzle. A system preset, a variant naming no diameter and nozzles of several diameters stay as they are.
@@ -5695,6 +5909,27 @@ std::string PresetBundle::printer_preset_variant(const Preset &preset)
 Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_variant)
 {
     const Preset      &selected      = printers.get_selected_preset();
+    // Orca: a user printer's nozzle sizes are its own presets, and a pick never leaves the printer for
+    // another user printer of the same system model. See docs/HLSD/user-printer-presets.md.
+    if (const std::string user_model = selected.user_printer_model(); !user_model.empty() && !printer_variant.empty()) {
+        // An entry of the printer's nozzle list names one preset.
+        for (const auto &[label, name] : this->user_printer_nozzles(user_model))
+            if (label == printer_variant)
+                return printers.find_preset(name, false, true);
+        // A size the printer has several presets of: the selected one, else the one named after the size, else
+        // the first.
+        const std::string selected_name = selected.name;
+        const std::string size_name     = printer_variant_preset_name(user_model, printer_variant);
+        Preset           *found         = nullptr;
+        for (Preset &preset : printers.m_presets)
+            if (preset.user_printer_model() == user_model && printer_preset_variant(preset) == printer_variant) {
+                if (preset.name == selected_name)
+                    return &preset;
+                if (found == nullptr || preset.name == size_name)
+                    found = &preset;
+            }
+        return found;
+    }
     const std::string &printer_model = selected.config.opt_string("printer_model");
     const auto         is_user       = [this](const Preset &preset) { return printers.get_preset_base(preset) != &preset; };
     std::map<std::string, Preset*> candidates;

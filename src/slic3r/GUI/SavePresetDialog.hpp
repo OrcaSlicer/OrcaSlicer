@@ -34,7 +34,9 @@ namespace GUI {
 enum class PresetNameStatus { Valid, Warning, Invalid };
 
 // ORCA Shared profile name validation for SavePresetDialog and PhysicalPrinterDialog.
-PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line);
+// `saved_as` is the name of the preset the save writes when that is not the typed name (a new printer is
+// typed by its name and saved as "<name> X.X nozzle"): the checks against an existing preset use it.
+PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line, const std::string &saved_as = {});
 
 // Where a preset saved under `name` goes when that is not the person's to choose: a preset that exists is
 // saved where it is (true: inside the project), and the dialog locks its choice to that. nullopt for a new
@@ -86,6 +88,8 @@ private:
         Preset::Type    m_type;
         ValidationType  m_valid_type;
         std::string		m_preset_name;
+        std::string     m_user_printer; // Orca: the user printer saved as a whole, empty when a preset is saved
+        std::string     m_nozzle_of;    // Orca: the user printer whose nozzle preset is saved, empty otherwise
 
         SavePresetDialog*   m_parent        {nullptr};
         wxStaticBitmap*     m_valid_bmp     {nullptr};

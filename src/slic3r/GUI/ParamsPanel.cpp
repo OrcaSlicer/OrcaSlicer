@@ -660,10 +660,7 @@ void ParamsPanel::set_active_tab(wxPanel* tab)
         //m_left_sizer->GetItem(t)->SetProportion(tab == t ? 1 : 0);
     }
     m_left_sizer->Layout();
-    if (auto dialog = dynamic_cast<wxDialog*>(GetParent())) {
-        wxString title = cur_tab->type() == Preset::TYPE_FILAMENT ? _L("Material settings") : _L("Printer settings");
-        dialog->SetTitle(title);
-    }
+    update_dialog_title();
 
     const wxString process_flow_ratio_reason = _L("The process flow ratio cannot be edited in this panel.");
     auto tab_print = dynamic_cast<Tab *>(m_tab_print);
@@ -674,6 +671,18 @@ void ParamsPanel::set_active_tab(wxPanel* tab)
         if (tab_print)
             tab_print->toggle_line("print_flow_ratio", false, -1, process_flow_ratio_reason);
     }
+}
+
+void ParamsPanel::update_dialog_title()
+{
+    auto *dialog = dynamic_cast<wxDialog*>(GetParent());
+    auto *tab    = dynamic_cast<Tab*>(m_current_tab);
+    if (dialog == nullptr || tab == nullptr)
+        return;
+    const auto *printer_tab = dynamic_cast<const TabPrinter*>(tab);
+    const bool  nozzle      = printer_tab != nullptr && printer_tab->m_printer_technology == ptFFF &&
+                              printer_tab->edit_scope() == TabPrinter::EditScope::Nozzle;
+    dialog->SetTitle(tab->type() == Preset::TYPE_FILAMENT ? _L("Material settings") : nozzle ? _L("Nozzle settings") : _L("Printer settings"));
 }
 
 bool ParamsPanel::is_active_and_shown_tab(wxPanel* tab)

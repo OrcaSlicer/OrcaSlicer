@@ -132,6 +132,7 @@
 #include "UnsavedChangesDialog.hpp"
 #include "PublishSettingsDialog.hpp"
 #include "MsgDialog.hpp"
+#include "RenamePrinterModelDialog.hpp"
 #include "Notebook.hpp"
 #include "GUI_Factories.hpp"
 #include "NotificationManager.hpp"
@@ -3123,6 +3124,10 @@ wxMenu* MainFrame::generate_help_menu()
         _L("Bring back filament presets that a profile update removed from printers they were made for"),
         [](wxCommandEvent&) { wxGetApp().check_legacy_user_filament_presets(true); });
 
+    append_menu_item(helpMenu, wxID_ANY, _L("Convert Printer Presets"),
+        _L("Convert your printer presets to printers that keep the machine's settings once for all nozzle sizes"),
+        [](wxCommandEvent&) { wxGetApp().check_flat_user_printers(true); });
+
     helpMenu->AppendSeparator();
 
     // Troubleshoot center
@@ -5087,6 +5092,37 @@ void MainFrame::show_sync_dialog()
 {
     SimpleEvent* evt = new SimpleEvent(EVT_SYNC_CLOUD_PRESET);
     wxQueueEvent(this, evt);
+}
+
+// Orca: renames a user printer, picked in RenamePrinterModelDialog, which also checks the new name.
+void MainFrame::show_rename_printer_model_dialog()
+{
+    PresetBundle            &bundle = *wxGetApp().preset_bundle;
+    std::vector<std::string> models;
+    for (const auto &[name, model] : bundle.printers.user_printer_models())
+        models.push_back(name);
+    if (models.empty())
+        return;
+    // The presets are renamed as they are saved, without their unsaved changes.
+    for (Preset::Type type : {Preset::TYPE_PRINTER, Preset::TYPE_PRINT, Preset::TYPE_FILAMENT})
+        if (Tab *tab = wxGetApp().get_tab(type); tab->get_presets()->current_is_dirty()) {
+            if (!tab->may_discard_current_dirty_preset(nullptr, "", true))
+                return;
+            if (tab->get_presets()->current_is_dirty()) {
+                tab->get_presets()->discard_current_changes();
+                tab->load_current_preset();
+            }
+        }
+    RenamePrinterModelDialog dlg(this, models);
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+    if (bundle.rename_user_printer_model(dlg.get_selected_model(), dlg.get_new_name(), *wxGetApp().app_config) == 0)
+        return;
+    // The renamed presets are selected under their new names: take the edited copies from them.
+    bundle.printers.select_preset_by_name(bundle.printers.get_selected_preset().name, true);
+    bundle.prints.select_preset_by_name(bundle.prints.get_selected_preset().name, true);
+    bundle.filaments.select_preset_by_name(bundle.filaments.get_selected_preset().name, true);
+    update_side_preset_ui();
 }
 
 void MainFrame::update_side_preset_ui()

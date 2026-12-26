@@ -378,6 +378,8 @@ public:
 	ScalableButton* m_mode_icon = nullptr; // ORCA m_static_title replacement
     wxSizer *       m_variant_sizer   = nullptr;
     MultiSwitchButton *  m_extruder_switch = nullptr;
+    // Orca: the Printer / Nozzle switch of the Printer settings tab.
+    SwitchButton *       m_edit_scope_switch = nullptr;
     MultiSwitchButton *  m_variant_combo   = nullptr;
     ScalableButton *m_extruder_sync   = nullptr;
 	wxPanel *       m_extruder_sync_box  = nullptr;
@@ -542,6 +544,12 @@ public:
 	virtual void	init_options_list();
 	std::string	options_list_storage_key(const std::string& opt_key) const;
     virtual void    update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options) {}
+    // Orca: whether the values a preset with a user printer model is compared with, for the marks of
+    // changed settings and the revert arrow, include that model's.
+    virtual bool    compare_under_user_model() const { return true; }
+    // Orca: the config a setting is edited in: the edited preset, or while a user printer is edited as a whole
+    // the printer-wide values of what the selected nozzle size sets itself.
+    DynamicPrintConfig& edited_config_of(const std::string& opt_key);
 	void			load_initial_data();
 	void			update_dirty();
 	//BBS update plater presets if update_plater_presets = true
@@ -716,6 +724,10 @@ void update_multimaterial_pages();
 // The unsaved changes of `presets`' edited preset that UnsavedChangesDialog lists, all of which its Transfer moves:
 // the changed options (key#index for one entry of a vector) that a settings page shows in the current mode.
 std::vector<std::string> listed_dirty_options(const PresetCollection& presets);
+
+// Orca: the name of what an edit of `presets`' edited preset changes: the user printer when the Printer tab edits it
+// as a whole, or the preset.
+std::string edited_preset_display_name(const PresetCollection& presets);
 
 class TabPrint : public Tab
 {
@@ -892,6 +904,23 @@ private:
 
     IMEXModesCtrl*      m_imex_modes_ctrl               {nullptr};
     ::Label*            m_lane_feeds_summary            {nullptr};
+public:
+    // Orca: what an edit of a user printer applies to. Printer: every nozzle size, saved to the
+    // printer's model. Nozzle: the selected nozzle size, saved to its preset. A printer preset without
+    // a user printer model is edited the same way in both. See docs/HLSD/user-printer-presets.md.
+    enum class EditScope { Printer, Nozzle };
+    // False when unsaved edits made in the other scope were kept by cancelling the question about them.
+    bool        set_edit_scope(EditScope scope);
+    EditScope   edit_scope() const { return m_edit_scope; }
+    bool        compare_under_user_model() const override { return m_edit_scope == EditScope::Nozzle; }
+    // The user printer the tab edits as a whole, empty when it edits a preset.
+    std::string user_printer_in_scope() const;
+private:
+    EditScope                m_edit_scope = EditScope::Nozzle;
+    std::vector<std::string> m_nozzle_locked_options;
+    void        lock_nozzle_options();
+    void        unlock_nozzle_options();
+    void        update_edit_scope_ui();
 public:
 	ScalableButton*	m_reset_to_filament_color = nullptr;
 

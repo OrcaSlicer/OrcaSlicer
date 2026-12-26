@@ -1127,6 +1127,12 @@ void ConfigOptionsGroup::refresh()
         custom_ctrl->Refresh();
 }
 
+const DynamicPrintConfig& ConfigOptionsGroup::option_config(const t_config_option_key& opt_key) const
+{
+    const DynamicPrintConfig* config = m_get_option_config ? m_get_option_config(opt_key) : nullptr;
+    return config != nullptr ? *config : *m_config;
+}
+
 boost::any ConfigOptionsGroup::config_value(const std::string& opt_key, int opt_index, bool deserialize)
 {
     if (opt_key == "bed_type")
@@ -1139,10 +1145,10 @@ boost::any ConfigOptionsGroup::config_value(const std::string& opt_key, int opt_
         if (opt_index != -1)
             throw Slic3r::OutOfRange("Can't deserialize option indexed value");
         // 		return join(';', m_config->get(opt_key)});
-        return get_config_value(*m_config, opt_key);
+        return get_config_value(option_config(opt_key), opt_key);
     } else {
         //		return opt_index == -1 ? m_config->get(opt_key) : m_config->get_at(opt_key, opt_index);
-        return get_config_value(*m_config, opt_key, opt_index);
+        return get_config_value(option_config(opt_key), opt_key, opt_index);
     }
 }
 
@@ -1417,7 +1423,7 @@ bool ConfigOptionsGroup::commit_config_value(const t_config_option_key& opt_key,
     if (opt_id.empty())
         return false;
 
-    on_change_OG(opt_id, get_config_value2(*m_config, opt_key, opt_index));
+    on_change_OG(opt_id, get_config_value2(option_config(opt_key), opt_key, opt_index));
     return true;
 }
 
@@ -1446,11 +1452,11 @@ std::pair<OG_CustomCtrl*, bool*> ConfigOptionsGroup::get_custom_ctrl_with_blinki
     return {nullptr, nullptr};
 }
 
-// Change an option on m_config, possibly call ModelConfig::touch().
+// Change an option on its config, possibly call ModelConfig::touch().
 void ConfigOptionsGroup::change_opt_value(const t_config_option_key& opt_key, const boost::any& value, int opt_index /*= 0*/)
 
 {
-    Slic3r::GUI::change_opt_value(const_cast<DynamicPrintConfig&>(*m_config), opt_key, value, opt_index);
+    Slic3r::GUI::change_opt_value(const_cast<DynamicPrintConfig&>(option_config(opt_key)), opt_key, value, opt_index);
     if (m_modelconfig)
         m_modelconfig->touch();
 }

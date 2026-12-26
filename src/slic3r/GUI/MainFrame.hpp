@@ -442,6 +442,8 @@ public:
     //BBS
     void        show_sync_dialog();
     void        update_side_preset_ui();
+    // Orca: asks for a user printer and its new name, and renames it.
+    void        show_rename_printer_model_dialog();
     void        on_select_default_preset(SimpleEvent& evt);
 
     bool        is_loaded() const { return m_loaded; }

@@ -655,7 +655,7 @@ ConfigTarget resolve_target(const json& args, bool for_write)
     t.config = &t.preset->config;
     if (t.type == Preset::TYPE_PRINTER) {
         // The nozzle flow type of each extruder, which its card in the sidebar picks and the project holds.
-        auto printer = std::make_shared<DynamicPrintConfig>(t.preset->config);
+        auto printer = std::make_shared<DynamicPrintConfig>(collection(t.type).edited_config_in_scope());
         if (const ConfigOption* volumes = bundle.project_config.option("nozzle_volume_type"))
             printer->set_key_value("nozzle_volume_type", volumes->clone());
         t.owned  = printer;
@@ -1475,7 +1475,7 @@ json unsaved_changes()
         if (!presets.current_is_dirty())
             continue;
         const std::vector<std::string>& options = preset_options(presets.type());
-        const DynamicPrintConfig&       config  = presets.get_edited_preset().config;
+        const DynamicPrintConfig        config  = presets.edited_config_in_scope();
         json                            changes = json::object();
         for (const std::string& id : presets.current_dirty_options(true)) {
             const auto [key, index] = option_entry(id);
@@ -1492,7 +1492,7 @@ json unsaved_changes_outcome(const json& before)
 {
     json discarded = json::object();
     for (auto it = before.begin(); it != before.end(); ++it)
-        if (json keys = discarded_changes(it.value()["changes"], collection(preset_type(it.key())).get_edited_preset().config); !keys.empty())
+        if (json keys = discarded_changes(it.value()["changes"], collection(preset_type(it.key())).edited_config_in_scope()); !keys.empty())
             discarded[it.key()] = {{"name", it.value()["name"]}, {"keys", std::move(keys)}};
     json       modified = json::object();
     const json after    = unsaved_changes();
@@ -1911,8 +1911,14 @@ json read_target(const json& args, const ConfigTarget& t, bool listing)
     };
     json out;
     if (compare) {
-        const Preset& other = compare_preset(t, arg_string(args, "compare"));
-        json          items = preset_diff(*t.preset, other, known);
+        Preset left = *t.preset, other = compare_preset(t, arg_string(args, "compare"));
+        // The edited printer as its tab shows it: a user printer edited as a whole with the printer's values.
+        if (t.edited) {
+            left.config = collection(t.type).edited_config_in_scope();
+            if (arg_string(args, "compare") == ":saved")
+                other.config = collection(t.type).selected_config_in_scope();
+        }
+        json items = preset_diff(left, other, known);
         if (meta)
             for (json& item : items)
                 add_meta(item, item["key"].get<std::string>());
@@ -2009,6 +2015,33 @@ json list_setting_pages(const json& args)
     return settings_pages(setting_places(listed.first.type), keys);
 }
 
+// Puts the Printer settings in the scope the call names, as their Nozzle/Printer switch does (default nozzle): a
+// user printer's edits go to all of its nozzle sizes or to the selected one (docs/HLSD/user-printer-presets.md).
+// Unsaved edits belong to the scope they were made in, so the other scope is refused while they are there. True
+// for the printer scope.
+bool set_printer_scope(const json& args, Preset::Type type)
+{
+    if (type != Preset::TYPE_PRINTER) {
+        if (args.contains("scope"))
+            throw ToolFailure("scope is for type printer: a user printer's settings for all of its nozzle sizes or for one");
+        return false;
+    }
+    const bool printer = arg_string(args, "scope", "nozzle") == "printer";
+    auto*      tab     = dynamic_cast<TabPrinter*>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
+    if (tab == nullptr)
+        throw ToolFailure("The settings tab is not available");
+    const auto wanted = printer ? TabPrinter::EditScope::Printer : TabPrinter::EditScope::Nozzle;
+    if (tab->edit_scope() == wanted)
+        return printer;
+    const PresetCollection& presets = collection(type);
+    if (presets.current_is_dirty() && !presets.get_selected_preset().user_printer_model().empty())
+        throw ToolFailure(std::string("The printer has unsaved changes made with scope ") + (printer ? "nozzle" : "printer") +
+                          "; preset_save them with that scope, or settings_set {reset_all: true} first");
+    if (!tab->set_edit_scope(wanted))
+        throw ToolFailure("The scope was not changed");
+    return printer;
+}
+
 } // namespace
 
 std::string settings_request_error(const json& args, bool writes)
@@ -2058,6 +2091,8 @@ void register_preset_tools(CommandCatalog& catalog)
     // The settings tools' type and target, as the Process panel's Global and Objects rows choose them.
     const json type_prop        = enum_prop({"printer", "process", "filament"}, "Which settings: the printer, process or filament "
                                                                                  "preset being edited.");
+    const json scope_prop       = enum_prop({"nozzle", "printer"}, "Type printer, for a user printer: the selected nozzle size "
+                                                                       "(default) or the printer, all of its nozzle sizes.");
     const json target_prop      = enum_prop({"global", "object", "part", "height_range"},
                                             "Where they apply: global (default), the type's preset; object, part or `height_range`, "
                                             "the overrides an object, one of its parts or modifiers, or one of its height ranges "
@@ -2177,9 +2212,17 @@ void register_preset_tools(CommandCatalog& catalog)
         "overwrite (pass it in replays and scripts meant to be rerun). Reply: saved, selected, user, project, inherits, "
         "`filament_slots`. A "
         "temperature warning or an unsaved-changes prompt makes it `blocked_by_dialog`. To keep only some edits, `settings_set "
-        "{reset_all: true, values}` first.",
+        "{reset_all: true, values}` first.\n"
+        "- Type printer: a user printer keeps the settings of the machine once for all of its nozzle sizes, and each "
+        "size's in a preset. `scope` says which the edits are saved to and which `name` names: nozzle (default) the "
+        "selected size's preset, printer the printer. A new name with printer makes a new printer, whose preset is "
+        "\"<name> <size> nozzle\"; refused when a printer of that name exists. A new name with nozzle makes, on a user "
+        "printer, another preset of that size in the same printer, and on any other printer a new printer: its preset "
+        "has that name and the printer the name without a trailing \"<size> nozzle\". The reply's `saved` is the preset, with the "
+        "`printer` and the `scope`.",
         object_schema({{"type", enum_prop({"printer", "process", "filament"}, "Preset category.")},
-                       {"name", prop("string", "Name to save under.")},
+                       {"name", prop("string", "Name to save under; with scope printer, the printer's.")},
+                       {"scope", scope_prop},
                        {"filament_slot", {{"type", "integer"}, {"minimum", 1}, {"description", "Filament slot, 1-based."}}},
                        {"inside_project", prop("boolean", "Keep it inside the project, not as a user preset. Default: where the "
                                                           "edited preset is. A preset of that name stays where it is.")},
@@ -2202,17 +2245,27 @@ void register_preset_tools(CommandCatalog& catalog)
                 // The filament tab edits one slot's preset; edit this slot's, as settings_set does.
                 if (type == Preset::TYPE_FILAMENT)
                     resolve_target({{"type", "filament"}, {"filament_slot", arg_int(args, "filament_slot", 1)}}, true);
+                const bool        printer_scope  = set_printer_scope(args, type);
                 PresetCollection& presets        = collection(type);
                 const bool        inside_project = save_preset_inside_project(presets, name, args);
+                const std::string edited         = presets.get_selected_preset_name();
+                // The selected printer's own name saves to it, as its preset's name does for the tab.
+                const bool to_own_printer = printer_scope && name == presets.get_selected_preset().user_printer_model();
                 // With the name given, the tab saves without opening the dialog.
-                if (!tab->save_preset(name, detach, inside_project))
-                    throw ToolFailure("Saving was cancelled");
-                // After the save, so a cancelled save leaves the physical printer alone.
-                if (type == Preset::TYPE_PRINTER)
-                    SavePresetDialog::update_physical_printers(SavePresetDialog::ChangePreset, name);
+                if (!tab->save_preset(to_own_printer ? edited : name, detach, inside_project))
+                    throw ToolFailure(type == Preset::TYPE_PRINTER && !to_own_printer && name != edited ?
+                                          "Saving was cancelled: a new name makes a new printer, and a printer of that name may exist" :
+                                          "Saving was cancelled");
+                // A printer saved under a new name is a new user printer of that name, and its preset, which the
+                // save selects, is named after it and its nozzle size.
                 const Preset* saved = presets.find_preset(name, false);
+                if (const Preset& selected = presets.get_selected_preset(); saved == nullptr && printer_scope && selected.user_printer_model() == name)
+                    saved = &selected;
                 if (saved == nullptr)
                     throw ToolFailure("The preset was not saved");
+                // After the save, so a cancelled save leaves the physical printer alone.
+                if (type == Preset::TYPE_PRINTER)
+                    SavePresetDialog::update_physical_printers(SavePresetDialog::ChangePreset, saved->name);
                 json out{{"saved", saved->name},
                          {"type", arg_string(args, "type")},
                          {"user", saved->is_user()},
@@ -2222,6 +2275,10 @@ void register_preset_tools(CommandCatalog& catalog)
                     out["inherits"] = saved->inherits();
                 if (type == Preset::TYPE_FILAMENT)
                     out["filament_slots"] = filament_slots(saved->name);
+                if (!saved->user_printer_model().empty()) {
+                    out["printer"] = saved->user_printer_model();
+                    out["scope"]   = printer_scope ? "printer" : "nozzle";
+                }
                 return out;
             });
             settle(ctx);
@@ -2240,9 +2297,12 @@ void register_preset_tools(CommandCatalog& catalog)
         "deleted with it. Refused: system, default and bundle presets, presets others inherit from, another preset while "
         "the edited one of its type has unsaved changes. Deleting a selected printer or process can "
         "ask about other presets' unsaved changes (`blocked_by_dialog`). Reply: deleted, selected, filaments (per slot), "
-        "attached, and discarded/modified as `preset_select`'s.",
+        "attached, and discarded/modified as `preset_select`'s. With `scope` printer, a user printer is deleted whole: the "
+        "preset named and the presets of its other nozzle sizes (`deleted_with`); with nozzle (default) the one preset, "
+        "and the printer with its last.",
         object_schema({{"type", enum_prop({"printer", "process", "filament"}, "Preset category.")},
                        {"name", prop("string", "Preset name as `preset_list` shows it.")},
+                       {"scope", scope_prop},
                        {"delete_attached", prop("boolean", "A custom printer with process or filament presets made for it alone is "
                                                            "refused without this: they are deleted with it, as the GUI "
                                                            "deletes them.")}},
@@ -2262,6 +2322,12 @@ void register_preset_tools(CommandCatalog& catalog)
                                                                     bundle.filaments);
                 const std::string selected = presets.get_selected_preset_name();
                 const json        before   = unsaved_changes();
+                // The other nozzle sizes a user printer deleted whole takes with it.
+                json deleted_with = json::array();
+                if (name == selected && set_printer_scope(args, type))
+                    for (const Preset* variant : bundle.printers.user_printer_variants(presets.get_selected_preset().user_printer_model()))
+                        if (variant->name != name)
+                            deleted_with.push_back(variant->name);
                 if (name == selected) {
                     // With a physical printer selected, the tab's Delete only takes the preset off that printer.
                     if (TabPresetComboBox* combo = tab->get_combo_box(); type == Preset::TYPE_PRINTER && combo != nullptr && combo->is_selected_physical_printer())
@@ -2297,6 +2363,8 @@ void register_preset_tools(CommandCatalog& catalog)
                          {"filaments", bundle.filament_presets}};
                 if (!attached.empty())
                     out["attached"] = attached;
+                if (!deleted_with.empty())
+                    out["deleted_with"] = deleted_with;
                 out.update(unsaved_changes_outcome(before));
                 return out;
             });
@@ -2427,7 +2495,9 @@ void register_preset_tools(CommandCatalog& catalog)
         "variant of the printer model selects that variant's preset, as the sidebar's nozzle diameter does, with only "
         "`nozzle_volume_type` beside it (other keys go in a second call); a flow type the new preset's nozzle card does not "
         "offer is refused with those it does. The switch asks about the printer's unsaved changes (`blocked_by_dialog`) "
-        "unless `reset_all` discards them first, which stays if the switch is not made.\n"
+        "unless `reset_all` discards them first, which stays if the switch is not made. For a user printer, `scope` "
+        "printer makes the values ones for all of its nozzle sizes, which `preset_save` with the same scope saves; the "
+        "selected size keeps its own value of a setting it sets itself. Unsaved changes of one scope refuse a call in the other.\n"
         "- Target object, part or `height_range`: overrides of the keys its row offers in Prepare (`settings_list` type "
         "object or region), and `extruder`; a key it does not take is refused with where it is set. null removes one; a "
         "height range keeps its `layer_height`, checked against the printer's layer heights for the range's filament. "
@@ -2439,6 +2509,7 @@ void register_preset_tools(CommandCatalog& catalog)
         "{\"target\": {\"name\": \"<key>\", \"within\": \"Preferences\"}, \"value\": ...}`.",
         object_schema({{"type", type_prop},
                        {"target", target_prop},
+                       {"scope", scope_prop},
                        {"values", {{"type", "object"}, {"description", "`{key: value}`, or `{key: {index, value}}` for one entry"}}},
                        {"reset_all", prop("boolean", "Target global: discard the unsaved changes before applying values.")},
                        {"reset_to", enum_prop({"saved", "parent"}, "Target global: what a null value takes a key back to: the "
@@ -2465,19 +2536,37 @@ void register_preset_tools(CommandCatalog& catalog)
                 throw ToolFailure("reset_to applies to the keys given as null");
             json result = ctx.run_ui([&]() -> json {
                 ui_plater();
-                const ConfigTarget t = resolve_target(args, true);
+                ConfigTarget t = resolve_target(args, true);
                 if ((reset_all || args.contains("reset_to")) && t.object != nullptr)
                     throw ToolFailure(std::string(reset_all ? "reset_all" : "reset_to") + " is for a type's preset; on a target a null value removes an override");
                 // What a null value takes a preset's key back to: its saved value, as the key's undo arrow does,
                 // or the parent's, as its lock icon does.
-                const Preset* reference = t.object != nullptr ? nullptr :
-                                          arg_string(args, "reset_to", "saved") == "parent" ? &compare_preset(t, ":parent") :
-                                                                                               &collection(t.type).get_selected_preset();
+                const bool printer_scope = t.type == Preset::TYPE_PRINTER && arg_string(args, "scope", "nozzle") == "printer";
+                // Of a user printer edited as a whole, the printer's values of what the selected nozzle size sets itself.
+                const DynamicPrintConfig printer_wide = printer_scope ? collection(t.type).selected_printer_wide_values() : DynamicPrintConfig();
+                std::optional<Preset>    saved, reference;
+                if (t.object == nullptr) {
+                    saved = collection(t.type).get_selected_preset();
+                    saved->config.apply(printer_wide);
+                    reference = arg_string(args, "reset_to", "saved") == "parent" ? compare_preset(t, ":parent") : *saved;
+                }
+                // The scope of a user printer the values are for; with reset_all, set once the edits are discarded.
+                if (!reset_all || t.type != Preset::TYPE_PRINTER)
+                    set_printer_scope(args, t.type);
+                // The scope decides which values the edited printer has.
+                if (t.type == Preset::TYPE_PRINTER)
+                    t = resolve_target(args, true);
+                // In the printer scope, what the tab locks: the values that go with the selected nozzle size alone.
+                if (printer_scope)
+                    for (const std::string& key : collection(t.type).selected_own_options_over_user_model())
+                        if (values_in.contains(key) && !printer_wide.has(key))
+                            throw ToolFailure(key + " is set for the selected nozzle size, which keeps its own value; change it "
+                                                    "with scope nozzle");
                 const DynamicPrintConfig before = *t.config;
                 if (t.type == Preset::TYPE_PRINTER && t.object == nullptr && values_in.contains("extruders_count"))
                     return set_extruders_count(args, before);
                 // A preset's value is checked against what it will replace: after reset_all, the saved preset.
-                const DynamicPrintConfig&                        basis = reset_all ? collection(t.type).get_selected_preset().config : *t.config;
+                const DynamicPrintConfig&                        basis = reset_all ? saved->config : *t.config;
                 const auto                                       extruders = printer_extruders();
                 std::vector<std::pair<std::string, std::string>> values;
                 std::vector<std::string>                         removals;
@@ -2493,7 +2582,7 @@ void register_preset_tools(CommandCatalog& catalog)
                     // A height range's row shows its layer height, which it always has.
                     if (it.value().is_null() && t.range && it.key() == "layer_height")
                         throw ToolFailure("A height range keeps its layer_height; give it another value");
-                    if (it.value().is_null() && reference != nullptr) {
+                    if (it.value().is_null() && reference) {
                         if (!reference->config.has(it.key()))
                             throw ToolFailure("\"" + reference->name + "\" has no " + it.key());
                         values.emplace_back(it.key(), reference->config.opt_serialize(it.key()));
@@ -2529,6 +2618,7 @@ void register_preset_tools(CommandCatalog& catalog)
                     if (reset_all) {
                         reverted = collection(t.type).current_dirty_options();
                         tab->on_roll_back_value();
+                        set_printer_scope(args, t.type);
                     }
                     if (t.type == Preset::TYPE_PRINTER)
                         pick_nozzles(nozzles, reset_all && !reverted.empty());

@@ -340,6 +340,9 @@ protected:
 
 class ConfigOptionsGroup: public OptionsGroup {
 public:
+    // Orca: another config than m_config an option is edited in, null for none. Set by a settings tab.
+    std::function<DynamicPrintConfig*(const t_config_option_key& opt_key)> m_get_option_config{ nullptr };
+
 	ConfigOptionsGroup(	wxWindow* parent, const wxString& title, const wxString& icon, DynamicPrintConfig* config = nullptr,
 						bool is_tab_opt = false, column_t extra_clmn = nullptr) :
 		OptionsGroup(parent, title, icon, is_tab_opt, extra_clmn), m_config(config) {}
@@ -421,7 +424,9 @@ protected:
     wxString                    m_config_category;
     int                         m_config_type;
 
-    // Change an option on m_config, possibly call ModelConfig::touch().
+    // The config an option is read from and written to: m_config, unless m_get_option_config gives another.
+    const DynamicPrintConfig& option_config(const t_config_option_key& opt_key) const;
+    // Change an option on its config, possibly call ModelConfig::touch().
 	void 	change_opt_value(const t_config_option_key& opt_key, const boost::any& value, int opt_index = 0);
 };
 

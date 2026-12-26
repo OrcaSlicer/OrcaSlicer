@@ -400,6 +400,8 @@ private:
     bool                 m_user_preset_pull_pending {false}; // set when a sync thread starts, cleared once its pull is applied; a failed pull or a stopped sync leaves it set
     bool                 m_legacy_filament_check_due {false}; // the startup check waits for that pull
     bool                 m_legacy_filament_check_running {false}; // a check is in progress, its dialog may be open
+    bool                 m_flat_user_printer_check_due {false};     // as the two above, for check_flat_user_printers()
+    bool                 m_flat_user_printer_check_running {false};
     std::atomic<bool>    m_migration_retry_pending {false};
     bool             m_is_dark_mode{ false };
     bool             m_adding_script_handler { false };
@@ -685,6 +687,7 @@ public:
     // reminded; while the user presets sync with the cloud, it waits until they have been pulled. by_user also
     // reports when there is nothing to migrate.
     void            check_legacy_user_filament_presets(bool by_user);
+    void            check_flat_user_printers(bool by_user);
     bool            process_network_msg(std::string dev_id, std::string msg);
     void            set_skip_version(bool skip = true);
     void            no_new_version();

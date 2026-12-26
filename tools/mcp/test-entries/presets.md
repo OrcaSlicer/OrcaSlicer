@@ -12,7 +12,9 @@ what a setting is and where it lives (`settings_get`, `settings_list`); saving, 
 presets (`preset_save`, `settings_set`, `preset_delete`); the unsaved-changes prompt of a preset switch and of a new
 project, answered ahead (`preset_changes`) or in the dialog; the same selections through the plugin API's
 `orca.host.preset.process` and `.printer` `begin_update(name)`; a preset kept inside the project; exporting a
-filament with the Export Preset Bundle dialog and importing preset files (`preset_import`); a printer variant picked
+filament with the Export Preset Bundle dialog and importing preset files (`preset_import`); a user printer, whose
+settings are saved for all of its nozzle sizes or for one (`scope`), with a nozzle size added, the printer renamed,
+presets from before converted and each kind of delete; a printer variant picked
 by its nozzle diameter and the filament grouping of a printer with one extruder; a preference changed in its
 dialog; and that the presets selected, a user preset and an unsaved edit are what the G-code is sliced with. Then
 the Calibration menu's tests through `calibration_generate_test`, every test and method: the project each makes, the
@@ -47,7 +49,10 @@ setting Simple mode hides. Then, once, before the first scenario:
   this folder left: the filaments "MCP Test PLA", "MCP Test PLA 2", "MCP Test PETG", "MCP Export PLA", "MCP Imported
   PLA", "MCP Print PLA" and "MCP Calib PLA" (which keep and discard step 1 saves without `overwrite`, and a run that
   failed before its step 6 leaves), the processes "MCP Delete Child" and then "MCP Delete Base", and the printer "MCP
-  Test Printer", selected first since `preset_delete` takes only the selected printer. Then `start(client)` again.
+  Test Printer", selected first since `preset_delete` takes only the selected printer. Then, for the first listed
+  preset of each of the names "MCP Shop", "MCP Works" and "MCP Flat" followed by " 0.4 nozzle" or " 0.6 nozzle", a
+  `preset_select` of it and `preset_delete {type: printer, scope: printer}`, which takes the printer's other size
+  with it. Then `start(client)` again.
 
 The hidden presets, nozzle diameter and another extruder scenarios set `remember_printer_config` false after their start, and the next
 `start()` sets it back. With it on, a printer switch selects again the process and filaments the printer was
@@ -358,6 +363,43 @@ for one not listed. The selection stays `Klipper | Std | PLA` except in step 5.
 | 14 | `preset_import` of `imported_pla.json` with `on_conflict: "merge"` | refused, "on_conflict must be one of"; costs 25, 24 |
 | 15 | `preset_delete` of both | neither "MCP Export PLA" nor "MCP Imported PLA" is listed |
 
+**Scenario: a user printer and its nozzle sizes**
+
+A user printer keeps the machine's settings once for all of its nozzle sizes and each size's in a preset of its
+own ([user-printer-presets.md](../../../docs/HLSD/user-printer-presets.md)). `scope` on `settings_set`,
+`preset_save` and `preset_delete` is the Printer settings' Nozzle/Printer switch, and `preset_save`'s `name` names
+what the scope saves. With `remember_printer_config` off (see **Starts from**). `shop()` reads, for each of "MCP
+Shop 0.4 nozzle" and "MCP Shop 0.6 nozzle" that `listed(printer, query: "MCP Shop")` holds, `value(printer, key,
+preset: name)` of `machine_end_gcode`, `printable_height` and `user_printer_model`, written `end | height |
+printer`; the Klipper's own are "PRINT_END", "250" and "". The printer's selector is the `PlaterPresetComboBox`
+of `widget_list {target: main}` whose value is the printer's name, and the variant selector the `ComboBox` whose
+value is the nozzle size.
+
+| # | Step | Selection after | Also checked |
+|---|---|---|---|
+| 1 | `settings_set {type: printer, scope: printer, values: {machine_end_gcode: "; MCP END"}}`, then `preset_save {type: printer, scope: printer, name: "MCP Shop"}` | `MCP Shop 0.4 nozzle \| Std \| PLA` | save reply `saved` "MCP Shop 0.4 nozzle", `printer` "MCP Shop", `scope` "printer", `inherits` Klipper, `user` and `selected` true; `shop()` is 0.4: `; MCP END \| 250 \| MCP Shop`; the printer's selector reads "MCP Shop" and its options hold "MCP Shop" once and no "MCP Shop 0.4 nozzle" |
+| 2 | the variant selector set to "--Add nozzle --"; in Add nozzle size, a click on the checkbox "0.6 mm", then OK | `MCP Shop 0.6 nozzle \| Std \| PLA` | the dialog's message begins `Select the nozzle sizes to add to "MCP Shop":` and offers "0.2 mm", "0.6 mm" and "0.8 mm", not "0.4 mm"; no dialog is left; `shop()` is 0.4 as after 1 and 0.6: `; MCP END \| 250 \| MCP Shop`: the new size has the printer's end G-code, which no call gave it; its item in `listed` has `inherits` Klipper 0.6 and `nozzle` "0.6" |
+| 3 | `settings_set {type: printer, values: {nozzle_diameter: "0.4"}}` | `MCP Shop 0.4 nozzle \| Std \| PLA` | reply `applied` `nozzle_diameter` "0.4": the switch stays on the user printer, where the Klipper's own 0.4 has the same model and nozzle |
+| 4 | `settings_set {type: printer, values: {printable_height: 240}}`, then `preset_save {type: printer, name: "MCP Shop 0.4 nozzle"}` | as after 3 | save reply `saved` "MCP Shop 0.4 nozzle", `scope` "nozzle"; `shop()` is 0.4: `; MCP END \| 240 \| MCP Shop` and 0.6: `; MCP END \| 250 \| MCP Shop`: the other size keeps the Klipper's height |
+| 5 | `settings_set {type: printer, scope: printer, values: {printable_height: 222}}` | `MCP Shop 0.4 nozzle[printable_height "222"] \| Std \| PLA` | reply `applied` `printable_height` "222": the printer's own value of a setting the 0.4 sets itself; `shop()` as after 4 |
+| 6 | `settings_set {type: printer, scope: printer, values: {machine_end_gcode: "; MCP END 2"}}`, then `preset_save {type: printer, name: "MCP Shop 0.4 nozzle"}` | `MCP Shop 0.4 nozzle[machine_end_gcode "; MCP END 2", printable_height "222"] \| Std \| PLA` | the save is refused, "unsaved changes made with scope printer"; `shop()` as after 4 |
+| 7 | `preset_save {type: printer, scope: printer, name: "MCP Shop"}` | `MCP Shop 0.4 nozzle \| Std \| PLA` | reply `saved` "MCP Shop 0.4 nozzle", `scope` "printer"; `shop()` is 0.4: `; MCP END 2 \| 240 \| MCP Shop` and 0.6: `; MCP END 2 \| 222 \| MCP Shop`: both values reached the size that was not selected, and the 0.4's own height stayed |
+| 8 | `preset_select` of Klipper, then `preset_save {type: printer, scope: printer, name: "MCP Shop"}` | `Klipper \| Std \| PLA` | refused, "a printer of that name may exist"; `shop()` as after 7 |
+| 9 | `preset_select` of "MCP Shop 0.6 nozzle", which the selector lists as "MCP Shop" since 8; the printer's selector set to "--Rename printer --"; in Rename printer model, the text set to "MCP Works", then OK | `MCP Works 0.6 nozzle \| Std \| PLA` | the dialog's OK is disabled until the name changes; no dialog is left; `listed(printer, query: "MCP")` holds "MCP Works 0.4 nozzle" and "MCP Works 0.6 nozzle" and no "MCP Shop"; of each, `machine_end_gcode` reads "; MCP END 2" and `user_printer_model` "MCP Works", the 0.4's `printable_height` "240" and the 0.6's "222" |
+| 10 | `preset_delete {type: printer, name: "MCP Works 0.6 nozzle"}` | `MCP Works 0.4 nozzle \| Std \| PLA` | reply `deleted` "MCP Works 0.6 nozzle", `selected` "MCP Works 0.4 nozzle" (the selection stays on the printer, at a size it still has), no `deleted_with`; `listed(printer, query: "MCP")` holds "MCP Works 0.4 nozzle" alone, its `machine_end_gcode` still "; MCP END 2": one size's delete leaves the printer |
+| 11 | `preset_import` of `flat04.json` and of `flat06.json` | as after 10 | each reply `message` "Imported presets: MCP Flat 0.4 nozzle." and "... 0.6 nozzle."; both are listed with `user` true; `value(printer, user_printer_model, preset: "MCP Flat 0.4 nozzle")` is "" |
+| 12 | a click on the menu item Help > Convert Printer Presets, answered No | as after 10 | the call replies `blocked_by_dialog`; the one dialog is titled "Convert Printer Presets" with Yes and No, and its message ends "MCP Flat\n    MCP Flat 0.4 nozzle\n    MCP Flat 0.6 nozzle": the two presets as one printer, and no "MCP Works"; after No, no dialog is left and `user_printer_model` of "MCP Flat 0.4 nozzle" is still "" |
+| 13 | the same click, answered Yes, then OK | as after 10 | the second dialog's message begins "Your printer presets were converted." and names a file ending `_backup.zip`, which exists in `app_state.config_folder`; of "MCP Flat 0.4 nozzle", `machine_end_gcode` "; FLAT END", `printable_height` "230", `user_printer_model` "MCP Flat"; of "MCP Flat 0.6 nozzle", "; FLAT END", "235", "MCP Flat": each reads what its file gave it |
+| 14 | the same click, answered OK | as after 10 | the one dialog's message is "All your printer presets already belong to a printer." |
+| 15 | `preset_select` of "MCP Flat 0.4 nozzle", then `preset_delete {type: printer, scope: printer, name: "MCP Flat 0.4 nozzle"}` | `Klipper \| Std \| PLA` | reply `deleted` "MCP Flat 0.4 nozzle", `deleted_with` `["MCP Flat 0.6 nozzle"]`, `selected` Klipper; `listed(printer, query: "MCP Flat")` is empty |
+| 16 | `preset_select` of "MCP Works 0.4 nozzle", then `preset_delete` of it | `Klipper \| Std \| PLA` | reply `selected` Klipper; `listed(printer, query: "MCP")` is empty; the printer's selector's options hold no "MCP Works" |
+
+The test writes `flat04.json` and `flat06.json` into its own folder from the fixture
+`tests/fixtures/mcp_import_printer.json`, a user printer preset from before user printers: it inherits Klipper and
+sets `machine_end_gcode` "; FLAT END" and `printable_height` 230, and names no `user_printer_model`. The first is
+the fixture renamed "MCP Flat 0.4 nozzle" (`name` and `printer_settings_id`), the second renamed "MCP Flat 0.6
+nozzle", inheriting Klipper 0.6, with `printable_height` 235, so the fixture's own name is never loaded.
+
 **Scenario: a nozzle diameter, and one extruder's filament grouping**
 
 With `remember_printer_config` off (see **Starts from**).
@@ -512,6 +554,25 @@ Retraction"}` lists exactly the ten keys of that group (`publishable_printer_ret
 | 11 | `start(client)`, then the printers hidden as `setup()` hides them (the hidden printers installed, the Klipper selected, the hidden printers uninstalled) | it returns `Klipper \| Std \| PLA`; `preset_list {type: printer}` lists the Klipper and not the ToolChanger; the Extruder page check holds; `dial(retraction_length)` is exactly one action, `orca_setting:retraction_length#0:5` in section `Printer : Extruder : Retraction`, and `numbered()` is empty: no setting is offered on a page of the ToolChanger's extruders 2 to 5 |
 
 **To settle in review:**
+- A user printer (a user printer and its nozzle sizes). The replies and messages of its rows were read once from the
+  app on Windows, on a data folder with the Klipper's 0.6 nozzle installed; the scenario is not written or run as a
+  test yet. Open for the review:
+  - The scenario runs where the start left the Klipper's 0.2, 0.6 and 0.8 nozzles hidden. Whether Add nozzle size
+    offers and adds a size whose system preset is hidden (step 2) was not tried; if it does not, the scenario installs
+    the 0.6 nozzle first and uninstalls it at its end.
+  - `preset_save {type: printer}` under a new name without `scope` makes a user printer too, named as the preset is
+    without a trailing "<size> nozzle". So "MCP Test Printer" of deleting presets step 12 is a printer of that name
+    with one size, and step 14's delete takes the printer with it. Those rows pass unchanged, and say nothing of it.
+  - `settings_get {compare: ":parent"}` on a user printer's preset lists `user_printer_model` among the keys that
+    differ, beside `inherits`, and compares with the system preset in both scopes. No row reads it.
+  - `preset_list` does not name the user printer a preset belongs to; the rows read it as the setting
+    `user_printer_model`.
+  - The edit buttons of the printer box and of the variant box show only under the pointer, and `widget_list` does
+    not list them, so no row presses them: the scope comes from the calls' `scope`, which sets the same switch.
+  - The conversion's own prompt at startup opens only for a data folder that holds such presets when the app starts,
+    which a test that shares its app cannot arrange; steps 12 to 14 reach the same dialog from the Help menu.
+  - The message of step 13 breaks the backup's path over two lines in the middle of the file name, so the row checks
+    the file by its ending and its presence in the folder, not by the path the message shows.
 - The page an extruder setting is on (another extruder, steps 1 and 11). `meta.where` is the page and group of the
   setting's row on the settings tab, and a printer of several extruders has one Extruder page whose controls a switch
   points at an extruder (`TabPrinter::activate_option()` in `Tab.cpp`); so `where` is "Extruder > …" on every
@@ -621,6 +682,12 @@ Retraction"}` lists exactly the ten keys of that group (`publishable_printer_ret
 - Discarding on the test (keep and discard, step 3) leaves slot 2 on "MCP Calib PLA" without its edit.
 
 **Not checked:**
+- Of a user printer: the settings tab's marks and locked fields in each scope, and the question a change of scope
+  asks about unsaved edits (the calls refuse instead); a custom nozzle size typed into Add nozzle size; the
+  references a rename follows (a filament's or process's `compatible_printers`, presets named "@<printer>", the
+  printer's remembered process and filaments); what an exported preset holds; the backup zip's contents; a printer
+  made from scratch in the Create Printer dialog; and what a second machine receives through preset sync. The
+  library's tests cover the files and values behind the first five (`tests/libslic3r/test_preset_bundle_loading.cpp`).
 - The added slots' flushing values and their effect on the prime tower (another extruder): the slice checks only which
   tool prints, not the flushing matrix or tower.
 - User presets other tests left: every read of a list they join picks this test's own presets by name, and checks

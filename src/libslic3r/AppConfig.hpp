@@ -307,6 +307,15 @@ public:
         m_printer_settings[printer][name] = value;
         m_dirty = true;
     }
+    // Orca: moves a printer's settings to the name its preset was renamed to.
+    void rename_printer_settings(const std::string &old_name, const std::string &new_name) {
+        auto it = m_printer_settings.find(old_name);
+        if (old_name == new_name || it == m_printer_settings.end())
+            return;
+        m_printer_settings[new_name] = std::move(it->second);
+        m_printer_settings.erase(old_name);
+        m_dirty = true;
+    }
 
 	const std::map<std::string, BBLocalMachine>& get_local_machines() const { return m_local_machines; }
 	void erase_local_machine(std::string dev_id)

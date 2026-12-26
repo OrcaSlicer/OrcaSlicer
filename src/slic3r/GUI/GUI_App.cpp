@@ -1120,6 +1120,8 @@ void GUI_App::post_init()
             }
             if (!cw_showed)
                 this->check_legacy_user_filament_presets(false);
+            if (!cw_showed)
+                this->check_flat_user_printers(false);
             const auto cloud_provider = get_printer_cloud_provider();
             if (is_user_login(cloud_provider) && !app_config->get_stealth_mode()) {
               // this->check_privacy_version(0);
@@ -8088,6 +8090,82 @@ void GUI_App::check_legacy_user_filament_presets(bool by_user)
     MessageDialog(mainframe, message, _L("Migrate Filament Presets"), wxOK | (failed.empty() ? wxICON_INFORMATION : wxICON_WARNING)).ShowModal();
 }
 
+// Orca: offers to convert user printer presets that have no user printer model, see
+// docs/HLSD/user-printer-presets.md. Follows check_legacy_user_filament_presets().
+void GUI_App::check_flat_user_printers(bool by_user)
+{
+    if (m_flat_user_printer_check_running)
+        return;
+    if (!by_user && app_config->get_bool("flat_user_printers_dont_remind"))
+        return;
+    // Presets another machine changed are pulled first, as for the filament presets.
+    if (!by_user && m_user_preset_pull_pending) {
+        m_flat_user_printer_check_due = true;
+        return;
+    }
+    m_flat_user_printer_check_due     = false;
+    m_flat_user_printer_check_running = true;
+    ScopeGuard running_guard([this] { m_flat_user_printer_check_running = false; });
+
+    const std::vector<FlatUserPrinter> flat_printers = preset_bundle->printers.flat_user_printers(_u8L("Copy"));
+    if (flat_printers.empty()) {
+        if (by_user)
+            MessageDialog(mainframe, _L("All your printer presets already belong to a printer."),
+                          _L("Convert Printer Presets"), wxOK | wxICON_INFORMATION).ShowModal();
+        return;
+    }
+    // The presets are rewritten as they are saved.
+    if (preset_bundle->printers.current_is_dirty()) {
+        if (by_user)
+            MessageDialog(mainframe, _L("Save or discard the changes of the selected printer preset first."),
+                          _L("Convert Printer Presets"), wxOK | wxICON_INFORMATION).ShowModal();
+        return;
+    }
+
+    wxString message = _L("A printer you make now keeps the settings of the machine once, for all of its nozzle sizes, "
+                          "and the settings of each nozzle size separately. Your printer presets below can be converted "
+                          "to such printers: the settings and names of the presets stay as they are.\n\n"
+                          "Convert them now? Your presets are backed up first. You can also do this later from "
+                          "Help > Convert Printer Presets.\n\n"
+                          "Older versions of OrcaSlicer do not read the settings kept for the whole printer.") + "\n";
+    for (const FlatUserPrinter &printer : flat_printers) {
+        message += "\n" + from_u8(printer.name);
+        for (const std::string &preset : printer.presets)
+            message += "\n    " + from_u8(preset);
+    }
+    RichMessageDialog dlg(mainframe, message, _L("Convert Printer Presets"), wxYES | wxNO | wxICON_QUESTION);
+    if (!by_user)
+        dlg.ShowCheckBox(_L("Don't remind me again"));
+    const bool convert = dlg.ShowModal() == wxID_YES;
+    if (dlg.IsCheckBoxChecked())
+        app_config->set_bool("flat_user_printers_dont_remind", true);
+    if (!convert)
+        return;
+
+    const PresetBundle::UserPrinterMigration migration = preset_bundle->migrate_flat_user_printers(flat_printers);
+    if (migration.backup.empty()) {
+        show_error(mainframe, _L("Your presets could not be backed up, so they were not converted."));
+        return;
+    }
+    if (!migration.locked) {
+        show_error(mainframe, _L("The user presets folder could not be locked, so nothing was converted. Another OrcaSlicer "
+                                 "instance may be saving presets; try again later from Help > Convert Printer Presets."));
+        return;
+    }
+    m_sync_user_presets_now.store(true, std::memory_order_release);
+    mainframe->update_side_preset_ui();
+    if (Tab *tab = get_tab(Preset::TYPE_PRINTER))
+        tab->load_current_preset();
+
+    message = format_wxstr(_L("Your printer presets were converted.\n\nA backup of your presets was saved to:\n%1%"), migration.backup);
+    if (!migration.failed.empty()) {
+        message += "\n\n" + _L("These presets could not be converted:");
+        for (const std::string &name : migration.failed)
+            message += "\n" + from_u8(name);
+    }
+    MessageDialog(mainframe, message, _L("Convert Printer Presets"), wxOK | (migration.failed.empty() ? wxICON_INFORMATION : wxICON_WARNING)).ShowModal();
+}
+
 //BBS reload when logout
 void GUI_App::remove_user_presets()
 {
@@ -8934,6 +9012,8 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                     m_user_preset_pull_pending = false;
                     if (m_legacy_filament_check_due)
                         check_legacy_user_filament_presets(false);
+                    if (m_flat_user_printer_check_due)
+                        check_flat_user_printers(false);
                 });
 
             // For orca specific syncing

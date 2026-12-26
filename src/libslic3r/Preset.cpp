@@ -26,6 +26,8 @@
 #include <numeric>
 #include <regex>
 #include <initializer_list>
+#include <limits>
+#include <cmath>
 
 #include "Config.hpp"
 #include "Exception.hpp"
@@ -1674,7 +1676,7 @@ static std::vector<std::string> s_Preset_printer_options {
     "printer_model", "printer_variant", "printer_extruder_id", "printer_extruder_variant", "extruder_variant_list", "default_nozzle_volume_type",
     "printable_height", "extruder_printable_height", "extruder_clearance_radius", "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod", "extruder_clearance_dist_to_rod",
     "nozzle_height", "master_extruder_id",
-    "default_print_profile", "inherits",
+    "default_print_profile", "inherits", "user_printer_model",
     "scan_first_layer", "enable_power_loss_recovery", "wrapping_detection_layers", "wrapping_exclude_area", "machine_load_filament_time", "machine_unload_filament_time", "machine_tool_change_time", "time_cost", "machine_pause_gcode", "template_custom_gcode",
     "nozzle_type", "nozzle_hrc","auxiliary_fan", "sync_auxiliary_fan_to_second_fan", "fan_direction", "nozzle_volume","upward_compatible_machine", "z_hop_types", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","support_cooling_filter","cooling_filter_enabled","printer_structure","farthest_point_timelapse",
     "best_object_pos", "head_wrap_detect_zone",
@@ -1871,6 +1873,7 @@ void PresetCollection::reset(bool delete_files)
     unlock();
     m_map_alias_to_profile_name.clear();
     m_map_system_profile_renamed.clear();
+    this->clear_user_printer_models(delete_files);
 }
 
 void PresetCollection::add_default_preset(const std::vector<std::string> &keys, const Slic3r::StaticPrintConfig &defaults, const std::string &preset_name)
@@ -1980,10 +1983,17 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
             return out;
         }
         const Preset& default_preset = this->default_preset_for(config);
+        // Orca: a user printer model's overrides go between the parent and the preset's own values.
+        const Preset *user_model = this->user_printer_model_of(config);
+        if (user_model == nullptr && !Preset::user_printer_model(config).empty())
+            BOOST_LOG_TRIVIAL(warning) << "User printer model " << Preset::user_printer_model(config) << " of preset " << preset.file
+                                       << " is not loaded, the preset is loaded without it";
         if (inherit_preset) {
             const std::vector<std::string> legacy_plugin_refs = take_legacy_printer_plugin_manifest(config, m_type);
             preset.config = inherit_preset->config;
             preset.filament_id = inherit_preset->filament_id;
+            if (user_model)
+                this->apply_user_printer_model(preset.config, *user_model);
             extend_parent_extruders_to_child(preset.config, config, m_type);
             extend_default_config_length(config, false, {});
             preset.config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
@@ -2003,6 +2013,8 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
             // We support custom root preset now
             // Find a default preset for the config. The PrintPresetCollection provides different default preset based on the "printer_technology" field.
             preset.config = default_preset.config;
+            if (user_model)
+                this->apply_user_printer_model(preset.config, *user_model);
             preset.config.apply(std::move(config));
             extend_default_config_length(preset.config, true, default_preset.config);
         }
@@ -2097,6 +2109,10 @@ void PresetCollection::load_presets(
     // see https://github.com/prusa3d/PrusaSlicer/issues/732
     boost::filesystem::path dir = boost::filesystem::absolute(boost::filesystem::path(dir_path) / subdir).make_preferred();
     const PresetOrigin resolved_origin = detect_origin_from_path(dir, load_origin);
+
+    // Orca: user printer models first, the presets naming them are resolved against them.
+    if (subdir != "base")
+        this->load_user_printer_models(dir);
 
     // Load custom roots first
     if (fs::exists(dir / "base")) {
@@ -2265,12 +2281,15 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
     if (!inherits.empty()) {
         parent_preset = this->find_preset(inherits, false, true);
     }
-    if (parent_preset) {
+    // Orca: against the parent alone, also for a preset of a user printer: what is handed out (cloud,
+    // project) has to resolve where the printer's model does not exist.
+    const DynamicPrintConfig *parent_config = parent_preset ? &parent_preset->config : nullptr;
+    if (parent_config) {
         new_preset = new Preset();
         *new_preset = preset;
 
         DynamicPrintConfig temp_config;
-        std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        std::vector<std::string> dirty_options = preset.config.diff(*parent_config);
 
         std::string extruder_id_name, extruder_variant_name;
         std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
@@ -2292,7 +2311,7 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
             else {
                 ConfigOptionVectorBase* opt_vec_src = static_cast<ConfigOptionVectorBase*>(opt_src);
                 ConfigOptionVectorBase* opt_vec_dst = static_cast<ConfigOptionVectorBase*>(opt_dst);
-                ConfigOptionVectorBase* opt_vec_inherit = static_cast<ConfigOptionVectorBase*>(parent_preset->config.option(option));
+                const ConfigOptionVectorBase* opt_vec_inherit = static_cast<const ConfigOptionVectorBase*>(parent_config->option(option));
                 if (opt_vec_src->size() == 1)
                     opt_dst->set(opt_src);
                 else if (key_set1->find(option) != key_set1->end()) {
@@ -2334,9 +2353,12 @@ int PresetCollection::get_differed_values_to_update(Preset& preset, std::map<std
     if (!inherit_preset.empty()) {
         parent_preset = this->find_preset(inherit_preset, false, true);
     }
-    if (parent_preset) {
+    // Orca: against the parent alone, also for a preset of a user printer: what is handed out (cloud,
+    // project) has to resolve where the printer's model does not exist.
+    const DynamicPrintConfig *parent_config = parent_preset ? &parent_preset->config : nullptr;
+    if (parent_config) {
         DynamicPrintConfig temp_config;
-        std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        std::vector<std::string> dirty_options = preset.config.diff(*parent_config);
 
         // Send the variant layout even when it matches the parent's, as the local save does: the loader
         // sizes the per-variant values by it and would otherwise keep only the first one.
@@ -2669,7 +2691,13 @@ void PresetCollection::save_user_presets(const std::string& dir_path, const std:
 
         //BBS: only save difference for user preset
         std::string inherits = Preset::inherits(preset->config);
+        // Orca: a preset with a user printer model is a diff against its parent under that model.
+        std::optional<DynamicPrintConfig> effective_parent = this->effective_parent_config(*preset);
         if (inherits.empty()) {
+            if (effective_parent) {
+                preset->save(&*effective_parent);
+                continue;
+            }
             // We support custom root preset now
             //BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(" can not find inherits for %1% , should not happen")%preset->name;
             //// BBS add sync info
@@ -2689,7 +2717,7 @@ void PresetCollection::save_user_presets(const std::string& dir_path, const std:
         if (preset->base_id.empty())
             preset->base_id = parent_preset->setting_id;
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " " << preset->name << " filament_id: " << preset->filament_id << " base_id: " << preset->base_id;
-        preset->save(&(parent_preset->config));
+        preset->save(effective_parent ? &*effective_parent : &(parent_preset->config));
     }
 
     for (auto delete_name: delete_name_list)
@@ -2819,8 +2847,12 @@ bool PresetCollection::load_user_preset(std::string name, std::map<std::string, 
             Preset::normalize_inherits(cloud_config, inherit_preset);
         }
         const Preset& default_preset = this->default_preset_for(cloud_config);
+        // Orca: a user printer model's overrides go between the parent and the preset's own values.
+        const Preset *user_model = this->user_printer_model_of(cloud_config);
         if (inherit_preset) {
             new_config = inherit_preset->config;
+            if (user_model)
+                this->apply_user_printer_model(new_config, *user_model);
             extend_parent_extruders_to_child(new_config, cloud_config, m_type);
             // Derive base_id from the resolved parent when it was not supplied. The
             // parent's setting_id is itself computed deterministically at load time, so
@@ -2842,6 +2874,8 @@ bool PresetCollection::load_user_preset(std::string name, std::map<std::string, 
             }
             // Find a default preset for the config. The PrintPresetCollection provides different default preset based on the "printer_technology" field.
             new_config = default_preset.config;
+            if (user_model)
+                this->apply_user_printer_model(new_config, *user_model);
         }
 
         std::string extruder_id_name, extruder_variant_name;
@@ -3717,7 +3751,10 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
             }
         }
     }
-    if (parent_preset)
+    // Orca: a preset with a user printer model is a diff against its parent under that model.
+    if (std::optional<DynamicPrintConfig> effective_parent = this->effective_parent_config(this->get_selected_preset()))
+        this->get_selected_preset().save(&*effective_parent);
+    else if (parent_preset)
         this->get_selected_preset().save(&(parent_preset->config));
     else
         this->get_selected_preset().save(nullptr);
@@ -4140,8 +4177,10 @@ std::vector<std::string> PresetCollection::diameters_of_selected_printer()
 {
     std::set<std::string> diameters;
     auto printer_model = m_edited_preset.config.opt_string("printer_model");
+    // Orca: a user printer offers its own nozzle sizes, not every preset of the system model.
+    const std::string user_model = m_edited_preset.user_printer_model();
     for (auto &preset : m_presets) {
-        if (preset.config.opt_string("printer_model") == printer_model)
+        if (user_model.empty() ? preset.config.opt_string("printer_model") == printer_model : preset.user_printer_model() == user_model)
             diameters.insert(preset.config.opt_string("printer_variant"));
     }
     return std::vector<std::string>{diameters.begin(), diameters.end()};
@@ -4416,6 +4455,7 @@ Preset& PresetCollection::select_preset(size_t idx)
         idx = first_visible_idx();
     m_idx_selected = idx;
     m_edited_preset = m_presets[idx];
+    this->edit_printer_wide_values(false);
     update_saved_preset_from_current_preset();
     bool default_visible = ! m_default_suppressed || m_idx_selected < m_num_default_presets;
     for (size_t i = 0; i < m_num_default_presets; ++i)
@@ -4762,6 +4802,807 @@ std::string PresetCollection::path_from_name(const std::string &new_name, bool d
 std::string PresetCollection::path_for_preset(const Preset &preset) const
 {
     return path_from_name(get_preset_bare_name(preset.name), is_base_preset(preset));
+}
+
+void PresetCollection::apply_user_printer_model(DynamicPrintConfig &parent, const Preset &model) const
+{
+    DynamicPrintConfig overrides = model.config;
+    // The model's "inherits" names the system printer model, it is not a value of the preset.
+    overrides.erase(BBL_JSON_KEY_INHERITS);
+    std::string            extruder_id_name, extruder_variant_name;
+    std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
+    Preset::get_extruder_names_and_keysets(m_type, extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
+    extend_parent_extruders_to_child(parent, overrides, m_type);
+    extend_default_config_length(overrides, false, {});
+    parent.update_diff_values_to_child_config(overrides, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
+    pad_printer_variant_vectors(parent);
+}
+
+std::optional<DynamicPrintConfig> PresetCollection::effective_parent_config(const Preset &preset) const
+{
+    const Preset *model = this->user_printer_model_of(preset.config);
+    if (model == nullptr)
+        return std::nullopt;
+    const std::string &inherits = preset.inherits();
+    const Preset      *parent   = inherits.empty() ? &this->default_preset_for(preset.config) : this->find_preset2(inherits, true);
+    if (parent == nullptr)
+        return std::nullopt;
+    std::optional<DynamicPrintConfig> config = parent->config;
+    this->apply_user_printer_model(*config, *model);
+    return config;
+}
+
+std::optional<DynamicPrintConfig> PresetCollection::selected_parent_config(bool under_user_model) const
+{
+    if (this->get_selected_idx() == size_t(-1))
+        return std::nullopt;
+    const Preset &selected = this->get_selected_preset();
+    if (std::optional<DynamicPrintConfig> config = this->effective_parent_config(selected)) {
+        if (!under_user_model) {
+            const Preset *parent = selected.inherits().empty() ? &this->default_preset_for(selected.config) : this->find_preset2(selected.inherits(), true);
+            config = parent->config;
+        }
+        // The link to the model is not one of the preset's settings.
+        config->set_key_value("user_printer_model", new ConfigOptionString(selected.user_printer_model()));
+        return config;
+    }
+    const Preset *parent = this->get_selected_preset_parent();
+    return parent ? std::optional<DynamicPrintConfig>(parent->config) : std::nullopt;
+}
+
+std::vector<std::string> PresetCollection::current_different_from_parent_options(bool deep_compare, bool under_user_model) const
+{
+    if (this->get_selected_idx() == size_t(-1) || this->user_printer_model_of(this->get_selected_preset().config) == nullptr)
+        return this->current_different_from_parent_options(deep_compare);
+    const std::optional<DynamicPrintConfig> parent = this->selected_parent_config(under_user_model);
+    if (!parent)
+        return {};
+    Preset reference(m_type, std::string());
+    reference.config = *parent;
+    if (under_user_model || !this->has_printer_wide_values())
+        return dirty_options(&this->get_edited_preset(), &reference, deep_compare);
+    Preset edited(m_type, std::string());
+    edited.config = this->edited_config_in_scope();
+    return dirty_options(&edited, &reference, deep_compare);
+}
+
+std::vector<std::string> PresetCollection::selected_own_options_over_user_model() const
+{
+    if (this->get_selected_idx() == size_t(-1))
+        return {};
+    const Preset                           &selected = this->get_selected_preset();
+    const std::optional<DynamicPrintConfig> parent   = this->effective_parent_config(selected);
+    return parent ? selected.config.diff(*parent) : std::vector<std::string>();
+}
+
+// Values that tell presets apart and are never a printer-wide setting of a user printer model.
+static bool is_user_printer_identity_key(const std::string &key)
+{
+    static const std::set<std::string> keys { BBL_JSON_KEY_INHERITS, "user_printer_model", "printer_settings_id", "printer_model",
+                                              "printer_variant", "nozzle_diameter" };
+    return keys.count(key) > 0;
+}
+
+// Orca: what a printer edited as a whole cannot set while its selected nozzle size does: what tells the
+// nozzle sizes apart, and the bed, which its own dialog edits in the preset.
+static bool is_nozzle_only_value(const std::string &key)
+{
+    static const std::set<std::string> keys { "printable_area", "bed_custom_texture", "bed_custom_model", "printer_extruder_id",
+                                              "printer_extruder_variant" };
+    return is_user_printer_identity_key(key) || keys.count(key) > 0;
+}
+
+DynamicPrintConfig PresetCollection::selected_printer_wide_values() const
+{
+    DynamicPrintConfig values;
+    if (m_idx_selected >= m_presets.size())
+        return values;
+    const Preset                           &selected = this->get_selected_preset();
+    const std::optional<DynamicPrintConfig> printer  = this->effective_parent_config(selected);
+    if (!printer)
+        return values;
+    for (const std::string &key : this->selected_own_options_over_user_model()) {
+        const ConfigOption *value = printer->option(key);
+        const ConfigOption *own   = selected.config.option(key);
+        if (is_nozzle_only_value(key) || value == nullptr || own == nullptr)
+            continue;
+        // The fields address the values of both by the same index.
+        if (value->is_vector() && static_cast<const ConfigOptionVectorBase*>(value)->size() != static_cast<const ConfigOptionVectorBase*>(own)->size())
+            continue;
+        values.set_key_value(key, value->clone());
+    }
+    return values;
+}
+
+void PresetCollection::edit_printer_wide_values(bool on)
+{
+    if (on && this->has_printer_wide_values())
+        return;
+    on = on && m_idx_selected < m_presets.size();
+    m_printer_wide_preset = on ? this->get_selected_preset().name : std::string();
+    m_printer_wide_saved  = on ? this->selected_printer_wide_values() : DynamicPrintConfig();
+    m_printer_wide_edited = m_printer_wide_saved;
+}
+
+DynamicPrintConfig* PresetCollection::printer_wide_values(const std::string &opt_key)
+{
+    return this->has_printer_wide_values() && m_printer_wide_edited.has(opt_key) ? &m_printer_wide_edited : nullptr;
+}
+
+DynamicPrintConfig PresetCollection::selected_config_in_scope() const
+{
+    DynamicPrintConfig config = this->get_selected_preset().config;
+    if (this->has_printer_wide_values())
+        config.apply(m_printer_wide_saved);
+    return config;
+}
+
+DynamicPrintConfig PresetCollection::edited_config_in_scope() const
+{
+    DynamicPrintConfig config = this->get_edited_preset().config;
+    if (this->has_printer_wide_values())
+        config.apply(m_printer_wide_edited);
+    return config;
+}
+
+void PresetCollection::set_printer_wide_values(const DynamicPrintConfig &config, const std::vector<std::string> &opt_keys)
+{
+    if (!this->has_printer_wide_values())
+        return;
+    t_config_option_keys keys;
+    for (const std::string &key : opt_keys)
+        if (m_printer_wide_saved.has(key.substr(0, key.find('#'))))
+            keys.emplace_back(key);
+    m_printer_wide_edited.apply_only(config, keys);
+}
+
+std::vector<std::string> PresetCollection::current_dirty_options(const bool deep_compare) const
+{
+    if (!this->has_printer_wide_values())
+        return dirty_options(&this->get_edited_preset(), &this->get_selected_preset(), deep_compare);
+    Preset edited(m_type, std::string()), selected(m_type, std::string());
+    edited.config   = this->edited_config_in_scope();
+    selected.config = this->selected_config_in_scope();
+    return dirty_options(&edited, &selected, deep_compare);
+}
+
+const Preset* PrinterPresetCollection::find_user_printer_model(const std::string &name) const
+{
+    auto it = m_user_models.find(name);
+    return it == m_user_models.end() ? nullptr : &it->second;
+}
+
+const Preset* PrinterPresetCollection::user_printer_model_of(const DynamicPrintConfig &config) const
+{
+    const std::string name = Preset::user_printer_model(config);
+    return name.empty() ? nullptr : this->find_user_printer_model(name);
+}
+
+std::vector<const Preset*> PrinterPresetCollection::user_printer_variants(const std::string &model_name) const
+{
+    std::vector<const Preset*> variants;
+    if (!model_name.empty())
+        for (const Preset &preset : *this)
+            if (preset.user_printer_model() == model_name)
+                variants.push_back(&preset);
+    return variants;
+}
+
+std::string PrinterPresetCollection::path_for_user_printer_model(const std::string &model_name) const
+{
+    return (boost::filesystem::path(this->path_from_name(model_name)).parent_path() / USER_PRINTER_MODEL_DIR / (model_name + ".json")).make_preferred().string();
+}
+
+void PrinterPresetCollection::load_user_printer_models(const boost::filesystem::path &dir)
+{
+    const fs::path            model_dir = dir / USER_PRINTER_MODEL_DIR;
+    boost::system::error_code ec;
+    if (!fs::is_directory(model_dir, ec))
+        return;
+    for (const auto &entry : fs::directory_iterator(model_dir)) {
+        const std::string file_name = entry.path().filename().string();
+        if (!Slic3r::is_json_file(file_name))
+            continue;
+        Preset model(Preset::TYPE_PRINTER, file_name.substr(0, file_name.size() - 5), false);
+        model.file = entry.path().string();
+        try {
+            fs::path info_path(model.file);
+            info_path.replace_extension(".info");
+            if (fs::exists(info_path))
+                model.load_info(info_path.string());
+            std::map<std::string, std::string> key_values;
+            std::string                        reason;
+            model.config.load_from_json(model.file, ForwardCompatibilitySubstitutionRule::Enable, key_values, reason);
+            if (!reason.empty()) {
+                BOOST_LOG_TRIVIAL(error) << "User printer model " << model.file << " cannot be read: " << reason;
+                continue;
+            }
+            if (boost::optional<Semver> version = Semver::parse(key_values[BBL_JSON_KEY_VERSION]))
+                model.version = *version;
+            model.loaded = true;
+        } catch (const std::exception &err) {
+            BOOST_LOG_TRIVIAL(error) << "User printer model " << model.file << " cannot be read: " << err.what();
+            continue;
+        }
+        m_user_models.insert_or_assign(model.name, std::move(model));
+    }
+}
+
+std::string format_printer_variant(double diameter)
+{
+    std::string s = (boost::format("%.2f") % diameter).str();
+    if (s.find('.') != std::string::npos) {
+        s.erase(s.find_last_not_of('0') + 1);
+        if (!s.empty() && s.back() == '.')
+            s += '0';
+    }
+    return s;
+}
+
+std::string printer_variant_preset_name(const std::string &model, const std::string &variant)
+{
+    return variant.empty() ? model : model + " " + variant + " nozzle";
+}
+
+// Write a model's file, and mark a synced one as changed.
+static bool save_user_printer_model(Preset &model)
+{
+    if (!model.setting_id.empty())
+        model.sync_info = "update";
+    return model.save(nullptr);
+}
+
+bool PrinterPresetCollection::create_user_printer(const std::string &model_name, const std::string &preset_name, bool changes_to_model)
+{
+    if (model_name.empty() || preset_name.empty() || m_user_models.count(model_name) > 0)
+        return false;
+    const Preset &selected = this->get_selected_preset();
+    if (const Preset *existing = this->find_preset(preset_name, false, true); existing != nullptr && !existing->can_overwrite())
+        return false;
+
+    Preset model(Preset::TYPE_PRINTER, model_name, false);
+    model.file    = this->path_for_user_printer_model(model_name);
+    model.version = selected.version;
+    model.loaded  = true;
+    // The system printer model the printer is made from, which a printer made from scratch does not have.
+    const Preset *base = this->get_preset_base(selected);
+    // A copy of a user printer starts with that printer's settings.
+    if (const Preset *source = this->user_printer_model_of(selected.config))
+        model.config = source->config;
+    model.inherits() = base != nullptr && base->is_system ? base->config.opt_string("printer_model") : std::string();
+    if (changes_to_model) {
+        std::string            extruder_id_name, extruder_variant_name;
+        std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
+        Preset::get_extruder_names_and_keysets(Preset::TYPE_PRINTER, extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
+        for (const std::string &key : this->get_edited_preset().config.diff(selected.config))
+            if (!is_user_printer_identity_key(key))
+                model.config.set_key_value(key, this->get_edited_preset().config.option(key)->clone());
+        // The copy's nozzle size keeps its own values, and the printer takes the edited ones.
+        if (this->has_printer_wide_values())
+            for (const std::string &key : m_printer_wide_edited.diff(m_printer_wide_saved))
+                model.config.set_key_value(key, m_printer_wide_edited.option(key)->clone());
+        // The layout the per-variant values are read by, as a preset's own file has it.
+        for (const std::string &key : {extruder_id_name, extruder_variant_name})
+            if (!key.empty() && this->get_edited_preset().config.has(key))
+                model.config.set_key_value(key, this->get_edited_preset().config.option(key)->clone());
+    }
+    if (!save_user_printer_model(model))
+        return false;
+    m_user_models.insert_or_assign(model_name, std::move(model));
+
+    this->get_edited_preset().config.set_key_value("user_printer_model", new ConfigOptionString(model_name));
+    this->save_current_preset(preset_name);
+    if (this->get_selected_preset().name == preset_name && this->get_selected_preset().user_printer_model() == model_name)
+        return true;
+    // The preset was not written, so nothing names the model.
+    this->delete_unused_user_printer_model(model_name);
+    return false;
+}
+
+bool PrinterPresetCollection::save_edited_to_user_printer_model()
+{
+    Preset &selected = this->get_selected_preset();
+    auto    it_model = m_user_models.find(selected.user_printer_model());
+    if (it_model == m_user_models.end())
+        return false;
+    Preset       &model  = it_model->second;
+    const Preset *parent = selected.inherits().empty() ? &this->default_preset_for(selected.config) : this->find_preset2(selected.inherits(), true);
+    if (parent == nullptr)
+        return false;
+    const std::vector<std::string> changed = this->get_edited_preset().config.diff(selected.config);
+    // Settings the selected nozzle size sets itself: the printer takes the value, the nozzle size keeps its own.
+    const std::vector<std::string> changed_under_nozzle = this->has_printer_wide_values() ? m_printer_wide_edited.diff(m_printer_wide_saved) :
+                                                                                           std::vector<std::string>();
+    if (changed.empty() && changed_under_nozzle.empty())
+        return true;
+
+    // What each nozzle size sets itself, taken before the model changes under it.
+    std::vector<std::pair<Preset*, DynamicPrintConfig>> own_values;
+    for (Preset &preset : *this)
+        if (preset.user_printer_model() == model.name)
+            if (std::optional<DynamicPrintConfig> effective_parent = this->effective_parent_config(preset)) {
+                DynamicPrintConfig own;
+                own.apply_only(preset.config, preset.config.diff(*effective_parent));
+                own_values.emplace_back(&preset, std::move(own));
+            }
+
+    std::string            extruder_id_name, extruder_variant_name;
+    std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
+    Preset::get_extruder_names_and_keysets(Preset::TYPE_PRINTER, extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
+    const auto set_in_model = [&model, parent](const std::string &key, const ConfigOption *value) {
+        const ConfigOption *parent_value = parent->config.option(key);
+        if (parent_value != nullptr && *parent_value == *value)
+            model.config.erase(key);
+        else
+            model.config.set_key_value(key, value->clone());
+    };
+    for (const std::string &key : changed_under_nozzle)
+        set_in_model(key, m_printer_wide_edited.option(key));
+    for (const std::string &key : changed) {
+        if (is_user_printer_identity_key(key) || key == extruder_id_name || key == extruder_variant_name)
+            continue;
+        const ConfigOption *value = this->get_edited_preset().config.option(key);
+        set_in_model(key, value);
+        // A value the selected nozzle size sets itself stays what it was just edited to.
+        for (auto &[preset, own] : own_values)
+            if (preset == &selected && own.has(key))
+                own.set_key_value(key, value->clone());
+    }
+    for (const std::string &key : {extruder_id_name, extruder_variant_name})
+        if (!key.empty() && this->get_edited_preset().config.has(key))
+            model.config.set_key_value(key, this->get_edited_preset().config.option(key)->clone());
+    if (!save_user_printer_model(model))
+        return false;
+
+    // Every nozzle size is its parent under the changed model, with its own values on top. Their
+    // files hold those own values only, and stay as they are.
+    for (auto &[preset, own] : own_values)
+        if (std::optional<DynamicPrintConfig> effective_parent = this->effective_parent_config(*preset)) {
+            preset->config = std::move(*effective_parent);
+            preset->config.apply(own);
+            // What is synced holds the printer's settings too (get_differed_values_to_update).
+            if (!preset->setting_id.empty()) {
+                preset->sync_info = "update";
+                preset->save_info();
+            }
+        }
+    const bool printer_wide = this->has_printer_wide_values();
+    this->discard_current_changes();
+    if (printer_wide) {
+        // Read again under the saved model.
+        this->edit_printer_wide_values(false);
+        this->edit_printer_wide_values(true);
+    }
+    return true;
+}
+
+std::vector<std::string> PrinterPresetCollection::addable_user_printer_variants(const std::string &model_name) const
+{
+    std::vector<std::string> variants;
+    const Preset            *model = this->find_user_printer_model(model_name);
+    if (model == nullptr || model->inherits().empty())
+        return variants;
+    std::set<std::string> existing;
+    for (const Preset *preset : this->user_printer_variants(model_name))
+        existing.insert(preset->config.opt_string("printer_variant"));
+    for (const Preset &preset : *this)
+        if (preset.is_system && preset.config.opt_string("printer_model") == model->inherits()) {
+            const std::string &variant = preset.config.opt_string("printer_variant");
+            if (!variant.empty() && existing.insert(variant).second)
+                variants.push_back(variant);
+        }
+    std::sort(variants.begin(), variants.end(), [](const std::string &l, const std::string &r) {
+        return string_to_double_decimal_point(l) < string_to_double_decimal_point(r);
+    });
+    return variants;
+}
+
+const Preset* PrinterPresetCollection::add_user_printer_variant(const std::string &model_name, const std::string &variant)
+{
+    const Preset *model = this->find_user_printer_model(model_name);
+    if (model == nullptr || variant.empty() || model->inherits().empty())
+        return nullptr;
+    for (const Preset *preset : this->user_printer_variants(model_name))
+        if (preset->config.opt_string("printer_variant") == variant)
+            return nullptr;
+
+    // The system preset of that size, or the nearest size, the larger one of two as near.
+    const Preset *system = this->find_system_preset_by_model_and_variant(model->inherits(), variant);
+    const bool    custom = system == nullptr;
+    if (custom) {
+        const double diameter = string_to_double_decimal_point(variant);
+        double       nearest  = std::numeric_limits<double>::max();
+        for (const Preset &preset : *this)
+            if (preset.is_system && preset.config.opt_string("printer_model") == model->inherits()) {
+                const double size     = string_to_double_decimal_point(preset.config.opt_string("printer_variant"));
+                const double distance = std::abs(size - diameter);
+                if (distance < nearest - EPSILON || (std::abs(distance - nearest) <= EPSILON && system != nullptr &&
+                                                      size > string_to_double_decimal_point(system->config.opt_string("printer_variant")))) {
+                    nearest = distance;
+                    system  = &preset;
+                }
+            }
+        if (system == nullptr || diameter <= 0.)
+            return nullptr;
+    }
+
+    const std::string name = printer_variant_preset_name(model_name, variant);
+    if (this->find_preset(name, false, true) != nullptr)
+        return nullptr;
+    DynamicPrintConfig config = system->config;
+    this->apply_user_printer_model(config, *model);
+    config.set_key_value(BBL_JSON_KEY_INHERITS, new ConfigOptionString(system->name));
+    config.set_key_value("user_printer_model", new ConfigOptionString(model_name));
+    config.set_key_value("printer_settings_id", new ConfigOptionString(name));
+    if (custom) {
+        config.set_key_value("printer_variant", new ConfigOptionString(variant));
+        auto *diameters = config.option<ConfigOptionFloats>("nozzle_diameter", true);
+        std::fill(diameters->values.begin(), diameters->values.end(), string_to_double_decimal_point(variant));
+    }
+
+    Preset &preset    = this->load_preset(std::string(), name, std::move(config), false, system->version);
+    preset.file       = this->path_for_preset(preset);
+    preset.is_visible = true;
+    preset.base_id    = system->setting_id;
+    this->set_custom_preset_alias(preset);
+    std::optional<DynamicPrintConfig> effective_parent = this->effective_parent_config(preset);
+    if (!effective_parent || !preset.save(&*effective_parent)) {
+        this->delete_preset(name);
+        return nullptr;
+    }
+    return &preset;
+}
+
+bool PrinterPresetCollection::add_preset_to_user_printer(const std::string &preset_name, const std::string &model_name)
+{
+    Preset *preset = this->find_preset(preset_name, false, true);
+    if (preset == nullptr || !preset->is_user() || model_name.empty())
+        return false;
+    const bool new_model = m_user_models.count(model_name) == 0;
+    if (new_model) {
+        Preset model(Preset::TYPE_PRINTER, model_name, false);
+        model.file    = this->path_for_user_printer_model(model_name);
+        model.version = preset->version;
+        model.loaded  = true;
+        const Preset *base = this->get_preset_base(*preset);
+        model.inherits() = base != nullptr && base->is_system ? base->config.opt_string("printer_model") : std::string();
+        if (!save_user_printer_model(model))
+            return false;
+        m_user_models.insert_or_assign(model_name, std::move(model));
+    }
+    const std::string previous = preset->user_printer_model();
+    preset->config.set_key_value("user_printer_model", new ConfigOptionString(model_name));
+    std::optional<DynamicPrintConfig> parent = this->effective_parent_config(*preset);
+    if (!parent || !preset->save(&*parent)) {
+        preset->config.set_key_value("user_printer_model", new ConfigOptionString(previous));
+        this->delete_unused_user_printer_model(model_name);
+        return false;
+    }
+    if (this->get_edited_preset().name == preset_name)
+        this->get_edited_preset().config.set_key_value("user_printer_model", new ConfigOptionString(model_name));
+    return true;
+}
+
+std::string PrinterPresetCollection::standalone_file(const Preset &preset, const std::string &dir) const
+{
+    if (this->user_printer_model_of(preset.config) == nullptr)
+        return preset.file;
+    Preset copy = preset;
+    copy.config.erase("user_printer_model");
+    copy.setting_id.clear();
+    copy.sync_info.clear();
+    copy.file = (boost::filesystem::path(dir) / boost::filesystem::path(preset.file).filename()).string();
+    const Preset *parent = preset.inherits().empty() ? nullptr : this->find_preset2(preset.inherits(), true);
+    DynamicPrintConfig parent_config = parent != nullptr ? parent->config : DynamicPrintConfig();
+    return copy.save(parent != nullptr ? &parent_config : nullptr) ? copy.file : std::string();
+}
+
+void PrinterPresetCollection::delete_unused_user_printer_model(const std::string &model_name)
+{
+    auto it = m_user_models.find(model_name);
+    if (it == m_user_models.end() || !this->user_printer_variants(model_name).empty())
+        return;
+    it->second.remove_files();
+    m_user_models.erase(it);
+}
+
+void PrinterPresetCollection::delete_user_printer(const std::string &model_name)
+{
+    if (m_user_models.count(model_name) == 0)
+        return;
+    const std::string selected = this->get_selected_preset_name();
+    std::vector<std::string> names;
+    for (const Preset *preset : this->user_printer_variants(model_name))
+        names.push_back(preset->name);
+    for (const std::string &name : names)
+        this->delete_preset(name);
+    this->delete_unused_user_printer_model(model_name);
+    // Deleting moves the presets after the deleted ones, and may have taken the selected one.
+    this->select_preset_by_name(selected, true);
+}
+
+void PrinterPresetCollection::clear_user_printer_models(bool delete_files)
+{
+    if (delete_files)
+        for (auto &[name, model] : m_user_models)
+            model.remove_files();
+    m_user_models.clear();
+}
+
+// Moves the preset file and its .info to `new_file`. The .info is moved rather than removed, so that a
+// synced preset keeps its identity.
+static void move_preset_files(const std::string &old_file, const std::string &new_file)
+{
+    if (old_file == new_file || !boost::filesystem::exists(old_file))
+        return;
+    boost::filesystem::create_directories(boost::filesystem::path(new_file).parent_path());
+    boost::filesystem::rename(old_file, new_file);
+    boost::filesystem::path old_info(old_file), new_info(new_file);
+    old_info.replace_extension(".info");
+    new_info.replace_extension(".info");
+    if (boost::filesystem::exists(old_info))
+        boost::filesystem::rename(old_info, new_info);
+}
+
+bool PresetCollection::rename_user_preset_files(Preset &preset, const std::string &new_name, const DynamicPrintConfig *parent_config)
+{
+    if (!preset.is_user() || new_name.empty() || new_name == preset.name)
+        return false;
+    const std::string new_file = this->path_from_name(get_preset_bare_name(new_name), this->is_base_preset(preset));
+    move_preset_files(preset.file, new_file);
+    preset.name = new_name;
+    preset.file = new_file;
+    if (m_type == Preset::TYPE_PRINT)
+        preset.config.option<ConfigOptionString>("print_settings_id", true)->value = new_name;
+    else if (m_type == Preset::TYPE_FILAMENT) {
+        std::vector<std::string> &ids = preset.config.option<ConfigOptionStrings>("filament_settings_id", true)->values;
+        ids.resize(std::max<size_t>(ids.size(), 1));
+        ids.front() = new_name;
+    } else if (m_type == Preset::TYPE_PRINTER)
+        preset.config.option<ConfigOptionString>("printer_settings_id", true)->value = new_name;
+    // The file names the preset too.
+    preset.save(const_cast<DynamicPrintConfig*>(parent_config));
+    return true;
+}
+
+void PresetCollection::resort_after_rename(const std::string &selected_name)
+{
+    this->sort_presets();
+    this->update_map_alias_to_profile_name();
+    this->update_map_system_profile_renamed();
+    auto it = this->find_preset_internal(selected_name);
+    if (it != m_presets.end() && it->name == selected_name)
+        m_idx_selected = it - m_presets.begin();
+}
+
+int PrinterPresetCollection::rename_user_printer_model(const std::string &old_name, const std::string &new_name_raw,
+                                                       std::vector<std::pair<std::string, std::string>> *renames)
+{
+    const std::string new_name = boost::trim_copy(new_name_raw);
+    auto              it_model = m_user_models.find(old_name);
+    if (it_model == m_user_models.end() || new_name.empty() || new_name == old_name || m_user_models.count(new_name) > 0)
+        return 0;
+
+    const std::string selected_old = this->get_selected_preset_name();
+    std::string       selected_new = selected_old;
+
+    // The new names and the parents are worked out first: renaming a preset leaves the collection
+    // unsorted, and looking a preset up needs it sorted.
+    struct Item { Preset *preset; std::optional<DynamicPrintConfig> parent; std::string target; };
+    std::vector<Item>     items;
+    std::set<std::string> claimed;
+    for (Preset &preset : *this) {
+        if (preset.user_printer_model() != old_name)
+            continue;
+        // A preset named after the printer follows its name.
+        std::string target = boost::starts_with(preset.name, old_name) ? new_name + preset.name.substr(old_name.size()) : preset.name;
+        if (target != preset.name) {
+            auto taken = [this, &claimed, &preset](const std::string &name) {
+                const Preset *existing = this->find_preset(name, false);
+                return claimed.count(name) > 0 || (existing != nullptr && existing->name != preset.name);
+            };
+            const std::string wanted = target;
+            for (int n = 2; taken(target); ++n)
+                target = wanted + " (" + std::to_string(n) + ")";
+        }
+        claimed.insert(target);
+        items.push_back({&preset, this->effective_parent_config(preset), std::move(target)});
+    }
+
+    auto node = m_user_models.extract(it_model);
+    node.key() = new_name;
+    Preset &model = m_user_models.insert(std::move(node)).position->second;
+    const std::string new_file = this->path_for_user_printer_model(new_name);
+    move_preset_files(model.file, new_file);
+    model.name = new_name;
+    model.file = new_file;
+    save_user_printer_model(model);
+
+    for (Item &item : items) {
+        Preset           &preset   = *item.preset;
+        const std::string previous = preset.name;
+        preset.config.set_key_value("user_printer_model", new ConfigOptionString(new_name));
+        // The parent has the model's values, which the rename leaves as they are.
+        const DynamicPrintConfig *parent = item.parent ? &*item.parent : nullptr;
+        if (!this->rename_user_preset_files(preset, item.target, parent))
+            preset.save(const_cast<DynamicPrintConfig*>(parent));
+        if (renames != nullptr && previous != item.target)
+            renames->emplace_back(previous, item.target);
+        if (selected_old == previous)
+            selected_new = item.target;
+    }
+    if (!items.empty()) {
+        this->resort_after_rename(selected_new);
+        // The edited copy of the selected preset is renamed with it.
+        this->select_preset_by_name(selected_new, true);
+    }
+    return int(items.size());
+}
+
+std::vector<std::string> PrinterPresetCollection::system_printer_models() const
+{
+    std::set<std::string> models;
+    for (const Preset &preset : *this)
+        if (preset.is_system && !preset.config.opt_string("printer_model").empty())
+            models.insert(preset.config.opt_string("printer_model"));
+    return {models.begin(), models.end()};
+}
+
+// The name of a preset without its nozzle size: "My Printer 0.4 nozzle" and "My Printer 0.4" are "My Printer".
+static std::string strip_printer_variant(std::string name, const std::string &variant)
+{
+    if (!variant.empty())
+        for (const std::string &token : {" " + variant + " nozzle", " " + variant + "mm nozzle", " " + variant}) {
+            const size_t pos = name.find(token);
+            if (pos != std::string::npos && (pos + token.size() == name.size() || name[pos + token.size()] == ' ')) {
+                name.erase(pos, token.size());
+                break;
+            }
+        }
+    return boost::trim_copy(name);
+}
+
+std::vector<FlatUserPrinter> PrinterPresetCollection::flat_user_printers(const std::string &copy_suffix) const
+{
+    std::vector<FlatUserPrinter>       printers;
+    std::vector<std::set<std::string>> variants;
+    for (const Preset &preset : *this) {
+        if (!preset.is_user() || this->user_printer_model_of(preset.config) != nullptr || preset.printer_technology() != ptFFF)
+            continue;
+        const Preset *base = this->get_preset_base(preset);
+        // A preset whose parent is not loaded has nothing to be resolved against.
+        if (base == nullptr || (base != &preset && !base->is_system))
+            continue;
+        const std::string system_model = base->is_system ? base->config.opt_string("printer_model") : std::string();
+        const std::string variant      = preset.config.opt_string("printer_variant");
+        std::string       name;
+        // A preset synced from another machine names the printer it belongs to there.
+        if (!preset.user_printer_model().empty())
+            name = preset.user_printer_model();
+        else if (system_model.empty()) {
+            // A printer made from scratch names its model itself.
+            name = preset.config.opt_string("printer_model");
+            if (name.empty())
+                name = strip_printer_variant(preset.name, variant);
+        } else {
+            name = preset.name;
+            // "<system preset> - Copy" is a copy of the system printer rather than of one nozzle size.
+            if (const size_t pos = name.find(preset.inherits()); !preset.inherits().empty() && pos != std::string::npos)
+                name.replace(pos, preset.inherits().size(), system_model);
+            name = strip_printer_variant(name, variant);
+            if (name.empty() || name == system_model)
+                name = system_model + " - " + copy_suffix;
+        }
+        // Presets of one name and system printer are the nozzle sizes of one printer, a size only once.
+        size_t idx = 0;
+        while (idx < printers.size() && (printers[idx].name != name || printers[idx].system_model != system_model || variants[idx].count(variant) > 0))
+            ++idx;
+        if (idx == printers.size()) {
+            printers.push_back({name, system_model, {}});
+            variants.emplace_back();
+        }
+        printers[idx].presets.push_back(preset.name);
+        variants[idx].insert(variant);
+    }
+    // Each printer needs a name of its own.
+    std::set<std::string> taken;
+    for (const auto &[name, model] : m_user_models)
+        taken.insert(name);
+    for (FlatUserPrinter &printer : printers) {
+        const std::string wanted = printer.name;
+        for (int n = 2; taken.count(printer.name) > 0; ++n)
+            printer.name = wanted + " (" + std::to_string(n) + ")";
+        taken.insert(printer.name);
+    }
+    return printers;
+}
+
+std::vector<std::string> PrinterPresetCollection::convert_flat_user_printers(const std::vector<FlatUserPrinter> &printers)
+{
+    std::vector<std::string> failed;
+    std::string              extruder_id_name, extruder_variant_name;
+    std::set<std::string>   *key_set1 = nullptr, *key_set2 = nullptr;
+    Preset::get_extruder_names_and_keysets(Preset::TYPE_PRINTER, extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
+
+    for (const FlatUserPrinter &printer : printers) {
+        std::vector<Preset*>                  members;
+        std::vector<std::vector<std::string>> own;
+        for (const std::string &name : printer.presets) {
+            Preset       *preset = this->find_preset(name, false, true);
+            const Preset *parent = preset == nullptr ? nullptr :
+                preset->inherits().empty() ? &this->default_preset_for(preset->config) : this->find_preset2(preset->inherits(), true);
+            if (parent == nullptr || !preset->is_user() || this->user_printer_model_of(preset->config) != nullptr || m_user_models.count(printer.name) > 0) {
+                failed.push_back(name);
+                continue;
+            }
+            members.push_back(preset);
+            own.push_back(preset->config.diff(parent->config));
+        }
+        if (members.empty())
+            continue;
+
+        // The system presets of the printer tell which settings depend on the nozzle size.
+        std::vector<const Preset*> system_variants;
+        if (!printer.system_model.empty())
+            for (const Preset &preset : *this)
+                if (preset.is_system && preset.config.opt_string("printer_model") == printer.system_model)
+                    system_variants.push_back(&preset);
+        auto nozzle_specific = [&system_variants](const std::string &key) {
+            for (const Preset *variant : system_variants) {
+                const ConfigOption *first = system_variants.front()->config.option(key);
+                const ConfigOption *other = variant->config.option(key);
+                if ((first == nullptr) != (other == nullptr) || (first != nullptr && *first != *other))
+                    return true;
+            }
+            return false;
+        };
+
+        Preset model(Preset::TYPE_PRINTER, printer.name, false);
+        model.file       = this->path_for_user_printer_model(printer.name);
+        model.version    = members.front()->version;
+        model.loaded     = true;
+        model.inherits() = printer.system_model;
+        for (const std::string &key : own.front()) {
+            if (is_user_printer_identity_key(key) || key == extruder_id_name || key == extruder_variant_name)
+                continue;
+            // A setting is the printer's when every nozzle size sets it to the same value. With one
+            // nozzle size, it is unless the system presets say it depends on the nozzle.
+            const ConfigOption *value  = members.front()->config.option(key);
+            bool                shared = members.size() > 1 || !nozzle_specific(key);
+            for (size_t i = 1; shared && i < members.size(); ++i)
+                shared = std::find(own[i].begin(), own[i].end(), key) != own[i].end() && *members[i]->config.option(key) == *value;
+            if (shared)
+                model.config.set_key_value(key, value->clone());
+        }
+        // The layout the per-variant values are read by, as a preset's own file has it.
+        for (const std::string &key : {extruder_id_name, extruder_variant_name})
+            if (!key.empty() && members.front()->config.has(key))
+                model.config.set_key_value(key, members.front()->config.option(key)->clone());
+        if (!save_user_printer_model(model)) {
+            for (const Preset *member : members)
+                failed.push_back(member->name);
+            continue;
+        }
+        m_user_models.insert_or_assign(printer.name, std::move(model));
+
+        for (Preset *member : members) {
+            member->config.set_key_value("user_printer_model", new ConfigOptionString(printer.name));
+            std::optional<DynamicPrintConfig> parent = this->effective_parent_config(*member);
+            if (!parent || !member->save(&*parent)) {
+                member->config.erase("user_printer_model");
+                failed.push_back(member->name);
+                continue;
+            }
+            if (!member->setting_id.empty()) {
+                member->sync_info = "update";
+                member->save_info();
+            }
+            if (this->get_edited_preset().name == member->name)
+                this->get_edited_preset().config.set_key_value("user_printer_model", new ConfigOptionString(printer.name));
+        }
+        this->delete_unused_user_printer_model(printer.name);
+    }
+    return failed;
 }
 
 const Preset& PrinterPresetCollection::default_preset_for(const DynamicPrintConfig &config) const

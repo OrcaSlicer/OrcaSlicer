@@ -7119,6 +7119,12 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
 
+    // Orca: the user printer model a user printer preset belongs to. Like "inherits" it links presets
+    // and is not shown as a setting.
+    def = this->add("user_printer_model", coString);
+    def->set_default_value(new ConfigOptionString());
+    def->cli = ConfigOptionDef::nocli;
+
     def = this->add("print_settings_id", coString);
     def->set_default_value(new ConfigOptionString());
     //BBS: open this option to command line

@@ -280,6 +280,12 @@ Outcome<ResolvedPreset> resolve_preset(const ResolvePresetArgs& args)
 
     ResolvedPreset            resolved;
     PresetComboBox::NameMatch match = selector->find_by_name(args.name);
+    // While the tab edits printers as a whole, its selector lists a user printer under the printer's name and not its
+    // nozzle sizes, which keep their own names here.
+    if (match.item < 0 && !match.ambiguous && args.kind == PresetKind::Printer)
+        if (const Preset* nozzle = presets.find_preset(Preset::remove_suffix_modified(args.name), false);
+            nozzle != nullptr && nozzle->is_visible && presets.user_printer_model_of(nozzle->config) != nullptr)
+            return ResolvedPreset{nozzle->name, {}};
     if (match.item < 0 && !match.ambiguous) {
         const Outcome<std::string> shown = show_hidden_preset(presets, args.name);
         if (!shown)

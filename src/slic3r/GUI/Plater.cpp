@@ -267,6 +267,7 @@
 #include "PresetComboBoxes.hpp"
 #include "MsgDialog.hpp"
 #include "Widgets/MultiNozzleSync.hpp"           // NozzleOption, tryPopUpMultiNozzleDialog, setExtruderNozzleCount
+#include "AddNozzleSizeDialog.hpp"
 #include "DeviceCore/DevNozzleSystem.h"          // DevNozzle, GetExtNozzles / GetRackNozzles
 #include "ProjectDirtyStateManager.hpp"
 #include "Gizmos/GLGizmoSimplify.hpp" // create suggestion notification
@@ -395,6 +396,10 @@ wxDEFINE_EVENT(EVT_NOTICE_FULL_SCREEN_CHANGED, IntEvent);
 #define PRINTER_PANEL_RADIUS (6) // ORCA
 #define BTN_SYNC_SIZE (wxSize(FromDIP(96), FromDIP(98)))
 
+
+// Orca: the item that ends the nozzle sizes of a user printer, styled like "Create printer" in the printer
+// dropdown. Appending the item and recognizing its selection both use this.
+static wxString add_nozzle_item_label() { return PresetComboBox::separator(L("Add nozzle")); }
 static std::string get_diameter_string(float diameter)
 {
     std::ostringstream stream; // ORCA ensure 0.25 returned as 0.25. previous code returned as 0.2 because of std::setprecision(1)
@@ -914,6 +919,7 @@ struct Sidebar::priv
     wxStaticBitmap *      image_printer       = nullptr;
     PlaterPresetComboBox *combo_printer       = nullptr;
     ScalableButton *      btn_edit_printer    = nullptr;
+    ScalableButton *      btn_edit_variant    = nullptr;
     ScalableButton *      btn_connect_printer = nullptr;
 
     // Printer variant switch, titled "Variant": the combo lists the variants (nozzle sizes) of the
@@ -1035,6 +1041,7 @@ struct Sidebar::priv
     // extruder_count >= 2 && support_multi_nozzle. When is_manual, always pops the MultiNozzleSyncDialog;
     // otherwise reuses the app_config-cached option when the machine's nozzle config is unchanged.
     std::optional<NozzleOption> get_nozzle_options(MachineObject* obj, int extruder_count, bool support_multi_nozzle, bool is_manual);
+    void add_nozzle_size_to_user_printer();
     // `device_sync`: the diameters were read from the connected printer, not picked (see switch_diameter_to).
     bool switch_diameter(bool single, bool device_sync = false);
     // Switch to the printer preset offering `diameter`: the one PresetBundle::get_printer_preset_of_variant() gives a
@@ -1924,6 +1931,14 @@ bool Sidebar::priv::switch_diameter(bool single, bool device_sync)
 
 bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_sync)
 {
+    // Orca: the last item of a user printer's nozzle sizes adds one instead of selecting one. The combos
+    // are refilled either way, which puts their selection back on the printer's nozzle size.
+    if (diameter == add_nozzle_item_label()) {
+        add_nozzle_size_to_user_printer();
+        wxGetApp().plater()->sidebar().update_presets(Preset::TYPE_PRINTER);
+        return false;
+    }
+
     // ORCA: Check if the selected diameter matches the current nozzle diameter in the config
     Preset& printer_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
     auto* nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(printer_preset.config.option("nozzle_diameter"));
@@ -1942,6 +1957,10 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_syn
     if (own_variant == diameter.ToStdString() && !nozzles_apart) {
         return true;
     }
+    // Orca: a user printer's entry may name the preset itself (PresetBundle::user_printer_nozzles()).
+    for (const auto &[label, name] : wxGetApp().preset_bundle->user_printer_nozzles(printer_preset.user_printer_model()))
+        if (name == printer_preset.name && label == into_u8(diameter) && !nozzles_apart)
+            return true;
     // A named variant ("0.4 High Flow") shares its diameter with the standard profile, which selecting
     // the plain diameter switches back to, so only a preset naming no variant is kept by its diameter.
     if (printer_variant.empty() && nozzle_diameter && nozzle_diameter->size() > 0) {
@@ -1956,7 +1975,7 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_syn
     // sync with the connected printer selects the preset as before.
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     auto preset          = device_sync ? preset_bundle->get_similar_printer_preset({}, diameter.ToStdString()) :
-                                         preset_bundle->get_printer_preset_of_variant(diameter.ToStdString());
+                                         preset_bundle->get_printer_preset_of_variant(into_u8(diameter));
     if (preset == nullptr) {
         // ORCA add a text. this appears when user tries to change nozzle value but config doesnt have a inherited or compatible preset
         MessageDialog dlg(this->plater, _L("Configuration incompatible"), _L("Warning"), wxICON_WARNING | wxOK);
@@ -2395,6 +2414,58 @@ void Sidebar::priv::update_extruder_separator_icon(bool show, bool ready)
 
     if (m_panel_printer_content)
         m_panel_printer_content->Refresh();
+}
+
+// Orca: adds the nozzle sizes picked in AddNozzleSizeDialog to the selected user printer, and selects the
+// last one added.
+void Sidebar::priv::add_nozzle_size_to_user_printer()
+{
+    PrinterPresetCollection &printers = wxGetApp().preset_bundle->printers;
+    const Preset            *model    = printers.user_printer_model_of(printers.get_selected_preset().config);
+    if (model == nullptr)
+        return;
+    if (model->inherits().empty()) {
+        MessageDialog dlg(plater, _L("This printer is not based on a built-in model, so its nozzle sizes can't be derived automatically."),
+            _L("Add nozzle size"), wxOK | wxICON_INFORMATION);
+        dlg.ShowModal();
+        return;
+    }
+    const std::string model_name = model->name;
+
+    // The new size is selected afterwards, so unsaved changes of this one are settled first.
+    Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
+    if (printers.current_is_dirty()) {
+        if (!tab->may_discard_current_dirty_preset())
+            return;
+        if (printers.current_is_dirty()) {
+            printers.discard_current_changes();
+            tab->load_current_preset();
+        }
+    }
+
+    std::vector<std::string> existing;
+    for (const Preset *variant : printers.user_printer_variants(model_name))
+        existing.push_back(variant->config.opt_string("printer_variant"));
+    AddNozzleSizeDialog dlg(plater, model_name, printers.addable_user_printer_variants(model_name), existing);
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+
+    std::vector<std::string> sizes = dlg.get_checked_sizes();
+    if (const std::string custom = dlg.get_custom_variant(); !custom.empty() && std::find(sizes.begin(), sizes.end(), custom) == sizes.end())
+        sizes.push_back(custom);
+    std::string last_added;
+    for (const std::string &size : sizes)
+        if (const Preset *added = printers.add_user_printer_variant(model_name, size)) {
+            last_added = added->name;
+            if (Preset *preset = printers.find_preset(last_added, false)) {
+                preset->sync_info = "create";
+                if (wxGetApp().is_user_login())
+                    preset->user_id = wxGetApp().getAgent()->get_user_id();
+                preset->save_info();
+            }
+        }
+    if (!last_added.empty())
+        tab->select_preset(last_added);
 }
 
 // The hotends installed in a printer's rack, as per-slot rack keys. Each hotend sits at the address
@@ -3045,6 +3116,9 @@ Sidebar::Sidebar(Plater *parent)
         p->btn_edit_printer->SetToolTip(_L("Click to edit preset"));
         p->btn_edit_printer->Hide(); // hide for first launch
         p->btn_edit_printer->Bind(wxEVT_BUTTON, [this, panel_color, printer_preset_hovered](wxCommandEvent){
+            // Orca: this button edits the printer as a whole, the one on the variant box its nozzle size.
+            if (auto *tab = dynamic_cast<TabPrinter*>(wxGetApp().get_tab(Preset::TYPE_PRINTER)); tab != nullptr && !tab->set_edit_scope(TabPrinter::EditScope::Printer))
+                return;
             p->editing_filament = -1;
             if (p->combo_printer->switch_to_tab())
                 p->editing_filament = 0;
@@ -3135,6 +3209,18 @@ Sidebar::Sidebar(Plater *parent)
         p->label_nozzle_title = new Label(p->panel_nozzle_dia, _L("Variant"), LB_PROPAGATE_MOUSE_EVENT);
         p->label_nozzle_title->SetFont(Label::Body_10);
 
+        // Orca: edits the selected nozzle size of the printer. See docs/HLSD/user-printer-presets.md.
+        p->btn_edit_variant = new ScalableButton(p->panel_nozzle_dia, wxID_ANY, "edit");
+        p->btn_edit_variant->SetToolTip(_L("Click to edit the settings of this nozzle size"));
+        p->btn_edit_variant->Hide();
+        p->btn_edit_variant->Bind(wxEVT_BUTTON, [this](wxCommandEvent) {
+            if (auto *tab = dynamic_cast<TabPrinter*>(wxGetApp().get_tab(Preset::TYPE_PRINTER)); tab != nullptr && !tab->set_edit_scope(TabPrinter::EditScope::Nozzle))
+                return;
+            p->editing_filament = -1;
+            if (p->combo_printer->switch_to_tab())
+                p->editing_filament = 0;
+        });
+
         p->combo_nozzle_dia = new ComboBox(p->panel_nozzle_dia, wxID_ANY, wxString(""), wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
         p->combo_nozzle_dia->SetBorderWidth(0);
         p->combo_nozzle_dia->GetDropDown().SetUseContentWidth(true);
@@ -3159,6 +3245,7 @@ Sidebar::Sidebar(Plater *parent)
             p->panel_nozzle_dia->SetBorderColor(focused ? panel_color.bd_focus : panel_color.bd_normal);
             p->label_nozzle_title->SetBackgroundColour(bg_color);
             p->label_nozzle_type->SetBackgroundColour(bg_color);
+            p->btn_edit_variant->SetBackgroundColour(bg_color);
             p->combo_nozzle_dia->SetBackgroundColour(bg_color); // paints margins instead combo background
         };
         p->combo_nozzle_dia->Bind(wxEVT_SET_FOCUS,  [nozzle_focus_bg](auto& e) {nozzle_focus_bg(true ); e.Skip();});
@@ -3171,7 +3258,7 @@ Sidebar::Sidebar(Plater *parent)
 
         // highlight border on hover
         auto nozzle_dia_hovered = std::make_shared<std::unordered_set<wxWindow*>>();
-        for (wxWindow *w : std::initializer_list<wxWindow *>{p->panel_nozzle_dia, p->label_nozzle_title, p->label_nozzle_type, p->combo_nozzle_dia}) {
+        for (wxWindow *w : std::initializer_list<wxWindow *>{p->panel_nozzle_dia, p->label_nozzle_title, p->label_nozzle_type, p->combo_nozzle_dia, p->btn_edit_variant}) {
             w->Bind(wxEVT_ENTER_WINDOW, [this, w, panel_color, nozzle_dia_hovered](wxMouseEvent &e) {
                 nozzle_dia_hovered->insert(w);
                 if(!p->combo_nozzle_dia->HasFocus())
@@ -3186,8 +3273,25 @@ Sidebar::Sidebar(Plater *parent)
             });
         }
 
+        // Shown while the box is hovered, as the printer's edit button is. The space is kept either way
+        // so that the title does not move.
+        Bind(wxEVT_IDLE, [this, nozzle_dia_hovered](wxIdleEvent &e) {
+            const bool hovered = !nozzle_dia_hovered->empty();
+            if (p->btn_edit_variant->IsShown() != hovered)
+                p->btn_edit_variant->Show(hovered);
+            e.Skip();
+        });
+
+        wxBoxSizer *nozzle_title_sizer = new wxBoxSizer(wxHORIZONTAL);
+        nozzle_title_sizer->AddStretchSpacer(1);
+        nozzle_title_sizer->Add(p->label_nozzle_title, 0, wxALIGN_CENTER_VERTICAL);
+        wxBoxSizer *nozzle_edit_sizer = new wxBoxSizer(wxHORIZONTAL);
+        nozzle_edit_sizer->AddStretchSpacer(1);
+        nozzle_edit_sizer->Add(p->btn_edit_variant, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(2)).ReserveSpaceEvenIfHidden());
+        nozzle_title_sizer->Add(nozzle_edit_sizer, 1, wxEXPAND);
+
         wxGridSizer *nozzle_dia_sizer = new wxGridSizer(3, 1, FromDIP(2), 0);
-        nozzle_dia_sizer->Add(p->label_nozzle_title, 1, wxALIGN_CENTER | wxTOP   , FromDIP(2));
+        nozzle_dia_sizer->Add(nozzle_title_sizer   , 1, wxEXPAND | wxTOP          , FromDIP(2));
         nozzle_dia_sizer->Add(p->combo_nozzle_dia  , 0, wxALIGN_CENTER);
         nozzle_dia_sizer->Add(p->label_nozzle_type , 1, wxALIGN_CENTER | wxBOTTOM, FromDIP(1));
 
@@ -4150,6 +4254,17 @@ void Sidebar::update_presets(Preset::Type preset_type)
         auto nozzle_volumes = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
         auto diameters = wxGetApp().preset_bundle->printers.diameters_of_selected_printer();
         auto diameter = printer_preset.config.opt_string("printer_variant");
+        // Orca: a user printer lists its presets, which tells several of one nozzle size apart
+        // (PresetBundle::user_printer_nozzles()).
+        const std::string user_printer = printer_preset.user_printer_model();
+        if (const auto nozzles = preset_bundle.user_printer_nozzles(user_printer); !nozzles.empty()) {
+            diameters.clear();
+            for (const auto &[label, name] : nozzles) {
+                diameters.push_back(label);
+                if (name == printer_preset.name)
+                    diameter = label;
+            }
+        }
         const bool has_flow_variant = preset_bundle.support_different_extruders();
         auto update_extruder_variant = [&printer_preset, extruders, nozzle_volumes_def, nozzle_volumes, extruder_variants,
                                         has_flow_variant](ExtruderGroup &extruder, size_t row, int index) {
@@ -4177,7 +4292,7 @@ void Sidebar::update_presets(Preset::Type preset_type)
             combo_flow->Show(has_flow_variant && combo_flow->GetCount() > 0);
         };
 
-        auto update_extruder_diameter = [&diameters, &nozzle_diameter, &diameter](int extruder_index,ExtruderGroup & extruder) {
+        auto update_extruder_diameter = [&diameters, &nozzle_diameter, &diameter, &user_printer](int extruder_index,ExtruderGroup & extruder) {
             extruder.combo_diameter->Clear();
             if (extruder_index >= int(nozzle_diameter->values.size()))
                 return;
@@ -4194,13 +4309,15 @@ void Sidebar::update_presets(Preset::Type preset_type)
                 diameters[0] = nozzle_dia;
             }
             // Orca: Check if the actual nozzle diameter exists in the list, if not add it as a custom option
-            if (std::find(diameters.begin(), diameters.end(), nozzle_dia) == diameters.end() && !nozzle_dia.empty()) {
+            // A user printer's entry of that diameter may be named after its preset ("0.4 hardened").
+            if (std::find(diameters.begin(), diameters.end(), nozzle_dia) == diameters.end() && !nozzle_dia.empty() &&
+                (user_printer.empty() || !keep_variant)) {
                 diameters.push_back(nozzle_dia);
             }
             for (size_t i = 0; i < diameters.size(); ++i) {
                 if (diameters[i] == selected_variant)
                     select = extruder.combo_diameter->GetCount();
-                extruder.combo_diameter->Append(diameters[i], {});
+                extruder.combo_diameter->Append(from_u8(diameters[i]), {});
             }
             extruder.combo_diameter->SetSelection(select);
             extruder.diameter = nozzle_dia;
@@ -4238,12 +4355,18 @@ void Sidebar::update_presets(Preset::Type preset_type)
             // ORCA sync unified nozzle combo box
             p->combo_nozzle_dia->Clear();
             for (size_t i = 0; i < diameters.size(); ++i)
-                p->combo_nozzle_dia->Append(diameters[i], {});
+                p->combo_nozzle_dia->Append(from_u8(diameters[i]), {});
             // Prefer the variant the preset names: a mixed-nozzle machine reads "0.4+0.6", which is
             // no single extruder's diameter. A user preset that changed its nozzle, saved or not, reads that
             // nozzle, not the variant it inherited (PresetBundle::printer_preset_variant()).
             const int variant = p->combo_nozzle_dia->FindString(PresetBundle::printer_preset_variant(printer_preset));
             p->combo_nozzle_dia->SetSelection(variant != wxNOT_FOUND ? variant : (*p->single_extruder).combo_diameter->GetSelection());
+
+            // Orca: a user printer gains nozzle sizes here.
+            if (wxGetApp().preset_bundle->printers.user_printer_model_of(printer_preset.config) != nullptr) {
+                p->single_extruder->combo_diameter->Append(add_nozzle_item_label(), {});
+                p->combo_nozzle_dia->Append(add_nozzle_item_label(), {});
+            }
             
             // ORCA update nozzle type
             const auto& full_config = wxGetApp().preset_bundle->full_config();
@@ -5617,6 +5740,7 @@ void Sidebar::msw_rescale()
     p->combo_printer->Rescale();
     p->combo_printer->SetMaxSize(wxSize(-1, FromDIP(30))); // limiting height makes badge visible
     p->btn_edit_printer->msw_rescale();
+    p->btn_edit_variant->msw_rescale();
 
     p->panel_nozzle_dia->SetMinSize(FromDIP(PRINTER_PANEL_SIZE));
     p->panel_nozzle_dia->SetCornerRadius(FromDIP(PRINTER_PANEL_RADIUS));
@@ -5756,6 +5880,7 @@ void Sidebar::sys_color_changed()
         p->big_bed_image_popup->sys_color_changed();
 
     p->btn_edit_printer->msw_rescale();
+    p->btn_edit_variant->msw_rescale();
     p->image_printer->SetSize(FromDIP(PRINTER_THUMBNAIL_SIZE));
     p->image_printer_bed->SetSize(FromDIP(PRINTER_THUMBNAIL_SIZE));
 
@@ -13956,6 +14081,9 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
                 if (preset == nullptr) {
                     MessageDialog dlg(this->sidebar, "", "");
                     dlg.ShowModal();
+                    // Orca: nothing to select, so the dropdown goes back to the selected printer.
+                    combo->update();
+                    return;
                 }
                 preset->is_visible = true; // force visible
                 preset_name = preset->name;

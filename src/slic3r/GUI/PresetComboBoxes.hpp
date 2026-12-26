@@ -70,6 +70,7 @@ public:
         LABEL_ITEM_WIZARD_FILAMENTS,
         LABEL_ITEM_WIZARD_MATERIALS,
         LABEL_ITEM_WIZARD_ADD_PRINTERS,
+        LABEL_ITEM_WIZARD_RENAME_PRINTERS, // Orca: renames a user printer
 
         LABEL_ITEM_MAX,
 	};
@@ -196,6 +197,7 @@ protected:
     // BBS: ams
     int  update_ams_color();
 
+public: // Orca: the nozzle size selector of the sidebar ends with an item styled like these.
 #ifdef __linux__
     static const char* separator_head() { return "-- "; }
     static const char* separator_tail() { return " --"; }
@@ -204,6 +206,7 @@ protected:
     static const char* separator_tail() { return " --"; }
 #endif // __linux__
     static wxString    separator(const std::string& label);
+protected:
 
     wxBitmap* get_bmp(  std::string bitmap_key, bool wide_icons, const std::string& main_icon_name,
                         bool is_compatible = true, bool is_system = false, bool is_single_bar = false,
@@ -284,6 +287,8 @@ class TabPresetComboBox : public PresetComboBox
 {
     bool show_incompatible {false};
     bool m_enable_all {false};
+
+    std::string shown_name(const Preset& preset) const;
 
 public:
     TabPresetComboBox(wxWindow *parent, Preset::Type preset_type);

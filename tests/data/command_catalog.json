@@ -5410,7 +5410,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Save the printer, process or filament preset being edited, with its unsaved changes, as a preset called name, which is then selected: what the tab's Save button does through its dialog. A filament is `filament_slot`'s (default 1), and every slot using the old preset takes the new one. Replacing another existing preset needs overwrite (pass it in replays and scripts meant to be rerun). Reply: saved, selected, user, project, inherits, `filament_slots`. A temperature warning or an unsaved-changes prompt makes it `blocked_by_dialog`. To keep only some edits, `settings_set {reset_all: true, values}` first.",
+   "description": "Save the printer, process or filament preset being edited, with its unsaved changes, as a preset called name, which is then selected: what the tab's Save button does through its dialog. A filament is `filament_slot`'s (default 1), and every slot using the old preset takes the new one. Replacing another existing preset needs overwrite (pass it in replays and scripts meant to be rerun). Reply: saved, selected, user, project, inherits, `filament_slots`. A temperature warning or an unsaved-changes prompt makes it `blocked_by_dialog`. To keep only some edits, `settings_set {reset_all: true, values}` first.\n- Type printer: a user printer keeps the settings of the machine once for all of its nozzle sizes, and each size's in a preset. `scope` says which the edits are saved to and which `name` names: nozzle (default) the selected size's preset, printer the printer. A new name with printer makes a new printer, whose preset is \"<name> <size> nozzle\"; refused when a printer of that name exists. A new name with nozzle makes, on a user printer, another preset of that size in the same printer, and on any other printer a new printer: its preset has that name and the printer the name without a trailing \"<size> nozzle\". The reply's `saved` is the preset, with the `printer` and the `scope`.",
    "destructive": false,
    "group": "Presets and settings",
    "guard": "mutate",
@@ -5433,12 +5433,20 @@
       "type": "boolean"
      },
      "name": {
-      "description": "Name to save under.",
+      "description": "Name to save under; with scope printer, the printer's.",
       "type": "string"
      },
      "overwrite": {
       "description": "Replace another preset of that name.",
       "type": "boolean"
+     },
+     "scope": {
+      "description": "Type printer, for a user printer: the selected nozzle size (default) or the printer, all of its nozzle sizes.",
+      "enum": [
+       "nozzle",
+       "printer"
+      ],
+      "type": "string"
      },
      "type": {
       "description": "Preset category.",
@@ -5465,7 +5473,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Delete a user preset or one inside the project, its file and its cloud copy, as the tab's Delete does, without asking. A selected preset is replaced as the tab does (its parent or the next preset). Another filament is deleted without changing the selection, and slots using it take the selected one; another process is selected, deleted and the selection restored; a printer must be selected first, and the physical printers that use only it are deleted with it. Refused: system, default and bundle presets, presets others inherit from, another preset while the edited one of its type has unsaved changes. Deleting a selected printer or process can ask about other presets' unsaved changes (`blocked_by_dialog`). Reply: deleted, selected, filaments (per slot), attached, and discarded/modified as `preset_select`'s.",
+   "description": "Delete a user preset or one inside the project, its file and its cloud copy, as the tab's Delete does, without asking. A selected preset is replaced as the tab does (its parent or the next preset). Another filament is deleted without changing the selection, and slots using it take the selected one; another process is selected, deleted and the selection restored; a printer must be selected first, and the physical printers that use only it are deleted with it. Refused: system, default and bundle presets, presets others inherit from, another preset while the edited one of its type has unsaved changes. Deleting a selected printer or process can ask about other presets' unsaved changes (`blocked_by_dialog`). Reply: deleted, selected, filaments (per slot), attached, and discarded/modified as `preset_select`'s. With `scope` printer, a user printer is deleted whole: the preset named and the presets of its other nozzle sizes (`deleted_with`); with nozzle (default) the one preset, and the printer with its last.",
    "destructive": true,
    "group": "Presets and settings",
    "guard": "mutate",
@@ -5480,6 +5488,14 @@
      },
      "name": {
       "description": "Preset name as `preset_list` shows it.",
+      "type": "string"
+     },
+     "scope": {
+      "description": "Type printer, for a user printer: the selected nozzle size (default) or the printer, all of its nozzle sizes.",
+      "enum": [
+       "nozzle",
+       "printer"
+      ],
       "type": "string"
      },
      "type": {
@@ -5708,7 +5724,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Change settings as typing them into their settings tab would: a type's preset (target global, the default), or the overrides of an object, a part or a height range. Values are strings in OrcaSlicer's format (\"15%\", \"0.2\", \"1,2\") or JSON numbers, booleans and arrays (a point as `[x, y]`). All are parsed strictly first and applied together, so nothing changes if one is invalid; a key of another type is refused with that type named. Reply: `applied`, and `changed`, every setting the call changed, including those the app adjusted in turn. An object's or part's change is one undo step; a preset's is not in the undo history. Spiral vase and a few others confirm their adjustments in a dialog (`blocked_by_dialog`).\n- Target global: a null value takes a key back to its saved value, or with `reset_to` parent to the parent's; `reset_all` first discards every unsaved change, as the tab's undo button does (reply: `reverted`). A per-variant value (`settings_get` `meta.variants`) takes one value for the entries in use (`meta.active`), `{index, value}` for one entry, or an array of all.\n- Type printer: `extruders_count` goes alone, as the Printer settings' Extruders field sets it; `nozzle_volume_type` sets each extruder's nozzle flow type as its sidebar card does. A `nozzle_diameter` of another variant of the printer model selects that variant's preset, as the sidebar's nozzle diameter does, with only `nozzle_volume_type` beside it (other keys go in a second call); a flow type the new preset's nozzle card does not offer is refused with those it does. The switch asks about the printer's unsaved changes (`blocked_by_dialog`) unless `reset_all` discards them first, which stays if the switch is not made.\n- Target object, part or `height_range`: overrides of the keys its row offers in Prepare (`settings_list` type object or region), and `extruder`; a key it does not take is refused with where it is set. null removes one; a height range keeps its `layer_height`, checked against the printer's layer heights for the range's filament. `extruder` is the target's filament (1-based; 0 or null for Default, the object's), set as the Change Filament menu does. The reply names the target.\n`plate_set_settings` changes a plate's settings and `project_set_settings` the project's own. `preferences_set` changes the app's preferences; those it refuses (`preferences_get` marks them) change in the Preferences dialog: `window_open {\"window\": \"preferences\", \"tab\": \"<tab>\", \"key\": \"<key>\"}`, then `widget_set_value {\"target\": {\"name\": \"<key>\", \"within\": \"Preferences\"}, \"value\": ...}`.",
+   "description": "Change settings as typing them into their settings tab would: a type's preset (target global, the default), or the overrides of an object, a part or a height range. Values are strings in OrcaSlicer's format (\"15%\", \"0.2\", \"1,2\") or JSON numbers, booleans and arrays (a point as `[x, y]`). All are parsed strictly first and applied together, so nothing changes if one is invalid; a key of another type is refused with that type named. Reply: `applied`, and `changed`, every setting the call changed, including those the app adjusted in turn. An object's or part's change is one undo step; a preset's is not in the undo history. Spiral vase and a few others confirm their adjustments in a dialog (`blocked_by_dialog`).\n- Target global: a null value takes a key back to its saved value, or with `reset_to` parent to the parent's; `reset_all` first discards every unsaved change, as the tab's undo button does (reply: `reverted`). A per-variant value (`settings_get` `meta.variants`) takes one value for the entries in use (`meta.active`), `{index, value}` for one entry, or an array of all.\n- Type printer: `extruders_count` goes alone, as the Printer settings' Extruders field sets it; `nozzle_volume_type` sets each extruder's nozzle flow type as its sidebar card does. A `nozzle_diameter` of another variant of the printer model selects that variant's preset, as the sidebar's nozzle diameter does, with only `nozzle_volume_type` beside it (other keys go in a second call); a flow type the new preset's nozzle card does not offer is refused with those it does. The switch asks about the printer's unsaved changes (`blocked_by_dialog`) unless `reset_all` discards them first, which stays if the switch is not made. For a user printer, `scope` printer makes the values ones for all of its nozzle sizes, which `preset_save` with the same scope saves; the selected size keeps its own value of a setting it sets itself. Unsaved changes of one scope refuse a call in the other.\n- Target object, part or `height_range`: overrides of the keys its row offers in Prepare (`settings_list` type object or region), and `extruder`; a key it does not take is refused with where it is set. null removes one; a height range keeps its `layer_height`, checked against the printer's layer heights for the range's filament. `extruder` is the target's filament (1-based; 0 or null for Default, the object's), set as the Change Filament menu does. The reply names the target.\n`plate_set_settings` changes a plate's settings and `project_set_settings` the project's own. `preferences_set` changes the app's preferences; those it refuses (`preferences_get` marks them) change in the Preferences dialog: `window_open {\"window\": \"preferences\", \"tab\": \"<tab>\", \"key\": \"<key>\"}`, then `widget_set_value {\"target\": {\"name\": \"<key>\", \"within\": \"Preferences\"}, \"value\": ...}`.",
    "destructive": false,
    "group": "Presets and settings",
    "guard": "mutate",
@@ -5761,6 +5777,14 @@
       "enum": [
        "saved",
        "parent"
+      ],
+      "type": "string"
+     },
+     "scope": {
+      "description": "Type printer, for a user printer: the selected nozzle size (default) or the printer, all of its nozzle sizes.",
+      "enum": [
+       "nozzle",
+       "printer"
       ],
       "type": "string"
      },
