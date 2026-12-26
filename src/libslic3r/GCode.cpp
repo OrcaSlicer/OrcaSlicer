@@ -17,6 +17,7 @@
 #include "GCode/TimelapsePosPicker.hpp"
 #include "ExPolygon.hpp"
 #include "GCode/WipePathHelpers.hpp"
+#include "GCode/HeightSlowdown.hpp"
 #include "GCodeReader.hpp"
 #include "GCodeWriter.hpp"
 #include "Point.hpp"
@@ -9771,6 +9772,17 @@ double GCode::volumetric_speed_limit(ExtrusionRole role) const
     return max_volumetric_speed > 0. ? std::min(max_volumetric_speed, max_external_volumetric_speed) : max_external_volumetric_speed;
 }
 
+// Follows Bambu Studio: walls, infill and gap fill are limited by the height of the layer; skirt,
+// brim, support and the wipe tower are not.
+std::optional<HeightSlowdownLimits> GCode::height_slowdown(ExtrusionRole role) const
+{
+    if (m_layer == nullptr || role <= erNone || role > erGapFill || !NOZZLE_CONFIG(enable_height_slowdown))
+        return std::nullopt;
+    return height_slowdown_limits(m_layer->print_z, NOZZLE_CONFIG(slowdown_start_height), NOZZLE_CONFIG(slowdown_end_height),
+                                  NOZZLE_CONFIG(slowdown_start_speed), NOZZLE_CONFIG(slowdown_end_speed),
+                                  NOZZLE_CONFIG(slowdown_start_acc), NOZZLE_CONFIG(slowdown_end_acc));
+}
+
 std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_description, double speed)
 {
     std::vector<std::vector<double>> uncut_line_lengths;
@@ -9893,6 +9905,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         return lerp(m_nominal_z - height, m_nominal_z, z_ratio);
     };
 
+    // A limit of 0 limits nothing.
+    const std::optional<HeightSlowdownLimits> height_limits = this->height_slowdown(path.role());
+    const double height_slowdown_speed = height_limits && height_limits->speed > 0. ? height_limits->speed : 0.;
+    const double height_slowdown_acc   = height_limits && height_limits->acceleration > 0. ? height_limits->acceleration : 0.;
+
     bool slope_need_z_travel = false;
     if (sloped != nullptr && !sloped->is_flat()) {
         auto target_z = get_sloped_z(sloped->slope_begin.z_ratio);
@@ -9915,7 +9932,25 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
         // The writer's first-layer test judges the travel like the path it leads to.
         m_belt_travel_target = &path;
-        gcode += this->travel_to(first_point, path.role(), "move to first " + description + " point", z);
+        if (height_limits) {
+            // The travel to the path is slowed down by height like the path. The writer reads its
+            // travel speeds from its own config, so they are capped there while it travels.
+            const std::vector<double> travel_speed   = m_writer.config.travel_speed.values;
+            const std::vector<double> travel_speed_z = m_writer.config.travel_speed_z.values;
+            if (height_slowdown_speed > 0.) {
+                for (double &v : m_writer.config.travel_speed.values)
+                    v = std::min(v, height_slowdown_speed);
+                for (double &v : m_writer.config.travel_speed_z.values)
+                    v = std::min(v, height_slowdown_speed);
+            }
+            m_height_slowdown_travel = HeightSlowdownLimits{ height_slowdown_speed, height_slowdown_acc };
+            gcode += this->travel_to(first_point, path.role(), "move to first " + description + " point", z);
+            m_height_slowdown_travel.reset();
+            m_writer.config.travel_speed.values   = travel_speed;
+            m_writer.config.travel_speed_z.values = travel_speed_z;
+        } else {
+            gcode += this->travel_to(first_point, path.role(), "move to first " + description + " point", z);
+        }
         m_belt_travel_target = nullptr;
 
         // Orca: ensure Z matches planned layer height
@@ -9988,6 +10023,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         } else {
             acceleration = m_config.default_acceleration.get_at(nozzle);
         }
+        if (height_slowdown_acc > 0.)
+            acceleration = std::min(acceleration, height_slowdown_acc);
         acceleration_i = (unsigned int)floor(acceleration + 0.5);
     }
 
@@ -10007,6 +10044,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         else {
             jerk = NOZZLE_CONFIG(default_jerk);
         }
+        if (height_slowdown_speed > 0.)
+            jerk = std::min(jerk, height_slowdown_speed);
     }
 
     if (m_writer.get_gcode_flavor() == gcfKlipper) {
@@ -10189,6 +10228,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         m_resonance_avoidance = true;
     }
 }
+    if (height_slowdown_speed > 0.)
+        speed = std::min(speed, height_slowdown_speed);
     
     bool requires_segmented_extrusion = false;
     // A uniform fan state can be represented by the normal path-wide marker. Only a
@@ -10270,9 +10311,13 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
                 allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
-            if (!NOZZLE_CONFIG(enable_overhang_speed))
+            if (!NOZZLE_CONFIG(enable_overhang_speed)) {
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
+            } else if (height_slowdown_speed > 0.) {
+                for (ProcessedPoint &point : new_points)
+                    point.speed = std::min(point.speed, float(height_slowdown_speed));
+            }
             requires_segmented_extrusion = std::any_of(new_points.begin(), new_points.end(),
                 [speed](const ProcessedPoint &point) { return fabs(double(point.speed) - speed) > 1; }); // Ignore small speed variations (under 1mm/sec)
             if (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && fan_overlap_threshold >= 0.f &&
@@ -11188,6 +11233,14 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         }
     }
     
+    // Slow down by height (see _extrude_piece()); a limit of 0 limits nothing.
+    if (m_height_slowdown_travel) {
+        if (acceleration_to_set > 0 && m_height_slowdown_travel->acceleration > 0.)
+            acceleration_to_set = std::min(acceleration_to_set, (unsigned int) floor(m_height_slowdown_travel->acceleration + 0.5));
+        if (jerk_to_set > 0. && m_height_slowdown_travel->speed > 0.)
+            jerk_to_set = std::min(jerk_to_set, m_height_slowdown_travel->speed);
+    }
+
     if (m_writer.get_gcode_flavor() == gcfKlipper) {
         gcode += m_writer.set_accel_and_jerk(acceleration_to_set, jerk_to_set);
     } else {

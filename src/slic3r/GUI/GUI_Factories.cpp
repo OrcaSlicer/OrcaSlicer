@@ -222,7 +222,14 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"gap_infill_volumetric_flow", "", 14},
        {"internal_bridge_speed", "", 15},
        {"internal_bridge_volumetric_flow", "", 15},
-       {"wave_bridge_speed", "", 16}}}};
+       {"wave_bridge_speed", "", 16},
+       {"enable_height_slowdown", "", 17},
+       {"slowdown_start_height", "", 18},
+       {"slowdown_start_speed", "", 19},
+       {"slowdown_start_acc", "", 20},
+       {"slowdown_end_height", "", 21},
+       {"slowdown_end_speed", "", 22},
+       {"slowdown_end_acc", "", 23}}}};
 
 std::vector<std::string> SettingsFactory::get_options(const bool is_part)
 {

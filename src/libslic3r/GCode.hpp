@@ -17,6 +17,7 @@
 #include "GCode/CoolingBuffer.hpp"
 #include "GCode/ExclusionVolumeTravelAvoidance.hpp"
 #include "GCode/FanMover.hpp"
+#include "GCode/HeightSlowdown.hpp"
 #include "GCode/RetractWhenCrossingPerimeters.hpp"
 #include "GCode/SpiralVase.hpp"
 #include "GCode/ToolOrdering.hpp"
@@ -1034,6 +1035,9 @@ protected:
     // For a path cut at the edges of the bands above a belt (see _extrude()), the length, mm,
     // of the uncut line each of its lines comes from; null for any other path.
     const std::vector<double> *m_belt_uncut_line_lengths{nullptr};
+    // The slow down by height limits of the path the travel being emitted leads to (see
+    // height_slowdown()); empty for any other travel.
+    std::optional<HeightSlowdownLimits> m_height_slowdown_travel;
 
     std::set<unsigned int>                  m_initial_layer_extruders;
     std::vector<std::vector<unsigned int>>  m_sorted_layer_filaments;
@@ -1056,6 +1060,9 @@ protected:
     double feature_speed(double speed, const ConfigOptionFloatsOrPercentsNullable &volumetric_flow, double mm3_per_mm) const;
     // Max flow in mm³/s of a path with this role, 0 for no limit.
     double volumetric_speed_limit(ExtrusionRole role) const;
+    // Slow down by height limits for a path with this role on the current layer, empty when they
+    // do not apply.
+    std::optional<HeightSlowdownLimits> height_slowdown(ExtrusionRole role) const;
     bool _needSAFC(const ExtrusionPath &path);
     void print_machine_envelope(GCodeOutputStream& file, Print& print);
     void _print_first_layer_bed_temperature(GCodeOutputStream &file, Print &print, const std::string &gcode, unsigned int first_printing_extruder_id, bool wait);
