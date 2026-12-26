@@ -149,7 +149,17 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"zaa_enabled", "", 1},
        {"zaa_minimize_perimeter_height", "", 2},
        {"zaa_dont_alternate_fill_direction", "", 3},
-       {"zaa_min_z", "", 4}}},
+       {"zaa_min_z", "", 4},
+       {"fine_layer_height", "", 15},
+       {"fine_layer_flow_ratio", "", 16},
+       {"fine_layer_min_step", "", 17},
+       {"fine_layer_scarf_length", "", 18},
+       {"fine_layer_joint_overlap", "", 19},
+       {"fine_layer_wall_overlap", "", 20},
+       {"fine_layer_travel_without_retraction", "", 21},
+       {"fine_layer_z_from_above", "", 22},
+       {"fine_layer_chain_passes", "", 23},
+       {"fine_layer_helical", "", 24}}},
      {L("Strength"),
       {{"wall_loops", "", 1},
        {"top_shell_layers", L("Top solid layers"), 1},
@@ -222,7 +232,10 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"gap_infill_volumetric_flow", "", 14},
        {"internal_bridge_speed", "", 15},
        {"internal_bridge_volumetric_flow", "", 15},
-       {"wave_bridge_speed", "", 16}}}};
+       {"wave_bridge_speed", "", 16},
+       {"fine_layer_speed", "", 17},
+       {"fine_layer_acceleration", "", 18},
+       {"fine_layer_joint_speed", "", 19}}}};
 
 std::vector<std::string> SettingsFactory::get_options(const bool is_part)
 {

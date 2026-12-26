@@ -446,6 +446,14 @@ enum class SeamScarfType {
     All,
 };
 
+// Orca: How the speed of the wall of a layer follows its ramp over the scarf joint of a fine layer.
+enum class FineLayerJointSpeed {
+    // The ramp at one speed, no faster than either side and slow enough to limit the rise of its flow.
+    FlowLimited,
+    // The ramp at the fine layer speed, the wall past it at its own.
+    Separate,
+};
+
 // Orca
 enum EnsureVerticalShellThickness {
     evstNone,
@@ -926,6 +934,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportMaterialInterfacePattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamPosition)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FineLayerJointSpeed)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
@@ -1655,6 +1664,20 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<CenterOfSurfacePattern>, center_of_surface_pattern))
     ((ConfigOptionBool,                 separated_infills))
     ((ConfigOptionString,               extra_solid_infills))
+    // Orca: Fine layers, see docs/HLSD/fine-layers.md
+    ((ConfigOptionFloat,                fine_layer_height))
+    ((ConfigOptionFloat,                fine_layer_flow_ratio))
+    ((ConfigOptionFloat,                fine_layer_scarf_length))
+    ((ConfigOptionFloat,                fine_layer_joint_overlap))
+    ((ConfigOptionFloat,                fine_layer_min_step))
+    ((ConfigOptionFloat,                fine_layer_acceleration))
+    ((ConfigOptionFloat,                fine_layer_speed))
+    ((ConfigOptionEnum<FineLayerJointSpeed>, fine_layer_joint_speed))
+    ((ConfigOptionFloat,                fine_layer_travel_without_retraction))
+    ((ConfigOptionPercent,              fine_layer_wall_overlap))
+    ((ConfigOptionBool,                 fine_layer_z_from_above))
+    ((ConfigOptionBool,                 fine_layer_chain_passes))
+    ((ConfigOptionBool,                 fine_layer_helical))
     ((ConfigOptionEnum<FuzzySkinType>,  fuzzy_skin))
     ((ConfigOptionFloat,                fuzzy_skin_thickness))
     ((ConfigOptionFloat,                fuzzy_skin_point_distance))
@@ -2375,6 +2398,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionInts,                support_material_interface_fan_speed))
     ((ConfigOptionInts,                internal_bridge_fan_speed)) // ORCA: Add support for separate internal bridge fan speed control
     ((ConfigOptionInts,                ironing_fan_speed))
+    ((ConfigOptionInts,                fine_layer_fan_speed))
     // Orca: notes for profiles from PrusaSlicer
     ((ConfigOptionStrings,             filament_notes))
     ((ConfigOptionString,              notes))

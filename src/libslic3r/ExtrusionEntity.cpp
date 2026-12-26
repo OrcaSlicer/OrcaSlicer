@@ -713,6 +713,7 @@ std::string ExtrusionEntity::role_to_string(ExtrusionRole role)
         case erWipeTower                    : return L("Prime tower");
         case erCustom                       : return L("Custom");
         case erMixed                        : return L("Multiple");
+        case erFineLayer                     : return L("Fine layer");
         default                             : assert(false);
     }
     return "";
@@ -758,6 +759,8 @@ ExtrusionRole ExtrusionEntity::string_to_role(const std::string_view role)
         return erCustom;
     else if (role == L("Multiple"))
         return erMixed;
+    else if (role == L("Fine layer"))
+        return erFineLayer;
     else
         return erNone;
 }

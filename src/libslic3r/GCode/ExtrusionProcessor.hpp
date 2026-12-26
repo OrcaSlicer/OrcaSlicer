@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -49,10 +50,11 @@ struct NoKnownDistances
     template<typename P> const double *operator()(const P &) const { return nullptr; }
 };
 
+// BOUNDARIES is an AABBTreeLines::LinesDistancer, or a type with the same interface (see FineLayerBoundaries).
 template<bool SCALED_INPUT, bool ADD_INTERSECTIONS, bool PREV_LAYER_BOUNDARY_OFFSET, bool SIGNED_DISTANCE, bool CURVATURE = true,
-         typename POINTS, typename L, typename KNOWN_DISTANCES = NoKnownDistances>
-std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&                           input_points,
-                                                              const AABBTreeLines::LinesDistancer<L>& unscaled_prev_layer,
+         typename POINTS, typename BOUNDARIES, typename KNOWN_DISTANCES = NoKnownDistances>
+std::vector<ExtendedPoint<BOUNDARIES::Line::Dim>> estimate_points_properties(const POINTS&                           input_points,
+                                                              const BOUNDARIES&                       unscaled_prev_layer,
                                                               float                                   flow_width,
                                                               float                                   max_line_length = -1.0f,
                                                               float                                   min_distance    = -1.0f,
@@ -66,6 +68,7 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                                                               const KNOWN_DISTANCES&                  known_distance = KNOWN_DISTANCES{},
                                                               bool                                    preserve_speedups = false)
 {
+    using L = typename BOUNDARIES::Line;
     bool   looped     = input_points.front() == input_points.back();
     std::function<size_t(size_t,size_t)> get_prev_index = [](size_t idx, size_t count) {
         if (idx > 0) {
@@ -102,14 +105,14 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     // print quality.
     double min_spacing = flow_width*0.25;
 
-    using AABBScalar = typename AABBTreeLines::LinesDistancer<L>::Scalar;
+    using AABBScalar = typename BOUNDARIES::Scalar;
     using Vec        = Eigen::Matrix<double, L::Dim, 1, Eigen::DontAlign>;
     if (input_points.empty())
         return {};
     float boundary_offset = PREV_LAYER_BOUNDARY_OFFSET ? 0.5 * flow_width : 0.0f;
     auto  maybe_unscale   = [](const P& p) -> Vec { return SCALED_INPUT ? unscaled(p) : p.template cast<double>(); };
 
-    using Distance = typename AABBTreeLines::LinesDistancer<L>::Floating;
+    using Distance = typename BOUNDARIES::Floating;
     auto input_distance = [&unscaled_prev_layer, &known_distance](const P &input, const Vec &position) -> Distance {
         if (const double *known = known_distance(input))
             return Distance(*known);
@@ -551,6 +554,50 @@ struct ProcessedPoint
     float overlap = 1.0f;
 };
 
+// Orca: The layer below as a line of a fine layer is measured against it: from the point of the outline of its own layer
+// nearest to it, as the wall of the layer the fine layer replaces would be. The passes of a layer, and the turns of a
+// helix, lie at slightly different places, which would each tip the overhang speed and fan their own way; measured from
+// the outline, they all get those of that wall wherever they run over the same stretch of it. Without an outline, the
+// points are measured where they are.
+class FineLayerBoundaries
+{
+public:
+    using Distancer = AABBTreeLines::LinesDistancer<Linef3>;
+    using Line      = Distancer::Line;
+    using Scalar    = Distancer::Scalar;
+    using Floating  = Distancer::Floating;
+    using Position  = Vec<Line::Dim, Scalar>;
+
+    // `half_width` is half the width the line is judged with, which the estimate adds to the distances again: the wall of
+    // the layer overhangs by as much as its outline does.
+    FineLayerBoundaries(const Distancer &lower, const Distancer *outline, double half_width) :
+        m_lower(lower), m_outline(outline), m_half_width(half_width) {}
+
+    template<bool SIGNED_DISTANCE> std::tuple<Floating, size_t, Vec<Line::Dim, Floating>> distance_from_lines_extra(const Position &point) const
+    {
+        if (m_outline != nullptr) {
+            const auto [distance, line_idx, nearest] = m_outline->distance_from_lines_extra<false>(point);
+            if (line_idx != size_t(-1)) {
+                auto out = m_lower.distance_from_lines_extra<SIGNED_DISTANCE>(Position(nearest.x(), nearest.y(), nearest.z()));
+                std::get<0>(out) -= m_half_width;
+                return out;
+            }
+        }
+        return m_lower.distance_from_lines_extra<SIGNED_DISTANCE>(point);
+    }
+
+    // Measured from the outline, a line crosses no boundary of its own: the estimate finds the changes by sampling.
+    template<bool sorted> std::vector<std::pair<Position, size_t>> intersections_with_line(const Line &line) const
+    {
+        return m_outline != nullptr ? std::vector<std::pair<Position, size_t>>() : m_lower.intersections_with_line<sorted>(line);
+    }
+
+private:
+    const Distancer &m_lower;
+    const Distancer *m_outline;
+    double           m_half_width;
+};
+
 class ExtrusionQualityEstimator
 {
     using Boundaries   = AABBTreeLines::LinesDistancer<Linef3>;
@@ -565,6 +612,11 @@ class ExtrusionQualityEstimator
     // Orca: Infill support footprints by the layer they describe, built at most once per printed layer.
     std::unordered_map<const Layer*, std::shared_ptr<const Boundaries>>        infill_footprints;
     const PrintObject                                                        *current_object;
+    // Orca: Set while a line of a fine layer is estimated: the outline of its layer, which it is measured from (see
+    // FineLayerBoundaries), and the width of the outer wall of that layer, which it is judged with in place of its own.
+    // The distances precomputed for the points of the layer and its curled lines do not apply then.
+    std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>              fine_layer_outline;
+    float                                                                     fine_layer_width { 0.f };
 
     const PrecomputedOverhangLayer *precomputed_for(const PrintObject *object) const
     {
@@ -780,6 +832,12 @@ class ExtrusionQualityEstimator
 
 public:
     void set_current_object(const PrintObject *object) { current_object = object; }
+    // Orca: See fine_layer_outline, nullptr to measure the points where they are again.
+    void set_fine_layer_outline(std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> outline, float width = 0.f)
+    {
+        fine_layer_outline = std::move(outline);
+        fine_layer_width   = width;
+    }
 
     // Takes the data computed ahead for the layer about to be generated, replacing the previous layer's.
     void set_precomputed_layers(std::vector<PrecomputedOverhangLayer> &&layers) { precomputed_layers = std::move(layers); }
@@ -907,13 +965,16 @@ public:
                                                            // beyond it instead, except for curled edges.
                                                            float                               contour_error = 0.f)
     {
+        // Orca: The lines of a fine layer differ in width from each other and from the wall of the layer they replace. They
+        // are judged as that wall, so that the same overhang gives the same speed and fan for all of them.
+        const float width = fine_layer_outline && fine_layer_width > 0.f ? fine_layer_width : float(path.width);
         size_t                               speed_sections_count = std::min(overlaps.values.size(), speeds.values.size());
         std::vector<std::pair<float, float>> speed_sections;
         
         
         
         for (size_t i = 0; i < speed_sections_count; i++) {
-            float distance = path.width * (1.0 - (overlaps.get_at(i) / 100.0));
+            float distance = width * (1.0 - (overlaps.get_at(i) / 100.0));
             float speed    = speeds.get_at(i).percent ? (ext_perimeter_speed * speeds.get_at(i).value / 100.0) : speeds.get_at(i).value;
             speed_sections.push_back({distance, speed});
         }
@@ -948,7 +1009,7 @@ public:
         // Keep the legacy slowdown threshold unless the contour error lies beyond it; speed-up ramps start at the
         // preceding control point.
         const bool starts_at_supported_boundary = speed_sections.front().first <= EPSILON;
-        const float supported_distance_tolerance = starts_at_supported_boundary ? path.width * 0.001f : 0.f;
+        const float supported_distance_tolerance = starts_at_supported_boundary ? width * 0.001f : 0.f;
         // An overhang read against simplified contours starts its first ramp beyond their error, or a supported wall
         // would change speed along its length. The ramp starts no later than its own end, so a coarse resolution leaves
         // the speeds from there on alone. An error within the legacy threshold, and curled edges, which are predicted
@@ -1014,10 +1075,11 @@ public:
         // Precomputed distances hold only if they were measured against the layer prev_layer_boundaries is built from.
         const std::unordered_map<Point3, double, Point3Hash> *known = nullptr;
         if (const PrecomputedOverhangLayer *precomputed = precomputed_for(current_object);
-            precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
+            ! fine_layer_outline && precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
             known = &precomputed->distances;
-        const Boundaries  &prev_boundaries = lower_outline();
-        const CurledLines &prev_curled     = or_empty(prev_curled_extrusions[current_object]);
+        const FineLayerBoundaries prev_boundaries(lower_outline(), fine_layer_outline.get(), 0.5 * width);
+        const CurledLines       &prev_curled = fine_layer_outline ? or_empty(std::shared_ptr<const CurledLines>()) :
+                                                                   or_empty(prev_curled_extrusions[current_object]);
         auto known_distance = [known](const Point3 &point) -> const double * {
             if (known == nullptr)
                 return nullptr;
@@ -1028,10 +1090,10 @@ public:
         // Compare actual feedrates after path and volumetric limits; the fan threshold
         // independently retains cooling transitions. Reuse cached input distances.
         std::vector<ExtendedPoint<3>> extended_points =
-            estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, path.width, -1,
+            estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, width, -1,
                                                                speed_change_distance, calculate_speed, fan_overlap_threshold,
                                                                known_distance, has_speedup);
-        const auto width_inv = 1.0f / path.width;
+        const auto width_inv = 1.0f / width;
         std::vector<ProcessedPoint> processed_points;
         processed_points.reserve(extended_points.size());
         for (size_t i = 0; i < extended_points.size(); i++) {

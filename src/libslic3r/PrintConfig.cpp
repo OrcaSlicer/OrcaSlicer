@@ -660,6 +660,13 @@ static t_config_enum_values s_keys_map_SeamScarfType{
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SeamScarfType)
 
 // Orca
+static t_config_enum_values s_keys_map_FineLayerJointSpeed{
+    { "flow_limited", int(FineLayerJointSpeed::FlowLimited) },
+    { "separate",     int(FineLayerJointSpeed::Separate) },
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FineLayerJointSpeed)
+
+// Orca
 static t_config_enum_values s_keys_map_EnsureVerticalShellThickness{
     { "none",           int(EnsureVerticalShellThickness::evstNone) },
     { "ensure_critical_only",         int(EnsureVerticalShellThickness::evstCriticalOnly) },
@@ -5239,6 +5246,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInts{ -1 });
     
+    def = this->add("fine_layer_fan_speed", coInts);
+    def->label = L("Fine layer fan speed");
+    def->tooltip = L("The part cooling fan speed used for the fine layers. They are printed one right after the other and stay "
+                     "soft without more cooling. The overhang and internal bridge fan speeds take precedence over it.\n\n"
+                     "Set to -1 to use the fan speed of the layer.");
+    def->sidetext = "%";
+    def->min = -1;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInts{ -1 });
+
     def = this->add("ironing_fan_speed", coInts);
     def->label = L("Ironing fan speed");
     def->tooltip = L("This part cooling fan speed is applied when ironing. Setting this parameter to a lower than regular speed "
@@ -5317,6 +5335,162 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Disabled"));
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<FuzzySkinType>(FuzzySkinType::Disabled_fuzzy));
+
+    def = this->add("fine_layer_height", coFloat);
+    def->label = L("Fine layer height");
+    def->category = L("Quality");
+    def->tooltip = L("Prints the outer surface in several fine layers per layer, each following the model at its own height, "
+                     "while inner walls and infill keep the normal layer height. This reduces visible layer lines without "
+                     "the print time of a fully fine print.\n\n"
+                     "The value is the target height of one fine layer. It is rounded so that a whole number of fine layers fills "
+                     "each layer. Set it on a part, a modifier or a painted modifier to use fine layers only there.\n\n"
+                     "Set to 0 to disable. This feature is experimental.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("fine_layer_flow_ratio", coFloat);
+    def->label = L("Fine layer flow ratio");
+    def->category = L("Quality");
+    def->tooltip = L("This factor affects the amount of material for the fine layers. Raise it if their thin lines come out "
+                     "under-extruded, lower it if they bulge.\n\n"
+                     "The actual flow is this value multiplied by the filament flow ratio, the object's flow ratio if set, and "
+                     "the outer or inner wall flow ratio if set. Over a scarf joint it fades out towards the normal layer height.");
+    def->min = 0;
+    def->max = 2;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1));
+
+    def = this->add("fine_layer_scarf_length", coFloat);
+    def->label = L("Fine layer scarf length");
+    def->category = L("Quality");
+    def->tooltip = L("Where the fine layers end on a wall that continues at the normal layer height, the joint ramps over this "
+                     "length: the top of the layer is one line through the fine and the normal wall, rising from the height of "
+                     "a fine layer to that of the layer, and under it the lower fine layers run on as a wedge that thins out "
+                     "towards the end.\n\n"
+                     "Set to 0 to end the fine layers without a ramp.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->max = 50;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("fine_layer_joint_overlap", coFloat);
+    def->label = L("Fine layer joint overlap");
+    def->category = L("Quality");
+    def->tooltip = L("How far the fine layers run on into the wall that continues at the normal layer height, to fill the gap "
+                     "left by the rounded end of that wall.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->max = 5;
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("fine_layer_min_step", coFloat);
+    def->label = L("Fine layer minimum step");
+    def->category = L("Quality");
+    def->tooltip = L("Uses fine layers only where a layer leaves a visible step on the surface: where the outlines of its fine "
+                     "layers lie at least this far apart, as on slopes and domes. Upright walls keep the normal layer height, "
+                     "which saves print time.\n\n"
+                     "Set to 0 to use fine layers on all walls.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("fine_layer_acceleration", coFloat);
+    def->label = L("Fine layer");
+    def->category = L("Speed");
+    def->tooltip = L("Acceleration of the fine layers. They are thin and carry little material, so they can often be printed "
+                     "with a higher acceleration than the outer wall.\n\n"
+                     "Set to 0 to use the outer wall acceleration.");
+    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("fine_layer_speed", coFloat);
+    def->label = L("Fine layer");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the fine layers.\n\n"
+                     "Set to 0 to use the outer wall speed.");
+    def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("fine_layer_joint_speed", coEnum);
+    def->label = L("Fine layer joint speed");
+    def->category = L("Speed");
+    def->tooltip = L("How the speed of the wall changes over the ramp where the fine layers end on a wall at the normal layer "
+                     "height.\n\n"
+                     "Flow limited: the whole ramp is printed at one speed, no faster than the fine layers or the wall past it, "
+                     "and slow enough that its flow rises no faster than the extrusion rate smoothing slope (300 mm³/s² when "
+                     "that is 0). The flow then changes with the thickness of the wall only, and the printer accelerates to "
+                     "the speed of either side past the ramp.\n"
+                     "Separate: the ramp is printed at the fine layer speed, and the wall past it at the outer wall speed.");
+    def->enum_keys_map = &ConfigOptionEnum<FineLayerJointSpeed>::get_enum_values();
+    def->enum_values.push_back("flow_limited");
+    def->enum_values.push_back("separate");
+    def->enum_labels.push_back(L("Flow limited"));
+    def->enum_labels.push_back(L("Separate"));
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionEnum<FineLayerJointSpeed>(FineLayerJointSpeed::FlowLimited));
+
+    def = this->add("fine_layer_travel_without_retraction", coFloat);
+    def->label = L("Fine layer travel without retraction");
+    def->category = L("Quality");
+    def->tooltip = L("A travel from a fine layer shorter than this goes without a retraction, a wipe and a Z hop. Where the "
+                     "fine layers are broken into stretches, the restart after each retraction shows as a seam. A fine layer "
+                     "that ends in the thin tip of a scarf joint always retracts.\n\n"
+                     "Set to 0 to retract as usual.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->max = 50;
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloat(5.));
+
+    def = this->add("fine_layer_wall_overlap", coPercent);
+    def->label = L("Fine layer overlap with inner wall");
+    def->category = L("Quality");
+    def->tooltip = L("How far the fine layers reach into the inner wall of the layer, in percent of the overlap that fills the "
+                     "gap between a thin and a thick line. The inner wall is printed after the fine layers and pushes into "
+                     "them; lower it if the fine surface bulges or waves.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("fine_layer_z_from_above", coBool);
+    def->label = L("Approach fine layers from above");
+    def->category = L("Quality");
+    def->tooltip = L("Moves the nozzle a little above each fine layer before lowering it onto it, as for a layer, so that every "
+                     "fine layer is reached from the same side and play in the Z axis does not change their heights against "
+                     "each other.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("fine_layer_chain_passes", coBool);
+    def->label = L("Chain fine layers");
+    def->category = L("Quality");
+    def->tooltip = L("Prints all fine layers under the layer of one island one after another, each starting at the seam where "
+                     "the previous one ended, without a Z hop between them. Saves the travels between islands for every fine "
+                     "layer.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("fine_layer_helical", coBool);
+    def->label = L("Helical fine layers");
+    def->category = L("Quality");
+    def->tooltip = L("Prints the fine layers of an outer wall that is a single closed loop as one helix rising through the layer "
+                     "instead of separate loops, so that they have no seams. The helix starts and ends with a ramp of the flow "
+                     "to keep the top and bottom of the layer flat.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("fuzzy_skin_thickness", coFloat);
     def->label = L("Fuzzy skin thickness");

@@ -1,7 +1,9 @@
 #ifndef slic3r_GCode_hpp_
 #define slic3r_GCode_hpp_
 
+#include "AABBTreeLines.hpp"
 #include "ExtrusionEntity.hpp"
+#include "Line.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "Polygon.hpp"
 #include "Config.hpp"
@@ -631,6 +633,9 @@ protected:
     {
         ObjectByExtruder() : support(nullptr), support_extrusion_role(erNone) {}
         const ExtrusionEntityCollection  *support;
+        // Orca: Regions of the object layer with fine layers to print with this extruder,
+        // under the layer and before its other extrusions.
+        std::vector<const LayerRegion*>   fine_layers;
         // erSupportMaterial / erSupportMaterialInterface / erSupportTransition or erMixed.
         ExtrusionRole                     support_extrusion_role;
 
@@ -766,6 +771,15 @@ protected:
     // measured against the layer directly below, infill against the material printed under it.
     ExtrusionQualityEstimator m_wall_overhang_estimator;
     ExtrusionQualityEstimator m_infill_overhang_estimator;
+    // Orca: The outline of the layer the lines of a fine layer are measured from for their overhang, the width of the outer
+    // wall of the layer they are judged with, and that layer.
+    const Layer                                                 *m_fine_layer_outline_layer { nullptr };
+    std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> m_fine_layer_outline;
+    float                                                        m_fine_layer_width { 0.f };
+    // Orca: The last extrusion was a pass of a fine layer ending in the tip of a scarf wedge.
+    bool                                                         m_fine_layer_tip { false };
+    // Orca: The next travel goes to a fine layer pass above the one before, to be approached from above.
+    bool                                                         m_fine_layer_from_above { false };
 
 
     /* Origin of print coordinates expressed in unscaled G-code coordinates.
@@ -862,6 +876,8 @@ protected:
     // ORCA: Add support for role based fan speed control
     std::array<bool, ExtrusionRole::erCount> m_is_role_based_fan_on;
     std::array<int, ExtrusionRole::erCount>  m_role_based_fan_marker_layer;
+    // Orca: The fan speed of the fine layer fan region open in the G-code, see fine_layer_fan_speed.
+    int                                      m_fine_layer_fan_speed { 0 };
     // Markers for the Pressure Equalizer to recognize the extrusion type.
     // The Pressure Equalizer removes the markers from the final G-code.
     bool                                m_enable_extrusion_role_markers;
@@ -1052,6 +1068,14 @@ protected:
     Vec3d path_slicing_point(const ExtrusionPath &path) const;
     // Flow in mm³ per mm the path is extruded with, after the flow ratios (the first layer's when `on_first_layer`).
     double extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_layer) const;
+    // Orca: The settings of the fine layers when `path` is one of them, nullptr otherwise. A wall thinner than a refined
+    // layer is a pass, or the wall of the layer thinned over a scarf joint. It is told by the layer, not by the region
+    // printed, and follows the refined region of the layer: the top pass is spliced into the wall of the region it meets,
+    // which is not refined itself and may set other values.
+    const PrintRegionConfig *fine_layer_config(const ExtrusionPath &path) const;
+    // Orca: The flow to work out a volumetric wall speed from. A fine layer prints at the speed of the wall it replaces,
+    // so this is the flow of `path` at the full layer height.
+    double wall_speed_mm3_per_mm(const ExtrusionPath &path, double mm3_per_mm) const;
     // Feed rate of a feature: its linear `speed`, or with volumetric speeds its flow divided by `mm3_per_mm`.
     double feature_speed(double speed, const ConfigOptionFloatsOrPercentsNullable &volumetric_flow, double mm3_per_mm) const;
     // Max flow in mm³/s of a path with this role, 0 for no limit.

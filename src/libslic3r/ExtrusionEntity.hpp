@@ -47,6 +47,9 @@ enum ExtrusionRole : uint8_t {
     erCustom,
     // Extrusion role for a collection with multiple extrusion roles.
     erMixed,
+    // Orca: Only in the G-code: the passes of a fine layer, see docs/HLSD/fine-layers.md. Their paths keep the role
+    // of the wall they replace, and only the role tag for the G-code viewer names them.
+    erFineLayer,
     erCount
 };
 
@@ -65,7 +68,8 @@ inline bool is_perimeter(ExtrusionRole role)
 {
     return role == erPerimeter
         || role == erExternalPerimeter
-        || role == erOverhangPerimeter;
+        || role == erOverhangPerimeter
+        || role == erFineLayer;
 }
 
 inline bool is_internal_perimeter(ExtrusionRole role)
@@ -382,6 +386,9 @@ public:
     }
 
     bool is_flat() const { return is_approx(slope_begin.z_ratio, slope_end.z_ratio); }
+
+    ExtrusionEntity* clone() const override { return new ExtrusionPathSloped(*this); }
+    ExtrusionEntity* clone_move() override { return new ExtrusionPathSloped(std::move(*this)); }
 };
 
 class ExtrusionPathOriented : public ExtrusionPath

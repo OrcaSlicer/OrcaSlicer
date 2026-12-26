@@ -1,4 +1,5 @@
 #include "Layer.hpp"
+#include "AABBTreeLines.hpp"
 #include "ClipperUtils.hpp"
 #include "Polygon.hpp"
 #include "Point.hpp"
@@ -25,7 +26,10 @@
 #include <utility>
 #include <cassert>
 #include <cmath>
+#include <iterator>
+#include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include "Config.hpp"
 #include "MultiMaterialSegmentation.hpp"
@@ -610,6 +614,717 @@ void Layer::make_perimeters()
 	        }
 	    }
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << " - Done";
+}
+
+// Orca: Appends the runs of the closed `loop` inside `zone` to `out`, as a loop if all of it is inside.
+static void append_fine_layer_loop(const Polygon &loop, const ExPolygons &zone, const ExtrusionPath &templ, ExtrusionEntityCollection &out)
+{
+    // Start the loop outside the zone if it leaves it, so that no run is cut at the first point.
+    const auto outside = std::find_if(loop.points.begin(), loop.points.end(), [&zone](const Point &point) {
+        return std::none_of(zone.begin(), zone.end(), [&point](const ExPolygon &expoly) { return expoly.contains(point); });
+    });
+    const Polyline source = outside == loop.points.end() ? loop.split_at_first_point() : loop.split_at_index(int(outside - loop.points.begin()));
+    Polylines      runs   = intersection_pl(source, to_polygons(zone));
+    if (runs.empty())
+        return;
+    const bool whole = outside == loop.points.end() && runs.size() == 1;
+    if (! whole && outside != loop.points.end())
+        restore_source_path_order(source, runs);
+    for (const Polyline &run : runs) {
+        // A stub no longer than it is wide would only leave a blob.
+        if (run.length() <= scale_(templ.width))
+            continue;
+        ExtrusionPath path(Polyline3(run), templ);
+        if (whole)
+            out.append(ExtrusionLoop(std::move(path), loop.is_clockwise() ? elrHole : elrDefault));
+        else
+            out.append(std::move(path));
+        out.entities.back()->inset_idx = templ.inset_idx;
+    }
+}
+
+// Orca: Follow the coarse contour away from each fine-to-coarse junction. An
+// unrestricted offset of the fine zone would also reach nearby parallel walls.
+static Polygons fine_layer_joint_areas(const Polygons &outline, const Polygons &zone, float width, double length)
+{
+    Polylines approaches;
+    for (const Polyline &run : diff_pl(offset(outline, -0.5f * width), zone)) {
+        if (run.first_point() == run.last_point())
+            continue;
+        const double remainder = run.length() - length;
+        approaches.push_back(run);
+        if (remainder > 0.) {
+            approaches.back().clip_end(remainder);
+            approaches.push_back(run);
+            approaches.back().clip_start(remainder);
+        }
+    }
+    return union_(offset(approaches, 0.5f * width, jtRound, DefaultLineMiterLimit, etOpenRound));
+}
+
+// Orca: Distance of a point to a fine zone, 0 inside it. The joints of a fine layer ramp over this distance.
+class ZoneDistance
+{
+public:
+    explicit ZoneDistance(const Polygons &zone, const Polygons &joints = {})
+        : m_distancer(to_lines(zone)), m_joints(to_lines(joints)) {}
+    // In scaled units.
+    double operator()(const Point &point) const { return std::max(0., double(m_distancer.distance_from_lines<true>(point))); }
+    double operator()(const Point3 &point) const { return (*this)(Point(point.x(), point.y())); }
+    bool at_joint(const Point &point) const { return m_joints.distance_from_lines<true>(point) <= 0.; }
+
+private:
+    AABBTreeLines::LinesDistancer<Line> m_distancer;
+    AABBTreeLines::LinesDistancer<Line> m_joints;
+};
+
+// Orca: `points` with the segments that come within `reach` of the zone split into pieces no longer than `step`, all
+// scaled, so that a ramp over them follows its distance to the zone.
+static Points3 subdivide_near_zone(const Points3 &points, const ZoneDistance &distance, double reach, double step)
+{
+    Points3 out;
+    if (points.empty())
+        return out;
+    out.reserve(points.size());
+    out.emplace_back(points.front());
+    for (size_t idx = 1; idx < points.size(); ++ idx) {
+        const Point3 &a      = points[idx - 1];
+        const Point3 &b      = points[idx];
+        const Vec3d   ab     = (b - a).cast<double>();
+        const double  length = ab.head<2>().norm();
+        if (length > step && std::min(distance(a), distance(b)) < reach + length) {
+            const int num = int(std::ceil(length / step));
+            for (int piece = 1; piece < num; ++ piece) {
+                const Vec3d p = a.cast<double>() + ab * (double(piece) / num);
+                out.emplace_back(coord_t(std::round(p.x())), coord_t(std::round(p.y())), coord_t(std::round(p.z())));
+            }
+        }
+        out.emplace_back(b);
+    }
+    return out;
+}
+
+// Orca: The wall of the layer over a joint ramps from the height of a pass at the fine zone up to the layer height
+// `ramp` further on. Leaving the fine zone, the ramp is pre-pressurised: it rises as u^0.8 with a bump of up to 10 %, entering it, it is linear.
+// Whether a piece leaves or enters the zone is decided piece by piece, in the direction the path is printed: a wall
+// between two joints does both.
+static ExtrusionPaths ramp_outer_wall(const ExtrusionPath &path, const ZoneDistance &distance, double ramp, double pass_height)
+{
+    const double layer_height = path.height;
+    if (ramp <= 0. || layer_height <= pass_height + EPSILON || path.polyline.points.size() < 2)
+        return { path };
+    const double  scaled_ramp = scale_(ramp);
+    const Points3 points      = subdivide_near_zone(path.polyline.points, distance, scaled_ramp, scale_(0.2));
+    ExtrusionPaths out;
+    bool previous_on_ramp = false;
+    for (size_t idx = 1; idx < points.size(); ++ idx) {
+        const Point  middle((points[idx - 1].x() + points[idx].x()) / 2, (points[idx - 1].y() + points[idx].y()) / 2);
+        const bool   leaving = distance(points[idx]) > distance(points[idx - 1]);
+        const double u       = std::min(1., distance(middle) / scaled_ramp);
+        const bool   on_ramp = u < 1. && distance.at_joint(middle);
+        const double rise   = leaving ? std::pow(u, 0.8) * (1. + 0.1 * std::sin(PI * u)) : u;
+        const double height = on_ramp ? pass_height + (layer_height - pass_height) * rise : layer_height;
+        // Keep the full-height wall separate even when the last ramp piece is almost as high.
+        if (! out.empty() && previous_on_ramp == on_ramp && std::abs(out.back().height - height) < 1e-3) {
+            out.back().polyline.points.emplace_back(points[idx]);
+            continue;
+        }
+        out.emplace_back(Polyline3(Points3{ points[idx - 1], points[idx] }), path);
+        previous_on_ramp = on_ramp;
+        if (on_ramp) {
+            out.back().height     = float(height);
+            out.back().mm3_per_mm = path.mm3_per_mm * height / layer_height;
+        }
+    }
+    if (out.size() == 1 && ! previous_on_ramp)
+        return { path };
+    return out;
+}
+
+// Orca: Ramps the outer walls in `collection` over the joints with a fine zone. A ramped open wall keeps the direction
+// it was ramped in, as its two ends ramp differently.
+static void ramp_outer_walls(ExtrusionEntityCollection &collection, const ZoneDistance &distance, double ramp, double pass_height)
+{
+    for (ExtrusionEntity *&entity : collection.entities) {
+        if (auto *child = dynamic_cast<ExtrusionEntityCollection*>(entity)) {
+            ramp_outer_walls(*child, distance, ramp, pass_height);
+            continue;
+        }
+        ExtrusionPaths *paths = nullptr;
+        if (auto *loop = dynamic_cast<ExtrusionLoop*>(entity))
+            paths = &loop->paths;
+        else if (auto *multi_path = dynamic_cast<ExtrusionMultiPath*>(entity))
+            paths = &multi_path->paths;
+        else if (auto *path = dynamic_cast<ExtrusionPath*>(entity); path != nullptr && path->role() == erExternalPerimeter) {
+            // A single path split in parts becomes a multi path.
+            ExtrusionPaths split = ramp_outer_wall(*path, distance, ramp, pass_height);
+            if (split.size() > 1) {
+                auto *multi      = new ExtrusionMultiPath();
+                multi->paths     = std::move(split);
+                multi->inset_idx = entity->inset_idx;
+                multi->set_reverse();
+                delete entity;
+                entity = multi;
+            }
+            continue;
+        }
+        if (paths == nullptr)
+            continue;
+        ExtrusionPaths out;
+        for (const ExtrusionPath &path : *paths)
+            append(out, path.role() == erExternalPerimeter ? ramp_outer_wall(path, distance, ramp, pass_height) : ExtrusionPaths{ path });
+        if (out.size() != paths->size() && ! entity->is_loop())
+            entity->set_reverse();
+        *paths = std::move(out);
+    }
+}
+
+// Orca: Lowers the run-on of the pass `k` (1 for the lowest) of `count` past the fine zone into the wedge of the
+// scarf: the passes under the ramping wall of the layer thin out towards the end of the ramp, and the wedge
+// they form together leaves the wall of the layer above it as much room as the ramp takes.
+static void wedge_pass(ExtrusionEntityCollection &extrusions, const ZoneDistance &distance, double ramp, double pass_height,
+                       double min_height, int count, int k)
+{
+    for (ExtrusionEntity *entity : extrusions.entities) {
+        auto *path = dynamic_cast<ExtrusionPath*>(entity);
+        if (path == nullptr || path->polyline.points.size() < 2)
+            continue;
+        Points3 points  = subdivide_near_zone(path->polyline.points, distance, scale_(ramp), scale_(0.2));
+        bool    lowered = false;
+        for (Point3 &point : points) {
+            const double u     = unscale<double>(distance(point));
+            const double wedge = (count - 1) * pass_height * std::max(0., 1. - u / ramp);
+            const double top   = std::min(k * pass_height, std::max((k - 1) * pass_height + min_height, wedge));
+            point.z()          = coord_t(scale_(top - k * pass_height));
+            lowered            = lowered || point.z() != 0;
+        }
+        if (lowered) {
+            path->polyline    = Polyline3(points);
+            path->z_contoured = true;
+        }
+    }
+}
+
+// Orca: The paths of an open extrusion.
+static ExtrusionPaths paths_of(const ExtrusionEntity &entity)
+{
+    if (const auto *multi_path = dynamic_cast<const ExtrusionMultiPath*>(&entity))
+        return multi_path->paths;
+    if (const auto *path = dynamic_cast<const ExtrusionPath*>(&entity))
+        return { *path };
+    return {};
+}
+
+static void reverse_paths(ExtrusionPaths &paths)
+{
+    std::reverse(paths.begin(), paths.end());
+    for (ExtrusionPath &path : paths)
+        path.reverse();
+}
+
+// Orca: Appends `next` to `chain`, bridging the small gap between the end of one and the start of the other.
+static void append_to_chain(ExtrusionPaths &chain, ExtrusionPaths &&next)
+{
+    if (next.empty())
+        return;
+    if (! chain.empty() && chain.back().last_point() != next.front().first_point()) {
+        const Point end = chain.back().last_point();
+        next.front().polyline.points.insert(next.front().polyline.points.begin(), Point3(end.x(), end.y(), coord_t(0)));
+    }
+    append(chain, std::move(next));
+}
+
+// Orca: The open outer walls in `collection`, by their collection and index.
+static void collect_open_outer_walls(ExtrusionEntityCollection &collection, std::vector<std::pair<ExtrusionEntityCollection*, size_t>> &out)
+{
+    for (size_t idx = 0; idx < collection.entities.size(); ++ idx) {
+        ExtrusionEntity *entity = collection.entities[idx];
+        if (auto *child = dynamic_cast<ExtrusionEntityCollection*>(entity))
+            collect_open_outer_walls(*child, out);
+        else if (! entity->is_loop() && entity->role() == erExternalPerimeter)
+            out.emplace_back(&collection, idx);
+    }
+}
+
+// Orca: Splices the open stretches of the top pass of a fine layer with the outer walls of the layer they meet into one
+// line: the top of every layer is one line through fine and coarse, without a start
+// or an end at the joints. The stretches spliced are taken out of `stretches`.
+static void splice_top_passes(std::vector<LayerRegion*> &regions, std::vector<std::unique_ptr<ExtrusionPath>> &stretches)
+{
+    std::vector<std::pair<ExtrusionEntityCollection*, size_t>> walls;
+    for (LayerRegion *layerm : regions)
+        collect_open_outer_walls(layerm->perimeters, walls);
+    if (walls.empty() || stretches.empty())
+        return;
+
+    std::vector<bool> wall_used(walls.size(), false);
+    const auto near = [](const Point &a, const Point &b, double tolerance) { return (a - b).cast<double>().squaredNorm() <= tolerance * tolerance; };
+    // The nearest unused stretch with an end within `tolerance` of `point`, and whether it ends there.
+    const auto find_stretch = [&stretches](const Point &point, double tolerance) -> std::pair<int, bool> {
+        int    best     = -1;
+        bool   reversed = false;
+        double best_sqr = tolerance * tolerance;
+        for (size_t idx = 0; idx < stretches.size(); ++ idx)
+            if (stretches[idx]) {
+                const double first = (stretches[idx]->first_point() - point).cast<double>().squaredNorm();
+                const double last  = (stretches[idx]->last_point() - point).cast<double>().squaredNorm();
+                if (first <= best_sqr) { best = int(idx); reversed = false; best_sqr = first; }
+                if (last <= best_sqr) { best = int(idx); reversed = true; best_sqr = last; }
+            }
+        return { best, reversed };
+    };
+    const auto find_wall = [&walls, &wall_used](const Point &point, double tolerance) -> std::pair<int, bool> {
+        int    best     = -1;
+        bool   reversed = false;
+        double best_sqr = tolerance * tolerance;
+        for (size_t idx = 0; idx < walls.size(); ++ idx)
+            if (! wall_used[idx]) {
+                const ExtrusionEntity &wall  = *walls[idx].first->entities[walls[idx].second];
+                const double           first = (wall.first_point() - point).cast<double>().squaredNorm();
+                const double           last  = (wall.last_point() - point).cast<double>().squaredNorm();
+                if (first <= best_sqr) { best = int(idx); reversed = false; best_sqr = first; }
+                if (last <= best_sqr) { best = int(idx); reversed = true; best_sqr = last; }
+            }
+        return { best, reversed };
+    };
+
+    std::vector<ExtrusionEntity**> removed;
+    for (size_t start = 0; start < walls.size(); ++ start) {
+        if (wall_used[start])
+            continue;
+        wall_used[start]             = true;
+        ExtrusionEntity *&start_slot = walls[start].first->entities[walls[start].second];
+        ExtrusionPaths    chain      = paths_of(*start_slot);
+        if (chain.empty())
+            continue;
+        const double         tolerance = 2. * scale_(chain.front().width);
+        std::vector<size_t>  chain_walls;
+        bool                 spliced = false;
+        bool                 closed  = false;
+        // Extends the chain at its end: a stretch, then a wall, and so on, until it closes or nothing meets it.
+        const auto extend = [&]() {
+            for (;;) {
+                const auto [stretch, stretch_reversed] = find_stretch(chain.back().last_point(), tolerance);
+                if (stretch < 0)
+                    return;
+                ExtrusionPaths next { *stretches[stretch] };
+                if (stretch_reversed)
+                    reverse_paths(next);
+                append_to_chain(chain, std::move(next));
+                stretches[stretch].reset();
+                spliced = true;
+                if (near(chain.back().last_point(), chain.front().first_point(), tolerance)) {
+                    closed = true;
+                    return;
+                }
+                const auto [wall, wall_reversed] = find_wall(chain.back().last_point(), tolerance);
+                if (wall < 0)
+                    return;
+                ExtrusionPaths next_wall = paths_of(*walls[wall].first->entities[walls[wall].second]);
+                if (wall_reversed)
+                    reverse_paths(next_wall);
+                append_to_chain(chain, std::move(next_wall));
+                wall_used[wall] = true;
+                chain_walls.emplace_back(size_t(wall));
+            }
+        };
+        extend();
+        if (! closed) {
+            reverse_paths(chain);
+            extend();
+        }
+        if (! spliced)
+            continue;
+
+        ExtrusionEntity *line = nullptr;
+        if (closed) {
+            const Point first = chain.front().first_point();
+            if (chain.back().last_point() != first)
+                chain.back().polyline.points.emplace_back(first.x(), first.y(), coord_t(0));
+            Polygon polygon;
+            for (const ExtrusionPath &path : chain)
+                for (const Point3 &point : path.polyline.points)
+                    polygon.points.emplace_back(point.x(), point.y());
+            line = new ExtrusionLoop(std::move(chain), polygon.is_clockwise() ? elrHole : elrDefault);
+        } else {
+            auto *multi_path  = new ExtrusionMultiPath();
+            multi_path->paths = std::move(chain);
+            line              = multi_path;
+        }
+        line->inset_idx = start_slot->inset_idx;
+        delete start_slot;
+        start_slot = line;
+        for (size_t wall : chain_walls)
+            removed.emplace_back(&walls[wall].first->entities[walls[wall].second]);
+    }
+    for (ExtrusionEntity **slot : removed) {
+        delete *slot;
+        *slot = nullptr;
+    }
+    for (LayerRegion *layerm : regions) {
+        const auto erase_null = [](ExtrusionEntityCollection &collection, const auto &self) -> void {
+            collection.entities.erase(std::remove(collection.entities.begin(), collection.entities.end(), nullptr), collection.entities.end());
+            for (ExtrusionEntity *entity : collection.entities)
+                if (auto *child = dynamic_cast<ExtrusionEntityCollection*>(entity))
+                    self(*child, self);
+        };
+        erase_null(layerm->perimeters, erase_null);
+    }
+}
+
+// Orca: Index of the island of `islands` that holds `point`, or else the closest one, -1 if there are none.
+static int island_of(const ExPolygons &islands, const Point &point)
+{
+    int    closest     = -1;
+    double closest_sqr = std::numeric_limits<double>::max();
+    for (size_t idx = 0; idx < islands.size(); ++ idx) {
+        if (islands[idx].contains(point))
+            return int(idx);
+        if (const Point *nearest = islands[idx].contour.closest_point(point); nearest != nullptr)
+            if (const double sqr = (*nearest - point).cast<double>().squaredNorm(); sqr < closest_sqr) {
+                closest     = int(idx);
+                closest_sqr = sqr;
+            }
+    }
+    return closest;
+}
+
+using FineLayerIslands = std::vector<std::vector<std::pair<int, std::unique_ptr<ExtrusionEntityCollection>>>>;
+
+// Orca: Takes the islands whose passes are each one closed outer wall out of `pass_islands` (lines of each pass by
+// island, lowest pass first) and appends them to `out` as helices rising from the lowest pass to print_z: a flat turn
+// on the layer below, a turn that ramps the flow up as it rises off it, a turn for each further pass, and a flat
+// turn at print_z that ramps the flow down, so that the bottom and the top of the layer stay flat. Each turn follows
+// the outline of its pass, opened at the point closest to the back of the top one.
+static void make_fine_layer_helices(FineLayerIslands &pass_islands, double pass_height, std::vector<LayerRegion::FineLayerPass> &out)
+{
+    const int  count       = int(pass_islands.size());
+    const auto single_loop = [](const ExtrusionEntityCollection &extrusions) -> const ExtrusionLoop* {
+        if (extrusions.entities.size() != 1)
+            return nullptr;
+        const auto *loop = dynamic_cast<const ExtrusionLoop*>(extrusions.entities.front());
+        return loop != nullptr && loop->paths.size() == 1 && loop->role() == erExternalPerimeter ? loop : nullptr;
+    };
+    for (const auto &[island, top] : pass_islands.back()) {
+        if (island < 0)
+            continue;
+        // The lines of this island in each pass, if they are one loop in each.
+        std::vector<std::unique_ptr<ExtrusionEntityCollection>*> stack;
+        for (auto &pass : pass_islands) {
+            std::unique_ptr<ExtrusionEntityCollection> *found = nullptr;
+            size_t                                      num   = 0;
+            for (auto &[other, extrusions] : pass)
+                if (other == island && extrusions) {
+                    found = &extrusions;
+                    ++ num;
+                }
+            if (num != 1 || single_loop(**found) == nullptr)
+                break;
+            stack.emplace_back(found);
+        }
+        if (int(stack.size()) != count)
+            continue;
+
+        const Polygon top_polygon = single_loop(**stack.back())->polygon();
+        const Point   seam        = *std::max_element(top_polygon.points.begin(), top_polygon.points.end(),
+            [](const Point &l, const Point &r) { return l.y() < r.y() || (l.y() == r.y() && l.x() > r.x()); });
+        LayerRegion::FineLayerPass helix { - (count - 1) * pass_height };
+        for (int turn = 0; turn <= count; ++ turn) {
+            const int            pass    = std::min(turn, count - 1);
+            const ExtrusionLoop &loop    = *single_loop(**stack[pass]);
+            const Polygon        polygon = loop.polygon();
+            Polyline3            line(polygon.split_at_index(polygon.closest_point_index(seam)));
+            const ExtrusionPath &templ   = loop.paths.front();
+            ExtrusionPath       *path    = nullptr;
+            if (turn == 0)
+                path = new ExtrusionPath(std::move(line), templ);
+            else if (turn < count)
+                path = new ExtrusionPathSloped(std::move(line), templ, { 0., turn == 1 ? 0. : 1. }, { 1., 1. });
+            else
+                path = new ExtrusionPathSloped(std::move(line), templ, { 1., 1. }, { 1., 0. });
+            path->inset_idx = 0;
+            helix.extrusions.entities.emplace_back(path);
+            helix.turn_offsets.emplace_back(- (count - 1 - pass) * pass_height);
+        }
+        helix.islands.assign(helix.extrusions.entities.size(), island);
+        for (std::unique_ptr<ExtrusionEntityCollection> *extrusions : stack)
+            extrusions->reset();
+        out.emplace_back(std::move(helix));
+    }
+}
+
+// The outer surface of a refined region is printed in `count` passes, each a 1/count of the layer high and following
+// the outline of the object at its own height. Behind them the layer is printed as it is, at its full height.
+//
+// The passes fill the fine zone: what any pass covers, less the core, which is where the layer keeps its own
+// extrusions. The core lies behind the outer wall of the layer, so the passes replace the outer wall only and the inner
+// walls keep the layer height. Where a pass outline lies further out, the zone widens to it; where it lies further in,
+// only that stretch of the inner walls is cut out of the core. A feature too thin for a core is printed by the passes
+// alone.
+void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_slices)
+{
+    // Regions refined into the same number of passes are refined as one, with the settings of the first of them.
+    struct Group
+    {
+        LayerRegion *layerm { nullptr };
+        ExPolygons   area;
+    };
+    std::map<int, Group> groups;
+    ExPolygons           unrefined;
+    for (LayerRegion *layerm : m_regions) {
+        if (layerm->slices.empty())
+            continue;
+        const PrintRegionConfig &config = layerm->region().config();
+        // A fuzzy wall keeps the layer height, and so does a region without walls.
+        const bool fuzzy   = config.fuzzy_skin.value != FuzzySkinType::None && config.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy;
+        const int  count   = fuzzy || config.wall_loops.value < 1 ? 1 : fine_layer_pass_count(height, config.fine_layer_height.value);
+        if (count < 2 || sub_slices.find(count) == sub_slices.end()) {
+            append(unrefined, to_expolygons(layerm->slices.surfaces));
+            continue;
+        }
+        Group &group = groups[count];
+        if (group.layerm == nullptr)
+            group.layerm = layerm;
+        append(group.area, to_expolygons(layerm->slices.surfaces));
+    }
+    if (groups.empty())
+        return;
+
+    const Polygons outline = to_polygons(lslices);
+    // Where the passes replace the extrusions of the layer.
+    Polygons fine_zones;
+    // The ramps of the joints: the fine zone they start from, their length and the height of a pass.
+    struct Ramp
+    {
+        Polygons zone;
+        Polygons joints;
+        double   length;
+        double   pass_height;
+    };
+    std::vector<Ramp> ramps;
+    // The open stretches of the top passes, spliced with the walls of the layer they meet into one line.
+    std::vector<std::pair<LayerRegion*, std::pair<int, std::unique_ptr<ExtrusionPath>>>> top_stretches;
+
+    for (auto &[count, group] : groups) {
+        LayerRegion                   &layerm      = *group.layerm;
+        const std::vector<ExPolygons> &pass_slices = sub_slices.find(count)->second;
+        const PrintRegionConfig       &config      = layerm.region().config();
+        const double                   pass_height = height / count;
+        const Flow                     ext_flow    = layerm.flow(frExternalPerimeter);
+        const Flow                     flow        = layerm.flow(frPerimeter);
+        // A wall of a pass takes the place of a wall of the layer: its spacing, and the overlap of a thin line with
+        // a thick one.
+        const float overlap       = float(0.5 * (1. - 0.25 * PI) * (pass_height + height) * config.fine_layer_wall_overlap.value / 100.);
+        const Flow  fine_ext_flow = layerm.flow(frExternalPerimeter, pass_height).with_width(ext_flow.spacing() + overlap);
+        const Flow  fine_flow     = layerm.flow(frPerimeter, pass_height).with_width(flow.spacing() + overlap);
+        // Depth of the boundary between the outer wall of the layer and its first inner wall, and from one inner wall
+        // to the next.
+        const coord_t wall_depth = (ext_flow.scaled_width() + ext_flow.scaled_spacing()) / 2;
+        const coord_t wall_step  = flow.scaled_spacing();
+        const int     wall_loops = config.wall_loops.value;
+
+        const ExPolygons area = union_ex(group.area);
+        // The outlines of the passes on a slope lie past the outline of the layer: grow the area outwards only.
+        const float reach     = float(std::max(ext_flow.scaled_width(), coord_t(scale_(3. * height))));
+        // It grows only in front of the region, not along the wall past its ends into the regions next to it.
+        // make_slices() expands multi-region outlines by ClipperSafetyOffset. Subtracting the region from
+        // that outline would leave a rim around the painted side and block even its own outward growth.
+        Polygons others = to_polygons(unrefined);
+        for (const auto &[other_count, other] : groups)
+            if (other_count != count)
+                polygons_append(others, to_polygons(other.area));
+        const auto outward = [&area, &outline, &others](float distance) {
+            return diff(diff(offset(area, distance), outline), offset(others, distance));
+        };
+        Polygons zone_area = union_(to_polygons(area), outward(reach));
+
+        // What all the passes cover, and what any of them covers.
+        Polygons common = to_polygons(pass_slices.front());
+        Polygons all    = common;
+        for (size_t pass = 1; pass < pass_slices.size(); ++ pass) {
+            const Polygons slices = to_polygons(pass_slices[pass]);
+            common = intersection(common, slices);
+            polygons_append(all, slices);
+        }
+        all = union_(all);
+
+        // Near a dome's crown even the first line centre can be farther out than reach. Extend only
+        // the distant part, up to the flat-surface threshold, keeping the mask near joints unchanged.
+        if (reach < scale_(2.) && ! diff(all, offset(outline, reach)).empty())
+            zone_area = union_(zone_area, outward(float(scale_(2.))));
+
+        // With a minimum step, only where the outlines of the passes spread apart by it, as on a slope, is refined,
+        // through the depth of the walls. Gaps shorter than a millimetre between such stretches are refined too, so
+        // that the joints do not pile up on a curved outline.
+        bool restricted = false;
+        if (const double min_step = config.fine_layer_min_step.value; min_step > 0.) {
+            const Polygons steps = opening(intersection(diff(all, common), zone_area), float(scale_(min_step) / 2.));
+            if (steps.empty())
+                continue;
+            const float depth = float(reach + wall_depth + wall_loops * wall_step);
+            zone_area  = intersection(zone_area, closing(offset(steps, depth), float(scale_(1.))));
+            restricted = true;
+        }
+
+        // A flat top or bottom inside the layer, where the outline of one pass lies far past that of the next, is a
+        // surface of the layer for its top or bottom infill, not a step of the wall: the passes leave it, except for the
+        // outer wall of the layer along it.
+        {
+            Polygons flats;
+            for (size_t pass = 0; pass + 1 < pass_slices.size(); ++ pass) {
+                const Polygons lower = to_polygons(pass_slices[pass]);
+                const Polygons upper = to_polygons(pass_slices[pass + 1]);
+                polygons_append(flats, opening(diff(lower, upper), float(scale_(1.))));
+                polygons_append(flats, opening(diff(upper, lower), float(scale_(1.))));
+            }
+            if (! flats.empty())
+                zone_area = diff(zone_area, diff(union_(flats), diff(union_(all, outline), offset(outline, - float(wall_depth)))));
+        }
+
+        // The core starts behind the outer wall of the layer, so that its inner walls stay at the layer height. Only
+        // where the outer wall of a pass would run over an inner wall, as where the outline moves inwards, is that
+        // stretch cut out of the core, allowing the outlines a quarter of a wall of deviation. A feature too thin for
+        // a core is cut out whole.
+        const coord_t  tolerance = ext_flow.scaled_width() / 4;
+        const Polygons safe      = offset(common, - float(wall_depth - tolerance));
+        const Polygons behind    = offset(outline, - float(wall_depth));
+        const Polygons core      = diff(behind, opening(diff(intersection(behind, zone_area), safe), float(tolerance / 2)));
+
+        const Polygons shell = diff(all, core);
+        const Polygons zone = intersection(zone_area, shell);
+        if (zone.empty())
+            continue;
+        polygons_append(fine_zones, zone);
+        polygons_append(fine_layer_lowered, diff(zone, to_polygons(pass_slices.back())));
+        // Where the fine layer ends on a wall carrying on at the layer height, the joint is a scarf: over the ramp length, the wall of the layer rises from the height of a
+        // pass to its own, and under it the lower passes run on as a wedge thinning out towards the end of the ramp, the
+        // lowest the furthest. The passes also run on by the joint overlap. The run-on is measured from the fine zone,
+        // not from the region: only past the ends of the fine layer along the wall.
+        const bool   joints     = ! unrefined.empty() || restricted;
+        const double ramp       = joints ? config.fine_layer_scarf_length.value : 0.;
+        const double min_height = std::max(0.015, 0.4 * pass_height);
+        // A copy, as a structured binding cannot be captured.
+        const int    num_passes = count;
+        const auto   run_on     = [&config, ramp, min_height, pass_height, num_passes](int pass) {
+            double wedge = 0.;
+            if (ramp > 0. && pass + 1 < num_passes)
+                wedge = std::clamp(ramp * ((num_passes - pass - 1) - min_height / pass_height) / (num_passes - 1), 0., ramp);
+            return float(scale_(config.fine_layer_joint_overlap.value + wedge));
+        };
+        const double joint_reach = std::max(double(scale_(ramp)), double(run_on(0)));
+        const Polygons joint_areas = joint_reach > 0. ?
+            fine_layer_joint_areas(outline, zone, float(ext_flow.scaled_width()), joint_reach) : Polygons{};
+        if (ramp > 0. && ! joint_areas.empty())
+            ramps.push_back({ zone, joint_areas, ramp, pass_height });
+
+        // The passes are extruded with the outer wall filament, all of their lines.
+        ExtrusionPath ext_templ(erExternalPerimeter, fine_ext_flow.mm3_per_mm(), fine_ext_flow.width(), fine_ext_flow.height());
+        ExtrusionPath templ(erPerimeter, fine_flow.mm3_per_mm(), fine_flow.width(), fine_flow.height());
+        ext_templ.inset_idx = 0;
+        templ.inset_idx     = 0;
+        // The lines of each pass by island of the layer.
+        FineLayerIslands pass_islands(count);
+        for (int pass = 0; pass < count; ++ pass) {
+            const float      extension = run_on(pass);
+            const ExPolygons pass_zone = extension > 0. && ! joint_areas.empty() ?
+                intersection_ex(union_(zone, intersection(offset(zone, extension), joint_areas)), shell) : union_ex(zone);
+            for (const ExPolygon &island : pass_slices[pass]) {
+                // Concentric lines from the outline of the pass inwards, as far as the zone reaches.
+                auto    extrusions = std::make_unique<ExtrusionEntityCollection>();
+                coord_t distance   = fine_ext_flow.scaled_width() / 2;
+                for (bool outer = true;; outer = false) {
+                    const size_t num_extrusions = extrusions->entities.size();
+                    for (const Polygon &loop : offset(island, - float(distance)))
+                        append_fine_layer_loop(loop, pass_zone, outer ? ext_templ : templ, *extrusions);
+                    if (extrusions->entities.size() == num_extrusions)
+                        break;
+                    distance += outer ? (fine_ext_flow.scaled_spacing() + fine_flow.scaled_spacing()) / 2 : fine_flow.scaled_spacing();
+                }
+                if (! extrusions->entities.empty())
+                    pass_islands[pass].emplace_back(island_of(lslices, island.contour.points.front()), std::move(extrusions));
+            }
+        }
+        if (ramp > 0.) {
+            const ZoneDistance distance(zone);
+            for (int pass = 0; pass + 1 < count; ++ pass)
+                for (auto &[island, extrusions] : pass_islands[pass])
+                    if (extrusions)
+                        wedge_pass(*extrusions, distance, ramp, pass_height, min_height, count, pass + 1);
+        }
+        if (config.fine_layer_helical.value)
+            make_fine_layer_helices(pass_islands, pass_height, layerm.fine_layer_passes);
+        for (int pass = 0; pass < count; ++ pass) {
+            LayerRegion::FineLayerPass fine_layer_pass { - (count - 1 - pass) * pass_height };
+            for (auto &[island, extrusions] : pass_islands[pass]) {
+                if (! extrusions)
+                    continue;
+                // The open stretches of the outer wall of the top pass are spliced with the walls of the layer they
+                // meet, once these are cut back.
+                if (pass + 1 == count && joints) {
+                    ExtrusionEntitiesPtr kept;
+                    for (ExtrusionEntity *entity : extrusions->entities)
+                        if (auto *path = dynamic_cast<ExtrusionPath*>(entity); path != nullptr && path->role() == erExternalPerimeter)
+                            top_stretches.emplace_back(&layerm, std::make_pair(int(island), std::unique_ptr<ExtrusionPath>(path)));
+                        else
+                            kept.emplace_back(entity);
+                    extrusions->entities = std::move(kept);
+                }
+                fine_layer_pass.islands.insert(fine_layer_pass.islands.end(), extrusions->entities.size(), island);
+                fine_layer_pass.extrusions.append(std::move(extrusions->entities));
+            }
+            if (! fine_layer_pass.extrusions.entities.empty())
+                layerm.fine_layer_passes.emplace_back(std::move(fine_layer_pass));
+        }
+    }
+    if (fine_zones.empty())
+        return;
+
+    has_fine_layers     = true;
+    fine_layer_lowered = union_(fine_layer_lowered);
+    fine_zones         = union_(fine_zones);
+    for (LayerRegion *layerm : m_regions) {
+        remove_extrusions_over(layerm->perimeters, fine_zones);
+        remove_extrusions_over(layerm->thin_fills, fine_zones);
+        // Cutting the fine zones out of the fill areas may leave slivers, on which the gap fill of the infill, built on a
+        // Voronoi diagram, fails: they are too thin to fill anyway.
+        const float sliver = float(scale_(0.02));
+        layerm->fill_expolygons            = opening_ex(diff_ex(layerm->fill_expolygons, fine_zones), sliver);
+        layerm->fill_no_overlap_expolygons = opening_ex(diff_ex(layerm->fill_no_overlap_expolygons, fine_zones), sliver);
+        // Each fill surface keeps its own type, top, bottom or internal, which the infill and the ironing go by.
+        Surfaces fill_surfaces;
+        for (const Surface &surface : layerm->fill_surfaces.surfaces)
+            for (ExPolygon &expoly : opening_ex(diff_ex(ExPolygons{ surface.expolygon }, fine_zones), sliver))
+                fill_surfaces.emplace_back(surface, std::move(expoly));
+        layerm->fill_surfaces.surfaces = std::move(fill_surfaces);
+    }
+
+    // The top line of each layer runs through fine and coarse in one. The
+    // stretches that meet no wall stay a pass of their own, printed at print_z with the others.
+    if (! top_stretches.empty()) {
+        std::vector<std::unique_ptr<ExtrusionPath>> stretches;
+        for (auto &[layerm, stretch] : top_stretches)
+            stretches.emplace_back(std::move(stretch.second));
+        splice_top_passes(m_regions, stretches);
+        for (size_t idx = 0; idx < stretches.size(); ++ idx) {
+            if (! stretches[idx])
+                continue;
+            LayerRegion &layerm = *top_stretches[idx].first;
+            auto it = std::find_if(layerm.fine_layer_passes.begin(), layerm.fine_layer_passes.end(),
+                                   [](const LayerRegion::FineLayerPass &pass) { return pass.turn_offsets.empty() && std::abs(pass.z_offset) < EPSILON; });
+            if (it == layerm.fine_layer_passes.end()) {
+                layerm.fine_layer_passes.push_back({ 0. });
+                it = std::prev(layerm.fine_layer_passes.end());
+            }
+            it->islands.emplace_back(top_stretches[idx].second.first);
+            it->extrusions.entities.emplace_back(stretches[idx].release());
+        }
+    }
+
+    // The walls ramp once they are spliced, as splicing may turn a wall round and its ramps go by the direction it is
+    // printed in.
+    for (LayerRegion *layerm : m_regions)
+        for (const Ramp &ramp : ramps)
+            ramp_outer_walls(layerm->perimeters, ZoneDistance(ramp.zone, ramp.joints), ramp.length, ramp.pass_height);
 }
 
 void Layer::export_region_slices_to_svg(const char *path) const

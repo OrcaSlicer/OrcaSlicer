@@ -413,6 +413,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "support_material_interface_fan_speed",
         "internal_bridge_fan_speed", // ORCA: Add support for separate internal bridge fan speed control
         "ironing_fan_speed",
+        "fine_layer_fan_speed",
         "single_extruder_multi_material_priming",
         "activate_air_filtration",
         "activate_air_filtration_during_print",
