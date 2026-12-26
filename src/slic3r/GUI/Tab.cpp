@@ -368,7 +368,7 @@ void Tab::create_variant_switch()
         m_extruder_sync_box->SetToolTip(_L("Synchronization of different extruder drives or nozzle volume types is not supported."));
         m_extruder_sync = nullptr;
         add_scaled_button(m_extruder_sync_box, &m_extruder_sync, "extruder_sync");
-        m_extruder_sync->SetToolTip(_L("Synchronize the modification of parameters to the corresponding parameters of another extruder."));
+        m_extruder_sync->SetToolTip(_L("Copy the modified or differing parameters to the corresponding parameters of another extruder."));
         m_extruder_sync->Bind(wxEVT_BUTTON, [this](auto &evt) {
             evt.Skip();
             sync_excluder();
@@ -10064,19 +10064,27 @@ void Tab::switch_excluder(int extruder_id, bool reload)
 
 void Tab::sync_excluder()
 {
-    // Orca: copies the modified values of the switch's selection to the extruders that can take them, or, on the
-    // filament tab, to the filament's other nozzle variants. Each option keeps its values at its own position in every
-    // column: the variant column of the active nozzle, the extruder for per-extruder options of the printer's Extruder
-    // page, the variant for a filament.
+    // Orca: copies the values of the switch's selection that differ to the extruders that can take them, or, on the
+    // filament tab, to the filament's other nozzle variants. The dialog lists the options of every page with the open
+    // page's column rules, except those describing an extruder's hardware: the modified ones, ticked where the open
+    // page shows them unless on the filament tab, and those that only differ, which the dialog can hide. Each option
+    // keeps its values at its own position in every column: the variant column of the active nozzle, the extruder for
+    // per-extruder options of the printer's Extruder page, the variant for a filament.
     const bool extruder_page = is_printer_extruder_page(m_active_page);
     // Motion ability options hold a (normal, silent) pair per variant, so switch_excluder indexes that page with stride 2.
-    const int          stride    = m_active_page->title().StartsWith("Motion ability") ? 2 : 1;
+    auto page_stride = [](const Page *page) { return page->title().StartsWith("Motion ability") ? 2 : 1; };
+    const int          stride    = page_stride(m_active_page);
     const Preset::Type base_type = m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type;
     const auto        *extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
     const int          source    = m_variant_combo ? std::max(0, m_variant_combo->GetSelection()) : get_current_active_extruder();
     const NozzleVolumeType active_nozzle = m_variant_combo ? NozzleVolumeType::nvtStandard : get_actual_nozzle_volume_type(source);
     const std::vector<int> targets       = m_variant_combo ? std::vector<int>() : get_extruder_sync_targets(source);
+    // The options describing an extruder's hardware, which no other extruder takes.
+    static const std::set<std::string> hardware_options = {"nozzle_diameter", "nozzle_type", "nozzle_volume", "extruder_printable_height",
+                                                           "extruder_printable_area", "extruder_bed_exclude_volumes", "extruder_offset"};
     auto position = [&](const std::string &key, int column) -> int {
+        if (hardware_options.count(key) > 0)
+            return -1;
         if (m_variant_combo)
             return filament_options_with_variant.count(key) > 0 ? column : -1;
         if (extruder_page && printer_options_with_variant_1.count(key) == 0)
@@ -10110,38 +10118,52 @@ void Tab::sync_excluder()
     if (columns.size() < 2)
         return;
 
-    UnsavedChangesDialog::SyncExtruderParams params{nullptr, {}, 0, {}};
-    auto dirty_options = m_presets->current_dirty_options(true);
-    DynamicConfig config_origin;
-    for (int i = 0; i < dirty_options.size(); ++i) {
-        auto &opt = dirty_options[i];
-        auto n= opt.find('#');
-        if (n == std::string::npos)
-            continue;
-        const std::string key  = opt.substr(0, n);
-        const int         from = position(key, source);
-        auto field = from < 0 ? nullptr : m_active_page->get_field(key, from + 256);
-        auto line  = from < 0 ? nullptr : m_active_page->get_line(key, from + 256);
-        ++n;
-        auto is_from_slot = [&](const std::string &dirty_opt) {
-            int slot = std::atoi(dirty_opt.c_str() + n);
+    UnsavedChangesDialog::SyncExtruderParams params{nullptr, {}, 0, {}, {}, {}};
+    const std::vector<std::string> dirty_options = m_presets->current_dirty_options(true);
+    // Every page with the open page's column rules offers all its per-column options.
+    std::vector<Page *> pages;
+    for (const PageShp &page : m_pages)
+        if (page_stride(page.get()) == stride && is_printer_extruder_page(page.get()) == extruder_page)
+            pages.push_back(page.get());
+    std::set<std::string> keys;
+    for (const Page *page : pages)
+        for (const auto &[opt_id, page_opt_id] : page->m_opt_id_map)
+            if (const size_t n = opt_id.find('#'); n != std::string::npos)
+                keys.insert(opt_id.substr(0, n));
+    // Whether the source holds one of the option's modified values.
+    auto source_modified = [&](const std::string &key, int from) {
+        const std::string prefix = key + '#';
+        return std::any_of(dirty_options.begin(), dirty_options.end(), [&](const std::string &opt) {
+            if (opt.compare(0, prefix.size(), prefix) != 0)
+                return false;
+            const int slot = std::atoi(opt.c_str() + prefix.size());
             return slot >= from && slot < from + stride;
-        };
-        bool dirty = is_from_slot(opt);
-        while (i + 1 < dirty_options.size() && dirty_options[i + 1].compare(0, n, opt, 0, n) == 0) {
-            dirty |= is_from_slot(dirty_options[i + 1]);
-            ++i;
-        }
-        if (field == nullptr || line == nullptr || !dirty)
+        });
+    };
+    // Whether the page shows the option at the source. Lines outlive a page's controls, which only the open page has built.
+    auto shown = [&](Page *page, const std::string &key, int from) {
+        return page->get_line(key, from + 256) != nullptr && (page != m_active_page || page->get_field(key, from + 256) != nullptr);
+    };
+    DynamicConfig config_origin;
+    for (const std::string &key : keys) {
+        const int from = position(key, source);
+        if (from < 0 || std::none_of(pages.begin(), pages.end(), [&](Page *page) { return shown(page, key, from); }))
             continue;
         UnsavedChangesDialog::SyncExtruderParams::Positions positions{stride, {}};
         size_t width = 0; // values the option needs to hold one for every column
         for (int column : columns) {
             positions.index.push_back(position(key, column));
+            // A publish host takes a copy only where it can write it to the real preset.
+            if (column != source && positions.index.back() >= 0 && m_publish_copy_writable &&
+                !m_publish_copy_writable(key, positions.index.back()))
+                positions.index.back() = -1;
             if (positions.index.back() >= 0)
                 width = std::max(width, size_t(positions.index.back() + stride));
         }
         std::unique_ptr<ConfigOptionVectorBase> origin(dynamic_cast<ConfigOptionVectorBase*>(m_config->option(key)->clone()));
+        // An empty vector has no value to copy, nor one to pad with.
+        if (origin->empty())
+            continue;
         // A vector shorter than the columns gives the missing ones its first value; pad it with that, so the
         // dialog can read every column.
         if (origin->size() < width)
@@ -10154,10 +10176,16 @@ void Tab::sync_excluder()
         if (changes) {
             config_origin.set_key_value(key, origin.release());
             params.positions.emplace(key, std::move(positions));
+            if (source_modified(key, from)) {
+                params.modified.insert(key);
+                // A filament's nozzle variants hold different values on purpose, so none of their copies starts ticked.
+                if (!m_variant_combo && shown(m_active_page, key, from))
+                    params.ticked.insert(key);
+            }
         }
     }
     if (config_origin.empty()) {
-        MessageDialog md(wxGetApp().plater(), _L("No modifications need to be copied."), _L("Copy parameters"), wxICON_INFORMATION | wxOK);
+        MessageDialog md(wxGetApp().plater(), _L("No parameters need to be copied."), _L("Copy parameters"), wxICON_INFORMATION | wxOK);
         md.ShowModal();
         return;
     }

@@ -85,9 +85,15 @@ icon next to them.
 
 ## Copying between extruders and variants
 
-The copy button next to the switch copies the values modified on the current
-page, for the selected extruder or variant, to the others. What a value may be
-copied to depends on the page:
+The copy button next to the switch opens a dialog that copies values of the
+selected extruder or variant to the others. It lists every setting whose value
+differs from the selected one's, from every page that shares the current page's
+column rules: the Extruder page and the Motion ability page each on their own,
+and the other pages of the tab together. Settings that describe an extruder's
+hardware are never listed: `nozzle_diameter`, `nozzle_type`, `nozzle_volume`,
+`extruder_printable_height`, `extruder_printable_area`,
+`extruder_bed_exclude_volumes` and `extruder_offset`. A setting with no value
+at all is skipped. What a value may be copied to depends on the page:
 
 - On the process tab and the printer's Motion ability page, to every extruder
   with the same extruder type whose nozzle has the selected nozzle volume type,
@@ -105,9 +111,19 @@ The copy is confirmed in the unsaved changes dialog in a copy mode. It shows one
 column per extruder or variant, titled with the switch tags, and one row per
 setting. Each setting carries its own position in every column, because one page
 can mix per-variant and per-extruder settings. A cell whose value would change
-has a checkbox, ticked by default. A cell without a value of that setting stays
-empty. Tick-all boxes cover each row, group, category and column, and one covers
-everything. Only the ticked values are written.
+has a checkbox. The values modified since the preset was last saved start
+ticked where the current page shows them; all others start unticked. On the
+filament tab nothing starts ticked, because a filament's variants hold different
+values on purpose. A cell without a value of that setting stays empty. Tick-all
+boxes cover each row, group, category and column, and one covers everything.
+When the list holds both modified values and values that only differ, an "Only
+show modified values" checkbox, off by default, hides the second kind; hidden
+values are unticked and never written. Only the ticked values are written.
+
+In the publish dialog, a column is offered only where the dialog can write the
+copied value to the real preset: a published setting of a slot whose preset is
+the one selected in the sidebar. A slot drawing another preset is read-only, so
+the copy button finds nothing to copy there.
 
 ## Implementation and verification
 

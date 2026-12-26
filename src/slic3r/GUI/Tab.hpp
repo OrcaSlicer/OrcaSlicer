@@ -403,6 +403,9 @@ public:
     // preset, so the host can write each one to the real preset and mark the row it landed in. The
     // copies are already in that config when this runs; null by default.
     std::function<void(const std::vector<PublishCopiedValue> &copies)> m_on_publish_copy;
+    // Whether the host can write the element `index` of `option` to the real preset, so the extruder
+    // sync button offers a copy there only; null by default.
+    std::function<bool(const std::string &option, int index)> m_publish_copy_writable;
 
 public:
 	// BBS
