@@ -3,6 +3,7 @@
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/BambuFilamentIds.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
@@ -47,40 +48,6 @@ namespace Slic3r { class ICloudServiceAgent; }
 namespace Slic3r {
 
 namespace {
-
-// Bambu's own catalog ids for every filament this app ships, Bambu's own included, since Orca
-// content-addresses those too. Keyed both ways so each of the four translation entry points
-// below is a single lookup. Loaded once per process, on first use. A missing or malformed file
-// logs once and leaves both maps empty, so every translation degrades to identity. Same shape
-// as DevFilaBlacklist::load_filaments_blacklist_config.
-struct BambuFilamentIdMap { std::unordered_map<std::string, std::string> to_bambu, to_orca; };
-
-const BambuFilamentIdMap& bambu_filament_id_map()
-{
-    static const BambuFilamentIdMap map = [] {
-        BambuFilamentIdMap m;
-        const std::string path = resources_dir() + "/printers/bambu_filament_ids.json";
-        try {
-            boost::nowide::ifstream file(path);
-            if (!file.is_open()) {
-                BOOST_LOG_TRIVIAL(warning) << "Bambu filament id map not found, ids pass through untranslated: " << path;
-                return m;
-            }
-            json doc;
-            file >> doc;
-            for (const auto& [orca_filament_id, row] : doc.at("filaments").items()) {
-                const std::string bambu_id = row.at("bambu_id").get<std::string>();
-                m.to_bambu.emplace(orca_filament_id, bambu_id);
-                m.to_orca.emplace(bambu_id, orca_filament_id);
-            }
-        } catch (const std::exception& e) {
-            BOOST_LOG_TRIVIAL(error) << "Bambu filament id map unreadable, ids pass through untranslated: " << e.what();
-            m = {};
-        }
-        return m;
-    }();
-    return map;
-}
 
 // Keys whose string value is a filament id. "cate" and "fila_id" are the H2C nozzle rack's: the
 // auto nozzle mapping request and the rack status in the push message.
@@ -230,9 +197,7 @@ std::string BBLPrinterAgent::from_orca_filament_id(const std::string& orca_filam
 
 std::string BBLPrinterAgent::bambu_filament_id(const std::string& orca_filament_id)
 {
-    const auto& map = bambu_filament_id_map().to_bambu;
-    auto it = map.find(orca_filament_id);
-    return it != map.end() ? it->second : orca_filament_id;
+    return Slic3r::bambu_filament_id(orca_filament_id);
 }
 
 std::string BBLPrinterAgent::to_orca_payload(std::string json_text)

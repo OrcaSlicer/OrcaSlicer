@@ -53,6 +53,8 @@ public:
     static constexpr const char* STOCK_CAMERA_PATH = "/server/files/camera/monitor.jpg";
     // The uid the stock camera is remembered by in the camera picker
     static constexpr const char* STOCK_CAMERA_UID = "snapmaker-stock-camera";
+    // The Klipper LED the Device tab switches as the chamber light
+    static constexpr const char* CHAMBER_LIGHT = "led cavity_led";
     // `listed` (the webcams Moonraker lists, such as the Extended firmware's USB cameras), or the stock firmware's
     // camera picture at `stock_url` when it lists none. Static so the choice can be checked without a printer.
     static std::vector<CameraInfo> with_stock_camera(std::vector<CameraInfo> listed, const std::string& stock_url);
@@ -63,7 +65,7 @@ public:
                                    std::chrono::steady_clock::time_point last_request);
 
 protected:
-    std::string                 chamber_led() const override { return "cavity_led"; }
+    std::string                 chamber_light() const override { return CHAMBER_LIGHT; }
     std::string                 chamber_sensor() const override { return "temperature_sensor cavity"; }
     std::set<std::string>       filament_objects() const override { return {"print_task_config", "filament_detect"}; }
     std::vector<CameraInfo>     fetch_cameras(const std::string& base_url, const std::string& api_key,

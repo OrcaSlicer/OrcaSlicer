@@ -3,6 +3,7 @@
 #include "BoundingBox.hpp"
 #include "Circle.hpp"
 #include "Config.hpp"
+#include "BambuFilamentIds.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "Flow.hpp"
 #include "GCode/ThumbnailData.hpp"
@@ -27,6 +28,7 @@
 #include "PrintBase.hpp"
 #include "ConnectedBodies.hpp"
 #include "PrintConfig.hpp"
+#include "LaneLayout.hpp"
 #include "enum_bitmask.hpp"
 #include "libslic3r.h"
 #include "I18N.hpp"
@@ -210,7 +212,6 @@ LiftType lift_type_in_place(ZHopType z_hop_type)
 #define L(s) (s)
 #define _(s) Slic3r::I18N::translate(s)
 
-static const float g_min_purge_volume = 100.f;
 static const float g_purge_volume_one_time = 135.f;
 static const int g_max_flush_count = 4;
 static const size_t g_max_label_object = 64;
@@ -3908,6 +3909,16 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("retraction_distances_when_ec", new ConfigOptionFloatsNullable(m_config.retraction_distances_when_ec));
     this->placeholder_parser().set("long_retractions_when_ec",new ConfigOptionBoolsNullable(m_config.long_retractions_when_ec));
 
+    // Bambu's catalog ids of the filaments ("filament_ids" holds Orca's), for G-code the printer firmware reads,
+    // such as "M1002 set_next_filament_id". Only read where a profile's G-code names it.
+    if (const auto *filament_ids = print.full_print_config().option<ConfigOptionStrings>("filament_ids")) {
+        std::vector<std::string> bambu_ids;
+        bambu_ids.reserve(filament_ids->values.size());
+        for (const std::string &id : filament_ids->values)
+            bambu_ids.emplace_back(bambu_filament_id(id));
+        this->placeholder_parser().set("bambu_filament_ids", new ConfigOptionStrings(std::move(bambu_ids)));
+    }
+
     this->placeholder_parser().set("max_additional_fan", max_additional_fan);
     this->placeholder_parser().set("first_x_layer_fan_speed", new ConfigOptionFloats(m_config.first_x_layer_fan_speed));
     this->placeholder_parser().set("close_additional_fan_first_x_layers", new ConfigOptionInts(m_config.close_additional_fan_first_x_layers));
@@ -4501,7 +4512,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (m_config.auxiliary_fan.value && print.config().close_fan_the_first_x_layers.get_at(initial_extruder_id)) {
         file.write(m_writer.set_fan(0));
         //BBS: disable additional fan
-        file.write(m_writer.set_additional_fan(0));
+        file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
     }
 
     std::string machine_start_gcode = this->placeholder_parser_process("machine_start_gcode", print.config().machine_start_gcode.value, initial_extruder_id);
@@ -4545,6 +4556,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     if (is_bbl_printers) {
         m_writer.init_extruder(initial_non_support_extruder_id);
+        // The start G-code loads this filament into its hotend, so a later change back to that hotend flushes from it.
+        this->record_rack_nozzle_filament((int) initial_non_support_extruder_id);
         // add the missing filament start gcode in machine start gcode
         {
             DynamicConfig config;
@@ -4968,7 +4981,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     file.write(m_writer.set_fan(0));
     //BBS: make sure the additional fan is closed when end
     if(m_config.auxiliary_fan.value)
-        file.write(m_writer.set_additional_fan(0));
+        file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
     if (is_bbl_printers) {
         //BBS: close spaghetti detector
         //Note: M981 is also used to tell xcam the last layer is finished, so we need always send it even if spaghetti option is disabled.
@@ -10266,12 +10279,14 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 !new_points.empty()) {
                 path_overhang_fan_active = new_points.front().overlap <= fan_overlap_threshold;
                 // An overhang-fan state change needs separate extrusion moves so the cooling buffer can insert
-                // the corresponding fan command between them.
+                // the corresponding fan command between them. No move starts at the last point, so its state does not
+                // count.
+                const auto last_point = std::prev(new_points.end());
                 requires_segmented_extrusion = requires_segmented_extrusion ||
-                    std::adjacent_find(new_points.begin(), new_points.end(), [fan_overlap_threshold](const ProcessedPoint &previous,
-                                                                                                      const ProcessedPoint &current) {
+                    std::adjacent_find(new_points.begin(), last_point, [fan_overlap_threshold](
+                                       const ProcessedPoint &previous, const ProcessedPoint &current) {
                         return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
-                    }) != new_points.end();
+                    }) != last_point;
             }
     }
 
@@ -10815,13 +10830,6 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         }
         m_writer.set_speed(gcode, last_set_speed, "", comment);
         Vec3d prev            = this->point_to_gcode_quantized(new_points[0].p);
-        bool pre_fan_enabled = false;
-        bool cur_fan_enabled = false;
-        if( m_enable_cooling_markers && enable_overhang_bridge_fan)
-            pre_fan_enabled = overhang_fan_active(new_points[0].overlap, overhang_fan_threshold, path.role());
-        
-        if(path.role() == erInternalBridgeInfill) // ORCA: Add support for separate internal bridge fan speed control
-            pre_fan_enabled = true;
 
         double path_length = 0.;
         for (size_t i = 1; i < new_points.size(); i++) {
@@ -10832,9 +10840,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             tag_belt_band(Point3((pre_processed_point.p + processed_point.p) / 2));
             if (m_enable_cooling_markers) {
                 if (enable_overhang_bridge_fan) {
-                    cur_fan_enabled = overhang_fan_active(processed_point.overlap, overhang_fan_threshold, path.role());
-                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, pre_fan_enabled && cur_fan_enabled);
-                    pre_fan_enabled = cur_fan_enabled;
+                    // A point's overlap, like its speed, is that of the segment leaving it. The next segment has no
+                    // say, or the fan would depend on which way the wall is printed.
+                    const bool overhang_fan = overhang_fan_active(pre_processed_point.overlap, overhang_fan_threshold,
+                                                                  path.role());
+                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, overhang_fan);
 
                     // ORCA: Add support for separate internal bridge fan speed control
                     append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, path.role() == erInternalBridgeInfill);
@@ -11616,6 +11626,17 @@ void GCode::update_placeholder_parser_with_variant_params()
     }
 }
 
+void GCode::record_rack_nozzle_filament(int filament_id)
+{
+    if (filament_id < 0 || !m_print->topology()->has_nozzle_rack())
+        return;
+    const auto group_result = m_print->get_layered_nozzle_group_result();
+    if (!group_result)
+        return;
+    if (const auto nozzle = group_result->get_nozzle_for_filament(filament_id, m_layer_index))
+        m_rack_nozzle_status.set_nozzle_status(nozzle->group_id, filament_id, nozzle->extruder_id);
+}
+
 std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool by_object, int toolchange_temp_override, bool defer_temp_wait)
 {
     int new_extruder_id = get_extruder_id(new_filament_id);
@@ -11796,6 +11817,13 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     int old_filament_temp, old_filament_e_feedrate;
 
     float filament_area = float((M_PI / 4.f) * pow(m_config.filament_diameter.get_at(new_filament_id), 2));
+    // Flush volume for a toolhead whose filament from before the print is unknown.
+    auto flush_volume_from_unknown_filament = [&]() -> float {
+        if (m_print == nullptr || !m_print->flushes_per_toolhead())
+            return 0.f;
+        return float(lane_flush_volume_from_unknown_filament(m_config, new_extruder_id, new_filament_id));
+    };
+
     //BBS: add handling for filament change in start gcode
     int old_filament_id = -1;
     int old_extruder_id = -1;
@@ -11819,11 +11847,31 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
         //During the filament change, the extruder will extrude an extra length of grab_length for the corresponding detection, so the purge can reduce this length.
         float grab_purge_volume = m_config.grab_length.get_at(new_extruder_id) * 2.4;
-        if (old_extruder_id != new_extruder_id) {
+        // On a printer with a hotend rack, each hotend keeps the filament it printed last, also while it is on the
+        // rack. A change to another hotend, on the same toolhead or another one, flushes from the filament in the
+        // incoming hotend: none when that hotend is empty or still holds this filament.
+        const auto rack_group_result = m_print->topology()->has_nozzle_rack() ? m_print->get_layered_nozzle_group_result() : nullptr;
+        if (rack_group_result && m_writer.filament() == nullptr)
+            // The start G-code loaded this filament.
+            this->record_rack_nozzle_filament(old_filament_id);
+        const bool rack_hotend_change = rack_group_result &&
+            !rack_group_result->are_filaments_same_nozzle(old_filament_id, (int) new_filament_id, m_layer_index);
+        if (rack_hotend_change) {
+            const int new_nozzle_id         = rack_group_result->get_nozzle_id((int) new_filament_id, m_layer_index);
+            const int filament_in_nozzle_id = m_rack_nozzle_status.get_filament_in_nozzle(new_nozzle_id);
+            if (m_rack_nozzle_status.is_nozzle_empty(new_nozzle_id) || filament_in_nozzle_id < 0)
+                wipe_volume = 0;
+            else {
+                size_t flush_idx = size_t(filament_in_nozzle_id) * number_of_extruders + new_filament_id;
+                wipe_volume = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
+                wipe_volume *= m_config.flush_multiplier.get_at(new_extruder_id);
+            }
+        }
+        else if (old_extruder_id != new_extruder_id) {
             //calc flush volume between the same extruder id
             int old_filament_id_in_new_extruder = m_writer.filament(new_extruder_id) != nullptr ? m_writer.filament(new_extruder_id)->id() : -1;
             if (old_filament_id_in_new_extruder == -1)
-                wipe_volume = 0;
+                wipe_volume = flush_volume_from_unknown_filament();
             else {
                 size_t flush_idx = size_t(old_filament_id_in_new_extruder) * number_of_extruders + new_filament_id;
                 wipe_volume = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
@@ -11845,9 +11893,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         old_retract_length = 0.f;
         old_retract_length_toolchange = 0.f;
         old_filament_temp = 0;
-        wipe_volume = 0.f;
+        // The first tool of the print.
+        wipe_volume = std::max(0.f, flush_volume_from_unknown_filament() - float(m_config.grab_length.get_at(new_extruder_id) * 2.4));
         old_filament_e_feedrate = 200;
     }
+    this->record_rack_nozzle_filament((int) new_filament_id);
     float wipe_length = wipe_volume / filament_area;
     int new_filament_e_feedrate = (int)(60.0 * m_config.filament_max_volumetric_speed.get_at(new_fi) / filament_area);
     new_filament_e_feedrate = new_filament_e_feedrate == 0 ? 100 : new_filament_e_feedrate;
@@ -12169,43 +12219,46 @@ std::string GCode::set_object_info(Print *print) {
     if (print->is_BBL_printer() ||
         (gflavor != gcfKlipper && !labels_objects_with_m486(gflavor)))
         return "";
-    std::ostringstream gcode;
-    // Only Klipper understands EXCLUDE_OBJECT_DEFINE.
-    if (print->calib_mode() == CalibMode::Calib_PA_Pattern && gflavor == gcfKlipper) {
+    // PA_Line draws its own pattern instead of the objects, so they never start or stop and a
+    // definition would name an object the printer never sees.
+    if (print->calib_mode() == CalibMode::Calib_PA_Line)
+        return "";
+    // PA_Pattern draws its pattern outside the objects, and Klipper's adaptive bed mesh and purge
+    // macros read the outlines to find the print, so every outline covers the pattern's area.
+    const bool is_pa_pattern = print->calib_mode() == CalibMode::Calib_PA_Pattern;
+    Polygon    pattern_area;
+    if (is_pa_pattern) {
         BoundingBoxf bbox_bed(print->config().printable_area.values);
         bbox_bed.offset(-25.0);
-        Polygon polygon_bed;
-        polygon_bed.append(Point(bbox_bed.min.x(), bbox_bed.min.y()));
-        polygon_bed.append(Point(bbox_bed.max.x(), bbox_bed.min.y()));
-        polygon_bed.append(Point(bbox_bed.max.x(), bbox_bed.max.y()));
-        polygon_bed.append(Point(bbox_bed.min.x(), bbox_bed.max.y()));
-        gcode << "EXCLUDE_OBJECT_DEFINE NAME="
-              << "Orca-PA-Calibration-Test"
-              << " CENTER=" << 0 << "," << 0 << " POLYGON=" << polygon_to_string(polygon_bed, print, true) << "\n";
-    } else if (print->calib_mode() == CalibMode::Calib_PA_Line) {
-        // PA_Line has only one object, no EXCLUDE_OBJECT_DEFINE needed
-    } else {
-        for (PrintObject* object : print->objects()) {
-            for (PrintInstance& inst : object->instances()) {
-                // Outlines are in plate coordinates. On a belt printer that is the frame after
-                // the slicing rotation has been undone and before the G-code axis remap and
-                // machine-frame shear: where the object stands on the belt, which is what an
-                // object picker shows. Klipper cancels by name, so nothing depends on more.
-                auto bbox      = inst.get_bounding_box();
-                auto center    = print->translate_to_print_space(Vec2d(bbox.center().x(), bbox.center().y()));
-                const std::string &inst_name = instance_name(inst);
-                if (gflavor == gcfKlipper) {
-                    gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
-                          << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";
-                } else if (labels_objects_with_m486(gflavor)) {
-                    gcode << "M486 S" << std::to_string(inst.unique_id);
-                    if (gflavor == gcfRepRapFirmware)
-                        gcode << " A"
-                              << "\"" << inst_name << "\"";
-                    else
-                        gcode << "\nM486 A" << inst_name;
-                    gcode << "\nM486 S-1\n";
-                }
+        pattern_area.append(Point(bbox_bed.min.x(), bbox_bed.min.y()));
+        pattern_area.append(Point(bbox_bed.max.x(), bbox_bed.min.y()));
+        pattern_area.append(Point(bbox_bed.max.x(), bbox_bed.max.y()));
+        pattern_area.append(Point(bbox_bed.min.x(), bbox_bed.max.y()));
+    }
+    std::ostringstream gcode;
+    for (PrintObject* object : print->objects()) {
+        for (PrintInstance& inst : object->instances()) {
+            // Outlines are in plate coordinates. On a belt printer that is the frame after
+            // the slicing rotation has been undone and before the G-code axis remap and
+            // machine-frame shear: where the object stands on the belt, which is what an
+            // object picker shows. Klipper cancels by name, so nothing depends on more.
+            auto bbox      = inst.get_bounding_box();
+            auto center    = print->translate_to_print_space(Vec2d(bbox.center().x(), bbox.center().y()));
+            const std::string &inst_name = instance_name(inst);
+            if (gflavor == gcfKlipper) {
+                gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
+                      << " POLYGON="
+                      << (is_pa_pattern ? polygon_to_string(pattern_area, print, true) :
+                                          polygon_to_string(inst.get_convex_hull_2d(), print))
+                      << "\n";
+            } else if (labels_objects_with_m486(gflavor)) {
+                gcode << "M486 S" << std::to_string(inst.unique_id);
+                if (gflavor == gcfRepRapFirmware)
+                    gcode << " A"
+                          << "\"" << inst_name << "\"";
+                else
+                    gcode << "\nM486 A" << inst_name;
+                gcode << "\nM486 S-1\n";
             }
         }
     }

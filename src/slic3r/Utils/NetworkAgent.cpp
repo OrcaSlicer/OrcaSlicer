@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>
 
@@ -1106,6 +1107,13 @@ bool NetworkAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync
         return m_printer_agent->fetch_filament_info(dev_id, sync_mode);
     }
     return false;
+}
+
+std::vector<MachineTopology::MaterialUnit> NetworkAgent::material_units() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->material_units();
+    return {};
 }
 
 std::string NetworkAgent::to_orca_filament_id(const std::string& printer_filament_id) const

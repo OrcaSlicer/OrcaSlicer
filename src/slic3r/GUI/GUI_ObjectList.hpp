@@ -429,8 +429,8 @@ public:
     void                delete_all_connectors_for_selection();
     void                delete_all_connectors_for_object(int obj_idx);
 
-    // Through get_mouse_state(), so a click automation delivers to a row acts on the cell it aims at.
-    wxPoint             get_mouse_position_in_control() const { return get_mouse_state().GetPosition() - this->GetScreenPosition(); }
+    // Through get_widget_mouse_state(), so a click automation delivers to a row acts on the cell it aims at.
+    wxPoint             get_mouse_position_in_control() const { return get_widget_mouse_state().GetPosition() - this->GetScreenPosition(); }
     int                 get_selected_obj_idx() const;
     ModelConfig&        get_item_config(const wxDataViewItem& item) const;
 

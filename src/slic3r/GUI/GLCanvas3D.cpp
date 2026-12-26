@@ -103,6 +103,7 @@
 #include "WipeTowerDialog.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "Shortcuts.hpp"
 #include "GUI_ObjectList.hpp"
 #include "GUI_Colors.hpp"
@@ -3343,6 +3344,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     Slic3r::ScopeGuard profiler_guard([this]() { m_frame_profiler.end_frame(); });
     if (!reuse_scene) {
         _render_scene(camera, cnv_size);
+        ++m_frame_counts.scene;
         if (!overlay_tick)
             m_render_stats.increment_scene_fps_counter();
     }
@@ -3469,9 +3471,12 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     m_frame_profiler.mark("imgui end");
 
     if (reuse_scene) {
+        ++m_frame_counts.reused;
         // A reused scene under an unchanged overlay is the frame already on screen.
-        if (signature.has_value() && signature == m_presented_signature)
+        if (signature.has_value() && signature == m_presented_signature) {
+            ++m_frame_counts.unchanged;
             return;
+        }
         m_scene_cache.render(m_background);
     }
 
@@ -3512,7 +3517,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // already issued before this point cannot be redirected - only this swap is protected.
     if (m_canvas->IsShownOnScreen() && _set_current()) {
         m_canvas->SwapBuffers();
-        ++m_presented_frames;
+        ++m_frame_counts.presented;
         m_frame_profiler.mark("swap");
         if (!overlay_tick)
             m_render_stats.increment_fps_counter();
@@ -5191,6 +5196,8 @@ static bool key_repeats(int key)
 
 static void key_released(int key) { s_keys_down.erase(key); }
 
+const std::set<int>& GLCanvas3D::keys_down() { return s_keys_down; }
+
 void GLCanvas3D::release_held_modifiers()
 {
     for (const int key : { WXK_SHIFT, WXK_CONTROL, WXK_ALT }) {
@@ -5443,6 +5450,15 @@ void GLCanvas3D::on_fps_overlay_timer(wxTimerEvent& evt)
     m_fps_overlay_tick = true;
     _set_overlay_as_dirty();
     wxWakeUpIdle();
+}
+
+bool GLCanvas3D::has_frame_pending() const
+{
+    if (!m_initialized || !m_enable_render || m_canvas == nullptr || !m_canvas->IsShownOnScreen())
+        return false;
+    // Leaves out m_extra_frame_requested, which on_idle() acts on only after another frame, and the render timer, which
+    // a notification runs until its next change.
+    return m_dirty || m_overlay_dirty || m_preview_settle_pending || wxGetApp().imgui()->requires_extra_frame();
 }
 
 void GLCanvas3D::schedule_extra_frame(int milliseconds)
@@ -14102,8 +14118,8 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
                     try_pop_up_before_slice(false, plater, partplate, true); // ignore the return value
                     return false;
                 };
-                // Only Bambu printers can regroup; without the link the callback is unreachable.
-                const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+                // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+                const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
                 notification_manager.push_slicing_customize_error_notification(NotificationType::BBLFilamentPrintableError, NotificationLevel::ErrorNotificationLevel, text,  regroup, callback);
             }
             else

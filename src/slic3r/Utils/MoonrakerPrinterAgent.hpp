@@ -3,6 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 
@@ -26,6 +27,7 @@ namespace Slic3r {
 class AppConfig;
 class ICloudServiceAgent;
 class PresetBundle;
+class PresetCollection;
 }
 
 namespace Slic3r {
@@ -103,6 +105,7 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    std::vector<MachineTopology::MaterialUnit> material_units() const override;
 
     // The cameras found at connection: every enabled webcam Moonraker lists that the player can open. The getters
     // below describe the selected one, the first unless the user picked another.
@@ -124,13 +127,13 @@ public:
     // The cached extruder objects ("extruder", "extruder1", ...) by their index, in order, at most MAX_TOOLHEADS
     static std::vector<std::pair<int, const nlohmann::json*>> collect_extruder_status(const nlohmann::json& status);
     // The status report MachineObject parses, from the cached Moonraker objects
-    // chamber_led: the Klipper LED shown as the chamber light, or empty for none;
+    // chamber_light: the Klipper object (LED or output pin) shown as the chamber light, or empty for none;
     // chamber_sensor: the Klipper object whose temperature is the chamber's, or empty for none;
     // estimated_time: the slicer's estimate of the printed file's print time in seconds, from its metadata, if known
     static nlohmann::json build_print_payload(const nlohmann::json&        status,
                                               const std::set<std::string>& objects,
                                               bool                         has_storage,
-                                              const std::string&           chamber_led    = {},
+                                              const std::string&           chamber_light  = {},
                                               const std::string&           chamber_sensor = {},
                                               MoonrakerToolSelectTracker*  tool_select    = nullptr,
                                               std::optional<double>        estimated_time = std::nullopt);
@@ -152,6 +155,9 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
+    // Reads the filament slots from lane_data alone. False when no lane there holds filament.
+    bool fetch_lane_filament_info();
+
     struct MoonrakerDeviceInfo
     {
         std::string dev_id;
@@ -192,8 +198,15 @@ protected:
         std::string tray_info_idx;       // Filament ID (optional)
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
+        int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
         int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
     };
+
+    // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
+    // material among `filaments` when given. False when the response lists no lane.
+    static bool parse_lane_data(const nlohmann::json& json, const PresetCollection* filaments, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // Keeps the extruder of each lane for material_units(), which reports no unit without lanes.
+    void store_lane_extruders(const std::vector<AmsTrayData>& lanes);
 
     // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
     // spool (vt_slot), so the print dialog can map filaments to it; without one the external spool is left as it is.
@@ -231,8 +244,9 @@ protected:
     virtual std::set<std::string> filament_objects() const { return {}; }
     // The status stream's copy of those of `names` the printer has, or null until it reported each of them
     nlohmann::json cached_objects(const std::set<std::string>& names) const;
-    // The Klipper LED (the name after "led ") the Device tab switches as the chamber light; empty for none
-    virtual std::string chamber_led() const { return {}; }
+    // The Klipper object (full name) the Device tab switches as the chamber light: an LED ("led chamber") or an output
+    // pin ("output_pin caselight"); empty for none
+    virtual std::string chamber_light() const { return {}; }
     // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
     virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
     // Starts the print of a file already uploaded to the gcodes root
@@ -370,6 +384,9 @@ private:
     std::string             selected_camera_uid;   // the user's choice, kept across connections
 
     nlohmann::json     status_cache;
+
+    mutable std::mutex lane_extruder_indices_mutex;
+    std::vector<int>   lane_extruder_indices; // From the last lane_data read; empty when another source supplied the filaments
 
     std::atomic<int>       next_jsonrpc_id{1};
     std::set<std::string>  available_objects;  // Track for feature detection

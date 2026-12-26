@@ -10,6 +10,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
@@ -848,10 +849,19 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
 {
     std::vector<AmsTrayData> trays;
     int max_lane_index = 0;
+    // Kept because lanes without filament are dropped from trays.
+    std::vector<AmsTrayData> lanes;
     const auto source = select_moonraker_filament_data(trays, max_lane_index,
-        [this](auto& out, int& index) { return fetch_moonraker_filament_data(out, index); },
+        [this, &lanes](auto& out, int& index) {
+            const bool has_lanes = fetch_moonraker_filament_data(out, index);
+            lanes = out;
+            return has_lanes;
+        },
         [this](auto& out, int& index) { return fetch_hh_filament_info(out, index); },
         [this](auto& out, int& index) { return fetch_creality_cfs_data(out, index); });
+
+    const bool lanes_describe_printer = source == MoonrakerFilamentSource::Lanes || source == MoonrakerFilamentSource::EmptyLanes;
+    store_lane_extruders(lanes_describe_printer ? lanes : std::vector<AmsTrayData>());
 
     switch (source) {
     case MoonrakerFilamentSource::Lanes:
@@ -881,6 +891,43 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
 
     build_ams_payload((max_lane_index + 4) / 4, max_lane_index, trays);
     return true;
+}
+
+bool MoonrakerPrinterAgent::fetch_lane_filament_info()
+{
+    std::vector<AmsTrayData> lanes;
+    int                      max_lane_index = 0;
+    if (!fetch_moonraker_filament_data(lanes, max_lane_index) ||
+        std::none_of(lanes.begin(), lanes.end(), [](const AmsTrayData& lane) { return lane.has_filament; })) {
+        store_lane_extruders({});
+        return false;
+    }
+
+    store_lane_extruders(lanes);
+    build_ams_payload((max_lane_index + 4) / 4, max_lane_index, lanes);
+    return true;
+}
+
+void MoonrakerPrinterAgent::store_lane_extruders(const std::vector<AmsTrayData>& lanes)
+{
+    std::vector<int> extruder_index_of_lane;
+    for (const AmsTrayData& lane : lanes) {
+        const size_t lane_index = size_t(lane.slot_index);
+        if (lane_index >= extruder_index_of_lane.size())
+            extruder_index_of_lane.resize(lane_index + 1, -1);
+        extruder_index_of_lane[lane_index] = lane.extruder_index;
+    }
+    std::lock_guard<std::mutex> lock(lane_extruder_indices_mutex);
+    lane_extruder_indices = std::move(extruder_index_of_lane);
+}
+
+std::vector<MachineTopology::MaterialUnit> MoonrakerPrinterAgent::material_units() const
+{
+    std::lock_guard<std::mutex> lock(lane_extruder_indices_mutex);
+    if (lane_extruder_indices.empty())
+        return {};
+    // AFC's lanes form one unit whose lanes go to different tools.
+    return {lane_fed_unit(lane_extruder_indices)};
 }
 
 std::string MoonrakerPrinterAgent::trim_and_upper(const std::string& input)
@@ -1078,6 +1125,20 @@ std::string MoonrakerPrinterAgent::normalize_color_value(const std::string& colo
     return normalized;
 }
 
+// An index of a lane_data entry: AFC writes "lane" as a numeric string and "extruder_index" as a number, and documents
+// both as strings. -1 when it is missing or not a number.
+static int lane_data_index(const nlohmann::json& lane, const char* key)
+{
+    const auto index = lane.find(key);
+    if (index == lane.end())
+        return -1;
+    try {
+        return std::max(-1, std::stoi(index->is_string() ? index->get<std::string>() : index->dump()));
+    } catch (const std::exception&) {
+        return -1;
+    }
+}
+
 // Fetch filament info from moonraker database
 bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
@@ -1121,7 +1182,16 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         return false;
     }
 
-    // Expected structure: { "result": { "namespace": "lane_data", "value": { "lane1": {...}, ... } } }
+    const auto* bundle = GUI::wxGetApp().preset_bundle;
+    return parse_lane_data(json, bundle ? &bundle->filaments : nullptr, trays, max_lane_index);
+}
+
+bool MoonrakerPrinterAgent::parse_lane_data(const nlohmann::json&     json,
+                                            const PresetCollection*   filaments,
+                                            std::vector<AmsTrayData>& trays,
+                                            int&                      max_lane_index)
+{
+    // Expected structure: { "result": { "namespace": "lane_data", "value": { "T0": {...}, ... } } }
     if (!json.contains("result") || !json["result"].contains("value") || !json["result"]["value"].is_object()) {
         BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::fetch_moonraker_filament_data: Unexpected JSON structure or no lane_data found";
         return false;
@@ -1138,16 +1208,7 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         }
 
         // Extract lane index from the "lane" field (tool number, 0-based)
-        std::string lane_str = safe_json_string(lane_obj, "lane");
-        int lane_index = -1;
-        if (!lane_str.empty()) {
-            try {
-                lane_index = std::stoi(lane_str);
-            } catch (...) {
-                lane_index = -1;
-            }
-        }
-
+        const int lane_index = lane_data_index(lane_obj, "lane");
         if (lane_index < 0) {
             continue;
         }
@@ -1159,13 +1220,13 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         tray.bed_temp = safe_json_int(lane_obj, "bed_temp");
         tray.nozzle_temp = safe_json_int(lane_obj, "nozzle_temp");
         tray.has_filament = !tray.tray_type.empty();
+        tray.extruder_index = lane_data_index(lane_obj, "extruder_index");
         // A lane's filament_id goes to AMS sync as the tray id, which matches it like a Bambu tray's
         // and falls back to the material type when no compatible preset carries it. Only a string
         // counts: Happy Hare writes Spoolman's numeric filament record id under the same key.
         tray.tray_info_idx = safe_json_string(lane_obj, "filament_id");
-        auto* bundle = GUI::wxGetApp().preset_bundle;
-        if (tray.tray_info_idx.empty() && bundle)
-            tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
+        if (tray.tray_info_idx.empty() && filaments)
+            tray.tray_info_idx = filaments->filament_id_by_type(tray.tray_type);
         if (tray.tray_info_idx.empty())
             tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
 
@@ -1332,19 +1393,31 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         if (command.is_string() && command.get<std::string>() == "get_access_code") {
             return send_access_code(dev_id);
         }
-        // The Device tab switches chamber_light and then chamber_light2; only the first is a chamber LED here
+        // The Device tab switches chamber_light and then chamber_light2; only the first is a light here
         const auto text = [&](const char* key) {
             return system.contains(key) && system[key].is_string() ? system[key].get<std::string>() : std::string();
         };
         if (command.is_string() && command.get<std::string>() == "ledctrl" && text("led_node") == "chamber_light") {
-            const std::string led  = chamber_led();
-            const std::string mode = text("led_mode");
-            if (led.empty() || (mode != "on" && mode != "off")) {
+            const std::string light = chamber_light();
+            const std::string mode  = text("led_mode");
+            const auto        space = light.find(' ');
+            if (space == std::string::npos || (mode != "on" && mode != "off")) {
                 return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
             }
-            // Every channel, so an RGB LED lights too and the report, on while any channel is lit, matches
+            {
+                std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+                if (!available_objects.empty() && available_objects.count(light) == 0) {
+                    return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+                }
+            }
+            const std::string name  = light.substr(space + 1);
             const std::string level = mode == "on" ? "1" : "0";
-            send_gcode_async(dev_id, "SET_LED LED=" + led + " RED=" + level + " GREEN=" + level + " BLUE=" + level + " WHITE=" + level);
+            if (light.compare(0, space, "output_pin") == 0) {
+                send_gcode_async(dev_id, "SET_PIN PIN=" + name + " VALUE=" + level);
+            } else {
+                // Every channel, so an RGB LED lights too and the report, on while any channel is lit, matches
+                send_gcode_async(dev_id, "SET_LED LED=" + name + " RED=" + level + " GREEN=" + level + " BLUE=" + level + " WHITE=" + level);
+            }
             return BAMBU_NETWORK_SUCCESS;
         }
     }
@@ -2073,8 +2146,8 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 if (this->available_objects.count("gcode_move") != 0) {
                     subscribe_objects.insert("gcode_move");
                 }
-                if (const std::string led = chamber_led(); !led.empty() && this->available_objects.count("led " + led) != 0) {
-                    subscribe_objects.insert("led " + led);
+                if (const std::string light = chamber_light(); this->available_objects.count(light) != 0) {
+                    subscribe_objects.insert(light);
                 }
                 if (const std::string sensor = find_chamber_sensor(this->available_objects, chamber_sensor()); !sensor.empty()) {
                     subscribe_objects.insert(sensor);
@@ -2378,7 +2451,7 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
 
 nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
 {
-    nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load() || !queries_free_space(), chamber_led(),
+    nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load() || !queries_free_space(), chamber_light(),
                                                  find_chamber_sensor(available_objects, chamber_sensor()), &tool_select_tracker,
                                                  job_estimated_time);
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
@@ -2675,7 +2748,7 @@ std::vector<std::pair<int, const nlohmann::json*>> MoonrakerPrinterAgent::collec
 nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json&        status_cache,
                                                          const std::set<std::string>& available_objects,
                                                          bool                         storage,
-                                                         const std::string&           chamber_led,
+                                                         const std::string&           chamber_light,
                                                          const std::string&           chamber_sensor,
                                                          MoonrakerToolSelectTracker*  tool_select,
                                                          std::optional<double>        estimated_time)
@@ -2897,12 +2970,12 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
         payload["print"]["spd_lvl"] = speed_level_for_factor(status_cache["gcode_move"]["speed_factor"].get<double>());
     }
 
-    // Klipper reports an LED's colour per chain element as [r, g, b, w], each 0..1: on when any is lit
-    if (!chamber_led.empty() && status_cache.contains("led " + chamber_led)) {
-        const auto& led = status_cache["led " + chamber_led];
-        bool        lit = false;
-        if (led.contains("color_data") && led["color_data"].is_array()) {
-            for (const auto& element : led["color_data"]) {
+    // Klipper reports an output pin's value, and an LED's colour per chain element as [r, g, b, w], each 0..1: on when any is lit
+    if (!chamber_light.empty() && status_cache.contains(chamber_light)) {
+        const auto& light = status_cache[chamber_light];
+        bool        lit   = light.contains("value") && light["value"].is_number() && light["value"].get<double>() > 0.0;
+        if (light.contains("color_data") && light["color_data"].is_array()) {
+            for (const auto& element : light["color_data"]) {
                 for (const auto& channel : element.is_array() ? element : nlohmann::json::array()) {
                     lit = lit || (channel.is_number() && channel.get<double>() > 0.0);
                 }

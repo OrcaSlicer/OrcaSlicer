@@ -58,8 +58,10 @@
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
@@ -123,6 +125,49 @@ protected:
         return true;
     }
 };
+
+class LaneDataAgent : public MoonrakerPrinterAgent
+{
+public:
+    using MoonrakerPrinterAgent::AmsTrayData;
+    using MoonrakerPrinterAgent::MoonrakerPrinterAgent;
+
+    std::vector<AmsTrayData> lanes;
+    int                      max_lane_index = -1;
+
+    // Reads the entries of the lane_data database item.
+    bool read_lanes(const nlohmann::json& entries)
+    {
+        // The preset of a PLA lane that names none.
+        PresetBundle bundle;
+        DynamicPrintConfig config = bundle.filaments.default_preset().config;
+        config.set_key_value("filament_type", new ConfigOptionStrings({"PLA"}));
+        Preset& pla       = bundle.filaments.load_preset("", "Test PLA", config, false);
+        pla.filament_id   = "TEST-PLA";
+        pla.is_system     = true;
+        pla.is_visible    = true;
+        pla.is_compatible = true;
+
+        const bool has_lanes = parse_lane_data({{"result", {{"namespace", "lane_data"}, {"key", nullptr}, {"value", entries}}}}, &bundle.filaments,
+                                               lanes, max_lane_index);
+        store_lane_extruders(lanes);
+        return has_lanes;
+    }
+    // The printer setting the sync writes for a printer with this many toolheads.
+    std::string lane_feeds(int toolhead_count) const { return lane_feeds_text(material_units(), toolhead_count); }
+};
+
+// A loaded lane as AFC writes it, without the fields the agent does not read.
+nlohmann::json afc_lane(const nlohmann::json& lane, const nlohmann::json& extruder_index, const std::string& material = "PLA")
+{
+    return {{"color", material.empty() ? "" : "#000000"},
+            {"material", material},
+            {"filament_id", ""},
+            {"bed_temp", 60},
+            {"nozzle_temp", 210},
+            {"lane", lane},
+            {"extruder_index", extruder_index}};
+}
 
 // Connects without the app's printer preset, and counts the device info queries that have returned.
 class ConnectAgent : public MoonrakerPrinterAgent
@@ -1636,21 +1681,28 @@ TEST_CASE("The Device tab's speed levels map to the printer's speed factor and b
     CHECK(MoonrakerPrinterAgent::build_print_payload(status, {}, true).at("print").at("spd_lvl") == 4);
 }
 
-TEST_CASE("Status reports show the chamber LED as the chamber light and the chamber sensor's temperature", "[MoonrakerPrinterAgent][Status]")
+TEST_CASE("Status reports show the chamber LED or pin as the chamber light and the chamber sensor's temperature", "[MoonrakerPrinterAgent][Status]")
 {
     const auto light = [](const nlohmann::json& color_data) {
         const nlohmann::json status = {{"led cavity_led", {{"color_data", color_data}}}};
-        return MoonrakerPrinterAgent::build_print_payload(status, {}, true, "cavity_led").at("print").at("lights_report").at(0);
+        return MoonrakerPrinterAgent::build_print_payload(status, {}, true, "led cavity_led").at("print").at("lights_report").at(0);
     };
     CHECK(light({{0, 0, 0, 1}}).at("mode") == "on");
     CHECK(light({{0, 0, 0, 0}}).at("mode") == "off");
     CHECK(light({{0, 0, 0, 0}}).at("node") == "chamber_light");
+    const auto pin = [](const nlohmann::json& value) {
+        const nlohmann::json status = {{"output_pin caselight", {{"value", value}}}};
+        return MoonrakerPrinterAgent::build_print_payload(status, {}, true, "output_pin caselight").at("print").at("lights_report").at(0);
+    };
+    CHECK(pin(1.0).at("mode") == "on");
+    CHECK(pin(0.0).at("mode") == "off");
+    CHECK(pin(nullptr).at("mode") == "off");
     // The chamber sensor's temperature, shown because it is reported
     const nlohmann::json chamber = MoonrakerPrinterAgent::build_print_payload(
         {{"temperature_sensor cavity", {{"temperature", 31.5}}}}, {}, true, {}, "temperature_sensor cavity").at("print");
     CHECK(chamber.at("chamber_temper") == 31.5);
     CHECK(chamber.at("support_chamber_temp_display") == true);
-    // An agent without a chamber LED reports no light
+    // An agent without a chamber light reports none
     CHECK_FALSE(MoonrakerPrinterAgent::build_print_payload({{"led cavity_led", {{"color_data", {{1, 1, 1, 1}}}}}}, {}, true)
                     .at("print")
                     .contains("lights_report"));
@@ -1706,11 +1758,11 @@ TEST_CASE("The printed file's thumbnail URL changes with the file's modification
     }
 }
 
-// Sends G-code to a printer without connecting to it, with the given chamber LED.
+// Sends G-code to a printer without connecting to it, with the given chamber light.
 class CommandAgent : public MoonrakerPrinterAgent
 {
 public:
-    CommandAgent(const FakePrinter& printer, std::string led) : MoonrakerPrinterAgent(""), m_led(std::move(led))
+    CommandAgent(const FakePrinter& printer, std::string light) : MoonrakerPrinterAgent(""), m_light(std::move(light))
     {
         device_info.base_url = printer.base_url();
     }
@@ -1718,10 +1770,10 @@ public:
     using MoonrakerPrinterAgent::tool_select_tracker;
 
 protected:
-    std::string chamber_led() const override { return m_led; }
+    std::string chamber_light() const override { return m_light; }
 
 private:
-    std::string m_led;
+    std::string m_light;
 };
 
 TEST_CASE("The Device tab's speed level reaches the printer as M220", "[MoonrakerPrinterAgent][Command]")
@@ -1740,7 +1792,7 @@ TEST_CASE("The Device tab's speed level reaches the printer as M220", "[Moonrake
     }
 }
 
-TEST_CASE("The Device tab switches the chamber LED with every channel", "[MoonrakerPrinterAgent][Command]")
+TEST_CASE("The Device tab switches the chamber LED with every channel, or the chamber light's pin", "[MoonrakerPrinterAgent][Command]")
 {
     FakePrinter printer(Behavior::AnswersPings);
     const auto  light = [&](CommandAgent& agent, const nlohmann::json& system) {
@@ -1749,7 +1801,7 @@ TEST_CASE("The Device tab switches the chamber LED with every channel", "[Moonra
         return agent.send_message("printer", request.dump(), 0, 0);
     };
 
-    CommandAgent agent(printer, "chamber");
+    CommandAgent agent(printer, "led chamber");
     CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_LED LED=chamber RED=1 GREEN=1 BLUE=1 WHITE=1"));
     CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == BAMBU_NETWORK_SUCCESS);
@@ -1762,11 +1814,17 @@ TEST_CASE("The Device tab switches the chamber LED with every channel", "[Moonra
     // Another LED, or a node of the wrong type, is not the chamber light
     CHECK(light(agent, {{"led_node", "work_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
     CHECK(light(agent, {{"led_node", 7}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
-    // An agent without a chamber LED
-    CommandAgent no_led(printer, "");
-    CHECK(light(no_led, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    // An agent without a chamber light
+    CommandAgent no_light(printer, "");
+    CHECK(light(no_light, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     // None of the refused requests reached the printer
     CHECK(printer.script() == "SET_LED LED=chamber RED=0 GREEN=0 BLUE=0 WHITE=0");
+
+    CommandAgent pin(printer, "output_pin caselight");
+    CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_PIN PIN=caselight VALUE=1"));
+    CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_PIN PIN=caselight VALUE=0"));
 }
 
 // Sends one JSON-RPC request over the status stream, the first time it is asked.
@@ -1848,6 +1906,24 @@ TEST_CASE("The Snapmaker agent lists the Extended firmware's cameras, else the s
     CHECK(listed[1].uid == "u2");
 }
 
+TEST_CASE("The Snapmaker agent switches the U1's cavity LED as the chamber light", "[SnapmakerPrinterAgent][Command]")
+{
+    CHECK(std::string(SnapmakerPrinterAgent::CHAMBER_LIGHT) == "led cavity_led");
+
+    FakePrinter  printer(Behavior::AnswersPings);
+    CommandAgent agent(printer, SnapmakerPrinterAgent::CHAMBER_LIGHT);
+    const nlohmann::json request = {{"system", {{"command", "ledctrl"}, {"led_node", "chamber_light"}, {"led_mode", "on"}}}};
+    CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_LED LED=cavity_led RED=1 GREEN=1 BLUE=1 WHITE=1"));
+
+    const nlohmann::json status = {{"led cavity_led", {{"color_data", {{0, 0, 0, 1}}}}}};
+    CHECK(MoonrakerPrinterAgent::build_print_payload(status, {}, true, SnapmakerPrinterAgent::CHAMBER_LIGHT)
+              .at("print")
+              .at("lights_report")
+              .at(0)
+              .at("mode") == "on");
+}
+
 TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",
           "[MoonrakerPrinterAgent][SavedIdentity][Regression]")
 {
@@ -1906,6 +1982,88 @@ TEST_CASE("Moonraker reconnects a saved printer with its own model while another
     CHECK(announcement.at("dev_type") == (saved_identity ? saved_model.model_id : edited_model.model_id));
     CHECK(announcement.at("dev_name") == (saved_identity ? saved_model.name : edited_model.name));
     CHECK(agent.fetch_count == 0);
+}
+
+TEST_CASE("AFC's lanes are read with their filament and the toolhead each one feeds", "[MoonrakerPrinterAgent][LaneData]")
+{
+    // As a Snapmaker U1 with five lanes on four toolheads answers.
+    const nlohmann::json entries = nlohmann::json::parse(R"({
+        "T0": {"color": "#000000", "colors": ["#000000"], "color_mode": "solid", "material": "PLA", "vendor_name": "Bambu Labs Matte PLA",
+               "name": "Matte Black", "filament_id": "", "bed_temp": 60, "nozzle_temp": 210, "scan_time": "", "td": "", "lane": "0",
+               "extruder_index": 0, "spool_id": 61, "weight": 901.57, "initial_weight": 1000.0},
+        "T1": {"color": "#FFFFFF", "colors": ["#FFFFFF"], "color_mode": "solid", "material": "PETG", "vendor_name": "", "name": "",
+               "filament_id": "GFG99", "bed_temp": 80, "nozzle_temp": 240, "scan_time": "", "td": "", "lane": "1",
+               "extruder_index": 0, "spool_id": 62, "weight": 500.0, "initial_weight": 1000.0},
+        "T2": {"material": "PLA", "lane": "2", "extruder_index": 1},
+        "T3": {"material": "PLA", "lane": "3", "extruder_index": 2},
+        "T4": {"material": "PLA", "lane": "4", "extruder_index": 3}})");
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes(entries));
+
+    REQUIRE(agent.lanes.size() == 5);
+    CHECK(agent.max_lane_index == 4);
+    CHECK(agent.lanes[0].has_filament);
+    CHECK(agent.lanes[0].tray_type == "PLA");
+    CHECK(agent.lanes[0].tray_color == "#000000");
+    CHECK(agent.lanes[0].tray_info_idx == "TEST-PLA");
+    CHECK(agent.lanes[0].bed_temp == 60);
+    CHECK(agent.lanes[0].nozzle_temp == 210);
+    CHECK(agent.lanes[1].tray_info_idx == "GFG99");
+    CHECK(agent.lane_feeds(4) == "1,1,2,3,4");
+}
+
+TEST_CASE("AFC's lane and extruder numbers are read as strings and as numbers", "[MoonrakerPrinterAgent][LaneData]")
+{
+    const bool lane_as_string     = GENERATE(true, false);
+    const bool extruder_as_string = GENERATE(true, false);
+    CAPTURE(lane_as_string, extruder_as_string);
+    const auto number = [](int value, bool as_string) { return as_string ? nlohmann::json(std::to_string(value)) : nlohmann::json(value); };
+
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes({{"T0", afc_lane(number(0, lane_as_string), number(1, extruder_as_string))},
+                              {"T1", afc_lane(number(1, lane_as_string), number(0, extruder_as_string))}}));
+    CHECK(agent.lane_feeds(2) == "2,1");
+}
+
+TEST_CASE("Lanes whose toolhead AFC does not tell give no toolhead list", "[MoonrakerPrinterAgent][LaneData]")
+{
+    nlohmann::json older_lane = afc_lane("1", 1);
+    older_lane.erase("extruder_index");
+    const auto [entries, lane_feeds] = GENERATE_COPY(table<nlohmann::json, std::vector<int>>({
+        {{{"T0", afc_lane("0", 0)}, {"T1", older_lane}}, {0, -1}},
+        // No entry for lane 1.
+        {{{"T0", afc_lane("0", 0)}, {"T2", afc_lane("2", 1)}}, {0, -1, 1}},
+    }));
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes(entries));
+    REQUIRE(agent.material_units().size() == 1);
+    CHECK(agent.material_units().front().lane_feeds == lane_feeds);
+    CHECK(agent.lane_feeds(4).empty());
+}
+
+TEST_CASE("A lane on an extruder the printer preset does not have gives no toolhead list", "[MoonrakerPrinterAgent][LaneData]")
+{
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes({{"T0", afc_lane("0", 0)}, {"T1", afc_lane("1", 4)}}));
+    CHECK(agent.lane_feeds(5) == "1,5");
+    CHECK(agent.lane_feeds(4).empty());
+}
+
+TEST_CASE("An empty AFC lane keeps its toolhead", "[MoonrakerPrinterAgent][LaneData]")
+{
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes({{"T0", afc_lane("0", 0)}, {"T1", afc_lane("1", 1, "")}}));
+    REQUIRE(agent.lanes.size() == 2);
+    CHECK(agent.lanes[0].has_filament);
+    CHECK_FALSE(agent.lanes[1].has_filament);
+    CHECK(agent.lane_feeds(2) == "1,2");
+}
+
+TEST_CASE("Lanes keyed by name are numbered by their tool", "[MoonrakerPrinterAgent][LaneData]")
+{
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes({{"lane1", afc_lane("1", 1)}, {"lane2", afc_lane("0", 0)}}));
+    CHECK(agent.lane_feeds(2) == "1,2");
 }
 
 TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
