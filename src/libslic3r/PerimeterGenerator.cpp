@@ -562,6 +562,11 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                                 break;
                             }
                         }
+                    // ORCA: Argentum has already put the better end first.
+                    if (perimeter_generator.object_config->wall_generator.value == PerimeterGeneratorType::Argentum)
+                        if (const auto it = point_occurrence.find(extrusion->junctions.front().p);
+                            it != point_occurrence.end() && it->second.occurrence == 1 && ! it->second.is_overhang)
+                            start_point = it->first;
                 }
 
                 chain_and_reorder_extrusion_paths(paths, &start_point);
@@ -2773,6 +2778,7 @@ static ArgentumWallsParams make_argentum_params(const PerimeterGenerator &genera
     // The outline is already smaller by the rounded sides of the lines.
     params.min_feature   = params.min_step - (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing());
     params.narrow_infill = 2 * generator.solid_infill_flow.scaled_spacing();
+    params.infill_overlap = scaled<coord_t>(generator.config->infill_wall_overlap.get_abs_value(generator.perimeter_flow.spacing()));
     params.prefer_wider  = generator.object_config->argentum_prefer_wider_walls;
     if (generator.config->sparse_infill_density > 0)
         params.min_infill_area = generator.config->minimum_sparse_infill_area * Slic3r::sqr(scaled<double>(1.));
@@ -3125,16 +3131,23 @@ void PerimeterGenerator::process_arachne()
             // ORCA: Argentum prints no inner wall shorter than this on its own beside a longer one.
             const double min_length = argentum ? scaled<double>(this->object_config->argentum_min_inner_wall_length.value) : 0.;
             if (min_length > 0. && ! perimeters.empty()) {
-                // So more inner walls can fill the rooms too small for infill, except at the top and bottom of the part.
+                // So more inner walls can fill the rooms too small for infill.
                 ExPolygons rooms;
                 if (argentum_params.min_infill_area > 0. && this->config->wall_loops > 1 && upper_slices != nullptr && lower_slices != nullptr)
                     rooms = argentum_small_rooms(infill_contour, argentum_params);
-                rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&](const ExPolygon &room) {
-                    const BoundingBox room_bbox = get_extents(room).inflated(SCALED_EPSILON);
-                    const auto        covers    = [&](const ExPolygons &slices) {
-                        return opening_ex(diff_ex(room, ClipperUtils::clip_clipper_polygons_with_subject_bbox(slices, room_bbox)), 0.1f * float(ext_perimeter_width)).empty(); };
-                    return ! covers(*upper_slices) || ! covers(*lower_slices);
-                }), rooms.end());
+                if (! rooms.empty()) {
+                    // Except at the top and bottom of the part, and on top of sparse infill.
+                    const float       depth      = 0.5f * float(ext_perimeter_width + ext_perimeter_spacing) + float(this->config->wall_loops - 1) * float(perimeter_spacing);
+                    const BoundingBox bbox       = get_extents(last).inflated(coord_t(depth) + SCALED_EPSILON);
+                    const Polygons    lower      = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*lower_slices, bbox);
+                    ExPolygons        for_infill = argentum_infill_rooms(offset_ex(lower, -depth), argentum_params);
+                    append(for_infill, diff_ex(rooms, lower));
+                    append(for_infill, diff_ex(rooms, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*upper_slices, bbox)));
+                    append(for_infill, top_expolygons);
+                    append(for_infill, bottom_expolygons);
+                    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&](const ExPolygon &room) {
+                        return ! opening_ex(intersection_ex(ExPolygons{ room }, for_infill), 0.1f * float(ext_perimeter_width)).empty(); }), rooms.end());
+                }
                 if (! rooms.empty()) {
                     VariableWidthWalls room_walls = generate_walls(to_polygons(rooms), false, 100, 0, input_params);
                     infill_contour = diff_ex(infill_contour, rooms);

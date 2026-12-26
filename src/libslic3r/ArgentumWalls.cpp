@@ -52,8 +52,10 @@ constexpr double max_open_share = 0.05;
 constexpr double min_closed_share = 0.5;
 // A circle this much wider than what the walls can close only fits beside real room. At a T junction it is a quarter wider at most.
 constexpr double min_room = 1.25;
+// At most so many walls share what does not fit, as measuring for hundreds of them takes long. More are nominal up to there.
+constexpr size_t max_sharing_walls = 10;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
-const coord_t    width_step = scaled<coord_t>(0.005);
+coord_t          width_step() { return scaled<coord_t>(0.005); }
 
 constexpr double unknown = -1.;
 constexpr double open    = std::numeric_limits<double>::infinity();
@@ -205,7 +207,8 @@ void measure_thickness(Sample &sample, const AABBTreeLines::LinesDistancer<Line>
     const Vec2d &n          = sample.normal;
     const double max_radius = 0.5 * max_thickness;
     double       radius     = max_radius;
-    bool         at_corner  = false;
+    // How far its centre is from the line of the facing side, less than the radius beyond the end of it.
+    double       off_line   = max_radius;
     const std::vector<size_t> nearby = contours.all_lines_in_radius((p + n * max_radius).cast<coord_t>(), max_radius);
     for (const size_t idx : nearby) {
         const Line  &line   = contours.get_line(idx);
@@ -219,25 +222,26 @@ void measure_thickness(Sample &sample, const AABBTreeLines::LinesDistancer<Line>
         if (distance <= 0.)
             continue;
         double       r     = distance / (1. + cos);
+        double       off   = r;
         const Vec2d  touch = p + n * r - facing * r;
         const double t     = (touch - a).dot(b - a) / (b - a).squaredNorm();
-        bool         past  = false;
         if (t < 0. || t > 1.) {
             const Vec2d  to_end = (t < 0. ? a : b) - p;
             const double ahead  = to_end.dot(n);
             if (ahead <= 0.)
                 continue;
-            r = to_end.squaredNorm() / (2. * ahead);
-            // On a curve the next edge goes on from there, at a bend the side ends.
-            past = (n * r - to_end).dot(facing) < end_cos * r;
+            r   = to_end.squaredNorm() / (2. * ahead);
+            off = (n * r - to_end).dot(facing);
         }
-        if (r < radius) {
+        // Both sides of a corner give the same circle.
+        if (r < radius || (r == radius && off > off_line)) {
             radius        = r;
-            at_corner     = past;
+            off_line      = off;
             sample.facing = (p + (n - facing) * r).cast<coord_t>();
         }
     }
-    if (at_corner)
+    // On a curve the next edge goes on from there, at a bend the side ends.
+    if (off_line < end_cos * radius)
         return;
     // The circle may cross a side that does not face the sample. Near its centre that is a corner.
     const Point  centre    = (p + n * radius).cast<coord_t>();
@@ -273,9 +277,11 @@ double step_length(const Samples &samples, size_t i)
     return (samples[(i + 1) % samples.size()].point - samples[i].point).cast<double>().norm();
 }
 
-// Whether the contour turns by more than 40 degrees. Lines of different widths cross far from a flatter corner.
+// Whether the contour turns by more than 40 degrees at a corner. Lines of different widths cross far from a flatter one.
 bool is_sharp(const Samples &samples, size_t i)
 {
+    if (samples[i].normal != Vec2d::Zero())
+        return false;
     const size_t n    = samples.size();
     const auto   away = [&samples, i, n](size_t step) {
         size_t at = (i + step) % n;
@@ -296,8 +302,11 @@ bool in_sharp_taper(const Sample &sample)
 // Measures the sides of pockets with room for infill that are too small for it, if wider walls close them. Returns whether there are any.
 bool measure_pockets(std::vector<Samples> &all, const Sharing &sharing, const ExPolygon &area, const AABBTreeLines::LinesDistancer<Line> &contours)
 {
-    const float room = 0.5f * float(sharing.room_from()), widest = 0.5f * float(sharing.pocket_to);
-    bool        found = false;
+    const float              room = 0.5f * float(sharing.room_from()), widest = 0.5f * float(sharing.pocket_to);
+    bool                     found = false;
+    std::vector<BoundingBox> extents;
+    for (size_t contour = 0; contour < all.size(); ++contour)
+        extents.push_back(get_extents(area.contour_or_hole(contour)));
     // The middles of the parts that the walls do not close.
     for (const ExPolygon &middle : offset_ex(area, -room)) {
         if (middle.area() > sharing.max_pocket_area || ! offset_ex(middle, room - widest).empty())
@@ -309,7 +318,10 @@ bool measure_pockets(std::vector<Samples> &all, const Sharing &sharing, const Ex
         const BoundingBox                        bounds = get_extents(pocket).inflated(sharing.width.nominal);
         std::vector<std::pair<Sample *, Sample>> sides;
         double                                   closed = 0.;
-        for (Samples &samples : all)
+        for (size_t contour = 0; contour < all.size(); ++contour) {
+            if (! extents[contour].overlap(bounds))
+                continue;
+            Samples &samples = all[contour];
             for (size_t i = 0; i < samples.size(); ++i) {
                 if (samples[i].thickness != open || ! bounds.contains(samples[i].point))
                     continue;
@@ -323,6 +335,7 @@ bool measure_pockets(std::vector<Samples> &all, const Sharing &sharing, const Ex
                     sides.emplace_back(&samples[i], side);
                 }
             }
+        }
         // The walls do not reach into a corner of a pocket.
         if (closed < min_closed_share * pocket_area)
             continue;
@@ -371,7 +384,7 @@ void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines:
             const size_t at = (i + count) % n;
             length += step_length(samples, (at + n - 1) % n);
             longest = std::max(longest, length);
-            if (samples[at].normal == Vec2d::Zero() && is_sharp(samples, at))
+            if (is_sharp(samples, at))
                 length = 0.;
             // A side a little further away leaves real room.
             Sample further = samples[at];
@@ -428,7 +441,7 @@ bool merge_short_stretch(Samples &samples, const Sharing &sharing, double min_le
     for (size_t s = 0; s < stretches.size(); ++s)
         if (! stays(stretches[s]) && stretches[s].length < (is_open(stretches[s]) ? std::min(min_length, 1.5 * sharing.open_from) : min_length))
             order.push_back(s);
-    std::sort(order.begin(), order.end(), [&stretches](size_t a, size_t b) { return stretches[a].length < stretches[b].length; });
+    std::stable_sort(order.begin(), order.end(), [&stretches](size_t a, size_t b) { return stretches[a].length < stretches[b].length; });
     for (const size_t s : order) {
         const Stretch &stretch = stretches[s];
         const Stretch *longer  = &stretches[(s + stretches.size() - 1) % stretches.size()], *shorter = &stretches[(s + 1) % stretches.size()];
@@ -525,7 +538,7 @@ size_t sharpest_corner(const Samples &samples, size_t from, size_t gap)
     size_t       found = 0;
     double       least = 1.;
     for (size_t j = 1; j < gap; ++j)
-        if (const size_t i = (from + j) % n; samples[i].normal == Vec2d::Zero() && is_sharp(samples, i))
+        if (const size_t i = (from + j) % n; is_sharp(samples, i))
             if (const double cos = left_normal(samples[(i + n - 1) % n].point, samples[i].point).dot(left_normal(samples[i].point, samples[(i + 1) % n].point)); cos < least) {
                 least = cos;
                 found = j;
@@ -761,7 +774,7 @@ struct Widths
     Widths scaled(float factor) const { return transformed([factor](float width) { return width * factor; }); }
     Widths rounded() const
     {
-        return transformed([](float width) { return float(std::max(coord_t(std::lround(width / double(width_step))), coord_t(1)) * width_step); });
+        return transformed([step = width_step()](float width) { return float(std::max(coord_t(std::lround(width / double(step))), coord_t(1)) * step); });
     }
 };
 
@@ -897,7 +910,7 @@ public:
             std::vector<size_t> kept;
             for (size_t j = 0; j < n; ++j) {
                 // Along a side with walls of one width the points next to its ends are enough.
-                const auto same = [&](size_t k) { return samples[k].cut && std::abs(samples[k].width - samples[kept.back()].width) < 0.1 * width_step; };
+                const auto same = [&](size_t k) { return samples[k].cut && std::abs(samples[k].width - samples[kept.back()].width) < 0.1 * width_step(); };
                 if (j == 0 || ! samples[j - 1].cut || ! same(j) || ! same((j + 1) % n))
                     kept.push_back(j);
             }
@@ -983,7 +996,7 @@ private:
                 width = here;
             }
         }
-        return std::abs(width - nearest_width) < 2 * width_step ? nearest_width : width;
+        return std::abs(width - nearest_width) < 2 * width_step() ? nearest_width : width;
     }
 
     Lines                               m_lines;
@@ -1006,8 +1019,12 @@ ExPolygons without_narrow_loops(const ExPolygons &centerlines, float half_min, f
     ExPolygons out = without_thin_parts(centerlines, half_min);
     ExPolygons narrow = opening_ex(diff_ex(centerlines, out), 0.25f * half_min);
     if (! narrow.empty()) {
-        const ExPolygons around = offset_ex(out, 1.5f * width);
-        const auto cut = std::stable_partition(narrow.begin(), narrow.end(), [&around](const ExPolygon &part) { return diff_ex(ExPolygons{ part }, around).empty(); });
+        const ExPolygons far = diff_ex(narrow, offset_ex(out, 1.5f * width));
+        const auto       cut = std::stable_partition(narrow.begin(), narrow.end(), [&far](const ExPolygon &part) {
+            const BoundingBox bounds = get_extents(part);
+            return std::none_of(far.begin(), far.end(), [&](const ExPolygon &piece) {
+                return bounds.overlap(get_extents(piece)) && ! intersection_ex(part, piece).empty(); });
+        });
         // A sharp end would run on along one side of what is cut off.
         if (round_ends && cut != narrow.end()) {
             const ExPolygons near_cut = offset_ex(ExPolygons(cut, narrow.end()), 2.f * half_min);
@@ -1177,11 +1194,10 @@ void remove_open_corners(std::vector<SharpCorner> &corners, const ArgentumWalls 
 {
     ExPolygons open = walls.inner_area;
     append(open, walls.gaps);
-    open = opening_ex(open, scaled<float>(0.04));
-    corners.erase(std::remove_if(corners.begin(), corners.end(), [&open](const SharpCorner &corner) {
+    const AABBTreeLines::LinesDistancer<Line> spaces(to_lines(opening_ex(open, scaled<float>(0.04))));
+    corners.erase(std::remove_if(corners.begin(), corners.end(), [&spaces](const SharpCorner &corner) {
         const Point middle = corner.point + (corner.middle * (0.5 * corner.circle)).cast<coord_t>();
-        return std::any_of(open.begin(), open.end(), [&](const ExPolygon &space) {
-            return space.contains(middle) || (space.point_projection(middle) - middle).cast<double>().norm() < 0.5 * corner.circle; });
+        return ! spaces.get_lines().empty() && spaces.distance_from_lines<true>(middle) < 0.5 * corner.circle;
     }), corners.end());
 }
 
@@ -1533,7 +1549,7 @@ void append_open_tips(const ExtrusionLine &wall, Polygons &out)
         // A wall has two junctions close to each other where its width changes.
         const auto   away   = [&](size_t step) {
             size_t at = (i + step) % n;
-            while (at != i && (wall.junctions[at].p - corner).cast<double>().squaredNorm() < Slic3r::sqr(double(width_step)))
+            while (at != i && (wall.junctions[at].p - corner).cast<double>().squaredNorm() < Slic3r::sqr(double(width_step())))
                 at = (at + step) % n;
             return wall.junctions[at].p;
         };
@@ -1605,7 +1621,7 @@ ArgentumWalls generate_walls(const ExPolygons &outline, const ArgentumWallsParam
     double view_length = 0.;
     for (size_t depth = 0; depth < params.wall_count && ! out.inner_area.empty(); ++depth) {
         const bool   outer = depth == 0;
-        const int    left  = int(params.wall_count + params.later_walls - depth);
+        const int    left  = int(std::min(params.wall_count + params.later_walls - depth, max_sharing_walls));
         Sharing      sharing{ outer ? params.outer : params.inner, left, 0., 0. };
         const ArgentumWallsParams::Width &width = sharing.width;
         sharing.prefer_wider = params.prefer_wider;
@@ -1827,7 +1843,7 @@ std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, cons
             continue;
         const Point  a = ring.at(place - half).p, b = ring.at(place + half).p, c = host.at(joint.host_place - half).p, d = host.at(joint.host_place + half).p;
         const double along = distance(a, c) + distance(b, d), against = distance(a, d) + distance(b, c);
-        // Both walls have to be straight there, the longer one more so, as another wall may lie on its other side.
+        // The longer wall has to be straight there, as another one may lie on its other side, and the short one not too bent.
         if (distance(a, b) < 0.6 * touch || distance(c, d) < 0.9 * touch || std::min(along, against) > 2.5 * touch)
             continue;
         joint.opposite = against < along;
@@ -1910,10 +1926,17 @@ void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());
 }
 
+ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
+{
+    ExPolygons rooms = opening_ex(inner_area, 0.5f * float(std::max(params.max_gap, params.narrow_infill)));
+    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&params](const ExPolygon &room) {
+        return area(offset_ex(room, float(params.infill_overlap))) < params.min_infill_area; }), rooms.end());
+    return rooms;
+}
+
 ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
 {
-    ExPolygons large = opening_ex(inner_area, 0.5f * float(std::max(params.max_gap, params.narrow_infill)));
-    large.erase(std::remove_if(large.begin(), large.end(), [&params](const ExPolygon &room) { return room.area() < params.min_infill_area; }), large.end());
+    const ExPolygons large = argentum_infill_rooms(inner_area, params);
     // Something narrower than this is a gap.
     const double gap = params.max_gap > 0 ? params.max_gap : 0.5 * params.narrow_infill;
     if (area(inner_area) - area(large) < Slic3r::sqr(gap))

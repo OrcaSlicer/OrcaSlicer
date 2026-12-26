@@ -57,6 +57,18 @@ TriangleMesh step_with_ledge()
     return m;
 }
 
+// The Argentum limits the tests are measured against, unless they set their own.
+void set_argentum_limits(DynamicPrintConfig &config)
+{
+    config.set_deserialize_strict({
+        { "argentum_min_line_width",        "75%" },
+        { "argentum_max_line_width",        "160%" },
+        { "argentum_max_gap_fill_width",    "160%" },
+        { "argentum_prefer_wider_walls",    true },
+        { "argentum_min_inner_wall_length", 20 },
+    });
+}
+
 // Every setting the assertions depend on, so none of them rests on a default.
 DynamicPrintConfig base_config(const char *wall_generator)
 {
@@ -76,6 +88,7 @@ DynamicPrintConfig base_config(const char *wall_generator)
         // Do not let the one-wall threshold discard the 3mm ledge before the feature sees it.
         { "min_width_top_surface",      0.0 },
     });
+    set_argentum_limits(config);
     return config;
 }
 
@@ -2059,6 +2072,7 @@ DynamicPrintConfig tube_config(const char *wall_generator, int wall_loops)
         { "overhang_reverse",           false },
         { "overhang_reverse_threshold", "0%" },
     });
+    set_argentum_limits(config);
     return config;
 }
 
@@ -2758,6 +2772,36 @@ TEST_CASE("A modifier that changes only the small support perimeter speed leaves
 
 namespace {
 
+// The plastic of a layer as a share of what a solid layer takes.
+double solid_share(const Layer &layer)
+{
+    double volume = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntityCollection *extrusions : { &region->perimeters, &region->fills })
+            for (const ExtrusionEntity *entity : extrusions->flatten().entities)
+                volume += entity->total_volume();
+    return volume / (unscaled(unscaled(area(layer.lslices))) * layer.height);
+}
+
+double infill_area(const Layer &layer)
+{
+    double sum = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const Surface &surface : region->fill_surfaces.surfaces)
+            sum += unscaled(unscaled(surface.expolygon.area()));
+    return sum;
+}
+
+double gap_fill_length(const Layer &layer)
+{
+    double length = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (entity->role() == erGapFill)
+                length += unscaled(entity->length());
+    return length;
+}
+
 // A 40mm long, 2mm tall wedge from 1mm to 5mm thick.
 TriangleMesh thickening_wedge()
 {
@@ -2773,7 +2817,7 @@ TriangleMesh thickening_wedge()
 // A wedge goes through every thickness, and classic walls leave a gap wherever a whole number of them does not fit.
 TEST_CASE("Argentum walls leave less to gap infill than classic ones", "[Perimeters]")
 {
-    auto gap_fill_length = [](const char *wall_generator, const char *min_width, const char *max_width) {
+    const auto wedge_gap_fill = [](const char *wall_generator, const char *min_width, const char *max_width) {
         DynamicPrintConfig config = base_config(wall_generator);
         config.set_deserialize_strict({
             { "nozzle_diameter",        "0.4" },
@@ -2786,29 +2830,26 @@ TEST_CASE("Argentum walls leave less to gap infill than classic ones", "[Perimet
         });
         Print print;
         init_and_process_print({ thickening_wedge() }, print, config);
-        double length = 0.;
-        for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
-            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
-                if (entity->role() == erGapFill)
-                    length += unscaled(entity->length());
-        return length;
+        return gap_fill_length(*print.objects().front()->layers()[5]);
     };
 
-    const double classic = gap_fill_length("classic", "60%", "160%");
+    const double classic = wedge_gap_fill("classic", "60%", "160%");
     REQUIRE(classic > 10.);
-    CHECK(gap_fill_length("argentum", "60%", "160%") < 0.1 * classic);
+    CHECK(wedge_gap_fill("argentum", "60%", "160%") < 0.1 * classic);
     // With walls as wide as the nozzle these limits leave no room to change the width, so the gaps are filled as with the classic walls.
-    CHECK(gap_fill_length("argentum", "100%", "100%") > 0.4 * classic);
+    CHECK(wedge_gap_fill("argentum", "100%", "100%") > 0.4 * classic);
 }
 
 // Closing the strip between two walls a side takes a 0.53mm wide line in the 2mm plate and a 0.68mm one in the 2.15mm plate.
-// Walls that may widen close the first one themselves.
+// Walls that may widen close the first one themselves. The strips are about 38mm long.
 TEST_CASE("Argentum fills the strip between the innermost walls up to the maximum gap fill width", "[Perimeters]")
 {
-    auto [thickness, max_wall_width, max_width, filled] = GENERATE(table<double, const char *, const char *, bool>({
-        { 2., "100%", "160%", true }, { 2., "160%", "160%", false }, { 2., "100%", "0%", false },
-        { 2.15, "100%", "160%", false }, { 2.15, "100%", "200%", true }, { 3., "100%", "200%", false } }));
-    CAPTURE(thickness, max_wall_width, max_width);
+    enum class Closed { GapFill, Walls, Infill };
+    auto [thickness, max_wall_width, max_width, filter, closed] = GENERATE(table<double, const char *, const char *, double, Closed>({
+        { 2., "100%", "160%", 0., Closed::GapFill }, { 2., "160%", "160%", 0., Closed::Walls }, { 2., "100%", "0%", 0., Closed::Infill },
+        { 2.15, "100%", "160%", 0., Closed::Infill }, { 2.15, "100%", "200%", 0., Closed::GapFill }, { 3., "100%", "200%", 0., Closed::Infill },
+        { 2., "100%", "160%", 30., Closed::GapFill } }));
+    CAPTURE(thickness, max_wall_width, max_width, filter);
     DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.4" },
@@ -2816,21 +2857,25 @@ TEST_CASE("Argentum fills the strip between the innermost walls up to the maximu
         { "inner_wall_line_width", 0.4 },
         { "wall_loops",            2 },
         { "gap_infill_speed",      "50" },
-        { "filter_out_gap_fill",   0 },
-        { "argentum_max_line_width",    max_wall_width },
-        { "argentum_max_gap_fill_width", max_width },
+        { "filter_out_gap_fill",   filter },
+        { "argentum_max_line_width",        max_wall_width },
+        { "argentum_max_gap_fill_width",    max_width },
+        { "argentum_min_inner_wall_length", 0 },
     });
     Print print;
     init_and_process_print({ make_cube(40., thickness, 2.) }, print, config);
-    double length = 0.;
-    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
-        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
-            if (entity->role() == erGapFill)
-                length += unscaled(entity->length());
-    if (filled)
-        CHECK(length > 35.);
+    const Layer &layer = *print.objects().front()->layers()[5];
+    CAPTURE(gap_fill_length(layer), infill_area(layer), solid_share(layer));
+    if (closed == Closed::GapFill)
+        CHECK(gap_fill_length(layer) > 35.);
     else
-        CHECK(length < 1.);
+        CHECK(gap_fill_length(layer) < 1.);
+    if (closed == Closed::Infill)
+        CHECK(infill_area(layer) > 15.);
+    else
+        CHECK(infill_area(layer) < 1.);
+    if (closed != Closed::Infill)
+        CHECK(solid_share(layer) > 0.95);
 }
 
 // The walls leave a strip 0.7mm wide in the 2.3mm plate, 9mm2 in all, which would get solid infill.
@@ -2851,21 +2896,15 @@ TEST_CASE("Argentum walls take the place of small solid infill areas", "[Perimet
     Model model;
     init_print({ make_cube(15., 2.3, 4.) }, print, model, config);
     print.process();
-    const auto infill_area = [&print] {
-        double area = 0.;
-        for (const LayerRegion *region : print.objects().front()->layers()[10]->regions())
-            for (const Surface &surface : region->fill_surfaces.surfaces)
-                area += unscaled(unscaled(surface.expolygon.area()));
-        return area;
-    };
-    CHECK(infill_area() > 5.);
+    CHECK(infill_area(*print.objects().front()->layers()[10]) > 5.);
 
     config.set_deserialize_strict("minimum_sparse_infill_area", "15");
     print.apply(model, config);
     const bool argentum = std::string(wall_generator) == "argentum";
     CHECK(print.objects().front()->is_step_done(posPerimeters) != argentum);
     print.process();
-    CHECK((infill_area() < 0.1) == argentum);
+    CHECK((infill_area(*print.objects().front()->layers()[10]) < 0.1) == argentum);
+    CHECK(solid_share(*print.objects().front()->layers()[10]) > 0.95);
 }
 
 // The outer walls leave 2.1mm of the 2.9mm plate, for two inner walls a side of 0.525mm or three of 0.35mm.
@@ -2923,27 +2962,89 @@ TEST_CASE("Argentum inner walls fill rooms too small for infill inside the part 
     Model model;
     init_print({ mesh }, print, model, config);
     print.process();
-    const auto infill_area = [&print](double print_z) {
-        double area = 0.;
-        for (const Layer *layer : print.objects().front()->layers())
-            if (std::abs(layer->print_z - print_z) < EPSILON)
-                for (const LayerRegion *region : layer->regions())
-                    for (const Surface &surface : region->fill_surfaces.surfaces)
-                        area += unscaled(unscaled(surface.expolygon.area()));
-        return area;
-    };
-    CHECK(infill_area(4.) > 5.);
+    // 0.2mm layers, so the block goes from the 11th to the 30th.
+    const auto layer = [&print](size_t number) -> const Layer & { return *print.objects().front()->layers()[number - 1]; };
+    REQUIRE(print.objects().front()->layer_count() == 30);
+    CHECK(infill_area(layer(20)) > 5.);
 
     config.set_deserialize_strict("argentum_min_inner_wall_length", "20");
     print.apply(model, config);
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
     print.process();
-    CHECK(infill_area(2.2) > 5.);
-    for (const double print_z : { 2.4, 4., 5.8 }) {
-        CAPTURE(print_z);
-        CHECK(infill_area(print_z) < 0.1);
+    CHECK(infill_area(layer(11)) > 5.);
+    for (const size_t number : { 12, 20, 29 }) {
+        CAPTURE(number);
+        CHECK(infill_area(layer(number)) < 0.1);
+        CHECK(solid_share(layer(number)) > 0.95);
     }
-    CHECK(infill_area(6.) > 5.);
+    CHECK(infill_area(layer(30)) > 5.);
+}
+
+// The room inside the walls shrinks from layer to layer until it is too small for infill.
+TEST_CASE("Argentum prints no inner walls of a small room on sparse infill", "[Perimeters]")
+{
+    const char *shell_thickness = GENERATE("none", "ensure_all");
+    CAPTURE(shell_thickness);
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",                 "0.4" },
+        { "outer_wall_line_width",           0.42 },
+        { "inner_wall_line_width",           0.45 },
+        { "wall_loops",                      2 },
+        { "minimum_sparse_infill_area",      15 },
+        { "ensure_vertical_shell_thickness", shell_thickness },
+    });
+    Print print;
+    init_and_process_print({ make_cone(6., 20.) }, print, config);
+    size_t rooms = 0, sparse = 0;
+    bool   sparse_below = false;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        CAPTURE(layer->print_z);
+        // From 3.2mm on two walls leave a room inside.
+        if (infill_area(*layer) < 0.1 && unscaled(unscaled(area(layer->lslices))) > 8.) {
+            ++rooms;
+            CHECK_FALSE(sparse_below);
+        }
+        sparse_below = false;
+        for (const LayerRegion *region : layer->regions())
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                sparse_below |= surface.surface_type == stInternal;
+        sparse += sparse_below;
+    }
+    CHECK(rooms > 5);
+    CHECK(sparse > 5);
+}
+
+// A 4.5mm column whose upper half has a filament of its own. Interface shells print a top surface between the halves.
+TEST_CASE("Argentum fills a small room once under an interface shell", "[Perimeters]")
+{
+    const char *one_wall_top = GENERATE("0", "1");
+    CAPTURE(one_wall_top);
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4,0.4" },
+        { "filament_diameter",          "1.75,1.75" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "only_one_wall_top",          one_wall_top },
+        { "minimum_sparse_infill_area", 15 },
+        { "interface_shells",           true },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(4.5, 4.5, 2.) }, print, model, config, nullptr, false);
+    TriangleMesh upper = make_cube(4.5, 4.5, 2.);
+    upper.translate(0.f, 0.f, 2.f);
+    model.objects.front()->add_volume(std::move(upper), ModelVolumeType::MODEL_PART, false)->config.set("extruder", 2);
+    print.apply(model, config);
+    print.process();
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 20);
+    for (const size_t i : { 8, 9, 10 }) {
+        CAPTURE(i);
+        CHECK_THAT(solid_share(*layers[i]), Catch::Matchers::WithinAbs(1., 0.05));
+    }
 }
 
 // The rim of a comb holds two walls a side, and the third one is a 13mm long loop in each of its four teeth.
@@ -3011,15 +3112,13 @@ TEST_CASE("Argentum limits the gap fill width by the nozzle that prints it", "[P
     });
     Print print;
     init_and_process_print({ make_cube(40., 1. + 2. * 0.4 + (wall_loops - 1) * 2. * 0.8, 2.) }, print, config);
-    double length = 0.;
-    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
-        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
-            if (entity->role() == erGapFill)
-                length += unscaled(entity->length());
-    if (filled)
-        CHECK(length > 35.);
-    else
-        CHECK(length < 1.);
+    const Layer &layer = *print.objects().front()->layers()[5];
+    if (filled) {
+        CHECK(gap_fill_length(layer) > 35.);
+    } else {
+        CHECK(gap_fill_length(layer) < 1.);
+        CHECK(infill_area(layer) > 15.);
+    }
 }
 
 // A third of a 0.8mm nozzle is 0.267mm.
@@ -3060,9 +3159,10 @@ TEST_CASE("Argentum starts single lines at their nearer ends", "[Perimeters]")
         tooth.translate(2.f, 1.f + 3.f * i, 0.f);
         comb.merge(tooth);
     }
+    const char *overhang_detection = GENERATE("0", "1");
+    CAPTURE(overhang_detection);
     DynamicPrintConfig config = base_config("argentum");
-    // Overhang detection may turn an open wall around again.
-    config.set_deserialize_strict("detect_overhang_wall", "0");
+    config.set_deserialize_strict("detect_overhang_wall", overhang_detection);
     Print print;
     init_and_process_print({ comb }, print, config);
     Points ends;
@@ -3102,11 +3202,20 @@ TEST_CASE("Argentum prints no dabs inside an outer wall generated on its own", "
     });
     Print print;
     init_and_process_print({ part }, print, config);
-    int dabs = 0;
-    for (const Layer *layer : print.objects().front()->layers())
-        for (const LayerRegion *region : layer->regions())
-            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+    const auto &layers = print.objects().front()->layers();
+    // The tenth layer is the one with the top surface, where the outer wall is generated on its own.
+    REQUIRE(layers.size() == 15);
+    double inner_walls[2] = {};
+    int    dabs           = 0;
+    for (const size_t i : { 8, 9 })
+        for (const LayerRegion *region : layers[i]->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
                 dabs += ! entity->is_loop();
+                if (entity->role() == erPerimeter)
+                    inner_walls[i - 8] += unscaled(entity->length());
+            }
+    REQUIRE(inner_walls[1] > 0.);
+    REQUIRE(inner_walls[1] < 0.9 * inner_walls[0]);
     CHECK(dabs == 0);
 }
 
@@ -3130,13 +3239,12 @@ TEST_CASE("Argentum closes a strip under a partly covered top surface without ga
     });
     Print print;
     init_and_process_print({ part }, print, config);
-    double length = 0.;
-    for (const Layer *layer : print.objects().front()->layers())
-        for (const LayerRegion *region : layer->regions())
-            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
-                if (entity->role() == erGapFill)
-                    length += unscaled(entity->length());
-    CHECK(length < 1.);
+    REQUIRE(print.objects().front()->layer_count() == 20);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        CAPTURE(layer->print_z);
+        CHECK(gap_fill_length(*layer) < 1.);
+        CHECK(solid_share(*layer) > 0.95);
+    }
 }
 
 TEST_CASE("Argentum limits the line width by the nozzle diameter, whatever the wall line width", "[Perimeters]")

@@ -84,7 +84,7 @@ by half a wall width, because the rounded end of a bead reaches half a width pas
 line as open, so it also cuts a closed loop at its start vertex and may reverse pieces; pieces sharing an endpoint
 are stitched back together, and pieces shorter than a wall width are dropped. A clip that would remove less than
 two wall widths, about the pull-back of one crossing, keeps the line whole and withholds its footprint from the top
-fill instead.
+fill instead. Argentum walls go through the same steps.
 
 The inner walls are numbered after the single outer wall. Arachne's single-wall pass may widen two beads to fill a
 wall narrower than three outer walls, which leaves no room for the inner walls outside the top surface. When its

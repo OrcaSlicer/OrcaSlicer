@@ -1,5 +1,4 @@
-#ifndef slic3r_ArgentumWalls_hpp_
-#define slic3r_ArgentumWalls_hpp_
+#pragma once
 
 #include <cstddef>
 #include <vector>
@@ -34,6 +33,8 @@ struct ArgentumWallsParams
     coord_t max_gap = 0;
     // An area between the walls smaller than this gets solid infill. Wider walls close it instead, if they may get that wide.
     double  min_infill_area = 0.;
+    // How far infill reaches into the walls, which counts for that area.
+    coord_t infill_overlap = 0;
     // Fills a thin part with as few walls as possible, or else with the count whose width is closest to nominal.
     bool    prefer_wider = true;
 };
@@ -50,7 +51,10 @@ struct ArgentumWalls
 
 ArgentumWalls generate_argentum_walls(const ExPolygons &outline, const ArgentumWallsParams &params);
 
-// The parts of an area inside the walls that are too small for infill, where more inner walls fit better.
+// The parts of an area inside the walls that are large enough for infill.
+ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params);
+
+// The parts of it that are too small for infill, where more inner walls fit better.
 ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params);
 
 // Joins each closed inner wall shorter than a length to a longer one beside it, which then turns aside and runs around it on its way.
@@ -60,5 +64,3 @@ void join_short_walls(std::vector<Arachne::VariableWidthLines> &walls, double mi
 ThickPolylines argentum_gap_lines(const ExPolygon &gap, const ArgentumWallsParams::Width &limits);
 
 } // namespace Slic3r
-
-#endif // slic3r_ArgentumWalls_hpp_

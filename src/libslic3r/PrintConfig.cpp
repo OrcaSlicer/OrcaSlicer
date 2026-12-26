@@ -2154,9 +2154,9 @@ void PrintConfigDef::init_fff_params()
                      "reducing potential over extrusion in the solid infill and making sure the top and bottom surfaces have "
                      "no pinhole gaps\n"
                      "3. Nowhere: Disables gap fill for all solid infill areas\n\n"
-                     "Note that if using the classic perimeter generator, gap fill may also be generated between perimeters, "
+                     "Note that if using the classic or Argentum wall generator, gap fill may also be generated between perimeters, "
                      "if a full width line cannot fit between them. That perimeter gap fill is not controlled by this setting.\n\n"
-                     "If you would like all gap fill, including the classic perimeter generated one, removed, "
+                     "If you would like all gap fill, including the one between perimeters, removed, "
                      "set the filter out tiny gaps value to a large number, like 999999.\n\n"
                      "However this is not advised, as gap fill between perimeters is contributing to the model's strength. "
                      "For models where excessive gap fill is generated between perimeters, a better option would be to "
@@ -5485,7 +5485,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Filter out tiny gaps");
     def->category = L("Layers and Perimeters");
     def->tooltip = L("Don't print gap fill with a length smaller than the threshold specified (in mm). This setting applies to top, "
-                     "bottom and solid infill and, if using the classic perimeter generator, to wall gap fill.");
+                     "bottom and solid infill and, if using the classic or Argentum wall generator, to wall gap fill.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
@@ -10066,9 +10066,9 @@ void PrintConfigDef::init_fff_params()
     def = this->add("argentum_min_inner_wall_length", coFloat);
     def->label = L("Minimum inner wall length");
     def->category = L("Quality");
-    def->tooltip = L("An inner wall shorter than this isn't printed on its own if there is a longer one beside it. The longer wall gets wider and takes its place, "
-                     "or it turns aside and runs around the short one on its way. Either way the space is filled in one go, with fewer starts and stops.\n\n"
-                     "Areas smaller than the minimum sparse infill threshold are then filled with inner walls too, instead of solid infill, except on top and bottom surfaces.\n\n"
+    def->tooltip = L("An inner wall shorter than this isn't printed on its own if there is a longer one beside it. Instead, the longer wall turns aside "
+                     "and runs around the short one on its way, which saves starts and stops.\n\n"
+                     "Areas smaller than the minimum sparse infill threshold, or too narrow for infill, are then filled with inner walls too, except on top and bottom surfaces.\n\n"
                      "Set it to 0 to print every inner wall on its own.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comAdvanced;

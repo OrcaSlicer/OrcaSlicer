@@ -619,6 +619,72 @@ TEST_CASE("Argentum inner walls go on through a joint with a part that has none"
     CHECK(area_mm2(walls.gaps) < 0.1);
 }
 
+TEST_CASE("Argentum walls at a joint do not depend on a hole elsewhere in the part", "[ArgentumWalls]")
+{
+    const Point   joint   = Point::new_scale(2.1, 0.5);
+    const Polygon contour({ Point::new_scale(0., 0.), Point::new_scale(-8., 0.), Point::new_scale(-8., -10.), Point::new_scale(12., -10.),
+                            Point::new_scale(3.7905, -3.1252), joint, Point::new_scale(2.1, 7.), Point::new_scale(0., 7.) });
+    const auto widths_at_joint = [&contour, &joint](double hole_x) {
+        Polygon hole = box(hole_x, -8., hole_x + 1.5, -6.5);
+        hole.reverse();
+        const ArgentumWalls walls = generate_argentum_walls({ ExPolygon(contour, hole) }, default_params());
+        REQUIRE_FALSE(walls.walls.empty());
+        std::vector<coord_t> widths;
+        for (const Arachne::ExtrusionJunction &junction : walls.walls.front().front().junctions)
+            if ((junction.p - joint).cast<double>().norm() < scaled<double>(2.))
+                widths.push_back(junction.w);
+        std::sort(widths.begin(), widths.end());
+        return widths;
+    };
+    const std::vector<coord_t> widths = widths_at_joint(-6.);
+    REQUIRE_FALSE(widths.empty());
+    CHECK(widths_at_joint(1.) == widths);
+}
+
+TEST_CASE("Argentum walls are nominal along a side past the joint with a thin part", "[ArgentumWalls]")
+{
+    // 0.22mm lines of a 0.2mm nozzle. A 0.6mm thick arm leaves the larger part at the last corner but two.
+    ArgentumWallsParams params;
+    params.outer                = { 198540, 128540, 298540 };
+    params.inner                = params.outer;
+    params.wall_count           = 2;
+    params.outer_wall_clearance = 10730;
+    params.min_feature          = 45207;
+    params.min_step             = 66667;
+    params.narrow_infill        = 397080;
+    params.max_gap              = 298540;
+    const Point         corner  = Point::new_scale(0.4696, 0.3866);
+    const Point         end     = Point::new_scale(20.9484, -13.9528);
+    const ArgentumWalls walls   = generate_argentum_walls({ ExPolygon(Polygon({ Point::new_scale(0., 0.), Point::new_scale(-5.1962, -3.), Point::new_scale(6.0827, -22.5355),
+        end, corner, Point::new_scale(-3.4804, 7.2282), Point::new_scale(-4., 6.9282) })) }, params);
+
+    REQUIRE_FALSE(walls.walls.empty());
+    const Line side(corner, end);
+    double     nominal = 0., other = 0.;
+    const std::vector<Arachne::ExtrusionJunction> &junctions = walls.walls.front().front().junctions;
+    for (size_t i = 1; i < junctions.size(); ++i)
+        if (const Point middle = (junctions[i - 1].p + junctions[i].p) / 2; side.distance_to(middle) < scaled<double>(0.2))
+            (std::max(std::abs(junctions[i - 1].w - params.outer.nominal), std::abs(junctions[i].w - params.outer.nominal)) < scaled<coord_t>(0.01) ? nominal : other) +=
+                unscaled((junctions[i].p - junctions[i - 1].p).cast<double>().norm());
+    CHECK(nominal > 20.);
+    CHECK(other < 3.);
+}
+
+TEST_CASE("Argentum spreads what does not fit over the innermost walls", "[ArgentumWalls]")
+{
+    // Room for 21.6 lines on each side of the middle.
+    const ExPolygons    part  = rectangle(40., 17.3);
+    const ArgentumWalls walls = generate_argentum_walls(part, argentum_params(999));
+    REQUIRE(walls.walls.size() > 11);
+    for (size_t depth = 0; depth < 11; ++depth)
+        for (const Arachne::ExtrusionLine &line : walls.walls[depth])
+            for (const Arachne::ExtrusionJunction &junction : line.junctions)
+                CHECK(junction.w == scaled<coord_t>(0.4));
+    CHECK(area_mm2(walls.inner_area) < 0.1);
+    CHECK(area_mm2(walls.gaps) < 0.1);
+    CHECK_THAT(extruded_area(walls), WithinRel(area_mm2(part), 0.01));
+}
+
 TEST_CASE("Argentum walls stay parallel to a side past the joint with a thin strut", "[ArgentumWalls]")
 {
     const Polygon outside({ Point::new_scale(-23.4, -18.99), Point::new_scale(0., -18.99), Point::new_scale(0., -5.), Point::new_scale(-23.4, -5.) });
@@ -1014,7 +1080,9 @@ TEST_CASE("Argentum gives both sides of a ring the same wall count", "[ArgentumW
     hole.reverse();
     const ArgentumWalls walls = generate_argentum_walls({ ExPolygon(circle(Vec2d::Zero(), 8., 64), hole) }, params);
 
-    CHECK((walls.walls.size() < 2 || walls.walls.back().size() == 2));
+    REQUIRE_FALSE(walls.walls.empty());
+    // Inner walls on both sides, or on neither.
+    CHECK(walls.walls.back().size() == 2);
 }
 
 TEST_CASE("Argentum goes on with inner walls or gap fill where both would fit", "[ArgentumWalls]")

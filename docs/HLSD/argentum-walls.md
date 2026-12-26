@@ -20,7 +20,8 @@ inside them and the gaps that are left. `join_short_walls()` then makes one path
 ones beside them. `PerimeterGenerator::process_arachne()` does the rest for both variable width generators: wall order,
 overhangs, fuzzy skin, one wall on top and bottom surfaces, precise outer wall and infill overlap. The walls therefore
 come out as `Arachne::ExtrusionLine`s, with contours clockwise and holes counterclockwise. An open wall of this
-generator starts at its nearer end, to save travel. Spiral vase uses the classic generator, whatever the setting.
+generator starts at its nearer end, to save travel, unless that end overhangs. Spiral vase uses the classic generator,
+whatever the setting.
 
 ## How the space is shared
 
@@ -36,6 +37,8 @@ make a difference. The outer walls of a part with no room for others fill it in 
 - **Inner walls give way first.** The outer wall stays nominal wherever two inner walls of the minimum width still fit
   between its two sides and two outer walls of the maximum width cannot fill the part. In slightly thinner parts it
   leaves the room the inner walls lack, and below that it takes the whole thickness.
+- **Ten walls share at most.** With more walls than that, as in a part made of walls only, the ten innermost take up
+  what does not fit, and those around them stay nominal.
 - **The outer wall widens to avoid gap infill.** Where all the inner walls at their maximum would still leave a strip
   that gets gap infill, the outer wall takes the rest, up to its own maximum. It stays nominal where the strip goes
   to infill instead, as its width can show on the surface. It also stays nominal in a taper sharper than 18 degrees,
@@ -102,7 +105,8 @@ make a difference. The outer walls of a part with no room for others fill it in 
   `argentum_max_gap_fill_width` goes to gap infill too, as sparse infill may leave it empty or fill it with a short
   zigzag. At 0 only what is too narrow for any infill line does. The setting is separate from the line width limits, as
   it trades infill density for solid walls. The nozzle that counts is the one that prints gap infill: that of the inner
-  walls, or that of the outer wall if it is the only one.
+  walls, or that of the outer wall if it is the only one. Such strips are closed in a hollow part too. One whose line is
+  shorter than `filter_out_gap_fill` stays empty.
 - **Lines of gap infill.** They follow the middle of a gap as the lines of thin walls do: straight through the joints,
   without the short forks into the corners, and up to the ends of the gap. `ExPolygon::medial_axis()` does not suit
   them. It drops every line shorter than twice the widest point of the whole gap, so a wide joint would take the arms
@@ -121,9 +125,14 @@ make a difference. The outer walls of a part with no room for others fill it in 
 - **Small rooms.** What the walls do not close, and is smaller than `minimum_sparse_infill_area` or narrower than two
   lines of solid infill, would print as many short lines of solid infill, or as a few pieces of sparse infill in a
   strip. It gets inner walls up to its middle instead, generated like the others, and the short ones are joined (below).
-  A single line shorter than three spacings is left out there, as at a tip. Some rooms keep their infill: at the top or
-  bottom of the part, where the surface pattern belongs or a bridge has to span what is below, in a hollow part, and in
-  one with a single wall. What is too narrow for infill is no room but a gap.
+  A single line shorter than three spacings is left out there, as at a tip. Some rooms are left to infill: at the top or
+  bottom of the part, where the surface pattern belongs or a bridge has to span what is below, on top of sparse infill,
+  which walls would sag into, in a hollow part, and in one with a single wall. The walls of the layer below are
+  generated at the same time, so its infill is taken to start where nominal walls end. What is too narrow for infill is
+  no room but a gap.
+- **Regions.** Regions that share their walls, such as a part and a modifier with another infill density, use the
+  `minimum_sparse_infill_area` of the one with the densest infill. Walls that end at the border of a modifier would be
+  worse than that.
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.
@@ -140,8 +149,8 @@ its own, and small rooms get infill.
   of both walls. So the links take the place of what is left out, and the space filled and the plastic used do not
   change.
 - **The place.** The joint is in the middle of the longest straight stretch where both walls touch, away from the
-  corners. Both have to be straight over the whole joint, as another wall may touch the longer one from its other side.
-  The longer wall keeps its starting point. The order of the walls goes by these points, and the seam of an inner wall
+  corners. The longer wall has to be straight over the whole joint, as another one may touch it from its other side. The
+  longer wall keeps its starting point. The order of the walls goes by these points, and the seam of an inner wall
   by the outer wall closest to its own, so another point means more travel moves.
 - **Which walls.** The shortest wall goes first and joins a longer one only, so the joints never form a circle. A wall
   counts with all that has joined it: once the total is long enough, it stays on its own. Several short loops become one
