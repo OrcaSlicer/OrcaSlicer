@@ -20560,7 +20560,14 @@ void Plater::remove_selected()
 
     //BBS delete current selected
     // p->view3D->delete_selected();
-    p->get_current_canvas3D()->delete_selected();
+    // A selected painted modifier selects its whole instance in the scene: delete what the object list selects.
+    ObjectList *obj_list = p->sidebar->obj_list();
+    wxDataViewItemArray sels;
+    obj_list->GetSelections(sels);
+    if (std::any_of(sels.begin(), sels.end(), [obj_list](const wxDataViewItem &item) { return obj_list->is_painted_modifier_item(item); }))
+        obj_list->remove();
+    else
+        p->get_current_canvas3D()->delete_selected();
 }
 
 void Plater::increase_instances(size_t num)

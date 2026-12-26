@@ -196,6 +196,9 @@ public:
     std::vector<MachineTopology::MaterialUnit> material_units() const;
     CameraStreamMode get_camera_stream_mode() const;
     std::string get_local_camera_stream_url() const;
+    std::vector<CameraInfo> get_cameras() const;
+    int get_selected_camera_index() const;
+    bool select_camera(int index);
     std::string to_orca_filament_id(const std::string& printer_filament_id) const;
     std::string from_orca_filament_id(const std::string& orca_filament_id) const;
     int request_bind_ticket(std::string* ticket);

@@ -33,6 +33,7 @@ add_executable(${_TEST_NAME}_tests
     test_device_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp
+    test_media_ctrl3.cpp
     test_part_plate.cpp
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
@@ -104,6 +105,8 @@ add_executable(${_TEST_NAME}_tests
     test_geometry_import.cpp
     test_multi_nozzle_sync.cpp
     test_wipe_tower_dialog.cpp
+    test_connection_lines.cpp
+    test_lane_feeds_model.cpp
     ../fff_print/test_helpers.cpp
     )
 

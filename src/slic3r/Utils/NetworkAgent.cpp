@@ -1144,6 +1144,27 @@ std::string NetworkAgent::get_local_camera_stream_url() const
     return {};
 }
 
+std::vector<CameraInfo> NetworkAgent::get_cameras() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_cameras();
+    return {};
+}
+
+int NetworkAgent::get_selected_camera_index() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_selected_camera_index();
+    return 0;
+}
+
+bool NetworkAgent::select_camera(int index)
+{
+    if (m_printer_agent)
+        return m_printer_agent->select_camera(index);
+    return false;
+}
+
 int NetworkAgent::request_bind_ticket(std::string* ticket)
 {
     if (m_printer_agent)

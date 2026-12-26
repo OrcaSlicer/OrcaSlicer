@@ -467,7 +467,7 @@ std::string label_of(wxWindow* w)
     }
     // A text field with neither takes its hint less the closing dots, before a text control's GetLabel() (its text on
     // Windows) and its tooltip, after a TextInput's own label (a unit); a TextInput's inner field takes none.
-    const bool text_input_has_own_label = dynamic_cast<::TextInput*>(w) != nullptr && !w->GetLabel().Trim().empty();
+    const bool text_input_has_own_label = dynamic_cast<::TextInput*>(w) != nullptr && !own_label(w).Trim().empty();
     if (kind == "text" && !text_input_has_own_label && dynamic_cast<::TextInput*>(w->GetParent()) == nullptr)
         if (wxTextEntry* te = text_entry(w); te != nullptr && !te->GetHint().Trim().empty()) {
             wxString hint = te->GetHint().Trim(), bare;
@@ -1080,6 +1080,15 @@ public:
             state.SetRightDown(right);
             state.SetMiddleDown(middle);
             SyntheticInput::set_mouse(state);
+#ifdef __WXMSW__
+            // After the real pointer has left, GLCanvas3D::on_mouse() resets the position after every event until a pointer
+            // enters, and a frame finds nothing under the gesture. The enter event can move the keyboard focus to the view.
+            if (type == wxEVT_MOTION && !left && !right && !middle && glc->HasFocus() && canvas->get_local_mouse_position().x() == -1.) {
+                wxMouseEvent    enter = mouse_event(wxEVT_ENTER_WINDOW, pos, false, false, false, mods);
+                const SentEvent sent(enter);
+                send(glc, enter);
+            }
+#endif
             {
                 const SentEvent sent(evt);
                 send(glc, evt);
