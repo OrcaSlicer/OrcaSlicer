@@ -352,6 +352,33 @@ TEST_CASE("Actual speed moves are inserted on their block's segment just before 
     REQUIRE(inserted > 0);
 }
 
+TEST_CASE("A line keeps its width and height where it speeds up and slows down", "[GCodeProcessor][Regression]")
+{
+    GCodeProcessorResult result;
+    // Two lines of the same length: the second one has twice the filament and half the height.
+    process_gcode("M83\nG90\nG1 X10 Y10 Z0.2 F12000\n; FEATURE: Inner wall\n"
+                  "G1 X50 Y10 E1 F3000\nG1 X50 Y50 Z0.3 E2\n",
+                  result);
+    const auto &moves = result.moves;
+
+    std::vector<size_t> lines;
+    for (size_t i = 0; i < moves.size(); ++i)
+        if (moves[i].type == EMoveType::Extrude && !moves[i].internal_only)
+            lines.push_back(i);
+    REQUIRE(lines.size() == 2);
+    REQUIRE(moves[lines[1]].width > 1.5f * moves[lines[0]].width);
+    REQUIRE(moves[lines[1]].height < 0.75f * moves[lines[0]].height);
+
+    // Each line speeds up and slows down once, and the point inserted there belongs to the line.
+    REQUIRE(lines[1] - lines[0] == 3);
+    for (size_t i = lines[0] + 1; i < lines[1]; ++i) {
+        CAPTURE(moves[i].position.y());
+        REQUIRE(moves[i].internal_only);
+        CHECK_THAT(moves[i].width, Catch::Matchers::WithinAbs(moves[lines[1]].width, 1e-6));
+        CHECK_THAT(moves[i].height, Catch::Matchers::WithinAbs(moves[lines[1]].height, 1e-6));
+    }
+}
+
 TEST_CASE("A seam takes the actual speed of the move it follows", "[GCodeProcessor]")
 {
     GCodeProcessorResult result;
