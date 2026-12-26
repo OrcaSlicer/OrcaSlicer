@@ -99,6 +99,9 @@ public:
     const PrintRegionConfig     *config;
     const PrintObjectConfig     *object_config;
     const PrintConfig           *print_config;
+    // Multi nozzle diameter: per-size wall count set by LayerRegion::make_perimeters(), -1 keeps wall_loops.
+    int                          wall_loops_override { -1 };
+    int                          wall_loops() const { return wall_loops_override >= 0 ? wall_loops_override : int(config->wall_loops.value); }
     // Outputs:
     ExtrusionEntityCollection   *loops;
     ExtrusionEntityCollection   *gap_fill;
@@ -164,6 +167,8 @@ public:
     Polygons    lower_slices_polygons() const { return m_lower_slices_polygons; }
     // ORCA: the slices less the slivers the wall generator prints nothing for, so they never count as support.
     ExPolygons  printable_slices(const ExPolygons &slices) const;
+    // Diameter of the nozzle printing this region's walls; follows filament_diameter_map in multi-diameter mode.
+    double      wall_nozzle_diameter() const;
     // ORCA: whether this layer prints its outer walls first for the brim, see brim_puts_outer_walls_first().
     bool        outer_walls_first_for_brim() const;
 

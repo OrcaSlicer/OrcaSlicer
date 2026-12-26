@@ -29,6 +29,10 @@ struct MachineTopology;
 namespace FilamentGroupUtils { struct NozzleLoadedFilamentInfo; }
 namespace MultiNozzleUtils {
 
+// Whether two nozzle diameters written as text are the same size: "0.40" from a Bambu Studio project is the "0.4"
+// of the nozzle list. Text that is no number matches only the same text.
+bool same_nozzle_diameter(const std::string &left, const std::string &right);
+
 // Information about a single logical nozzle.
 struct NozzleInfo
 {

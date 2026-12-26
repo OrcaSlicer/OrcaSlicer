@@ -1,4 +1,6 @@
+#include "AdaptiveLayerMerge.hpp"
 #include "ExPolygon.hpp"
+#include "ExtrusionEntity.hpp"
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "Line.hpp"
@@ -25,6 +27,7 @@
 #include "Support/SupportCommon.hpp"
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
+#include "Support/TreeSupportMD.hpp"
 #include "Surface.hpp"
 #include "Slicing.hpp"
 #include "Tesselate.hpp"
@@ -70,6 +73,7 @@
 #include <oneapi/tbb/parallel_for.h>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -334,7 +338,7 @@ void PrintObject::_transform_hole_to_polyholes()
     }
     //create a polyhole per id and replace holes points by it.
     for (auto entry : id2layerz2hole) {
-        Polygons polyholes = create_polyholes(std::get<0>(entry.first), std::get<1>(entry.first), scale_(print()->config().nozzle_diameter.get_at(std::get<2>(entry.first) - 1)), std::get<4>(entry.first), std::get<5>(entry.first));
+        Polygons polyholes = create_polyholes(std::get<0>(entry.first), std::get<1>(entry.first), scale_(nozzle_diameter_for_filament(print()->config(), int(std::get<2>(entry.first)), print()->is_BBL_printer())), std::get<4>(entry.first), std::get<5>(entry.first));
         for (auto& poly_to_replace : entry.second) {
             Polygon polyhole = polyholes[poly_to_replace.second % polyholes.size()];
             //search the clone in layers->slices
@@ -557,6 +561,8 @@ void PrintObject::make_perimeters()
     m_typed_slices = false;
     anchor_bridges_in_neighbours(m_layers, [this]() { m_print->throw_if_canceled(); });
 
+    this->compute_adaptive_merge_groups();
+
     // compare each layer to the one below, and mark those slices needing
     // one additional inner perimeter, like the top of domed objects-
 
@@ -628,6 +634,8 @@ void PrintObject::make_perimeters()
         BOOST_LOG_TRIVIAL(debug) << "Generating extra perimeters for region " << region_id << " in parallel - end";
     }
 
+
+
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";
     tbb::parallel_for(
         tbb::blocked_range<size_t>(0, m_layers.size()),
@@ -642,6 +650,46 @@ void PrintObject::make_perimeters()
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
 
     this->set_done(posPerimeters);
+}
+
+// Multi-diameter (ported from Bambu Studio 2.9.2): a suppressed orphan is sliced but never extruded, so the step above it rests on nothing
+// there, while detect_surfaces_type() compared against the sliced step and typed it internal. Type it as the
+// bridge it really is, in the outline of the face that was dropped, so bridge detection, the bottom shells over
+// it and the slab merged onto that step all see the real bottom.
+static void type_bridges_over_suppressed_orphans(const LayerPtrs &layers)
+{
+    for (size_t layer_idx = 1; layer_idx < layers.size(); ++ layer_idx) {
+        const ExPolygons dropped = adaptive_suppressed_orphan_area(*layers[layer_idx - 1]);
+        if (dropped.empty())
+            continue;
+        auto retype = [&dropped](SurfaceCollection &surfaces) {
+            Surfaces out;
+            bool     changed = false;
+            for (const Surface &surface : surfaces.surfaces) {
+                ExPolygons bridge;
+                if (surface.surface_type == stInternal || surface.surface_type == stInternalSolid)
+                    bridge = intersection_ex(ExPolygons{ surface.expolygon }, dropped);
+                if (bridge.empty()) {
+                    out.emplace_back(surface);
+                    continue;
+                }
+                changed = true;
+                for (ExPolygon &expolygon : diff_ex(ExPolygons{ surface.expolygon }, dropped))
+                    out.emplace_back(surface, std::move(expolygon));
+                for (ExPolygon &expolygon : bridge) {
+                    out.emplace_back(surface, std::move(expolygon));
+                    out.back().surface_type = stBottomBridge;
+                    out.back().bridge_angle = -1;
+                }
+            }
+            if (changed)
+                surfaces.surfaces = std::move(out);
+        };
+        for (LayerRegion *layerm : layers[layer_idx]->regions()) {
+            retype(layerm->slices);
+            retype(layerm->fill_surfaces);
+        }
+    }
 }
 
 void PrintObject::prepare_infill()
@@ -668,6 +716,8 @@ void PrintObject::prepare_infill()
     // by the cummulative area of the previous $layerm->fill_surfaces.
     this->detect_surfaces_type();
     m_print->throw_if_canceled();
+    if (this->print()->uses_multiple_nozzle_diameters())
+        type_bridges_over_suppressed_orphans(m_layers);
 
     // Decide what surfaces are to be filled.
     // Here the stTop / stBottomBridge / stBottom infill is turned to just stInternal if zero top / bottom infill layers are configured.
@@ -811,10 +861,14 @@ void PrintObject::prepare_infill()
     this->bridge_over_infill();
     m_print->throw_if_canceled();
 
+    m_print->throw_if_canceled();
+
     // combine fill surfaces to honor the "infill every N layers" option
     this->combine_infill();
     m_print->throw_if_canceled();
 
+    this->combine_adaptive_infill();
+    m_print->throw_if_canceled();
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         for (const Layer *layer : m_layers) {
@@ -1582,6 +1636,7 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posPerimeters);
         } else if (
                opt_key == "layer_height"
+            || opt_key == "extruder_layer_height"
             || opt_key == "mmu_segmented_region_max_width"
             || opt_key == "mmu_segmented_region_interlocking_depth"
             || opt_key == "raft_layers"
@@ -1763,6 +1818,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "top_surface_line_width"
             || opt_key == "bottom_surface_density"
             || opt_key == "initial_layer_line_width"
+            || opt_key == "initial_layer_infill_line_width"
             || opt_key == "small_area_infill_flow_compensation"
             || opt_key == "lateral_lattice_angle_1"
             || opt_key == "lateral_lattice_angle_2"
@@ -2656,6 +2712,66 @@ void PrintObject::process_external_surfaces()
     BOOST_LOG_TRIVIAL(debug) << "Processing external surfaces in parallel - end";
 }
 
+static int shell_layers_on_grid(const PrintObject &object, const PrintRegionConfig &config, bool top)
+{
+    const int layers = top ? config.top_shell_layers.value : config.bottom_shell_layers.value;
+    if (layers <= 0 || !has_extruder_layer_heights(object))
+        return layers;
+    const unsigned int filament = top ? config.top_surface_filament_id.value : config.bottom_surface_filament_id.value;
+    const double height = region_layer_height_for_filament(object.print()->config(), config, filament, object.config().layer_height.value, object.slicing_parameters().automatic_reference_nozzle);
+    const double grid = object.slicing_parameters().layer_height;
+    return top ? int(std::ceil(layers * height / grid - EPSILON)) :
+                 1 + int(std::ceil((layers - 1) * height / grid - EPSILON));
+}
+
+struct EffectiveShellParameters
+{
+    int    layers;
+    double thickness;
+};
+
+// Multi-diameter: fine-grid layers covered by one shell extrusion of this nozzle.
+static int shell_band_size(const PrintObject &object, double nozzle_diameter, double base_layer_height)
+{
+    // A plate sliced for a single diameter already has its layers at that nozzle's band height.
+    if (object.print()->single_diameter_layering_nozzle() > EPSILON)
+        return 1;
+    return int(adaptive_layer_band_size(
+        nozzle_diameter, layer_grid_nozzle_diameter(object.print()->full_print_config()), base_layer_height));
+}
+
+// Shell layer count and thickness of a region. Multi-diameter mode takes both from the rule set of the nozzle
+// printing the solid infill and counts the layers in that nozzle's bands. The preset values when the mode is off.
+static EffectiveShellParameters effective_top_shell_parameters(
+    const PrintObject &object, const PrintRegionConfig &config, double base_layer_height)
+{
+    EffectiveShellParameters out { shell_layers_on_grid(object, config, true), config.top_shell_thickness.value };
+    if (has_extruder_layer_heights(object) || !object.print()->config().multi_nozzle_diameter_mode.value)
+        return out;
+
+    const double nozzle_diameter = nozzle_diameter_for_filament(
+        object.print()->config(), (unsigned int) config.internal_solid_filament_id.value);
+    out.layers = multi_nozzle_top_shell_layers(object.print()->full_print_config(), nozzle_diameter, out.layers);
+    out.layers *= shell_band_size(object, nozzle_diameter, base_layer_height);
+    out.thickness = multi_nozzle_top_shell_thickness(object.print()->full_print_config(), nozzle_diameter, out.thickness);
+    return out;
+}
+
+static EffectiveShellParameters effective_bottom_shell_parameters(
+    const PrintObject &object, const PrintRegionConfig &config, double base_layer_height)
+{
+    EffectiveShellParameters out { shell_layers_on_grid(object, config, false), config.bottom_shell_thickness.value };
+    if (has_extruder_layer_heights(object) || !object.print()->config().multi_nozzle_diameter_mode.value)
+        return out;
+
+    const double nozzle_diameter = nozzle_diameter_for_filament(
+        object.print()->config(), (unsigned int) config.internal_solid_filament_id.value);
+    out.layers = multi_nozzle_bottom_shell_layers(object.print()->full_print_config(), nozzle_diameter, out.layers);
+    out.layers *= shell_band_size(object, nozzle_diameter, base_layer_height);
+    out.thickness = multi_nozzle_bottom_shell_thickness(object.print()->full_print_config(), nozzle_diameter, out.thickness);
+    return out;
+}
+
 void PrintObject::discover_vertical_shells()
 {
     PROFILE_FUNC();
@@ -2781,14 +2897,18 @@ void PrintObject::discover_vertical_shells()
         Polygons        shell;
         Polygons        holes;
     };
-    const auto accumulation_key = [](const PrintRegionConfig &region_config, const LayerRegion *layerm) {
-        return AccumulationKey{ double(region_config.top_shell_layers.value), region_config.top_shell_thickness.value,
-                                double(region_config.bottom_shell_layers.value), region_config.bottom_shell_thickness.value,
+    const auto accumulation_key = [this](const PrintRegionConfig &region_config, const LayerRegion *layerm) {
+        const EffectiveShellParameters top_shell    = effective_top_shell_parameters(*this, region_config, m_slicing_params.layer_height);
+        const EffectiveShellParameters bottom_shell = effective_bottom_shell_parameters(*this, region_config, m_slicing_params.layer_height);
+        return AccumulationKey{ double(top_shell.layers), top_shell.thickness,
+                                double(bottom_shell.layers), bottom_shell.thickness,
                                 double(layerm->flow(frExternalPerimeter).scaled_spacing()) };
     };
     const auto accumulate_shell = [this, &cache_top_botom_regions, spiral_mode, any_spiral_mode](size_t idx_layer, const PrintRegionConfig &region_config,
                                                                    const LayerRegion *layerm, Polygons &shell, Polygons &holes) {
         const Layer *layer = m_layers[idx_layer];
+        const EffectiveShellParameters top_shell    = effective_top_shell_parameters(*this, region_config, m_slicing_params.layer_height);
+        const EffectiveShellParameters bottom_shell = effective_bottom_shell_parameters(*this, region_config, m_slicing_params.layer_height);
     			        polygons_append(holes, cache_top_botom_regions[idx_layer].holes);
                         auto combine_holes = [&holes](const Polygons &holes2) {
                             if (holes.empty() || holes2.empty())
@@ -2807,14 +2927,14 @@ void PrintObject::discover_vertical_shells()
                             }
                         };
                         static constexpr const bool one_more_layer_below_top_bottom_surfaces = false;
-    			        if (int n_top_layers = region_config.top_shell_layers.value; n_top_layers > 0) {
+                        if (int n_top_layers = top_shell.layers; n_top_layers > 0) {
                             // Gather top regions projected to this layer.
                             coordf_t print_z = layer->print_z;
                             int i = int(idx_layer) + 1;
                             int itop = int(idx_layer) + n_top_layers;
                             bool at_least_one_top_projected = false;
     	                    for (; i < int(cache_top_botom_regions.size()) &&
-    	                         (i < itop || m_layers[i]->print_z - print_z < region_config.top_shell_thickness - EPSILON);
+                                 (i < itop || m_layers[i]->print_z - print_z < top_shell.thickness - EPSILON);
     	                        ++ i) {
                                 at_least_one_top_projected = true;
     	                        const DiscoverVerticalShellsCacheEntry &cache = cache_top_botom_regions[i];
@@ -2833,10 +2953,10 @@ void PrintObject::discover_vertical_shells()
 
                             if (one_more_layer_below_top_bottom_surfaces)
                                 if (i < int(cache_top_botom_regions.size()) &&
-                                    (i <= itop || m_layers[i]->bottom_z() - print_z < region_config.top_shell_thickness - EPSILON))
+                                    (i <= itop || m_layers[i]->bottom_z() - print_z < top_shell.thickness - EPSILON))
                                     combine_holes(cache_top_botom_regions[i].holes);
     	                }
-    	                if (int n_bottom_layers = region_config.bottom_shell_layers.value; n_bottom_layers > 0) {
+                        if (int n_bottom_layers = bottom_shell.layers; n_bottom_layers > 0) {
                             // Gather bottom regions projected to this layer.
                             coordf_t bottom_z = layer->bottom_z();
                             int i = int(idx_layer) - 1;
@@ -2858,7 +2978,7 @@ void PrintObject::discover_vertical_shells()
                                     extend_bottom_range_to_ibottom = true;
                             }
     	                    for (; i >= 0 &&
-                                 ((extend_bottom_range_to_ibottom ? i >= ibottom : i > ibottom) || bottom_z - m_layers[i]->bottom_z() < region_config.bottom_shell_thickness - EPSILON);
+                                 ((extend_bottom_range_to_ibottom ? i >= ibottom : i > ibottom) || bottom_z - m_layers[i]->bottom_z() < bottom_shell.thickness - EPSILON);
     	                        -- i) {
                                 if (!spiral_mode && any_spiral_mode && m_layers[i]->any_spiral_vase_active())
                                     continue;
@@ -2877,7 +2997,7 @@ void PrintObject::discover_vertical_shells()
 
                             if (one_more_layer_below_top_bottom_surfaces)
                                 if (i >= 0 &&
-                                    ((extend_bottom_range_to_ibottom ? i >= ibottom : i > ibottom) || bottom_z - m_layers[i]->print_z < region_config.bottom_shell_thickness - EPSILON))
+                                    ((extend_bottom_range_to_ibottom ? i >= ibottom : i > ibottom) || bottom_z - m_layers[i]->print_z < bottom_shell.thickness - EPSILON))
                                     combine_holes(cache_top_botom_regions[i].holes);
     	                }
     };
@@ -4615,6 +4735,8 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
     if (layer_range_config != nullptr) {
         // Not applicable to modifiers.
         assert(volume.is_model_part());
+        if (const auto *height = layer_range_config->option<ConfigOptionFloat>("layer_height"))
+            config.range_base_layer_height.value = height->value;
     	apply_to_print_region_config(config, *layer_range_config, feature_overrides, variant_index);
     }
     // Resolve feature defaults and clamp invalid extruders to index 1.
@@ -4671,8 +4793,21 @@ double PrintObject::print_z_max() const
 
 void PrintObject::update_slicing_parameters()
 {
-    // Orca: updated function call for XYZ shrinkage compensation
     if (!m_slicing_params.valid) {
+        m_slicing_params = this->compute_slicing_parameters(this->print()->single_diameter_layering_nozzle());
+        // Prefer the vertex-scan z_shift over the bbox approximation when
+        // slice() has already produced one (e.g. this rebuild was triggered
+        // by a support-config change, which doesn't move the belt floor).
+        if (m_belt_floor_z_shift_cache_valid)
+            m_slicing_params.belt_floor_z_shift = m_belt_floor_z_shift_cached;
+    }
+}
+
+SlicingParameters PrintObject::compute_slicing_parameters(double single_diameter_layering_nozzle) const
+{
+    // Orca: updated function call for XYZ shrinkage compensation
+    SlicingParameters m_slicing_params;
+    {
           coordf_t object_height = this->model_object()->max_z();
           BeltTransformPipeline::BeltFloorParams belt_floor;
           const auto &pcfg = this->print()->config();
@@ -4695,18 +4830,17 @@ void PrintObject::update_slicing_parameters()
               object_height = hr.object_height / shrinkage_compensation.z();
               belt_floor    = hr.floor_params;
           }
+          const auto layer_filaments = this->print()->layer_height_filaments();
           m_slicing_params = SlicingParameters::create_from_config(pcfg, m_config, object_height,
-                                                                   this->object_extruders(), shrinkage_compensation);
+                                                                   this->object_extruders(), shrinkage_compensation, &layer_filaments, nullptr, this->print()->m_range_layer_height_grid, 0,
+                                                                   single_diameter_layering_nozzle, layer_grid_nozzle_diameter(this->print()->full_print_config()),
+                                                                   layer_grid_subdivision(this->print()->full_print_config()));
           // Populate belt floor parameters into slicing params for support clipping.
           m_slicing_params.belt_floor_shear_factor = belt_floor.shear_factor;
           m_slicing_params.belt_floor_from_axis    = belt_floor.from_axis;
           m_slicing_params.belt_floor_z_shift     = belt_floor.z_shift;
-          // Prefer the vertex-scan z_shift over the bbox approximation when
-          // slice() has already produced one (e.g. this rebuild was triggered
-          // by a support-config change, which doesn't move the belt floor).
-          if (m_belt_floor_z_shift_cache_valid)
-              m_slicing_params.belt_floor_z_shift = m_belt_floor_z_shift_cached;
       }
+      return m_slicing_params;
 }
 
 // Orca: XYZ shrinkage compensation has introduced the const Vec3d &object_shrinkage_compensation parameter to the function below
@@ -4763,7 +4897,7 @@ SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full
             belt_floor   = hr.floor_params;
         }
     }
-    SlicingParameters params = SlicingParameters::create_from_config(print_config, object_config, object_max_z, object_extruders, object_shrinkage_compensation);
+    SlicingParameters params = SlicingParameters::create_from_config(print_config, object_config, object_max_z, object_extruders, object_shrinkage_compensation, nullptr, &model_object);
     params.belt_floor_shear_factor = belt_floor.shear_factor;
     params.belt_floor_from_axis    = belt_floor.from_axis;
     params.belt_floor_z_shift     = belt_floor.z_shift;
@@ -4819,6 +4953,12 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
     if (layer_height_profile.empty()) {
         // use the constructor because the assignement is crashing on ASAN OsX
         layer_height_profile = std::vector<coordf_t>(model_object.layer_height_profile.get());
+        // Multi-diameter mode, as Bambu Studio 2.9.2: the profile is authored for the preset nozzle and scaled like
+        // the layer height. Two nozzle diameters on the plate lay it on the fine grid, one nozzle diameter scales it
+        // by the ratio of the nozzle's band to the authored height.
+        if (slicing_parameters.layer_grid_subdivision != 1 || slicing_parameters.layer_grid_multiplier != 1)
+            for (size_t i = 1; i < layer_height_profile.size(); i += 2)
+                layer_height_profile[i] = slicing_parameters.to_base_layer_height(layer_height_profile[i]);
 //        layer_height_profile = model_object.layer_height_profile;
         // The layer height returned is sampled with high density for the UI layer height painting
         // and smoothing tool to work.
@@ -4835,7 +4975,9 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
 
     if (layer_height_profile.empty() || layer_height_profile[1] != slicing_parameters.first_object_layer_height) {
         //layer_height_profile = layer_height_profile_adaptive(slicing_parameters, model_object.layer_config_ranges, model_object.volumes);
-        layer_height_profile = layer_height_profile_from_ranges(slicing_parameters, model_object.layer_config_ranges);
+        layer_height_profile = slicing_parameters.use_extruder_layer_heights ?
+            layer_height_profile_from_ranges(slicing_parameters, {}) :
+            layer_height_profile_from_ranges(slicing_parameters, model_object.layer_config_ranges);
         // The layer height profile is already compressed.
         updated = true;
     }
@@ -4990,7 +5132,9 @@ void PrintObject::discover_horizontal_shells()
             for (size_t idx_surface_type = 0; idx_surface_type < 3; ++ idx_surface_type) {
                 m_print->throw_if_canceled();
                 SurfaceType type = (idx_surface_type == 0) ? stTop : (idx_surface_type == 1) ? stBottom : stBottomBridge;
-                int num_solid_layers = (type == stTop) ? region_config.top_shell_layers.value : region_config.bottom_shell_layers.value;
+                const EffectiveShellParameters top_shell    = effective_top_shell_parameters(*this, region_config, m_slicing_params.layer_height);
+                const EffectiveShellParameters bottom_shell = effective_bottom_shell_parameters(*this, region_config, m_slicing_params.layer_height);
+                int num_solid_layers = (type == stTop) ? top_shell.layers : bottom_shell.layers;
                 if (num_solid_layers == 0)
                 	continue;
                 // Find slices of current type for current layer.
@@ -5022,9 +5166,9 @@ void PrintObject::discover_horizontal_shells()
                 for (int n = (type == stTop) ? int(i) - 1 : int(i) + 1;
                 	(type == stTop) ?
                 		(n >= 0                   && (int(i) - n < num_solid_layers ||
-                								 	  print_z - m_layers[n]->print_z < region_config.top_shell_thickness.value - EPSILON)) :
+                                                      print_z - m_layers[n]->print_z < top_shell.thickness - EPSILON)) :
                 		(n < int(m_layers.size()) && (n - int(i) < num_solid_layers ||
-                									  m_layers[n]->bottom_z() - bottom_z < region_config.bottom_shell_thickness.value - EPSILON));
+                                                      m_layers[n]->bottom_z() - bottom_z < bottom_shell.thickness - EPSILON));
                 	(type == stTop) ? -- n : ++ n)
                 {
 //                    Slic3r::debugf "  looking for neighbors on layer %d...\n", $n;
@@ -5170,9 +5314,6 @@ void PrintObject::discover_horizontal_shells()
 #endif    /* SLIC3R_DEBUG_SLICE_PROCESSING */
 } // void PrintObject::discover_horizontal_shells()
 
-// combine fill surfaces across layers to honor the "infill every N layers" option
-// Idempotence of this method is guaranteed by the fact that we don't remove things from
-// fill_surfaces but we only turn them into VOID surfaces, thus preserving the boundaries.
 void PrintObject::combine_infill()
 {
     // Work on each region separately.
@@ -5300,9 +5441,17 @@ void PrintObject::combine_infill()
 void PrintObject::_generate_support_material()
 {
     if (is_tree(m_config.support_type.value)) {
-        TreeSupport tree_support(*this, m_slicing_params);
-        tree_support.throw_on_cancel = [this]() { this->throw_if_canceled(); };
-        tree_support.generate();
+        // Mixed nozzle sizes: the slim, strong and hybrid trees come from Bambu Studio's tree support, which folds
+        // the branches onto each nozzle's band grid. Organic trees and every other print keep Orca's generator.
+        if (this->print()->uses_multiple_nozzle_diameters() && SupportParameters(*this).support_style != smsTreeOrganic) {
+            MultiDiameterTree::TreeSupport tree_support(*this, m_slicing_params);
+            tree_support.throw_on_cancel = [this]() { this->throw_if_canceled(); };
+            tree_support.generate();
+        } else {
+            TreeSupport tree_support(*this, m_slicing_params);
+            tree_support.throw_on_cancel = [this]() { this->throw_if_canceled(); };
+            tree_support.generate();
+        }
     }
     else {
         // The normal generator anchors its layer grid at the slicing frame origin
@@ -5369,7 +5518,8 @@ void PrintObject::remove_bridges_from_contacts(
     float extrusion_width,
     PolysType* overhang_regions,
     float max_bridge_length,
-    bool break_bridge)
+    bool break_bridge,
+    std::vector<std::pair<ExPolygon, int>>* overhang_regions_with_type)
 {
     // Extrusion width accounts for the roundings of the extrudates.
     // It is the maximum widh of the extrudate.
@@ -5485,6 +5635,28 @@ void PrintObject::remove_bridges_from_contacts(
     else if (typeid(overhang_regions) == typeid(Polygons*)) {
         *(Polygons*)overhang_regions = diff(*overhang_regions, all_bridges, ApplySafetyOffset::Yes);
     }
+
+    // Keep an optional typed overhang list in sync by diffing against the same bridge set.
+    // Skip items whose bbox doesn't overlap the bridges bbox to avoid unnecessary Clipper calls.
+    if (overhang_regions_with_type && !overhang_regions_with_type->empty() && !all_bridges.empty()) {
+        BoundingBox bridges_bbox = get_extents(all_bridges);
+        std::vector<std::pair<ExPolygon, int>> kept;
+        kept.reserve(overhang_regions_with_type->size());
+        bool any_trimmed = false;
+        for (auto &overhang_part : *overhang_regions_with_type) {
+            BoundingBox part_bbox = get_extents(overhang_part.first);
+            if (!bridges_bbox.overlap(part_bbox)) {
+                kept.emplace_back(std::move(overhang_part.first), overhang_part.second);
+                continue;
+            }
+            ExPolygons remaining = diff_ex(ExPolygons{overhang_part.first}, all_bridges, ApplySafetyOffset::Yes);
+            any_trimmed = true;
+            for (auto &expoly : remaining)
+                kept.emplace_back(std::move(expoly), overhang_part.second);
+        }
+        if (any_trimmed)
+            *overhang_regions_with_type = std::move(kept);
+    }
 }
 
 template void PrintObject::remove_bridges_from_contacts<ExPolygons>(
@@ -5492,13 +5664,15 @@ template void PrintObject::remove_bridges_from_contacts<ExPolygons>(
     const Layer* current_layer,
     float extrusion_width,
     ExPolygons* overhang_regions,
-    float max_bridge_length, bool break_bridge);
+    float max_bridge_length, bool break_bridge,
+    std::vector<std::pair<ExPolygon, int>>* overhang_regions_with_type);
 template void PrintObject::remove_bridges_from_contacts<Polygons>(
     const Layer* lower_layer,
     const Layer* current_layer,
     float extrusion_width,
     Polygons* overhang_regions,
-    float max_bridge_length, bool break_bridge);
+    float max_bridge_length, bool break_bridge,
+    std::vector<std::pair<ExPolygon, int>>* overhang_regions_with_type);
 
 
 SupportNecessaryType PrintObject::is_support_necessary()

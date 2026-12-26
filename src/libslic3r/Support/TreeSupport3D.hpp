@@ -17,6 +17,7 @@
 #include "../Point.hpp"
 #include "libslic3r/libslic3r.h"
 
+#include <algorithm>
 #include <boost/container/small_vector.hpp>
 #include <cstdint>
 #include <limits>
@@ -149,6 +150,8 @@ struct SupportElementState : public SupportElementStateBits
     int type = 0;
     coordf_t radius = 0;
     float print_z = 0;
+    // Multi nozzle diameter: the overhang clearance of the region this branch supports; 0 means config.xy_min_distance.
+    coord_t xy_min_distance = 0;
 
     /*!
      * \brief The layer this support elements wants reach
@@ -273,6 +276,22 @@ struct SupportElementState : public SupportElementStateBits
 [[nodiscard]] inline coord_t support_element_collision_radius(const TreeSupportSettings &settings, const SupportElementState &elem)
 {
     return settings.getRadius(elem.effective_radius_height, elem.elephant_foot_increases);
+}
+
+// Multi nozzle diameter: the clearance a branch with use_min_xy_dist keeps, and the radius it is checked against the
+// model with, larger by how much its region's clearance exceeds the smallest one. Outside the mode both are the plain
+// values. Ported from BambuStudio.
+[[nodiscard]] inline coord_t support_element_xy_min_distance(const TreeSupportSettings &settings, const SupportElementState &elem)
+{
+    return elem.xy_min_distance > 0 ? elem.xy_min_distance : settings.xy_min_distance;
+}
+[[nodiscard]] inline coord_t support_element_xy_clearance_delta(const TreeSupportSettings &settings, const SupportElementState &elem)
+{
+    return elem.use_min_xy_dist ? std::max(coord_t(0), support_element_xy_min_distance(settings, elem) - settings.xy_min_distance) : 0;
+}
+[[nodiscard]] inline coord_t support_element_model_collision_radius(const TreeSupportSettings &settings, const SupportElementState &elem)
+{
+    return support_element_collision_radius(settings, elem) + support_element_xy_clearance_delta(settings, elem);
 }
 
 struct SupportElement

@@ -3714,6 +3714,30 @@ bool PartPlate::check_filament_printable(const DynamicPrintConfig &config, wxStr
 {
     error_message.clear();
     FilamentMapMode mode = this->get_real_filament_map_mode(config);
+    const bool supports_tpu285 = get_extruder_supported_nozzle_volume_types(config, 0).count(nvtTPU285) > 0;
+    if (supports_tpu285) {
+        const auto configured = get_configured_nozzle_volume_types(config);
+        const auto assigned = get_real_filament_volume_maps(config);
+        const auto &bundle = *wxGetApp().preset_bundle;
+        for (int id : get_extruders(true)) {
+            if (id < 1 || size_t(id) > bundle.filament_presets.size()) continue;
+            const Preset *filament = bundle.filaments.find_preset(bundle.filament_presets[id - 1], false);
+            const auto *variants = filament ? filament->config.option<ConfigOptionStrings>("filament_extruder_variant") : nullptr;
+            if (!variants) continue;
+            auto candidates = configured;
+            if ((mode == fmmManual || mode == fmmNozzleManual) && size_t(id) <= assigned.size() && assigned[id - 1] != nvtHybrid) {
+                candidates.clear();
+                const auto type = static_cast<NozzleVolumeType>(assigned[id - 1]);
+                if (configured.count(type)) candidates.insert(type);
+            }
+            if (!configured.empty() && std::none_of(candidates.begin(), candidates.end(), [&](NozzleVolumeType type) {
+                    return is_nozzle_printable_for_filament(type, variants->values, bundle.filaments.is_bbl_brand_filament(*filament));
+                })) {
+                error_message = format_wxstr(_L("The selected nozzle cannot print %1%."), from_u8(filament->name));
+                return false;
+            }
+        }
+    }
     // only check printablity if we have explicit map result
     if (mode != fmmManual)
         return true;
@@ -5926,8 +5950,46 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
     }
 }
 
+// The hotend a per-hotend map gives a new filament: the first installed hotend of the selected printer's rack with room
+// for one more of the filaments nozzle_map places, else the first installed one, with its flow type. None when the
+// printer's one tool has no rack or no hotend is installed.
+static std::optional<std::pair<int, int>> new_filament_hotend(const RackHotends &rack, const std::vector<int> &nozzle_map)
+{
+    int first = -1;
+    for (size_t idx = 0; idx < rack.hotends.size(); ++idx) {
+        if (!rack.hotends[idx].installed)
+            continue;
+        if (first < 0)
+            first = int(idx);
+        if (std::count(nozzle_map.begin(), nozzle_map.end(), int(idx)) < rack.capacities[idx])
+            return std::make_pair(int(idx), int(rack.hotends[idx].volume_type));
+    }
+    if (first < 0)
+        return std::nullopt;
+    return std::make_pair(first, int(rack.hotends[size_t(first)].volume_type));
+}
+
+// Puts the filaments added to a per-hotend map from index first on a hotend of the rack.
+static void place_new_filaments_on_hotends(DynamicPrintConfig &config, size_t first)
+{
+    if (!config.has("filament_nozzle_map") || !config.has("filament_volume_map"))
+        return;
+    std::vector<int> &nozzle_map = config.option<ConfigOptionInts>("filament_nozzle_map")->values;
+    std::vector<int> &volume_map = config.option<ConfigOptionInts>("filament_volume_map")->values;
+    if (first >= nozzle_map.size())
+        return;
+    const RackHotends rack = selected_printer_rack_hotends();
+    for (size_t idx = first; idx < nozzle_map.size() && idx < volume_map.size(); ++idx)
+        if (const auto hotend = new_filament_hotend(rack, std::vector<int>(nozzle_map.begin(), nozzle_map.begin() + idx))) {
+            nozzle_map[idx] = hotend->first;
+            volume_map[idx] = hotend->second;
+        }
+}
+
 void PartPlate::set_filament_count(int filament_count)
 {
+    const size_t old_count = m_config.has("filament_nozzle_map") ? m_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() : 0;
+
     if (m_config.has("filament_map")) {
         std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
         filament_maps.resize(filament_count, 1);
@@ -5942,6 +6004,9 @@ void PartPlate::set_filament_count(int filament_count)
         std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
         filament_volume_map.resize(filament_count, static_cast<int>(NozzleVolumeType::nvtStandard));
     }
+
+    if (get_filament_map_mode() == fmmNozzleManual)
+        place_new_filaments_on_hotends(m_config, old_count);
 }
 
 void PartPlate::on_filament_added()
@@ -5971,6 +6036,9 @@ void PartPlate::on_filament_added()
 
         filament_volume_map.push_back(volume_type);
     }
+
+    if (get_filament_map_mode() == fmmNozzleManual && m_config.has("filament_nozzle_map"))
+        place_new_filaments_on_hotends(m_config, m_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() - 1);
 }
 
 void PartPlate::on_filament_deleted(int filament_count, int filament_id)

@@ -1,0 +1,79 @@
+{
+    "version": "1.0.0.0",
+    "printer_models": {
+        "Bambu Lab P3C": {
+            "0.2": {
+                "retraction_length": {
+                    "Direct Drive": 0.4
+                },
+                "ironing_inset": 0.11,
+                "wall_loops": 4,
+                "top_shell_layers": 7,
+                "top_shell_thickness": 0.8,
+                "bottom_shell_layers": 5,
+                "bottom_shell_thickness": 0,
+                "top_color_penetration_layers": 7,
+                "bottom_color_penetration_layers": 5,
+                "support_top_z_distance": 0.1,
+                "support_bottom_z_distance": 0.1,
+                "prime_tower_line_width": 0.4,
+                "prime_tower_ramming_line_width": 0,
+                "prime_tower_feedrate_factor": 1
+            },
+            "0.4": {
+                "retraction_length": {
+                    "Direct Drive": 0.8
+                },
+                "ironing_inset": 0.21,
+                "wall_loops": 2,
+                "top_shell_layers": 5,
+                "top_shell_thickness": 1.0,
+                "bottom_shell_layers": 3,
+                "bottom_shell_thickness": 0,
+                "top_color_penetration_layers": 5,
+                "bottom_color_penetration_layers": 3,
+                "support_top_z_distance": 0.2,
+                "support_bottom_z_distance": 0.2,
+                "prime_tower_line_width": 0.8,
+                "prime_tower_ramming_line_width": 0,
+                "prime_tower_feedrate_factor": 1
+            },
+            "0.6": {
+                "retraction_length": {
+                    "Direct Drive": 1.4
+                },
+                "ironing_inset": 0.31,
+                "wall_loops": 2,
+                "top_shell_layers": 3,
+                "top_shell_thickness": 0.8,
+                "bottom_shell_layers": 3,
+                "bottom_shell_thickness": 0,
+                "top_color_penetration_layers": 3,
+                "bottom_color_penetration_layers": 3,
+                "support_top_z_distance": 0.2,
+                "support_bottom_z_distance": 0.2,
+                "prime_tower_line_width": 0.8,
+                "prime_tower_ramming_line_width": 0,
+                "prime_tower_feedrate_factor": 1
+            },
+            "0.8": {
+                "retraction_length": {
+                    "Direct Drive": 3.0
+                },
+                "ironing_inset": 0.41,
+                "wall_loops": 2,
+                "top_shell_layers": 3,
+                "top_shell_thickness": 0.8,
+                "bottom_shell_layers": 3,
+                "bottom_shell_thickness": 0,
+                "top_color_penetration_layers": 3,
+                "bottom_color_penetration_layers": 3,
+                "support_top_z_distance": 0.2,
+                "support_bottom_z_distance": 0.2,
+                "prime_tower_line_width": 0.8,
+                "prime_tower_ramming_line_width": 0,
+                "prime_tower_feedrate_factor": 1
+            }
+        }
+    }
+}

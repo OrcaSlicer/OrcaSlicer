@@ -28,6 +28,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -632,6 +633,16 @@ TEST_CASE("The G-code header names the first layer temperatures of the filament 
         CHECK(header_value("first_layer_bed_temperature") == 100);
         CHECK(header_value("first_layer_temperature") == 250);
     }
+}
+
+TEST_CASE("Start G-code reads the inlet extrusion temperature of each filament", "[GCode]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"fins_extrude_safe_temp", "0,75"},
+        {"machine_start_gcode", "; inlet temperatures {fins_extrude_safe_temp[0]}/{fins_extrude_safe_temp[1]}"},
+    });
+    const std::string gcode = Test::slice({Test::cube(20)}, config);
+    CHECK(gcode.find("; inlet temperatures 0/75") != std::string::npos);
 }
 
 // Printing by object reassigns the initial filament to each object's first filament while it emits the objects, so

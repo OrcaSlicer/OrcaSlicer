@@ -34,6 +34,9 @@ static const std::set<std::string> per_filament_extra_keys = {
     "filament_colour",          // deliberately commented out of filament_options()
     "filament_colour_type",
     "filament_multi_colour",
+    "filament_nozzle_map",
+    "filament_volume_map",
+    "filament_diameter_map",
     // Mixed-colour slot metadata: one entry per slot, kept in step by PresetBundle's slot sizing.
     "filament_is_mixed",
     "filament_mixed_components",
@@ -65,6 +68,17 @@ static const std::set<std::string> custom_keys = {
     "head_wrap_detect_zone",
     "start_end_points",
     "grab_length",
+
+    // Physical rack slots and mappings are maintained by nozzle synchronization and grouping.
+    "ams_nozzle_idx",
+    "default_extruder_nozzle_stats",
+    "extruder_nozzle_diameter",
+    "extruder_nozzle_slot",
+    "extruder_nozzle_status",
+
+    // Layer profiles keep optional overrides by physical tool, including inactive slots.
+    "extruder_layer_height",
+    "range_extruder_layer_height",
 
     // Flush / wiping volumes (matrices and multipliers, not one-per-N).
     "flush_volumes_matrix",
@@ -119,18 +133,10 @@ static const std::set<std::string> custom_keys = {
     "deretract_speed_extruder_change", // per-extruder (printer field, not in printer_extruder_options)
     "filament_self_index",          // per-filament
     "filament_map_2",               // per-filament (sibling of filament_map)
-    "filament_nozzle_map",          // per-filament
-    "filament_volume_map",          // per-filament
     "filament_max_temperature_drop_when_ec", // per-filament
     "flush_multiplier_fast",        // flush multiplier, not one-per-N (sibling of flush_multiplier)
     "machine_min_extruding_rate",   // sibling of the PerExtruderVariantDual machine_max_*
     "machine_min_travel_rate",      // sibling of the PerExtruderVariantDual machine_max_*
-
-    // Hotend rack printers (H3C): owner-sized lists. An empty filament_diameter_map entry means "not chosen", so it must not be padded.
-    "filament_diameter_map",
-    "extruder_nozzle_diameter",
-    "extruder_nozzle_slot",
-    "ams_nozzle_idx",
 };
 
 // The "plain" per-filament options: vector-typed filament_options() that are neither variant-expanded nor
@@ -296,14 +302,23 @@ static void resize_option(ConfigOption *opt, size_t want, const std::string &key
     auto *vec = static_cast<ConfigOptionVectorBase *>(opt);
     if (vec->size() == want)
         return;
+    // Project-only keys (filament_colour_type, the mixed arrays) are not FullPrintConfig members; their
+    // schema default is the fallback.
     const ConfigOption *def = FullPrintConfig::defaults().option(key);
+    if (def == nullptr)
+        if (const ConfigOptionDef *schema = print_config_def.get(key); schema != nullptr)
+            def = schema->default_value.get();
     if (vec->empty()) {
         const bool default_empty = def == nullptr || !def->is_vector()
             || static_cast<const ConfigOptionVectorBase *>(def)->empty();
         if (default_empty)
             return; // some options (e.g. extruder_printable_area) have an empty default
     }
-    vec->resize(want, def);
+    // A new filament has no explicit nozzle choice. Don't copy the first filament's diameter.
+    if (key == "filament_diameter_map" && opt->type() == coStrings)
+        static_cast<ConfigOptionStrings *>(opt)->values.resize(want);
+    else
+        vec->resize(want, def);
 }
 
 // Resize one already-fetched option to the length its cardinality implies; Scalar/Custom (want 0) are left alone.

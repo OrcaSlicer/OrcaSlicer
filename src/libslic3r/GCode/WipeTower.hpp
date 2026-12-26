@@ -2,15 +2,18 @@
 #define WipeTower_
 
 #include <cmath>
+#include <optional>
 #include <map>
 #include <cstddef>
 #include <math.h>
 #include <limits>
+#include <optional>
 #include <string>
 #include <sstream>
 #include <unordered_map>
 #include <utility>
 #include <algorithm>
+#include <initializer_list>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
@@ -57,7 +60,6 @@ public:
     // added, WipeTower2 reports the loops alone; an estimate has to round like the generator
     // whose G-code it stands in for.
     static float estimate_brim_real_width(float brim_width, float nozzle_diameter, float first_layer_height, bool type2, float configured_line_width = 0.f);
-    // Tower line width: the configured prime_tower_line_width, or the nozzle-based default when it is 0.
     static constexpr float perimeter_width(float nozzle_diameter, float configured_width)
     {
         return configured_width > 0.f ? configured_width : nozzle_diameter * 1.25f;
@@ -124,6 +126,12 @@ public:
 
 	struct ToolChangeResult
 	{
+        // Independent tool columns may need several foundation layers during one
+        // visit. Each segment carries its own deposition Z and local placement.
+        std::vector<ToolChangeResult> segments;
+        Vec2f column_offset = Vec2f::Zero();
+        bool independent_column = false;
+
 		// Print heigh of this tool change.
 		float					print_z;
 		float 					layer_height;
@@ -146,6 +154,8 @@ public:
 
 		bool                    is_tool_change{false};
 		Vec2f                   tool_change_start_pos;
+        // Type2 entry after unloading; a merged wall section may start elsewhere.
+        std::optional<Vec2f> type2_toolchange_entry;
 
         // Pass a polyline so that normal G-code generator can do a wipe for us.
         // The wipe cannot be done by the wipe tower because it has to pass back
@@ -168,19 +178,23 @@ public:
         // executing the gcode finish_layer_tcr.
         bool is_finish_first = false;
 
+        // Set by the multi-diameter tower only (Bambu Studio's side scrape): the tool change scrapes the nozzle
+        // along the tower side wall and its G-code carries the [wipe_tower_deretract_gcode],
+        // [wipe_tower_scrape_z_top] and [wipe_tower_scrape_z_low] placeholders.
+        bool  side_scrape = false;
+        float side_scrape_z_low = 0.f;                 // lowest scrape Z in the planned layer frame
+        float side_scrape_depth = 0.f;                 // requested descent below the tower top
+        float side_scrape_min_height_above_base = 0.f; // keep this far above the tower's first layer
+
         bool               is_contact = false;
         // True when this tool change emitted a diagonal side scrape, so GCode::append_tcr moves the
         // E deretract to after the scrape (via the [wipe_tower_deretract_gcode] placeholder). For the
         // scrape case start_pos / tool_change_start_pos are set to the scrape start (see tool_change_new).
-        bool               side_scrape = false;
         // Where the scrape descends to. The wipe tower generator only knows the Z it planned the layer
         // at, while wipe_tower_no_sparse_layers prints the layer at a compacted, much lower Z. The two
         // scrape Z values are therefore emitted as [wipe_tower_scrape_z_top] / [wipe_tower_scrape_z_low]
         // placeholders and GCode::append_tcr resolves them from the fields below:
         // z_low for the uncompacted tower, depth plus min_height_above_base for the compacted one.
-        float              side_scrape_z_low = 0.f;                 // lowest scrape Z in the planned layer frame
-        float              side_scrape_depth = 0.f;                 // requested descent below the tower top
-        float              side_scrape_min_height_above_base = 0.f; // keep this far above the tower's first layer
         NozzleChangeResult nozzle_change_result;
 
         // Orca: folded into a later, thicker layer, so the emitter drops it. Set by the tower, so
@@ -202,6 +216,13 @@ public:
 		// Orca: set by WipeTower2 (non-BBL tower) to force a travel to the tower even when the
 		// previous position is unknown; read by WipeTowerIntegration::append_tcr2 (GCode.cpp).
 		bool force_travel = false;
+
+		// Orca: set when the old tool swaps beside the tower instead of on it. Tower-local, rotated like
+		// start_pos: the old tool retracts while it moves from `enter` (the wall gap row) to `leave`, just off
+		// the tower, then travels on dry to `park` (the same spot unless prime_tower_leave_dry_travel). The new
+		// tool travels back to `leave` and comes back from there to `enter`. append_tcr2 turns both trips into moving retract / unretract moves.
+		struct ParkBeside { Vec2f park; Vec2f leave; Vec2f enter; };
+		std::optional<ParkBeside> park_beside;
 		// Orca: cleared by WipeTower2 when the outgoing tool extrudes nothing on the tower before the change.
 		bool unretract_on_arrival = true;
 		// Orca: set by WipeTower2 when its travel between the tool change and the layer finish needs a
@@ -269,6 +290,7 @@ public:
     // config_idx addresses the filament_options_with_variant arrays, which no longer line up with idx once a
     // filament is split across nozzles of different variants.
     void set_extruder(size_t idx, const PrintConfig& config, size_t config_idx);
+    void set_nozzle_diameter(float nozzle_diameter);
 
     void set_shared_print_bed(const Polygons &bed) { m_shared_print_bed = bed; }
     // Orca: has_filament_switcher is not a static PrintConfig member here, so it is pushed in from
@@ -399,6 +421,35 @@ public:
         return line_width - layer_height * (1.f - float(M_PI) / 4.f);
     }
 
+    // Wipe lines bridging a floating band extrude with the flow of half the nozzle diameter, capped at 0.2 mm.
+    // A sagging bridge stops on the last dense surface below pos_y, so the flow never exceeds the gap down to it.
+    // Never below the slab height itself, so the bridge does not get less material than a supported line.
+    // filament_id is the filament actually extruding the line, which may differ from m_current_tool.
+    float bridge_flow_height(size_t filament_id, float slab_height, float pos_y) const
+    {
+        if (!m_rack_tower)
+            return 0.2f;
+        const float diameter = filament_id < m_filpar.size() ? m_filpar[filament_id].nozzle_diameter : 0.f;
+        const float height   = diameter > 0.f ? std::min(0.5f * diameter, 0.2f) : 0.2f;
+        const float z = m_printed_layer_z.empty() ? m_z_pos : printed_layer_z(int(m_cur_layer_id));
+        return std::max(slab_height, std::min(height, z - dense_support_z(pos_y)));
+    }
+    // Top of the last layer that laid the current band down dense at pos_y, or 0 (the bed) if none did.
+    float dense_support_z(float pos_y) const;
+    // Z a planned layer really ends up at. A compacted tower (wipe_tower_no_sparse_layers) drops every layer
+    // without a tool change and stacks the rest from the bed, so planned Z gaps say nothing about the gap
+    // a bridge has to span there.
+    float printed_layer_z(int layer_id) const
+    {
+        if (layer_id >= 0 && size_t(layer_id) < m_printed_layer_z.size())
+            return m_printed_layer_z[layer_id];
+        return layer_id >= 0 && size_t(layer_id) < m_plan.size() ? m_plan[layer_id].z : m_z_pos;
+    }
+    bool layer_dropped_by_compaction(int layer_id) const
+    {
+        return layer_id >= 0 && size_t(layer_id) < m_layer_dropped_by_compaction.size() &&
+               m_layer_dropped_by_compaction[layer_id] != 0;
+    }
 	bool get_floating_area(float& start_pos_y, float& end_pos_y) const;
 	bool need_thick_bridge_flow(float pos_y, float slab_height) const;
     float get_extrusion_flow() const { return m_extrusion_flow; }
@@ -434,6 +485,7 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        std::vector<float>  wipe_speed_factors;
         std::vector<float>  ramming_speed;
         float               nozzle_diameter;
         // Per-filament tower widths. The shared tower grid follows the smallest nozzle, while a larger
@@ -480,6 +532,7 @@ public:
     void set_nozzle_group_result(const MultiNozzleUtils::LayeredNozzleGroupResult &multi_nozzle_group_result) { m_multi_nozzle_group_result = &multi_nozzle_group_result; };
     std::vector<int> m_used_filament_ids;
     bool m_multi_diameter_print{false};
+    bool m_rack_tower{false};
     bool m_per_nozzle_tower_params{false};
     std::vector<int> m_filament_categories;
     const MultiNozzleUtils::LayeredNozzleGroupResult *m_multi_nozzle_group_result{nullptr};
@@ -554,6 +607,9 @@ public:
     // Set by the ladder planner when the tower deviates from one slab per base layer. While false the tower
     // behaves exactly as before.
     bool m_merged_slabs_active{false};
+    // Filled only for a compacted tower, see printed_layer_z().
+    std::vector<float> m_printed_layer_z;
+    std::vector<char>  m_layer_dropped_by_compaction;
     // Keep the raw first tower layer only when that Z also carries real object or support extrusion.
     bool m_foundation_required{true};
     bool has_multiple_nozzle_diameters() const;
@@ -806,6 +862,7 @@ private:
     NozzleChangeResult m_nozzle_change_result;
     bool               m_has_tpu_filament{false};
     bool               m_is_multi_extruder{false};
+    bool               m_handle_hotend_as_extruder{false};
     bool               m_use_gap_wall{false};
     bool               m_use_rib_wall{false};
     float              m_rib_length=0.f;
@@ -884,6 +941,8 @@ private:
     float           m_max_speed = 5400.f;  // the maximum printing speed on the prime tower.
     float           m_tail_speed_factor = 1.f;  // speed scale factor applied to the tail of each wipe-tower visit.
     float           m_tail_slowdown_volume = 10.f;  // only the last N mm3 of each wipe-tower visit is slowed down; 0 = whole visit.
+    float           m_machine_max_wipe_speed = 30000.f;
+    float           m_wipe_feedrate_factor = 1.f;
     std::vector<std::vector<Vec2f>> m_wall_skip_points;
     std::map<float,Polylines> m_outer_wall;
     std::vector<double>        m_printable_height;
@@ -902,6 +961,17 @@ private:
             return false;
         const float bed = m_plan[first].z - m_plan[first].height;
         return m_z_pos - slab_height <= bed + WT_EPSILON;
+    }
+    // Plan-time counterpart of is_first_layer_for_slab() for the layer at layer_idx.
+    bool  slab_touches_bed(int layer_idx, float slab_height) const
+    {
+        if (layer_idx < 0 || size_t(layer_idx) >= m_plan.size())
+            return false;
+        const size_t first = m_first_layer_idx == size_t(-1) ? 0 : m_first_layer_idx;
+        if (first >= m_plan.size())
+            return false;
+        const float bed = m_plan[first].z - m_plan[first].height;
+        return m_plan[layer_idx].z - slab_height <= bed + WT_EPSILON;
     }
     float calc_tower_feedrate(int filament_id, float extrusion_flow) const {
         return calc_tower_feedrate(filament_id, extrusion_flow, is_first_layer());
@@ -942,7 +1012,6 @@ private:
     bool                       m_contact_ironing = false;
     bool                       m_has_filament_switcher = false;
     float                      m_contact_speed   = 20 * 60.f;
-    bool                       m_handle_hotend_as_extruder = false;
     std::vector<int>           m_physical_extruder_map;
 	// Calculates length of extrusion line to extrude given volume
 	float volume_to_length(float volume, float line_width, float layer_height) const {
@@ -1059,15 +1128,15 @@ private:
 };
 
 
-// Compaction rule for wipe_tower_no_sparse_layers. Shared by the G-code emitter and by the
-// clearance validator so that both agree on where the compacted tower actually sits; a drift
-// between the two would either let a real nozzle collision through or reject a safe plate.
 
-// Whether sparse layers are really skipped, i.e. whether the tower is compacted at all. Smooth
-// timelapse and wrapping detection put a tower on every layer, so no layer is ever dropped and the
-// tower keeps following the object even though the option is on. Tower planning, G-code emission and
-// the clearance validator all ask this single question, so none of them can compact on its own.
+
+// Smooth timelapse and wrapping detection require a tower on every layer.
 bool wipe_tower_sparse_layers_skipped(const PrintConfig &config);
+
+// A sparse layer keeps the same filament in its only toolchange result.
+// How far outside the tower wall the side scrape of the rack printers' prime tower takes the nozzle: one scrape length
+// outside the line that sits the wall gap outside the wall. Zero without a side scrape.
+double prime_tower_side_scrape_margin(const PrintConfig &config);
 
 // A planned layer prints no tower at all when its only toolchange keeps the same filament.
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);
@@ -1081,10 +1150,10 @@ double prime_tower_side_scrape_margin(const PrintConfig &config);
 
 // Print z the compacted tower reaches on every planned layer. Sparse layers carry over the
 // previous value, so the tower falls one layer height behind the object for each of them. base_z is
-// the z the tower starts from, which Orca offsets by z_offset.
+// the z the tower starts from, which Orca offsets by z_offset. Type2 keeps its first sparse
+// layer as a base; pass keep_first_layer to include it in the same height calculation.
 std::vector<float> compute_compacted_wipe_tower_z(const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes,
-                                                  float base_z = 0.f);
-
+                                                  float base_z = 0.f, bool keep_first_layer = false);
 
 // Combination rule for wipe_tower_sparse_layers_combination. Nothing is compacted - the tower keeps
 // following the object - but a run of consecutive toolchange-free layers prints as one thicker layer,
@@ -1142,6 +1211,47 @@ void combine_sparse_wipe_tower_plan(PlanLayers &plan, const FilamentParams &filp
 }
 
 
+// Folding rule for a tower compacted by wipe_tower_no_sparse_layers. A skipped sparse layer would leave
+// the tower one layer height further behind, so the next layer that prints takes its height on, up to
+// max_layer_height of every nozzle purging on it; a layer already past that is left alone. A layer
+// leaves at least half of the room up to the next layer that prints to that one, so two toolchanges
+// close together share it rather than the second purging on a sliver, and what a layer leaves carries
+// on. The tower never rises above the print. first_layer_idx and below keep their height: the tower's
+// first layer carries the brim. Returns which layers changed height.
+std::vector<char> fold_skipped_wipe_tower_layers(std::vector<float>       &layer_height,
+                                                 const std::vector<char>  &layer_is_sparse,
+                                                 const std::vector<float> &max_layer_height,
+                                                 size_t                    first_layer_idx);
+
+// Applies the rule above to a planned tower and returns the layers that changed height, whose
+// toolchanges were sized for the old one. Either generator's plan fits, as for
+// combine_sparse_wipe_tower_plan().
+template<class PlanLayers, class FilamentParams>
+std::vector<char> fold_skipped_wipe_tower_plan(PlanLayers &plan, const FilamentParams &filpar, size_t first_layer_idx)
+{
+    const size_t       n = plan.size();
+    std::vector<float> heights(n);
+    std::vector<char>  sparse(n);
+    std::vector<float> caps(n, 0.f);
+    for (size_t i = 0; i < n; ++i) {
+        heights[i] = plan[i].height;
+        sparse[i]  = plan[i].tool_changes.empty() ? 1 : 0;
+        float cap  = std::numeric_limits<float>::max();
+        for (const auto &toolchange : plan[i].tool_changes)
+            for (const size_t tool : { size_t(toolchange.old_tool), size_t(toolchange.new_tool) })
+                if (tool < filpar.size())
+                    cap = std::min(cap, filpar[tool].max_layer_height);
+        if (cap < std::numeric_limits<float>::max())
+            caps[i] = cap;
+    }
+
+    const std::vector<char> resized = fold_skipped_wipe_tower_layers(heights, sparse, caps, first_layer_idx);
+    for (size_t i = 0; i < n; ++i)
+        plan[i].height = heights[i];
+    return resized;
+}
+
+
 } // namespace Slic3r
 
-#endif // WipeTowerPrusaMM_hpp_
+#endif // WipeTower_

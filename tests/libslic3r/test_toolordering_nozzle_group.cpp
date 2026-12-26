@@ -1940,6 +1940,8 @@ TEST_CASE("Auto For Match grouping on a synced rack puts each filament on its la
     config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 1, 2, 3, 4, 5, 6, 7, 8};
     config.option<ConfigOptionBool>("multi_nozzle_diameter_mode", true)->value = true;
     config.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4", "0.6"};
+    // The only installed 0.6 mm hotends are High Flow. The default map requests Standard for both filaments.
+    config.option<ConfigOptionInts>("filament_volume_map", true)->values = {nvtStandard, nvtHighFlow};
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;

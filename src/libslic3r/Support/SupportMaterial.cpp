@@ -1,4 +1,6 @@
+#include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "ClipperUtils.hpp"
+#include "SupportMergePlan.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
@@ -603,6 +605,27 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
 
     BOOST_LOG_TRIVIAL(info) << "Support generator - Creating interfaces";
 
+    if (m_slicing_params.use_extruder_layer_heights) {
+        // Interface counts describe deposited layers of their own tool. Put those
+        // boundaries into the geometry stack before classifying base/interface areas.
+        std::vector<double> boundaries;
+        const double interface_height = m_support_params.support_material_interface_flow.height();
+        const double base_height = m_support_params.support_material_flow.height();
+        const auto add_boundaries = [&](const SupportGeneratorLayersPtr &contacts, size_t count, size_t base_count, bool top) {
+            for (const auto *contact : contacts) {
+                double z = top ? contact->bottom_print_z() : contact->print_z;
+                for (size_t i = 1; i < count; ++i) {
+                    z += (top ? -1. : 1.) * (i < count - base_count ? interface_height : base_height);
+                    boundaries.push_back(z);
+                }
+            }
+        };
+        add_boundaries(top_contacts, m_support_params.num_top_interface_layers, m_support_params.num_top_base_interface_layers, true);
+        add_boundaries(bottom_contacts, m_support_params.num_bottom_interface_layers, m_support_params.num_bottom_base_interface_layers, false);
+        split_support_layers(intermediate_layers, layer_storage, m_slicing_params.max_suport_layer_height,
+                             m_support_params.support_layer_height_min, m_slicing_params.first_print_layer_height, boundaries);
+    }
+
     // Propagate top / bottom contact layers to generate interface layers 
     // and base interface layers (for soluble interface / non souble base only)
 	SupportGeneratorLayersPtr empty_layers;
@@ -650,10 +673,46 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
 //    intermediate_layers.clear();
 //    interface_layers.clear();
 
+    // Multi nozzle diameter: merge the support areas into slabs a coarse nozzle can extrude. This has to run
+    // before generate_support_layers() installs them, because that is where the Z ladder is frozen.
+    // print_z -> filament the merged slab at that height was planned for.
+    std::map<coordf_t, SupportMergePlan::Candidate> planned_filaments;
+    std::map<coordf_t, SupportMergePlan::Candidate> planned_interface_filaments;
+    std::map<coordf_t, coordf_t>                     planned_base_heights;
+    std::map<coordf_t, coordf_t>                     planned_interface_heights;
+    if (object.slicing_parameters().use_extruder_layer_heights)
+        schedule_support_layers(object, m_support_params, layer_storage, bottom_contacts, top_contacts,
+                                intermediate_layers, interface_layers, base_interface_layers);
+    else
+        merge_support_layers_multi_diameter(object, m_support_params, m_slicing_params, raft_layers,
+            bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers,
+            planned_filaments, planned_interface_filaments, planned_base_heights, planned_interface_heights);
+
 #ifdef SLIC3R_DEBUG
     SupportGeneratorLayersPtr layers_sorted =
 #endif // SLIC3R_DEBUG
     generate_support_layers(object, raft_layers, bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers);
+
+    // Multi nozzle diameter: hand the planned filament over to the support layers the object owns now. Matching by
+    // print_z is safe because generate_support_layers() gives every support layer a unique print_z.
+    auto planned_at = [](const auto &planned, coordf_t print_z) {
+        auto it = planned.lower_bound(print_z - EPSILON);
+        return it != planned.end() && it->first <= print_z + EPSILON ? it : planned.end();
+    };
+    for (SupportLayer *support_layer : object.support_layers()) {
+        if (auto it = planned_at(planned_filaments, support_layer->print_z); it != planned_filaments.end()) {
+            support_layer->planned_filament_id     = it->second.filament_id;
+            support_layer->planned_nozzle_diameter = it->second.nozzle_diameter;
+        }
+        if (auto it = planned_at(planned_interface_filaments, support_layer->print_z); it != planned_interface_filaments.end()) {
+            support_layer->planned_interface_filament_id     = it->second.filament_id;
+            support_layer->planned_interface_nozzle_diameter = it->second.nozzle_diameter;
+        }
+        if (auto it = planned_at(planned_base_heights, support_layer->print_z); it != planned_base_heights.end())
+            support_layer->base_slab_height = it->second;
+        if (auto it = planned_at(planned_interface_heights, support_layer->print_z); it != planned_interface_heights.end())
+            support_layer->interface_slab_height = it->second;
+    }
 
     BOOST_LOG_TRIVIAL(info) << "Support generator - Generating tool paths";
 
@@ -1426,7 +1485,7 @@ namespace SupportMaterialInternal {
             // Surface supporting this layer, expanded by 0.5 * nozzle_diameter, as we consider this kind of overhang to be sufficiently supported.
             Polygons lower_grown_slices = expand(lower_layer_polygons,
                 //FIXME to mimic the decision in the perimeter generator, we should use half the external perimeter width.
-                0.5f * float(scale_(print_config.nozzle_diameter.get_at(layerm.region().config().outer_wall_filament_id-1))),
+                0.5f * float(scale_(nozzle_diameter_for_filament(print_config, layerm.region().config().outer_wall_filament_id, false))),
                 SUPPORT_SURFACES_OFFSET_PARAMETERS);
             // Collect perimeters of this layer.
             //FIXME split_at_first_point() could split a bridge mid-way
@@ -1975,10 +2034,17 @@ static inline std::pair<SupportGeneratorLayer*, SupportGeneratorLayer*> new_cont
         print_z  = layer.bottom_z();
         height   = layer.lower_layer->height;
         bottom_z = (layer_id == 1) ? slicing_params.object_print_z_min : layer.lower_layer->lower_layer->print_z;
+        if (slicing_params.use_extruder_layer_heights && layer_id > 1) {
+            const unsigned int filament = object_config.support_interface_top_layers.value > 0 ?
+                object_config.support_interface_filament.value : object_config.support_filament.value;
+            height = std::min(print_z - slicing_params.first_print_layer_height,
+                extruder_layer_height_for_filament(print_config, filament, object_config.layer_height.value));
+            bottom_z = print_z - height;
+        }
     }
     else {
         // BBS: need to consider adaptive layer heights
-        if (print_config.independent_support_layer_height) {
+        if (independent_support_layers(print_config, slicing_params)) {
             print_z = layer.bottom_z() - slicing_params.gap_support_object;
             height = 0;
         }
@@ -2011,13 +2077,13 @@ static inline std::pair<SupportGeneratorLayer*, SupportGeneratorLayer*> new_cont
 
         // Contact layer will be printed with a normal flow, but
         // it will support layers printed with a bridging flow.
-        if (object_config.thick_bridges && SupportMaterialInternal::has_bridging_extrusions(layer) && print_config.independent_support_layer_height) {
+        if (object_config.thick_bridges && SupportMaterialInternal::has_bridging_extrusions(layer) && independent_support_layers(print_config, slicing_params)) {
             coordf_t bridging_height = 0.;
             for (const LayerRegion* region : layer.regions())
                 bridging_height += region->region().bridging_height_avg(print_config);
             bridging_height /= coordf_t(layer.regions().size());
             // BBS: align bridging height
-            if (!print_config.independent_support_layer_height)
+            if (!independent_support_layers(print_config, slicing_params))
                 bridging_height = std::ceil(bridging_height / object_config.layer_height - EPSILON) * object_config.layer_height;
             coordf_t bridging_print_z = layer.print_z - bridging_height - slicing_params.gap_support_object;
             if (bridging_print_z >= min_print_z) {
@@ -2037,7 +2103,7 @@ static inline std::pair<SupportGeneratorLayer*, SupportGeneratorLayer*> new_cont
                     } else {
                         // BBS: if independent_support_layer_height is not enabled, the support layer_height should be the same as layer height.
                         // Note that for this case, adaptive layer height must be disabled.
-                        bridging_layer->height = print_config.independent_support_layer_height ? 0. : object_config.layer_height;
+                        bridging_layer->height = independent_support_layers(print_config, slicing_params) ? 0. : object_config.layer_height;
                         // Don't know the height yet.
                         bridging_layer->bottom_z = bridging_print_z - bridging_layer->height;
                     }
@@ -2602,7 +2668,7 @@ static inline SupportGeneratorLayer* detect_bottom_contacts(
     // with some spacing from object - it looks we don't need the actual
     // top shapes so this can be done here
     Layer* upper_layer = layer.upper_layer;
-    if (object.print()->config().independent_support_layer_height) {
+    if (independent_support_layers(object.print()->config(), object.slicing_parameters())) {
         // If the layer is extruded with no bridging flow, support just the normal extrusions.
         layer_new.height = slicing_params.zero_gap_interface_bottom ?
             // Align the interface layer with the object's layer height.
@@ -3201,10 +3267,25 @@ SupportGeneratorLayersPtr PrintObjectSupportMaterial::raft_and_intermediate_supp
                 // This is a top interface layer, which does not have a height assigned yet. Do it now.
                 assert(extr2->height == 0.);
                 assert(extr1z > m_slicing_params.first_print_layer_height - EPSILON);
+                if (m_slicing_params.use_extruder_layer_heights)
+                    step = std::min(dist, double(m_support_params.support_material_interface_flow.height()));
                 extr2->height = step;
                 extr2->bottom_z = extr2z = extr2->print_z - step;
-                if (-- n_layers_extra == 0)
+                if (m_slicing_params.use_extruder_layer_heights ? extr2z <= extr1z + EPSILON : --n_layers_extra == 0)
                     continue;
+            }
+            if (m_slicing_params.use_extruder_layer_heights) {
+                const auto steps = extruder_support_layer_steps(extr2z - extr1z,
+                    m_slicing_params.max_suport_layer_height, m_support_params.support_layer_height_min);
+                double z = extr1z;
+                for (double height : steps) {
+                    SupportGeneratorLayer &layer_new = layer_storage.allocate(SupporLayerType::Intermediate);
+                    layer_new.bottom_z = z;
+                    layer_new.height = height;
+                    layer_new.print_z = z += height;
+                    intermediate_layers.push_back(&layer_new);
+                }
+                continue;
             }
             coordf_t extr2z_large_steps = extr2z;
             // Take the largest allowed step in the Z axis until extr2z_large_steps is reached.

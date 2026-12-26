@@ -1,6 +1,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
 
 #include "GUI_Factories.hpp"
@@ -2018,6 +2019,33 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
     }
     append_submenu(menu, sub_menu, wxID_ANY, _L("Merge with"), "", "",
         [filaments_cnt]() { return filaments_cnt > 1; }, m_parent);
+
+    // Multi nozzle diameter: the nozzle size this filament prints with, when mixed nozzle sizes are on.
+    if (active_filament_menu_id >= 0 && wxGetApp().preset_bundle->multi_nozzle_diameter_mode()) {
+        const size_t filament = size_t(active_filament_menu_id);
+        const auto &bundle = *wxGetApp().preset_bundle;
+        const auto options = bundle.filament_nozzle_options(filament);
+        if (!options.empty()) {
+            auto *size_menu = new wxMenu();
+            const auto *volumes = bundle.project_config.option<ConfigOptionInts>("filament_volume_map");
+            const double current = bundle.filament_nozzle_diameter(filament);
+            for (const auto &option : options) {
+                // TRN: Nozzle diameter in millimeters followed by its flow type.
+                const auto label = wxString::Format(_L("%s mm, %s"), from_u8(option.diameter),
+                                                    _L(get_nozzle_volume_type_string(option.volume_type)));
+                wxMenuItem *item = size_menu->AppendRadioItem(wxID_ANY, label);
+                if (volumes && filament < volumes->size() && volumes->values[filament] == int(option.volume_type) &&
+                    std::abs(current - string_to_double_decimal_point(option.diameter)) < EPSILON)
+                    item->Check(true);
+                size_menu->Bind(wxEVT_MENU, [filament, option](wxCommandEvent &) {
+                    if (wxGetApp().preset_bundle->set_filament_nozzle(filament, option.diameter, option.volume_type))
+                        plater()->sidebar().on_multi_nozzle_settings_changed();
+                }, item->GetId());
+            }
+            append_submenu(menu, size_menu, wxID_ANY, _L("Nozzle size"), _L("Nozzle size this filament prints with"), "",
+                           []() { return true; }, m_parent);
+        }
+    }
 
     // Decompose a target colour into a printable mix of the loaded filaments. Placed before the
     append_menu_item(

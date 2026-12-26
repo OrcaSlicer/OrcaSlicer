@@ -94,6 +94,8 @@ struct FillParams
 
     // For Gyroid: when true, use the parameterized "optimized" variant.
     bool        gyroid_optimized { false };
+    // Rack printers: anchor the gyroid waves to the grid module itself, as Bambu Studio does.
+    bool        gyroid_grid_origin { false };
 
     // For TPMS: grade the density from the surface to the interior of the object. Density fraction.
     AdaptiveInfillMode     adaptive_infill_mode { AdaptiveInfillMode::Disabled };

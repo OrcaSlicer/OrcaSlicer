@@ -173,6 +173,7 @@ public:
     bool						has_support = false;
     // Zero based extruder IDs, ordered to minimize tool switches.
     std::vector<unsigned int> 	extruders;
+    std::vector<unsigned int> foundation_tools; // Tower-only visits before the first model use.
     // If per layer extruder switches are inserted by the G-code preview slider, this value contains the new (1 based) extruder, with which the whole object layer is being printed with.
     // If not overriden, it is set to 0.
     unsigned int 				extruder_override = 0;
@@ -269,6 +270,10 @@ private:
 class ToolOrdering
 {
 public:
+    // Multi-diameter mode: gives a tower layer no object prints on the filament of its tower extrusions, so that
+    // the G-code export emits them. One entry per tower layer, -1 where the tower prints nothing.
+    void seed_tower_layers(const std::vector<int> &filaments);
+
     enum FilamentChangeMode {
         SingleExt,
         MultiExtBest,

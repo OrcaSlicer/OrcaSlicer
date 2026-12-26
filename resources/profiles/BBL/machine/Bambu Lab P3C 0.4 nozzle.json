@@ -1,0 +1,34 @@
+{
+	"type": "machine",
+	"name": "Bambu Lab P3C 0.4 nozzle",
+	"inherits": "fdm_bbl_p3c_common",
+	"from": "system",
+	"setting_id": "GM065",
+	"instantiation": "true",
+	"default_filament_profile": [
+		"Bambu PLA Basic @BBL P3C"
+	],
+	"default_print_profile": "0.20mm Standard @BBL P3C",
+	"retraction_length": [
+		"0.8",
+		"0.8",
+		"0.8"
+	],
+	"upward_compatible_machine": [
+		"Bambu Lab H2S 0.4 nozzle",
+		"Bambu Lab H2D 0.4 nozzle",
+		"Bambu Lab H2D Pro 0.4 nozzle",
+		"Bambu Lab H2C 0.4 nozzle",
+		"Bambu Lab A2L 0.4 nozzle"
+	],
+	"printer_model": "Bambu Lab P3C",
+	"deretract_speed_extruder_change": [
+		"30",
+		"30",
+		"30"
+	],
+	"printer_variant": "0.4",
+	"nozzle_diameter": [
+		"0.4"
+	]
+}

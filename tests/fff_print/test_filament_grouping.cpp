@@ -407,8 +407,11 @@ TEST_CASE("An IDEX printer that takes a filament map prints each filament with i
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
         SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // With a second 0.6 mm nozzle the automatic layer grid doubles its step. Keep both steps inside
+    // the Xplorer profile's 0.32 mm limit, including the unreported case that uses both heads.
     const GroupingFixture fixture{"idex_map", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
-                                  {{"filament_map_mode", "Manual"}, {"filament_map", "2,1"}, {"nozzle_diameter", "0.4,0.6"}}, {}, false};
+                                  {{"filament_map_mode", "Manual"}, {"filament_map", "2,1"}, {"nozzle_diameter", "0.4,0.6"},
+                                   {"layer_height", "0.16"}}, {}, false};
     ReportedCapabilities reported;
     reported.takes_filament_mapping = true;
 
@@ -431,7 +434,8 @@ TEST_CASE("Grouping keeps each filament on a nozzle of the diameter it was slice
     // Both filaments start on head 1, and any flush between them makes splitting them over the heads cheaper.
     auto group = [](const char *nozzle_diameter) {
         const GroupingFixture fixture{"idex_auto", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
-                                      {{"filament_map_mode", "Auto For Flush"}, {"filament_map", "1,1"}, {"nozzle_diameter", nozzle_diameter}},
+                                      {{"filament_map_mode", "Auto For Flush"}, {"filament_map", "1,1"}, {"nozzle_diameter", nozzle_diameter},
+                                       {"layer_height", "0.16"}},
                                       {}, false};
         // Four lanes, two to each head.
         ReportedCapabilities reported;
@@ -458,7 +462,7 @@ TEST_CASE("The automatic modes keep a filament off the heads its filament_printa
     const auto [map, printable, head, diameter] = GENERATE(table<const char *, const char *, int, double>({{"2,2", "1,1", 1, 0.4}, {"1,1", "2,2", 2, 0.6}}));
     const GroupingFixture fixture{"idex_auto", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
                                   {{"filament_map_mode", "Auto For Flush"}, {"filament_map", map}, {"nozzle_diameter", "0.4,0.6"},
-                                   {"filament_printable", printable}, {"wall_generator", "classic"},
+                                   {"filament_printable", printable}, {"layer_height", "0.16"}, {"wall_generator", "classic"},
                                    {"outer_wall_line_width", "100%"}, {"initial_layer_line_width", "100%"}},
                                   {}, false};
     // Four lanes, two to each head.
@@ -488,7 +492,7 @@ TEST_CASE("The automatic modes move a filament to a nozzle of another diameter w
     // Both filaments start on the 0.4 head, which can't reach the tops of the cubes.
     const GroupingFixture fixture{"idex_auto_height", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
                                   {{"filament_map_mode", "Auto For Flush"}, {"filament_map", "1,1"}, {"nozzle_diameter", "0.4,0.6"},
-                                   {"extruder_printable_height", "2,100"}},
+                                   {"layer_height", "0.16"}, {"extruder_printable_height", "2,100"}},
                                   {}, false};
     // Four lanes, two to each head.
     ReportedCapabilities reported;

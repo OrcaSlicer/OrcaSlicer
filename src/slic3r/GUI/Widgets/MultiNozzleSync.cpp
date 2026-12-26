@@ -107,7 +107,7 @@ int getExtruderNozzleCountTotal(PresetBundle *preset_bundle, int extruder_id)
 // ---- ManualNozzleCountDialog ----------------------------------------------------------------------------------
 
 ManualNozzleCountDialog::ManualNozzleCountDialog(wxWindow *parent, NozzleVolumeType volume_type, int standard_count, int highflow_count, int e3d_count,
-                                                 int max_nozzle_count, bool force_no_zero, const std::set<NozzleVolumeType> &supported_types)
+                                                 int max_nozzle_count, bool force_no_zero, const std::set<NozzleVolumeType> &supported_types, int tpu285_count)
     : DPIDialog(parent, wxID_ANY, _L("Set nozzle count"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
 {
     SetBackgroundColour(*wxWHITE);
@@ -154,6 +154,8 @@ ManualNozzleCountDialog::ManualNozzleCountDialog(wxWindow *parent, NozzleVolumeT
         m_highflow_choice = add_count_choice(nvtHighFlow, highflow_count);
     if (shows(nvtE3DHighFlow))
         m_e3d_choice = add_count_choice(nvtE3DHighFlow, e3d_count);
+    if (volume_type == nvtTPU285 || (volume_type == nvtHybrid && supported_types.count(nvtTPU285)))
+        m_tpu285_choice = add_count_choice(nvtTPU285, tpu285_count);
 
     m_error_label = new wxStaticText(this, wxID_ANY, "");
     m_error_label->SetForegroundColour(wxColour("#E14747"));
@@ -180,7 +182,7 @@ ManualNozzleCountDialog::ManualNozzleCountDialog(wxWindow *parent, NozzleVolumeT
         e.Skip();
     };
 
-    for (ComboBox *choice : {m_standard_choice, m_highflow_choice, m_e3d_choice})
+    for (ComboBox *choice : {m_standard_choice, m_highflow_choice, m_e3d_choice, m_tpu285_choice})
         if (choice)
             choice->Bind(wxEVT_COMBOBOX, update_nozzle_error);
 
@@ -209,8 +211,10 @@ int ManualNozzleCountDialog::GetNozzleCount(NozzleVolumeType volume_type) const
         return m_highflow_choice ? m_highflow_choice->GetSelection() : 0;
     if (volume_type == nvtE3DHighFlow)
         return m_e3d_choice ? m_e3d_choice->GetSelection() : 0;
+    if (volume_type == nvtTPU285)
+        return m_tpu285_choice ? m_tpu285_choice->GetSelection() : 0;
     if (volume_type == nvtHybrid)
-        return GetNozzleCount(nvtStandard) + GetNozzleCount(nvtHighFlow) + GetNozzleCount(nvtE3DHighFlow);
+        return GetNozzleCount(nvtStandard) + GetNozzleCount(nvtHighFlow) + GetNozzleCount(nvtE3DHighFlow) + GetNozzleCount(nvtTPU285);
     return 0;
 }
 
@@ -245,7 +249,10 @@ void setExtruderNozzleCount(PresetBundle *preset_bundle, int extruder_id, Nozzle
 
     if (clear_all)
         stats[extruder_id].clear();
-    stats[extruder_id][volume_type] = nozzle_count;
+    if (nozzle_count > 0)
+        stats[extruder_id][volume_type] = nozzle_count;
+    else
+        stats[extruder_id].erase(volume_type);
     opt->values                     = save_extruder_nozzle_stats_to_string(stats);
 }
 
@@ -291,6 +298,9 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
     auto *max_nozzle_count   = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
     auto *nozzle_volume_type = preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
 
+    const auto *default_stats = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("default_extruder_nozzle_stats");
+    const auto defaults = default_stats ? get_extruder_nozzle_stats(default_stats->values) :
+                                         std::vector<std::map<NozzleVolumeType, int>>{};
     const int extruder_count = preset_bundle->get_printer_extruder_count();
     for (int eid = 0; eid < extruder_count; ++eid) {
         NozzleVolumeType type = nvtStandard;
@@ -310,7 +320,14 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
                 }
                 continue;
             }
-            // Otherwise there is no per-type breakdown to draw on, so it starts as all-Standard.
+            if (eid < int(defaults.size()) && !defaults[eid].empty()) {
+                bool clear = true;
+                for (const auto &[flow, count] : defaults[eid]) {
+                    setExtruderNozzleCount(preset_bundle, eid, flow, count, clear);
+                    clear = false;
+                }
+                continue;
+            }
             type = nvtStandard;
         }
         int count = 1;
@@ -357,9 +374,9 @@ void manuallySetNozzleCount(int extruder_id)
         return;
 
     const NozzleVolumeType volume_type    = NozzleVolumeType(nozzle_volume_type_opt->values[extruder_id]);
-    const int              standard_count = getExtruderNozzleCount(preset_bundle, extruder_id, nvtStandard);
-    const int              highflow_count = getExtruderNozzleCount(preset_bundle, extruder_id, nvtHighFlow);
-    const int              e3d_count      = getExtruderNozzleCount(preset_bundle, extruder_id, nvtE3DHighFlow);
+    std::map<NozzleVolumeType, int> counts;
+    for (NozzleVolumeType type : get_valid_nozzle_volume_type())
+        counts[type] = getExtruderNozzleCount(preset_bundle, extruder_id, type);
 
     // Require at least one nozzle for a Hybrid extruder (an empty mix is meaningless) and when the other
     // extruder currently has none.
@@ -373,13 +390,16 @@ void manuallySetNozzleCount(int extruder_id)
     const std::set<NozzleVolumeType> supported_types =
         get_extruder_supported_nozzle_volume_types(preset_bundle->printers.get_edited_preset().config, extruder_id);
 
-    ManualNozzleCountDialog dialog(wxGetApp().plater(), volume_type, standard_count, highflow_count, e3d_count,
-                                   max_nozzle_count->values[extruder_id], force_no_zero, supported_types);
+    ManualNozzleCountDialog dialog(wxGetApp().plater(), volume_type, counts[nvtStandard], counts[nvtHighFlow], counts[nvtE3DHighFlow],
+                                   max_nozzle_count->values[extruder_id], force_no_zero, supported_types,
+                                   getExtruderNozzleCount(preset_bundle, extruder_id, nvtTPU285));
     if (dialog.ShowModal() == wxID_OK) {
         if (volume_type == nvtHybrid) {
             setExtruderNozzleCount(preset_bundle, extruder_id, nvtStandard, dialog.GetNozzleCount(nvtStandard), true);
             setExtruderNozzleCount(preset_bundle, extruder_id, nvtHighFlow, dialog.GetNozzleCount(nvtHighFlow), false);
             setExtruderNozzleCount(preset_bundle, extruder_id, nvtE3DHighFlow, dialog.GetNozzleCount(nvtE3DHighFlow), false);
+            if (supported_types.count(nvtTPU285))
+                setExtruderNozzleCount(preset_bundle, extruder_id, nvtTPU285, dialog.GetNozzleCount(nvtTPU285), false);
         } else {
             setExtruderNozzleCount(preset_bundle, extruder_id, volume_type, dialog.GetNozzleCount(volume_type), true);
         }
@@ -1397,6 +1417,8 @@ std::optional<NozzleOption> tryPopUpMultiNozzleDialog(MachineObject* obj)
                 std::vector<NozzleVolumeType> reset_types{nvtStandard, nvtHighFlow};
                 if (extruder_supports_tpu_high_flow(preset_bundle, extruder_id))
                     reset_types.push_back(nvtTPUHighFlow);
+                if (get_extruder_supported_nozzle_volume_types(preset_bundle->printers.get_edited_preset().config, extruder_id).count(nvtTPU285))
+                    reset_types.push_back(nvtTPU285);
                 for (NozzleVolumeType vt : reset_types) {
                     volume_type = vt;
                     setExtruderNozzleCount(preset_bundle, extruder_id, volume_type, nozzle_count, clear_all);

@@ -15,7 +15,6 @@
 #include <queue>
 #include "GCode/ToolOrderUtils.hpp"
 #include "FilamentGroupUtils.hpp"
-#include "PrintConfig.hpp"
 #include "MultiNozzleUtils.hpp"
 
 const static int DEFAULT_CLUSTER_SIZE = 16;
@@ -82,11 +81,12 @@ namespace Slic3r
             std::vector<std::vector<unsigned int>> layer_filaments;
             std::vector<FilamentGroupUtils::FilamentInfo> filament_info;
             std::vector<std::string> filament_ids;
+            // Empty outside multi-diameter mode; otherwise a hard constraint per filament.
+            std::vector<std::string> selected_nozzle_diameters;
             std::vector<std::set<int>> unprintable_filaments;
             std::map<int, std::set<NozzleVolumeType>> unprintable_volumes;
             // Multi nozzle diameter mode: per-filament chosen nozzle diameter ("" = any), from
             // filament_diameter_map. A filament may only land on a nozzle of that diameter.
-            std::vector<std::string> selected_nozzle_diameters;
         } model_info;
 
         struct GroupInfo {
@@ -173,6 +173,21 @@ namespace Slic3r
     // slice is running.
     ClusteringBudget& default_clustering_budget();
 
+    // How the exhaustive search walks the groupings, and when it runs instead of k-medoids.
+    struct ExhaustiveSearch
+    {
+        // Where the estimate of distinct groupings gives up (more than ten million assignments of filaments to
+        // nozzles), the most groupings the exhaustive search may visit; k-medoids runs beyond that. Elsewhere the
+        // estimate decides, as it did before.
+        long long limit = 25000;
+        // Visits one grouping of each set that differ only by swapping identical nozzles (same diameter,
+        // flow type, side, capacity and loaded filament).
+        bool skip_equivalent = true;
+        // Leaves out the groupings that put more filaments on a nozzle than its per_nozzle_capacity, while
+        // one of the others places every filament.
+        bool respect_capacity = true;
+    };
+
     class FilamentGroup
     {
         using MemoryedGroup = FilamentGroupUtils::MemoryedGroup;
@@ -181,6 +196,11 @@ namespace Slic3r
         explicit FilamentGroup(const FilamentGroupContext& ctx_) :ctx(ctx_) {}
     public:
         void set_clustering_budget(const ClusteringBudget& budget) { m_clustering_budget = budget; }
+        void set_exhaustive_search(const ExhaustiveSearch& search) { m_exhaustive_search = search; }
+        // How many groupings of the used filaments the exhaustive search would visit, counted up to the limit.
+        long long count_exhaustive_groupings(bool within_capacity) const;
+        // Whether the least-flush grouping runs the exhaustive search rather than k-medoids.
+        bool runs_exhaustive_search() const;
 
         std::vector<int> calc_filament_group(int * cost = nullptr);
         std::vector<std::vector<int>> get_memoryed_groups()const { return m_memoryed_groups; }
@@ -191,9 +211,14 @@ namespace Slic3r
         std::vector<int> calc_filament_group_for_tpu(int* cost = nullptr);
     private:
         std::vector<int> calc_min_flush_group(int* cost = nullptr);
+        bool fits_exhaustive_search(bool within_capacity) const;
 
+        // Scores the groupings the exhaustive search visits and returns the best. With within_capacity, it visits only
+        // those that keep every nozzle within its per_nozzle_capacity, and sets *placed_all to whether the best one
+        // places every filament where it may go.
         std::vector<int> calc_group_by_enum(int k, const std::vector<unsigned int>& used_filaments,
-            const std::unordered_map<int, std::vector<int>>& unplaceable_limits, int* cost = nullptr);
+            const std::unordered_map<int, std::vector<int>>& unplaceable_limits, bool within_capacity, int* cost = nullptr,
+            bool* placed_all = nullptr);
         std::vector<int> calc_group_by_kmedoids(int k, const std::vector<unsigned int>& used_filaments,
             const std::unordered_map<int, std::vector<int>>& unplaceable_limits, int* cost = nullptr);
 
@@ -214,6 +239,7 @@ namespace Slic3r
         MemoryedGroupHeap m_memoryed_heap;
         std::vector<std::vector<int>> m_memoryed_groups;
         ClusteringBudget m_clustering_budget = default_clustering_budget();
+        ExhaustiveSearch m_exhaustive_search;
     public:
         std::optional<std::function<bool(int, std::vector<int>&)>> get_custom_seq;
     };

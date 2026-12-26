@@ -3,6 +3,7 @@
 
 #include "Config.hpp"
 #include "Preset.hpp"
+#include "NozzleInventory.hpp"
 #include "PresetCacheFormat.hpp"
 #include "AppConfig.hpp"
 #include "PrintConfig.hpp"
@@ -366,6 +367,19 @@ public:
     //BBS: add function to generate differed preset for save
     //the pointer should be freed by the caller
     Preset* get_preset_differed_for_save(Preset& preset);
+    struct FilamentNozzleOption {
+        std::string diameter;
+        NozzleVolumeType volume_type;
+        std::string filament_preset;
+    };
+    std::vector<FilamentNozzleOption> filament_nozzle_options(size_t filament_index) const;
+    bool set_filament_nozzle(size_t filament_index, const std::string &diameter, NozzleVolumeType volume_type);
+    void seed_filament_nozzles_for_multi_diameter(const std::string &fallback_diameter);
+    void stamp_process_nozzle_diameter_mode();
+    void stamp_printer_nozzle_diameter_mode();
+    // Pin to BS's canonical system printer/process. Returns false without changing the gate
+    // when the required presets are missing. GUI callers handle dirty presets before calling.
+    bool set_multi_nozzle_diameter_mode(bool enabled);
     int get_differed_values_to_update(Preset& preset, std::map<std::string, std::string>& key_values);
 
 
@@ -422,6 +436,7 @@ public:
         Collection                      prints, filaments, printers;
         std::vector<std::string>        filament_presets;
         DynamicPrintConfig              project_config;
+        NozzleInventory::Snapshot        nozzle_inventory;
         std::vector<std::map<int, int>> extruder_ams_counts;
     };
     // Nothing while project-embedded presets exist: a restore drops them, which would lose a loaded project's presets.
@@ -538,6 +553,7 @@ public:
     // they are being serialized / deserialized from / to the .amf, .3mf, .config, .gcode,
     // and they are being used by slicing core.
     DynamicPrintConfig          project_config;
+    NozzleInventory             nozzle_inventory{project_config};
 
     // There will be an entry for each system profile loaded,
     // and the system profiles will point to the VendorProfile instances owned by PresetBundle::vendors.
@@ -581,6 +597,9 @@ public:
 
     //BBS: add some functions for multiple extruders
     int get_printer_extruder_count() const;
+    int layer_height_tool_count() const {
+        return nozzle_inventory.active() ? int(nozzle_inventory.slots(0).size()) : get_printer_extruder_count();
+    }
     bool support_different_extruders() const;
 
     // Orca: Ensure filament_presets is not empty on FFF printers. The slot count is independent
@@ -671,7 +690,6 @@ public:
     // Supported by printers with a hotend rack (handle_hotend_as_extruder, several rack slots).
     bool                        supports_multi_nozzle_diameter_mode() const;
     bool                        multi_nozzle_diameter_mode() const;
-    void                        set_multi_nozzle_diameter_mode(bool enabled);
     // Nozzle size a filament is printed with in the mode; 0 when it follows the printer's nozzle.
     double                      filament_nozzle_diameter(size_t filament_idx) const;
     void                        set_filament_nozzle_diameter(size_t filament_idx, double diameter);
@@ -688,6 +706,13 @@ public:
     // limited to a synced rack's sizes. Without such presets every size of the model is offered. Empty for a
     // mixed slot, whose size follows its components.
     std::vector<double>         filament_nozzle_size_options(size_t filament_idx) const;
+    // Switches each physical filament to its preset made for the nozzle size it prints with (the chosen size in
+    // the mode, the printer's own size otherwise), when the filament has one. Returns the changed slots.
+    // Ported from BambuStudio (set_filament_nozzle_diameter, sibling presets by filament_id).
+    std::vector<size_t>         apply_filament_nozzle_size_presets();
+    // Printer presets of this model made for the sizes chosen for the filaments; their filament presets count as
+    // compatible while the mode is on. Empty with the mode off.
+    std::vector<std::string>    multi_nozzle_extra_compatible_printers() const;
     // Mixed-color filament slots: virtual slots realized from 2-3 physical filaments.
     bool                        is_mixed_filament(size_t idx) const;
     std::vector<size_t>         physical_filament_config_indices() const;

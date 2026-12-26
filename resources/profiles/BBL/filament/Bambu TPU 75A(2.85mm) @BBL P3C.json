@@ -1,0 +1,111 @@
+{
+	"type": "filament",
+	"name": "Bambu TPU 75A(2.85mm) @BBL P3C",
+	"inherits": "Bambu TPU 75A(2.85mm) @base",
+	"from": "system",
+	"setting_id": "GFSU06_3",
+	"instantiation": "true",
+	"additional_cooling_fan_speed": [
+		"100"
+	],
+	"filament_flow_ratio": [
+		"1.15"
+	],
+	"filament_max_volumetric_speed": [
+		"10"
+	],
+	"include": [
+		"fdm_filament_template_p3c_tpu285"
+	],
+	"nozzle_temperature": [
+		"230"
+	],
+	"nozzle_temperature_initial_layer": [
+		"230"
+	],
+	"slow_down_min_speed": [
+		"60"
+	],
+	"compatible_printers": [
+		"Bambu Lab P3C 0.4 nozzle"
+	],
+	"filament_bridge_speed": [
+		"70"
+	],
+	"filament_deretraction_speed": [
+		"20"
+	],
+	"filament_dev_ams_drying_ams_limitations": [
+		"1",
+		"2",
+		"3"
+	],
+	"filament_dev_ams_drying_heat_distortion_temperature": [
+		"45",
+		"45",
+		"70",
+		"70"
+	],
+	"filament_dev_ams_drying_temperature": [
+		"65",
+		"75",
+		"45",
+		"45",
+		"75",
+		"65",
+		"75",
+		"65"
+	],
+	"filament_dev_ams_drying_time": [
+		"12",
+		"18",
+		"12",
+		"18",
+		"18",
+		"18",
+		"18",
+		"18"
+	],
+	"filament_dev_drying_softening_temperature": [
+		"50",
+		"50",
+		"70",
+		"70"
+	],
+	"filament_overhang_3_4_speed": [
+		"50"
+	],
+	"filament_overhang_4_4_speed": [
+		"50"
+	],
+	"filament_overhang_totally_speed": [
+		"50"
+	],
+	"filament_retraction_length": [
+		"2.3"
+	],
+	"filament_retraction_minimum_travel": [
+		"5"
+	],
+	"filament_retraction_speed": [
+		"20"
+	],
+	"filament_wipe": [
+		"1"
+	],
+	"filament_z_hop_types": [
+		"Auto Lift"
+	],
+	"first_x_layer_fan_speed": [
+		"0"
+	],
+	"impact_strength_z": [
+		"88.5"
+	],
+	"override_process_overhang_speed": [
+		"1"
+	],
+	"filament_idle_travel_cooling_enabled": [
+		"1"
+	]
+}

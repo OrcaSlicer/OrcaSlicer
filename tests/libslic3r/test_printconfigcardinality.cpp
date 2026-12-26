@@ -174,6 +174,7 @@ TEST_CASE("ConfigCardinality classifies every vector option, and none is left un
     const std::set<std::string> landmines_ext = { "extruder_offset", "extruder_colour" };
     const std::set<std::string> landmines_fil = { "filament_map", "filament_colour",
                                                   "filament_colour_type", "filament_multi_colour",
+                                                  "filament_nozzle_map", "filament_volume_map", "filament_diameter_map",
                                                   "filament_is_mixed", "filament_mixed_components",
                                                   "filament_mixed_sublayer_ratios", "filament_mixed_gradient",
                                                   "filament_mixed_gradient_range", "filament_mixed_gradient_curve",
@@ -218,10 +219,12 @@ TEST_CASE("enforce_cardinality extends short per-N vectors to their cardinality 
     });
     cfg.set_key_value("printer_extruder_variant", new ConfigOptionStrings(std::vector<std::string>(2, "x")));
     cfg.set_key_value("machine_max_jerk_x", new ConfigOptionFloats(std::vector<double>{ 10.0 })); // size 1
+    cfg.set_key_value("filament_diameter_map", new ConfigOptionStrings(std::vector<std::string>{ "0.6" }));
 
     cfg.enforce_cardinality();
 
     CHECK(vsize(cfg, "filament_printable") == 3); // PerFilament -> filament count
+    CHECK(cfg.option<ConfigOptionStrings>("filament_diameter_map")->values == std::vector<std::string>{ "0.6", "", "" });
     CHECK(vsize(cfg, "machine_max_jerk_x") == 4); // PerExtruderVariantDual -> extruder-variant count * 2
 }
 

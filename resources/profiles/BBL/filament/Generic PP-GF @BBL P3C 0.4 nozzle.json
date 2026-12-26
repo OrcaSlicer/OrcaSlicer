@@ -1,0 +1,199 @@
+{
+	"type": "filament",
+	"name": "Generic PP-GF @BBL P3C 0.4 nozzle",
+	"inherits": "Generic PP-GF @base",
+	"from": "system",
+	"setting_id": "GFSP95_11",
+	"instantiation": "true",
+	"include": [
+		"fdm_filament_template_p3c"
+	],
+	"activate_air_filtration": [
+		"0",
+		"0"
+	],
+	"additional_cooling_fan_speed": [
+		"70",
+		"70"
+	],
+	"chamber_temperature": [
+		"0"
+	],
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
+	"fan_max_speed": [
+		"100",
+		"100"
+	],
+	"fan_min_speed": [
+		"100",
+		"100"
+	],
+	"filament_change_length": [
+		"0"
+	],
+	"filament_deretraction_speed": [
+		"nil",
+		"nil"
+	],
+	"filament_dev_ams_drying_ams_limitations": [
+		"1",
+		"0",
+		"2",
+		"3"
+	],
+	"filament_dev_ams_drying_heat_distortion_temperature": [
+		"60",
+		"60",
+		"60",
+		"60"
+	],
+	"filament_dev_ams_drying_temperature": [
+		"60",
+		"60",
+		"50",
+		"50",
+		"60",
+		"50",
+		"60",
+		"50"
+	],
+	"filament_dev_ams_drying_time": [
+		"12",
+		"12",
+		"12",
+		"12",
+		"12",
+		"12",
+		"12",
+		"12"
+	],
+	"filament_dev_drying_softening_temperature": [
+		"55",
+		"55",
+		"55",
+		"55"
+	],
+	"filament_flow_ratio": [
+		"1",
+		"1"
+	],
+	"filament_flush_temp": [
+		"0",
+		"0"
+	],
+	"filament_flush_volumetric_speed": [
+		"0",
+		"0"
+	],
+	"filament_max_volumetric_speed": [
+		"6",
+		"6"
+	],
+	"filament_pre_cooling_temperature": [
+		"0",
+		"0"
+	],
+	"filament_pre_cooling_temperature_nc": [
+		"0",
+		"0"
+	],
+	"filament_preheat_temperature_delta": [
+		"10",
+		"10"
+	],
+	"filament_ramming_travel_time": [
+		"0",
+		"0"
+	],
+	"filament_ramming_volumetric_speed": [
+		"-1",
+		"-1"
+	],
+	"filament_retraction_distances_when_cut": [
+		"nil",
+		"nil"
+	],
+	"filament_retraction_length": [
+		"nil",
+		"nil"
+	],
+	"filament_retraction_speed": [
+		"nil",
+		"nil"
+	],
+	"filament_wipe": [
+		"nil",
+		"nil"
+	],
+	"filament_wipe_distance": [
+		"nil",
+		"nil"
+	],
+	"filament_z_hop": [
+		"nil",
+		"nil"
+	],
+	"filament_z_hop_types": [
+		"nil",
+		"nil"
+	],
+	"first_x_layer_fan_speed": [
+		"40"
+	],
+	"long_retractions_when_ec": [
+		"0",
+		"0"
+	],
+	"nozzle_temperature": [
+		"235",
+		"235"
+	],
+	"nozzle_temperature_initial_layer": [
+		"235",
+		"235"
+	],
+	"nozzle_temperature_range_high": [
+		"250",
+		"250"
+	],
+	"nozzle_temperature_range_low": [
+		"220",
+		"220"
+	],
+	"retraction_distances_when_ec": [
+		"10",
+		"10"
+	],
+	"slow_down_min_speed": [
+		"20",
+		"20"
+	],
+	"temperature_vitrification": [
+		"50"
+	],
+	"volumetric_speed_coefficients": [
+		"0 0 0 0 0 0",
+		"0 0 0 0 0 0"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_retract_length_toolchange": [
+		"nil",
+		"nil"
+	],
+	"filament_retract_restart_extra_toolchange": [
+		"nil",
+		"nil"
+	],
+	"compatible_printers": [
+		"Bambu Lab P3C 0.4 nozzle",
+		"Bambu Lab P3C 0.6 nozzle",
+		"Bambu Lab P3C 0.8 nozzle"
+	]
+}

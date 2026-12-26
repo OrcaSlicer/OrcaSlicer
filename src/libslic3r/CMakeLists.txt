@@ -456,12 +456,15 @@ set(lisbslic3r_sources
     PrintBase.hpp
     MaterialType.cpp
     MaterialType.hpp
+    NozzleInventory.cpp
+    NozzleInventory.hpp
     PrintConfig.cpp
     PrintConfig.hpp
     PrintConfigCardinality.cpp
     PrintConfigCardinality.hpp
     Print.cpp
     Print.hpp
+    PrintObjectLayerHeight.cpp
     PrintObject.cpp
     PrintObjectSlice.cpp
     PrintRegion.cpp
@@ -517,6 +520,10 @@ set(lisbslic3r_sources
     SlicingAdaptive.cpp
     SlicingAdaptive.hpp
     Slicing.cpp
+    SupportMergePlan.cpp
+    SupportMergePlan.hpp
+    SupportRecommendedParams.cpp
+    SupportRecommendedParams.hpp
     Slicing.hpp
     SourceDateEpoch.cpp
     SourceDateEpoch.hpp
@@ -536,6 +543,8 @@ set(lisbslic3r_sources
     Support/TreeSupport3D.hpp
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
+    Support/TreeSupportMD.cpp
+    Support/TreeSupportMD.hpp
     Support/TreeSupport.hpp
     SurfaceCollection.cpp
     SurfaceCollection.hpp
@@ -676,6 +685,11 @@ add_library(libslic3r STATIC ${lisbslic3r_sources}
     "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h"
     ${OpenVDBUtils_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
+# Support/TreeSupportMD.cpp is generated from Bambu Studio's tree support (mdtreegen.py) and keeps its code as
+# upstream wrote it, so clang's warnings in it stay warnings.
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set_source_files_properties(Support/TreeSupportMD.cpp PROPERTIES COMPILE_OPTIONS "-Wno-error")
+endif ()
 
 if (SLIC3R_STATIC)
     set(CGAL_Boost_USE_STATIC_LIBS ON CACHE BOOL "" FORCE)

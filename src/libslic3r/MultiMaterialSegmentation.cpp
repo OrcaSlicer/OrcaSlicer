@@ -13,6 +13,7 @@
 #include "Line.hpp"
 #include "Model.hpp"
 #include "Print.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "Geometry/VoronoiVisualUtils.hpp"
 #include "Geometry/VoronoiUtils.hpp"
 #include "MutablePolygon.hpp"
@@ -1228,19 +1229,58 @@ static bool is_volume_sinking(const indexed_triangle_set &its, const Transform3d
 double resolve_outer_wall_line_width(const PrintRegionConfig &region_config, const PrintObjectConfig &object_config, const PrintConfig &print_config)
 {
     // A filament id of 0 underflows, and get_at() then falls back to the first nozzle.
-    const double               nozzle_diameter = print_config.nozzle_diameter.get_at(region_config.outer_wall_filament_id - 1);
+    // Multi-diameter: the nozzle mapped to the wall filament, and a width authored for the preset nozzle.
+    const bool                 multi_diameter  = print_config.multi_nozzle_diameter_mode.value;
+    const double               nozzle_diameter = multi_diameter ?
+        double(nozzle_diameter_for_filament(print_config, unsigned(region_config.outer_wall_filament_id.value))) :
+        print_config.nozzle_diameter.get_at(region_config.outer_wall_filament_id - 1);
     ConfigOptionFloatOrPercent width           = region_config.outer_wall_line_width;
     if (width.value == 0)
         width = object_config.line_width;
     if (!width.percent && width.value <= 0.)
         return Flow::auto_extrusion_width(frExternalPerimeter, float(nozzle_diameter));
-    return width.get_abs_value(nozzle_diameter);
+    return multi_diameter ?
+        Flow::extrusion_width_for_nozzle(width, float(primary_nozzle_diameter(print_config)), float(nozzle_diameter), true) :
+        width.get_abs_value(nozzle_diameter);
 }
 
 // Layers a painted top or bottom surface colors; 0 follows the shell layer count.
 static int color_penetration_layers(const ConfigOptionInt &penetration_layers, const ConfigOptionInt &shell_layers)
 {
     return penetration_layers.value > 0 ? penetration_layers.value : shell_layers.value;
+}
+
+struct EffectiveColorPenetrationLayers
+{
+    int top;
+    int bottom;
+    // Fine-grid layers one extrusion of the wall nozzle covers, 1 when multi-diameter mode is off.
+    int band_size;
+};
+
+// Multi-diameter (after Bambu Studio 2.9.2): the penetration depth comes from the rule set of the wall
+// nozzle and is counted in that nozzle's layer bands. The configured values when the mode is off.
+static EffectiveColorPenetrationLayers effective_color_penetration_layers(const PrintObject &object, const PrintRegionConfig &config)
+{
+    EffectiveColorPenetrationLayers out {
+        color_penetration_layers(config.top_color_penetration_layers, config.top_shell_layers),
+        color_penetration_layers(config.bottom_color_penetration_layers, config.bottom_shell_layers),
+        1
+    };
+    const DynamicPrintConfig &full_config = object.print()->full_print_config();
+    if (! multi_nozzle_diameter_mode_enabled(full_config))
+        return out;
+
+    const double nozzle_diameter = nozzle_diameter_for_filament(object.print()->config(), unsigned(config.outer_wall_filament_id.value));
+    out.top       = multi_nozzle_top_color_penetration_layers(full_config, nozzle_diameter, out.top);
+    out.bottom    = multi_nozzle_bottom_color_penetration_layers(full_config, nozzle_diameter, out.bottom);
+    // A plate sliced for a single diameter is already on that nozzle's band height, one layer per extrusion.
+    out.band_size = object.print()->single_diameter_layering_nozzle() > EPSILON ? 1 :
+        int(adaptive_layer_band_size(nozzle_diameter, layer_grid_nozzle_diameter(full_config), object.slicing_parameters().layer_height));
+    auto scale_layers = [band_size = out.band_size](int layers) { return layers > 0 ? 1 + (layers - 1) * band_size : 0; };
+    out.top    = scale_layers(out.top);
+    out.bottom = scale_layers(out.bottom);
+    return out;
 }
 
 // Returns segmentation of top and bottom layers based on painting in segmentation gizmos.
@@ -1258,8 +1298,9 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
     int max_bottom_layers = 0;
     for (size_t i = 0; i < print_object.num_printing_regions(); ++ i) {
         const PrintRegionConfig &config = print_object.printing_region(i).config();
-        max_top_layers    = std::max(max_top_layers, color_penetration_layers(config.top_color_penetration_layers, config.top_shell_layers));
-        max_bottom_layers = std::max(max_bottom_layers, color_penetration_layers(config.bottom_color_penetration_layers, config.bottom_shell_layers));
+        const EffectiveColorPenetrationLayers penetration = effective_color_penetration_layers(print_object, config);
+        max_top_layers    = std::max(max_top_layers, penetration.top);
+        max_bottom_layers = std::max(max_bottom_layers, penetration.bottom);
     }
 
     // Project upwards pointing painted triangles over top surfaces,
@@ -1413,6 +1454,8 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
         int     bottom_penetration_layers { 0 };
         //BBS: spacing according to width and layer height
         float   extrusion_spacing{ 0.f };
+        // Multi-diameter: scaled inset per fine-grid layer, one wall and spacing spread over the nozzle band.
+        float   penetration_inset_step{ 0.f };
     };
     auto layer_color_stat = [&layers = std::as_const(layers), &print_object](const size_t layer_idx, const size_t color_idx) -> LayerColorStat {
         LayerColorStat out;
@@ -1425,8 +1468,9 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                 //BBS: the extrusion line width is outer wall rather than inner wall
                 double outer_wall_line_width = resolve_outer_wall_line_width(config, print_object.config(), print_object.print()->config());
                 out.extrusion_width     = std::max<float>(out.extrusion_width, outer_wall_line_width);
-                out.top_penetration_layers    = std::max(out.top_penetration_layers, color_penetration_layers(config.top_color_penetration_layers, config.top_shell_layers));
-                out.bottom_penetration_layers = std::max(out.bottom_penetration_layers, color_penetration_layers(config.bottom_color_penetration_layers, config.bottom_shell_layers));
+                const EffectiveColorPenetrationLayers penetration = effective_color_penetration_layers(print_object, config);
+                out.top_penetration_layers    = std::max(out.top_penetration_layers, penetration.top);
+                out.bottom_penetration_layers = std::max(out.bottom_penetration_layers, penetration.bottom);
                 out.small_region_threshold = config.gap_infill_speed.get_at(print_object.print()->get_extruder_id(config.outer_wall_filament_id - 1)) > 0 ?
                                              // Gap fill enabled. Enable a single line of 1/2 extrusion width.
                                              0.5f * outer_wall_line_width :
@@ -1434,6 +1478,8 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                                              outer_wall_line_width + 0.7f * Flow::rounded_rectangle_extrusion_spacing(outer_wall_line_width, float(layer.height));
                 out.small_region_threshold = scaled<float>(out.small_region_threshold * 0.5f);
                 out.extrusion_spacing = Flow::rounded_rectangle_extrusion_spacing(float(outer_wall_line_width), float(layer.height));
+                out.penetration_inset_step = std::max(out.penetration_inset_step,
+                    (scaled<float>(outer_wall_line_width) + scaled<float>(out.extrusion_spacing)) / float(penetration.band_size));
                 ++ out.num_regions;
             }
         assert(out.num_regions > 0);
@@ -1448,13 +1494,14 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
     // work is done per tile of `ex`'s ExPolygons on the slices cut to the tile's box grown by that much: the same result, but
     // each Clipper call stays the size of a tile rather than of a layer cut through a fine relief, and the tiles run in
     // parallel.
-    const auto project_to_shells = [&input_expolygons](const ExPolygons &ex, size_t layer_idx, const std::vector<size_t> &shell_layers,
+    const bool multi_diameter_mode = multi_nozzle_diameter_mode_enabled(print_object.print()->full_print_config());
+    const auto project_to_shells = [&input_expolygons, multi_diameter_mode](const ExPolygons &ex, size_t layer_idx, const std::vector<size_t> &shell_layers,
                                                        const LayerColorStat &stat, ShellProjections &dst) {
         std::vector<float> offsets(shell_layers.size());
         float              offset = 0.f;
         for (size_t i = 0; i < shell_layers.size(); ++i) {
             //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
-            offset -= (stat.extrusion_spacing + stat.extrusion_width);
+            offset -= multi_diameter_mode ? stat.penetration_inset_step : (stat.extrusion_spacing + stat.extrusion_width);
             offsets[i] = offset;
         }
         if (offsets.empty())

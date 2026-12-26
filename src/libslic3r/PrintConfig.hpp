@@ -747,7 +747,8 @@ static std::set<NozzleVolumeType> get_valid_nozzle_volume_type() {
 // profile's extruder_variant_list. An empty set means the profile could not be read and must be
 // treated as "unknown", not as "none". nvtHybrid is never reported: it describes an extruder
 // holding a mix of nozzles, not a nozzle the profile can offer.
-extern std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id);
+extern std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const ConfigBase &printer_config, int extruder_id);
+extern std::set<NozzleVolumeType> get_configured_nozzle_volume_types(const ConfigBase &config);
 
 // default_nozzle_volume_type holds 1 value, one per extruder, or one per rack slot (all slots of extruder 0,
 // then extruder 1, ...; e.g. the H3C's 9 slots with a TPU285 hotend). These read it in any of those shapes.
@@ -898,6 +899,8 @@ extern std::vector<std::string> save_extruder_ams_count_to_string(const std::vec
 
 // maps a full extruder variant string (e.g. "Direct Drive High Flow") to its NozzleVolumeType; nvtHybrid if unparsable
 extern NozzleVolumeType convert_to_nvt_type(const std::string& variant_str);
+extern bool is_nozzle_printable_for_filament(NozzleVolumeType machine_nvt, const std::vector<std::string>& filament_variants, bool variants_are_complete);
+extern NozzleVolumeType legacy_fallback_nozzle_volume_type(NozzleVolumeType nozzle_volume_type);
 
 // for parse extruder_nozzle_stats (per-extruder physical nozzle inventory by volume type)
 extern std::vector<std::map<NozzleVolumeType, int>> get_extruder_nozzle_stats(const std::vector<std::string> &strs);
@@ -1596,6 +1599,9 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     ((ConfigOptionInts,  print_extruder_id))
     ((ConfigOptionStrings,  print_extruder_variant))
+    ((ConfigOptionFloatsNullable,       range_extruder_layer_height))
+    ((ConfigOptionBool,                 range_height_all_extruders))
+    ((ConfigOptionFloat,                range_base_layer_height))
     ((ConfigOptionInt,                  bottom_shell_layers))
     ((ConfigOptionFloat,                bottom_shell_thickness))
     ((ConfigOptionInt,                  bottom_color_penetration_layers))
@@ -1931,6 +1937,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<FilamentMapMode>, filament_map_mode))
     ((ConfigOptionInts,                filament_map))
     ((ConfigOptionInts,                filament_volume_map))
+    ((ConfigOptionBool,                multi_nozzle_diameter_mode))
     ((ConfigOptionInts,                filament_nozzle_map))
     // Multi nozzle diameter mode (H3C): per-filament chosen nozzle diameter ("" = not chosen).
     ((ConfigOptionStrings,             filament_diameter_map))
@@ -2126,6 +2133,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnumsGeneric,        extruder_nozzle_volume_type))
     ((ConfigOptionFloats,              extruder_nozzle_diameter))
     ((ConfigOptionInts,                extruder_nozzle_slot))
+    ((ConfigOptionInts,                extruder_nozzle_status))
     // Printer flag: whether the printer offers the fast-purge mode selector.
     // Default false; no shipping profile sets it, so the fast-purge UI stays hidden.
     ((ConfigOptionBool,                support_fast_purge_mode))
@@ -2234,6 +2242,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionInts,               during_print_exhaust_fan_speed))
     ((ConfigOptionInts,               complete_print_exhaust_fan_speed))
     ((ConfigOptionFloatOrPercent,     initial_layer_line_width))
+    ((ConfigOptionFloatOrPercent,     initial_layer_infill_line_width))
+    ((ConfigOptionFloats,             travel_short_distance_acceleration))
     ((ConfigOptionFloat,              initial_layer_print_height))
     ((ConfigOptionFloatsNullable,     initial_layer_speed))
     ((ConfigOptionFloatsOrPercentsNullable, initial_layer_volumetric_flow))
@@ -2247,6 +2257,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // ORCA: explicit override for the part cooling fan speed on the first printed layer.
     ((ConfigOptionInts,               initial_layer_fan_speed))
     ((ConfigOptionFloats,               fan_max_speed))
+    ((ConfigOptionFloats,             extruder_layer_height))
     ((ConfigOptionFloats,             max_layer_height))
     ((ConfigOptionFloats,               fan_min_speed))
     ((ConfigOptionFloats,             min_layer_height))
@@ -2343,6 +2354,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloats,             filament_prime_volume))
     ((ConfigOptionFloats,             filament_prime_volume_nc))
     ((ConfigOptionFloatsNullable,     filament_preheat_temperature_delta))
+    ((ConfigOptionFloats,             min_temperature_when_ec))
     ((ConfigOptionFloats,             flush_multiplier))
     // Fast-purge mode. Kept out of the g-code config block (banned_keys in
     // GCode::append_full_config) so registering them leaves the shipping fleet's g-code byte-identical;
@@ -3013,6 +3025,55 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
     const ConfigOptionBool *opt = cfg->option<ConfigOptionBool>("range_spiral_mode");
     return opt != nullptr && opt->value;
 }
+
+// Project-only switch. Missing keys in older projects mean single diameter.
+bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config);
+// Studio: the global support z gaps of multi-diameter mode live on the project config under these keys, not in the
+// process preset. -1 (or anything below 0) is auto: the gap follows the nozzle of the support filament.
+inline constexpr const char *project_support_top_z_distance_key    = "project_support_top_z_distance";
+inline constexpr const char *project_support_bottom_z_distance_key = "project_support_bottom_z_distance";
+// The project key standing in for support_top_z_distance / support_bottom_z_distance, nullptr for other keys.
+const char *project_support_z_distance_key(const std::string &opt_key);
+// The project gap for support_top_z_distance / support_bottom_z_distance, or -1 for auto (or no such key).
+double project_support_z_distance(const ConfigOptionResolver &config, const std::string &opt_key);
+// Scaling factor of the coordinates a printer is sliced with. Bambu Studio 2.9.2 computes on a 10 nm grid
+// (SCALING_FACTOR 1e-5), Orca on a 1 nm grid, and the tree support generators take discrete decisions (branch
+// merges, wall counts, vertex count limits, the vertex density of round offsets) that fall differently on the two.
+// A hotend rack printer (handle_hotend_as_extruder) is sliced on the grid of Bambu Studio, every other printer
+// keeps the factor it has. The factor is a global: the caller sets it before anything of the job is scaled.
+double printer_scaling_factor(const ConfigBase &printer_config, double current_scaling_factor);
+bool supports_multi_nozzle_diameter_mode(const ConfigBase &config);
+inline constexpr const char *canonical_multi_nozzle_printer_variant() { return "0.4"; }
+std::string process_nozzle_diameter_mode_tag(const ConfigBase &config);
+std::string printer_nozzle_diameter_mode_tag(const ConfigBase &config);
+
+double multi_nozzle_retraction_length(const ConfigBase &config, double nozzle_diameter, ExtruderType extruder_type, double preset_value);
+double multi_nozzle_ironing_inset(const ConfigBase &config, double nozzle_diameter, double preset_value);
+int    multi_nozzle_wall_loops(const ConfigBase &config, double nozzle_diameter, int preset_value);
+int    multi_nozzle_top_shell_layers(const ConfigBase &config, double nozzle_diameter, int preset_value);
+double multi_nozzle_top_shell_thickness(const ConfigBase &config, double nozzle_diameter, double preset_value);
+int    multi_nozzle_bottom_shell_layers(const ConfigBase &config, double nozzle_diameter, int preset_value);
+double multi_nozzle_bottom_shell_thickness(const ConfigBase &config, double nozzle_diameter, double preset_value);
+int    multi_nozzle_top_color_penetration_layers(const ConfigBase &config, double nozzle_diameter, int preset_value);
+int    multi_nozzle_bottom_color_penetration_layers(const ConfigBase &config, double nozzle_diameter, int preset_value);
+double multi_nozzle_support_top_z_distance(const ConfigBase &config, double nozzle_diameter, double preset_value);
+double multi_nozzle_support_bottom_z_distance(const ConfigBase &config, double nozzle_diameter, double preset_value);
+double multi_nozzle_prime_tower_line_width(const ConfigBase &config, double nozzle_diameter, double preset_value);
+double multi_nozzle_prime_tower_ramming_line_width(const ConfigBase &config, double nozzle_diameter, double preset_value);
+double multi_nozzle_prime_tower_feedrate_factor(const ConfigBase &config, double nozzle_diameter, double preset_value);
+
+double primary_nozzle_diameter(const ConfigBase &config);
+double layer_grid_nozzle_diameter(const ConfigBase &config);
+int layer_grid_subdivision(const ConfigBase &config);
+float nozzle_diameter_for_filament(const ConfigBase &config, unsigned int filament_id);
+float nozzle_diameter_for_filament(const PrintConfig &config, unsigned int filament_id);
+// First layer line width of multi-diameter mode on such a printer, authored for the 0.4 nozzle of the process preset.
+inline constexpr double multi_nozzle_initial_layer_line_width = 0.42;
+bool uses_multi_nozzle_initial_layer_line_width(const ConfigBase &printer_config, bool multi_nozzle_diameter_mode);
+
+// Checks explicit selections against installed, healthy slots, including the TPU285 path.
+// Returns an untranslated message, or empty when the selections are valid. Inert when off.
+std::string validate_multi_nozzle_selections(const ConfigBase &config, const std::vector<unsigned int> &filaments);
 
 // physical_extruder_map has one entry per LOGICAL extruder -- the index space of
 // nozzle_diameter -- with each value a physical extruder index. It is NOT derivable from
