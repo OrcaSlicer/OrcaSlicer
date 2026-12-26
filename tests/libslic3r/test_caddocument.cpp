@@ -1,4 +1,6 @@
 #include <BRepCheck_Analyzer.hxx>
+#include <BOPAlgo_Options.hxx>
+#include <cstdlib>
 #include <locale>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -100,6 +102,99 @@ TEST_CASE("CadDocument profile sketch -> extrude -> solid", "[CadDocument]")
     REQUIRE(ok);
     REQUIRE(doc.error.empty());
     REQUIRE(doc.display_mesh.facets_count() > 0);
+}
+
+// OCCT's booleans and defeaturing run in parallel once the CAD engine has been used, unless ORCA_CAD_PARALLEL=0.
+// BOPAlgo_Options' global default is false in OCCT itself, so this fails if the engine stops setting it.
+TEST_CASE("CadDocument sets OCCT parallel mode unless ORCA_CAD_PARALLEL=0", "[CadDocument]")
+{
+    CadDocument doc;
+    SketchProfile sp;
+    sp.points = { Vec2d(-10, -10), Vec2d(10, -10), Vec2d(10, 10), Vec2d(-10, 10) };
+    sp.closed = true;
+    const int sk_idx = doc.add_sketch_profile(sp, SketchPlane::XY(), "SquareProfile");
+    REQUIRE(sk_idx >= 0);
+    doc.add_extrude(sk_idx, 5.0, false, BooleanMode::New, "Extrude1");
+    REQUIRE(doc.recompute());
+
+    const char* env = std::getenv("ORCA_CAD_PARALLEL");
+    const bool  off = env != nullptr && std::string(env) == "0";
+    CHECK(BOPAlgo_Options::GetParallelMode() == !off);
+}
+
+// Fillets, chamfers, drafts and datums name their faces and edges by index (GeometryEngine::face_by_index, edge_index_of), so a
+// saved project rebuilds on whatever order the booleans return. OCCT's parallel mode must not change that order: the same
+// document is built with the mode off and on, and the faces and edges are compared position by position.
+namespace {
+struct TopoOrder {
+    std::vector<Vec3d> face_centres, edge_mids;
+};
+
+CadDocument face_order_doc()
+{
+    CadDocument doc;
+    SketchProfile sp;
+    sp.points = { Vec2d(0, 0), Vec2d(60, 0), Vec2d(60, 60), Vec2d(0, 60) };
+    sp.closed = true;
+    const int sk = doc.add_sketch_profile(sp, SketchPlane::XY(), "Base");
+    doc.add_extrude(sk, 20.0, false, BooleanMode::New, "Block");
+    doc.add_fillet(1.5, 0, "Edge fillet");                  // by edge index, before the cuts, so it must land on the same edge
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)                           // 16 cylindrical cuts, each one a boolean
+            doc.add_hole(4.0, 10.0, true, 12.0 + 12.0 * i, 12.0 + 12.0 * j, SketchPlane::XY(), "Hole");
+    return doc;
+}
+
+TopoOrder topo_order(const TopoDS_Shape& shape)
+{
+    TopoOrder t;
+    for (const TopoDS_Face& f : GeometryEngine::faces_of(shape))
+        t.face_centres.push_back(GeometryEngine::face_centroid_world(f));
+    for (const TopoDS_Edge& e : GeometryEngine::edges_of(shape)) {
+        const auto pts = GeometryEngine::sample_edge_world(e);
+        t.edge_mids.push_back(pts.empty() ? Vec3d::Zero() : pts[pts.size() / 2]);
+    }
+    return t;
+}
+
+// Position by position, to 1e-6 mm.
+bool same_topo_order(const TopoOrder& a, const TopoOrder& b)
+{
+    if (a.face_centres.size() != b.face_centres.size() || a.edge_mids.size() != b.edge_mids.size())
+        return false;
+    for (size_t i = 0; i < a.face_centres.size(); ++i)
+        if ((a.face_centres[i] - b.face_centres[i]).norm() > 1e-6) return false;
+    for (size_t i = 0; i < a.edge_mids.size(); ++i)
+        if ((a.edge_mids[i] - b.edge_mids[i]).norm() > 1e-6) return false;
+    return true;
+}
+} // namespace
+
+TEST_CASE("CadDocument face and edge order is the same with OCCT parallel mode off and on", "[CadDocument]")
+{
+    {   // the engine sets the mode once per process, on the first recompute: let that happen before the mode is switched by hand
+        CadDocument warm = face_order_doc();
+        REQUIRE(warm.recompute());
+    }
+    const bool before = BOPAlgo_Options::GetParallelMode();
+    struct Restore { bool v; ~Restore() { BOPAlgo_Options::SetParallelMode(v); } } restore{ before };
+
+    BOPAlgo_Options::SetParallelMode(false);
+    CadDocument serial = face_order_doc();
+    REQUIRE(serial.recompute());
+    REQUIRE(serial.bodies.size() == 1);
+    const TopoOrder a = topo_order(serial.bodies[0].shape);
+
+    BOPAlgo_Options::SetParallelMode(true);
+    CadDocument parallel = face_order_doc();
+    REQUIRE(parallel.recompute());
+    REQUIRE(parallel.bodies.size() == 1);
+    const TopoOrder b = topo_order(parallel.bodies[0].shape);
+
+    REQUIRE(a.face_centres.size() == 23);                   // 6 box faces, the fillet, 16 through holes: all the cuts happened
+    CHECK(same_topo_order(a, b));
+    CHECK(GeometryEngine::face_count(serial.bodies[0].shape) == GeometryEngine::face_count(parallel.bodies[0].shape));
+    CHECK(GeometryEngine::edge_count(serial.bodies[0].shape) == GeometryEngine::edge_count(parallel.bodies[0].shape));
 }
 
 TEST_CASE("CadDocument legacy Rectangle sketch still works", "[CadDocument]")
