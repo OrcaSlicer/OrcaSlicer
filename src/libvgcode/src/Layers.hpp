@@ -25,12 +25,16 @@ public:
     bool empty() const { return m_items.empty(); }
     std::size_t count() const { return m_items.size(); }
 
+    // Each layer's time, the start G-code's included: the time the printer takes to reach each layer adds them up.
     std::vector<float> get_times(ETimeMode mode) const;
+    // ORCA: each layer's print time, which leaves out the start G-code, see Item::print_times.
+    std::vector<float> get_print_times(ETimeMode mode) const;
     std::vector<float> get_zs() const;
     
+    // ORCA: the layer's print time, which leaves out the start G-code, see Item::print_times.
     float get_layer_time(ETimeMode mode, std::size_t layer_id) const {
         return (mode < ETimeMode::COUNT&& layer_id < m_items.size()) ?
-            m_items[layer_id].times[static_cast<std::size_t>(mode)] : 0.0f;
+            m_items[layer_id].print_times[static_cast<std::size_t>(mode)] : 0.0f;
     }
     float get_layer_z(std::size_t layer_id) const {
         return (layer_id < m_items.size()) ? m_items[layer_id].z : 0.0f;
@@ -91,6 +95,9 @@ private:
         float z{ 0.0f };
         Range range;
         std::array<float, TIME_MODES_COUNT> times{ 0.0f, 0.0f };
+        // ORCA: times, less those of the moves before the print's first extrusion. Those are the start G-code's: its
+        // homing, bed leveling, waits and purge line share the first layer, and would make it look the slowest.
+        std::array<float, TIME_MODES_COUNT> print_times{ 0.0f, 0.0f };
         // the pauses and custom G-codes on the layer that are not part of a filament change, see update_colorprint_options()
         uint32_t colorprint_options{ 0 };
         bool has_infill{ false };
@@ -113,6 +120,8 @@ private:
     bool m_tool_changed{ false };
     // whether Item::closed was set by the caller, see set_closed_layers()
     bool m_closed_known{ false };
+    // ORCA: whether the print's first extrusion has come, see Item::print_times
+    bool m_printing{ false };
 };
 
 } // namespace libvgcode
