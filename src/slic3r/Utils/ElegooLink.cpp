@@ -17,6 +17,7 @@
 #include <sstream>
 #include <exception>
 #include <boost/format.hpp>
+#include <nlohmann/json.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -880,7 +881,7 @@ namespace Slic3r {
                 if (checkResult(client, error_fn)) {
                     // send print command
                     std::this_thread::sleep_for(std::chrono::seconds(1));
-                    res = print(client, timeLapse, heatedBedLeveling, bedType, upload_filename, error_fn);
+                    res = print(client, timeLapse, heatedBedLeveling, bedType, upload_filename, error_fn, upload_data.extended("slotMap"));
                 }else{
                     res = false;
                 }
@@ -1092,12 +1093,78 @@ namespace Slic3r {
     #endif // WIN32
     }
 
+    std::string ElegooLink::build_start_print_request(const std::string& timeLapse,
+                                                      const std::string& heatedBedLeveling,
+                                                      const std::string& bedType,
+                                                      const std::string& filename,
+                                                      const std::string& uuid_string,
+                                                      const std::string& timestamp,
+                                                      const std::string& slot_map_json,
+                                                      const std::string& mainboard_id)
+    {
+        // The mapping is only sent when the slicer has one, so the command of a print without it is unchanged.
+        const std::string slot_map = slot_map_json.empty() ? std::string() : R"(,
+                                                "slot_map":)" + slot_map_json;
+        return R"({
+                                        "Id":")" + mainboard_id + R"(",
+                                        "Data":{
+                                            "Cmd":)"+std::to_string(ElegooLinkCommand::ELEGOO_START_PRINT)+R"(,
+                                            "Data":{
+                                                "Filename":"/local/)" + filename + R"(",
+                                                "StartLayer":0,
+                                                "Calibration_switch":)" + heatedBedLeveling + R"(,
+                                                "PrintPlatformType":)" + bedType + R"(,
+                                                "Tlp_Switch":)" + timeLapse + slot_map + R"(
+                                            },
+                                            "RequestID":")"+ uuid_string + R"(",
+                                            "MainboardID":")" + mainboard_id + R"(",
+                                            "TimeStamp":)" + timestamp + R"(,
+                                            "From":1
+                                        }
+                                    })";
+    }
+
+    namespace {
+    // The identifier the printer gives for its mainboard, which ElegooSlicer puts in its commands. It comes in
+    // the answer to the attributes request. Empty when the printer does not say.
+    std::string read_mainboard_id(WebSocketClient& client)
+    {
+        try {
+            nlohmann::json request;
+            request["Id"]                  = "";
+            request["Data"]["Cmd"]         = 1;
+            request["Data"]["Data"]        = nlohmann::json::object();
+            request["Data"]["RequestID"]   = to_string(boost::uuids::random_generator()());
+            request["Data"]["MainboardID"] = "";
+            request["Data"]["TimeStamp"]   = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            request["Data"]["From"]        = 1;
+            request["Topic"]               = "";
+            client.send(request.dump());
+
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (std::chrono::steady_clock::now() < deadline) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+                const nlohmann::json message = nlohmann::json::parse(client.receive(static_cast<int>(std::max<long long>(1, left.count()))));
+                if (message.is_object() && message.contains("MainboardID") && message["MainboardID"].is_string()) {
+                    std::string id = message["MainboardID"].get<std::string>();
+                    if (!id.empty() && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) != 0; }))
+                        return id;
+                }
+            }
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(warning) << "ElegooLink: the mainboard id was not read: " << e.what();
+        }
+        return {};
+    }
+    } // namespace
+
     bool ElegooLink::print(WebSocketClient&  client,
                            std::string       timeLapse,
                            std::string       heatedBedLeveling,
                            std::string       bedType,
                            const std::string filename,
-                           ErrorFn           error_fn) const
+                           ErrorFn           error_fn,
+                           const std::string& slot_map_json) const
     {
 
         // convert bedType to 0 or 1, 0 is PTE, 1 is PC
@@ -1118,23 +1185,8 @@ namespace Slic3r {
             auto duration = now.time_since_epoch();
             auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
             std::string timestamp = std::to_string(milliseconds);     
-            std::string jsonString = R"({
-                                        "Id":"",
-                                        "Data":{
-                                            "Cmd":)"+std::to_string(ElegooLinkCommand::ELEGOO_START_PRINT)+R"(,
-                                            "Data":{
-                                                "Filename":"/local/)" + filename + R"(",
-                                                "StartLayer":0,
-                                                "Calibration_switch":)" + heatedBedLeveling + R"(,
-                                                "PrintPlatformType":)" + bedType + R"(,
-                                                "Tlp_Switch":)" + timeLapse + R"(
-                                            },
-                                            "RequestID":")"+ uuid_string + R"(",
-                                            "MainboardID":"",
-                                            "TimeStamp":)" + timestamp + R"(,
-                                            "From":1
-                                        }
-                                    })";
+            std::string jsonString = build_start_print_request(timeLapse, heatedBedLeveling, bedType, filename, uuid_string, timestamp, slot_map_json,
+                                                                  slot_map_json.empty() ? std::string() : read_mainboard_id(client));
                     std::cout << "send: " << jsonString << std::endl;
                     BOOST_LOG_TRIVIAL(info) << "start print, param: " << jsonString;
                     client.send(jsonString);

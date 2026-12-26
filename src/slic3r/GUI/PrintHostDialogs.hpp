@@ -2,6 +2,7 @@
 #define slic3r_PrintHostSendDialog_hpp_
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <cstddef>
 #include <memory>
@@ -12,7 +13,10 @@
 #include <boost/cstdint.hpp>
 #include <boost/filesystem/path.hpp>
 
+#include <wx/choice.h>
 #include <wx/colour.h>
+#include <wx/panel.h>
+#include <wx/stattext.h>
 #include <wx/string.h>
 #include <wx/event.h>
 #include <wx/dialog.h>
@@ -36,6 +40,7 @@ class wxWrapSizer;
 class CheckBox;
 
 namespace Slic3r { namespace GUI { class BitmapComboBox; } }
+namespace Slic3r { struct ElegooCanvasTray; }
 
 namespace Slic3r {
 
@@ -173,6 +178,9 @@ private:
     bool load_user_data(int, std::vector<int>&);
 };
 
+class MaterialItem;
+class ElegooTrayPopup;
+
 class ElegooPrintHostSendDialog : public PrintHostSendDialog
 {
 public:
@@ -183,22 +191,43 @@ public:
                               const wxArrayString&           storage_names,
                               bool                           switch_to_device_tab);
 
+    ~ElegooPrintHostSendDialog() override;
+
     virtual void EndModal(int ret) override;
     int          timeLapse() const { return m_timeLapse; }
     int          heatedBedLeveling() const { return m_heatedBedLeveling; }
     BedType      bedType() const { return m_BedType; }
 
     virtual void                               init() override;
-    virtual std::map<std::string, std::string> extendedInfo() const override
+    virtual std::map<std::string, std::string> extendedInfo() const override;
+
+    // A loaded tray of a CANVAS unit, as the send dialog offers it.
+    struct CanvasTray
     {
-        return {{"bedType", std::to_string(static_cast<int>(m_BedType))},
-                {"timeLapse", std::to_string(m_timeLapse)},
-                {"heatedBedLeveling", std::to_string(m_heatedBedLeveling)}};
-    }
+        int      canvas_id = 0;
+        int      tray_id   = 0;
+        wxColour color;
+        wxString type;
+    };
 
 private:
     BedType appBedType() const;
     void    refresh();
+    void    choose_tray(int filament, int tray);
+    // The parts of the send dialog of a Centauri Carbon, laid out like the send dialog of the Bambu printers.
+    void add_canvas_header(wxBoxSizer* parent);
+    void add_printer_row(wxBoxSizer* parent);
+    void add_filament_mapping(wxBoxSizer* parent);
+    void add_canvas_options(wxBoxSizer* parent);
+    // A row with an on / off switch, as the options of the Bambu send dialog.
+    void add_toggle_row(wxBoxSizer* parent, const wxString& title, bool value, std::function<void(bool)> on_change);
+    // Finds the Centauri Carbons of the network, in the background, and lists them in the printer choice.
+    void start_discovery();
+    void update_upload_button();
+    std::string selected_printer() const;
+    // Shows the CANVAS trays of the printer at `host`, or hides the filament mapping when it has none.
+    void load_trays(const std::string& host);
+    void apply_trays(const std::vector<ElegooCanvasTray>& trays);
 
     const char* CONFIG_KEY_UPLOADANDPRINT    = "elegoolink_upload_and_print";
     const char* CONFIG_KEY_TIMELAPSE         = "elegoolink_timelapse";
@@ -212,6 +241,21 @@ private:
     int     m_timeLapse;
     int     m_heatedBedLeveling;
     BedType m_BedType;
+
+    std::vector<CanvasTray>    m_trays;          // the loaded CANVAS trays the printer reported
+    std::vector<MaterialItem*> m_material_items; // one tile per filament of the plate
+    std::vector<int>           m_filament_ids;   // per tile, the number of the filament in the project
+    std::vector<wxColour>      m_project_colors; // per tile, the color of its filament
+    std::vector<wxString>      m_project_types;  // per tile, the type of its filament
+    std::vector<int>           m_choices;        // per tile, the index in m_trays of its tray
+    int                        m_picking{0};     // the tile whose tray the popup is choosing
+    ElegooTrayPopup*           m_tray_popup{nullptr};
+    wxPanel*                   m_filament_panel{nullptr};
+
+    wxChoice*                          m_printer_choice{nullptr};
+    std::vector<std::string>           m_printer_hosts;     // the host of each entry of the printer choice
+    std::string                        m_configured_host;   // the printer of the printer settings
+    std::shared_ptr<std::atomic<bool>> m_alive{std::make_shared<std::atomic<bool>>(true)};
 };
 
 class CrealityPrintHostSendDialog : public PrintHostSendDialog
