@@ -12,6 +12,9 @@
 #include <vector>
 #include <utility>
 #include "libslic3r/Slicing.hpp"
+#include "libslic3r/SlicingAdaptive.hpp"
+#include "libslic3r/LayerAlignment.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include <cstddef>
 #include <array>
@@ -490,6 +493,10 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
     input_align = std::max(input_align, ImGui::GetCursorPosX());
     ImGui::SetCursorPosX(input_align);
     ImGui::BBLDragFloat("##adaptive_input", &m_adaptive_quality, 0.05f, 0.0f, 0.0f, "%.2f");
+
+    if (imgui.button(_L("Align horizontal surfaces"),
+                     _L("Use the current variable layer heights, or Adaptive at the selected quality if no profile exists.")))
+        wxPostEvent((wxEvtHandler*)canvas.get_wxglcanvas(), Event<float>(EVT_GLCANVAS_ALIGN_LAYER_HEIGHT_PROFILE, m_adaptive_quality));
 
     if (imgui.button(_L_CONTEXT("Smooth", "Mesh action")))
         wxPostEvent((wxEvtHandler*)canvas.get_wxglcanvas(), HeightProfileSmoothEvent(EVT_GLCANVAS_SMOOTH_LAYER_HEIGHT_PROFILE, m_smooth_params));
@@ -1285,22 +1292,104 @@ void GLCanvas3D::LayersEditing::reset_layer_height_profile(GLCanvas3D & canvas)
     canvas.post_event(SimpleEvent(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS));
 }
 
-void GLCanvas3D::LayersEditing::adaptive_layer_height_profile(GLCanvas3D & canvas, float quality_factor)
+void GLCanvas3D::LayersEditing::adaptive_layer_height_profile(GLCanvas3D & canvas, float quality_factor, bool align)
 {
     this->update_slicing_parameters();
     const std::vector<int> object_ids = this->edited_object_ids();
     std::vector<std::vector<double>> profiles;
+    std::vector<SlicingParameters> params;
+    std::vector<LayerAlignment::Surface> surfaces;
+    std::vector<size_t> surface_ends;
+    auto warn = [](const std::string &message) {
+        wxGetApp().plater()->get_notification_manager()->push_notification(
+            NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel, message);
+    };
+    if (align && m_each_separately && object_ids.size() > 1) {
+        warn(_u8L("Turn off Each object separately to align horizontal surfaces across the selection."));
+        return;
+    }
     // The objects that share one profile: all of them by default, but an object that starts its layers
     // elsewhere (a raft of its own, say) keeps its own adaptive profile, as does one too thin for a profile.
     std::vector<size_t> sharing;
     for (size_t i = 0; i < object_ids.size(); ++i) {
         const ModelObject&      model_object       = *m_model->objects[object_ids[i]];
+        if (align && model_object.instances.empty())
+            return;
         const SlicingParameters slicing_parameters = this->slicing_parameters_of(model_object);
+        if (align) {
+            const auto &config = model_object.config.get();
+            const bool precise = config.has("precise_z_height") ? config.opt_bool("precise_z_height") :
+                (m_config->has("precise_z_height") && m_config->opt_bool("precise_z_height"));
+            if (m_config->has("belt_printer") && m_config->opt_bool("belt_printer")) {
+                warn(_u8L("Horizontal alignment is unavailable for belt printers."));
+                return;
+            }
+            if (precise || !model_object.layer_config_ranges.empty() ||
+                std::any_of(model_object.volumes.begin(), model_object.volumes.end(),
+                            [](const ModelVolume *v) { return v->is_negative_volume(); })) {
+                warn(_u8L("Horizontal alignment requires objects without Precise Z height, range modifiers or negative parts. Profiles were left unchanged."));
+                return;
+            }
+            SlicingAdaptive adaptive;
+            adaptive.set_slicing_parameters(slicing_parameters);
+            adaptive.prepare(model_object);
+            append(surfaces, adaptive.horizontal_surfaces());
+            surface_ends.push_back(surfaces.size());
+            const auto &saved_profile = model_object.layer_height_profile;
+            profiles.push_back(saved_profile.empty() ? adaptive.profile(quality_factor) : saved_profile.get());
+            params.push_back(slicing_parameters);
+            continue;
+        }
         profiles.emplace_back(layer_height_profile_adaptive(slicing_parameters, model_object, quality_factor));
         if (profiles.back().size() >= 4 && (i == 0 || this->follows_shown_object(slicing_parameters)))
             sharing.emplace_back(i);
     }
-    if (sharing.size() > 1 && sharing.front() == 0 && !m_each_separately) {
+    if (align) {
+        if (surfaces.empty()) {
+            warn(_u8L("No horizontal surfaces were found above the bed."));
+            return;
+        }
+        std::vector<std::pair<int, int>> events;
+        const auto codes = m_model->get_curr_plate_custom_gcodes();
+        if (!codes.gcodes.empty()) {
+            // The shown object is the tallest in the shared selection.
+            std::vector<double> old;
+            PrintObject::update_layer_height_profile(*m_model_object, params.front(), old);
+            const auto layers = generate_object_layers(params.front(), old, false);
+            for (const auto &code : codes.gcodes) {
+                size_t i = 1;
+                while (i < layers.size() && std::abs(layers[i] - code.print_z) > EPSILON)
+                    i += 2;
+                if (i >= layers.size() || !std::isfinite(code.print_z) ||
+                    std::abs(std::round(1000 * layers[i]) / 1000. - code.print_z) > EPSILON) {
+                    warn(_u8L("A plate event does not match the selected layers. Profiles were left unchanged."));
+                    return;
+                }
+                if (i > 1)
+                    events.emplace_back(int(std::lround(1000 * layers[i - 1])), int(std::lround(1000 * layers[i])));
+            }
+        }
+        const auto plan = align_adaptive_profiles(params, surfaces, profiles, events);
+        if (!plan.error.empty()) {
+            warn(_u8L("Could not align horizontal surfaces. Profiles were left unchanged.") + std::string("\n") + plan.error);
+            return;
+        }
+        if (std::any_of(plan.deviation.begin(), plan.deviation.end(), [](int error) { return error != 0; })) {
+            std::string report = _u8L("Horizontal surfaces (requested and actual Z in mm, error in µm)");
+            if (std::find(plan.shared.begin(), plan.shared.end(), true) != plan.shared.end())
+                report += "\n" + std::string(_u8L("Some heights share a layer boundary. Thin features may disappear."));
+            size_t k = 0;
+            for (size_t i = 0; i < object_ids.size(); ++i) {
+                for (; k < surface_ends[i]; ++k) {
+                    if (plan.deviation[k] == 0)
+                        continue;
+                    report += (boost::format("\n%s  %.3f -> %.3f  (%+d)") % m_model->objects[object_ids[i]]->name %
+                               (surfaces[k].z / 1000.) % (plan.aligned[k] / 1000.) % plan.deviation[k]).str();
+                }
+            }
+            warn(report);
+        }
+    } else if (sharing.size() > 1 && sharing.front() == 0 && !m_each_separately) {
         // One profile for them: the finest layer height any of them asks for at each Z.
         std::vector<std::vector<double>> shared;
         for (size_t i : sharing)
@@ -1309,6 +1398,7 @@ void GLCanvas3D::LayersEditing::adaptive_layer_height_profile(GLCanvas3D & canva
         for (size_t i : sharing)
             profiles[i] = layer_height_profile_fit_to_height(merged, m_model->objects[object_ids[i]]->max_z());
     }
+    wxGetApp().plater()->take_snapshot(align ? "Variable layer height - Align horizontal surfaces" : "Variable layer height - Adaptive");
     this->set_profiles(canvas, object_ids, profiles);
 }
 
@@ -2094,6 +2184,7 @@ wxDEFINE_EVENT(EVT_GLCANVAS_UPDATE, SimpleEvent);
 wxDEFINE_EVENT(EVT_CUSTOMEVT_TICKSCHANGED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_GLCANVAS_RESET_LAYER_HEIGHT_PROFILE, SimpleEvent);
 wxDEFINE_EVENT(EVT_GLCANVAS_ADAPTIVE_LAYER_HEIGHT_PROFILE, Event<float>);
+wxDEFINE_EVENT(EVT_GLCANVAS_ALIGN_LAYER_HEIGHT_PROFILE, Event<float>);
 wxDEFINE_EVENT(EVT_GLCANVAS_SMOOTH_LAYER_HEIGHT_PROFILE, HeightProfileSmoothEvent);
 wxDEFINE_EVENT(EVT_GLCANVAS_PRINTABLE, SimpleEvent);
 
@@ -2924,12 +3015,11 @@ void GLCanvas3D::reset_layer_height_profile()
     m_dirty = true;
 }
 
-void GLCanvas3D::adaptive_layer_height_profile(float quality_factor)
+void GLCanvas3D::adaptive_layer_height_profile(float quality_factor, bool align)
 {
     if (!_select_layers_editing_object())
         return;
-    wxGetApp().plater()->take_snapshot("Variable layer height - Adaptive");
-    m_layers_editing.adaptive_layer_height_profile(*this, quality_factor);
+    m_layers_editing.adaptive_layer_height_profile(*this, quality_factor, align);
     m_layers_editing.state = LayersEditing::Completed;
     m_dirty = true;
 }

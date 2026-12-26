@@ -516,6 +516,8 @@ set(lisbslic3r_sources
     SlicesToTriangleMesh.hpp
     SlicingAdaptive.cpp
     SlicingAdaptive.hpp
+    LayerAlignment.cpp
+    LayerAlignment.hpp
     Slicing.cpp
     Slicing.hpp
     SourceDateEpoch.cpp
