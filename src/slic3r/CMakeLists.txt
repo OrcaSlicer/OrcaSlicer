@@ -824,6 +824,8 @@ set(SLIC3R_GUI_SOURCES
     plugin/host/PluginHost.hpp
     plugin/host/PluginHostBindings.hpp
     plugin/host/PluginHostApp.cpp
+    plugin/host/PluginHostLayout.cpp
+    plugin/host/PluginHostLayout.hpp
     plugin/host/PluginHostGeometry.cpp
     plugin/host/PluginHostMesh.cpp
     plugin/host/PluginHostMesh.hpp

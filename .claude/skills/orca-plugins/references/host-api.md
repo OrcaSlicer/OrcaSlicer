@@ -17,7 +17,7 @@ contract, and the source is `src/slic3r/plugin/host/PluginHost*.cpp`.
 
 | Name | Notes |
 | --- | --- |
-| `plater()` | The live `Plater`: `model()`, `is_project_dirty()`, `is_presets_dirty()`, `inside_snapshot_capture()`, `project_path()`, `export_3mf_copy(path)`. Raises before the main window exists. |
+| `plater()` | The live `Plater`: `model()`, `is_project_dirty()`, `is_presets_dirty()`, `inside_snapshot_capture()`, `project_path()`, `export_3mf_copy(path)`, `project_revision()`, `plates()`, `begin_layout_edit()` (see below). Raises before the main window exists. |
 | `model()` | The live project `Model` (same object as `plater().model()`). |
 | `preset_bundle()` | The live `PresetBundle`. Raises while presets are still loading. |
 | `app_info()` | dict: version, build, mode, language, app_config_version, stealth_mode, is_signed_in, is_bambu_signed_in, network_plugin_version, network_plugin_error. UI thread only. |
@@ -26,6 +26,56 @@ contract, and the source is `src/slic3r/plugin/host/PluginHost*.cpp`.
 
 Several accessors are UI-thread only and raise `RuntimeError` elsewhere. The Script worker is not
 the UI thread.
+
+## Editing the plate layout in place
+
+`Plater.plates()`, `project_revision()` and `begin_layout_edit()` work from any thread; they run
+their part on the UI thread.
+
+```python
+plater = orca.host.plater()
+plates = plater.plates()
+tx = plater.begin_layout_edit("Arrange by colour")
+for item in plates[0]["instances"]:
+    tx.set_instance_transform(item["object_id"], item["instance_id"], offset=(20, 40, 0), drop_to_bed=True)
+tx.add_instance(plates[0]["instances"][0]["object_id"], offset=(60, 40, 0))
+result = tx.commit()          # LayoutEditResult; one undo step, one refresh
+```
+
+- `project_revision()` is a counter that advances with every change to the project. Equal values
+  mean an unchanged project.
+- `plates()` returns plain dicts: `index`, `name`, `current`, `locked`, `origin` (x, y, z),
+  `size` (width, depth), `bounding_box`, `shape` (bed outline), `print_sequence` (`"by layer"` or
+  `"by object"`), `wipe_tower` ((x, y) or None) and `instances`, each with `object_index`,
+  `instance_index`, `object_id` and `instance_id`. Positions are world mm, and the plates sit
+  side by side in one world space. In the G-code viewer the list is empty.
+- `begin_layout_edit(label="Plugin Layout Edit", expected_revision=None)` returns a
+  `LayoutTransaction`. It names the undo step `label` and expects `expected_revision`, which
+  defaults to the current `project_revision()`.
+- `LayoutTransaction` only stages. Instances are named by `ModelObject.id()` and
+  `ModelInstance.id()`, which stay valid when indices shift.
+  - `set_instance_transform(object_id, instance_id, *, matrix=None, offset=None, rotation=None,
+    scaling_factor=None, mirror=None, drop_to_bed=False)` takes either a 4x4 affine `matrix` (a
+    list of rows, tuple or numpy array, kept as given, skew included) or components, which replace
+    only themselves.
+  - `set_instance_printable(object_id, instance_id, printable)`.
+  - `add_instance(object_id, *, source_instance_id=0, matrix=None, offset=None, rotation=None,
+    scaling_factor=None, mirror=None, printable=None, drop_to_bed=False)` copies
+    `source_instance_id`, or the object's first instance when it is 0. The copy is taken from the
+    source as it was before the batch.
+  - Staging raises `ValueError` for a bad value, a second transform or printable flag for one
+    instance, or an id that is not positive.
+- `commit()` checks everything before it changes anything. It raises `RuntimeError` when the
+  project changed since `expected_revision`, or while it is busy: a project loading, a slice, an
+  arrangement or another job, an open gizmo, or the G-code viewer. It also raises `RuntimeError`
+  when an edit would move an instance on a locked plate or place one into a locked plate, and on a
+  second commit. It raises `ValueError` for an object or instance that no longer exists.
+- When every check passes, `commit()` applies the whole batch as one undo step with one refresh of
+  the plates, object list and 3D view. It fires `LifecycleEvent.ObjectTransformed` with msg
+  `"layout"`. It never adds plates.
+- `LayoutEditResult` has `moved_instances` and `updated_printable` (lists of
+  `(object_id, instance_id)`), `added_instances` (dicts of `object_id`, `instance_id`,
+  `object_index`, `instance_index`) and `project_revision`, the revision after the commit.
 
 ## orca.host.ui - native dialogs and HTML windows
 
