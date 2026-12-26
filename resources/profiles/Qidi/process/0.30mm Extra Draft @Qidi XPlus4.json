@@ -66,7 +66,6 @@
 	"support_base_pattern": "rectilinear",
 	"support_base_pattern_spacing": "2.5",
 	"support_threshold_angle": "40",
-	"support_object_xy_distance": "50%",
 	"tree_support_branch_angle": "40",
 	"tree_support_wall_count": "0",
 	"detect_thin_wall": "1",

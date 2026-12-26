@@ -162,7 +162,7 @@ filename rules are in [naming.md](references/naming.md).
 | Symptom | Start here |
 | --- | --- |
 | A vendor disappears | the app's log or the `validate_system` log; [failure scopes](references/vendor-bundle.md#failure-scopes) |
-| A setting has no effect | key spelling or a legacy name (`PrintConfigDef::handle_legacy`), value type, or a config key placed on a `machine_model` |
+| A setting has no effect | key spelling or a legacy name (`PrintConfigDef::handle_legacy`), a percentage in one of the seven keys the loader erases on a `%`, value type, or a config key placed on a `machine_model` |
 | A preset exists but is not selectable | index registration, `instantiation`, whether it is installed (chosen in the setup wizard, or listed in the model's `default_materials`), compatibility |
 | A filament is missing, duplicated, or matches the wrong spool | [compatibility and alias shadowing](references/filament-profiles.md#compatible_printers), [ids](references/ids.md) |
 | Presets differ only by colour, or an all-printer library preset lacks `@System` | [colour is a runtime property](references/filament-profiles.md#colour-is-a-runtime-property) |

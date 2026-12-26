@@ -65,9 +65,6 @@
 	"support_top_z_distance": "0.25",
 	"support_line_width": "0.5",
 	"support_interface_spacing": "0.25",
-	"support_interface_speed": [
-		"75%"
-	],
 	"support_speed": [
 		"80"
 	],

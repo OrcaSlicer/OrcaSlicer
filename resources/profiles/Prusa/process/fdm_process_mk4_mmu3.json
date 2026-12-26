@@ -31,7 +31,6 @@
 	"support_interface_bottom_layers": "0",
 	"support_base_pattern_spacing": "2",
 	"support_threshold_angle": "40",
-	"support_object_xy_distance": "80%",
 	"initial_layer_speed": [
 		"40"
 	],

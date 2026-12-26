@@ -8,7 +8,6 @@
 	"overhang_2_4_speed": "40",
 	"top_surface_acceleration": "2000",
 	"support_speed": "100",
-	"support_interface_speed": "55%",
 	"travel_speed": "350",
 	"travel_acceleration": "7000",
 	"default_acceleration": "3000",
