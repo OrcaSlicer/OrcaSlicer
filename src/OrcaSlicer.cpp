@@ -155,6 +155,10 @@
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Jobs/SendJob.hpp"
+#include "slic3r/GUI/PostProcessor.hpp"
+#include "slic3r/plugin/PluginManager.hpp"
+#include "slic3r/plugin/PythonInterpreter.hpp"
+#include "slic3r/plugin/PythonPluginInterface.hpp"
 #include <boost/nowide/convert.hpp>
 #include <stdio.h>
 
@@ -563,6 +567,69 @@ static void cli_report_config_substitutions(const std::string &file, const Confi
                            nlohmann::json{{"file", file}, {"key", subst.opt_def->opt_key},
                                           {"old_value", subst.old_value}, {"new_value", new_value}});
     }
+}
+
+// --enable-plugins: loads the plugins the GUI loads at startup. Discovery scans {data_dir}/orca_plugins
+// and the cloud folder of the user the app config names, then every package marked enabled loads.
+// No GUI runs, so a permission request that needs a prompt is denied and fails that package's load.
+// Returns false only when the plugin system cannot start; a package that fails to load is reported
+// on stderr and fails the run only when the config names one of its capabilities.
+static bool cli_load_plugins(std::string &error)
+{
+    PluginManager &plugin_mgr = PluginManager::instance();
+    plugin_mgr.set_headless(true);
+    if (!plugin_mgr.initialize()) {
+        error = "Failed to start the Python interpreter for plugins: " + PythonInterpreter::instance().last_error();
+        return false;
+    }
+
+    AppConfig app_config;
+    if (app_config.load_if_exists().empty()) {
+        const std::string preset_folder = app_config.get("preset_folder");
+        if (!preset_folder.empty())
+            plugin_mgr.set_cloud_user(preset_folder);
+    }
+
+    plugin_mgr.discover_plugins(/*async=*/false, /*clear=*/true);
+    if (const std::string discovery_error = plugin_mgr.get_discovery_error(); !discovery_error.empty())
+        boost::nowide::cerr << "warning: " << discovery_error << std::endl;
+
+    const std::vector<std::string> plugin_keys = plugin_mgr.get_enabled_plugin_keys();
+    for (const std::string &plugin_key : plugin_keys)
+        plugin_mgr.load_plugin(plugin_key);
+    plugin_mgr.wait_for_all_plugin_loads();
+
+    for (const std::string &plugin_key : plugin_keys) {
+        if (plugin_mgr.is_plugin_loaded(plugin_key))
+            BOOST_LOG_TRIVIAL(info) << "Loaded plugin " << plugin_key;
+        else
+            boost::nowide::cerr << "warning: plugin " << plugin_key << " did not load: " << plugin_mgr.get_plugin_load_error(plugin_key)
+                                << std::endl;
+    }
+    return true;
+}
+
+// The first slicing_pipeline_plugin capability that resolves, as execute_capabilities_from_refs
+// resolves it, to no loaded and enabled capability. Print::process() and the G-code post-processing
+// step skip such a capability, so the CLI refuses to slice without it.
+static std::optional<std::string> cli_unavailable_pipeline_plugin(const DynamicPrintConfig &config)
+{
+    const auto *capabilities = config.option<ConfigOptionStrings>("slicing_pipeline_plugin");
+    if (capabilities == nullptr)
+        return std::nullopt;
+    for (const std::string &capability : capabilities->values) {
+        if (capability.empty())
+            continue;
+        bool by_name = false;
+        const std::optional<PluginCapabilityRef> ref = resolve_configured_capability_ref(
+            capability, config.option<ConfigOptionStrings>("plugins"), PluginCapabilityType::SlicingPipeline, by_name);
+        const bool available = ref && PluginManager::instance().get_plugin_capability(
+                                          {PluginCapabilityType::SlicingPipeline, ref->capability_name, ref->uuid.empty() ? ref->name : ref->uuid},
+                                          /*only_enabled=*/true);
+        if (!available)
+            return capability;
+    }
+    return std::nullopt;
 }
 
 void record_exit_reson(std::string outputdir, int code, int plate_id, std::string error_message, sliced_info_t& sliced_info, std::map<std::string, std::string> key_values = std::map<std::string, std::string>())
@@ -1623,6 +1690,36 @@ int CLI::run(int argc, char **argv)
 
     global_begin_time = (long long)Slic3r::Utils::get_current_time_utc();
     BOOST_LOG_TRIVIAL(warning) << boost::format("cli mode, Current OrcaSlicer Version %1%")%SoftFever_VERSION;
+
+    const bool enable_plugins = m_config.opt_bool("enable_plugins");
+    // Shut the plugins and Python down on every return from run(), as GUI_App does on exit.
+    // Python finalized from its static destructor, after other statics are gone, corrupts the heap.
+    ScopeGuard plugin_shutdown(enable_plugins ? ScopeGuard::Closure([] {
+        PluginManager::instance().shutdown();
+        PythonInterpreter::instance().shutdown();
+    }) : ScopeGuard::Closure());
+    if (enable_plugins) {
+        // Without --datadir, data_dir() is empty, and discovery would load plugins from the working folder.
+        // Cached slicing data skips the object steps, so their plugins would not run.
+        std::string conflict;
+        if (data_dir().empty())
+            conflict = "--enable-plugins needs --datadir";
+        else if (std::find(m_actions.begin(), m_actions.end(), "load_slicedata") != m_actions.end())
+            conflict = "--enable-plugins cannot be combined with --load-slicedata";
+        if (!conflict.empty()) {
+            boost::nowide::cerr << conflict << std::endl;
+            record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
+            flush_and_exit(CLI_INVALID_PARAMS);
+        }
+        std::string plugin_error;
+        if (!cli_load_plugins(plugin_error)) {
+            boost::nowide::cerr << plugin_error << std::endl;
+            record_exit_reson(outfile_dir, CLI_ENVIRONMENT_ERROR, 0, plugin_error, sliced_info);
+            flush_and_exit(CLI_ENVIRONMENT_ERROR);
+        }
+    }
+    // Without --enable-plugins, each capability that slicing_pipeline_plugin names is reported once.
+    std::set<std::string> plugins_reported_not_run;
 
     //BBS: add plate data related logic
     PlateDataPtrs plate_data_src;
@@ -6555,6 +6652,8 @@ int CLI::run(int argc, char **argv)
             no_check = m_config.opt_bool(opt_key);
         }else if(opt_key=="strict"){
             //already read into sliced_info at the start of run()
+        } else if (opt_key == "enable_plugins") {
+            //plugins already loaded at the start of run()
         //} else if (opt_key == "export_gcode" || opt_key == "export_sla" || opt_key == "slice") {
         } else if (opt_key == "normative_check") {
             //already processed before
@@ -7224,6 +7323,27 @@ int CLI::run(int argc, char **argv)
                                 print->set_status_callback(default_status_callback);
 #endif
 
+                                if (printer_technology == ptFFF) {
+                                    const auto *pipeline_plugins = print_fff->full_print_config().option<ConfigOptionStrings>("slicing_pipeline_plugin");
+                                    if (pipeline_plugins != nullptr && enable_plugins) {
+                                        if (const std::optional<std::string> unavailable = cli_unavailable_pipeline_plugin(print_fff->full_print_config())) {
+                                            const std::string message = "plate " + std::to_string(index + 1) + ": slicing pipeline plugin '" + *unavailable +
+                                                                        "' is not loaded";
+                                            boost::nowide::cerr << message << std::endl;
+                                            record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index + 1, message, sliced_info);
+                                            flush_and_exit(CLI_SLICING_ERROR);
+                                        }
+                                    } else if (pipeline_plugins != nullptr) {
+                                        for (const std::string &capability : pipeline_plugins->values) {
+                                            if (capability.empty() || !plugins_reported_not_run.insert(capability).second)
+                                                continue;
+                                            boost::nowide::cerr << "warning: slicing pipeline plugin '" << capability
+                                                                << "' does not run without --enable-plugins" << std::endl;
+                                            cli_record_warning(sliced_info, "slicing_pipeline_plugin_not_run", nlohmann::json{{"capability", capability}});
+                                        }
+                                    }
+                                }
+
                                 //update information for brim
                                 const PrintConfig& print_config = print_fff->config();
                                 Model::setExtruderParams(m_print_config, filament_count);
@@ -7329,6 +7449,9 @@ int CLI::run(int argc, char **argv)
                                     BOOST_LOG_TRIVIAL(info) << "process finished, will export gcode temporarily to " << outfile << std::endl;
                                     temp_time = (long long)Slic3r::Utils::get_current_time_utc();
                                     outfile = print_fff->export_gcode(outfile, gcode_result, nullptr);
+                                    // The GUI runs this step when it exports the G-code; here the exported file is the output.
+                                    if (enable_plugins)
+                                        run_post_process_plugins(outfile, print_fff->full_print_config());
                                     time_using_cache = time_using_cache + ((long long)Slic3r::Utils::get_current_time_utc() - temp_time);
                                     BOOST_LOG_TRIVIAL(info) << "export_gcode finished: time_using_cache update to " << time_using_cache << " secs.";
                                     if (gcode_result && gcode_result->gcode_check_result.error_code) {

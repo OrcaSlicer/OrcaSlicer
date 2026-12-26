@@ -122,6 +122,8 @@ relative to this skill. Commands run from the repository root.
     stylesheet. Use the `--orca-*` theme variables for colors.
 13. **Test inside the app.** `--run file.py` runs a plain *script* (the `orca.host` APIs work) but
     it is not a plugin: `@orca.plugin` and `register_capability` raise outside plugin discovery.
+    To run a slicing pipeline plugin without the GUI, use `--slice` with `--enable-plugins`
+    (see [testing.md](references/testing.md)).
 
 ## Where the truth lives
 

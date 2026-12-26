@@ -35,6 +35,11 @@ inline bool run_post_process_scripts(std::string& src_path, const DynamicPrintCo
     return run_post_process_scripts(src_path, false, "File", src_path_name, config);
 }
 
+// Run only the slicing-pipeline plugins' Step.psGCodePostProcess seam on `gcode_path`, in place, as a "File"
+// export. No "post_process" script runs. The command-line slicer calls it for --enable-plugins. A plugin failure
+// throws Slic3r::RuntimeError.
+extern void run_post_process_plugins(const std::string& gcode_path, const DynamicPrintConfig& config);
+
 // BBS
 extern void gcode_add_line_number(const std::string& path, const DynamicPrintConfig& config);
 } // namespace Slic3r

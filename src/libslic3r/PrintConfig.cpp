@@ -14318,6 +14318,19 @@ CLIActionsConfigDef::CLIActionsConfigDef()
                      "the support check.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    // --enable-plugins loads the plugins the GUI loads at startup, so a command-line slice runs the
+    // slicing pipeline plugins the loaded presets or 3MF name. Off by default: without it the CLI
+    // starts no Python.
+    def = this->add("enable_plugins", coBool);
+    def->label = L("Enable plugins");
+    def->tooltip = L("Load the enabled plugins from the orca_plugins folder of the data directory, as the GUI does, "
+                     "and run the slicing pipeline plugins that the slicing_pipeline_plugin setting names, the G-code "
+                     "post-processing step included. A plugin has only the permissions already saved for it: a "
+                     "request that needs a prompt is denied. The run ends non-zero when a named plugin is not loaded, "
+                     "when a plugin returns FatalError or raises an exception, and when the G-code post-processing "
+                     "step returns RecoverableError. Needs --datadir, and cannot be combined with --load-slicedata.");
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("normative_check", coBool);
     def->label = L("Normative check");
     def->tooltip = L("Check the normative items.");
