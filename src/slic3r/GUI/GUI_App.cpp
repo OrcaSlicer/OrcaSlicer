@@ -9813,10 +9813,49 @@ int GUI_App::input_idle_ms() const
     return int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_last_input).count());
 }
 
+#ifdef _WIN32
+// After touch input the cursor can stay hidden over every Orca window while it is visible elsewhere
+// (OrcaSlicer#7276). Moving the mouse over an embedded WebView2 page brings it back, so the cursor
+// display count is below zero for the shared input queue and only WebView2 raises it again, on its
+// own mouse input. Neither Orca nor wxWidgets (apart from wxDragImage) calls ShowCursor, which points
+// at WebView2's touch handling. Rebalance the count on real mouse motion.
+// Left alone: CURSOR_SUPPRESSED, Windows' own touch hiding, which clears itself, and a captured mouse,
+// since wxDragImage hides the cursor for the length of a drag and shows it again in EndDrag.
+static void restore_cursor_display_count()
+{
+    if (::GetCapture() != nullptr)
+        return;
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!::GetCursorInfo(&ci) || (ci.flags & (CURSOR_SHOWING | CURSOR_SUPPRESSED)) != 0)
+        return;
+    int iterations = 0;
+    while (iterations < 16) { // bounded, the count should only ever be a few below zero
+        ++iterations;
+        if (::ShowCursor(TRUE) >= 0)
+            break;
+    }
+    BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ": restored the cursor hidden by a negative display count in " << iterations << " step(s)";
+}
+#endif
+
 // Every wxCommandEvent claims the user-input category, so only real mouse and key events count,
 // plus main window resizes, since a border drag produces no mouse events.
 int GUI_App::FilterEvent(wxEvent& event)
 {
+#ifdef _WIN32
+    if (event.GetEventType() == wxEVT_MOTION) {
+        // Mouse messages synthesized from touch or pen carry this signature. Only a real mouse or
+        // touchpad should bring the cursor back.
+        const bool from_touch = (::GetMessageExtraInfo() & 0xFFFFFF80) == 0xFF515700;
+        static std::chrono::steady_clock::time_point last_check;
+        const auto now = std::chrono::steady_clock::now();
+        if (!from_touch && now - last_check > std::chrono::milliseconds(50)) {
+            last_check = now;
+            restore_cursor_display_count();
+        }
+    }
+#endif
     if ((!event.IsCommandEvent() && (event.GetEventCategory() & wxEVT_CATEGORY_USER_INPUT)) ||
         (event.GetEventType() == wxEVT_SIZE && event.GetEventObject() == mainframe))
         m_last_input = std::chrono::steady_clock::now();
