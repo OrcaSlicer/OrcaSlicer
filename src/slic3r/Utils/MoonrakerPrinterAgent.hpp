@@ -159,9 +159,12 @@ protected:
     // Reads the filament slots from a lane_data answer alone. False, with no lane extruders kept, when no lane there holds
     // filament.
     bool apply_lane_filament_info(const nlohmann::json& lane_data);
-    // GETs the lane_data database item, giving up once `cancelled` returns true; null when the request failed, as on a
-    // printer without AFC
-    nlohmann::json fetch_lane_data(const std::string& base_url, const std::string& api_key, const std::function<bool()>& cancelled) const;
+    // GETs the lane_data database item, giving up once `cancelled` returns true. `lane_data` is null when the printer has
+    // none, as without AFC; false, also with null, when it could not be read.
+    bool fetch_lane_data(const std::string&           base_url,
+                         const std::string&           api_key,
+                         const std::function<bool()>& cancelled,
+                         nlohmann::json&              lane_data) const;
 
     struct MoonrakerDeviceInfo
     {
@@ -189,6 +192,7 @@ protected:
         std::chrono::milliseconds heartbeat{std::chrono::seconds(10)};      // Silence before the cached status is sent again
         std::chrono::milliseconds reconnect_delay{std::chrono::seconds(1)}; // First wait, doubling per consecutive failure up to 32x
         std::chrono::milliseconds storage_check{std::chrono::seconds(30)};  // How often the free space of the gcodes root is re-read
+        std::chrono::milliseconds filament_retry{std::chrono::seconds(10)}; // Wait before a failed lane_data read is tried again
     } ws_timings;
 
     // Tray data for AMS payload building
@@ -299,12 +303,14 @@ protected:
     // Map filament type to OrcaFilamentLibrary preset ID for AMS sync compatibility
     static std::string map_filament_type_to_generic_id(const std::string& filament_type);
 
-    // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true
+    // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true. `http_status`, when
+    // given, is set to the status of the answer, or 0 without one.
     bool get_json(const std::string&           url,
                   const std::string&           api_key,
                   const std::function<bool()>& cancelled,
                   nlohmann::json&              json,
-                  std::string&                 error) const;
+                  std::string&                 error,
+                  unsigned*                    http_status = nullptr) const;
 
 private:
     int handle_request(const std::string& dev_id, const std::string& json_str);
@@ -377,9 +383,9 @@ private:
     OnServerErrFn        on_server_err_fn;
 
     // Reads lane_data on the stream thread, then has the live agent re-read its filament info with it on the UI thread,
-    // where the Device tab reads it
-    void refresh_filaments_on_main(const std::string& dev_id, const std::string& base_url, const std::string& api_key);
-    bool filaments_changed = false; // a status update changed a filament object; stream thread only
+    // where the Device tab reads it. False when lane_data could not be read, which leaves the filament info as it is.
+    bool refresh_filaments_on_main(const std::string& dev_id, const std::string& base_url, const std::string& api_key);
+    bool filaments_changed = false; // a filament object changed and is not re-read yet; stream thread only
     // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
     // job_estimated_time; false when its metadata could not be read
     bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key);

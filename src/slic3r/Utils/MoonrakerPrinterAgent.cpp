@@ -1148,24 +1148,30 @@ static int lane_data_index(const nlohmann::json& lane, const char* key)
     }
 }
 
-nlohmann::json MoonrakerPrinterAgent::fetch_lane_data(const std::string&           base_url,
-                                                      const std::string&           api_key,
-                                                      const std::function<bool()>& cancelled) const
+bool MoonrakerPrinterAgent::fetch_lane_data(const std::string&           base_url,
+                                            const std::string&           api_key,
+                                            const std::function<bool()>& cancelled,
+                                            nlohmann::json&              lane_data) const
 {
-    nlohmann::json json;
-    std::string    error;
-    if (!get_json(join_url(base_url, "/server/database/item?namespace=lane_data"), api_key, cancelled, json, error)) {
-        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::fetch_lane_data: Failed to fetch lane data: " << error;
-        return nullptr;
+    std::string error;
+    unsigned    http_status = 0;
+    if (get_json(join_url(base_url, "/server/database/item?namespace=lane_data"), api_key, cancelled, lane_data, error, &http_status)) {
+        return true;
     }
-    return json;
+    lane_data = nullptr;
+    // Moonraker's answer when nothing has written lanes
+    if (http_status == 404) {
+        return true;
+    }
+    BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::fetch_lane_data: Failed to fetch lane data: " << error;
+    return false;
 }
 
 // Fetch filament info from moonraker database
 bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
-    const nlohmann::json json = fetch_lane_data(device_info.base_url, device_info.api_key, {});
-    if (json.is_null()) {
+    nlohmann::json json;
+    if (!fetch_lane_data(device_info.base_url, device_info.api_key, {}, json) || json.is_null()) {
         return false;
     }
     const auto* bundle = GUI::wxGetApp().preset_bundle;
@@ -1576,11 +1582,13 @@ bool MoonrakerPrinterAgent::get_json(const std::string&           url,
                                      const std::string&           api_key,
                                      const std::function<bool()>& cancelled,
                                      nlohmann::json&              json,
-                                     std::string&                 error) const
+                                     std::string&                 error,
+                                     unsigned*                    http_status) const
 {
     std::string response_body;
     bool        success = false;
     std::string http_error;
+    unsigned    answer_status = 0;
 
     auto http = Http::get(url);
     if (!api_key.empty()) {
@@ -1590,6 +1598,7 @@ bool MoonrakerPrinterAgent::get_json(const std::string&           url,
         .timeout_max(10)
         .on_progress(cancel_when(cancelled))
         .on_complete([&](std::string body, unsigned status) {
+            answer_status = status;
             if (status == 200) {
                 response_body = body;
                 success       = true;
@@ -1598,13 +1607,17 @@ bool MoonrakerPrinterAgent::get_json(const std::string&           url,
             }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
-            http_error = err;
+            answer_status = status;
+            http_error    = err;
             if (status > 0) {
                 http_error += " (HTTP " + std::to_string(status) + ")";
             }
         })
         .perform_sync();
 
+    if (http_status != nullptr) {
+        *http_status = answer_status;
+    }
     if (!success) {
         error = http_error.empty() ? "Connection failed" : http_error;
         return false;
@@ -1996,6 +2009,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
 
     // Reconnection logic
     ws_reconnect_requested.store(false); // Reset reconnect flag
+    filaments_changed = false;           // A change left from the printer connected before
     int retry_count = 0;
 
     // Runs one connection over a plain or TLS stream, and returns whether it was lost rather than closed cleanly
@@ -2171,6 +2185,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 refresh_storage(base_url, api_key);
             }
             auto last_storage_check = std::chrono::steady_clock::now();
+            std::chrono::steady_clock::time_point next_filament_read{};
 
             nlohmann::json subscribe;
             subscribe["jsonrpc"]   = "2.0";
@@ -2207,9 +2222,12 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 retry_count = 0;
                 handle_ws_message(dev_id, beast::buffers_to_string(buffer.data()));
                 follow_job_thumbnail(base_url, api_key);
-                if (filaments_changed) {
-                    filaments_changed = false;
-                    refresh_filaments_on_main(dev_id, base_url, api_key);
+                // A failed read is tried again with a later message, so the change is not lost
+                if (filaments_changed && last_message >= next_filament_read) {
+                    filaments_changed = !refresh_filaments_on_main(dev_id, base_url, api_key);
+                    if (filaments_changed) {
+                        next_filament_read = std::chrono::steady_clock::now() + timings.filament_retry;
+                    }
                 }
                 for (nlohmann::json& request : take_ws_requests()) {
                     request["jsonrpc"]        = "2.0";
@@ -2626,7 +2644,7 @@ nlohmann::json MoonrakerPrinterAgent::cached_objects(const std::set<std::string>
     return pick_objects(status_cache, available_objects, names);
 }
 
-void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& dev_id, const std::string& base_url, const std::string& api_key)
+bool MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& dev_id, const std::string& base_url, const std::string& api_key)
 {
     QueueOnMainFn queue_fn;
     {
@@ -2634,12 +2652,13 @@ void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& dev_id,
         queue_fn = queue_on_main_fn;
     }
     if (!queue_fn) {
-        return;
+        return true;
     }
-    // Read here, so the UI thread never waits for the printer. A printer fed by AFC lists its lanes in lane_data.
-    nlohmann::json lane_data = fetch_lane_data(base_url, api_key, [this] { return ws_stop.load(); });
-    if (ws_stop.load()) {
-        return;
+    // Read here, so the UI thread never waits for the printer. A printer fed by AFC lists its lanes in lane_data, so
+    // without an answer its toolheads' own trays must not replace them.
+    nlohmann::json lane_data;
+    if (!fetch_lane_data(base_url, api_key, [this] { return ws_stop.load(); }, lane_data) || ws_stop.load()) {
+        return false;
     }
     // Only compared, never used: this agent may be gone when the task runs
     const IPrinterAgent* self = this;
@@ -2653,6 +2672,7 @@ void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& dev_id,
             }
         }
     });
+    return true;
 }
 
 int MoonrakerPrinterAgent::speed_percent_for_level(int level)

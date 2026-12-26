@@ -361,6 +361,13 @@ public:
         m_stall_lane_data = true;
     }
 
+    // Answers the lane_data requests with a server error while set.
+    void fail_lane_data(bool fail)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_fail_lane_data = fail;
+    }
+
     int lane_requests()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -610,7 +617,9 @@ private:
             }
         } else if (request.target() == "/server/database/item?namespace=lane_data") {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (!m_lane_data.is_null()) {
+            if (m_fail_lane_data) {
+                response.result(http::status::internal_server_error);
+            } else if (!m_lane_data.is_null()) {
                 response.result(http::status::ok);
                 response.body() = LaneDataAgent::lane_data(m_lane_data).dump();
             }
@@ -756,6 +765,7 @@ private:
     nlohmann::json m_stream_status = {{"print_stats", {{"state", "standby"}}}};
     nlohmann::json m_lane_data;
     bool m_stall_lane_data = false;
+    bool m_fail_lane_data  = false;
     int m_lane_requests    = 0;
     std::string m_upload;
     std::string m_upload_reply = "{}";
@@ -2013,6 +2023,33 @@ TEST_CASE("The status stream stops while it reads lane_data", "[MoonrakerPrinter
     CHECK(stopped.wait_for(3s) == std::future_status::ready);
     printer.release();
     stopped.wait();
+}
+
+TEST_CASE("The trays are left as they are until lane_data can be read", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    FakePrinter printer(Behavior::Chatters);
+    printer.set_stream_status({{"print_task_config", {{"filament_exist", {true}}}}});
+    printer.fail_lane_data(true);
+
+    FilamentAgent agent("");
+    agent.ws_timings.filament_retry = 50ms;
+    std::promise<void> queued;
+    std::atomic<int>   tasks{0};
+    agent.set_queue_on_main_fn([&](std::function<void()>) {
+        if (tasks++ == 0)
+            queued.set_value();
+    });
+    agent.start_status_stream("printer", printer.base_url(), "");
+
+    // The change is not lost: the read is tried again, and nothing reaches the UI thread meanwhile
+    REQUIRE(printer.wait_for_lane_requests(2));
+    CHECK(tasks.load() == 0);
+    // A printer without lane_data answers 404, which is an answer: the trays are re-read
+    printer.fail_lane_data(false);
+    CHECK(queued.get_future().wait_for(10s) == std::future_status::ready);
+
+    printer.release();
+    agent.stop_status_stream();
 }
 
 TEST_CASE("Lanes describe the printer's filament only while one holds filament", "[MoonrakerPrinterAgent][LaneData]")

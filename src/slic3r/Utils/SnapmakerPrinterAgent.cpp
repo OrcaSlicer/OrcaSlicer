@@ -312,7 +312,9 @@ bool SnapmakerPrinterAgent::fetch_filament_info(std::string /*dev_id*/, Filament
 {
     // A printer fed by AFC lists its lanes in lane_data. With no filament in them, the stock status below may still
     // know the spool of each toolhead.
-    if (apply_lane_filament_info(fetch_lane_data(device_info.base_url, device_info.api_key, {})))
+    nlohmann::json lane_data;
+    fetch_lane_data(device_info.base_url, device_info.api_key, {}, lane_data);
+    if (apply_lane_filament_info(lane_data))
         return true;
 
     // The status stream's copy once it has reported the trays, else the printer's answer
