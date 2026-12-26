@@ -2299,6 +2299,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloat,              prime_tower_brim_width))
     ((ConfigOptionPercent,            prime_tower_infill_gap))
     ((ConfigOptionBool,               prime_tower_skip_points))
+    ((ConfigOptionBool,               prime_tower_leave_dry_travel))
     ((ConfigOptionBool,               prime_tower_flat_ironing))
     // Prime tower options from Bambu Studio's multi-nozzle tower (H3C profiles set them).
     ((ConfigOptionFloat,              prime_tower_acceleration))

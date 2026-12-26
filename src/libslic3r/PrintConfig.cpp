@@ -9609,6 +9609,13 @@ void PrintConfigDef::init_fff_params()
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def          = this->add("prime_tower_leave_dry_travel", coBool);
+    def->label   = L("Dry travel when leaving");
+    def->tooltip = L("When the tool is swapped beside the prime tower, the old tool travels 3 mm further "
+                     "out after its retract ends, before it stops.");
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def          = this->add("filament_idle_travel_cooling_enabled", coBools);
     def->label   = L("Idle travel cooling");
     def->tooltip = L("When filament change length is zero, perform idle travel cooling to help the nozzle cool down. Disabling this will turn off the heater directly without idle travel, which saves print time but may cause stringing for some materials.");
