@@ -1,0 +1,37 @@
+{
+	"type": "filament",
+	"name": "QIDI PETG Rapido @Qidi Q1 Pro",
+	"renamed_from": "QIDI PETG Rapido Qidi Q1 Pro 0.4 nozzle;QIDI PETG Rapido @Qidi Q1 Pro 0.2 nozzle;QIDI PETG Rapido Qidi Q1 Pro 0.2 nozzle;QIDI PETG Rapido @Qidi Q1 Pro 0.4 nozzle;QIDI PETG Rapido @Qidi Q1 Pro 0.6 nozzle;QIDI PETG Rapido Qidi Q1 Pro 0.6 nozzle;QIDI PETG Rapido @Qidi Q1 Pro 0.8 nozzle;QIDI PETG Rapido Qidi Q1 Pro 0.8 nozzle",
+	"inherits": "QIDI PETG Rapido",
+	"from": "system",
+	"setting_id": "5I8czAAuoB0IE9Ap",
+	"filament_id": "OF4S3To3",
+	"instantiation": "true",
+	"filament_settings_id": [
+		"QIDI PETG Rapido @Qidi Q1 Pro"
+	],
+	"pressure_advance": [
+		"0.04",
+		"0.042",
+		"0.032",
+		"0.024"
+	],
+	"compatible_printers": [
+		"Qidi Q1 Pro 0.2 nozzle",
+		"Qidi Q1 Pro 0.4 nozzle",
+		"Qidi Q1 Pro 0.6 nozzle",
+		"Qidi Q1 Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"18",
+		"18",
+		"18"
+	]
+}

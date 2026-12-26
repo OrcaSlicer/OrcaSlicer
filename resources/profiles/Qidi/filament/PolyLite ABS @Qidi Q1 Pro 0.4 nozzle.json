@@ -44,5 +44,8 @@
 	],
 	"compatible_printers": [
 		"Qidi Q1 Pro 0.4 nozzle"
+	],
+	"filament_max_volumetric_speed": [
+		"17"
 	]
 }

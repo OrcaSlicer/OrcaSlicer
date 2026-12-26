@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "QIDI PLA Rapido",
+	"renamed_from": "QIDI PLA Rapido @0.6 nozzle;QIDI PLA Rapido 0.6 nozzle",
 	"inherits": "fdm_filament_pla",
 	"from": "system",
 	"setting_id": "JdGWg2Kn3T2L2Ai2",
@@ -22,7 +23,8 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.031"
+		"0.031",
+		"0.016"
 	],
 	"additional_cooling_fan_speed": [
 		"100"
@@ -33,6 +35,13 @@
 		"Qidi X-CF Pro 0.4 nozzle",
 		"Qidi X-Smart 3 0.4 nozzle",
 		"Qidi X-Plus 3 0.4 nozzle",
-		"Qidi X-Max 3 0.4 nozzle"
+		"Qidi X-Max 3 0.4 nozzle",
+		"Qidi X-Smart 3 0.6 nozzle",
+		"Qidi X-Plus 3 0.6 nozzle",
+		"Qidi X-Max 3 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
 	]
 }

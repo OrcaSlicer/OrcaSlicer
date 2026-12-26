@@ -1,0 +1,31 @@
+{
+	"type": "filament",
+	"name": "Generic PETG @Qidi X-Smart 5",
+	"renamed_from": "Generic PETG Qidi X-Smart 5 0.4 nozzle;Generic PETG @Qidi X-Smart 5 0.2 nozzle;Generic PETG Qidi X-Smart 5 0.2 nozzle;Generic PETG @Qidi X-Smart 5 0.4 nozzle",
+	"inherits": "Generic PETG@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "tS5AvWJGE2Rkes8P",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.04",
+		"0.048"
+	],
+	"additional_cooling_fan_speed_unseal": [
+		"0"
+	],
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"8"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.2 nozzle",
+		"Qidi X-Smart 5 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
+	]
+}

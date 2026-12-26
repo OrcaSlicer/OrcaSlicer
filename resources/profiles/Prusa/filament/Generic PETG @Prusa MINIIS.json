@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PETG @Prusa MINIIS",
-	"renamed_from": "Prusa Generic PETG @MINIIS;Prusa Generic PETG MINIIS",
+	"renamed_from": "Prusa Generic PETG @MINIIS;Prusa Generic PETG MINIIS;Generic PETG @Prusa MINIIS 0.25;Prusa Generic PETG @MINIIS 0.25;Prusa Generic PETG MINIIS 0.25",
 	"inherits": "Generic PETG @Prusa base",
 	"from": "system",
 	"setting_id": "COQ9qpnYRGAFRBoq",
@@ -61,6 +61,7 @@
 		"1"
 	],
 	"pressure_advance": [
+		"1.02",
 		"0.4"
 	],
 	"filament_retraction_speed": [
@@ -73,6 +74,11 @@
 		"1"
 	],
 	"compatible_printers": [
+		"Prusa MINIIS 0.25 nozzle",
 		"Prusa MINIIS 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4"
 	]
 }

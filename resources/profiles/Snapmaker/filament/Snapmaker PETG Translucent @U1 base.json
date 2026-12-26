@@ -7,5 +7,14 @@
 	"instantiation": "false",
 	"temperature_vitrification": [
 		"70"
+	],
+	"hot_plate_temp_initial_layer": [
+		"80"
+	],
+	"supertack_plate_temp": [
+		"70"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"70"
 	]
 }

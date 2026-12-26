@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "COEX PCTG PRIME @BBL A1",
+	"renamed_from": "COEX PCTG PRIME BBL A1;COEX PCTG PRIME @BBL A1 0.2 nozzle;COEX PCTG PRIME BBL A1 0.2 nozzle",
 	"inherits": "COEX PCTG PRIME @base",
 	"from": "system",
 	"setting_id": "IveIh521d1zM1sbg",
@@ -9,9 +10,15 @@
 		"0.94"
 	],
 	"filament_max_volumetric_speed": [
+		"6",
 		"9"
 	],
 	"compatible_printers": [
+		"Bambu Lab A1 0.2 nozzle",
 		"Bambu Lab A1 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

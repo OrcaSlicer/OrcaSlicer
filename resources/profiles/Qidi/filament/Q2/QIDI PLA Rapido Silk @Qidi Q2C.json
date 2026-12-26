@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "QIDI PLA Rapido Silk @Qidi Q2C",
+	"renamed_from": "QIDI PLA Rapido Silk Qidi Q2C 0.4 nozzle;QIDI PLA Rapido Silk @Qidi Q2C 0.4 nozzle;QIDI PLA Rapido Silk @Qidi Q2C 0.6 nozzle;QIDI PLA Rapido Silk Qidi Q2C 0.6 nozzle",
+	"inherits": "QIDI PLA Rapido Silk@Q2C-Series",
+	"from": "system",
+	"setting_id": "kemK306OBhLY0SMf",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.034",
+		"0.021"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	]
+}

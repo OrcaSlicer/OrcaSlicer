@@ -1,14 +1,21 @@
 {
 	"type": "filament",
 	"name": "Arena PETG Basic @Arena X1C",
+	"renamed_from": "Arena PETG Basic Arena X1C;Arena PETG Basic @Arena X1C 0.2 nozzle;Arena PETG Basic Arena X1C 0.2 nozzle",
 	"inherits": "Arena PETG Basic @base",
 	"from": "system",
 	"setting_id": "XjxkHJgoLNpyqW0L",
 	"instantiation": "true",
 	"filament_max_volumetric_speed": [
+		"1",
 		"14"
 	],
 	"compatible_printers": [
+		"Orca Arena X1 Carbon 0.2 nozzle",
 		"Orca Arena X1 Carbon 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

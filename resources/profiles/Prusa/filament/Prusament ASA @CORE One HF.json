@@ -1,0 +1,41 @@
+{
+	"type": "filament",
+	"name": "Prusament ASA @CORE One HF",
+	"renamed_from": "Prusament ASA CORE One HF 0.4;Prusament ASA @CORE One HF 0.4;Prusament ASA @CORE One HF 0.5;Prusament ASA CORE One HF 0.5",
+	"inherits": "Prusament ASA @CORE One",
+	"from": "system",
+	"setting_id": "XKg8HAUEZZNRPpNA",
+	"filament_id": "OFmFwUWM",
+	"instantiation": "true",
+	"include": [
+		"fdm_filament_template_nextruder_pet_hf"
+	],
+	"compatible_printers": [
+		"Prusa CORE One HF 0.4 nozzle",
+		"Prusa CORE One HF 0.5 nozzle"
+	],
+	"filament_max_volumetric_speed": [
+		"26",
+		"27"
+	],
+	"filament_start_gcode": [
+		"M142 S40 ; set heatbreak target temp"
+	],
+	"nozzle_temperature": [
+		"265"
+	],
+	"nozzle_temperature_initial_layer": [
+		"265"
+	],
+	"enable_pressure_advance": [
+		"1"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.5"
+	],
+	"pressure_advance": [
+		"0.02",
+		"0.018"
+	]
+}

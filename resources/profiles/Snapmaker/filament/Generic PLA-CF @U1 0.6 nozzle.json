@@ -25,7 +25,48 @@
 		"100"
 	],
 	"additional_cooling_fan_speed": [
-		"70",
-		"70"
+		"0",
+		"0"
+	],
+	"hot_plate_temp": [
+		"65"
+	],
+	"hot_plate_temp_initial_layer": [
+		"65"
+	],
+	"textured_plate_temp": [
+		"65"
+	],
+	"textured_plate_temp_initial_layer": [
+		"65"
+	],
+	"cool_plate_temp": [
+		"45"
+	],
+	"cool_plate_temp_initial_layer": [
+		"45"
+	],
+	"supertack_plate_temp": [
+		"50"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"50"
+	],
+	"slow_down_layer_time": [
+		"7"
+	],
+	"slow_down_min_speed": [
+		"20"
+	],
+	"filament_multitool_ramming_volume": [
+		"1",
+		"1"
+	],
+	"filament_multitool_ramming_flow": [
+		"18",
+		"18"
+	],
+	"required_nozzle_HRC": [
+		"40"
 	]
 }

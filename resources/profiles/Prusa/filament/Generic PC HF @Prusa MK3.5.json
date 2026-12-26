@@ -1,14 +1,16 @@
 {
 	"type": "filament",
 	"name": "Generic PC HF @Prusa MK3.5",
-	"renamed_from": "Prusa Generic PC HF @MK3.5;Prusa Generic PC HF MK3.5",
+	"renamed_from": "Prusa Generic PC HF @MK3.5;Prusa Generic PC HF MK3.5;Generic PC HF @Prusa MK3.5 0.6;Prusa Generic PC HF @MK3.5 0.6;Prusa Generic PC HF MK3.5 0.6;Generic PC HF @Prusa MK3.5 0.8;Prusa Generic PC HF @MK3.5 0.8;Prusa Generic PC HF MK3.5 0.8",
 	"inherits": "fdm_filament_pc",
 	"from": "system",
 	"setting_id": "lvbcRP0xEru9jmms",
 	"filament_id": "OFwwAQnA",
 	"instantiation": "true",
 	"filament_max_volumetric_speed": [
-		"24"
+		"24",
+		"30",
+		"36"
 	],
 	"filament_flow_ratio": [
 		"1"
@@ -17,9 +19,18 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.05"
+		"0.05",
+		"0.022",
+		"0.016"
 	],
 	"compatible_printers": [
-		"Prusa MK3.5 0.4 nozzle"
+		"Prusa MK3.5 0.4 nozzle",
+		"Prusa MK3.5 0.6 nozzle",
+		"Prusa MK3.5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

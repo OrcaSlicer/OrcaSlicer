@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "QIDI PLA Matte Basic @Qidi X-Max 4",
+	"renamed_from": "QIDI PLA Matte Basic Qidi X-Max 4 0.4 nozzle;QIDI PLA Matte Basic @Qidi X-Max 4 0.2 nozzle;QIDI PLA Matte Basic Qidi X-Max 4 0.2 nozzle;QIDI PLA Matte Basic @Qidi X-Max 4 0.4 nozzle;QIDI PLA Matte Basic @Qidi X-Max 4 0.6 nozzle;QIDI PLA Matte Basic Qidi X-Max 4 0.6 nozzle;QIDI PLA Matte Basic @Qidi X-Max 4 0.8 nozzle;QIDI PLA Matte Basic Qidi X-Max 4 0.8 nozzle",
+	"inherits": "QIDI PLA Matte Basic@X-Max 4-Series",
+	"from": "system",
+	"setting_id": "Ic5xLsHUeTSjdiIG",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.034",
+		"0.038",
+		"0.016",
+		"0.008"
+	],
+	"compatible_printers": [
+		"Qidi X-Max 4 0.2 nozzle",
+		"Qidi X-Max 4 0.4 nozzle",
+		"Qidi X-Max 4 0.6 nozzle",
+		"Qidi X-Max 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"20",
+		"20",
+		"20"
+	]
+}

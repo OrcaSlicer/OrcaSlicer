@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI PET-CF @Qidi X-Plus 5",
+	"renamed_from": "QIDI PET-CF Qidi X-Plus 5 0.4 nozzle;QIDI PET-CF @Qidi X-Plus 5 0.4 nozzle;QIDI PET-CF @Qidi X-Plus 5 0.6 nozzle;QIDI PET-CF Qidi X-Plus 5 0.6 nozzle;QIDI PET-CF @Qidi X-Plus 5 0.8 nozzle;QIDI PET-CF Qidi X-Plus 5 0.8 nozzle",
+	"inherits": "QIDI PET-CF@X-Plus 5-Series",
+	"from": "system",
+	"setting_id": "m3rPrGBoHBvGGbG6",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi X-Plus 5 0.4 nozzle",
+		"Qidi X-Plus 5 0.6 nozzle",
+		"Qidi X-Plus 5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.032",
+		"0.025",
+		"0.025"
+	]
+}

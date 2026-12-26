@@ -1,6 +1,6 @@
 {
 	"name": "Artillery",
-	"version": "02.04.00.07",
+	"version": "02.04.00.08",
 	"force_update": "0",
 	"description": "Artillery configurations",
 	"machine_model_list": [
@@ -317,56 +317,24 @@
 	],
 	"filament_list": [
 		{
-			"name": "Artillery PLA @Artillery M1 Pro 0.2 nozzle",
-			"sub_path": "filament/Artillery PLA @Artillery M1 Pro 0.2 nozzle.json"
-		},
-		{
 			"name": "Artillery PLA @Artillery M1 Pro 0.6 nozzle",
 			"sub_path": "filament/Artillery PLA @Artillery M1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Artillery PLA @Artillery M1 Pro 0.8 nozzle",
-			"sub_path": "filament/Artillery PLA @Artillery M1 Pro 0.8 nozzle.json"
 		},
 		{
 			"name": "fdm_filament_common",
 			"sub_path": "filament/fdm_filament_common.json"
 		},
 		{
-			"name": "Artillery PLA Basic @Artillery M1 Pro 0.2 nozzle",
-			"sub_path": "filament/Artillery PLA Basic @Artillery M1 Pro 0.2 nozzle.json"
+			"name": "Artillery PLA Basic @Artillery M1 Pro",
+			"sub_path": "filament/Artillery PLA Basic @Artillery M1 Pro.json"
 		},
 		{
-			"name": "Artillery PLA Matte @Artillery M1 Pro 0.2 nozzle",
-			"sub_path": "filament/Artillery PLA Matte @Artillery M1 Pro 0.2 nozzle.json"
+			"name": "Artillery PLA Matte @Artillery M1 Pro",
+			"sub_path": "filament/Artillery PLA Matte @Artillery M1 Pro.json"
 		},
 		{
-			"name": "Artillery PLA Silk @Artillery M1 Pro 0.2 nozzle",
-			"sub_path": "filament/Artillery PLA Silk @Artillery M1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "Artillery PLA Basic @Artillery M1 Pro 0.6 nozzle",
-			"sub_path": "filament/Artillery PLA Basic @Artillery M1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Artillery PLA Matte @Artillery M1 Pro 0.6 nozzle",
-			"sub_path": "filament/Artillery PLA Matte @Artillery M1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Artillery PLA Silk @Artillery M1 Pro 0.6 nozzle",
-			"sub_path": "filament/Artillery PLA Silk @Artillery M1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Artillery PLA Basic @Artillery M1 Pro 0.8 nozzle",
-			"sub_path": "filament/Artillery PLA Basic @Artillery M1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Artillery PLA Matte @Artillery M1 Pro 0.8 nozzle",
-			"sub_path": "filament/Artillery PLA Matte @Artillery M1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Artillery PLA Silk @Artillery M1 Pro 0.8 nozzle",
-			"sub_path": "filament/Artillery PLA Silk @Artillery M1 Pro 0.8 nozzle.json"
+			"name": "Artillery PLA Silk @Artillery M1 Pro",
+			"sub_path": "filament/Artillery PLA Silk @Artillery M1 Pro.json"
 		},
 		{
 			"name": "fdm_filament_abs",
@@ -505,40 +473,16 @@
 			"sub_path": "filament/Artillery TPU @Artillery M1 Pro 0.4 nozzle.json"
 		},
 		{
-			"name": "Artillery ABS @Artillery M1 Pro 0.2 nozzle",
-			"sub_path": "filament/Artillery ABS @Artillery M1 Pro 0.2 nozzle.json"
+			"name": "Artillery ABS @Artillery M1 Pro",
+			"sub_path": "filament/Artillery ABS @Artillery M1 Pro.json"
 		},
 		{
-			"name": "Artillery ABS @Artillery M1 Pro 0.6 nozzle",
-			"sub_path": "filament/Artillery ABS @Artillery M1 Pro 0.6 nozzle.json"
+			"name": "Artillery ASA @Artillery M1 Pro",
+			"sub_path": "filament/Artillery ASA @Artillery M1 Pro.json"
 		},
 		{
-			"name": "Artillery ABS @Artillery M1 Pro 0.8 nozzle",
-			"sub_path": "filament/Artillery ABS @Artillery M1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Artillery ASA @Artillery M1 Pro 0.2 nozzle",
-			"sub_path": "filament/Artillery ASA @Artillery M1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "Artillery ASA @Artillery M1 Pro 0.6 nozzle",
-			"sub_path": "filament/Artillery ASA @Artillery M1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Artillery ASA @Artillery M1 Pro 0.8 nozzle",
-			"sub_path": "filament/Artillery ASA @Artillery M1 Pro 0.8 nozzle.json"
-		},
-		{
-			"name": "Artillery PET @Artillery M1 Pro 0.2 nozzle",
-			"sub_path": "filament/Artillery PET @Artillery M1 Pro 0.2 nozzle.json"
-		},
-		{
-			"name": "Artillery PET @Artillery M1 Pro 0.6 nozzle",
-			"sub_path": "filament/Artillery PET @Artillery M1 Pro 0.6 nozzle.json"
-		},
-		{
-			"name": "Artillery PET @Artillery M1 Pro 0.8 nozzle",
-			"sub_path": "filament/Artillery PET @Artillery M1 Pro 0.8 nozzle.json"
+			"name": "Artillery PET @Artillery M1 Pro",
+			"sub_path": "filament/Artillery PET @Artillery M1 Pro.json"
 		},
 		{
 			"name": "Artillery PETG @Artillery M1 Pro 0.2 nozzle",
@@ -563,6 +507,10 @@
 		{
 			"name": "Artillery PETG Basic @Artillery M1 Pro 0.8 nozzle",
 			"sub_path": "filament/Artillery PETG Basic @Artillery M1 Pro 0.8 nozzle.json"
+		},
+		{
+			"name": "Artillery PLA @Artillery M1 Pro",
+			"sub_path": "filament/Artillery PLA @Artillery M1 Pro.json"
 		},
 		{
 			"name": "Artillery PVA @Artillery M1 Pro 0.2 nozzle",

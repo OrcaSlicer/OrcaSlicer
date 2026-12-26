@@ -28,6 +28,11 @@ entry points are `DynamicPrintConfig` methods declared in `PrintConfig.hpp`.
 | `Custom`                 | not sized by `enforce_cardinality()`     |                                    |
 | `Scalar`                 | not sized (scalar options)               |                                    |
 
+A few `PerFilamentVariant` options (pressure advance and the volumetric speed limits) can also hold a value per
+nozzle diameter, so a loaded filament's array can be longer than its variant columns. They are brought to one value
+per column before `enforce_cardinality()` runs, which would otherwise cut them to their first values (see
+[filament values by nozzle diameter](filament-values-by-nozzle.md)).
+
 `PerExtruderVariantDual` is the `machine_max_*` limits, which store a normal and
 a silent-mode value per column.
 

@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI WOOD Rapido @Qidi Q2",
+	"renamed_from": "QIDI WOOD Rapido Qidi Q2 0.4 nozzle;QIDI WOOD Rapido @Qidi Q2 0.4 nozzle;QIDI WOOD Rapido @Qidi Q2 0.6 nozzle;QIDI WOOD Rapido Qidi Q2 0.6 nozzle;QIDI WOOD Rapido @Qidi Q2 0.8 nozzle;QIDI WOOD Rapido Qidi Q2 0.8 nozzle",
+	"inherits": "QIDI WOOD Rapido@Q2-Series",
+	"from": "system",
+	"setting_id": "xCEaYuSNgjX86iSf",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.044",
+		"0.024",
+		"0.012"
+	],
+	"compatible_printers": [
+		"Qidi Q2 0.4 nozzle",
+		"Qidi Q2 0.6 nozzle",
+		"Qidi Q2 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

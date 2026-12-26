@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "QIDI PET-GF",
+	"renamed_from": "QIDI PET-GF @0.6 nozzle;QIDI PET-GF 0.6 nozzle;QIDI PET-GF @0.8 nozzle;QIDI PET-GF 0.8 nozzle",
 	"inherits": "fdm_filament_pa",
 	"from": "system",
 	"setting_id": "nXZR8ykt6JdxvTCd",
@@ -40,7 +41,9 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.023"
+		"0.023",
+		"0.014",
+		"0.01"
 	],
 	"hot_plate_temp_initial_layer": [
 		"80"
@@ -66,7 +69,13 @@
 		"Qidi X-CF Pro 0.4 nozzle",
 		"Qidi X-Smart 3 0.4 nozzle",
 		"Qidi X-Plus 3 0.4 nozzle",
-		"Qidi X-Max 3 0.4 nozzle"
+		"Qidi X-Max 3 0.4 nozzle",
+		"Qidi X-Smart 3 0.6 nozzle",
+		"Qidi X-Plus 3 0.6 nozzle",
+		"Qidi X-Max 3 0.6 nozzle",
+		"Qidi X-Smart 3 0.8 nozzle",
+		"Qidi X-Plus 3 0.8 nozzle",
+		"Qidi X-Max 3 0.8 nozzle"
 	],
 	"cool_plate_temp": [
 		"70"
@@ -97,5 +106,10 @@
 	],
 	"textured_cool_plate_temp_initial_layer": [
 		"70"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

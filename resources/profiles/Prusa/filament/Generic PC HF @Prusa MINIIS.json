@@ -1,13 +1,15 @@
 {
 	"type": "filament",
 	"name": "Generic PC HF @Prusa MINIIS",
-	"renamed_from": "Prusa Generic PC HF @MINIIS;Prusa Generic PC HF MINIIS",
+	"renamed_from": "Prusa Generic PC HF @MINIIS;Prusa Generic PC HF MINIIS;Generic PC HF @Prusa MINIIS 0.6;Prusa Generic PC HF @MINIIS 0.6;Prusa Generic PC HF MINIIS 0.6;Generic PC HF @Prusa MINIIS 0.8;Prusa Generic PC HF @MINIIS 0.8;Prusa Generic PC HF MINIIS 0.8",
 	"inherits": "Generic PC HF @Prusa base",
 	"from": "system",
 	"setting_id": "Wodqshgvx38zWaE2",
 	"instantiation": "true",
 	"filament_max_volumetric_speed": [
-		"24"
+		"24",
+		"35",
+		"29"
 	],
 	"filament_flow_ratio": [
 		"1"
@@ -16,9 +18,18 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.19"
+		"0.19",
+		"0.1",
+		"0.07"
 	],
 	"compatible_printers": [
-		"Prusa MINIIS 0.4 nozzle"
+		"Prusa MINIIS 0.4 nozzle",
+		"Prusa MINIIS 0.6 nozzle",
+		"Prusa MINIIS 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

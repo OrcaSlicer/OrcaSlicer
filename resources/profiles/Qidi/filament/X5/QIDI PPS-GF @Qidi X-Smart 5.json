@@ -1,0 +1,30 @@
+{
+	"type": "filament",
+	"name": "QIDI PPS-GF @Qidi X-Smart 5",
+	"renamed_from": "QIDI PPS-GF Qidi X-Smart 5 0.4 nozzle;QIDI PPS-GF @Qidi X-Smart 5 0.4 nozzle;QIDI PPS-GF @Qidi X-Smart 5 0.6 nozzle;QIDI PPS-GF Qidi X-Smart 5 0.6 nozzle;QIDI PPS-GF @Qidi X-Smart 5 0.8 nozzle;QIDI PPS-GF Qidi X-Smart 5 0.8 nozzle",
+	"inherits": "QIDI PPS-GF@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "NT9gVOhvXtD2G053",
+	"instantiation": "true",
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"additional_cooling_fan_speed_unseal": [
+		"0"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.4 nozzle",
+		"Qidi X-Smart 5 0.6 nozzle",
+		"Qidi X-Smart 5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.03",
+		"0.021",
+		"0.008"
+	]
+}

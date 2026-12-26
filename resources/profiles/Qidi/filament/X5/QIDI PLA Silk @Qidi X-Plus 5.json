@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "QIDI PLA Silk @Qidi X-Plus 5",
+	"renamed_from": "QIDI PLA Silk Qidi X-Plus 5 0.4 nozzle;QIDI PLA Silk @Qidi X-Plus 5 0.4 nozzle;QIDI PLA Silk @Qidi X-Plus 5 0.6 nozzle;QIDI PLA Silk Qidi X-Plus 5 0.6 nozzle",
+	"inherits": "QIDI PLA Silk@X-Plus 5-Series",
+	"from": "system",
+	"setting_id": "WjUxKdXGIrXE8JMx",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.034",
+		"0.021"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 5 0.4 nozzle",
+		"Qidi X-Plus 5 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	]
+}

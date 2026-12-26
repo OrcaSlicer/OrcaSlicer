@@ -1,0 +1,25 @@
+{
+	"type": "filament",
+	"name": "QIDI ASA @Qidi X-Max 4",
+	"renamed_from": "QIDI ASA Qidi X-Max 4 0.4 nozzle;QIDI ASA @Qidi X-Max 4 0.4 nozzle;QIDI ASA @Qidi X-Max 4 0.6 nozzle;QIDI ASA Qidi X-Max 4 0.6 nozzle",
+	"inherits": "QIDI ASA@X-Max 4-Series",
+	"from": "system",
+	"setting_id": "eGzas0eBaZusQef4",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi X-Max 4 0.4 nozzle",
+		"Qidi X-Max 4 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	],
+	"pressure_advance": [
+		"0.034",
+		"0.014"
+	],
+	"filament_max_volumetric_speed": [
+		"17",
+		"13"
+	]
+}

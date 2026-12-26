@@ -13,15 +13,23 @@
 		"Direct Drive High Flow"
 	],
 	"fan_min_speed": [
-		"70",
-		"70"
+		"100",
+		"100"
 	],
 	"fan_max_speed": [
-		"70",
-		"70"
+		"100",
+		"100"
 	],
 	"additional_cooling_fan_speed": [
 		"70",
 		"70"
+	],
+	"pressure_advance": [
+		"0.4",
+		"0.4"
+	],
+	"filament_multitool_ramming": [
+		"1",
+		"1"
 	]
 }

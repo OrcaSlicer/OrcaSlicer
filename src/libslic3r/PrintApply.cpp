@@ -9,6 +9,7 @@
 #include "Print.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
+#include "FilamentNozzleValues.hpp"
 #include "MachineTopology.hpp"
 #include "Slicing.hpp"
 #include "libslic3r.h"
@@ -1503,8 +1504,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         // the full config — instead of trimming back to one slot per filament.
         auto group_result = this->get_layered_nozzle_group_result();
         std::unordered_map<int, std::vector<FilamentVariantUse>> filament_variant_uses;
-        if (group_result && group_result->is_support_dynamic_nozzle_map()
-            && collect_filament_variant_uses(*group_result, m_ori_full_print_config, filament_variant_uses))
+        const bool dynamic_slots = group_result && group_result->is_support_dynamic_nozzle_map()
+            && collect_filament_variant_uses(*group_result, m_ori_full_print_config, filament_variant_uses);
+        // Orca: each variant's values per nozzle diameter become its value at the nozzle it prints with.
+        collapse_print_nozzle_values(new_full_config, dynamic_slots ? &filament_variant_uses : nullptr);
+        if (dynamic_slots)
             new_full_config.update_filament_config_values_for_multiple_extruders(m_ori_full_print_config, filament_variant_uses,
                                                                                  extruder_count, extruder_volume_type_count, filament_keys,
                                                                                  "filament_self_index", "filament_extruder_variant",

@@ -1,0 +1,29 @@
+{
+	"type": "filament",
+	"name": "Overture ABS @Qidi Q2C",
+	"renamed_from": "Overture ABS Qidi Q2C 0.4 nozzle;Overture ABS @Qidi Q2C 0.2 nozzle;Overture ABS Qidi Q2C 0.2 nozzle;Overture ABS @Qidi Q2C 0.4 nozzle;Overture ABS @Qidi Q2C 0.6 nozzle;Overture ABS Qidi Q2C 0.6 nozzle",
+	"inherits": "Overture ABS@Q2C-Series",
+	"from": "system",
+	"setting_id": "1KYwzkJsNMfMc5oK",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.054",
+		"0.033",
+		"0.02"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.2 nozzle",
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"17",
+		"17"
+	]
+}

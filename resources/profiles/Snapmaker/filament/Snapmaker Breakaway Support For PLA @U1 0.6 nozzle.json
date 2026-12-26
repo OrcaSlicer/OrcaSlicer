@@ -129,5 +129,11 @@
 	"fan_max_speed": [
 		"100",
 		"100"
+	],
+	"supertack_plate_temp": [
+		"45"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"45"
 	]
 }

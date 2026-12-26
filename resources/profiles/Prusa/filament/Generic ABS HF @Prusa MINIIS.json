@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic ABS HF @Prusa MINIIS",
-	"renamed_from": "Prusa Generic ABS HF @MINIIS;Prusa Generic ABS HF MINIIS",
+	"renamed_from": "Prusa Generic ABS HF @MINIIS;Prusa Generic ABS HF MINIIS;Generic ABS HF @Prusa MINIIS 0.6;Prusa Generic ABS HF @MINIIS 0.6;Prusa Generic ABS HF MINIIS 0.6;Generic ABS HF @Prusa MINIIS 0.8;Prusa Generic ABS HF @MINIIS 0.8;Prusa Generic ABS HF MINIIS 0.8",
 	"inherits": "Generic ABS @Prusa base",
 	"from": "system",
 	"setting_id": "KcRRWqB7hrovzBng",
@@ -35,7 +35,9 @@
 		"100"
 	],
 	"filament_max_volumetric_speed": [
-		"25"
+		"25",
+		"30",
+		"36"
 	],
 	"fan_max_speed": [
 		"15"
@@ -50,7 +52,9 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.19"
+		"0.19",
+		"0.1",
+		"0.07"
 	],
 	"filament_retraction_length": [
 		"2.7"
@@ -59,6 +63,13 @@
 		"3"
 	],
 	"compatible_printers": [
-		"Prusa MINIIS 0.4 nozzle"
+		"Prusa MINIIS 0.4 nozzle",
+		"Prusa MINIIS 0.6 nozzle",
+		"Prusa MINIIS 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

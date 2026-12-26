@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "COEX PETG @BBL X1C",
+	"renamed_from": "COEX PETG BBL X1C;COEX PETG @BBL X1C 0.2 nozzle;COEX PETG BBL X1C 0.2 nozzle",
 	"inherits": "COEX PETG @base",
 	"from": "system",
 	"setting_id": "sDI541ggJ5DoXcdP",
 	"instantiation": "true",
 	"filament_max_volumetric_speed": [
+		"6",
 		"14"
 	],
 	"filament_long_retractions_when_cut": [
@@ -15,10 +17,19 @@
 		"18"
 	],
 	"compatible_printers": [
+		"Bambu Lab X1 Carbon 0.2 nozzle",
+		"Bambu Lab X1 0.2 nozzle",
+		"Bambu Lab P1P 0.2 nozzle",
+		"Bambu Lab P1S 0.2 nozzle",
+		"Bambu Lab X1E 0.2 nozzle",
 		"Bambu Lab X1 Carbon 0.4 nozzle",
 		"Bambu Lab X1 0.4 nozzle",
 		"Bambu Lab P1P 0.4 nozzle",
 		"Bambu Lab P1S 0.4 nozzle",
 		"Bambu Lab X1E 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

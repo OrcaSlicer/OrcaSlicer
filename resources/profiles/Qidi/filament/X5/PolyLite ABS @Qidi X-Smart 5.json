@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "PolyLite ABS @Qidi X-Smart 5",
+	"renamed_from": "PolyLite ABS Qidi X-Smart 5 0.4 nozzle;PolyLite ABS @Qidi X-Smart 5 0.4 nozzle;PolyLite ABS @Qidi X-Smart 5 0.6 nozzle;PolyLite ABS Qidi X-Smart 5 0.6 nozzle",
+	"inherits": "PolyLite ABS@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "XSifWQmCMc5hRQ1D",
+	"instantiation": "true",
+	"during_print_exhaust_fan_speed": [
+		"40"
+	],
+	"pressure_advance": [
+		"0.025",
+		"0.018"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.4 nozzle",
+		"Qidi X-Smart 5 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	]
+}

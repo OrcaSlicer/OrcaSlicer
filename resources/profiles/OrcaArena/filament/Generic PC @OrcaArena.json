@@ -1,14 +1,27 @@
 {
 	"type": "filament",
 	"name": "Generic PC @OrcaArena",
-	"renamed_from": "OrcaArena Generic PC",
+	"renamed_from": "OrcaArena Generic PC;Generic PC @OrcaArena 0.2 nozzle;OrcaArena Generic PC @0.2 nozzle;OrcaArena Generic PC 0.2 nozzle",
 	"inherits": "Generic PC @OrcaArena base",
 	"from": "system",
 	"setting_id": "He4O4h8oEFsySDIJ",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Orca Arena X1 Carbon 0.2 nozzle",
 		"Orca Arena X1 Carbon 0.4 nozzle",
 		"Orca Arena X1 Carbon 0.6 nozzle",
 		"Orca Arena X1 Carbon 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"16",
+		"16",
+		"16"
 	]
 }

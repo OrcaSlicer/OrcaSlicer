@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.36",
+	"version": "02.04.00.37",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -1557,16 +1557,8 @@
 			"sub_path": "filament/COEX/BBL/COEX ABS @BBL X1.json"
 		},
 		{
-			"name": "COEX ABS @BBL X1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX ABS @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX ABS @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX ABS @BBL X1C.json"
-		},
-		{
-			"name": "COEX ABS @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX ABS @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX ABS @System",
@@ -1577,16 +1569,8 @@
 			"sub_path": "filament/COEX/BBL/COEX ABS PRIME @BBL X1.json"
 		},
 		{
-			"name": "COEX ABS PRIME @BBL X1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX ABS PRIME @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX ABS PRIME @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX ABS PRIME @BBL X1C.json"
-		},
-		{
-			"name": "COEX ABS PRIME @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX ABS PRIME @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX ABS PRIME @System",
@@ -1677,16 +1661,8 @@
 			"sub_path": "filament/COEX/BBL/COEX ASA PRIME @BBL X1.json"
 		},
 		{
-			"name": "COEX ASA PRIME @BBL X1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX ASA PRIME @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX ASA PRIME @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX ASA PRIME @BBL X1C.json"
-		},
-		{
-			"name": "COEX ASA PRIME @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX ASA PRIME @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX ASA PRIME @System",
@@ -1729,16 +1705,8 @@
 			"sub_path": "filament/Overture/BBL/Overture ASA @BBL X1.json"
 		},
 		{
-			"name": "Overture ASA @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture ASA @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture ASA @BBL X1C",
 			"sub_path": "filament/Overture/BBL/Overture ASA @BBL X1C.json"
-		},
-		{
-			"name": "Overture ASA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture ASA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture ASA @System",
@@ -1969,20 +1937,12 @@
 			"sub_path": "filament/COEX/BBL/COEX PCTG PRIME @BBL A1.json"
 		},
 		{
-			"name": "COEX PCTG PRIME @BBL A1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PCTG PRIME @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PCTG PRIME @BBL A1 0.8 nozzle",
 			"sub_path": "filament/COEX/BBL/COEX PCTG PRIME @BBL A1 0.8 nozzle.json"
 		},
 		{
 			"name": "COEX PCTG PRIME @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX PCTG PRIME @BBL X1C.json"
-		},
-		{
-			"name": "COEX PCTG PRIME @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PCTG PRIME @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PCTG PRIME @BBL X1C 0.8 nozzle",
@@ -2289,20 +2249,12 @@
 			"sub_path": "filament/COEX/BBL/COEX PETG @BBL A1.json"
 		},
 		{
-			"name": "COEX PETG @BBL A1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PETG @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PETG @BBL A1 0.8 nozzle",
 			"sub_path": "filament/COEX/BBL/COEX PETG @BBL A1 0.8 nozzle.json"
 		},
 		{
 			"name": "COEX PETG @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX PETG @BBL X1C.json"
-		},
-		{
-			"name": "COEX PETG @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PETG @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PETG @BBL X1C 0.8 nozzle",
@@ -2565,16 +2517,8 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL A1.json"
 		},
 		{
-			"name": "PrintaLot PETG @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PETG @BBL A1M",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL A1M.json"
-		},
-		{
-			"name": "PrintaLot PETG @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "PrintaLot PETG @BBL A2L",
@@ -2609,10 +2553,6 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL H2DP.json"
 		},
 		{
-			"name": "PrintaLot PETG @BBL H2DP 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL H2DP 0.2 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PETG @BBL H2S",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL H2S.json"
 		},
@@ -2625,10 +2565,6 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL P1P.json"
 		},
 		{
-			"name": "PrintaLot PETG @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PETG @BBL P2S",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL P2S.json"
 		},
@@ -2639,10 +2575,6 @@
 		{
 			"name": "PrintaLot PETG @BBL X1C",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL X1C.json"
-		},
-		{
-			"name": "PrintaLot PETG @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PETG @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "PrintaLot PETG @BBL X2D",
@@ -3277,10 +3209,6 @@
 			"sub_path": "filament/COEX/BBL/COEX PLA @BBL A1.json"
 		},
 		{
-			"name": "COEX PLA @BBL A1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PLA @BBL A1M",
 			"sub_path": "filament/COEX/BBL/COEX PLA @BBL A1M.json"
 		},
@@ -3305,40 +3233,20 @@
 			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL A1.json"
 		},
 		{
-			"name": "COEX PLA PRIME @BBL A1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PLA PRIME @BBL A1M",
 			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL A1M.json"
-		},
-		{
-			"name": "COEX PLA PRIME @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PLA PRIME @BBL P1P",
 			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL P1P.json"
 		},
 		{
-			"name": "COEX PLA PRIME @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PLA PRIME @BBL X1",
 			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL X1.json"
 		},
 		{
-			"name": "COEX PLA PRIME @BBL X1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PLA PRIME @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL X1C.json"
-		},
-		{
-			"name": "COEX PLA PRIME @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA PRIME @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PLA PRIME @System",
@@ -3781,40 +3689,20 @@
 			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL A1.json"
 		},
 		{
-			"name": "Overture Air PLA @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Air PLA @BBL A1M",
 			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL A1M.json"
-		},
-		{
-			"name": "Overture Air PLA @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Air PLA @BBL P1P",
 			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL P1P.json"
 		},
 		{
-			"name": "Overture Air PLA @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Air PLA @BBL X1",
 			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL X1.json"
 		},
 		{
-			"name": "Overture Air PLA @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Air PLA @BBL X1C",
 			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL X1C.json"
-		},
-		{
-			"name": "Overture Air PLA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Air PLA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Air PLA @System",
@@ -3825,40 +3713,20 @@
 			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL A1.json"
 		},
 		{
-			"name": "Overture Easy PLA @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Easy PLA @BBL A1M",
 			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL A1M.json"
-		},
-		{
-			"name": "Overture Easy PLA @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Easy PLA @BBL P1P",
 			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL P1P.json"
 		},
 		{
-			"name": "Overture Easy PLA @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Easy PLA @BBL X1",
 			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL X1.json"
 		},
 		{
-			"name": "Overture Easy PLA @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Easy PLA @BBL X1C",
 			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL X1C.json"
-		},
-		{
-			"name": "Overture Easy PLA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Easy PLA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Easy PLA @System",
@@ -3885,40 +3753,20 @@
 			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL A1.json"
 		},
 		{
-			"name": "Overture Rock PLA @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Rock PLA @BBL A1M",
 			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL A1M.json"
-		},
-		{
-			"name": "Overture Rock PLA @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Rock PLA @BBL P1P",
 			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL P1P.json"
 		},
 		{
-			"name": "Overture Rock PLA @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Rock PLA @BBL X1",
 			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL X1.json"
 		},
 		{
-			"name": "Overture Rock PLA @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Rock PLA @BBL X1C",
 			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL X1C.json"
-		},
-		{
-			"name": "Overture Rock PLA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Rock PLA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Rock PLA @System",
@@ -3929,40 +3777,20 @@
 			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL A1.json"
 		},
 		{
-			"name": "Overture Silk PLA @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Silk PLA @BBL A1M",
 			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL A1M.json"
-		},
-		{
-			"name": "Overture Silk PLA @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Silk PLA @BBL P1P",
 			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL P1P.json"
 		},
 		{
-			"name": "Overture Silk PLA @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Silk PLA @BBL X1",
 			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL X1.json"
 		},
 		{
-			"name": "Overture Silk PLA @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Silk PLA @BBL X1C",
 			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL X1C.json"
-		},
-		{
-			"name": "Overture Silk PLA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Silk PLA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Silk PLA @System",
@@ -3973,40 +3801,20 @@
 			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL A1.json"
 		},
 		{
-			"name": "Overture Super PLA+ @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Super PLA+ @BBL A1M",
 			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL A1M.json"
-		},
-		{
-			"name": "Overture Super PLA+ @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Super PLA+ @BBL P1P",
 			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL P1P.json"
 		},
 		{
-			"name": "Overture Super PLA+ @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Super PLA+ @BBL X1",
 			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL X1.json"
 		},
 		{
-			"name": "Overture Super PLA+ @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture Super PLA+ @BBL X1C",
 			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL X1C.json"
-		},
-		{
-			"name": "Overture Super PLA+ @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture Super PLA+ @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture Super PLA+ @System",
@@ -4381,10 +4189,6 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA @BBL H2DP.json"
 		},
 		{
-			"name": "PrintaLot PLA @BBL H2DP 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA @BBL H2DP 0.2 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PLA @BBL H2S",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA @BBL H2S.json"
 		},
@@ -4411,10 +4215,6 @@
 		{
 			"name": "PrintaLot PLA @BBL X1C",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA @BBL X1C.json"
-		},
-		{
-			"name": "PrintaLot PLA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "PrintaLot PLA @BBL X2D",
@@ -4449,10 +4249,6 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A2L.json"
 		},
 		{
-			"name": "PrintaLot PLA Flex @BBL A2L 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A2L 0.2 nozzle.json"
-		},
-		{
 			"name": "PrintaLot PLA Flex @BBL H2C",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C.json"
 		},
@@ -4471,10 +4267,6 @@
 		{
 			"name": "PrintaLot PLA Flex @BBL H2DP",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2DP.json"
-		},
-		{
-			"name": "PrintaLot PLA Flex @BBL H2DP 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2DP 0.2 nozzle.json"
 		},
 		{
 			"name": "PrintaLot PLA Flex @BBL H2S",
@@ -4503,10 +4295,6 @@
 		{
 			"name": "PrintaLot PLA Flex @BBL X1C",
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X1C.json"
-		},
-		{
-			"name": "PrintaLot PLA Flex @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "PrintaLot PLA Flex @BBL X2D",
@@ -4833,40 +4621,20 @@
 			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL A1.json"
 		},
 		{
-			"name": "COEX TPE 40D @BBL A1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX TPE 40D @BBL A1M",
 			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL A1M.json"
-		},
-		{
-			"name": "COEX TPE 40D @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX TPE 40D @BBL P1P",
 			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL P1P.json"
 		},
 		{
-			"name": "COEX TPE 40D @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX TPE 40D @BBL X1",
 			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL X1.json"
 		},
 		{
-			"name": "COEX TPE 40D @BBL X1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX TPE 40D @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL X1C.json"
-		},
-		{
-			"name": "COEX TPE 40D @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 40D @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX TPE 40D @System",
@@ -4877,40 +4645,20 @@
 			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL A1.json"
 		},
 		{
-			"name": "COEX TPE 60D @BBL A1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX TPE 60D @BBL A1M",
 			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL A1M.json"
-		},
-		{
-			"name": "COEX TPE 60D @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX TPE 60D @BBL P1P",
 			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL P1P.json"
 		},
 		{
-			"name": "COEX TPE 60D @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX TPE 60D @BBL X1",
 			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL X1.json"
 		},
 		{
-			"name": "COEX TPE 60D @BBL X1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX TPE 60D @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL X1C.json"
-		},
-		{
-			"name": "COEX TPE 60D @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX TPE 60D @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX TPE 60D @System",
@@ -4965,40 +4713,20 @@
 			"sub_path": "filament/Overture/BBL/Overture TPU @BBL A1.json"
 		},
 		{
-			"name": "Overture TPU @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture TPU @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture TPU @BBL A1M",
 			"sub_path": "filament/Overture/BBL/Overture TPU @BBL A1M.json"
-		},
-		{
-			"name": "Overture TPU @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture TPU @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture TPU @BBL P1P",
 			"sub_path": "filament/Overture/BBL/Overture TPU @BBL P1P.json"
 		},
 		{
-			"name": "Overture TPU @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture TPU @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture TPU @BBL X1",
 			"sub_path": "filament/Overture/BBL/Overture TPU @BBL X1.json"
 		},
 		{
-			"name": "Overture TPU @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture TPU @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture TPU @BBL X1C",
 			"sub_path": "filament/Overture/BBL/Overture TPU @BBL X1C.json"
-		},
-		{
-			"name": "Overture TPU @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture TPU @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture TPU @System",
@@ -5053,12 +4781,8 @@
 			"sub_path": "filament/Elegoo/Elegoo PC-FR @System.json"
 		},
 		{
-			"name": "COEX PCTG PRIME @BBL A1M 0.4 nozzle",
+			"name": "COEX PCTG PRIME @BBL A1M",
 			"sub_path": "filament/COEX/BBL/COEX PCTG PRIME @BBL A1M.json"
-		},
-		{
-			"name": "COEX PCTG PRIME @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PCTG PRIME @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PCTG PRIME @BBL A1M 0.8 nozzle",
@@ -5089,12 +4813,8 @@
 			"sub_path": "filament/AliZ/AliZ PETG-Metal @System.json"
 		},
 		{
-			"name": "COEX PETG @BBL A1M 0.4 nozzle",
+			"name": "COEX PETG @BBL A1M",
 			"sub_path": "filament/COEX/BBL/COEX PETG @BBL A1M.json"
-		},
-		{
-			"name": "COEX PETG @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PETG @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PETG @BBL A1M 0.8 nozzle",
@@ -5151,18 +4871,6 @@
 		{
 			"name": "Goofoo PHA @System",
 			"sub_path": "filament/Goofoo/Goofoo PHA @System.json"
-		},
-		{
-			"name": "COEX PLA @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA @BBL A1M 0.2 nozzle.json"
-		},
-		{
-			"name": "COEX PLA @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA @BBL P1P 0.2 nozzle.json"
-		},
-		{
-			"name": "COEX PLA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Elegoo PLA Basic @System",
@@ -5229,16 +4937,8 @@
 			"sub_path": "filament/Numakers/BBL/Numakers PLA+ @BBL A1.json"
 		},
 		{
-			"name": "Numakers PLA+ @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Numakers/BBL/Numakers PLA+ @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "Numakers PLA+ @BBL A1M",
 			"sub_path": "filament/Numakers/BBL/Numakers PLA+ @BBL A1M.json"
-		},
-		{
-			"name": "Numakers PLA+ @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Numakers/BBL/Numakers PLA+ @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "Numakers PLA+ @BBL P1P",
@@ -5257,48 +4957,24 @@
 			"sub_path": "filament/Numakers/BBL/Numakers PLA+ @BBL X1C.json"
 		},
 		{
-			"name": "Numakers PLA+ @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Numakers/BBL/Numakers PLA+ @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture PLA Pro @BBL A1",
 			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL A1.json"
-		},
-		{
-			"name": "Overture PLA Pro @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL A1 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture PLA Pro @BBL A1M",
 			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL A1M.json"
 		},
 		{
-			"name": "Overture PLA Pro @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL A1M 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture PLA Pro @BBL P1P",
 			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL P1P.json"
-		},
-		{
-			"name": "Overture PLA Pro @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL P1P 0.2 nozzle.json"
 		},
 		{
 			"name": "Overture PLA Pro @BBL X1",
 			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL X1.json"
 		},
 		{
-			"name": "Overture PLA Pro @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Overture PLA Pro @BBL X1C",
 			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL X1C.json"
-		},
-		{
-			"name": "Overture PLA Pro @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Overture/BBL/Overture PLA Pro @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma CoPE @BBL A1",
@@ -5337,10 +5013,6 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma CoPE @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma CoPE @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma CoPE @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA @BBL A1.json"
 		},
@@ -5375,10 +5047,6 @@
 		{
 			"name": "Panchroma PLA @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA @BBL X1C.json"
-		},
-		{
-			"name": "Panchroma PLA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Celestial @BBL A1",
@@ -5417,10 +5085,6 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Celestial @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma PLA Celestial @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Celestial @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA Galaxy @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Galaxy @BBL A1.json"
 		},
@@ -5455,10 +5119,6 @@
 		{
 			"name": "Panchroma PLA Galaxy @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Galaxy @BBL X1C.json"
-		},
-		{
-			"name": "Panchroma PLA Galaxy @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Galaxy @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Glow @BBL A1",
@@ -5497,10 +5157,6 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Glow @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma PLA Glow @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Glow @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA Luminous @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Luminous @BBL A1.json"
 		},
@@ -5535,10 +5191,6 @@
 		{
 			"name": "Panchroma PLA Luminous @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Luminous @BBL X1C.json"
-		},
-		{
-			"name": "Panchroma PLA Luminous @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Luminous @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Marble @BBL A1",
@@ -5577,10 +5229,6 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Marble @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma PLA Marble @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Marble @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA Matte @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Matte @BBL A1.json"
 		},
@@ -5615,10 +5263,6 @@
 		{
 			"name": "Panchroma PLA Matte @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Matte @BBL X1C.json"
-		},
-		{
-			"name": "Panchroma PLA Matte @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Matte @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Metallic @BBL A1",
@@ -5657,10 +5301,6 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Metallic @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma PLA Metallic @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Metallic @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA Neon @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Neon @BBL A1.json"
 		},
@@ -5695,10 +5335,6 @@
 		{
 			"name": "Panchroma PLA Neon @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Neon @BBL X1C.json"
-		},
-		{
-			"name": "Panchroma PLA Neon @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Neon @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Satin @BBL A1",
@@ -5737,10 +5373,6 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Satin @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma PLA Satin @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Satin @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA Silk @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Silk @BBL A1.json"
 		},
@@ -5775,10 +5407,6 @@
 		{
 			"name": "Panchroma PLA Silk @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Silk @BBL X1C.json"
-		},
-		{
-			"name": "Panchroma PLA Silk @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Silk @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Starlight @BBL A1",
@@ -5817,48 +5445,24 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Starlight @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma PLA Starlight @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Starlight @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA Temp Shift @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL A1.json"
-		},
-		{
-			"name": "Panchroma PLA Temp Shift @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL A1 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Temp Shift @BBL A1M",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL A1M.json"
 		},
 		{
-			"name": "Panchroma PLA Temp Shift @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL A1M 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA Temp Shift @BBL P1P",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL P1P.json"
-		},
-		{
-			"name": "Panchroma PLA Temp Shift @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL P1P 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Temp Shift @BBL X1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL X1.json"
 		},
 		{
-			"name": "Panchroma PLA Temp Shift @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA Temp Shift @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL X1C.json"
-		},
-		{
-			"name": "Panchroma PLA Temp Shift @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Temp Shift @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Panchroma PLA Translucent @BBL A1",
@@ -5897,10 +5501,6 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Translucent @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma PLA Translucent @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA Translucent @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Panchroma PLA UV Shift @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA UV Shift @BBL A1.json"
 		},
@@ -5937,10 +5537,6 @@
 			"sub_path": "filament/Polymaker/BBL/Panchroma PLA UV Shift @BBL X1C.json"
 		},
 		{
-			"name": "Panchroma PLA UV Shift @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Panchroma PLA UV Shift @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "PolyLite Dual PLA @System",
 			"sub_path": "filament/Polymaker/PolyLite Dual PLA @System.json"
 		},
@@ -5949,160 +5545,80 @@
 			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL A1.json"
 		},
 		{
-			"name": "PolyLite PLA Pro @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "PolyLite PLA Pro @BBL A1M",
 			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL A1M.json"
-		},
-		{
-			"name": "PolyLite PLA Pro @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "PolyLite PLA Pro @BBL P1P",
 			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL P1P.json"
 		},
 		{
-			"name": "PolyLite PLA Pro @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "PolyLite PLA Pro @BBL X1",
 			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL X1.json"
-		},
-		{
-			"name": "PolyLite PLA Pro @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL X1 0.2 nozzle.json"
 		},
 		{
 			"name": "PolyLite PLA Pro @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL X1C.json"
 		},
 		{
-			"name": "PolyLite PLA Pro @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/PolyLite PLA Pro @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "Polymaker HT-PLA @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL A1.json"
-		},
-		{
-			"name": "Polymaker HT-PLA @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL A1 0.2 nozzle.json"
 		},
 		{
 			"name": "Polymaker HT-PLA @BBL A1M",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL A1M.json"
 		},
 		{
-			"name": "Polymaker HT-PLA @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL A1M 0.2 nozzle.json"
-		},
-		{
 			"name": "Polymaker HT-PLA @BBL P1P",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL P1P.json"
-		},
-		{
-			"name": "Polymaker HT-PLA @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL P1P 0.2 nozzle.json"
 		},
 		{
 			"name": "Polymaker HT-PLA @BBL X1",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL X1.json"
 		},
 		{
-			"name": "Polymaker HT-PLA @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "Polymaker HT-PLA @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL X1C.json"
-		},
-		{
-			"name": "Polymaker HT-PLA @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "Polymaker HT-PLA-GF @BBL A1",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL A1.json"
 		},
 		{
-			"name": "Polymaker HT-PLA-GF @BBL A1 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL A1 0.2 nozzle.json"
-		},
-		{
 			"name": "Polymaker HT-PLA-GF @BBL A1M",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL A1M.json"
-		},
-		{
-			"name": "Polymaker HT-PLA-GF @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL A1M 0.2 nozzle.json"
 		},
 		{
 			"name": "Polymaker HT-PLA-GF @BBL P1P",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL P1P.json"
 		},
 		{
-			"name": "Polymaker HT-PLA-GF @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL P1P 0.2 nozzle.json"
-		},
-		{
 			"name": "Polymaker HT-PLA-GF @BBL X1",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL X1.json"
-		},
-		{
-			"name": "Polymaker HT-PLA-GF @BBL X1 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL X1 0.2 nozzle.json"
 		},
 		{
 			"name": "Polymaker HT-PLA-GF @BBL X1C",
 			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL X1C.json"
 		},
 		{
-			"name": "Polymaker HT-PLA-GF @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/Polymaker/BBL/Polymaker HT-PLA-GF @BBL X1C 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PLA+Silk @BBL A1",
 			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL A1.json"
-		},
-		{
-			"name": "COEX PLA+Silk @BBL A1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL A1 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PLA+Silk @BBL A1M",
 			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL A1M.json"
 		},
 		{
-			"name": "COEX PLA+Silk @BBL A1M 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL A1M 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PLA+Silk @BBL P1P",
 			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL P1P.json"
-		},
-		{
-			"name": "COEX PLA+Silk @BBL P1P 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL P1P 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PLA+Silk @BBL X1",
 			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL X1.json"
 		},
 		{
-			"name": "COEX PLA+Silk @BBL X1 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL X1 0.2 nozzle.json"
-		},
-		{
 			"name": "COEX PLA+Silk @BBL X1C",
 			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL X1C.json"
-		},
-		{
-			"name": "COEX PLA+Silk @BBL X1C 0.2 nozzle",
-			"sub_path": "filament/COEX/BBL/COEX PLA+Silk @BBL X1C 0.2 nozzle.json"
 		},
 		{
 			"name": "COEX PLA+Silk @System",

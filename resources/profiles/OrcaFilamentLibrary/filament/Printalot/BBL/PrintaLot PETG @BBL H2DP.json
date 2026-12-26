@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "PrintaLot PETG @BBL H2DP",
+	"renamed_from": "PrintaLot PETG BBL H2DP;PrintaLot PETG @BBL H2DP 0.2 nozzle;PrintaLot PETG BBL H2DP 0.2 nozzle",
 	"inherits": "PrintaLot PETG @base",
 	"from": "system",
 	"setting_id": "VQiE7XlWM120KXZg",
@@ -29,8 +30,25 @@
 		"70"
 	],
 	"compatible_printers": [
+		"Bambu Lab H2D Pro 0.2 nozzle",
 		"Bambu Lab H2D Pro 0.4 nozzle",
 		"Bambu Lab H2D Pro 0.6 nozzle",
 		"Bambu Lab H2D Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"17",
+		"17",
+		"17",
+		"1",
+		"17",
+		"17",
+		"17"
 	]
 }

@@ -1,12 +1,14 @@
 {
 	"type": "filament",
 	"name": "Eryone PETG",
+	"renamed_from": "Eryone PETG @0.2 nozzle;Eryone PETG 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "rJCPgQiIXRsfQwWY",
 	"filament_id": "OF8kJys9",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"fan_min_speed": [
@@ -25,6 +27,7 @@
 		"; filament start gcode\nSET_FAN_SPEED FAN=filter_fan SPEED=1"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"14"
 	],
 	"filament_settings_id": [
@@ -56,5 +59,9 @@
 	],
 	"slow_down_layer_time": [
 		"7"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

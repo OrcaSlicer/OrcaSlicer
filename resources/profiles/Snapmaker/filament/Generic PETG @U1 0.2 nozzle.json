@@ -25,11 +25,46 @@
 		"1"
 	],
 	"fan_min_speed": [
-		"0",
-		"0"
-	],
-	"fan_max_speed": [
 		"40",
 		"40"
+	],
+	"fan_max_speed": [
+		"90",
+		"90"
+	],
+	"nozzle_temperature_range_high": [
+		"270",
+		"270"
+	],
+	"filament_flow_ratio": [
+		"0.95",
+		"0.95"
+	],
+	"cool_plate_temp": [
+		"0"
+	],
+	"cool_plate_temp_initial_layer": [
+		"0"
+	],
+	"eng_plate_temp": [
+		"80"
+	],
+	"eng_plate_temp_initial_layer": [
+		"80"
+	],
+	"fan_cooling_layer_time": [
+		"30"
+	],
+	"slow_down_layer_time": [
+		"12"
+	],
+	"slow_down_min_speed": [
+		"20"
+	],
+	"overhang_fan_speed": [
+		"90"
+	],
+	"overhang_fan_threshold": [
+		"10%"
 	]
 }

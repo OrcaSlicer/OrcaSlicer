@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "QIDI PLA Rapido Metal @Qidi Q2C",
+	"renamed_from": "QIDI PLA Rapido Metal Qidi Q2C 0.4 nozzle;QIDI PLA Rapido Metal @Qidi Q2C 0.2 nozzle;QIDI PLA Rapido Metal Qidi Q2C 0.2 nozzle;QIDI PLA Rapido Metal @Qidi Q2C 0.4 nozzle;QIDI PLA Rapido Metal @Qidi Q2C 0.6 nozzle;QIDI PLA Rapido Metal Qidi Q2C 0.6 nozzle;QIDI PLA Rapido Metal @Qidi Q2C 0.8 nozzle;QIDI PLA Rapido Metal Qidi Q2C 0.8 nozzle",
+	"inherits": "QIDI PLA Rapido Metal@Q2C-Series",
+	"from": "system",
+	"setting_id": "bYIPvOqzSVbGd1sr",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.038",
+		"0.038",
+		"0.02",
+		"0.01"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.2 nozzle",
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle",
+		"Qidi Q2C 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"24.5",
+		"24.5",
+		"24.5"
+	]
+}

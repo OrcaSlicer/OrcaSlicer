@@ -4,7 +4,9 @@
 	"inherits": "fdm_filament_common",
 	"from": "system",
 	"instantiation": "false",
-	"filament_type": ["PLA"],
+	"filament_type": [
+		"PLA"
+	],
 	"default_filament_colour": [
 		"#1E88E5"
 	],

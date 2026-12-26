@@ -1,14 +1,34 @@
 {
-  "type": "filament",
-  "name": "Namma N-PEEK @Namma ANA 300HT",
-  "inherits": "fdm_filament_peek",
-  "from": "system",
-  "setting_id": "wkfbo4wy5kYYCuek",
-  "filament_id": "OF1Ow10F",
-  "instantiation": "true",
-  "overhang_fan_speed": ["25"],
-  "internal_bridge_fan_speed": ["10"],
-  "enable_pressure_advance": ["1"],
-  "pressure_advance": ["0.023"],
-  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+	"type": "filament",
+	"name": "Namma N-PEEK @Namma ANA 300HT",
+	"renamed_from": "Namma N-PEEK Namma ANA 300HT;Namma N-PEEK @Namma ANA 300HT 0.4 nozzle;Namma N-PEEK Namma ANA 300HT 0.4 nozzle;Namma N-PEEK @Namma ANA 300HT 0.6 nozzle;Namma N-PEEK Namma ANA 300HT 0.6 nozzle",
+	"inherits": "fdm_filament_peek",
+	"from": "system",
+	"setting_id": "wkfbo4wy5kYYCuek",
+	"filament_id": "OF1Ow10F",
+	"instantiation": "true",
+	"overhang_fan_speed": [
+		"25"
+	],
+	"internal_bridge_fan_speed": [
+		"10"
+	],
+	"enable_pressure_advance": [
+		"1"
+	],
+	"pressure_advance": [
+		"0.045",
+		"0.032",
+		"0.023"
+	],
+	"compatible_printers": [
+		"Namma ANA 300 HT 0.4 nozzle",
+		"Namma ANA 300 HT 0.6 nozzle",
+		"Namma ANA 300 HT 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
 }

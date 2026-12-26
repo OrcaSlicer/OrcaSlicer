@@ -1,12 +1,14 @@
 {
 	"type": "filament",
 	"name": "Eryone PP",
+	"renamed_from": "Eryone PP @0.2 nozzle;Eryone PP 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "sZF6qOPqqu88Yu5e",
 	"filament_id": "OF5oNRED",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"close_fan_the_first_x_layers": [
@@ -28,6 +30,7 @@
 		"0.95"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"10"
 	],
 	"filament_notes": [
@@ -74,5 +77,9 @@
 	],
 	"temperature_vitrification": [
 		"160"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

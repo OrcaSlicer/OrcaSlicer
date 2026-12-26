@@ -47,8 +47,8 @@
 		"1.045"
 	],
 	"filament_max_volumetric_speed": [
-		"16",
-		"16"
+		"12",
+		"12"
 	],
 	"filament_multitool_ramming_flow": [
 		"15",
@@ -70,12 +70,12 @@
 		"Snapmaker"
 	],
 	"nozzle_temperature": [
-		"215",
-		"215"
+		"230",
+		"230"
 	],
 	"nozzle_temperature_initial_layer": [
-		"215",
-		"215"
+		"230",
+		"230"
 	],
 	"overhang_fan_threshold": [
 		"95%"
@@ -173,5 +173,11 @@
 	"filament_extruder_variant": [
 		"Direct Drive Standard",
 		"Direct Drive High Flow"
+	],
+	"supertack_plate_temp": [
+		"0"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"0"
 	]
 }

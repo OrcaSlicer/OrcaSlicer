@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PLA-CF @Prusa MINIIS",
-	"renamed_from": "Prusa Generic PLA-CF @MINIIS;Prusa Generic PLA-CF MINIIS",
+	"renamed_from": "Prusa Generic PLA-CF @MINIIS;Prusa Generic PLA-CF MINIIS;Generic PLA-CF @Prusa MINIIS 0.25;Prusa Generic PLA-CF @MINIIS 0.25;Prusa Generic PLA-CF MINIIS 0.25",
 	"inherits": "Generic PLA-CF @Prusa base",
 	"from": "system",
 	"setting_id": "cNZereL1ltFYG5FZ",
@@ -22,9 +22,15 @@
 		"1"
 	],
 	"pressure_advance": [
+		"0.85",
 		"0.27"
 	],
 	"compatible_printers": [
+		"Prusa MINIIS 0.25 nozzle",
 		"Prusa MINIIS 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4"
 	]
 }

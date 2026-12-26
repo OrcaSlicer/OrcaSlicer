@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI PAHT-GF @Qidi Q2C",
+	"renamed_from": "QIDI PAHT-GF Qidi Q2C 0.4 nozzle;QIDI PAHT-GF @Qidi Q2C 0.4 nozzle;QIDI PAHT-GF @Qidi Q2C 0.6 nozzle;QIDI PAHT-GF Qidi Q2C 0.6 nozzle;QIDI PAHT-GF @Qidi Q2C 0.8 nozzle;QIDI PAHT-GF Qidi Q2C 0.8 nozzle",
+	"inherits": "QIDI PAHT-GF@Q2C-Series",
+	"from": "system",
+	"setting_id": "LgDFF5cM9Qyq1U5l",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle",
+		"Qidi Q2C 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.027",
+		"0.015",
+		"0.01"
+	]
+}

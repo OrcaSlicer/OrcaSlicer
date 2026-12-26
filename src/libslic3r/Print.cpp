@@ -65,6 +65,7 @@
 #include "ExclusionVolumeGeometry.hpp"
 #include "Extruder.hpp"
 #include "FilamentMixer.hpp"
+#include "FilamentNozzleValues.hpp"
 #include "Flow.hpp"
 #include "Geometry/ConvexHull.hpp"
 #include "I18N.hpp"
@@ -5132,6 +5133,8 @@ void Print::update_filament_maps_to_config(std::vector<int> f_maps, std::vector<
         m_full_print_config = m_ori_full_print_config;
         std::set<std::string> filament_keys = filament_options_with_variant;
         filament_keys.insert("filament_self_index");
+        // Orca: the new map may put a filament on a nozzle of another diameter.
+        collapse_print_nozzle_values(m_full_print_config);
         if (expand_filaments)
             m_full_print_config.update_values_to_printer_extruders_for_multiple_filaments(m_full_print_config, extruder_count, extruder_volume_type_count, filament_keys,  "filament_self_index", "filament_extruder_variant");
 
@@ -5153,11 +5156,14 @@ void Print::update_filament_maps_to_config(std::vector<int> f_maps, std::vector<
                 compute_filament_override_value(opt_key, opt_old_machine, opt_new_machine, opt_new_filament, m_full_print_config, print_diff, filament_overrides, m_config.filament_map_2.values);
         }
 
+        t_config_option_keys keys;
         if (expand_filaments) {
-            t_config_option_keys keys(filament_options_with_variant.begin(), filament_options_with_variant.end());
+            keys.assign(filament_options_with_variant.begin(), filament_options_with_variant.end());
             keys.push_back("filament_self_index");
-            m_config.apply_only(m_full_print_config, keys, true);
         }
+        for (const std::string& key : filament_nozzle_value_keys())
+            keys.push_back(key);
+        m_config.apply_only(m_full_print_config, keys, true);
         if (!print_diff.empty()) {
             m_placeholder_parser.apply_config(filament_overrides);
             m_config.apply(filament_overrides);
@@ -5261,6 +5267,7 @@ void Print::update_to_config_by_nozzle_group_result(const MultiNozzleUtils::Laye
     std::set<std::string> filament_keys = filament_options_with_variant;
     filament_keys.insert("filament_self_index");
     std::vector<int> slot_machine_indices;
+    collapse_print_nozzle_values(m_full_print_config, &filament_variant_uses);
     m_full_print_config.update_filament_config_values_for_multiple_extruders(m_full_print_config, filament_variant_uses,
                                                                              extruder_count, extruder_volume_type_count,
                                                                              filament_keys, "filament_self_index", "filament_extruder_variant",

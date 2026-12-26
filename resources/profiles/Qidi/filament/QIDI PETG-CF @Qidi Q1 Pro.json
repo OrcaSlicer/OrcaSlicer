@@ -1,0 +1,28 @@
+{
+	"type": "filament",
+	"name": "QIDI PETG-CF @Qidi Q1 Pro",
+	"renamed_from": "QIDI PETG-CF Qidi Q1 Pro 0.4 nozzle;QIDI PETG-CF @Qidi Q1 Pro 0.4 nozzle;QIDI PETG-CF @Qidi Q1 Pro 0.6 nozzle;QIDI PETG-CF Qidi Q1 Pro 0.6 nozzle;QIDI PETG-CF @Qidi Q1 Pro 0.8 nozzle;QIDI PETG-CF Qidi Q1 Pro 0.8 nozzle",
+	"inherits": "QIDI PETG-CF",
+	"from": "system",
+	"setting_id": "7Bkb2uZOCs5ynkin",
+	"filament_id": "OF4iWKrE",
+	"instantiation": "true",
+	"filament_settings_id": [
+		"QIDI PETG-CF @Qidi Q1 Pro"
+	],
+	"pressure_advance": [
+		"0.042",
+		"0.032",
+		"0.024"
+	],
+	"compatible_printers": [
+		"Qidi Q1 Pro 0.4 nozzle",
+		"Qidi Q1 Pro 0.6 nozzle",
+		"Qidi Q1 Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

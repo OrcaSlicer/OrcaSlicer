@@ -8706,6 +8706,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         // the config key stays inert to g-code (byte-identical output).
         "filament_extruder_compatibility"sv,
         "filament_dev_value_count"sv, // Slot boundaries belong to the project, not the G-code.
+        "filament_nozzle_variant"sv, // The values are resolved per filament before slicing.
         // The fast-purge / prime-volume-mode keys are new static-member registrations. Excluding them from
         // the config block keeps registration byte-identical for the shipping fleet (default
         // prime_volume_mode==Default leaves the slicing body unchanged; only the config-dump would otherwise

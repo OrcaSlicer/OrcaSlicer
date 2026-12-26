@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "PrintaLot PETG @BBL P1P",
+	"renamed_from": "PrintaLot PETG BBL P1P;PrintaLot PETG @BBL P1P 0.2 nozzle;PrintaLot PETG BBL P1P 0.2 nozzle",
 	"inherits": "PrintaLot PETG @base",
 	"from": "system",
 	"setting_id": "0mYuicnArEpff7U9",
@@ -17,8 +18,25 @@
 		"; filament start gcode\n{if (bed_temperature[current_extruder] >80)||(bed_temperature_initial_layer[current_extruder] >80)}M106 P3 S255\n{elsif (bed_temperature[current_extruder] >60)||(bed_temperature_initial_layer[current_extruder] >60)}M106 P3 S180\n{endif}\n\n{if activate_air_filtration[current_extruder] && support_air_filtration}\nM106 P3 S{during_print_exhaust_fan_speed_num[current_extruder]} \n{endif}"
 	],
 	"compatible_printers": [
+		"Bambu Lab P1P 0.2 nozzle",
 		"Bambu Lab P1P 0.4 nozzle",
 		"Bambu Lab P1P 0.6 nozzle",
 		"Bambu Lab P1P 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"17",
+		"17",
+		"17",
+		"1",
+		"17",
+		"17",
+		"17"
 	]
 }

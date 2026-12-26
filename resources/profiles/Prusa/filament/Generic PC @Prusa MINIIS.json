@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PC @Prusa MINIIS",
-	"renamed_from": "Prusa Generic PC @MINIIS;Prusa Generic PC MINIIS",
+	"renamed_from": "Prusa Generic PC @MINIIS;Prusa Generic PC MINIIS;Generic PC @Prusa MINIIS 0.25;Prusa Generic PC @MINIIS 0.25;Prusa Generic PC MINIIS 0.25;Generic PC @Prusa MINIIS 0.6;Prusa Generic PC @MINIIS 0.6;Prusa Generic PC MINIIS 0.6;Generic PC @Prusa MINIIS 0.8;Prusa Generic PC @MINIIS 0.8;Prusa Generic PC MINIIS 0.8",
 	"inherits": "fdm_filament_pc",
 	"from": "system",
 	"setting_id": "2QWF3WdcbA7ArFgt",
@@ -17,9 +17,21 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.19"
+		"0.55",
+		"0.19",
+		"0.1",
+		"0.07"
 	],
 	"compatible_printers": [
-		"Prusa MINIIS 0.4 nozzle"
+		"Prusa MINIIS 0.25 nozzle",
+		"Prusa MINIIS 0.4 nozzle",
+		"Prusa MINIIS 0.6 nozzle",
+		"Prusa MINIIS 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

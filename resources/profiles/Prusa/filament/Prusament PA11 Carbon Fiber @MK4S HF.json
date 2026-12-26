@@ -1,0 +1,34 @@
+{
+	"type": "filament",
+	"name": "Prusament PA11 Carbon Fiber @MK4S HF",
+	"renamed_from": "Prusament PA11 Carbon Fiber MK4S HF0.4;Prusament PA11 Carbon Fiber @MK4S HF0.4;Prusament PA11 Carbon Fiber @MK4S HF0.5;Prusament PA11 Carbon Fiber MK4S HF0.5;Prusament PA11 Carbon Fiber @MK4S HF0.6;Prusament PA11 Carbon Fiber MK4S HF0.6;Prusament PA11 Carbon Fiber @MK4S HF0.8;Prusament PA11 Carbon Fiber MK4S HF0.8",
+	"inherits": "Prusament PA11 Carbon Fiber @MK4S",
+	"from": "system",
+	"setting_id": "2x3ovViGL9JDzLKP",
+	"filament_id": "OF4MZtnE",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Prusa MK4S HF0.4 nozzle",
+		"Prusa MK4S HF0.5 nozzle",
+		"Prusa MK4S HF0.6 nozzle",
+		"Prusa MK4S HF0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.5",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.05",
+		"0.035",
+		"0.025",
+		"0.016"
+	],
+	"filament_max_volumetric_speed": [
+		"6.5",
+		"6.5",
+		"8",
+		"10"
+	]
+}

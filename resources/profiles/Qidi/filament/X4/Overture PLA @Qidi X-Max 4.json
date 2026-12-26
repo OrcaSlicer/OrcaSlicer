@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "Overture PLA @Qidi X-Max 4",
+	"renamed_from": "Overture PLA Qidi X-Max 4 0.4 nozzle;Overture PLA @Qidi X-Max 4 0.2 nozzle;Overture PLA Qidi X-Max 4 0.2 nozzle;Overture PLA @Qidi X-Max 4 0.4 nozzle;Overture PLA @Qidi X-Max 4 0.6 nozzle;Overture PLA Qidi X-Max 4 0.6 nozzle;Overture PLA @Qidi X-Max 4 0.8 nozzle;Overture PLA Qidi X-Max 4 0.8 nozzle",
+	"inherits": "Overture PLA@X-Max 4-Series",
+	"from": "system",
+	"setting_id": "0d9ckFtKhzTY38gj",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi X-Max 4 0.2 nozzle",
+		"Qidi X-Max 4 0.4 nozzle",
+		"Qidi X-Max 4 0.6 nozzle",
+		"Qidi X-Max 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.062",
+		"0.028",
+		"0.019",
+		"0.012"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"11",
+		"11",
+		"11"
+	]
+}

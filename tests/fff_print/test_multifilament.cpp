@@ -2004,6 +2004,117 @@ TEST_CASE("Each filament sets the pressure advance of its extruder variant on a 
     }
 }
 
+// A filament with values per nozzle diameter prints with the value at its nozzle's diameter: the listed one, or
+// the nearest listed one past them.
+TEST_CASE("A filament takes its pressure advance and max volumetric speed at the nozzle diameter", "[MultiFilament]")
+{
+    auto [nozzle_diameter, pressure_advance, max_volumetric_speed] = GENERATE(table<std::string, std::string, std::string>({
+        { "0.4", "0.03",  "15" },
+        { "0.6", "0.015", "20" },
+        { "1",   "0.01",  "22" },
+    }));
+    DYNAMIC_SECTION(nozzle_diameter << " mm nozzle") {
+        DynamicPrintConfig config = multifilament_config(1, {
+            { "gcode_flavor",                   "klipper" },
+            { "nozzle_diameter",                nozzle_diameter },
+            { "enable_pressure_advance",        "1" },
+            { "filament_nozzle_variant",        "0.4,0.6,0.8" },
+            { "pressure_advance",               "0.03,0.015,0.01" },
+            { "filament_max_volumetric_speed",  "15,20,22" },
+            { "skirt_loops",                    0 },
+            { "brim_type",                      "no_brim" },
+            { "machine_start_gcode",            "; start pressure advance {pressure_advance[initial_extruder]}"
+                                                " max volumetric speed {filament_max_volumetric_speed[initial_extruder]}" },
+        });
+        const std::string gcode = slice({ cube(20) }, config);
+
+        CHECK(pressure_advance_values(gcode) == std::set<std::string>{ pressure_advance });
+        CHECK(gcode.find("; start pressure advance " + pressure_advance + " max volumetric speed " + max_volumetric_speed + "\n") !=
+              std::string::npos);
+    }
+}
+
+// In the multi nozzle diameter mode a filament prints with the nozzle diameter chosen for it, as its line widths do:
+// here a 0.6 mm hotend in the rack of a 0.4 mm printer.
+TEST_CASE("A filament takes its pressure advance at the nozzle diameter chosen for it", "[MultiFilament]")
+{
+    DynamicPrintConfig config = multifilament_config(1, {
+        { "gcode_flavor",                   "klipper" },
+        { "nozzle_diameter",                "0.4" },
+        { "multi_nozzle_diameter_mode",     "1" },
+        { "extruder_nozzle_count",          "2" },
+        { "extruder_nozzle_diameter",       "0.4,0.6" },
+        { "filament_diameter_map",          "0.6" },
+        { "enable_pressure_advance",        "1" },
+        { "filament_nozzle_variant",        "0.4,0.6" },
+        { "pressure_advance",               "0.03,0.015" },
+        { "skirt_loops",                    0 },
+        { "brim_type",                      "no_brim" },
+    });
+    const std::string gcode = slice({ cube(20) }, config);
+
+    CHECK(pressure_advance_values(gcode) == std::set<std::string>{ "0.015" });
+}
+
+// Adaptive pressure advance, its model and the external speed limit are those of the nozzle's diameter too: on with
+// a model of its own at 0.4 mm and 0.8 mm, off at 0.6 mm.
+TEST_CASE("A filament takes its adaptive pressure advance and external speed limit at the nozzle diameter", "[MultiFilament]")
+{
+    auto [nozzle_diameter, pressure_advance, max_external_speed] = GENERATE(table<std::string, std::set<std::string>, std::string>({
+        { "0.4", { "0.03", "0.012" }, "6" },
+        { "0.6", { "0.015" },         "0" },
+        { "0.8", { "0.01", "0.056" }, "9" },
+    }));
+    DYNAMIC_SECTION(nozzle_diameter << " mm nozzle") {
+        DynamicPrintConfig config = multifilament_config(1, {
+            { "gcode_flavor",                            "klipper" },
+            { "nozzle_diameter",                         nozzle_diameter },
+            { "enable_pressure_advance",                 "1" },
+            { "filament_nozzle_variant",                 "0.4,0.6,0.8" },
+            { "pressure_advance",                        "0.03,0.015,0.01" },
+            { "adaptive_pressure_advance",               "1,0,1" },
+            { "filament_max_external_volumetric_speed",  "6,0,9" },
+            { "skirt_loops",                             0 },
+            { "brim_type",                               "no_brim" },
+            { "machine_start_gcode",                     "; start external limit {filament_max_external_volumetric_speed[initial_extruder]}" },
+        });
+        config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = {
+            constant_pressure_advance_model("0.012"), constant_pressure_advance_model("0.034"), constant_pressure_advance_model("0.056") };
+        const std::string gcode = slice({ cube(20) }, config);
+
+        CHECK(pressure_advance_values(gcode) == pressure_advance);
+        CHECK(gcode.find("; start external limit " + max_external_speed + "\n") != std::string::npos);
+    }
+}
+
+// On a printer with a 0.4 mm Standard nozzle and a 0.6 mm High Flow one, a filament takes the per-nozzle values
+// of the variant of the extruder it is mapped to, at that extruder's diameter.
+TEST_CASE("Each filament takes the pressure advance of its extruder variant at that extruder's nozzle diameter", "[MultiFilament]")
+{
+    auto [filament, extruder, pressure_advance] = GENERATE(table<int, int, std::string>({
+        { 1, 1, "0.025" },
+        { 1, 2, "0.031" },
+        { 2, 1, "0.043" }, // filament 2 has no per-nozzle values
+        { 2, 2, "0.049" },
+    }));
+    DYNAMIC_SECTION("filament " << filament << " on extruder " << extruder) {
+        const std::string filament_map = filament == 1 ? std::to_string(extruder) + "," + std::to_string(3 - extruder) :
+                                                         std::to_string(3 - extruder) + "," + std::to_string(extruder);
+        DynamicPrintConfig config = two_extruder_pressure_advance_config(filament_map, "0,0,0,0", filament, filament);
+        // Filament 1 has values at 0.4 and 0.6 for Standard, then for High Flow; filament 2 one value per variant.
+        config.set_deserialize_strict({
+            { "nozzle_diameter",           "0.4,0.6" },
+            { "filament_nozzle_variant",   "0.4,0.6,0" },
+            { "filament_dev_value_count",  "filament_nozzle_variant:2,1" },
+            { "pressure_advance",          "0.025,0.015,0.035,0.031,0.043,0.049" },
+        });
+        const std::string gcode = slice({ cube(20) }, config);
+
+        CHECK(pressure_advance_values(gcode) == std::set<std::string>{ pressure_advance });
+        CHECK(gcode.find("; start pressure advance " + pressure_advance + "\n") != std::string::npos);
+    }
+}
+
 // Without a dynamic nozzle map the hotend placeholders carry no hotend index (-1) on a BBL printer: Bambu
 // firmware reads an explicit index as a request for the Filament Track Switch and rejects the job. Any other
 // printer gets the extruder index of the filament.

@@ -29,6 +29,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/FilamentNozzleValues.hpp"
 #include <fstream>
 #include <exception>
 #include <set>
@@ -2258,7 +2259,8 @@ int CLI::run(int argc, char **argv)
             BOOST_LOG_TRIVIAL(warning) << boost::format("CLI: parent preset '%1%' not found; leaving different_settings_to_system empty")%parent_name;
             return std::string();
         }
-        std::vector<std::string> keys = resolved.diff(parent->config);
+        DynamicPrintConfig       fitted_parent;
+        std::vector<std::string> keys = resolved.diff(fit_nozzle_values(parent->config, resolved, fitted_parent));
         //ORCA: preset metadata, not user-tunable settings. compatible_printers /
         //      compatible_prints have their own tracking columns and would double-count.
         keys.erase(std::remove_if(keys.begin(), keys.end(), [](const std::string &k) {
@@ -3620,6 +3622,21 @@ int CLI::run(int argc, char **argv)
     //set the filament settings into print config
     if ((load_filament_count > 0) || (up_config_to_date) || !load_filaments_config.empty())
     {
+        // Orca: the slots below are replaced one value per filament variant. The values per nozzle diameter of the
+        // project and of each loaded filament are set aside and joined again after that: which nozzle a filament
+        // prints with is only known when its plate is sliced.
+        const std::vector<DynamicPrintConfig> project_nozzle_values = split_nozzle_values(m_print_config, filament_count);
+        std::vector<DynamicPrintConfig>       loaded_nozzle_values(load_filaments_config.size()), nozzle_values(filament_count);
+        for (int index = 0; index < filament_count; ++index)
+            if (nozzle_variant_count(project_nozzle_values[index]) > 1)
+                nozzle_values[index] = project_nozzle_values[index];
+        collapse_print_nozzle_values(m_print_config);
+        if (const auto *nozzle_diameter = m_print_config.option<ConfigOptionFloats>("nozzle_diameter"))
+            for (size_t index = 0; index < load_filaments_config.size(); ++index) {
+                DynamicPrintConfig &config = load_filaments_config[index];
+                loaded_nozzle_values[index].apply_only(config, filament_nozzle_layout_keys(), true);
+                collapse_nozzle_values(config, variant_nozzle_diameters(config, nozzle_diameter->values, {1}));
+            }
         //std::vector<int> filament_variant_count(filament_count, 1);
         std::vector<int> old_start_indice(filament_count, 0);
         std::vector<int> old_variant_counts(filament_count, 1), new_variant_counts;
@@ -3728,6 +3745,16 @@ int CLI::run(int argc, char **argv)
                     Slic3r::unescape_strings_cstyle(diff_settings, different_keys);
                 }
             }
+
+            // As in the app, a refreshed filament merges the values per nozzle diameter the project changed over the preset's.
+            DynamicPrintConfig &slot_nozzle_values = nozzle_values[filament_index - 1];
+            slot_nozzle_values = loaded ? loaded_nozzle_values[index] : project_nozzle_values[filament_index - 1];
+            if (!loaded)
+                slot_nozzle_values.update_non_diff_values_to_base_config(loaded_nozzle_values[index], slot_nozzle_values.keys(),
+                                                                         std::set<std::string>(different_keys.begin(), different_keys.end()), "",
+                                                                         "filament_extruder_variant", filament_options_with_variant, empty_options);
+            if (nozzle_variant_count(slot_nozzle_values) == 1)
+                slot_nozzle_values.clear();
 
             //add filament_id
             std::string& filament_id = load_filaments_id[index];
@@ -3956,6 +3983,7 @@ int CLI::run(int argc, char **argv)
                 }
             }
         }
+        join_nozzle_values(m_print_config, nozzle_values);
     }
 
     //compute the flush volume

@@ -1,12 +1,14 @@
 {
 	"type": "filament",
 	"name": "Eryone Silk PLA",
+	"renamed_from": "Eryone Silk PLA @0.2 nozzle;Eryone Silk PLA 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "S3s3NQAoScvfyHh3",
 	"filament_id": "OF7nBAd3",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"filament_start_gcode": [
@@ -16,6 +18,7 @@
 		"; filament end gcode \nSET_FAN_SPEED FAN=filter_fan SPEED=0\n"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"12"
 	],
 	"filament_type": [
@@ -35,5 +38,9 @@
 	],
 	"slow_down_layer_time": [
 		"7"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

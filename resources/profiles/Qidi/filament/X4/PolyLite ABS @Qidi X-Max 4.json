@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "PolyLite ABS @Qidi X-Max 4",
+	"renamed_from": "PolyLite ABS Qidi X-Max 4 0.4 nozzle;PolyLite ABS @Qidi X-Max 4 0.4 nozzle;PolyLite ABS @Qidi X-Max 4 0.6 nozzle;PolyLite ABS Qidi X-Max 4 0.6 nozzle",
+	"inherits": "PolyLite ABS@X-Max 4-Series",
+	"from": "system",
+	"setting_id": "SijE8LCpBJQsY2DO",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.033",
+		"0.02"
+	],
+	"compatible_printers": [
+		"Qidi X-Max 4 0.4 nozzle",
+		"Qidi X-Max 4 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	]
+}

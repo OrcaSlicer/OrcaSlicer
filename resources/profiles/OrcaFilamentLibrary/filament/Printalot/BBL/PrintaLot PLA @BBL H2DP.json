@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "PrintaLot PLA @BBL H2DP",
+	"renamed_from": "PrintaLot PLA BBL H2DP;PrintaLot PLA @BBL H2DP 0.2 nozzle;PrintaLot PLA BBL H2DP 0.2 nozzle",
 	"inherits": "PrintaLot PLA @base",
 	"from": "system",
 	"setting_id": "iH22LvLlV9z8wljX",
@@ -23,8 +24,25 @@
 		"; filament end gcode \n"
 	],
 	"compatible_printers": [
+		"Bambu Lab H2D Pro 0.2 nozzle",
 		"Bambu Lab H2D Pro 0.4 nozzle",
 		"Bambu Lab H2D Pro 0.6 nozzle",
 		"Bambu Lab H2D Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"1.6",
+		"19",
+		"19",
+		"19",
+		"1.6",
+		"19",
+		"19",
+		"19"
 	]
 }

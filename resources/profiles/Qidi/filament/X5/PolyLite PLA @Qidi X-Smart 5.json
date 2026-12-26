@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "PolyLite PLA @Qidi X-Smart 5",
+	"renamed_from": "PolyLite PLA Qidi X-Smart 5 0.4 nozzle;PolyLite PLA @Qidi X-Smart 5 0.2 nozzle;PolyLite PLA Qidi X-Smart 5 0.2 nozzle;PolyLite PLA @Qidi X-Smart 5 0.4 nozzle;PolyLite PLA @Qidi X-Smart 5 0.6 nozzle;PolyLite PLA Qidi X-Smart 5 0.6 nozzle;PolyLite PLA @Qidi X-Smart 5 0.8 nozzle;PolyLite PLA Qidi X-Smart 5 0.8 nozzle",
+	"inherits": "PolyLite PLA@X-Smart 5-Series",
+	"from": "system",
+	"setting_id": "65Dp55VjdK5CST3E",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.057",
+		"0.036",
+		"0.017",
+		"0.009"
+	],
+	"compatible_printers": [
+		"Qidi X-Smart 5 0.2 nozzle",
+		"Qidi X-Smart 5 0.4 nozzle",
+		"Qidi X-Smart 5 0.6 nozzle",
+		"Qidi X-Smart 5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"11",
+		"11",
+		"11"
+	]
+}

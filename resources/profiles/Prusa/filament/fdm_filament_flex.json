@@ -73,9 +73,15 @@
 		"230"
 	],
 	"filament_start_gcode": [
-		"M900 K0 ; Filament gcode\n\nM142 S36 ; set heatbreak target temp"
+		"M142 S36 ; set heatbreak target temp"
 	],
 	"filament_end_gcode": [
 		"; Filament-specific end gcode"
+	],
+	"enable_pressure_advance": [
+		"1"
+	],
+	"pressure_advance": [
+		"0"
 	]
 }

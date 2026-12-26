@@ -1,13 +1,31 @@
 {
-  "type": "filament",
-  "name": "Namma N-PETG-GF @Namma ANA 300HT",
-  "inherits": "Namma N-PETG-GF @Namma ANA 300X",
-  "from": "system",
-  "setting_id": "k1wuXLiRAZXHovW0",
-  "filament_id": "OFBBUBcY",
-  "instantiation": "true",
-  "overhang_fan_speed": ["60"],
-  "internal_bridge_fan_speed": ["35"],
-  "pressure_advance": ["0.02"],
-  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+	"type": "filament",
+	"name": "Namma N-PETG-GF @Namma ANA 300HT",
+	"renamed_from": "Namma N-PETG-GF Namma ANA 300HT;Namma N-PETG-GF @Namma ANA 300HT 0.4 nozzle;Namma N-PETG-GF Namma ANA 300HT 0.4 nozzle;Namma N-PETG-GF @Namma ANA 300HT 0.6 nozzle;Namma N-PETG-GF Namma ANA 300HT 0.6 nozzle",
+	"inherits": "Namma N-PETG-GF @Namma ANA 300X",
+	"from": "system",
+	"setting_id": "k1wuXLiRAZXHovW0",
+	"filament_id": "OFBBUBcY",
+	"instantiation": "true",
+	"overhang_fan_speed": [
+		"60"
+	],
+	"internal_bridge_fan_speed": [
+		"35"
+	],
+	"pressure_advance": [
+		"0.04",
+		"0.028",
+		"0.02"
+	],
+	"compatible_printers": [
+		"Namma ANA 300 HT 0.4 nozzle",
+		"Namma ANA 300 HT 0.6 nozzle",
+		"Namma ANA 300 HT 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
 }

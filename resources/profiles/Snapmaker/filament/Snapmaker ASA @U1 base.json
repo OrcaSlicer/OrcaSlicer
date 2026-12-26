@@ -15,7 +15,7 @@
 		"100"
 	],
 	"overhang_fan_speed": [
-		"15"
+		"80"
 	],
 	"filament_max_volumetric_speed": [
 		"8"
@@ -49,5 +49,26 @@
 	],
 	"temperature_vitrification": [
 		"100"
+	],
+	"textured_plate_temp": [
+		"100"
+	],
+	"textured_plate_temp_initial_layer": [
+		"100"
+	],
+	"supertack_plate_temp": [
+		"0"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"0"
+	],
+	"fan_cooling_layer_time": [
+		"35"
+	],
+	"slow_down_layer_time": [
+		"12"
+	],
+	"close_fan_the_first_x_layers": [
+		"3"
 	]
 }

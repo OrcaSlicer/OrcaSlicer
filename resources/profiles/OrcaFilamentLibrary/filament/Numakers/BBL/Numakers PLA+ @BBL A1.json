@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "Numakers PLA+ @BBL A1",
+	"renamed_from": "Numakers PLA+ BBL A1;Numakers PLA+ @BBL A1 0.2 nozzle;Numakers PLA+ BBL A1 0.2 nozzle",
 	"inherits": "Numakers PLA+ @BBL base",
 	"from": "system",
 	"setting_id": "qR2dbJvfmbQBJDzR",
@@ -33,8 +34,21 @@
 		"65"
 	],
 	"compatible_printers": [
+		"Bambu Lab A1 0.2 nozzle",
 		"Bambu Lab A1 0.4 nozzle",
 		"Bambu Lab A1 0.6 nozzle",
 		"Bambu Lab A1 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"18",
+		"18",
+		"18"
 	]
 }

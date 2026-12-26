@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "Polymaker HT-PLA @BBL A1",
+	"renamed_from": "Polymaker HT-PLA BBL A1;Polymaker HT-PLA @BBL A1 0.2 nozzle;Polymaker HT-PLA BBL A1 0.2 nozzle",
 	"inherits": "Polymaker HT-PLA @BBL base",
 	"from": "system",
 	"setting_id": "zVgRM5YBqLHPK4GW",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab A1 0.2 nozzle",
 		"Bambu Lab A1 0.4 nozzle",
 		"Bambu Lab A1 0.6 nozzle",
 		"Bambu Lab A1 0.8 nozzle"
@@ -20,9 +22,18 @@
 		"0.98"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"24",
+		"24",
 		"24"
 	],
 	"slow_down_layer_time": [
 		"2"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

@@ -1,0 +1,31 @@
+{
+	"type": "filament",
+	"name": "Generic PC @Qidi X-Plus 4",
+	"renamed_from": "Qidi Generic PC @Qidi X-Plus 4 0.4 nozzle;Qidi Generic PC Qidi X-Plus 4 0.4 nozzle;Generic PC @Qidi X-Plus 4 0.4 nozzle;Generic PC @Qidi X-Plus 4 0.6 nozzle;Qidi Generic PC @Qidi X-Plus 4 0.6 nozzle;Qidi Generic PC Qidi X-Plus 4 0.6 nozzle;Generic PC @Qidi X-Plus 4 0.8 nozzle;Qidi Generic PC @Qidi X-Plus 4 0.8 nozzle;Qidi Generic PC Qidi X-Plus 4 0.8 nozzle",
+	"inherits": "Generic PC @Qidi",
+	"from": "system",
+	"setting_id": "Wj0p1NTNJ4Y872hK",
+	"filament_id": "OFLakOUI",
+	"instantiation": "true",
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"pressure_advance": [
+		"0.04",
+		"0.03",
+		"0.008"
+	],
+	"filament_max_volumetric_speed": [
+		"10"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 4 0.4 nozzle",
+		"Qidi X-Plus 4 0.6 nozzle",
+		"Qidi X-Plus 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

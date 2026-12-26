@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Elegoo Rapid PETG @EN4 Series",
-	"renamed_from": "Elegoo RAPID PETG @EN4 Series",
+	"renamed_from": "Elegoo RAPID PETG @EN4 Series;Elegoo Rapid PETG @0.2 nozzle;Elegoo RAPID PETG @0.2 nozzle",
 	"inherits": "Elegoo Rapid PETG @base",
 	"from": "system",
 	"setting_id": "fvbwrYR63t9NnL8m",
@@ -16,6 +16,10 @@
 		"1.26"
 	],
 	"filament_max_volumetric_speed": [
+		"1",
+		"18",
+		"18",
+		"18",
 		"18"
 	],
 	"nozzle_temperature": [
@@ -25,21 +29,35 @@
 		"250"
 	],
 	"compatible_printers": [
+		"Elegoo Neptune 4 0.2 nozzle",
+		"Elegoo Neptune 4 Pro 0.2 nozzle",
+		"Elegoo Neptune 4 Plus 0.2 nozzle",
+		"Elegoo Neptune 4 Max 0.2 nozzle",
+		"Elegoo Neptune 3 Pro 0.2 nozzle",
+		"Elegoo Neptune 3 Plus 0.2 nozzle",
+		"Elegoo Neptune 3 Max 0.2 nozzle",
 		"Elegoo Neptune 4 0.4 nozzle",
-		"Elegoo Neptune 4 0.6 nozzle",
-		"Elegoo Neptune 4 0.8 nozzle",
-		"Elegoo Neptune 4 1.0 nozzle",
 		"Elegoo Neptune 4 Pro 0.4 nozzle",
-		"Elegoo Neptune 4 Pro 0.6 nozzle",
-		"Elegoo Neptune 4 Pro 0.8 nozzle",
-		"Elegoo Neptune 4 Pro 1.0 nozzle",
 		"Elegoo Neptune 4 Plus 0.4 nozzle",
-		"Elegoo Neptune 4 Plus 0.6 nozzle",
-		"Elegoo Neptune 4 Plus 0.8 nozzle",
-		"Elegoo Neptune 4 Plus 1.0 nozzle",
 		"Elegoo Neptune 4 Max 0.4 nozzle",
+		"Elegoo Neptune 4 0.6 nozzle",
+		"Elegoo Neptune 4 Pro 0.6 nozzle",
+		"Elegoo Neptune 4 Plus 0.6 nozzle",
 		"Elegoo Neptune 4 Max 0.6 nozzle",
+		"Elegoo Neptune 4 0.8 nozzle",
+		"Elegoo Neptune 4 Pro 0.8 nozzle",
+		"Elegoo Neptune 4 Plus 0.8 nozzle",
 		"Elegoo Neptune 4 Max 0.8 nozzle",
+		"Elegoo Neptune 4 1.0 nozzle",
+		"Elegoo Neptune 4 Pro 1.0 nozzle",
+		"Elegoo Neptune 4 Plus 1.0 nozzle",
 		"Elegoo Neptune 4 Max 1.0 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8",
+		"1"
 	]
 }

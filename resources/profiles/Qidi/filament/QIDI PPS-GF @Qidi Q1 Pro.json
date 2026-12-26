@@ -1,0 +1,27 @@
+{
+	"type": "filament",
+	"name": "QIDI PPS-GF @Qidi Q1 Pro",
+	"renamed_from": "QIDI PPS-GF Qidi Q1 Pro 0.4 nozzle;QIDI PPS-GF @Qidi Q1 Pro 0.4 nozzle;QIDI PPS-GF @Qidi Q1 Pro 0.6 nozzle;QIDI PPS-GF Qidi Q1 Pro 0.6 nozzle;QIDI PPS-GF @Qidi Q1 Pro 0.8 nozzle;QIDI PPS-GF Qidi Q1 Pro 0.8 nozzle",
+	"inherits": "QIDI PPS-GF",
+	"setting_id": "5bm16wlaT6HS3n7T",
+	"filament_id": "OFp57RRC",
+	"instantiation": "true",
+	"filament_settings_id": [
+		"QIDI PPS-GF @Qidi Q1 Pro"
+	],
+	"pressure_advance": [
+		"0.03",
+		"0.019",
+		"0.008"
+	],
+	"compatible_printers": [
+		"Qidi Q1 Pro 0.4 nozzle",
+		"Qidi Q1 Pro 0.6 nozzle",
+		"Qidi Q1 Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

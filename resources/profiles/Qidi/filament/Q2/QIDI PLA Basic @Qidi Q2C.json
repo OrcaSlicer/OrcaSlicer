@@ -1,0 +1,33 @@
+{
+	"type": "filament",
+	"name": "QIDI PLA Basic @Qidi Q2C",
+	"renamed_from": "QIDI PLA Basic Qidi Q2C 0.4 nozzle;QIDI PLA Basic @Qidi Q2C 0.2 nozzle;QIDI PLA Basic Qidi Q2C 0.2 nozzle;QIDI PLA Basic @Qidi Q2C 0.4 nozzle;QIDI PLA Basic @Qidi Q2C 0.6 nozzle;QIDI PLA Basic Qidi Q2C 0.6 nozzle;QIDI PLA Basic @Qidi Q2C 0.8 nozzle;QIDI PLA Basic Qidi Q2C 0.8 nozzle",
+	"inherits": "QIDI PLA Basic@Q2C-Series",
+	"from": "system",
+	"setting_id": "Dj169qMKbWZv9CRQ",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.034",
+		"0.038",
+		"0.016",
+		"0.008"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.2 nozzle",
+		"Qidi Q2C 0.4 nozzle",
+		"Qidi Q2C 0.6 nozzle",
+		"Qidi Q2C 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"18",
+		"18",
+		"18"
+	]
+}

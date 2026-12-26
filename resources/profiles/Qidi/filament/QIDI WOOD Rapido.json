@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "QIDI WOOD Rapido",
+	"renamed_from": "QIDI WOOD Rapido @0.6 nozzle;QIDI WOOD Rapido 0.6 nozzle;QIDI WOOD Rapido @0.8 nozzle;QIDI WOOD Rapido 0.8 nozzle",
 	"inherits": "fdm_filament_pla",
 	"from": "system",
 	"setting_id": "NANyXYa8NOQ45Gy2",
@@ -22,7 +23,9 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.03"
+		"0.03",
+		"0.02",
+		"0.01"
 	],
 	"additional_cooling_fan_speed": [
 		"100"
@@ -33,6 +36,17 @@
 		"Qidi X-CF Pro 0.4 nozzle",
 		"Qidi X-Smart 3 0.4 nozzle",
 		"Qidi X-Plus 3 0.4 nozzle",
-		"Qidi X-Max 3 0.4 nozzle"
+		"Qidi X-Max 3 0.4 nozzle",
+		"Qidi X-Smart 3 0.6 nozzle",
+		"Qidi X-Plus 3 0.6 nozzle",
+		"Qidi X-Max 3 0.6 nozzle",
+		"Qidi X-Smart 3 0.8 nozzle",
+		"Qidi X-Plus 3 0.8 nozzle",
+		"Qidi X-Max 3 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

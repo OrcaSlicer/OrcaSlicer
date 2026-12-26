@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "Flashforge ABS Basic @FF AD5X",
+	"renamed_from": "Flashforge ABS Basic FF AD5X;Flashforge ABS Basic @FF AD5X 0.25 nozzle;Flashforge ABS Basic FF AD5X 0.25 nozzle",
 	"inherits": "Generic ABS @Flashforge",
 	"from": "system",
 	"setting_id": "9GXBeuCUrScJfmJB",
@@ -25,12 +26,14 @@
 		"0.96"
 	],
 	"filament_max_volumetric_speed": [
+		"8",
 		"20"
 	],
 	"filament_settings_id": [
 		"Flashforge ABS Basic @FF AD5X"
 	],
 	"compatible_printers": [
+		"Flashforge AD5X 0.25 nozzle",
 		"Flashforge AD5X 0.4 nozzle"
 	],
 	"hot_plate_temp": [
@@ -53,5 +56,9 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"100"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4"
 	]
 }

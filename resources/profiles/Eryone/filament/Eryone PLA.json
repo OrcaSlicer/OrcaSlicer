@@ -1,18 +1,21 @@
 {
 	"type": "filament",
 	"name": "Eryone PLA",
+	"renamed_from": "Eryone PLA @0.2 nozzle;Eryone PLA 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "nTSleDxF7HWxBeK9",
 	"filament_id": "OFmKU2Ha",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"fan_min_speed": [
 		"90"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"20"
 	],
 	"filament_settings_id": [
@@ -35,5 +38,9 @@
 	],
 	"slow_down_min_speed": [
 		"15"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

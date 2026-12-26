@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "COEX TPE 60D @BBL P1P",
+	"renamed_from": "COEX TPE 60D BBL P1P;COEX TPE 60D @BBL P1P 0.2 nozzle;COEX TPE 60D BBL P1P 0.2 nozzle",
 	"inherits": "COEX TPE 60D @base",
 	"from": "system",
 	"setting_id": "Sy5TZ37aHkRJLp0Q",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab P1P 0.2 nozzle",
 		"Bambu Lab P1P 0.4 nozzle",
 		"Bambu Lab P1P 0.6 nozzle",
 		"Bambu Lab P1P 0.8 nozzle"
@@ -20,6 +22,15 @@
 		"1"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"6.5",
+		"6.5",
 		"6.5"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

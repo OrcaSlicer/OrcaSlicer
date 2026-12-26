@@ -1,0 +1,39 @@
+{
+	"type": "filament",
+	"name": "Namma N-PLA @Namma EVA 500 - 3DF05",
+	"renamed_from": "Namma N-PLA Namma EVA 500 - 3DF05 - 0.4 nozzle;Namma N-PLA @Namma EVA 500 - 3DF05 - 0.4 nozzle;Namma N-PLA @Namma EVA 500 - 3DF05 - 0.6 nozzle;Namma N-PLA Namma EVA 500 - 3DF05 - 0.6 nozzle;Namma N-PLA @Namma EVA 500 - 3DF05 - 0.8 nozzle;Namma N-PLA Namma EVA 500 - 3DF05 - 0.8 nozzle",
+	"inherits": "fdm_filament_pla",
+	"from": "system",
+	"setting_id": "u4zPg02mzgTIfnu2",
+	"filament_id": "OF3rC5ik",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Namma EVA 500 - 3DF05 - 0.4 nozzle",
+		"Namma EVA 500 - 3DF05 - 0.6 nozzle",
+		"Namma EVA 500 - 3DF05 - 0.8 nozzle"
+	],
+	"filament_retraction_length": [
+		"0.7"
+	],
+	"filament_z_hop": [
+		"0.4"
+	],
+	"filament_retract_lift_enforce": [
+		"All Surfaces"
+	],
+	"pressure_advance": [
+		"0.04",
+		"0.028",
+		"0.02"
+	],
+	"filament_max_volumetric_speed": [
+		"15",
+		"20",
+		"20"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

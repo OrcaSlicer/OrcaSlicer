@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "QIDI ABS-GF @Qidi X-Max 4",
+	"renamed_from": "QIDI ABS-GF Qidi X-Max 4 0.4 nozzle;QIDI ABS-GF @Qidi X-Max 4 0.4 nozzle;QIDI ABS-GF @Qidi X-Max 4 0.6 nozzle;QIDI ABS-GF Qidi X-Max 4 0.6 nozzle;QIDI ABS-GF @Qidi X-Max 4 0.8 nozzle;QIDI ABS-GF Qidi X-Max 4 0.8 nozzle",
+	"inherits": "QIDI ABS-GF@X-Max 4-Series",
+	"from": "system",
+	"setting_id": "BUrkYTi9vLCGCtTX",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi X-Max 4 0.4 nozzle",
+		"Qidi X-Max 4 0.6 nozzle",
+		"Qidi X-Max 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"pressure_advance": [
+		"0.022",
+		"0.01",
+		"0.01"
+	]
+}

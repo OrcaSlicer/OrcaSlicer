@@ -1,12 +1,14 @@
 {
 	"type": "filament",
 	"name": "Eryone PLA-CF",
+	"renamed_from": "Eryone PLA-CF @0.2 nozzle;Eryone PLA-CF 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "t726eLsJ87OjqUYk",
 	"filament_id": "OFilAA3b",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"fan_min_speed": [
@@ -16,6 +18,7 @@
 		"0.95"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"15"
 	],
 	"filament_retraction_length": [
@@ -53,5 +56,9 @@
 	],
 	"support_material_interface_fan_speed": [
 		"100"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

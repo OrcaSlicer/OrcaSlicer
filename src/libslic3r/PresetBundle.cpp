@@ -46,6 +46,7 @@
 #include "Zipper.hpp"
 #include "MachineTopology.hpp"
 #include "PrintConfig.hpp"
+#include "FilamentNozzleValues.hpp"
 #include "PublishSettings.hpp"
 #include "FilamentMixer.hpp"
 #include "Semver.hpp"
@@ -113,6 +114,17 @@ namespace {
 // Project key listing, per variable-length filament option, how many values each filament owns
 // in the joined config. Entry format: "<option key>:<count of filament 1>,<count of filament 2>,..."
 constexpr const char *FILAMENT_DEV_VALUE_COUNT_KEY = "filament_dev_value_count";
+
+// Orca: a filament's values per nozzle diameter become its values at the diameter of the extruder it prints with
+// (filament_map, 1-based), before its variants are resolved.
+void collapse_filament_nozzle_values(DynamicPrintConfig &filament, const DynamicPrintConfig &printer, int filament_map)
+{
+    const auto  *nozzle_diameter = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto  *variants        = filament.option<ConfigOptionStrings>("filament_extruder_variant");
+    const double diameter        = nozzle_diameter == nullptr || nozzle_diameter->empty() ? 0. :
+                                       nozzle_diameter->get_at(size_t(std::max(filament_map - 1, 0)));
+    collapse_nozzle_values(filament, std::vector<double>(variants != nullptr && !variants->empty() ? variants->size() : 1, diameter));
+}
 
 // An empty device option contributes its registered default when Orca joins filament slots.
 // Fill the working copy so the joined values and their recorded counts agree.
@@ -299,6 +311,15 @@ public:
         const size_t start = it->second[filament_index];
         static_cast<ConfigOptionVectorBase &>(dst).set(&joined, start, it->second[filament_index + 1] - start);
         return true;
+    }
+
+    // The number of values one filament holds of a resolved variable-length option, 0 if unresolved.
+    size_t count(const std::string &key, size_t filament_index) const
+    {
+        const auto it = m_offsets.find(key);
+        if (it == m_offsets.end() || filament_index + 1 >= it->second.size())
+            return 0;
+        return it->second[filament_index + 1] - it->second[filament_index];
     }
 
 private:
@@ -492,6 +513,8 @@ DynamicPrintConfig PresetBundle::construct_full_config(
     if (num_filaments <= 1) {
         // BBS: update filament config related with variants
         DynamicPrintConfig filament_config = in_filament_presets[0].config;
+        if (apply_extruder)
+            collapse_filament_nozzle_values(filament_config, out, filament_maps[0]);
         // Orca: a multi-variant filament resolves its variants on a single-variant printer too.
         if (apply_extruder && ((extruder_count > 1) || different_extruder || filament_config.has_multi_variant_filament()))
             filament_config.update_values_to_printer_extruders(out, extruder_count, extruder_volume_type_count, nozzle_volume_types, filament_options_with_variant, "", "filament_extruder_variant", 1, filament_maps[0], (NozzleVolumeType)filament_volume_maps[0]);
@@ -519,6 +542,8 @@ DynamicPrintConfig PresetBundle::construct_full_config(
             filament_temp_configs[i] = *(filament_configs[i]);
             if (!apply_extruder)
                 fill_empty_filament_dev_options(filament_temp_configs[i]);
+            else
+                collapse_filament_nozzle_values(filament_temp_configs[i], out, filament_maps[i]);
             // Orca: a multi-variant filament resolves its variants on a single-variant printer too.
             if (apply_extruder && ((extruder_count > 1) || different_extruder || filament_temp_configs[i].has_multi_variant_filament()))
                 filament_temp_configs[i].update_values_to_printer_extruders(out, extruder_count, extruder_volume_type_count, nozzle_volume_types, filament_options_with_variant, "", "filament_extruder_variant", 1, filament_maps[i], (NozzleVolumeType)filament_volume_maps[i]);
@@ -2911,6 +2936,7 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
             Preset::get_extruder_names_and_keysets(collection->type(), extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
             new_config = inherit_preset->config;
             extend_parent_extruders_to_child(new_config, config, collection->type());
+            inherit_nozzle_variant(config, new_config);
             extend_default_config_length(config, false, {});
             new_config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
             pad_printer_variant_vectors(new_config);
@@ -4016,7 +4042,9 @@ void PresetBundle::save_changes_for_preset(const std::string& new_name, Preset::
     // if we want to save just some from selected options
     if (!unselected_options.empty()) {
         // revert unselected options to the old values
-        presets.get_edited_preset().config.apply_only(presets.get_selected_preset().config, unselected_options);
+        DynamicPrintConfig &edited = presets.get_edited_preset().config;
+        DynamicPrintConfig  fitted;
+        edited.apply_only(fit_nozzle_values(presets.get_selected_preset().config, edited, fitted), unselected_options);
     }
 
     // Save the preset into Slic3r::data_dir / presets / section_name / preset_name.ini
@@ -6009,6 +6037,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     if (num_filaments <= 1) {
         //BBS: update filament config related with variants
         DynamicPrintConfig filament_config = this->filaments.get_edited_preset().config;
+        if (apply_extruder)
+            collapse_filament_nozzle_values(filament_config, out, filament_maps[0]);
         // Orca: a multi-variant filament resolves its variants on a single-variant printer too.
         if (apply_extruder && ((extruder_count > 1) || different_extruder || filament_config.has_multi_variant_filament()))
             filament_config.update_values_to_printer_extruders(out, extruder_count, extruder_volume_type_count, nozzle_volume_types, filament_options_with_variant, "", "filament_extruder_variant", 1, filament_maps[0], (NozzleVolumeType)filament_volume_maps[0]);
@@ -6082,7 +6112,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
                 filament_parent_preset =  const_cast<PresetBundle*>(this)->filaments.find_preset(filament_inherits, false, true);
 
             if (filament_parent_preset) {
-                std::vector<std::string> dirty_options = cfg_rw.diff(filament_parent_preset->config);
+                DynamicPrintConfig       fitted_parent;
+                std::vector<std::string> dirty_options = cfg_rw.diff(fit_nozzle_values(filament_parent_preset->config, cfg_rw, fitted_parent));
                 if (!dirty_options.empty()) {
                     auto iter = dirty_options.begin();
                     while (iter != dirty_options.end()) {
@@ -6106,6 +6137,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
             filament_temp_configs[i] = *(filament_configs[i]);
             if (!apply_extruder)
                 fill_empty_filament_dev_options(filament_temp_configs[i]);
+            else
+                collapse_filament_nozzle_values(filament_temp_configs[i], out, filament_maps[i]);
             // Orca: a multi-variant filament resolves its variants on a single-variant printer too.
             if (apply_extruder && ((extruder_count > 1) || different_extruder || filament_temp_configs[i].has_multi_variant_filament()))
                 filament_temp_configs[i].update_values_to_printer_extruders(out, extruder_count, extruder_volume_type_count, nozzle_volume_types, filament_options_with_variant, "", "filament_extruder_variant", 1, filament_maps[i], (NozzleVolumeType)filament_volume_maps[i]);
@@ -6787,11 +6820,28 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                 assert(is_external);
                 // Split the filament presets, load each of them separately.
                 std::vector<DynamicPrintConfig> configs(num_filaments, this->filaments.default_preset().config);
+                // Orca: where each filament's values start in the settings with a value per variant and nozzle diameter.
+                std::vector<size_t> nozzle_value_starts(1, 0);
+                for (size_t i = 0; i < num_filaments; ++i) {
+                    const size_t variants = !process_multi_extruder ? 1 :
+                                            (i + 1 < num_filaments ? filament_variant_index[i + 1] : extruder_variant_count) - filament_variant_index[i];
+                    nozzle_value_starts.push_back(nozzle_value_starts.back() +
+                                                  variants * std::max<size_t>(1, filament_dev_splitter.count("filament_nozzle_variant", i)));
+                }
                 // loop through options and scatter them into configs.
                 for (const t_config_option_key &key : this->filaments.default_preset().config.keys()) {
                     ConfigOption *other_opt = config.option(key);
                     if (other_opt == nullptr)
                         continue;
+                    // With one value per variant everywhere the variant split below applies as before.
+                    const size_t one_per_variant = process_multi_extruder ? extruder_variant_count : num_filaments;
+                    if (is_filament_nozzle_value_key(key) && static_cast<ConfigOptionVectorBase *>(other_opt)->size() == nozzle_value_starts.back() &&
+                        nozzle_value_starts.back() != one_per_variant) {
+                        for (size_t i = 0; i < configs.size(); ++i)
+                            static_cast<ConfigOptionVectorBase *>(configs[i].option(key, false))
+                                ->set(other_opt, nozzle_value_starts[i], nozzle_value_starts[i + 1] - nozzle_value_starts[i]);
+                        continue;
+                    }
                     if (other_opt->is_scalar()) {
                         for (size_t i = 0; i < configs.size(); ++ i)
                             configs[i].option(key, false)->set(other_opt);
@@ -8255,6 +8305,12 @@ PresetBundle::PresetInstall PresetBundle::resolve_vendor_preset(const CachedPres
     else
         default_config = &presets_collection.default_preset_for(entry.config_src).config;
     out.config = *default_config;
+    // Orca: a layer with nozzle diameters of its own reads the values it inherits for other diameters at those.
+    auto apply_layer = [&out](const DynamicPrintConfig &layer) {
+        if (layer.has("filament_nozzle_variant") && !nozzle_variant_diameters(out.config).empty())
+            relayout_nozzle_values(out.config, nozzle_variant_diameters(layer));
+        out.config.apply(layer);
+    };
     // Layer each included preset's own keys over the parent, in the order listed;
     // this preset's own keys go on top.
     for (const std::string& name : entry.includes) {
@@ -8263,9 +8319,9 @@ PresetBundle::PresetInstall PresetBundle::resolve_vendor_preset(const CachedPres
             out.errors.push_back(std::string(__FUNCTION__) + ": can not find include " + name + " for " + preset_name);
             continue;
         }
-        out.config.apply(it->second);
+        apply_layer(it->second);
     }
-    out.config.apply(entry.config_src);
+    apply_layer(entry.config_src);
     // Record what a base states, its diff against the default, for the presets
     // that include it. It is taken before extend_default_config_length pads every
     // per-variant key to the base's variant count: the padded defaults would

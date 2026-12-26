@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic ASA @Qidi",
-	"renamed_from": "Qidi Generic ASA",
+	"renamed_from": "Qidi Generic ASA;Generic ASA @Qidi X-Max 3 0.2 nozzle;Qidi Generic ASA @Qidi X-Max 3 0.2 nozzle;Qidi Generic ASA Qidi X-Max 3 0.2 nozzle;Generic ASA @Qidi X-Plus 3 0.2 nozzle;Qidi Generic ASA @Qidi X-Plus 3 0.2 nozzle;Qidi Generic ASA Qidi X-Plus 3 0.2 nozzle;Generic ASA @Qidi X-Smart 3 0.2 nozzle;Qidi Generic ASA @Qidi X-Smart 3 0.2 nozzle;Qidi Generic ASA Qidi X-Smart 3 0.2 nozzle",
 	"inherits": "fdm_filament_asa",
 	"from": "system",
 	"setting_id": "IO7E03K3t2sySCAM",
@@ -11,6 +11,9 @@
 		"ASA"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
+		"16",
+		"16",
 		"16"
 	],
 	"filament_flow_ratio": [
@@ -41,6 +44,9 @@
 		"Generic"
 	],
 	"compatible_printers": [
+		"Qidi X-Max 3 0.2 nozzle",
+		"Qidi X-Plus 3 0.2 nozzle",
+		"Qidi X-Smart 3 0.2 nozzle",
 		"Qidi X-Plus 0.4 nozzle",
 		"Qidi X-Max 0.4 nozzle",
 		"Qidi X-CF Pro 0.4 nozzle",
@@ -53,5 +59,11 @@
 		"Qidi X-Smart 3 0.8 nozzle",
 		"Qidi X-Plus 3 0.8 nozzle",
 		"Qidi X-Max 3 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

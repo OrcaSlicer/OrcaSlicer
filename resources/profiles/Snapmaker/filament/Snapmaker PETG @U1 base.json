@@ -12,7 +12,7 @@
 		"25"
 	],
 	"filament_density": [
-		"1.25"
+		"1.28"
 	],
 	"filament_z_hop_types": [
 		"Spiral Lift"
@@ -55,5 +55,35 @@
 	],
 	"nozzle_temperature_range_low": [
 		"240"
+	],
+	"textured_plate_temp": [
+		"70"
+	],
+	"textured_plate_temp_initial_layer": [
+		"70"
+	],
+	"eng_plate_temp": [
+		"70"
+	],
+	"eng_plate_temp_initial_layer": [
+		"70"
+	],
+	"supertack_plate_temp": [
+		"60"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"60"
+	],
+	"fan_cooling_layer_time": [
+		"20"
+	],
+	"slow_down_layer_time": [
+		"10"
+	],
+	"close_fan_the_first_x_layers": [
+		"3"
+	],
+	"overhang_fan_threshold": [
+		"10%"
 	]
 }
