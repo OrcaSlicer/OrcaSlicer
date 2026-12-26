@@ -919,6 +919,9 @@ public:
     void paste_from_clipboard();
     //BBS: add clone logic
     void clone_selection();
+    // Slices the selected plate with each type of support, and sets the one picked.
+    void compare_supports();
+    bool can_compare_supports();
     void center_selection();
     void drop_selection();
     void search(bool plater_is_active, Preset::Type  type, wxWindow *tag, TextInput *etag, wxWindow *stag);

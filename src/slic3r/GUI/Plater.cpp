@@ -323,6 +323,8 @@
 #include <stdexcept>
 #include "FilamentMapDialog.hpp"
 #include "CloneDialog.hpp"
+#include "SupportComparisonDialog.hpp"
+#include "libslic3r/Support/SupportComparison.hpp"
 #include "PurgeModeDialog.hpp"
 #include "Operations/ObjectOps.hpp"
 #include "Operations/Outcome.hpp"
@@ -7982,6 +7984,8 @@ struct Plater::priv
         // Restart for G-code (or SLA zip) export or upload.
         UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT = 16,
     };
+    // The settings the selected plate is sliced with, its own ones applied by BackgroundSlicingProcess::apply().
+    DynamicPrintConfig plate_print_config();
     // returns bit mask of UpdateBackgroundProcessReturnState
     unsigned int update_background_process(bool force_validation = false, bool postpone_error_messages = false, bool switch_print = true);
     // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
@@ -12210,6 +12214,19 @@ std::string imex_placement_error(PartPlate* plate)
 
 } // namespace
 
+DynamicPrintConfig Plater::priv::plate_print_config()
+{
+    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    if (preset_bundle->get_printer_extruder_count() <= 1)
+        return preset_bundle->full_config(false);
+    PartPlate       *plate         = background_process.get_current_plate();
+    std::vector<int> f_maps        = plate->get_real_filament_maps(preset_bundle->project_config);
+    std::vector<int> f_volume_maps = plate->get_filament_volume_maps();
+    if (f_volume_maps.empty())
+        f_volume_maps = preset_bundle->get_default_nozzle_volume_types_for_filaments(f_maps);
+    return preset_bundle->full_config(false, f_maps, f_volume_maps);
+}
+
 unsigned int Plater::priv::update_background_process(bool force_validation, bool postpone_error_messages, bool switch_print)
 {
     // bitmap of enum UpdateBackgroundProcessReturnState
@@ -12255,19 +12272,11 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         background_process.fff_print()->set_nozzle_loaded_filament_info(nozzle_loaded);
     }
     if (preset_bundle->get_printer_extruder_count() > 1) {
-        PartPlate* cur_plate = background_process.get_current_plate();
-        std::vector<int> f_maps = cur_plate->get_real_filament_maps(preset_bundle->project_config);
-        std::vector<int> f_volume_maps = cur_plate->get_filament_volume_maps();
-        if (f_volume_maps.empty()) {
-            f_volume_maps = preset_bundle->get_default_nozzle_volume_types_for_filaments(f_maps);
-        }
         // Set the device filament info before Print::apply: it compares the payload and invalidates the
         // grouping steps when the AMS material inventory changed, so apply must see it in the same pass.
         background_process.fff_print()->set_extruder_filament_info(get_extruder_filament_info());
-        invalidated = background_process.apply(this->model, preset_bundle->full_config(false, f_maps, f_volume_maps));
     }
-    else
-        invalidated = background_process.apply(this->model, preset_bundle->full_config(false));
+    invalidated = background_process.apply(this->model, this->plate_print_config());
 
     if ((invalidated == Print::APPLY_STATUS_CHANGED) || (invalidated == Print::APPLY_STATUS_INVALIDATED))
         // BBS: add only gcode mode
@@ -23949,6 +23958,78 @@ void Plater::clone_selection()
         return;
     CloneDialog dlg(this);
     dlg.ShowModal();
+}
+
+bool Plater::can_compare_supports()
+{
+    return p->printer_technology == ptFFF && ! only_gcode_mode() && ! is_slicing_any() && p->m_worker.is_idle() &&
+           p->partplate_list.get_curr_plate()->has_printable_instances();
+}
+
+void Plater::compare_supports()
+{
+    if (! can_compare_supports())
+        return;
+
+    // The comparison slices what the plate's print was given last.
+    p->update_background_process();
+    PartPlate         *plate  = p->partplate_list.get_curr_plate();
+    DynamicPrintConfig config = p->plate_print_config();
+    config.apply(*plate->config());
+
+    std::vector<size_t> object_idxs;
+    for (size_t idx = 0; idx < p->model.objects.size(); ++ idx)
+        for (size_t instance = 0; instance < p->model.objects[idx]->instances.size(); ++ instance)
+            if (plate->contain_instance(int(idx), int(instance))) {
+                object_idxs.push_back(idx);
+                break;
+            }
+
+    // What the objects are set to now, if they agree.
+    std::optional<SupportVariant> current;
+    for (size_t i = 0; i < object_idxs.size(); ++ i) {
+        DynamicPrintConfig object_config = config;
+        object_config.apply(p->model.objects[object_idxs[i]]->config.get(), true);
+        const SupportVariant variant = support_variant(object_config);
+        if (i == 0)
+            current = variant;
+        else if (! (*current == variant)) {
+            current.reset();
+            break;
+        }
+    }
+
+    // Other plates keep their supports: with objects there, this plate's objects get settings of their own.
+    const bool whole_project = object_idxs.size() == p->model.objects.size();
+    const wxString note = whole_project ? _L("Use changes the support settings of the process.") :
+                                          _L("Use changes the support settings of the objects on this plate. Other plates keep theirs.");
+    SupportComparisonDialog dialog(this, std::make_unique<SupportComparison>(*p->background_process.fff_print(), config),
+                                   support_variants(config), current, note);
+    if (dialog.ShowModal() != wxID_OK || ! dialog.chosen())
+        return;
+
+    const SupportVariant &chosen = *dialog.chosen();
+    std::vector<ModelObject *> changed;
+    for (const size_t idx : object_idxs)
+        if (ModelObject *object = p->model.objects[idx]; follows_support_variant(object->config) &&
+            (! whole_project || object->config.has("enable_support") || object->config.has("support_type") || object->config.has("support_style")))
+            changed.push_back(object);
+    // Undo covers the objects, not the process: without objects to change, a step would undo nothing.
+    if (! changed.empty())
+        take_snapshot(_u8L("Change supports"));
+    for (ModelObject *object : changed)
+        set_support_variant(object->config, chosen, whole_project);
+    if (whole_project) {
+        set_support_variant(wxGetApp().preset_bundle->prints.get_edited_preset().config, chosen);
+        Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
+        tab->update_dirty();
+        tab->reload_config();
+        tab->update();
+    }
+    ObjectList *list = p->sidebar->obj_list();
+    for (const size_t idx : object_idxs)
+        list->add_settings_item(list->GetModel()->GetItemById(int(idx)), &p->model.objects[idx]->config.get());
+    changed_objects(object_idxs);
 }
 
 std::vector<Vec2f> Plater::get_empty_cells(const Vec2f step,

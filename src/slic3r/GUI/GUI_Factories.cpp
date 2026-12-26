@@ -2097,6 +2097,11 @@ void MenuFactory::create_plate_menu()
             return !plater()->get_partplate_list().get_selected_plate()->get_objects().empty();
         }, m_parent);
 
+    // compare the support types on current plate
+    append_menu_item(menu, wxID_ANY, _L("Compare supports") + dots, _L("Slice the current plate with each type of support and compare the results"),
+        [](wxCommandEvent&) { plater()->compare_supports(); }, "", nullptr,
+        []() { return plater()->can_compare_supports(); }, m_parent);
+
     // order objects on current plate, or on all plates
     wxMenu* order_menu     = new wxMenu();
     wxMenu* order_all_menu = new wxMenu();
