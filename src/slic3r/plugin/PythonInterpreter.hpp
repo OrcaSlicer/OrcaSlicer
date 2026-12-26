@@ -23,15 +23,14 @@ namespace Slic3r {
 
 class PythonRuntimeLease;
 
-// Print a Python exception's full traceback to sys.stderr (tee'd to the session
-// log) WITHOUT consuming err.
+// Log a Python exception's traceback to the session log WITHOUT consuming err.
 //
 // Used by the ORCA_PY_OVERRIDE_AUDITED trampoline macro: the
 // traceback is logged centrally at the C++<->Python boundary, then the original
 // error_already_set is rethrown intact so downstream C++ catchers can still build
 // the user-facing dialog from err.what(). Because it is non-destructive it does
-// NOT call restore()/PyErr_Print() (those will empty err); it prints via Python's
-// traceback module instead.
+// NOT call restore()/PyErr_Print() (those will empty err). Formatting can run plugin
+// Python, so callers must retain the plugin's audit context.
 void log_python_exception_keep(pybind11::error_already_set& err);
 
 

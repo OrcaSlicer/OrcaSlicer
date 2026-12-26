@@ -143,6 +143,10 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
         error = "Python interpreter is shutting down";
         return {};
     }
+    // Package registration and capability construction execute plugin Python before the
+    // capabilities can open their own audit scopes.
+    ScopedPluginAuditDenialState denial_cleanup;
+    ScopedPluginAuditContext audit(plugin_key);
     BOOST_LOG_TRIVIAL(info) << "Finalizing Python plugin capture for key " << capture_key;
 
     // Phase 1: run the package class's register_capabilities() while the active key is
@@ -162,6 +166,7 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
             g_pending_operations.erase(capture_key);
         };
 
+        std::optional<ScopedPluginAuditReporting> reporting;
         try {
             // The @orca.plugin decorator records the package class during module import.
             // Move it into a local py::object and remove it from the pending map so the
@@ -234,6 +239,7 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
                 op.plugin_key = plugin_key;
             PluginOperations::instance().stage(plugin_key, std::move(operations));
         } catch (py::error_already_set& err) {
+            reporting.emplace();
             log_python_exception_keep(err);
             error = err.what();
             BOOST_LOG_TRIVIAL(error) << "Plugin register_capabilities raised Python exception for key " << plugin_key
@@ -276,6 +282,7 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
     // Phase 3: instantiate each registered capability class and convert it to the common
     // C++ interface used by the rest of OrcaSlicer.
     for (auto& cls : classes) {
+        std::optional<ScopedPluginAuditReporting> reporting;
         try {
             py::object instance = cls();
             if (!py::isinstance<PluginCapabilityInterface>(instance)) {
@@ -292,6 +299,9 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
                                          << " error=" << error;
                 return {};
             }
+
+            // The first virtual call is get_name(), before the loader resolves the identity.
+            capability_iface->set_audit_plugin_key(plugin_key);
 
             // This is a registered capability, not the transient orca.base package.
             // get_name() is required on capabilities and is cached for preset lookup.
@@ -318,6 +328,7 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
             captured.name     = std::move(name);
             capabilities.emplace_back(std::move(captured));
         } catch (py::error_already_set& err) {
+            reporting.emplace();
             // Direct Python call (cls() / get_name() above), not a trampoline override —
             // log the traceback here. GIL is held for the duration of finalize_plugin_capture.
             log_python_exception_keep(err);

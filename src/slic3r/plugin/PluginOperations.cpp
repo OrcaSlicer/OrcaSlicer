@@ -124,13 +124,16 @@ json PluginOperations::invoke(const PluginOperation& op, const json& args) const
     if (!lease)
         throw std::runtime_error("Python is shutting down");
     py::gil_scoped_acquire   gil;
+    ScopedPluginAuditDenialState denial_state;
     ScopedPluginAuditContext audit(op.plugin_key);
     // An operation runs on an MCP job's thread, which nothing on the UI thread waits for: its code may call tools.
     ScopedToolCallerThread   tool_caller;
+    std::optional<ScopedPluginAuditReporting> reporting;
     try {
         py::object result = (*op.handler)(json_to_py(args));
         return py_to_json(result);
     } catch (py::error_already_set& err) {
+        reporting.emplace();
         log_python_exception_keep(err);
         throw std::runtime_error(err.what());
     }

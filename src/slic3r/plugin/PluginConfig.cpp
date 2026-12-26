@@ -21,6 +21,7 @@
 #include <slic3r/GUI/I18N.hpp>
 #include <slic3r/GUI/format.hpp>
 #include "slic3r/plugin/PluginDescriptor.hpp"
+#include "slic3r/plugin/PluginExceptionBoundary.hpp"
 #include <slic3r/plugin/PluginLoader.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
@@ -591,7 +592,7 @@ nlohmann::json PluginConfig::get_config_response(const PluginCapabilityId& id)
             wxBusyCursor busy;
             try {
                 PythonGILState gil;
-                html = cap->get_config_ui();
+                html = call_plugin_from_host(*cap, [&] { return cap->get_config_ui(); });
             } catch (const std::exception& ex) {
                 error = ex.what();
             } catch (...) {
@@ -687,7 +688,7 @@ nlohmann::json PluginConfig::restore_config_response(const PluginCapabilityId& i
         wxBusyCursor busy;
         try {
             PythonGILState gil;
-            defaults = cap->get_default_config();
+            defaults = call_plugin_from_host(*cap, [&] { return cap->get_default_config(); });
         } catch (const std::exception& ex) {
             error = ex.what();
         } catch (...) {

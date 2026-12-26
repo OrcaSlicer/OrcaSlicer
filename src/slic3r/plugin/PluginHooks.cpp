@@ -1,5 +1,6 @@
 #include "PluginHooks.hpp"
 
+#include "PluginExceptionBoundary.hpp"
 #include "PluginManager.hpp"
 #include "PluginResolver.hpp"
 #include "PythonInterpreter.hpp"
@@ -95,12 +96,11 @@ void install_slicing_pipeline_hook()
                         // override is rejected here rather than scheduled -- cap->execute() casts
                         // its Python result to ExecutionResult and a coroutine object cannot be
                         // cast, so it surfaces as the SlicingError below.
-                        r = cap->execute(ctx);
+                        r = call_plugin_from_host(*cap, [&] { return cap->execute(ctx); });
                     } catch (const CanceledException&) {
                         throw; // cancellation must reach process(), never become a slicing error
                     } catch (const std::exception& ex) {
-                        // A Python raise reaches here as pybind11::error_already_set; surface it as a
-                        // (non-critical) slicing error instead of a crash.
+                        // Surface plugin failures as a (non-critical) slicing error instead of a crash.
                         throw SlicingError(GUI::format(_u8L("Slicing pipeline plugin '%1%' error: %2%"),
                                                        ref.capability_name, ex.what()));
                     }
