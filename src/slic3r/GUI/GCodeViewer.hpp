@@ -595,8 +595,9 @@ public:
         float degree;
     };
     // Orca: The overhang of vertex `id`'s G-code line, none when no vertex of the line is measured. A line with a local
-    // profile is drawn as several vertices, each with the value and the width of its part, and reads as its largest one
-    // in each unit, which may be different parts. `vertex_at(i)` gives the vertex `i` of `count`.
+    // profile is drawn as several vertices, each with the percentage of its part and the ratio that turns it into an
+    // angle. The line reads as its largest one in each unit, which may be different parts. `vertex_at(i)` gives the
+    // vertex `i` of `count`.
     template<typename VertexAt>
     static std::optional<LineOverhang> line_overhang(size_t id, size_t count, const VertexAt &vertex_at)
     {

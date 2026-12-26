@@ -1077,14 +1077,7 @@ json preview_view(GLCanvas3D& canvas)
     GCodeViewer&             viewer    = canvas.get_gcode_viewer();
     const libvgcode::Viewer& toolpaths = viewer.get_viewer();
     json                     view      = preview_state(viewer);
-    json                     features  = json::object();
-    for (const libvgcode::EGCodeExtrusionRole role : toolpaths.get_extrusion_roles())
-        features[legend_feature_key(role)] = toolpaths.is_extrusion_role_visible(role);
-    json options = json::object();
-    for (const libvgcode::EOptionType type : toolpaths.get_options())
-        if (const char* key = legend_option_key(type))
-            options[key] = toolpaths.is_option_visible(type);
-    view["legend"] = {{"features", std::move(features)}, {"options", std::move(options)}};
+    view["legend"] = preview_legend(toolpaths);
     json ranges    = json::object();
     for (const libvgcode::EViewType type : GCodeViewer::range_view_types(viewer.has_overhang_metadata())) {
         // [FLT_MAX, -FLT_MAX] when the print has no such value.
@@ -1175,6 +1168,21 @@ json preview_state(GCodeViewer& viewer)
                 {"layer_count", layers->GetMaxValue() + 1},
                 // The top layer's last move drawn, as the moves slider's label shows it, and the layer's move count.
                 {"moves", {viewer.get_moves_slider()->GetHigherValue(), viewer.get_moves_slider()->GetMaxValue() + 1}}};
+}
+
+json preview_legend(const libvgcode::Viewer& toolpaths)
+{
+    json features = json::object();
+    for (const libvgcode::EGCodeExtrusionRole role : toolpaths.get_extrusion_roles())
+        features[legend_feature_key(role)] = toolpaths.is_extrusion_role_visible(role);
+    json options = json::object();
+    for (const libvgcode::EOptionType type : toolpaths.get_options())
+        if (const char* key = legend_option_key(type))
+            options[key] = toolpaths.is_option_visible(type);
+    json legend{{"features", std::move(features)}, {"options", std::move(options)}};
+    if (toolpaths.get_view_type() == libvgcode::EViewType::Overhang)
+        legend["hide_supports"] = toolpaths.hides_overhang_supports();
+    return legend;
 }
 
 namespace {

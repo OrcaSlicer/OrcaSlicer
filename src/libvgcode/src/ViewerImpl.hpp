@@ -700,6 +700,8 @@ private:
 
     void apply_pending_updates();
     void update_view_full_range();
+    // Orca: Updates the full range after a change of which moves are drawn, and refits the visible range to it.
+    void refit_view_range();
     void update_color_ranges();
     void update_heights_widths();
     uint8_t get_vertex_alpha(const PathVertex& v) const;

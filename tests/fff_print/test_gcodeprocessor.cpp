@@ -477,8 +477,21 @@ TEST_CASE("Reloaded moves take the overhang metadata of the edited G-code", "[GC
         return;
     }
     // The kept metadata is read again: the edited file's own profiles replace the stand-in, and every extrusion keeps
-    // its reading.
-    CHECK(result.overhang_line_profiles.size() == exported_profiles.size());
+    // its reading and its profile.
+    REQUIRE_FALSE(exported_profiles.empty());
+    REQUIRE(result.overhang_line_profiles.size() == exported_profiles.size());
+    size_t changed_profiles = 0;
+    for (size_t i = 0; i < exported_profiles.size(); ++i) {
+        const auto &exported = exported_profiles[i];
+        const auto &reloaded = result.overhang_line_profiles[i];
+        if (!reloaded.start.isApprox(exported.start) || !reloaded.end.isApprox(exported.end) ||
+            !std::equal(reloaded.runs.begin(), reloaded.runs.end(), exported.runs.begin(), exported.runs.end(),
+                        [](const auto &a, const auto &b) {
+                            return a.end_cell == b.end_cell && std::abs(a.percentage - b.percentage) <= 1e-5f;
+                        }))
+            ++changed_profiles;
+    }
+    CHECK(changed_profiles == 0);
     REQUIRE(result.moves.size() == exported_moves.size());
     size_t extrusions = 0;
     size_t changed    = 0;
@@ -487,7 +500,8 @@ TEST_CASE("Reloaded moves take the overhang metadata of the edited G-code", "[GC
             continue;
         ++extrusions;
         if (std::abs(result.moves[i].overhang_percentage - exported_moves[i].overhang_percentage) > 1e-5f ||
-            std::abs(result.moves[i].overhang_width_ratio - exported_moves[i].overhang_width_ratio) > 1e-5f)
+            std::abs(result.moves[i].overhang_width_ratio - exported_moves[i].overhang_width_ratio) > 1e-5f ||
+            result.moves[i].overhang_profile_id != exported_moves[i].overhang_profile_id)
             ++changed;
     }
     CHECK(extrusions > 0);

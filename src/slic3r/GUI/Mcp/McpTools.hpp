@@ -28,6 +28,7 @@
 namespace libvgcode {
 enum class EGCodeExtrusionRole : std::uint8_t;
 enum class EOptionType : std::uint8_t;
+class Viewer;
 } // namespace libvgcode
 
 namespace Slic3r {
@@ -837,6 +838,9 @@ nlohmann::json preview_objects(const nlohmann::json& statistics, const std::vect
 // What the Preview shows: view type, time mode, the layer slider's range (1-based) with the Z of
 // both ends, and the layer count; null when it has no toolpaths. UI thread.
 nlohmann::json preview_state(GCodeViewer& viewer);
+// Which legend rows are on: the feature types and options the toolpaths have, and in the Overhang view its Hide
+// supports, which keeps supports out of that view while their own rows stay on.
+nlohmann::json preview_legend(const libvgcode::Viewer& toolpaths);
 // Whether the Preview's toolpaths are `result`'s. It loads a plate's only while it is shown, so after
 // another plate is selected it keeps the last one's. UI thread.
 bool viewer_holds(const GCodeViewer& viewer, const GCodeProcessorResult* result);

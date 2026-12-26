@@ -91,8 +91,9 @@ one of its machine. The inline markers below are spelled alike in both but for s
   does not name its move, though: a marked move moved after another move's profile reads that profile.
 
 Adaptive pressure advance reads the speed on the line right after its `PA_CHANGE` tag and takes an XY move with an `E`
-anywhere on its line, comment included, for an extrusion. So no metadata stands between that tag and the speed, and the
-inward move before an outer wall, which extrudes nothing, gets neither a value nor a marker.
+anywhere on its line, comment included, for an extrusion. So no metadata stands between that tag and the speed, and a
+move that extrudes nothing, such as the inward move before an outer wall or a wall with a flow ratio of zero, gets
+neither a value nor a marker.
 
 Uniform data writes only the scalar tag. The pressure equalizer and the fan mover keep the marker on every piece of a
 move they split, and the processor extends the profile over the collinear pieces. In a spiral height range the connector

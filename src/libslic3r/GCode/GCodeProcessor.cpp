@@ -6385,6 +6385,7 @@ bool GCodeProcessor::has_inline_tag(std::string_view comment, ETags tag)
         return value;
     };
     const std::string_view marker = trim(reserved_tag(tag, false));
+    assert(trim(reserved_tag(tag, true)) == marker);
     while (!comment.empty()) {
         const size_t separator = comment.find(';');
         if (trim(comment.substr(0, separator)) == marker)

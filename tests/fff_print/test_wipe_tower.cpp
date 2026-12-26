@@ -644,7 +644,7 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
 
 // Wipe-tower output bypasses model-path metadata generation, so returning to a model must
 // repeat its percentage even when the value is unchanged. This cube's vertical walls stay at 0%,
-// while infill can overhang the gaps between lower-layer extrusion paths.
+// while its top and bottom surfaces can overhang the gaps between lower-layer extrusion paths.
 TEST_CASE("Overhang metadata resets across wipe tower toolchanges", "[WipeTower][Overhang][Regression]")
 {
     DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
@@ -656,7 +656,7 @@ TEST_CASE("Overhang metadata resets across wipe tower toolchanges", "[WipeTower]
     const std::string exported = slice_with_prime_tower(config);
 
     // Every first model extrusion after a tower needs a fresh scalar tag. Only the vertical walls
-    // are guaranteed to stay at 0%; infill has its own support reference and may report nonzero values.
+    // are guaranteed to stay at 0%; top and bottom surfaces are measured against the beads below and may read more.
     // slice_with_prime_tower() prints for a printer that is not a Bambu one.
     const std::string &tower_end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
     const std::string &overhang_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, false);

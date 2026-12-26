@@ -637,7 +637,8 @@ lacks is refused in the same words by every command, which give the plates there
   `invalid_argument`: a Design command or action left out of the run (the G-code viewer, the CAD feature off at
   startup), or a Design action while the CAD feature is off, is `design_unavailable`; a Design tab action outside
   the tab or mode that shows it is `wrong_mode`, and the `tool_call` its message names then says what keeps the
-  command from running, a Design panel that cannot be built included (`design_unavailable`). The other checks inside a slicer command's own
+  command from running, a Design panel that cannot be built included (`design_unavailable`). `view_set`'s refusal of
+  the Overhang view carries a code too (`no_toolpaths`, `precondition`). The other checks inside a slicer command's own
   function carry no code (`replay_run`'s "give exactly one of path and replay", `object_transform`'s "give scale or
   size, not both", the menu commands' file paths), nor does a direct `tools/call` of an unknown tool, a JSON-RPC
   error, or a Python `TypeError` for arguments that are not a dict. The names that help (the closest names to an
@@ -1051,14 +1052,16 @@ set as it is):
   IQEX printer's Preview draws. `view_set` changes the Preview as the legend's own controls do, so a `view_type`
   it picks is also saved as the "Last used" preview default (`preview_last_view_type`), and before a slice it only
   sets the type the next toolpaths show. `overhang` is the exception: the legend offers that view only for G-code with
-  overhang metadata, so it is refused unless the Preview holds the current plate's toolpaths and they carry it: also
-  before a slice, while the Preview still holds another plate's, and in a call whose `tab` or `canvas` opens the
-  Preview before it holds them, as it loads them only after the call. Every legend key and the time mode are
+  overhang metadata, so it is refused with the code `precondition` when the current plate's toolpaths carry none, and
+  with `no_toolpaths` when the Preview does not hold that plate's toolpaths: before a slice, while the Preview still
+  holds another plate's, and in a call whose `tab` or `canvas` opens the Preview before it holds them, as it loads them
+  only after the call. Every legend key and the time mode are
   checked before anything changes, and a row the print lacks is ignored, so a caller can hide everything but one
   feature by naming rows from the whole list. For files with overhang metadata, `plate_slice_stats` includes
   `view.ranges.overhang` in the selected units, [0, 90] for degrees or [0, 100] for percent. No `view_set` argument
   sets the Overhang view's own options: the units, the logarithmic scale and Hide supports, which keeps supports out
-  of that view even while their `legend` rows are on.
+  of that view even while their `legend` rows are on; while the Preview shows that view, `plate_slice_stats` says in
+  `view.legend.hide_supports` whether it does.
 - **Scripts.** `script_run` returns at most 256 KiB of output. A `result` that is not JSON makes code sent as text
   `raised`; in a file run, where a standalone script may well have a variable of that name, it is no result, and the
   output says so. `SystemExit` with code 0 or None finishes the run. `timeout_s` and `job_cancel` don't interrupt a

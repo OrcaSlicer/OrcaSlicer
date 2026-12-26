@@ -5303,16 +5303,19 @@ static Polyline printed_centerline(const ExtrusionPath &path, bool allow_arcs)
 std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(
     const Layer *layer, bool allow_arcs, const Layer *measured)
 {
+    const auto extrudes = [](const ExtrusionPath &path) {
+        return !path.is_force_no_extrusion() && path.mm3_per_mm > 0. && path.width > EPSILON;
+    };
     Polylines measured_lines;
     float measured_width = 0.f;
     if (measured != nullptr) {
         const auto add_measured = [&](const ExtrusionPath &path) {
-            if (!overhang_uses_printed_footprint(path.role()) || path.polyline.points.size() < 2)
+            if (!extrudes(path) || !overhang_uses_printed_footprint(path.role()) || path.polyline.points.size() < 2)
                 return;
             measured_width = std::max(measured_width, path.width);
             measured_lines.push_back(printed_centerline(path, allow_arcs));
             // A speed or fan change along a fitted path prints its chords.
-            if (!path.polyline.fitting_result.empty())
+            if (allow_arcs && !path.polyline.fitting_result.empty())
                 measured_lines.push_back(path.polyline.to_polyline());
         };
         for (const LayerRegion *region : measured->regions()) {
@@ -5349,7 +5352,7 @@ std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_foot
 
     Polygons covered;
     const auto add_path = [&](const ExtrusionPath &path) {
-        if (path.is_force_no_extrusion() || path.mm3_per_mm <= 0.0 || path.width <= EPSILON)
+        if (!extrudes(path))
             return;
         Polyline  centerline = printed_centerline(path, allow_arcs);
         Polylines runs;
@@ -10420,7 +10423,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
     // Orca: A move that extrudes nothing has no bead to measure. Adaptive PA also takes a G1 with an E anywhere in it
     // for an extrusion, and the marker of a profile has one.
-    const bool emit_move_overhangs = emit_overhangs && !path.is_force_no_extrusion();
+    const bool emit_move_overhangs = emit_overhangs && !path.is_force_no_extrusion() && e_per_mm > 0.;
     // Orca: Round percentages to one decimal and emit only changes to limit metadata growth.
     const auto round_overhang = [](float percentage) {
         return std::round(10.0f * std::clamp(percentage, 0.0f, GCodeProcessor::MAX_OVERHANG_PERCENTAGE)) * 0.1f;

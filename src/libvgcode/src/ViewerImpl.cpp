@@ -1617,7 +1617,7 @@ void ViewerImpl::set_view_type(EViewType type)
         ((type == EViewType::Overhang) != (m_settings.view_type == EViewType::Overhang));
     m_settings.view_type = type;
     if (visibility_changed) {
-        update_view_full_range();
+        refit_view_range();
         m_settings.update_enabled_entities = true;
     }
     m_settings.update_colors = true;
@@ -1629,7 +1629,7 @@ void ViewerImpl::set_hide_overhang_supports(bool value)
         return;
     m_settings.hide_overhang_supports = value;
     if (m_settings.view_type == EViewType::Overhang) {
-        update_view_full_range();
+        refit_view_range();
         m_settings.update_enabled_entities = true;
         m_settings.update_colors = true;
     }
@@ -1798,16 +1798,7 @@ bool ViewerImpl::is_option_visible(EOptionType type) const
 void ViewerImpl::toggle_option_visibility(EOptionType type)
 {
     m_settings.options_visibility[size_t(type)] = ! m_settings.options_visibility[size_t(type)];
-    const Interval old_enabled_range = m_view_range.get_enabled();
-    update_view_full_range();
-    const Interval& new_enabled_range = m_view_range.get_enabled();
-    if (old_enabled_range != new_enabled_range) {
-        const Interval& visible_range = m_view_range.get_visible();
-        if (old_enabled_range == visible_range)
-            m_view_range.set_visible(new_enabled_range);
-        else if (m_settings.top_layer_only_view_range && new_enabled_range[0] < visible_range[0])
-            m_view_range.set_visible(new_enabled_range[0], visible_range[1]);
-    }
+    refit_view_range();
     m_settings.update_enabled_entities = true;
     m_settings.update_colors = true;
 }
@@ -1820,7 +1811,7 @@ bool ViewerImpl::is_extrusion_role_visible(EGCodeExtrusionRole role) const
 void ViewerImpl::toggle_extrusion_role_visibility(EGCodeExtrusionRole role)
 {
     m_settings.extrusion_roles_visibility[size_t(role)] = ! m_settings.extrusion_roles_visibility[size_t(role)];
-    update_view_full_range();
+    refit_view_range();
     m_settings.update_enabled_entities = true;
     m_settings.update_colors = true;
 }
@@ -2311,6 +2302,16 @@ void ViewerImpl::update_view_full_range()
     }
 
     m_settings.update_view_full_range = false;
+}
+
+void ViewerImpl::refit_view_range()
+{
+    // The moves slider has a handle for the end of the visible range alone. At its last move it stays there, so that
+    // moves shown again after it are drawn. The start always follows, as nothing else brings back the moves before it.
+    const bool at_end = m_view_range.get_visible()[1] == m_view_range.get_enabled()[1];
+    update_view_full_range();
+    const Interval enabled = m_view_range.get_enabled();
+    m_view_range.set_visible(enabled[0], at_end ? enabled[1] : m_view_range.get_visible()[1]);
 }
 
 void ViewerImpl::update_color_ranges()
