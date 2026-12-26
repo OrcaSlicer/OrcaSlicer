@@ -127,13 +127,13 @@ public:
     // The cached extruder objects ("extruder", "extruder1", ...) by their index, in order, at most MAX_TOOLHEADS
     static std::vector<std::pair<int, const nlohmann::json*>> collect_extruder_status(const nlohmann::json& status);
     // The status report MachineObject parses, from the cached Moonraker objects
-    // chamber_led: the Klipper LED shown as the chamber light, or empty for none;
+    // chamber_light: the Klipper object (LED or output pin) shown as the chamber light, or empty for none;
     // chamber_sensor: the Klipper object whose temperature is the chamber's, or empty for none;
     // estimated_time: the slicer's estimate of the printed file's print time in seconds, from its metadata, if known
     static nlohmann::json build_print_payload(const nlohmann::json&        status,
                                               const std::set<std::string>& objects,
                                               bool                         has_storage,
-                                              const std::string&           chamber_led    = {},
+                                              const std::string&           chamber_light  = {},
                                               const std::string&           chamber_sensor = {},
                                               MoonrakerToolSelectTracker*  tool_select    = nullptr,
                                               std::optional<double>        estimated_time = std::nullopt);
@@ -235,8 +235,9 @@ protected:
                                                   const std::function<bool()>& cancelled) const;
     // Takes the cameras a connection found, keeping the user's camera selected when it is among them
     void set_cameras(std::vector<CameraInfo> found);
-    // The Klipper LED (the name after "led ") the Device tab switches as the chamber light; empty for none
-    virtual std::string chamber_led() const { return {}; }
+    // The Klipper object (full name) the Device tab switches as the chamber light: an LED ("led chamber") or an output
+    // pin ("output_pin caselight"); empty for none
+    virtual std::string chamber_light() const { return {}; }
     // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
     virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
     // Starts the print of a file already uploaded to the gcodes root
