@@ -1547,6 +1547,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,            argentum_min_line_width))
     ((ConfigOptionPercent,            argentum_max_line_width))
     ((ConfigOptionPercent,            argentum_max_gap_fill_width))
+    ((ConfigOptionPercent,            argentum_max_surface_gap_fill_width))
     ((ConfigOptionBool,               argentum_prefer_wider_walls))
     ((ConfigOptionFloatOrPercent,     argentum_min_inner_wall_length))
     ((ConfigOptionFloat,              wall_maximum_resolution))

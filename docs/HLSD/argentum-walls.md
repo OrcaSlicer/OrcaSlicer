@@ -5,13 +5,14 @@
 `wall_generator = argentum` places walls like the classic generator, each one an offset of the area the previous wall
 left, and changes their width where a whole number of nominal walls does not fit. The walls then fill thin parts
 without overlapping, and without the gaps that the classic generator leaves to gap infill as many short
-extrusions. It has five settings, against the ten of Arachne:
+extrusions. It has six settings, against the ten of Arachne:
 
 | Setting | Meaning |
 |---|---|
 | `argentum_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
 | `argentum_max_line_width` | The widest line, as a percentage of the nozzle diameter |
 | `argentum_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
+| `argentum_max_surface_gap_fill_width` | The same limit where the strip is on a top or bottom surface |
 | `argentum_prefer_wider_walls` | Whether fewer and wider inner walls fill a thin part, or as many as keep them closest to their line width |
 | `argentum_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
 
@@ -107,6 +108,11 @@ make a difference. The outer walls of a part with no room for others fill it in 
   it trades infill density for solid walls. The nozzle that counts is the one that prints gap infill: that of the inner
   walls, or that of the outer wall if it is the only one. Such strips are closed in a hollow part too. One whose line is
   shorter than `filter_out_gap_fill` stays empty.
+- **Strips on top and bottom surfaces.** They follow `argentum_max_surface_gap_fill_width` instead. Its default of 0
+  gives them the pattern of the surface, which is solid anyway and looks the same as the rest of it. The walls are made
+  before the surfaces are classified, so an exposed strip is found by comparing it with the slices of the layers above
+  and below. A strip that is only partly exposed is split: each part follows its own limit. Exposure without shell
+  layers does not count, as such a surface has no pattern. The walls themselves are the same for any value.
 - **Lines of gap infill.** They follow the middle of a gap as the lines of thin walls do: straight through the joints,
   without the short forks into the corners, and up to the ends of the gap. `ExPolygon::medial_axis()` does not suit
   them. It drops every line shorter than twice the widest point of the whole gap, so a wide joint would take the arms

@@ -64,6 +64,7 @@ void set_argentum_limits(DynamicPrintConfig &config)
         { "argentum_min_line_width",        "75%" },
         { "argentum_max_line_width",        "160%" },
         { "argentum_max_gap_fill_width",    "160%" },
+        { "argentum_max_surface_gap_fill_width", "0%" },
         { "argentum_prefer_wider_walls",    true },
         { "argentum_min_inner_wall_length", "2000%" },
     });
@@ -2876,6 +2877,49 @@ TEST_CASE("Argentum fills the strip between the innermost walls up to the maximu
         CHECK(infill_area(layer) < 1.);
     if (closed != Closed::Infill)
         CHECK(solid_share(layer) > 0.95);
+}
+
+// The walls leave the same 38mm long strip on every layer of the 2mm plate. A block on half of it covers that half of the 10th layer.
+TEST_CASE("Argentum fills the strips of top and bottom surfaces up to a width of their own", "[Perimeters]")
+{
+    auto [inside, on_surfaces] = GENERATE(table<const char *, const char *>({ { "160%", "0%" }, { "0%", "160%" }, { "160%", "160%" }, { "0%", "0%" } }));
+    const bool shells = GENERATE(true, false);
+    CAPTURE(inside, on_surfaces, shells);
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.4 },
+        { "inner_wall_line_width", 0.4 },
+        { "wall_loops",            2 },
+        { "only_one_wall_top",     0 },
+        { "top_shell_layers",      shells ? 3 : 0 },
+        { "bottom_shell_layers",   shells ? 3 : 0 },
+        { "gap_infill_speed",      "50" },
+        { "filter_out_gap_fill",   0 },
+        { "argentum_max_line_width",             "100%" },
+        { "argentum_max_gap_fill_width",         inside },
+        { "argentum_max_surface_gap_fill_width", on_surfaces },
+    });
+    TriangleMesh mesh = make_cube(40., 2., 2.);
+    TriangleMesh block = make_cube(20., 2., 2.);
+    block.translate(0.f, 0.f, 2.f);
+    mesh.merge(block);
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 20);
+    const auto filled = [](const char *width) { return std::string(width) != "0%"; };
+    const bool surface_filled = shells ? filled(on_surfaces) : filled(inside);
+    CHECK((gap_fill_length(*layers[0]) > 35.) == surface_filled);
+    CHECK((gap_fill_length(*layers[5]) > 35.) == filled(inside));
+    CHECK((gap_fill_length(*layers[19]) > 15.) == surface_filled);
+    const double expected = 19. * filled(inside) + 19. * surface_filled;
+    CHECK_THAT(gap_fill_length(*layers[9]), Catch::Matchers::WithinAbs(expected, 2.));
+    if (shells)
+        for (const size_t i : { 0, 9, 19 }) {
+            CAPTURE(i);
+            CHECK(solid_share(*layers[i]) > 0.93);
+        }
 }
 
 // The walls leave a strip 0.7mm wide in the 2.3mm plate, 9mm2 in all, which would get solid infill.

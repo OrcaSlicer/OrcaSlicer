@@ -2785,11 +2785,36 @@ static ArgentumWallsParams make_argentum_params(const PerimeterGenerator &genera
     return params;
 }
 
-static coord_t max_argentum_gap_fill_spacing(const PerimeterGenerator &generator, const Flow &flow)
+static coord_t max_argentum_gap_fill_spacing(const ConfigOptionPercent &max_width, const Flow &flow)
 {
-    const double width = generator.object_config->argentum_max_gap_fill_width.get_abs_value(flow.nozzle_diameter());
+    const double width = max_width.get_abs_value(flow.nozzle_diameter());
     // A line narrower than the layer is high has no spacing.
     return width > flow.height() ? flow.with_width(float(width)).scaled_spacing() : 0;
+}
+
+// The parts of an area between these two widths that are on a top or bottom surface.
+static ExPolygons strips_on_surfaces(const PerimeterGenerator &generator, const ExPolygons &area, coord_t min_width, coord_t max_width)
+{
+    const bool top = has_top_shell_layers(*generator.config), bottom = has_bottom_shell_layers(*generator.config);
+    if (min_width >= max_width || area.empty() || ! (top || bottom))
+        return {};
+    const ExPolygons strips = diff_ex(opening_ex(area, 0.5f * float(min_width)), opening_ex(area, 0.5f * float(max_width)), ApplySafetyOffset::Yes);
+    if (strips.empty())
+        return {};
+    const BoundingBox bbox         = get_extents(strips).inflated(SCALED_EPSILON);
+    const auto        uncovered_by = [&strips, &bbox](const ExPolygons *slices) {
+        return slices == nullptr ? strips : diff_ex(strips, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*slices, bbox)); };
+    ExPolygons uncovered;
+    if (top) {
+        const ExPolygons same_region = generator.object_config->interface_shells && generator.upper_slices_same_region != nullptr ?
+                                           to_expolygons(generator.upper_slices_same_region->surfaces) : ExPolygons();
+        uncovered = uncovered_by(generator.object_config->interface_shells && generator.upper_slices != nullptr ? &same_region : generator.upper_slices);
+    }
+    if (bottom)
+        append(uncovered, uncovered_by(generator.lower_slices));
+    // Without the slivers of a sloped side, and as wide as the strip.
+    const float sliver = 0.25f * float(min_width);
+    return intersection_ex(offset2_ex(union_ex(uncovered), -sliver, sliver + 0.5f * float(max_width)), offset_ex(strips, float(SCALED_EPSILON)));
 }
 
 // Thanks, Cura developers, for implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper
@@ -2855,7 +2880,7 @@ void PerimeterGenerator::process_arachne()
     const bool           inner_gap_fill = this->config->wall_loops > 1;
     const Flow          &gap_fill_flow  = inner_gap_fill ? this->perimeter_flow : this->ext_perimeter_flow;
     // Strips between the innermost walls narrower than this get gap fill instead of infill.
-    const coord_t        max_gap_fill = argentum ? max_argentum_gap_fill_spacing(*this, gap_fill_flow) : 0;
+    const coord_t        max_gap_fill = argentum ? max_argentum_gap_fill_spacing(this->object_config->argentum_max_gap_fill_width, gap_fill_flow) : 0;
     const size_t         outer_wall_extruder = get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1);
     const bool           has_gap_fill = argentum && this->config->gap_infill_speed.get_at(outer_wall_extruder) > 0;
     if (has_gap_fill)
@@ -3438,9 +3463,17 @@ void PerimeterGenerator::process_arachne()
             // collapse too narrow infill areas
             coord_t       min_perimeter_infill_spacing = coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE));
             const bool    fill_gaps = has_gap_fill && ! perimeters.empty();
-            // ORCA: sparse infill may leave a strip that one line can close empty.
-            if (fill_gaps)
+            // ORCA: sparse infill may leave a strip that one line can close empty. Top and bottom surfaces have a limit of their own.
+            ExPolygons    surface_strips;
+            coord_t       min_surface_infill_spacing = min_perimeter_infill_spacing;
+            if (fill_gaps) {
+                min_surface_infill_spacing   = std::max(min_perimeter_infill_spacing,
+                                                        max_argentum_gap_fill_spacing(this->object_config->argentum_max_surface_gap_fill_width, gap_fill_flow));
                 min_perimeter_infill_spacing = std::max(min_perimeter_infill_spacing, max_gap_fill);
+                surface_strips = strips_on_surfaces(*this, not_filled_exp, std::min(min_perimeter_infill_spacing, min_surface_infill_spacing),
+                                                    std::max(min_perimeter_infill_spacing, min_surface_infill_spacing));
+            }
+            const bool    strips_get_infill = min_surface_infill_spacing < min_perimeter_infill_spacing;
 
             ExPolygons infill_exp = offset2_ex(
                 not_filled_exp,
@@ -3452,6 +3485,9 @@ void PerimeterGenerator::process_arachne()
             }
             if (!bottom_expolygons.empty())
                 infill_exp = union_ex(infill_exp, offset_ex(bottom_expolygons, double(top_inset)));
+            if (! surface_strips.empty())
+                infill_exp = strips_get_infill ? union_ex(infill_exp, offset_ex(surface_strips, float(top_inset))) :
+                                                 diff_ex(infill_exp, offset_ex(surface_strips, float(inset)));
             result.infill = std::move(infill_exp);
 
             // BBS: get the no-overlap infill expolygons
@@ -3465,6 +3501,8 @@ void PerimeterGenerator::process_arachne()
                     polyWithoutOverlap = union_ex(polyWithoutOverlap, top_expolygons);
                 if (!bottom_expolygons.empty())
                     polyWithoutOverlap = union_ex(polyWithoutOverlap, bottom_expolygons);
+                if (! surface_strips.empty())
+                    polyWithoutOverlap = strips_get_infill ? union_ex(polyWithoutOverlap, surface_strips) : diff_ex(polyWithoutOverlap, surface_strips);
                 result.no_overlap = std::move(polyWithoutOverlap);
             }
 

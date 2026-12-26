@@ -10054,6 +10054,19 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
+    def = this->add("argentum_max_surface_gap_fill_width", coPercent);
+    def->label = L("Maximum surface gap fill width");
+    def->category = L("Quality");
+    def->tooltip = L("The maximum gap fill width where the strip is on a top or bottom surface. It's expressed as a percentage of the nozzle diameter.\n\n"
+                     "At 0 these strips get the pattern of the surface, which looks the same everywhere but prints narrow strips as many short lines. "
+                     "Higher values close more of them with a single line of gap infill. "
+                     "Gaps that infill can't reach are always left to gap infill.");
+    def->sidetext = "%";
+    def->mode = comAdvanced;
+    def->min = 0;
+    def->max = 200;
+    def->set_default_value(new ConfigOptionPercent(0));
+
     def = this->add("argentum_prefer_wider_walls", coBool);
     def->label = L("Prefer wider walls");
     def->category = L("Quality");

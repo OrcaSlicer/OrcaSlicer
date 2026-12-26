@@ -1445,6 +1445,7 @@ static std::vector<std::string> s_Preset_print_options{
     "argentum_min_line_width",
     "argentum_max_line_width",
     "argentum_max_gap_fill_width",
+    "argentum_max_surface_gap_fill_width",
     "argentum_prefer_wider_walls",
     "argentum_min_inner_wall_length",
     "wall_transition_length",

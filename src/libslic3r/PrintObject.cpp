@@ -1870,6 +1870,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "argentum_min_line_width"
             || opt_key == "argentum_max_line_width"
             || opt_key == "argentum_max_gap_fill_width"
+            || opt_key == "argentum_max_surface_gap_fill_width"
             || opt_key == "argentum_prefer_wider_walls"
             || opt_key == "argentum_min_inner_wall_length"
             || opt_key == "wall_transition_length"
