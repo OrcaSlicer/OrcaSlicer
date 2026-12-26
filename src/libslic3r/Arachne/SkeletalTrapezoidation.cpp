@@ -1972,6 +1972,13 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
         edge_t* poly_domain_start = *unprocessed_quad_starts.begin();
         edge_t* quad_start = poly_domain_start;
         bool new_domain_start = true;
+        bool domain_valid = true;
+        struct PendingCap
+        {
+            ExtrusionJunction from;
+            ExtrusionJunction to;
+        };
+        std::vector<PendingCap> pending_caps;
         do
         {
             edge_t* quad_end = quad_start;
@@ -2033,17 +2040,79 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
             assert(std::abs(int(from_junctions.size()) - int(to_junctions.size())) <= 1); // at transitions one end has more beads
             if(std::abs(int(from_junctions.size()) - int(to_junctions.size())) > 1)
             {
+                domain_valid = false;
                 BOOST_LOG_TRIVIAL(warning) << "Can't create a transition when connecting two perimeters where the number of beads differs too much! " << from_junctions.size() << " vs. " << to_junctions.size();
             }
 
-            size_t segment_count = std::min(from_junctions.size(), to_junctions.size());
+            const auto endpoint_is_on_rib = [](node_t* endpoint, edge_t* rib, bool walk_next) {
+                for (edge_t* edge = rib; edge; edge = walk_next ? edge->next : edge->prev)
+                    if (edge->from == endpoint || edge->to == endpoint)
+                        return true;
+                return false;
+            };
+            const bool from_on_rib = endpoint_is_on_rib(quad_start->to, edge_to_peak, false);
+            const bool to_on_rib   = endpoint_is_on_rib(quad_end->from, edge_from_peak->twin, true);
+
+            std::vector<std::pair<const ExtrusionJunction*, const ExtrusionJunction*>> pairs;
+            bool positive_width_index_mismatch = false;
+            size_t from_idx = from_junctions.size();
+            size_t to_idx   = to_junctions.size();
+            while (from_idx > 0 && to_idx > 0)
+            {
+                const ExtrusionJunction& from = from_junctions[from_idx - 1];
+                const ExtrusionJunction& to   = to_junctions[to_idx - 1];
+                if (from.perimeter_index == to.perimeter_index)
+                {
+                    pairs.emplace_back(&from, &to);
+                    --from_idx;
+                    --to_idx;
+                }
+                else if (from.w > 0 && to.w > 0)
+                {
+                    positive_width_index_mismatch = true;
+                    break;
+                }
+                else if (from.w == 0 && (to.w > 0 || from.perimeter_index > to.perimeter_index))
+                {
+                    if (from_on_rib)
+                        pending_caps.push_back({from, ExtrusionJunction(quad_start->to->p, 0, from.perimeter_index)});
+                    --from_idx;
+                }
+                else
+                {
+                    if (to.w == 0 && to_on_rib)
+                        pending_caps.push_back({ExtrusionJunction(quad_end->from->p, 0, to.perimeter_index), to});
+                    --to_idx;
+                }
+            }
+            if (positive_width_index_mismatch)
+            {
+                domain_valid = false;
+                BOOST_LOG_TRIVIAL(warning) << "Falling back to geometric junction pairing for mismatched positive-width perimeters";
+                pairs.clear();
+                const size_t segment_count = std::min(from_junctions.size(), to_junctions.size());
+                for (size_t i = 0; i < segment_count; ++i)
+                    pairs.emplace_back(&from_junctions[from_junctions.size() - 1 - i], &to_junctions[to_junctions.size() - 1 - i]);
+            }
+            else
+            {
+                while (from_idx > 0)
+                    if (const ExtrusionJunction& from = from_junctions[--from_idx]; from.w == 0 && from_on_rib)
+                        pending_caps.push_back({from, ExtrusionJunction(quad_start->to->p, 0, from.perimeter_index)});
+                while (to_idx > 0)
+                    if (const ExtrusionJunction& to = to_junctions[--to_idx]; to.w == 0 && to_on_rib)
+                        pending_caps.push_back({ExtrusionJunction(quad_end->from->p, 0, to.perimeter_index), to});
+            }
+
+            const size_t segment_count = pairs.size();
             for (size_t junction_rev_idx = 0; junction_rev_idx < segment_count; junction_rev_idx++)
             {
-                ExtrusionJunction& from = from_junctions[from_junctions.size() - 1 - junction_rev_idx];
-                ExtrusionJunction& to = to_junctions[to_junctions.size() - 1 - junction_rev_idx];
+                const ExtrusionJunction& from = *pairs[junction_rev_idx].first;
+                const ExtrusionJunction& to   = *pairs[junction_rev_idx].second;
                 assert(from.perimeter_index == to.perimeter_index);
                 if(from.perimeter_index != to.perimeter_index)
                 {
+                    domain_valid = false;
                     BOOST_LOG_TRIVIAL(warning) << "Connecting two perimeters with different indices! Perimeter " << from.perimeter_index << " and " << to.perimeter_index;
                 }
                 const bool from_is_odd =
@@ -2071,6 +2140,12 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
             new_domain_start = false;
         }
         while(quad_start = quad_start->getNextUnconnected(), quad_start != poly_domain_start);
+
+        if (domain_valid)
+        {
+            for (const PendingCap& cap : pending_caps)
+                addToolpathSegment(cap.from, cap.to, false, true, false, false);
+        }
     }
 }
 
