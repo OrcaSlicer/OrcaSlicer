@@ -93,8 +93,10 @@ The design of this area's sweep tests. The rules every entry follows and the gra
 `test_run_sweep.py` · Python, assert-based
 
 **Tests:** The building blocks of `run_sweep.py`, without the app (`launch: none`), and its whole run, `main()`, on
-two stand-in sweeps: one of small scripts that launch nothing, and one whose scripts run in a stand-in app that a
-stand-in `orca_mcp.py` launches and stops. It covers manifest entries and their launch kinds, test discovery,
+four stand-in sweeps: one of small scripts that launch nothing, one whose scripts run in a stand-in app that a
+stand-in `orca_mcp.py` launches and stops, one with a test that needs a variable from the environment, and one with
+an optional test. It covers manifest entries and their launch kinds, a test's `needs` and the tests it leaves unrun,
+an optional test left out unless asked for, test discovery,
 ordering by history or by a `--shuffle` seed into the pool and the serial phase, picking around held locks, the
 launch, stop, test and setup commands and their environments, each job's shared data folder, its app's session
 file and the working folder its app runs in, the Linux display options and the private display of a test that
@@ -118,8 +120,11 @@ deletes with the test's folder when it passes.
   0, from `-O` or `PYTHONOPTIMIZE`, which the runner passes on from its own environment), the test prints a FAIL line
   saying so and exits 1.
 - Manifest: `entry()` equals the defaults table exactly, takes each of the launch kinds `app`, `fresh`, `own` and
-  `none`, and refuses an unknown key (`lanch`, and `cad` whether true or false), an unknown launch kind, and
-  `exclusive` or `locks` without `why`. `discover()` of a folder that holds `test_a.py`, `test_b.py`,
+  `none`, and refuses an unknown key (`lanch`, and `cad` whether true or false), an unknown launch kind, `exclusive`
+  or `locks` without `why`, and `needs` that is not a list of variable names: a string (`"ORCA_OPCP_SIM"`) and a list
+  holding an empty name (`[""]`), `optional` without `why`, and an `optional` that is not true or false (`"yes"`). It
+  takes `needs: ["ORCA_OPCP_SIM"]`, and `optional: true` with a `why`. `unmet_needs()` of that entry is
+  `["ORCA_OPCP_SIM"]` with the variable unset and with it set to `""`, and `[]` with it set to `"x"`. `discover()` of a folder that holds `test_a.py`, `test_b.py`,
   `smoke_test.json`, `checks.py`, `test_notes.md`, `tests/cad_doc.json` and `tests/test_nested.py` is exactly
   `{test_a: "test_a.py", test_b: "test_b.py"}`: the tests are the `test_*.py` files beside `sweep.json`, and a replay
   is none. `manifest_problems()` gives exactly three problems for an unlisted test, a missing file and an entry whose
@@ -221,6 +226,38 @@ session file; its setup run notes `<name>-setup`.
 - The serial job's `apps.txt` is one launch, in the serial job's `app-cwd`, and the stop of its pid, and its
   `visits.txt` is `test_serial` with that pid and the serial job's session file. Neither job's session file is
   left, and no app the sweep launched is still running.
+
+**Scenario: a test that needs a variable**
+
+The stand-in folder's `sweep.json` lists two scripts, each `launch: none` with `args: ["{datadir}"]`: `test_plain`,
+which exits 0, and `test_needy`, with `needs: ["ORCA_STAND_IN_NEED"]`, which writes `needy.txt` into its data folder
+and exits 0. The variable is removed from `os.environ` before each step unless the step sets it, and put back as it
+was after the scenario.
+
+| # | Step | Exit | Also checked |
+|---|---|---|---|
+| 1 | `main(["-j", "1", "--keep", ...])`, the variable unset | 0 | `results.jsonl` has exactly one record, `test_plain` 0; no data folder holds `needy.txt`. The output has the line `not run test_needy: needs ORCA_STAND_IN_NEED`, and its last line starts `1 passed (0 alone), 0 failed, 1 not run;` |
+| 2 | `main(["--list", ...])`, the variable unset | 0 | the output is `test_plain` with its time, then a line that starts `test_needy` and ends `not run, needs ORCA_STAND_IN_NEED` |
+| 3 | `main(["--only", "test_needy", ...])`, the variable unset, a new `--out` | 2 | stderr holds the line `test_needy: needs ORCA_STAND_IN_NEED`; `--out` holds no `results.jsonl` |
+| 4 | the same with the variable set to `""`, then `main(["--list", "--only", "test_needy", ...])` unset | 2, 2 | as step 3 each time: an empty value is unset, and a list stops on the unmet test too |
+| 5 | `main(["-j", "1", "--keep", ...])`, the variable set to `"1"`, a new `--out` | 0 | `results.jsonl` has two records, `test_plain` 0 and `test_needy` 0; the job's data folder holds `needy.txt`; the output has no `not run` line, and its last line starts `2 passed (0 alone), 0 failed, 0 not run;` |
+
+**Scenario: an optional test**
+
+The stand-in folder's `sweep.json` lists two scripts, each `launch: none` with `args: ["{datadir}"]`: `test_plain`,
+which exits 0, and `test_optional`, with `optional: true`, a `why` and `needs: ["ORCA_STAND_IN_NEED"]`, which writes
+`optional.txt` into its data folder and exits 0. The variable is removed from `os.environ` before each step unless
+the step sets it, and put back as it was after the scenario. Step 1 sets it, so the test is left out for being
+optional, not for a variable it lacks.
+
+| # | Step | Exit | Also checked |
+|---|---|---|---|
+| 1 | `main(["-j", "1", "--keep", ...])`, the variable set to `"1"` | 0 | `results.jsonl` has exactly one record, `test_plain` 0; no data folder holds `optional.txt`; no line of the output names `test_optional`, and its last line starts `1 passed (0 alone), 0 failed, 0 not run;` |
+| 2 | `main(["--list", ...])`, the variable set, then unset | 0, 0 | each time the output is `test_plain` with its time, then a line that starts `test_optional` and ends `off by default, run with --optional` |
+| 3 | `main(["--optional", ...])`, the variable unset, a new `--out`, then `main(["--list", "--optional", ...])` unset | 2, 2 | stderr holds the line `test_optional: needs ORCA_STAND_IN_NEED` each time; `--out` holds no `results.jsonl` |
+| 3a | `main(["--list", "--optional", ...])`, the variable set | 0 | the output is two lines, `test_plain` and `test_optional`, each with its time, and none ends `off by default, run with --optional` |
+| 4 | `main(["--optional", "-j", "1", "--keep", ...])`, the variable set, a new `--out` | 0 | `results.jsonl` has two records, `test_plain` 0 and `test_optional` 0; a data folder holds `optional.txt`; its last line starts `2 passed (0 alone), 0 failed, 0 not run;` |
+| 5 | `main(["--only", "test_optional", "-j", "1", "--keep", ...])`, the variable set, a new `--out` | 0 | `results.jsonl` has exactly one record, `test_optional` 0 |
 
 **Not checked:**
 - A real app's launch and stop: `orca_mcp.py launch` seeding the data folder, recording its baseline and waiting for

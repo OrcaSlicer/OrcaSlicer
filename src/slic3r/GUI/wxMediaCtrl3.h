@@ -87,7 +87,7 @@ public:
 
     void SetIdleImage(wxString const & image);
 
-    // How the camera of the next stream played is mounted; external frames are drawn as given
+    // How the camera is mounted; each frame is transformed as it arrives, including external frames
     void SetOrientation(const Slic3r::CameraOrientation& orientation);
 
     wxMediaState GetState() override;
@@ -122,6 +122,9 @@ protected:
     void NotifyStopped();
 
 private:
+    // Fits a frame that was just stored, from the size reported before the turn. Caller holds m_mutex.
+    void apply_frame_geometry(wxSize videoSize);
+
 #ifdef _WIN32
     using Frame = wxBitmap;
 #else
@@ -139,6 +142,7 @@ private:
     std::shared_ptr<wxURI> m_active_url;
     MediaStreamGeneration m_generation;
     bool m_external = false;
+    bool m_thread_exit = false;
     Slic3r::CameraOrientation m_orientation;
     mutable std::mutex m_mutex;
     std::condition_variable m_cond;

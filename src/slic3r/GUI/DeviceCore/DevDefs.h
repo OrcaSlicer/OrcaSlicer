@@ -61,7 +61,6 @@ enum DevAmsType : int
     AMS_LITE = 2,       // AMS-Lite
     N3F = 3,            // N3F, AMS 2PRO
     N3S = 4,            // N3S, AMS HT
-    AMS_LITE_MIXED = 5, // AMS-Lite for N9
     ZMULTI_A = 6,       // rack AMS "AMS-3H" (H3C), 9 slots
     ZMULTI_B = 7,       // rack AMS "AMS-3P", 9 slots
 };
@@ -94,24 +93,25 @@ enum DevFilamentStep
 #define VIRTUAL_AMS_MAIN_ID_STR   "255"
 #define VIRTUAL_AMS_DEPUTY_ID_STR "254"
 
-// Tray index offsets for different AMS types
-#define AMS_LITE_MIXED_TRAY_INDEX_OFFSET 24 // Offset for AMS_LITE_MIXED tray index (24)
-
 #define INVALID_AMS_TEMPERATURE std::numeric_limits<float>::min()
 
 /* Extruder*/
 #define MAIN_EXTRUDER_ID          0
 #define DEPUTY_EXTRUDER_ID        1
-#define UNIQUE_EXTRUDER_ID        MAIN_EXTRUDER_ID
 #define INVALID_EXTRUDER_ID       -1
 
 // see PartPlate::get_physical_extruder_by_logical_extruder
-#define LOGIC_UNIQUE_EXTRUDER_ID  0
 #define LOGIC_L_EXTRUDER_ID       0
 #define LOGIC_R_EXTRUDER_ID       1
+#define LOGIC_UNIQUE_EXTRUDER_ID  0
 
 // <ams_id, slot_id>
 using DevAmsSlotId = std::pair<int, int>;
+
+// An OPCP slot as one integer key, (ams_id << 8) | slot_id, the packing device.extruder's snow
+// uses. Unit slots and spool holders never collide: units are 0-239 with lanes 0-63, and a spool
+// holder 241-255 keys as its ams_id alone wherever a slot list holds it.
+inline int opcp_slot_key(int ams_id, int slot_id) { return (ams_id << 8) | slot_id; }
 
 /* Nozzle*/
 enum NozzleFlowType : int
@@ -164,8 +164,8 @@ public:
     ~devPrinterUtil() = delete;
 
 public:
-    static bool IsVirtualSlot(int ams_id) { return (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID);}
-    static bool IsVirtualSlot(const std::string& ams_id) { return (ams_id == VIRTUAL_AMS_MAIN_ID_STR || ams_id == VIRTUAL_AMS_DEPUTY_ID_STR); }
+    static bool IsVirtualSlot(int ams_id);
+    static bool IsVirtualSlot(const std::string& ams_id);
 };
 
 namespace GUI
@@ -199,3 +199,6 @@ template<> struct std::hash<NozzleDef>
         return h1 ^ (h2 + 0x9e3779b9 + (h1 << 6) + (h1 >> 2));
     };
 };
+
+// key(extruder_id) -> { key1(nozzle type info), val1( number of the nozzle type)}
+using ExtruderNozzleInfos = std::unordered_map<int, std::unordered_map<NozzleDef, int>>;

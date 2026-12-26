@@ -67,7 +67,7 @@ public:
     int command_xcam_control_filament_tangle_detect(bool on_off);
     int command_xcam_control_idelheatingprotect_detector(bool on_off);
 
-    // Firmware print-option toggles (each gated on a fun2 capability bit).
+    // Firmware print-option toggles (each gated by its canonical capability flag).
     int command_xcam_control_build_plate_align_detector(bool on_off);
     int command_xcam_control_fod_check(bool on_off);
     int command_xcam_control_displacement_detection(bool on_off);
@@ -87,9 +87,6 @@ public:
     int command_set_purify_air_at_print_end(PurifyAirAtPrintEndState state, MachineObject *obj);
     int command_set_snapshot_control(int on_off, MachineObject *obj);
 
-    void parse_auto_recovery_step_loss_status(int flag);
-    void parse_allow_prompt_sound_status(int flag);
-    void parse_filament_tangle_detect_status(int flag);
 
     // Thin wrappers preserved for existing callers; read from the detection-option map.
     bool GetAiMonitoring() const { return m_ai_monitoring_detection.current_detect_value == 1; }
@@ -129,15 +126,14 @@ private:
 class DevPrintOptionsParser
 {
 public:
-    static void Parse(DevPrintOptions* opts, const nlohmann::json& print_json);
+    // Native OPCP canonical named fields.
+    static void ParseOpcpBase(DevPrintOptions* opts, const nlohmann::json& print_json);
+    static void ParseOpcpDetection(DevPrintOptions* opts, const nlohmann::json& print_json);
 
-    //V1 stands for parse_json; V2 stands for parse_new_json
-    static void ParseDetectionV1_0(DevPrintOptions *opts, MachineObject *obj, const nlohmann::json &print_json);
-    static void ParseDetectionV1_1(DevPrintOptions *opts, MachineObject *obj, const nlohmann::json &print_json, bool enable);
-    static void ParseDetectionV1_2(DevPrintOptions *opts, MachineObject *obj, const nlohmann::json &print_json);
-
-    static void ParseDetectionV2_0(DevPrintOptions *opts, std::string cfg);
-    static void ParseDetectionV2_1(DevPrintOptions *opts, std::string cfg);
+    // An OPCP printer's print snapshots, from status ipcam.cap_pic (OPCP 08, Camera control
+    // commands), in the option's reported values: 2 on, 1 off. Without the field the printer
+    // takes no snapshots and the switch is not offered.
+    static void ParseOpcpSnapshot(DevPrintOptions *opts, const nlohmann::json &print_json);
 };
 
 } // namespace Slic3r

@@ -1,0 +1,313 @@
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <ios>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <boost/filesystem/directory.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/system/error_code.hpp>
+#include <nlohmann/json.hpp>
+
+#include <libslic3r/AppConfig.hpp>
+#include <libslic3r/Utils.hpp>
+#include <slic3r/GUI/DeviceCore/DevExtruderSystem.h>
+#include <slic3r/GUI/DeviceCore/DevManager.h>
+#include <slic3r/GUI/DeviceCore/DevSelectedPreset.h>
+#include <slic3r/GUI/DeviceManager.hpp>
+#include <slic3r/Utils/BBLPrinterAgent.hpp>
+#include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
+#include <slic3r/Utils/NetworkAgent.hpp>
+#include <slic3r/Utils/NetworkAgentFactory.hpp>
+#include <slic3r/Utils/OrcaPrinterAgent.hpp>
+
+#include "device_answers.hpp"
+#include "moonraker_agent_access.hpp"
+
+using json = nlohmann::json;
+using namespace Slic3r;
+using namespace Slic3r::GUI;
+
+namespace {
+
+json read_json(const std::string& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    REQUIRE(file.good());
+    std::stringstream text;
+    text << file.rdbuf();
+    return json::parse(text.str());
+}
+
+std::string report_path(const std::string& name) { return std::string(TEST_DATA_DIR) + "/device_reports/" + name; }
+
+// The printer preset a test selects, as the device layer reads it.
+class TestPreset final : public DevSelectedPreset
+{
+public:
+    TestPreset(bool bbl_vendor, int extruders) : m_bbl_vendor(bbl_vendor), m_extruders(extruders) {}
+    bool bbl_vendor() const override { return m_bbl_vendor; }
+    int  extruder_count() const override { return m_extruders; }
+
+private:
+    bool m_bbl_vendor;
+    int  m_extruders;
+};
+
+enum class SelectedPreset { none, bambu, other_vendor };
+
+// Selects `preset` for the device layer while it lives. Another vendor's preset has three extruders, so
+// its spool holders (255 to 253) differ from Bambu's pair and from every recorded printer's tool count.
+class ScopedSelectedPreset
+{
+public:
+    explicit ScopedSelectedPreset(SelectedPreset preset)
+    {
+        if (preset != SelectedPreset::none)
+            set_dev_selected_preset(preset == SelectedPreset::bambu ? &m_bambu : &m_other);
+    }
+    ~ScopedSelectedPreset() { set_dev_selected_preset(nullptr); }
+    ScopedSelectedPreset(const ScopedSelectedPreset&)            = delete;
+    ScopedSelectedPreset& operator=(const ScopedSelectedPreset&) = delete;
+
+private:
+    TestPreset m_bambu{true, 1};
+    TestPreset m_other{false, 3};
+};
+
+// The Orca agent, with its inbound path open to tests.
+class RecordingOrcaAgent final : public OrcaPrinterAgent
+{
+public:
+    RecordingOrcaAgent() : OrcaPrinterAgent("") {}
+    using OrcaPrinterAgent::deliver_to_sink;
+};
+
+// A Moonraker-family agent with the id of the agent it stands for. The Snapmaker and Creality agents
+// build their reports with this code and override none of what the device layer asks of the live agent.
+class GenericAgent final : public MoonrakerPrinterAgent
+{
+public:
+    explicit GenericAgent(std::string id) : MoonrakerPrinterAgent(""), m_id(std::move(id)) {}
+    AgentInfo get_agent_info() override { return {m_id, "Recorded agent", "1.0", "recorded agent"}; }
+
+private:
+    std::string m_id;
+};
+
+std::shared_ptr<IPrinterAgent> make_agent(const std::string& id)
+{
+    if (id == ORCA_PRINTER_AGENT_ID)
+        return std::make_shared<RecordingOrcaAgent>();
+    if (id == BBL_PRINTER_AGENT_ID)
+        return std::make_shared<BBLPrinterAgent>();
+    return std::make_shared<GenericAgent>(id);
+}
+
+// Points resources_dir() at the repository's resources while it lives, and data_dir() at a temporary
+// folder holding a copy of their printers folder, as the app copies it into its data folder. The
+// device layer reads the printer models' files from the one and each model's settings from the other.
+class ScopedRepoResourcesDir
+{
+public:
+    ScopedRepoResourcesDir()
+    {
+        namespace fs                = boost::filesystem;
+        const fs::path    resources = fs::path(PROFILES_DIR).parent_path();
+        const fs::path    printers  = m_data / "printers";
+        fs::create_directories(printers);
+        for (const fs::directory_entry& entry : fs::directory_iterator(resources / "printers"))
+            fs::copy_file(entry.path(), printers / entry.path().filename());
+        set_resources_dir(resources.string());
+        set_data_dir(m_data.string());
+    }
+    ~ScopedRepoResourcesDir()
+    {
+        set_resources_dir(m_previous_resources);
+        set_data_dir(m_previous_data);
+        boost::system::error_code ec;
+        boost::filesystem::remove_all(m_data, ec);
+    }
+    ScopedRepoResourcesDir(const ScopedRepoResourcesDir&)            = delete;
+    ScopedRepoResourcesDir& operator=(const ScopedRepoResourcesDir&) = delete;
+
+private:
+    std::string             m_previous_resources{resources_dir()};
+    std::string             m_previous_data{data_dir()};
+    boost::filesystem::path m_data{boost::filesystem::temp_directory_path() /
+                                   boost::filesystem::unique_path("orca-device-answers-%%%%-%%%%")};
+};
+
+// A LAN printer of the recorded report's agent, with no application running.
+struct RecordedPrinter
+{
+    ScopedRepoResourcesDir         resources;
+    json                           report;
+    AppConfig                      config;
+    std::shared_ptr<IPrinterAgent> agent;
+    NetworkAgent                   network;
+    DeviceManager                  manager;
+    MachineObject*                 object = nullptr;
+
+    RecordedPrinter(const std::string& name, bool use_printer_agents)
+        : report(read_json(report_path(name + ".json")))
+        , agent(make_agent(report.at("agent").get<std::string>()))
+        , network(nullptr, agent)
+        , manager(&network, false, &config)
+    {
+        config.set_bool("use_printer_agents", use_printer_agents);
+        BBLocalMachine machine;
+        machine.dev_id   = "recorded-device";
+        machine.dev_name = "Recorded device";
+        machine.dev_ip   = "192.0.2.60";
+        object           = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+        REQUIRE(object != nullptr);
+        object->printer_agent_id = report.at("agent").get<std::string>();
+        if (report.contains("printer_type")) {
+            object->printer_type = report.at("printer_type").get<std::string>();
+            agent->set_device_identity(object->get_dev_id(), report.at("printer_type").get<std::string>());
+        }
+        // What the app does with a LAN message an agent delivers.
+        agent->set_on_local_message_fn([this](std::string, std::string payload) { CHECK(object->parse_json("lan", payload) == 0); });
+    }
+
+    // The recorded report, as the printer's session delivers it.
+    void play()
+    {
+        if (auto* orca = dynamic_cast<RecordingOrcaAgent*>(agent.get())) {
+            // The agent reads each message first (it keeps its own copy of the manifest).
+            for (const json& message : report.at("messages"))
+                orca->deliver_to_sink(object->get_dev_id(), message.dump(), true);
+        } else if (auto* generic = dynamic_cast<GenericAgent*>(agent.get())) {
+            play_generic(*generic);
+        } else if (auto* bbl = dynamic_cast<BBLPrinterAgent*>(agent.get())) {
+            for (const json& message : report.at("messages")) {
+                const auto result = bbl->ingest_opcp(object->get_dev_id(), "lan", message.dump());
+                CHECK(result.status == 0);
+                CHECK(result.accepted);
+                for (const std::string& envelope : result.envelopes)
+                    CHECK(object->parse_json("lan", envelope) == 0);
+            }
+        }
+    }
+
+private:
+    // The spools the agent has read, then its report of them and the printer's objects.
+    void play_generic(GenericAgent& generic)
+    {
+        // The recordings have no config, so each tool gets the nozzle its object names, or else the usual one.
+        const json&           status = report.at("status");
+        std::set<std::string> objects;
+        json                  settings = json::object();
+        for (const auto& item : status.items()) {
+            objects.insert(item.key());
+            if (item.key().rfind("extruder", 0) == 0)
+                settings[item.key()] = {{"nozzle_diameter", item.value().value("nozzle_diameter", 0.4)}};
+        }
+        MoonrakerPrinterAgentTestAccess::describe(generic, std::move(objects), std::move(settings));
+        MoonrakerPrinterAgentTestAccess::store_spools(generic, report);
+        MoonrakerPrinterAgentTestAccess::report(generic, object->get_dev_id(), status);
+    }
+};
+
+const char* preset_name(SelectedPreset preset)
+{
+    switch (preset) {
+    case SelectedPreset::bambu: return "bambu";
+    case SelectedPreset::other_vendor: return "other_vendor";
+    default: return "none";
+    }
+}
+
+// Plays the report twice, as two full reports, in each of the six states: Use printer agents off and
+// on, under a Bambu preset, another vendor's, or none. The answers of each state are stored under
+// "<off|on>/<preset>".
+// With ORCA_UPDATE_DEVICE_ANSWERS=1 the answers are written to the stored file instead of compared,
+// so a change shows as a diff of that file.
+void check_recorded_answers(const std::string& name)
+{
+    json                     actual = json::object();
+    std::vector<std::string> skipped;
+    for (const bool use_printer_agents : {false, true}) {
+        for (const SelectedPreset preset : {SelectedPreset::none, SelectedPreset::bambu, SelectedPreset::other_vendor}) {
+#ifndef NDEBUG
+            // A five-tool OPCP printer taken for a Bambu one reaches the assert of the main-and-deputy
+            // nozzle rule (DevNozzleSystem), which a build with asserts stops at.
+            if (name == "opcp-five-tools" && !use_printer_agents && preset == SelectedPreset::bambu) {
+                skipped.emplace_back("off/bambu");
+                continue;
+            }
+#endif
+            ScopedSelectedPreset selected(preset);
+            RecordedPrinter      printer(name, use_printer_agents);
+            printer.play();
+            printer.play();
+            actual[std::string(use_printer_agents ? "on/" : "off/") + preset_name(preset)] = test::device_answers(*printer.object);
+        }
+    }
+    const std::string stored = report_path(name + ".answers.json");
+    if (const char* update = std::getenv("ORCA_UPDATE_DEVICE_ANSWERS"); update != nullptr && std::string(update) == "1") {
+        if (!skipped.empty())
+            FAIL("Write the stored answers from a build without asserts, which plays every state.");
+        std::ofstream(stored, std::ios::binary) << actual.dump(1) << '\n';
+        return;
+    }
+    json expected = read_json(stored);
+    for (const std::string& state : skipped)
+        expected.erase(state);
+    INFO(name << ", answers now:\n" << actual.dump(1));
+    CHECK(actual == expected);
+}
+
+} // namespace
+
+TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu translation", "[DeviceManager][answers]")
+{
+    const json recorded = read_json(report_path("bambu-h2d-ams-and-ht.json"));
+    REQUIRE(recorded.at("messages").size() == 2);
+    const json& status = recorded.at("messages").at(1);
+    REQUIRE_FALSE(status.at("print").contains("msg"));
+
+    ScopedSelectedPreset selected(SelectedPreset::none);
+    RecordedPrinter      printer("bambu-h2d-ams-and-ht", true);
+    printer.play();
+    printer.play();
+    MachineObject& object = *printer.object;
+    CHECK(object.print_status == "RUNNING");
+    CHECK_FALSE(object.stage_list_info.empty());
+    CHECK(object.stage_curr == 14);
+    CHECK(object.mc_print_percent == 0);
+    CHECK(object.mc_left_time == 115 * 60);
+    // The BBL agent's packed device.ctc.info.temp takes precedence over the flat chamber_temper:
+    // low 16 bits of 3932208 = 48.
+    CHECK(object.chamber_temp == 48.0f);
+    const auto tool0 = object.GetExtderSystem()->GetExtderById(0);
+    REQUIRE(tool0.has_value());
+    CHECK(tool0->GetSlotNow().ams_id == "128");
+    CHECK(tool0->GetSlotNow().slot_id == "0");
+    CHECK(object.xcam_ai_monitoring);
+    CHECK(object.xcam_ai_monitoring_sensitivity == "medium");
+    CHECK(object.xcam_first_layer_inspector);
+    CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 2);
+    CHECK(object.GetNozzleSystem()->GetExtNozzles().size() == 2);
+    CHECK(object.GetFilaSystem()->GetAmsList().size() == 2);
+}
+
+TEST_CASE("The device layer's answers for each recorded printer are as stored", "[DeviceManager][answers]")
+{
+    const std::string name = GENERATE(as<std::string>{}, "opcp-one-tool-six-lane-box", "opcp-five-tools", "bambu-x1c-three-ams-and-ht",
+                                      "bambu-p1s-ams", "bambu-a1-ams-lite", "bambu-h2d-ams-and-ht", "bambu-h2c-four-ams-and-ht",
+                                      "bambu-a2l-ams-lite-and-ht", "moonraker-one-tool", "snapmaker-u1-four-tools", "creality-k2-pro-cfs");
+    check_recorded_answers(name);
+}

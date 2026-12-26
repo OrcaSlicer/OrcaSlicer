@@ -24,6 +24,9 @@
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
+#include "slic3r/GUI/DeviceCore/ToolDisplayOrder.hpp"
+#include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <nlohmann/json.hpp>
@@ -61,6 +64,10 @@
 
 #include "DeviceCore/DevManager.h"
 #include "DeviceCore/DevStorage.h"
+
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "FilamentMappingUtils.hpp"
+
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
@@ -571,7 +578,7 @@ PrintParams SendMultiMachinePage::request_params(MachineObject* obj)
         std::string ams_array;
         std::string ams_array2;
         std::string mapping_info;
-        get_ams_mapping_result(ams_array, ams_array2, mapping_info);
+        get_ams_mapping_result(ams_array, ams_array2, mapping_info, obj);
         params.ams_mapping = ams_array;
         params.ams_mapping2 = ams_array2;
         params.ams_mapping_info = mapping_info;
@@ -674,7 +681,8 @@ PrintParams SendMultiMachinePage::request_params(MachineObject* obj)
     return params;
 }
 
-bool SendMultiMachinePage::get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info)
+bool SendMultiMachinePage::get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info,
+                                                  const MachineObject* obj)
 {
     if (m_ams_mapping_result.empty()) return false;
 
@@ -708,6 +716,9 @@ bool SendMultiMachinePage::get_ams_mapping_result(std::string &mapping_array_str
             BOOST_LOG_TRIVIAL(error) << "get_ams_mapping_result, plater is nullptr";
         }
 
+        // The printer is told the tool that prints each mapped filament.
+        const int              tool_count = obj ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
+        const std::vector<int> tool_map   = tool_count > 1 ? device_tool_map(wxGetApp().preset_bundle->full_config()) : std::vector<int>();
         for (int i = 0; i < wxGetApp().preset_bundle->filament_presets.size(); i++) {
             int  tray_id = -1;
             json mapping_item_v1;
@@ -743,6 +754,12 @@ bool SendMultiMachinePage::get_ams_mapping_result(std::string &mapping_array_str
                         } else {
                             mapping_item_v1["ams_id"]  = std::stoi(m_ams_mapping_result[k].ams_id);
                             mapping_item_v1["slot_id"] = std::stoi(m_ams_mapping_result[k].slot_id);
+                            // The printer is told the tool that prints the filament (OPCP 06,
+                            // Per-print filament mapping).
+                            if (obj) {
+                                if (const int tool = filament_device_tool(filament_maps, tool_map, i, tool_count); tool >= 0)
+                                    mapping_item_v1["extruder_id"] = tool;
+                            }
                         }
                     } catch (...) {}
                 }
@@ -759,6 +776,8 @@ bool SendMultiMachinePage::get_ams_mapping_result(std::string &mapping_array_str
     }
     return true;
 }
+
+// Mapping helpers live in FilamentMappingUtils.hpp, shared with SelectMachine.
 
 void SendMultiMachinePage::on_send(wxCommandEvent& event)
 {
@@ -808,6 +827,30 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
 
             if (!wxGetApp().is_blocking_printing(obj)) {
                 PrintParams params = request_params(obj);
+                switch (prepare_filament_mapping_for_send(obj, params.ams_mapping2, m_ams_mapping_result)) {
+                case MappingSendError::unsupported:
+                {
+                    BOOST_LOG_TRIVIAL(warning) << "SendMultiMachinePage: connector does not advertise filament_mapping; refusing mapped print for "
+                                               << obj->get_dev_id();
+                    MessageDialog unavailable_msg(nullptr, _L("AMS filament mapping is not available for this printer. Clear the AMS mapping before printing."), "", wxICON_WARNING | wxOK);
+                    unavailable_msg.ShowModal();
+                    return;
+                }
+                case MappingSendError::incomplete:
+                {
+                    BOOST_LOG_TRIVIAL(warning) << "SendMultiMachinePage: a used filament has no target; refusing print for " << obj->get_dev_id();
+                    MessageDialog incomplete_msg(nullptr, _L("A filament used by this print has no AMS mapping. Assign it before printing."), "", wxICON_WARNING | wxOK);
+                    incomplete_msg.ShowModal();
+                    return;
+                }
+                case MappingSendError::none:
+                    break;
+                default:
+                    // A refusal added without a handler here must not silently send.
+                    BOOST_LOG_TRIVIAL(warning) << "SendMultiMachinePage: unrecognized mapping refusal for "
+                                               << obj->get_dev_id();
+                    return;
+                }
                 print_params.push_back(params);
             }
         }

@@ -7,6 +7,7 @@
 #include "DevFilaSwitch.h"
 #include "DevUtil.h"
 
+#include <cstddef>
 #include <map>
 #include <set>
 #include <string>
@@ -15,6 +16,7 @@
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <wx/string.h>
 #include <wx/colour.h>
 
@@ -22,6 +24,7 @@
 
 namespace Slic3r
 {
+class DynamicPrintConfig;
 class MachineObject;
 struct DevFilamentDryingPreset;
 
@@ -33,7 +36,7 @@ struct DevFilamentDryingPreset;
  * This class is used in two contexts with different population paths:
  *
  * 1. AMS Trays (within DevFilaSystem):
- *    NetworkAgent → MachineObject::parse_json() → DevFilaSystemParser::ParseV1_0()
+ *    NetworkAgent → MachineObject::parse_json() → DevFilaSystemParser::ParseOpcp()
  *
  * 2. Virtual Trays (MachineObject::vt_slot for external/manual filament):
  *    NetworkAgent → MachineObject::parse_json() → MachineObject::parse_vt_tray()
@@ -82,7 +85,10 @@ public:
     wxColour        wx_color;
     bool            is_bbl;
     bool            is_exists = false;
-    bool            is_slot_placeholder = false;  // Orca: True for empty tray slots from pull-mode agents
+    bool            is_empty = false;  // Explicitly reported as having no filament.
+    bool            is_slot_placeholder = false;  // Orca: True for synthetic topology slots or empty reported trays
+    // An OPCP printer's read of the slot's spool tag (rfid_state): "reading", "done", or "" before any.
+    std::string     rfid_state;
     int             hold_count = 0;
     int             remain = 0;         // filament remain: 0 ~ 100
     bool            is_remain_measured = false; // Orca: the agent vouches for `remain` whatever the spool's tag
@@ -91,18 +97,26 @@ public:
     // operators
     bool operator==(DevAmsTray const& o) const
     {
-        return id == o.id && m_fila_type == o.m_fila_type && filament_setting_id == o.filament_setting_id && color == o.color;
+        return id == o.id && m_fila_type == o.m_fila_type && filament_setting_id == o.filament_setting_id &&
+               color == o.color && is_empty == o.is_empty;
     }
     bool operator!=(DevAmsTray const& o) const { return !operator==(o); }
 
     // setters
     void reset();
     void UpdateColorFromStr(const std::string& color);
+    void UpdateEmptyState(bool material_fields_present, bool classify_empty);
     void set_hold_count() { hold_count = HOLD_COUNT_MAX; }
 
     // getter
     bool is_tray_info_ready() const;
     bool is_unset_third_filament() const;
+    // A listed slot is present even when empty, so is_exists alone does not mean loaded.
+    bool has_spool() const { return is_exists && !is_empty; }
+    // Whether a filament sync leaves the project's filament at this slot's position.
+    bool keeps_project_filament(bool is_bbl_vendor) const;
+    // Writes both answers into the slot's config, as PresetBundle::sync_ams_list() reads them.
+    void write_sync_flags(DynamicPrintConfig& slot_config, bool is_bbl_vendor) const;
     // Whether `remain` is a real reading. A Bambu printer only estimates it for a spool whose RFID
     // tag gives the spool's weight; any other spool needs an agent that declares its level measured.
     bool is_remain_known() const;
@@ -117,6 +131,16 @@ public:
 
     std::optional<DevFilamentDryingPreset> get_ams_drying_preset() const;
 };
+
+/**
+ * Ensure the virtual-tray vector can address the slot for a virtual tray id. The slot's index is
+ * `VIRTUAL_TRAY_MAIN_ID - tray_id` and placeholder entries carry id = VIRTUAL_TRAY_MAIN_ID - index.
+ * Existing entries are left untouched, so a slot already populated with reported filament data
+ * keeps it; callers then assign the reported tray at index `VIRTUAL_TRAY_MAIN_ID - tray_id`.
+ * Appended placeholders are marked `is_slot_placeholder`, so consumers can tell a synthetic
+ * topology filler from a spool the printer actually reported (overwriting the entry clears it).
+ */
+void grow_virtual_tray_slots(std::vector<DevAmsTray>& slots, std::size_t tray_id);
 
 /**
  * DevAms - Represents a single AMS (Automatic Material System) unit.
@@ -149,7 +173,6 @@ public:
     static constexpr AmsType AMS_LITE = DevAmsType::AMS_LITE;
     static constexpr AmsType N3F = DevAmsType::N3F;
     static constexpr AmsType N3S = DevAmsType::N3S;
-    static constexpr AmsType AMS_LITE_MIXED = DevAmsType::AMS_LITE_MIXED;
     static constexpr AmsType ZMULTI_A = DevAmsType::ZMULTI_A;
     static constexpr AmsType ZMULTI_B = DevAmsType::ZMULTI_B;
 
@@ -219,18 +242,15 @@ public:
 
     void     SetAmsType(int type) { m_ams_type = (AmsType)type; }
     void     SetAmsType(AmsType type) { m_ams_type = type; }
-    // AMS-Lite-mixed (N9) is a variant of AMS-Lite: report AMS_LITE to generic callers so all
-    // existing AMS_LITE handling applies. Mixed-specific code uses IsAmsLiteMixed().
-    AmsType  GetAmsType() const { return m_ams_type == AMS_LITE_MIXED ? AMS_LITE : m_ams_type; }
+    AmsType  GetAmsType() const { return m_ams_type; }
 
     // exist or not
     bool  IsExist() const { return m_exist; }
 
-    // AMS-Lite-mixed for N9 (A2L)
-    bool  IsAmsLiteMixed() const { return m_ams_type == AMS_LITE_MIXED; }
-
     // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
+    // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
+    int   GetTrayId(int slot_id) const;
 
     // the rack's own AMS, whose slot n feeds hotend n: a rack AMS on the main extruder, or on 0xE with no
     // filament switch installed
@@ -238,8 +258,6 @@ public:
 
     // slots
     int   GetSlotCount() const;
-    // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
-    int   GetTrayId(int slot_id) const;
     DevAmsTray* GetTray(const std::string& tray_id) const;
     const std::map<std::string, DevAmsTray*>& GetTrays() const { return m_trays; }
 
@@ -256,6 +274,22 @@ public:
     {
         return m_binded_extruder_set.size() == 1 ? std::optional<int>(*m_binded_extruder_set.begin()) : std::nullopt;
     }
+
+    // The tools lane `slot_id` reaches. A unit described by an OPCP manifest names a tool per lane
+    // when its lanes go to different tools; every other lane reaches the unit's bound extruders.
+    std::set<int> GetLaneTools(int slot_id) const;
+
+    // The one tool a slot's filament is filed under for slicing: its lane's tool, the route of a
+    // switched unit when the lane reaches several, else the first it reaches. None while the unit's
+    // tools are unknown, as for a unit an OPCP printer has not described yet.
+    std::optional<int> GetSlotTool(int slot_id) const;
+
+    // The nozzle each lane feeds as its tool's addr_id, one entry per lane, -1 for a lane that
+    // reaches every nozzle of its tool; empty when no lane names a nozzle.
+    const std::vector<int>& GetLaneNozzles() const { return m_lane_nozzles; }
+
+    // For a unit behind a switch on an OPCP printer, the tool the switch routes it to now (tool_now).
+    std::optional<int> GetRoutedTool() const { return m_routed_tool; }
 
     // Which switch input track (A/B) feeds this AMS, set only when a Filament Track Switch is installed.
     std::optional<DevFilaSwitch::SwitchPos> GetSwitcherPos() const { return m_binded_switcher_pos; }
@@ -281,12 +315,26 @@ public:
 
     // remote drying control
     bool IsSupportRemoteDry(const MachineObject* obj) const;
+    // The drying temperatures the unit takes, lowest and highest in °C: an OPCP unit's from its
+    // manifest entry, a Bambu dryer's from its model; none for a unit that does not dry.
+    std::optional<std::pair<int, int>> GetDryTempRange() const;
+    // The Bambu model whose drying presets suggest a temperature and time for this unit. An OPCP
+    // dryer has no model of its own and takes the AMS 2 Pro's, a dryer of 45 to 65 °C, held within
+    // its own range.
+    DevAmsType GetDryPresetType() const;
     std::optional<DryStatus> GetDryStatus() const { return m_dry_status; };
     std::optional<DrySubStatus> GetDrySubStatus() const { return m_dry_sub_status; }
     std::optional<DryFanStatus> GetFan1Status() const { return m_dry_fan1_status; }
     std::optional<DryFanStatus> GetFan2Status() const { return m_dry_fan2_status; }
     std::optional<std::vector<CannotDryReason>> GetCannotDryReason() const { return m_dry_cannot_reasons; }
     std::optional<DrySettings> GetDrySettings() const { return m_dry_settings; };
+    // Whether Stop is offered for the unit's drying: an OPCP unit's while it checks, dries or has failed
+    // (its dry_status, OPCP 06, Units), every other unit's whenever it is not off or cooling down.
+    bool CanStopDrying(const MachineObject* obj) const;
+
+    // The hardware serial an OPCP printer's topology gives the unit, empty when it has none. The
+    // same ams_id with another serial is another unit (OPCP 06, Units).
+    const std::string& GetSerial() const { return m_serial; }
 
     bool AmsIsDrying();
 
@@ -310,6 +358,7 @@ public:
     };
     const std::map<int, DevAmsZone>& GetZones() const { return m_zones; }
     const DevAmsZone* FindZoneBySlot(int slot_id) const;
+    const DevAmsZone* FindDryZone() const; // the first drying zone
     const DevAmsZone* FindEnvZone() const; // the first non-drying zone (the ambient sensor)
 
 private:
@@ -323,6 +372,10 @@ private:
     // input track (A/B) feeds this AMS.
     std::set<int> m_binded_extruder_set;
     std::optional<DevFilaSwitch::SwitchPos> m_binded_switcher_pos;
+    std::vector<int>   m_lane_tools;  // one tool per lane, from an OPCP manifest's lane_feeds; empty otherwise
+    std::vector<int>   m_lane_nozzles; // one nozzle addr_id per lane, from an OPCP manifest's lane_nozzles; empty otherwise
+    std::optional<int> m_routed_tool; // an OPCP switched unit's tool_now
+    std::string        m_serial;      // an OPCP unit's topology sn
     bool          m_exist = false;
     bool          m_rack_connected = false; // see IsRackConnected()
 
@@ -342,8 +395,30 @@ private:
     std::optional<DryFanStatus> m_dry_fan2_status;
     std::optional<std::vector<CannotDryReason>> m_dry_cannot_reasons;
     std::optional<DrySettings> m_dry_settings;
-
     std::map<int, DevAmsZone> m_zones;
+    // An OPCP unit whose topology entry has dryer true: its dry_temp_min and dry_temp_max.
+    std::optional<std::pair<int, int>> m_opcp_dry_range;
+};
+
+// A unit as an OPCP printer's manifest topology describes it (OPCP 06, Units): what the unit is and
+// which tools it reaches. The unit's entry in status ams says what is in it now.
+struct DevTopologyUnit
+{
+    int              ams_id     = -1;
+    std::string      sn;         // the hardware serial, empty when the unit has none
+    std::string      model;
+    std::string      unit_name;
+    int              lane_count = 0;
+    std::vector<int> feeds;      // the tools the unit reaches
+    std::vector<int> lane_feeds; // a tool per lane when the lanes go to different tools, else empty
+    // The addr_id each lane feeds on its tool, one entry per lane, with -1 for a lane that reaches every
+    // nozzle of its tool; empty when no lane names a nozzle.
+    std::vector<int> lane_nozzles;
+    // A unit that dries its filament, with the drying temperatures it takes in °C.
+    bool             dryer        = false;
+    int              dry_temp_min = 0;
+    int              dry_temp_max = 0;
+    bool             rfid         = false; // the unit reads spool tags
 };
 
 /**
@@ -360,7 +435,7 @@ private:
  *       ↓
  *   MachineObject::parse_json() (delegates to DevFilaSystemParser)
  *       ↓
- *   DevFilaSystemParser::ParseV1_0() (populates this DevFilaSystem instance)
+ *   DevFilaSystemParser::ParseOpcp() (populates this DevFilaSystem instance)
  *       ↓
  *   GUI functions like build_filament_ams_list() read from here
  *
@@ -398,10 +473,10 @@ public:
     DevAmsTray* GetAmsTray(const std::string& ams_id, const std::string& tray_id) const;
     void        CollectAmsColors(std::vector<wxColour>& ams_colors) const;
 
-    // Map a linear tray index -> {ams_id, slot_id}. Includes the two virtual (external-spool) trays,
-    // N3S single-slot units, and the A2L/N9 AMS-Lite-mixed layout (trays 24-27).
+    // Map a slot's key -> {ams_id, slot_id}: a spool holder's virtual tray id, or opcp_slot_key() of a
+    // unit's slot.
     std::map<int, DevAmsSlotId> GetTrayIndexMap();
-    // reverse of GetTrayIndexMap (as Bambu Studio): rack AMS slots give 28+slot / 37+slot; -1 when not found
+    // reverse of GetTrayIndexMap; -1 when not found
     int GetTrayIdByAmsSlotId(int ams_id, int slot_id);
 
     // extruder
@@ -424,6 +499,24 @@ public:
     // which leaves the legacy hardcoded/ams_status_sub step handling in effect.
     const std::vector<DevFilamentStep>& GetFilamentChangeSteps() const { return m_filament_change_steps; }
 
+    // OPCP: the units the latest manifest's topology describes, by ams_id. The printer sends a new
+    // manifest before any status that depends on it (OPCP 06, Topology changes).
+    void SetTopologyUnits(std::map<int, DevTopologyUnit> units) { m_topology_units = std::move(units); }
+    const DevTopologyUnit* GetTopologyUnit(int ams_id) const;
+    const std::map<int, DevTopologyUnit>& GetTopologyUnits() const { return m_topology_units; }
+
+    // Canonical ams.backup_groups: refill candidate slots by tool index (0 = T0). The slots are
+    // unordered hints; an empty map means no candidate groups are reported (or they were cleared).
+    const std::map<int, std::vector<DevAmsSlotId>>& GetBackupGroups() const { return m_backup_groups; }
+    bool HasBackupGroups() const { return !m_backup_groups.empty(); }
+
+    // A slot's name by its unit's position among the printer's units: a letter and the lane number
+    // for each of the first 26 units (A5), then the unit's number and the lane (27-3). Empty when no
+    // unit has `ams_id`. Non-Bambu printers name their slots this way, whatever a unit's width.
+    wxString GetSlotLabelByPosition(int ams_id, int slot_id) const;
+    // The unit's own part of those names: its letter (A), or its number past the 26th unit (27).
+    wxString GetUnitLabelByPosition(int ams_id) const;
+
 public:
     // ctrls
     int  CtrlAmsReset() const;
@@ -444,6 +537,11 @@ private:
 
     // Change-step sequence reported by the AMS (ams.cfs); empty when firmware doesn't send it.
     std::vector<DevFilamentStep> m_filament_change_steps;
+
+    std::map<int, DevTopologyUnit> m_topology_units;
+
+    // Canonical ams.backup_groups, keyed by tool index (0 = T0).
+    std::map<int, std::vector<DevAmsSlotId>> m_backup_groups;
 
     std::map<std::string, DevAms*, NumericStrCompare> amsList;// key: ams[id], start with 0
 
@@ -467,9 +565,18 @@ private:
 class DevFilaSystemParser
 {
 public:
-    static void ParseV1_0(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
+    // Reads the units of an OPCP manifest's capabilities.topology (OPCP 06, Topology). Anything but an
+    // object describes no unit.
+    static void ParseTopology(const nlohmann::json& topology, DevFilaSystem* system);
+    static void ParseOpcpDrying(const nlohmann::json& unit_json, DevAms* curr_ams);
 
-    static void ParseAgentFilament(const nlohmann::json& data, MachineObject* obj, DevFilaSystem* system);
+    // An OPCP printer's units and slots (OPCP 06).
+    static void ParseOpcp(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only,
+                          bool consume_tray_holds = true);
+
+private:
+    static void ParseOpcpTrays(const nlohmann::json& trays_json, DevAms* curr_ams, const std::string& ams_id,
+                               int lane_count, bool consume_tray_holds = true);
 };
 
 struct DevFilamentDryingPreset

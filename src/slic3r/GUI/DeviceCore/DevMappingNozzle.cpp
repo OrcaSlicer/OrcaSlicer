@@ -20,6 +20,8 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include <cassert>
 #include <exception>
+#include <cstdint>
+#include <limits>
 #include "libslic3r/PrintConfig.hpp"
 #include <nlohmann/json.hpp>
 #include <vector>
@@ -250,38 +252,77 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
 
 void DevNozzleMappingCtrl::ParseAutoNozzleMapping(const json& print_jj)
 {
-    if (print_jj.contains("command") && print_jj["command"].get<std::string>() == "get_auto_nozzle_mapping") {
-        if (print_jj.contains("sequence_id") && print_jj["sequence_id"] == m_sequence_id) {
-            Clear();
-            DevJsonValParser::ParseVal(print_jj, "result", m_result);
-            DevJsonValParser::ParseVal(print_jj, "reason", m_mqtt_reason);
-            DevJsonValParser::ParseVal(print_jj, "errno", m_errno);
-            DevJsonValParser::ParseVal(print_jj, "detail", m_detail_json);
-            DevJsonValParser::ParseVal(print_jj, "type", m_type);
-            DevJsonValParser::ParseVal(print_jj, "version", m_ack_version);
+    if (!print_jj.is_object() || !print_jj.contains("command") || !print_jj["command"].is_string() ||
+        print_jj["command"].get<std::string>() != "get_auto_nozzle_mapping")
+        return;
+    if (!print_jj.contains("sequence_id"))
+        return;
+    const auto& sequence = print_jj["sequence_id"];
+    bool sequence_matches = false;
+    if (sequence.is_string())
+        sequence_matches = sequence.get<std::string>() == m_sequence_id;
+    else if (sequence.is_number_integer())
+        sequence_matches = std::to_string(sequence.get<long long>()) == m_sequence_id;
+    if (!sequence_matches)
+        return;
 
-            if (print_jj.contains("mapping")) {
-                m_nozzle_mapping_json = print_jj["mapping"];
-                const auto& mapping = print_jj["mapping"].get<std::vector<int>>();
-                for (int fila_id = 0; fila_id < mapping.size(); ++fila_id) {
-                    m_nozzle_mapping[fila_id] = mapping[fila_id];
-                }
+    Clear();
+    m_has_result = true;
+
+    // Canonical vendor replies carry the standard numeric result: 0 success, negative failure.
+    // An older success reply omits result; any non-integer result is not canonical and fails.
+    if (const auto result_it = print_jj.find("result"); result_it != print_jj.end()) {
+        if (result_it->is_number_integer()) {
+            if (result_it->is_number_unsigned()) {
+                const auto value = result_it->get<uint64_t>();
+                m_result_code = value == 0 ? 0 : -1;
+            } else {
+                const auto value = result_it->get<int64_t>();
+                m_result_code = value < std::numeric_limits<int>::min() ? -1 : static_cast<int>(value);
             }
-
-            m_flush_weight_base = GetFlushWeight(m_obj);
-            if (m_result == "success")
-                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result;
-            else
-                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result << ", reason: " << m_mqtt_reason
-                                         << ", errno: " << m_errno;
+        } else {
+            m_result_code = -1;
         }
     }
+    if (const auto reason_it = print_jj.find("reason"); reason_it != print_jj.end() && reason_it->is_string())
+        m_mqtt_reason = reason_it->get<std::string>();
+    if (const auto errno_it = print_jj.find("errno"); errno_it != print_jj.end() && errno_it->is_number_integer())
+        m_errno = errno_it->get<int>();
+    if (const auto detail_it = print_jj.find("detail"); detail_it != print_jj.end()) {
+        m_detail_json = *detail_it;
+        if (detail_it->is_string())
+            m_detail_msg = detail_it->get<std::string>();
+    }
+    if (const auto type_it = print_jj.find("type"); type_it != print_jj.end() && type_it->is_string())
+        m_type = type_it->get<std::string>();
+    if (const auto version_it = print_jj.find("version");
+        version_it != print_jj.end() && version_it->is_number_integer())
+        m_ack_version = static_cast<NozzleMappingVersion>(version_it->get<int>());
+
+    if (const auto mapping_it = print_jj.find("mapping"); mapping_it != print_jj.end() && mapping_it->is_array()) {
+        m_nozzle_mapping_json = *mapping_it;
+        int fila_id = 0;
+        for (const auto& mapped : *mapping_it) {
+            if (!mapped.is_number_integer())
+                continue;
+            m_nozzle_mapping[fila_id] = mapped.get<int>();
+            ++fila_id;
+        }
+    }
+
+    m_flush_weight_base = GetFlushWeight(m_obj);
+    if (m_result_code == 0)
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": get_auto_nozzle_mapping: result=" << m_result_code;
+    else
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: result=" << m_result_code
+                                 << ", errno=" << m_errno;
 }
 
 void DevNozzleMappingCtrl::Clear()
 {
     m_sequence_id.clear();
-    m_result.clear();
+    m_has_result = false;
+    m_result_code = 0;
     m_mqtt_reason.clear();
     m_type.clear();
     m_errno = 0;

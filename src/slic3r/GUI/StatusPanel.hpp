@@ -1,6 +1,9 @@
 #ifndef slic3r_StatusPanel_hpp_
 #define slic3r_StatusPanel_hpp_
 
+#include <vector>
+#include <cstdint>
+
 #include "libslic3r/ProjectTask.hpp"
 #include "DeviceManager.hpp"
 #include "MonitorPage.hpp"
@@ -41,8 +44,12 @@
 #include <wx/gbsizer.h>
 #include <wx/string.h>
 #include <wx/webrequest.h>
+#include <wx/weakref.h>
+#include <chrono>
 #include <memory>
 #include <wx/webview.h>
+#include <wx/dialog.h>
+#include <wx/weakref.h>
 #include "MediaPlayCtrl.h"
 #include "WebMediaController.hpp"
 #include "AMSSetting.hpp"
@@ -51,7 +58,6 @@
 #include "PrintOptionsDialog.hpp"
 #include "SafetyOptionsDialog.hpp"
 #include "AMSMaterialsSetting.hpp"
-#include "ExtrusionCalibration.hpp"
 #include "ReleaseNote.hpp"
 #include "Widgets/SwitchButton.hpp"
 #include "Widgets/AxisCtrlButton.hpp"
@@ -69,6 +75,7 @@
 #include "StagedBuild.hpp"
 
 class StepIndicator;
+class wxChoice;
 class ComboBox;
 
 #define COMMAND_TIMEOUT         5
@@ -82,7 +89,6 @@ namespace GUI {
 // Previous definitions
 class MessageDialog;
 class wgtDeviceNozzleRack;
-class wgtDeviceRackFilament;
 
 // The names of a printer's cameras as the camera picker lists them, in the order given
 std::vector<wxString> camera_labels(const std::vector<CameraInfo>& cameras);
@@ -148,28 +154,36 @@ class ExtruderImage : public wxWindow
     ScalableBitmap *m_left_extruder_active_empty;
     ScalableBitmap *m_left_extruder_unactive_filled;
     ScalableBitmap *m_left_extruder_unactive_empty;
+
     ScalableBitmap *m_right_extruder_active_filled;
     ScalableBitmap *m_right_extruder_active_empty;
     ScalableBitmap *m_right_extruder_unactive_filled;
     ScalableBitmap *m_right_extruder_unactive_empty;
-
+    
     ScalableBitmap *m_extruder_single_nozzle_empty_load;
     ScalableBitmap *m_extruder_single_nozzle_empty_unload;
     ScalableBitmap *m_extruder_single_nozzle_filled_load;
     ScalableBitmap *m_extruder_single_nozzle_filled_unload;
-
+    
     ExtruderState m_left_ext_state   = {ExtruderState::EMPTY_LOAD};
     ExtruderState m_right_ext_state  = {ExtruderState::EMPTY_LOAD};
     ExtruderState m_single_ext_state = {ExtruderState::EMPTY_LOAD};
+    std::vector<ExtruderState> m_multi_extruder_states;
+    bool m_generic_nozzle_display{false};
 
 public:
     void update(int nozzle_num, int nozzle_id);
     void update(ExtruderState single_state);
     void update(ExtruderState right_state, ExtruderState left_state);
 
+    void update(ExtruderState state, int idx);
+
     void msw_rescale();
+    void updateGenericSize();
     void setExtruderCount(int nozzle_num);
+    void setGenericNozzleDisplay(bool enabled);
     void setExtruderUsed(std::string loc);
+    void setExtruderUsed(int nozzle_idx);
     void paintEvent(wxPaintEvent &evt);
 
     void     render(wxDC &dc);
@@ -528,11 +542,14 @@ protected:
     SwitchBoard *   m_nozzle_btn_panel;
     ::ComboBox*     m_generic_nozzle_selector{nullptr}; // in place of m_nozzle_btn_panel for the toolheads above
     std::vector<int> m_generic_nozzle_ids;              // the toolhead of each of its items
+    int             m_generic_nozzle_selector_count{0};
 
     wxStaticText *  m_text_tasklist_caption;
 
     Label *  m_staticText_control;
     ImageSwitchButton *m_switch_lamp;
+    // The separator before the lamp switch, hidden with it.
+    StaticLine        *m_lamp_separator = nullptr;
     int               m_switch_lamp_timeout{0};
     ImageSwitchButton *m_switch_speed;
 
@@ -540,11 +557,20 @@ protected:
     wxBoxSizer *    m_misc_ctrl_sizer;
     StaticBox*      m_fan_panel;
     StaticLine *    m_line_nozzle;
-    TempInput*      m_tempCtrl_nozzle;
+    wxWindowID      m_nozzle_temp_control_id{wxID_ANY};
+    wxWindow*       m_temp_nozzle_parent{nullptr};
+    wxBoxSizer*     m_temp_nozzle_sizer{nullptr};
+    size_t          m_temp_nozzle_active_count{0};
     RackNozzleBadge* m_h3c_nozzle_badge{ nullptr }; // active hotend on a direct-connected rack
-    int             m_temp_nozzle_timeout{ 0 };
-    TempInput*      m_tempCtrl_nozzle_deputy;
-    int             m_temp_nozzle_deputy_timeout{ 0 };
+
+    std::vector<TempInput*> m_tempCtrl_nozzles;
+    std::vector<int> m_temp_nozzle_timeouts;
+
+    // Last (dev_id, device toolhead count, preset nozzle count) we warned about, to avoid log spam.
+    std::string m_last_mismatch_dev_id;
+    int         m_last_mismatch_device_count{-1};
+    int         m_last_mismatch_preset_count{-1};
+
     // Every toolhead of a printer agent other than Bambu's with several, shown instead of the nozzle controls
     wxWindow*               m_temp_ctrl_parent{nullptr};
     wxBoxSizer*             m_toolhead_temp_sizer{nullptr};
@@ -594,11 +620,6 @@ protected:
 
     AMSControl*     m_ams_control;
     StaticBox*      m_ams_control_box;
-    wgtDeviceRackFilament* m_h3c_fila_panel{ nullptr }; // native Filament view (H3C)
-    bool            m_h3c_direct_rack{ false };
-    wxPanel*        m_h3c_fila_btns{ nullptr };        // Load / Unload row under the Filament view
-    Button*         m_h3c_btn_load{ nullptr };
-    Button*         m_h3c_btn_unload{ nullptr };
     wxStaticBitmap *m_ams_extruder_img;
     wxStaticBitmap* m_bitmap_extruder_img;
 
@@ -620,10 +641,16 @@ protected:
     Button*         m_options_btn;
     Button*         m_safety_btn;
     Button*         m_calibration_btn;
+    // An OPCP printer's emergency stop and G-code console in the Control header, and its motors-off
+    // button under the axis controls; hidden for every other printer.
+    Button*         m_emergency_stop_btn{nullptr};
+    Button*         m_console_btn{nullptr};
+    Button*         m_motors_off_btn{nullptr};
     StepIndicator*  m_calibration_flow;
 
     wxPanel *       m_machine_ctrl_panel;
     wxPanel *       m_scale_panel;
+    Label*          m_title_filament_loading{nullptr};
     wxStaticBitmap* m_img_filament_loading;
     PrintingTaskPanel *       m_project_task_panel;
 
@@ -632,6 +659,9 @@ protected:
 
     Button *m_button_retry {nullptr};
     Button *m_fila_change_abort {nullptr}; // Orca: filament-change Stop button
+    // Confirms that the filament comes out of the nozzle, while an OPCP printer waits for it at
+    // ams_status sub 0x06 (OPCP 06, print.ams_control).
+    Button *m_fila_change_done {nullptr};
     StaticBox* m_filament_load_box;
 
     // Virtual event handlers, override them in your derived class
@@ -670,14 +700,17 @@ public:
 
     wxBoxSizer *create_temp_axis_group(wxWindow *parent);
     wxBoxSizer *create_temp_control(wxWindow *parent);
+    TempInput* create_nozzle_temp_control(wxWindow *parent, wxWindowID id);
+    void set_temp_input_colors(TempInput* temp_ctrl);
+    void ensure_nozzle_temp_controls(size_t count);
     wxBoxSizer *create_misc_control(wxWindow *parent);
     wxBoxSizer *create_axis_control(wxWindow *parent);
     wxPanel *create_bed_control(wxWindow *parent);
     wxBoxSizer *create_extruder_control(wxWindow *parent);
 
     void reset_temp_misc_control();
-    int before_error_code = 0;
-    int skip_print_error = 0;
+    uint32_t before_error_code = 0;
+    uint32_t skip_print_error = 0;
     wxBoxSizer *create_ams_group(wxWindow *parent);
     wxBoxSizer *create_settings_group(wxWindow *parent);
     wxBoxSizer* create_filament_group(wxWindow* parent);
@@ -708,6 +741,7 @@ private:
     friend class MonitorPanel;
     void wire_controls();
     bool load_thumbnail_from_url(const wxString &url, MachineObject *obj);
+    void sync_nozzle_temp_controls(size_t count);
 
 protected:
     std::shared_ptr<SliceInfoPopup> m_slice_info_popup;
@@ -721,7 +755,12 @@ protected:
     CalibrationDialog*   calibration_dlg {nullptr};
     AMSMaterialsSetting *m_filament_setting_dlg{nullptr};
 
-    DeviceErrorDialog* m_print_error_dlg = nullptr;
+    wxWeakRef<DeviceErrorDialog> m_print_error_dlg;
+    std::string       m_error_dialog_device;
+    std::string       m_error_dialog_message;
+    uint32_t          m_last_print_error = 0;
+    std::string       m_last_print_error_raw;
+    std::uint64_t     m_last_print_error_episode = 0;
     SecondaryCheckDialog* abort_dlg = nullptr;
     SecondaryCheckDialog* con_load_dlg = nullptr;
     MessageDialog *       ctrl_e_hint_dlg             = nullptr;
@@ -729,20 +768,24 @@ protected:
     SecondaryCheckDialog* sdcard_hint_dlg = nullptr;
 
     FanControlPopupNew* m_fan_control_popup{nullptr};
+    // The open G-code console (GcodeConsoleDialog), which closes itself when another printer is selected.
+    wxWeakRef<wxDialog> m_console;
 
-    ExtrusionCalibration *m_extrusion_cali_dlg{nullptr};
     PartSkipDialog       *m_partskip_dlg{nullptr};
 
     wxString     m_request_url;
     bool         m_start_loading_thumbnail = false;
     bool         m_load_sdcard_thumbnail = false;
+    // The read of a cloud printer's job picture that is under way; an answer to another read is dropped.
+    std::shared_ptr<int>                  m_job_picture_read;
+    int                                   m_job_picture_tries = 0; // left for the job m_request_url names
+    std::chrono::steady_clock::time_point m_job_picture_next_try;
     int          m_last_sdcard    = -1;
     int          m_last_recording = -1;
     int          m_last_timelapse = -1;
     int          m_last_extrusion = -1;
     int          m_last_vcamera   = -1;
     int          m_model_mall_request_count = 0;
-    bool         m_is_load_with_temp = false;
     nlohmann::json m_rating_result;
 
     wxWebRequest web_request;
@@ -777,10 +820,15 @@ protected:
     void on_subtask_abort(wxCommandEvent &event);
     void on_print_error_clean(wxCommandEvent &event);
     void error_info_reset();
+    void destroy_error_dialog();
     void show_recenter_dialog();
+    static bool is_homing(const MachineObject* obj);
+    void update_home_state(MachineObject* obj);
+    std::string m_last_home_state;
 
     /* axis control */
     bool check_axis_z_at_home(MachineObject* obj);
+    void axis_ctrl_z(float distance);
     void on_axis_ctrl_xy(wxCommandEvent &event);
     void on_axis_ctrl_z_up_10(wxCommandEvent &event);
     void on_axis_ctrl_z_up_1(wxCommandEvent &event);
@@ -802,15 +850,8 @@ protected:
 
     /* extruder apis */
     void on_ams_load(SimpleEvent &event);
-    void update_load_with_temp();
     void on_ams_load_curr();
-    // the Filament view's picked position drives the same load / unload flow
-    void        h3c_run_with_selection(bool load);
-    void        h3c_update_fila_buttons();
     void        h3c_compute_load_errors(const std::string& ams_id, const std::string& slot_id, wxString& load_error_info, wxString& unload_error_info);
-    std::string m_h3c_sel_ams;
-    std::string m_h3c_sel_can;
-    bool        m_h3c_use_sel{ false };
     void on_ams_load_vams(wxCommandEvent& event);
     void on_ams_switch(SimpleEvent &event);
     void on_ams_unload(SimpleEvent &event);
@@ -818,9 +859,7 @@ protected:
     void on_ams_setting_click(SimpleEvent& event);
     void on_filament_edit(wxCommandEvent &event);
     void on_ext_spool_edit(wxCommandEvent &event);
-    void on_filament_extrusion_cali(wxCommandEvent &event);
     void on_ams_refresh_rfid(wxCommandEvent &event);
-    void on_ams_selected(wxCommandEvent &event);
     void on_ams_guide(wxCommandEvent &event);
     void on_ams_retry(wxCommandEvent &event);
 
@@ -843,6 +882,13 @@ protected:
 
 
     void on_show_parts_options(wxCommandEvent& event);
+    /* OPCP printer controls */
+    void on_emergency_stop(wxCommandEvent& event);
+    void on_motors_off(wxCommandEvent& event);
+    void on_show_console(wxCommandEvent& event);
+    // Shows an OPCP printer's own controls while it offers their commands (MachineObject::offers_command())
+    // and takes motors off while no job holds them.
+    void update_opcp_controls(MachineObject* obj);
     /* print options */
     void on_show_print_options(wxCommandEvent &event);
     /* safety options */
@@ -862,10 +908,15 @@ protected:
     void update_partskip_subtask(MachineObject *obj);
     void update_cloud_subtask(MachineObject *obj);
     void update_sdcard_subtask(MachineObject *obj);
+    void read_cloud_job_picture(MachineObject *obj);
+    void show_loaded_thumbnail(const wxImage &img);
     void update_temp_ctrl(MachineObject *obj);
+    void check_extruder_count_mismatch(MachineObject* obj);
     void update_misc_ctrl(MachineObject *obj);
     void update_ams(MachineObject* obj);
     void update_rack(MachineObject* obj);
+    // Draws each tool's filament road from the slot that feeds it, or clears it when the tool is empty.
+    void update_tool_roads(MachineObject* obj);
     void update_filament_loading_panel(MachineObject* obj);
 
     void update_extruder_status(MachineObject* obj);
@@ -903,6 +954,12 @@ protected:
 
 public:
     void update_error_message();
+    // Keep the status dialog tied to the selected machine even when the status
+    // page is not the one being updated. Destroys a stale dialog without
+    // acknowledging it and never opens a new one.
+    void synchronize_error_dialog(MachineObject* selected);
+    // Retire a status dialog for `selected` without constructing the monitor tab.
+    static void retire_status_dialog_for_notice(MachineObject* selected);
 
 public:
     StatusPanel(wxWindow *      parent,
@@ -928,7 +985,6 @@ public:
     long long      last_ams_exist_bits { -1 };
     long long      last_tray_is_bbl_bits{ -1 };
     long long      last_read_done_bits{ -1 };
-    long long      last_reading_bits { -1 };
     long           last_ams_version { -1 };
     std::optional<int> last_cali_version;
 

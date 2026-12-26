@@ -1,5 +1,6 @@
 #include "PrePrintChecker.hpp"
 #include "I18N.hpp"
+#include "MsgDialog.hpp"
 #include <algorithm>
 #include <functional>
 #include <set>
@@ -105,6 +106,15 @@ std::string PrePrintChecker::get_print_status_info(PrintDialogStatus status)
     case PrintStatusPublicUploadFiled: return "PrintStatusPublicUploadFiled";
     default: return "Unknown status";
     }
+}
+
+int ask_to_delete_oldest_timelapse_videos(wxWindow* parent)
+{
+    MessageDialog dlg(parent, _L("The printer's timelapse storage has no room for this print's video. Delete the oldest timelapse videos to make room?"),
+                      _L("Storage Space Not Enough"), wxICON_WARNING | wxYES_NO | wxCANCEL);
+    dlg.SetButtonLabel(wxID_YES, _L("Delete and Print"), true);
+    dlg.SetButtonLabel(wxID_NO, _L("Print Without Deleting"));
+    return dlg.ShowModal();
 }
 
 wxString PrePrintChecker::get_pre_state_msg(PrintDialogStatus status)

@@ -2,8 +2,12 @@
 #define __ORCA_CLOUD_SERVICE_AGENT_HPP__
 
 #include "CloudProvider.hpp"
-#include "ICameraSignalingChannel.hpp"
 #include "ICloudServiceAgent.hpp"
+#include <boost/asio.hpp>
+#include <boost/asio/ssl.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/ssl.hpp>
+#include <boost/beast/websocket.hpp>
 #include "bambu_networking.hpp"
 #include <cstdlib>
 #include "libslic3r/ProjectTask.hpp"
@@ -13,6 +17,8 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <cstdint>
+#include <set>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -20,6 +26,8 @@
 #include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
+
+#include "OrcaMqttConnection.hpp"
 
 class wxSecretStore;
 
@@ -51,6 +59,20 @@ enum class RefreshResult {
     Success,       // new tokens obtained
     AuthRejected,  // server definitively rejected the refresh token -> logout is correct
     Transient      // network/server problem -> keep the session and retry later
+};
+
+// A failed Cloud request as its error envelope reports it: {"error":{"code":…,"message":"<optional>"}}.
+// The Cloud gives the code as a word, such as PRINT_JOB_REPLACED, which is `name`. A numeric OPCP
+// code is `code`, with every bit of the catalogue key (display it as eight hex digits). Each is
+// empty or 0 when the answer carried none, and the caller must not invent one. `message` is the
+// optional supplemental text.
+// `http_code` is the transport status (0 when the request never got one).
+struct CloudRequestError
+{
+    uint32_t     code      = 0;
+    std::string  name;
+    std::string  message;
+    unsigned int http_code = 0;
 };
 
 // Constants for OAuth loopback server
@@ -158,7 +180,10 @@ public:
 
     // Configuration
     void configure_urls(AppConfig* app_config);
+    // The OrcaCloud API's base URL. Camera signaling follows its scheme (wss for
+    // https, ws for http, wss when it names none), host, port and path.
     void set_api_base_url(const std::string& url);
+    std::string get_api_base_url() const { return api_base_url; }
     void set_auth_base_url(const std::string& url);
     void set_cloud_base_url(const std::string& url);
     std::string get_cloud_base_url() const { return cloud_base_url; }
@@ -198,6 +223,16 @@ public:
     std::string get_access_token() const override;
     std::string get_refresh_token() const override;
     bool ensure_token_fresh(const std::string& reason) override;
+    // The access token while the session belongs to user_id, read together with the user id so the
+    // check can't go stale before the token is used. Holds an empty string for that user before a
+    // token arrives (a session start() restored); empty for another user or no session.
+    std::optional<std::string> get_access_token_for(const std::string& user_id);
+    // After the API host refused rejected_token: refreshes the sign-in under the agent's usual 401
+    // policy and returns how that went, for a caller that handles the refusal itself, such as the
+    // camera's signaling channel. Reports Success without refreshing once the session no longer holds
+    // rejected_token, since a newer token exists. It never surfaces a 401, so a refusal here doesn't
+    // sign the user out. Blocks for the refresh's network round trips.
+    RefreshResult refresh_after_unauthorized(const std::string& rejected_token, const std::string& reason);
 
     // ========================================================================
     // ICloudServiceAgent Interface Implementation - Server Connectivity
@@ -239,6 +274,34 @@ public:
     int add_subscribe(std::vector<std::string> dev_list) override;
     int del_subscribe(std::vector<std::string> dev_list) override;
     void enable_multi_machine(bool enable) override;
+    int set_printer_status_callback(OnMessageFn fn);
+    // Sends one OPCP command over REST. `error` receives the reply's numeric OPCP code
+    // and optional message when it carries one; a 409 here is a command outcome (for
+    // example CONNECTOR_OFFLINE), never a preset sync conflict.
+    int send_printer_command(const std::string& dev_id, const std::string& body, CloudRequestError* error = nullptr);
+
+    // Uploads the print file through the Cloud as `filename`, the name the printer is to store it
+    // under, and returns the job id a later store_cloud_print_job() has the printer download. Uses the
+    // pre-signed PUT, and the single-request POST when the Cloud answers that pre-signed uploads are
+    // unavailable. `error` receives the code and message of a failed answer on either route.
+    int upload_gcode_via_cloud(const std::string& dev_id,
+                               const std::string& local_gcode_path,
+                               const std::string& filename,
+                               std::string* job_id,
+                               OnUpdateStatusFn update_fn,
+                               WasCancelledFn cancel_fn,
+                               CloudRequestError* error = nullptr);
+
+    // Has the printer download the uploaded job and store it as `filename`, the name it was uploaded
+    // with, without starting it: the caller starts it with the command it sends on the LAN. Success means
+    // the command reached the printer. The printer's answer comes later, on its report topic, under the
+    // `sequence_id` this returns. `error` receives the code, message and status of a failed answer: 409
+    // PRINT_JOB_REPLACED and PROJECT_FILE_UNSUPPORTED are outcomes of this call, not preset sync conflicts.
+    int store_cloud_print_job(const std::string& dev_id,
+                              const std::string& job_id,
+                              const std::string& filename,
+                              std::string* sequence_id,
+                              CloudRequestError* error = nullptr);
 
     // ========================================================================
     // ICloudServiceAgent Interface Implementation - Settings Synchronization
@@ -280,7 +343,14 @@ public:
     // ICloudServiceAgent Interface Implementation - Model Mall & Publishing
     // ========================================================================
     int get_camera_url(std::string dev_id, std::function<void(std::string)> callback) override;
-    // std::unique_ptr<ICameraSignalingChannel> create_camera_signaling_channel(const std::string& dev_id) override;
+    std::shared_ptr<CloudPrinterConnection> get_printer_connection(const std::string& dev_id) override;
+    // Whether the printer's OrcaSonar serves files on its WebRTC connection, from the capabilities the Cloud
+    // holds of it; nullopt when the Cloud did not say. A printer that did not is asked about again, as its
+    // OrcaSonar may have been updated since. Blocking: call from a worker thread.
+    std::optional<bool> printer_serves_files(const std::string& dev_id);
+    // The camera orientation of `dev_id`'s status checkpoint, from its `camera` object (OPCP 08,
+    // Camera orientation): false when the Cloud has reported none.
+    virtual bool printer_camera_orientation(const std::string& dev_id, bool& flip_horizontal, bool& flip_vertical, int& rotation);
     int get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback) override;
     int start_publish(PublishParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, std::string* out) override;
     int get_model_publish_url(std::string* url) override;
@@ -423,7 +493,30 @@ public:
 
     static std::string generate_uuid_for_setting_id(const std::string& name, const std::string& user_id = "");
 
+    OrcaMqttConnection* get_mqtt_connection() noexcept {
+        return mqtt_connection.get();
+    }
+
+    const OrcaMqttConnection* get_mqtt_connection() const noexcept {
+        return mqtt_connection.get();
+    }
+
+    // Account-scoped cloud socket: wss://<API host>/api/v1/printers/mqtt?relay_replies=1, or ws://
+    // when the API base URL is plain http://, as a local OrcaCloud's is.
+    // configure_ blocks for the duration of the initial connect attempt, so callers
+    // drive it off the UI thread; teardown_ is synchronous. The dev_id argument is
+    // retained for source compatibility with the printer-agent lifecycle; it does
+    // not participate in endpoint construction.
+    int         configure_selected_printer_mqtt(const std::string& dev_id,
+                                                OrcaMqttConnection::StateHandler state_handler = {});
+    void        teardown_selected_printer_mqtt();
+    // Test hook: the URL of the current fleet socket ("" when none).
+    std::string selected_printer_mqtt_url() const;
+
 private:
+    // Fans one inbound fleet MQTT message out to printer_status_callback.
+    void deliver_cloud_message(const std::string& dev_id, const std::string& payload);
+
     // Sync protocol helpers
     int sync_pull(
         std::function<void(const SyncPullResponse&)> on_success,
@@ -449,14 +542,47 @@ private:
     // HTTP request helpers
     // A non-empty `if_none_match` makes the request conditional, so the server may answer 304 with no
     // body. `etag`, when given, receives the answer's ETag, or an empty string if it has none.
+    // `timeout_seconds` bounds the request; a caller that must not stall its own teardown shortens it.
+    // `report_http_error` false keeps a background read off the generic HTTP-error callback, which would
+    // otherwise raise one for every failure; a rejected session still reaches it.
     int http_get(const std::string& path, std::string* response_body, unsigned int* http_code,
-                 const std::string& if_none_match = {}, std::string* etag = nullptr);
-    int http_post(const std::string& path, const std::string& body, std::string* response_body, unsigned int* http_code);
+                 const std::string& if_none_match = {}, std::string* etag = nullptr, int timeout_seconds = 30,
+                 bool report_http_error = true);
+    int http_post(const std::string& path,
+                  const std::string& body,
+                  std::string* response_body,
+                  unsigned int* http_code,
+                  const std::string& content_type = "application/json");
     int http_put(const std::string& path, const std::string& body, std::string* response_body, unsigned int* http_code);
     // A non-empty `required_user_id` sends the request only while the session belongs to that account.
     int http_delete(const std::string& path, std::string* response_body, unsigned int* http_code, const std::string& required_user_id = {});
     std::map<std::string, std::string> data_headers();
-    RefreshResult attempt_refresh_after_unauthorized(const std::string& reason);
+
+    // Print-job upload helpers.
+    // POSTs one Cloud request for the print/command paths. A transport failure keeps status 0,
+    // unlike http_post's 404, and only a surviving 401 reaches the generic HTTP-error callback,
+    // so a print refusal never becomes a preset-sync event.
+    int post_cloud_request(const std::string& path,
+                           const std::string& body,
+                           std::string* response_body,
+                           unsigned int* http_code);
+    // Reads {"error":{"code":…,"message":"..."}} into `error`: the code as a word into `name`, or as an
+    // unsigned 32-bit number into `code`. Returns false and leaves `error` alone when the body has neither.
+    static bool parse_cloud_request_error(const std::string& body, CloudRequestError* error);
+    // The fallback route: one POST with the raw file, storing the job without starting it.
+    // A later store_cloud_print_job() dispatches it like a pre-signed upload.
+    int upload_gcode_single_request(const std::string& dev_id,
+                                    const std::string& local_gcode_path,
+                                    const std::string& filename,
+                                    std::string* job_id,
+                                    OnUpdateStatusFn update_fn,
+                                    WasCancelledFn cancel_fn,
+                                    CloudRequestError* error);
+
+    // The agent's 401 policy: refresh even an unexpired token, and once more after 500 ms on a
+    // transient failure. still_needed, when given, is asked before each attempt; false means the
+    // refused token has been replaced, and the result is Success without a refresh.
+    RefreshResult attempt_refresh_after_unauthorized(const std::string& reason, const std::function<bool()>& still_needed = {});
 
     // Auth HTTP helpers
     bool http_post_token(const std::string& body, std::string* response_body, unsigned int* http_code, const std::string& url = "");
@@ -517,6 +643,25 @@ private:
     SubscriptionsCache subscriptions_cache;
     std::mutex subscriptions_cache_mutex;
 
+    // Takes the capabilities of a printer from its entry in the Cloud's printer list.
+    void note_printer_capabilities(const nlohmann::json& printer);
+    // Takes the camera orientation of a printer from its entry in the Cloud's printer list, or
+    // clears it when the reported status has no camera object.
+    void note_printer_camera_orientation(const nlohmann::json& printer);
+    struct CloudPrinter
+    {
+        std::shared_ptr<CloudPrinterConnection> connection;
+        bool                                    serves_files = false;
+        // When serves_files was last read.
+        std::optional<std::chrono::steady_clock::time_point> read_at;
+        bool                                     flip_horizontal = false;
+        bool                                     flip_vertical   = false;
+        int                                      rotation        = 0;
+        bool                                     camera_orientation_known = false;
+    };
+    std::map<std::string, CloudPrinter> cloud_printers; // by printer id
+    std::mutex                          cloud_printers_mutex;
+
     // Refresh diagnostics (see docs/analysis/refresh_token_already_used.md). Epoch seconds so the
     // refresh-failure log can report token staleness without holding a lock or logging any token.
     std::atomic<long long> last_refresh_success_epoch{0};                 // 0 = no success yet this process
@@ -524,6 +669,9 @@ private:
                                std::chrono::system_clock::now().time_since_epoch()).count()};
 
     // Member variables - connection state
+    std::unique_ptr<OrcaMqttConnection> mqtt_connection;
+    std::string        m_selected_printer_mqtt_url;   // guarded by m_selected_url_mutex
+    mutable std::mutex m_selected_url_mutex;
     bool is_connected{false};
     bool enable_track{false};
     bool multi_machine_enabled{false};
@@ -537,6 +685,7 @@ private:
     AppOnHttpErrorFn on_http_error_fn;
     GetCountryCodeFn get_country_code_fn;
     QueueOnMainFn queue_on_main_fn;
+    OnMessageFn printer_status_callback;
     mutable std::mutex callback_mutex;
 
     // Thread safety

@@ -167,7 +167,16 @@ void TabButtonsListCtrl::RemovePage(size_t n)
     m_pageButtons.erase(m_pageButtons.begin() + n);
     m_buttons_sizer->Remove(n);
     m_buttons_sizer->SetRows(m_pageButtons.size() + 1);
+    // A page can be removed while its button is held down, and wx keeps sending mouse events to a
+    // destroyed window that still has the capture.
+    if (btn->HasCapture())
+        btn->ReleaseMouse();
+    // wxOSX dereferences the new parent in Reparent(), so a null one crashes there.
+#if __WXOSX__
+    RemoveChild(btn);
+#else
     btn->Reparent(nullptr);
+#endif
     btn->Destroy();
     m_sizer->Layout();
 }

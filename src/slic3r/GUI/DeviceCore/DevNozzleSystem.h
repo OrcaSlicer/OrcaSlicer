@@ -5,6 +5,7 @@
 #include "libslic3r/CommonDefs.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include <nlohmann/json.hpp>
+#include <cstdint>
 
 #include "libslic3r/PrintConfig.hpp"
 #include <string>
@@ -38,6 +39,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
    struct DevNozzle
    {
        friend class DevNozzleSystemParser;
+       friend class DevNozzleRack;
 
    public:
        int             m_nozzle_id = -1;
@@ -66,7 +68,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        };
 
    public:
-       // Present when the printer reports the hotend and its "exist" bit is set, as in Bambu Studio.
+       // Present when the printer reports the nozzle entry.
        bool     IsExist() const { return m_is_exist && m_nozzle_id > -1; }
        bool     IsEmpty() const { return !IsExist(); }
 
@@ -86,6 +88,14 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        float          GetNozzleDiameter() const { return m_diameter; }
        float          GetNozzleWear() const { return m_wear; }
        int            GetNozzlePrintTime() const { return m_nozzle_print_time; }
+       std::optional<std::string> GetHomeRackId() const { return m_home_rack_id; }
+       std::optional<int>         GetHomePositionId() const { return m_home_position_id; }
+       // Canonical rack identity of a nozzle decoded from a live rack position: which rack and
+       // kind (shared/direct) it occupies, and its position id within that rack. Kept separate
+       // from the legacy position-indexed m_nozzle_id so multiple racks cannot collide.
+       std::optional<std::string> GetRackId() const { return m_rack_id; }
+       std::optional<std::string> GetRackKind() const { return m_rack_kind; }
+       std::optional<int>         GetRackPositionId() const { return m_rack_position_id; }
 
        // firmware (rack hotend WTM / extruder nozzle firmware)
        DevFirmwareVersionInfo GetFirmwareInfo() const;
@@ -99,10 +109,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        std::string GetFilamentColor() const { return m_filament_clr; }
 
        // location
-       bool AtLeftExtruder() const;
-       bool AtRightExtruder() const;
-
-       int  GetLogicExtruderId() const;// warning: logical extruder id
+       int  GetLogicExtruderId() const;// warning: logical extruder id, the printer preset's extruder index
        int  GetExtruderId() const;// warning: physical extruder id
 
        /* holder nozzle */
@@ -117,8 +124,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
 
        // direct-connected rack (ZMULTI_A / H3C) fields, ported from Bambu Studio
        enum class NozzleTempStatus : int { Idle = 0, Heating = 1, Keeping = 2, Cooling = 3 };
-       // The address the printer reports for this hotend ("addr_id"), which is its dock number minus one, also while
-       // the hotend is on the toolhead.
+       // Legacy vendor address; canonical OPCP status has no addr_id field.
        std::optional<int> GetAddrId() const { return m_addr_id; }
        bool IsToolConnected() const { return m_hc_state; }
        int  GetCurrentTemp() const { return m_current_temp; }
@@ -129,34 +135,41 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        std::vector<int> GetBindAms() const { return m_bind_ams; }
        bool IsInBindAms(int ams_id) const { for (int id : m_bind_ams) { if (id == ams_id) return true; } return false; }
        int  GetSwitchCount() const { return m_nozzle_switch_count; }
-       void SetStatus(int stat) { m_stat = stat; }
 
    private:
        int  GetTotalExtruderCount() const;
 
    private:
+       enum class NozzleCondition : int { Normal = 0, Abnormal = 1, Unknown = 2 };
+
        bool m_on_rack = false;
-       bool m_is_exist = true; // the hotend's bit in the "exist" mask; true when the printer sends no mask
+       bool m_is_exist = true; // canonical status lists existing nozzles; default present
+       NozzleCondition m_condition = NozzleCondition::Normal;
+       bool m_metadata_reliable = true;
        ToolKind m_tool_kind = ToolKind::Hotend;
 
-       int   m_stat = 0;
        float m_wear = 0.0f;
 
-       std::string m_fila_id;      // main material
-       std::string m_filament_clr; // main color
+       std::string m_fila_id;      // legacy vendor filament metadata; no canonical status field
+       std::string m_filament_clr; // legacy vendor color metadata; no canonical status field
 
        std::weak_ptr<DevNozzleRack> m_nozzle_rack; // weak pointer to the nozzle rack
        int m_nozzle_print_time{0};
+       std::optional<std::string> m_home_rack_id;
+       std::optional<int> m_home_position_id;
+       std::optional<std::string> m_rack_id;
+       std::optional<std::string> m_rack_kind;
+       std::optional<int> m_rack_position_id;
 
-       std::optional<int> m_addr_id;            // rack address 0..8 (H3C), also set on the mounted nozzle
-       bool m_hc_state = true;                  // "hc" bit per addr: tool connected
-       int  m_current_temp = -1;                // "temp" bits 0-15
-       int  m_target_temp  = -1;                // "temp" bits 16-31
-       std::optional<NozzleTempStatus> m_temp_status; // "stat" bits 3-4 (direct-connected rack only)
-       bool m_has_filament_in_nozzle = false;   // "stat" bit 5 or bits 6-8
-       std::optional<DevAmsSlotId> m_slot_now;  // "snow": low byte slot, high byte ams id, 0xff = none
-       std::vector<int> m_bind_ams;             // "bind_ams"
-       int  m_nozzle_switch_count = -1;         // "c_t"
+       std::optional<int> m_addr_id;            // legacy address; canonical status has no addr_id
+       bool m_hc_state = true;                  // legacy connection bit
+       int  m_current_temp = -1;                // legacy packed temp
+       int  m_target_temp  = -1;                // legacy packed temp
+       std::optional<NozzleTempStatus> m_temp_status; // canonical thermal_state
+       bool m_has_filament_in_nozzle = false;   // legacy nozzle inlet state
+       std::optional<DevAmsSlotId> m_slot_now;  // legacy snow field
+       std::vector<int> m_bind_ams;             // legacy bind_ams field
+       int  m_nozzle_switch_count = -1;         // canonical c_t
    };
 
    class DevNozzleSystem
@@ -185,8 +198,18 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        const std::map<int, DevNozzle>& GetExtNozzles() const { return m_ext_nozzles; }
        int                             GetExtNozzleCount() const { return (int) m_ext_nozzles.size(); }
 
+       // An OPCP printer's nozzles that no tool holds, such as the spares in a rack, by their OPCP id
+       // (OPCP 04, Nozzle status). OPCP gives no place for a spare, so they stay out of the rack.
+       const std::map<int, DevNozzle>& GetOpcpSpareNozzles() const { return m_opcp_spares; }
+       // The validated entries of the last accepted device.nozzle, by OPCP id.
+       const std::map<int, nlohmann::json>& GetOpcpNozzles() const { return m_opcp_nozzles; }
+       // The distinct diameters of the nozzles an OPCP printer lists, mounted or spare, smallest first.
+       std::vector<float>              GetOpcpNozzleDiameters() const;
+
        // nozzles on rack
        void  SetSupportNozzleRack(bool supported);
+       void  SetNozzleRackDirect(bool direct);
+       void  ParseOpcpRackTopology(const nlohmann::json& topology);
        std::shared_ptr<DevNozzleRack>  GetNozzleRack() const { return m_nozzle_rack; }
        // A direct-connected rack on a printer with one extruder holds every filament. The printer calls
        // that extruder the right one; Orca's filament grouping numbers it 0, the left one on two extruders.
@@ -217,6 +240,10 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
         // lookups for the direct-connected rack (H3C)
         std::optional<DevNozzle>    GetNozzleByAddrId(int addr_id) const;   // rack or mounted nozzle at this address
         std::optional<DevAmsSlotId> GetBindAmsSlot(const DevNozzle& nozzle) const; // Studio sTraverseBindAmsSlot
+        // The legacy dock address each lane of an AMS feeding a direct-connected rack maps to, one
+        // per lane and -1 when none; the inverse of GetBindAmsSlot. Empty for a unit that does not
+        // feed a direct-connected rack.
+        std::vector<int>            GetRackLaneNozzles(int ams_id, int lane_count) const;
         std::optional<int>          GetRackPositionByBindSlot(const DevAmsSlotId& slot) const; // the rack position a slot feeds, with or without a hotend
         std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
@@ -252,7 +279,6 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
    private:
        MachineObject* m_owner = nullptr;
 
-       int m_extder_exist = 0;  //0- none exist 1-exist, unused
        int m_state_0_4 = 0;     //0-idle 1-refreshing
 
        std::optional<int> m_replace_nozzle_src; // replace nozzle source position (device-reported)
@@ -264,6 +290,11 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
 
        // nozzles on extruder
        std::map<int, DevNozzle> m_ext_nozzles;
+
+       // An OPCP printer's nozzles, mounted and spare, by their OPCP id, from the last device.nozzle
+       // that passed its checks. m_ext_nozzles holds the mounted ones by tool (DevNozzleSystemParser::MountOpcp).
+       std::map<int, nlohmann::json> m_opcp_nozzles;
+       std::map<int, DevNozzle>      m_opcp_spares; // the listed nozzles no tool's hnow names
        DevFirmwareVersionInfo m_ext_nozzle_firmware_info;
 
        // nozzles on rack
@@ -273,7 +304,25 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
    class DevNozzleSystemParser
    {
    public:
-       static void  ParseV1_0(const nlohmann::json& nozzletype_json, const nlohmann::json& diameter_json, DevNozzleSystem* system, std::optional<int> flag_e3d);
-       static void  ParseV2_0(const nlohmann::json& device_json, DevNozzleSystem* system);
+       // Reads an OPCP printer's device.nozzle (OPCP 04, Nozzle status): every nozzle it knows,
+       // mounted or spare, by an id that says nothing about where the nozzle is. The block is
+       // checked first: one that fails changes nothing and returns false, and the previous list
+       // stays. MountOpcp then shows the list.
+       static bool  ParseOpcp(const nlohmann::json& nozzle_json, DevNozzleSystem* system);
+
+       // Forgets an OPCP printer's nozzles, listed and shown, as when its full report carries no
+       // device.nozzle or it reconnects.
+       static void  ClearOpcp(DevNozzleSystem* system);
+
+       // Shows each tool's mounted nozzle, given as the OPCP id each tool's hnow names (-1 for none),
+       // as Bambu's nozzle on that tool, id n on tool n, so the per-tool nozzle display, sync and
+       // checks read it. A tool whose id names no listed nozzle has none, which shows as unknown.
+       // Every other listed nozzle is a spare, kept apart under its OPCP id. Only canonical
+       // device.nozzle fields are read from an OPCP printer.
+       static void  MountOpcp(DevNozzleSystem* system, const std::vector<int>& mounted);
+
+   private:
+       static DevNozzle decode_entry(const nlohmann::json& njon, DevNozzleSystem* system,
+                                     std::optional<int> id_override);
    };
 };

@@ -233,7 +233,6 @@
 	"support_xy_overrides_z": "xy_overrides_z",
 	"thick_bridges": "0",
 	"thick_internal_bridges": "1",
-	"timelapse_type": "0",
 	"top_solid_infill_flow_ratio": "1",
 	"travel_speed_z": "0",
 	"tree_support_adaptive_layer_height": "1",

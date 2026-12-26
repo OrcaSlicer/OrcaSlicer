@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <wx/panel.h>
 #include "slic3r/GUI/SelectMachine.hpp"
+#include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
 #include <map>
 #include <wx/simplebook.h>
@@ -478,14 +479,9 @@ void FanControlNew::command_control_fan()
 {
     if (m_current_speed < 0 || m_current_speed > 10) { return; }
 
-    BOOST_LOG_TRIVIAL(info) << "Functions Need to be supplemented! :FanControlNew::command_control_fan. the speed may change";
     if (m_obj) {
-        if (!m_obj->is_enable_np){
-            int speed = floor(m_current_speed * float(25.5));
-            m_obj->GetFan()->command_control_fan(m_part_id, speed);
-        } else {
-            m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
-        }
+        // Every fan is set with print.set_fan.
+        m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
         post_event();
     }
 }
@@ -849,8 +845,8 @@ void FanControlPopupNew::update_fan_data(MachineObject *obj)
         return;
     }
 
-    if (!obj->GetFan()->GetAirDuctData().modes.empty()) {
-        update_fan_data(obj->GetFan()->GetAirDuctData());
+    if (const AirDuctData data = obj->GetFan()->GetFanPanelData(); !data.modes.empty()) {
+        update_fan_data(data);
     } else {
         int cooling_fan_speed = round(obj->GetFan()->GetCoolingFanSpeed() / float(25.5));
         int big_fan1_speed    = round(obj->GetFan()->GetBigFan1Speed() / float(25.5));

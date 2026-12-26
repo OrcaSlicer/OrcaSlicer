@@ -2,6 +2,7 @@
 
 #include "Outcome.hpp"
 
+#include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/GCodeViewer.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -129,6 +130,9 @@ private:
 #ifdef SLIC3R_CAD
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
 #endif
+
+// The discovery switches apply only while every printer agent discovers.
+bool printer_agents_on() { return wxGetApp().app_config->get_bool("use_printer_agents"); }
 
 // A Store package cannot be updated from here and declares its file associations in its manifest. The channel setting
 // is hidden too, because the Store ships only stable releases.
@@ -605,6 +609,16 @@ std::vector<Preference> build_table()
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     plugin_version.refused     = L("%1%: switching the version downloads or reloads the network plug-in.");
 
+    //// ONLINE > Printer discovery
+    t.section(kOnline, L("Printer discovery"));
+    Preference& discovery = t.text(SETTING_DISABLED_DISCOVERY_AGENTS, L("Find printers on the network"),
+                                   {L("Search the local network for printers in the background. The printer list still searches while it "
+                                      "is open.")});
+    // Stored as the ids of the agents that do not search, joined by ';'; nothing stored: every agent searches.
+    discovery.fallback = "";
+    discovery.own_row  = true; // one checkbox per printer agent that searches the network
+    discovery.shown    = printer_agents_on;
+
     //// DEVELOPER > Settings
     t.section(kDeveloper, L("Settings"));
     t.checkbox("developer_mode", L("Developer mode")).wiki = "option_mode#developer+mode";
@@ -879,7 +893,9 @@ void apply_preference(const std::string& key)
 {
     GUI_App&   app    = wxGetApp();
     AppConfig& config = *app.app_config;
-    if (key == "sync_user_preset") {
+    if (key == SETTING_DISABLED_DISCOVERY_AGENTS) {
+        app.refresh_discovery_agents();
+    } else if (key == "sync_user_preset") {
         const bool sync = config.get("sync_user_preset") == "true";
         if (sync)
             app.start_sync_user_preset();
@@ -958,6 +974,9 @@ void apply_preference(const std::string& key)
     } else if (key == "show_unsupported_presets" || key == "group_filament_presets") {
         app.plater()->sidebar().update_presets(Preset::TYPE_FILAMENT);
     } else if (key == "use_printer_agents") {
+        if (DeviceManager* dev = app.getDeviceManager())
+            dev->on_printer_agents_setting_changed();
+        app.refresh_discovery_agents();
         // Rebuild the Device tab so the native/web-UI choice reflects the new flag
         // immediately, instead of only on the next printer-preset change or restart.
         if (app.plater())

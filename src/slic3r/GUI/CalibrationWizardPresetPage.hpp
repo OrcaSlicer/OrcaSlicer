@@ -269,6 +269,11 @@ protected:
 
     void init_selection_values();
     void update_filament_combobox(std::string ams_id = "");
+    // The pickers the unit `ams_id` shows: one for a spool holder, the topology's lanes for an OPCP
+    // unit, else four, one for Bambu's single-slot units.
+    int               unit_slot_count(const std::string& ams_id) const;
+    // Hides the picker at `place` of its list for a unit without that slot.
+    void              hide_filament_picker(FilamentComboBox& picker, int place);
 
     void on_select_nozzle(wxCommandEvent& evt);
     void on_select_plate_type(wxCommandEvent& evt);
@@ -370,6 +375,7 @@ protected:
 
     ScalableButton*      m_ams_sync_button;
     FilamentComboBoxList m_filament_comboBox_list;
+    // The two-column grid of m_filament_comboBox_list, which wraps a unit's lanes past the fourth.
     wxFlexGridSizer*     m_filament_fgSizer{nullptr};
 
 

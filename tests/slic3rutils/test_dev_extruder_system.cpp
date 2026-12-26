@@ -40,7 +40,7 @@ TEST_CASE("An extruder status without filam_bak is read with no filament backup"
               "star": 8192, "stat": 393984, "temp": 162, "z_bias": 0.0 }
         ]
     })");
-    ExtderSystemParser::ParseV2_0(extruder, obj.GetExtderSystem());
+    REQUIRE(ExtderSystemParser::ParseOpcp(extruder, obj.GetExtderSystem()));
 
     const std::vector<DevExtder>& extruders = obj.GetExtderSystem()->GetExtruders();
     REQUIRE(extruders.size() == 1);
@@ -48,7 +48,9 @@ TEST_CASE("An extruder status without filam_bak is read with no filament backup"
     CHECK(extruders[0].GetCurrentTemp() == 162);
 }
 
-TEST_CASE("An extruder status with filam_bak keeps its backup slots", "[DevExtderSystem]")
+// OPCP 1.1 makes filam_bak empty-only: refill candidates come from ams.backup_groups, so a
+// non-empty legacy backup list is rejected and the previous tools stay in place.
+TEST_CASE("An extruder status with a non-empty filam_bak is rejected", "[DevExtderSystem]")
 {
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
 
@@ -59,11 +61,11 @@ TEST_CASE("An extruder status with filam_bak keeps its backup slots", "[DevExtde
               "star": 8192, "stat": 393984, "temp": 162 }
         ]
     })");
-    ExtderSystemParser::ParseV2_0(extruder, obj.GetExtderSystem());
+    REQUIRE_FALSE(ExtderSystemParser::ParseOpcp(extruder, obj.GetExtderSystem()));
 
     const std::vector<DevExtder>& extruders = obj.GetExtderSystem()->GetExtruders();
     REQUIRE(extruders.size() == 1);
-    CHECK(extruders[0].GetFilamBackup() == std::vector<int>{1, 2});
+    CHECK_FALSE(extruders[0].HasFilamBackup());
 }
 
 TEST_CASE("A printer agent's toolheads are read from the status report", "[DevExtderSystem][Toolheads]")

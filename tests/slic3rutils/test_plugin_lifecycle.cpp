@@ -3,12 +3,15 @@
 #include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <catch2/catch_all.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <ios>
 #include <libslic3r/LifecycleEvents.hpp>
 #include <libslic3r/Utils.hpp>
 #include <memory>
 #include <slic3r/Utils/Http.hpp>
+#include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
@@ -148,11 +151,57 @@ class LifecycleTestAgentCapability(orca.printer_agent.PrinterAgentBase):
             description="Lifecycle test printer agent",
         )
 
+    def discovers_on_lan(self):
+        return True
+
+    def disconnect_printer(self):
+        return 0
+
 
 @orca.plugin
 class LifecycleTestPlugin(orca.base):
     def register_capabilities(self):
         orca.register_capability(LifecycleTestAgentCapability)
+)PY";
+
+// A printer-agent plugin whose disconnect_printer() returns how many times it has run.
+const char* const DISCONNECT_COUNTING_AGENT_SOURCE = R"PY(# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+#
+# [tool.orcaslicer.plugin]
+# name = "Disconnect Counting Agent"
+# description = "Printer-agent plugin that counts its disconnects."
+# author = "tests"
+# version = "1.0.0"
+# type = "printer-connection"
+# ///
+import orca
+
+
+class DisconnectCountingCapability(orca.printer_agent.PrinterAgentBase):
+    disconnects = 0
+
+    def get_name(self):
+        return "Disconnect Counting Agent"
+
+    def get_agent_info(self):
+        return orca.printer_agent.AgentInfo(
+            id="disconnect-counting-agent",
+            name="Disconnect Counting Agent",
+            version="1.0.0",
+            description="Counts its disconnects",
+        )
+
+    def disconnect_printer(self):
+        self.disconnects += 1
+        return self.disconnects
+
+
+@orca.plugin
+class DisconnectCountingPlugin(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(DisconnectCountingCapability)
 )PY";
 
 // In production GUI_App::init_plugin_gui_wiring subscribes the agent-registry
@@ -518,6 +567,51 @@ TEST_CASE("A printer-agent plugin registers and deregisters with its lifecycle",
     CHECK_FALSE(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
 }
 
+TEST_CASE("A printer agent whose plugin unloaded answers without reaching Python", "[PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-agent-unloading");
+    write_plugin(data_dir_guard, "LifecycleTestAgent", PRINTER_AGENT_PLUGIN_SOURCE);
+
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    const bool  loaded = load_and_wait(manager, "LifecycleTestAgent", error);
+    INFO("load error: " << error);
+    REQUIRE(loaded);
+
+    const auto capabilities = manager.get_plugin_capabilities("LifecycleTestAgent", PluginCapabilityType::PrinterConnection);
+    REQUIRE(capabilities.size() == 1);
+    const auto capability = capabilities.front();
+    NetworkAgentFactory::register_python_printer_agent("LifecycleTestAgent", capability->name());
+
+    // Registering caches the agent, so it is a discovery candidate before any preset selects it.
+    const auto candidates = NetworkAgentFactory::get_discovery_candidates();
+    CHECK(std::any_of(candidates.begin(), candidates.end(),
+                      [](const auto& candidate) { return candidate->get_agent_info().id == "lifecycle-test-agent"; }));
+
+    // The host may still hold the agent after the module is gone, as a deferred deregistration or a
+    // discovery refresh does when the unload ran on a worker thread.
+    const std::shared_ptr<IPrinterAgent> agent = NetworkAgentFactory::create_printer_agent_by_id("lifecycle-test-agent", nullptr, "");
+    REQUIRE(agent != nullptr);
+    CHECK_FALSE(capability->is_unloading());
+    CHECK(agent->get_agent_info().id == "lifecycle-test-agent");
+    CHECK(agent->discovers_on_lan());
+    CHECK(agent->disconnect_printer() == 0);
+
+    REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
+    CHECK(capability->is_unloading());
+    // Answered with the no-agent value instead of calling into the released module.
+    CHECK(agent->get_agent_info().id.empty());
+    CHECK_FALSE(agent->discovers_on_lan());
+    CHECK(agent->disconnect_printer() == -1);
+}
+
 TEST_CASE("A duplicate printer-agent id is rejected without clobbering its owner", "[PluginLifecycle][Python]")
 {
     ScopedPluginManager plugin_system;
@@ -637,6 +731,49 @@ TEST_CASE("Re-registering a printer-agent capability preserves its registration"
     CHECK(second->plugin_identifier == owner);
 
     manager.unload_plugin(plugin_key);
+}
+
+TEST_CASE("Re-registering a printer-agent capability disconnects only an agent that was selected", "[PluginLifecycle][Python]")
+{
+    const bool selected = GENERATE(false, true);
+    CAPTURE(selected);
+
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const std::string plugin_key = "DisconnectCountingAgent";
+    const std::string agent_id   = "disconnect-counting-agent";
+    ScopedDataDir     data_dir_guard("printer-agent-reregister-disconnect");
+    write_plugin(data_dir_guard, plugin_key, DISCONNECT_COUNTING_AGENT_SOURCE);
+
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_and_wait(manager, plugin_key, error));
+    const auto capabilities = manager.get_plugin_capabilities(plugin_key, PluginCapabilityType::PrinterConnection);
+    REQUIRE(capabilities.size() == 1);
+    NetworkAgentFactory::register_python_printer_agent(plugin_key, capabilities.front()->name());
+
+    // Selected, or cached by the registration only as a discovery candidate.
+    std::shared_ptr<IPrinterAgent> agent;
+    if (selected) {
+        agent = NetworkAgentFactory::create_printer_agent_by_id(agent_id, nullptr, "");
+    } else {
+        for (const auto& candidate : NetworkAgentFactory::get_discovery_candidates())
+            if (candidate->get_agent_info().id == agent_id)
+                agent = candidate;
+    }
+    REQUIRE(agent != nullptr);
+
+    NetworkAgentFactory::register_python_printer_agent(plugin_key, capabilities.front()->name());
+    // The count includes this call: a selected agent was disconnected once by the re-registration.
+    CHECK(agent->disconnect_printer() == (selected ? 2 : 1));
+
+    manager.unload_plugin(plugin_key);
+    NetworkAgentFactory::clear_printer_agent_cache();
 }
 
 TEST_CASE("Plugin manager can initialize again after shutdown", "[PluginLifecycle][Python]")

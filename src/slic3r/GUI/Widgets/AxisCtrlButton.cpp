@@ -71,6 +71,12 @@ AxisCtrlButton::AxisCtrlButton(wxWindow *parent, ScalableBitmap &icon, long stly
 
     state_handler.attach({ &border_color, &background_color });
     state_handler.update_binds();
+
+    // A lost capture cancels the press: its release, which would send it, never comes here.
+    Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) {
+        pressedDown = false;
+        Refresh();
+    });
 }
 
 void AxisCtrlButton::updateParams() {
@@ -300,17 +306,22 @@ void AxisCtrlButton::render(wxDC& dc)
 void AxisCtrlButton::mouseDown(wxMouseEvent& event)
 {
     event.Skip();
+    // The press acts on the segment under it, which no motion may have found before it: a touch, or a
+    // click made at a point.
+    updateCurrentPos(event.GetPosition());
     pressedDown = true;
     SetFocus();
-    CaptureMouse();
+    if (!HasCapture())
+        CaptureMouse();
 }
 
 void AxisCtrlButton::mouseReleased(wxMouseEvent& event)
 {
     event.Skip();
+    if (HasCapture())
+        ReleaseMouse();
     if (pressedDown) {
         pressedDown = false;
-        ReleaseMouse();
         if (wxRect({ 0, 0 }, GetSize()).Contains(event.GetPosition()))
             sendButtonEvent();
     }
@@ -320,7 +331,11 @@ void AxisCtrlButton::mouseMoving(wxMouseEvent& event)
 {
     if (pressedDown)
         return;
-	wxPoint mouse_pos(event.GetX(), event.GetY());
+    updateCurrentPos(event.GetPosition());
+}
+
+void AxisCtrlButton::updateCurrentPos(const wxPoint& mouse_pos)
+{
 	wxPoint transformed_mouse_pos = mouse_pos - center;
 	double r_temp = transformed_mouse_pos.x * transformed_mouse_pos.x + transformed_mouse_pos.y * transformed_mouse_pos.y;
 	if (r_temp > r_outer * r_outer) {

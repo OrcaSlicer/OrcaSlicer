@@ -1083,7 +1083,10 @@ BonjourReply::BonjourReply(boost::asio::ip::address ip, uint16_t port, std::stri
 
 	std::string path = this->path();
 	if (path[0] != '/') { path.insert(0, 1, '/'); }
-	full_address = proto + ip.to_string() + port_suffix;
+	// IPv6 literals need brackets in a host[:port] string, or the port is
+	// indistinguishable from the address's own colons ("fd00::5:8280").
+	const std::string host = ip.is_v6() ? "[" + ip.to_string() + "]" : ip.to_string();
+	full_address = proto + host + port_suffix;
 	if (path != "/") { full_address += path; }
 	txt_data["path"] = std::move(path);
 }

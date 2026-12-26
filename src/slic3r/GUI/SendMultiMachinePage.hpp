@@ -191,7 +191,9 @@ public:
 
     PrintParams request_params(MachineObject* obj);
 
-    bool get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info);
+    // `obj` is the printer the mapping goes to: an OPCP printer also gets each mapped filament's tool.
+    bool get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info,
+                                const MachineObject* obj = nullptr);
     wxBoxSizer* create_item_title(wxString title, wxWindow* parent, wxString tooltip);
     wxBoxSizer* create_item_checkbox(wxString title, wxWindow* parent, wxString tooltip, int padding_left, std::string param);
     wxBoxSizer* create_item_input(wxString str_before, wxString str_after, wxWindow* parent, wxString tooltip, std::string param);

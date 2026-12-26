@@ -4,6 +4,7 @@
 #include "libslic3r_version.h"
 
 #include "bambu_networking.hpp"
+#include "IPrinterAgent.hpp"
 #include "libslic3r/Utils.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -17,6 +18,7 @@
 
 #include <libslic3r/UpdateChannel.hpp>
 #include <wx/event.h>
+#include <wx/evtloop.h>
 #include <wx/gdicmn.h>
 #include <wx/panel.h>
 #include "slic3r/GUI/wxExtensions.hpp"
@@ -61,7 +63,6 @@
 #include <wx/simplebook.h>
 #include <wx/webview.h>
 #include <wx/utils.h>
-#include <wx/webrequest.h>
 #include <wx/timer.h>
 #include "Plater.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -75,7 +76,6 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
-#include "slic3r/GUI/HMS.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/Utils/BBLPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
@@ -101,7 +101,6 @@ wxDEFINE_EVENT(EVT_CHECK_IP_ADDRESS_LAYOUT, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SECONDARY_CHECK_RETRY, wxCommandEvent);
 wxDEFINE_EVENT(EVT_UPDATE_NOZZLE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_UPDATE_TEXT_MSG, wxCommandEvent);
-wxDEFINE_EVENT(EVT_ERROR_DIALOG_BTN_CLICKED, wxCommandEvent);
 
 ReleaseNoteDialog::ReleaseNoteDialog(Plater *plater /*= nullptr*/)
     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Release Note"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
@@ -904,306 +903,6 @@ void SecondaryCheckDialog::rescale()
     m_button_cancel->Rescale();
 }
 
-PrintErrorDialog::PrintErrorDialog(wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
-    :DPIFrame(parent, id, title, pos, size, style)
-{
-    SetBackgroundColour(*wxWHITE);
-
-    m_sizer_main = new wxBoxSizer(wxVERTICAL);
-    auto        m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(350), 1));
-    m_line_top->SetBackgroundColour(wxColour(166, 169, 170));
-    m_sizer_main->Add(m_line_top, 0, wxEXPAND, 0);
-    m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(5));
-
-    wxBoxSizer* m_sizer_right = new wxBoxSizer(wxVERTICAL);
-
-    m_sizer_right->Add(0, 0, 1, wxTOP, FromDIP(5));
-
-    m_vebview_release_note = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
-    m_vebview_release_note->SetScrollRate(0, FromDIP(20));
-    m_vebview_release_note->SetBackgroundColour(*wxWHITE);
-    m_vebview_release_note->SetMinSize(wxSize(FromDIP(320), FromDIP(250)));
-    m_sizer_right->Add(m_vebview_release_note, 0, wxEXPAND | wxRIGHT | wxLEFT, FromDIP(15));
-
-    m_error_prompt_pic_static = new wxStaticBitmap(m_vebview_release_note, wxID_ANY, wxBitmap(), wxDefaultPosition, wxSize(FromDIP(300), FromDIP(180)));
-
-    auto bottom_sizer = new wxBoxSizer(wxVERTICAL);
-    m_sizer_button = new wxBoxSizer(wxVERTICAL);
-
-    bottom_sizer->Add(m_sizer_button, 0, wxEXPAND | wxRIGHT | wxLEFT, 0);
-
-    m_sizer_right->Add(bottom_sizer, 0, wxEXPAND | wxRIGHT | wxLEFT, FromDIP(20));
-    m_sizer_right->Add(0, 0, 0, wxTOP, FromDIP(10));
-
-    m_sizer_main->Add(m_sizer_right, 0, wxBOTTOM | wxEXPAND, FromDIP(5));
-
-    Bind(wxEVT_CLOSE_WINDOW, [this](auto& e) {this->on_hide(); });
-    // Fix for #9874: Remove RequestUserAttention on deactivation to prevent focus stealing
-    // This was causing random window activation when multiple instances were running
-    // Bind(wxEVT_ACTIVATE, [this](auto& e) { if (!e.GetActive()) this->RequestUserAttention(wxUSER_ATTENTION_ERROR); });
-    Bind(wxEVT_WEBREQUEST_STATE, &PrintErrorDialog::on_webrequest_state, this);
-
-
-    SetSizer(m_sizer_main);
-    Layout();
-    m_sizer_main->Fit(this);
-
-    init_button_list();
-
-    CenterOnParent();
-    wxGetApp().UpdateFrameDarkUI(this);
-}
-
-void PrintErrorDialog::post_event(wxCommandEvent& event)
-{
-    if (event_parent) {
-        event.SetString("");
-        event.SetEventObject(event_parent);
-        wxPostEvent(event_parent, event);
-        event.Skip();
-    }
-}
-
-void PrintErrorDialog::post_event(wxCommandEvent &&event)
-{
-    if (event_parent) {
-        event.SetString("");
-        event.SetEventObject(event_parent);
-        wxPostEvent(event_parent, event);
-        event.Skip();
-    }
-}
-
-void PrintErrorDialog::on_webrequest_state(wxWebRequestEvent& evt)
-{
-    BOOST_LOG_TRIVIAL(trace) << "monitor: monitor_panel web request state = " << evt.GetState();
-    switch (evt.GetState()) {
-    case wxWebRequest::State_Completed: {
-            wxImage img(*evt.GetResponse().GetStream());
-            wxImage resize_img = img.Scale(FromDIP(320), FromDIP(180), wxIMAGE_QUALITY_HIGH);
-            wxBitmap error_prompt_pic = resize_img;
-            m_error_prompt_pic_static->SetBitmap(error_prompt_pic);
-            Layout();
-            Fit();
-
-        break;
-    }
-    case wxWebRequest::State_Failed:
-    case wxWebRequest::State_Cancelled:
-    case wxWebRequest::State_Unauthorized: {
-        m_error_prompt_pic_static->SetBitmap(wxBitmap());
-        break;
-    }
-    case wxWebRequest::State_Active:
-    case wxWebRequest::State_Idle: break;
-    default: break;
-    }
-}
-
-void PrintErrorDialog::update_text_image(const wxString& text, const wxString& error_code, const wxString& image_url)
-{
-    //if (!m_sizer_text_release_note) {
-    //    m_sizer_text_release_note = new wxBoxSizer(wxVERTICAL);
-    //}
-    wxBoxSizer* sizer_text_release_note = new wxBoxSizer(wxVERTICAL);
-
-    wxString error_code_msg = error_code;
-    if (!error_code.IsEmpty()) {
-        wxDateTime now       = wxDateTime::Now();
-        wxString  show_time = now.Format("%H%M%d");
-        error_code_msg = wxString::Format("[%S %S]", error_code, show_time);
-    }
-
-    if (!m_staticText_release_note) {
-        m_staticText_release_note = new Label(m_vebview_release_note, text, LB_AUTO_WRAP);
-        sizer_text_release_note->Add(m_error_prompt_pic_static, 0, wxALIGN_CENTER, FromDIP(5));
-        sizer_text_release_note->AddSpacer(10);
-        sizer_text_release_note->Add(m_staticText_release_note, 0, wxALIGN_CENTER , FromDIP(5));
-    }
-    if (!m_staticText_error_code) {
-        m_staticText_error_code = new Label(m_vebview_release_note, error_code_msg, LB_AUTO_WRAP);
-        sizer_text_release_note->AddSpacer(5);
-        sizer_text_release_note->Add(m_staticText_error_code, 0, wxALIGN_CENTER, FromDIP(5));
-    }
-
-    m_vebview_release_note->SetSizer(sizer_text_release_note);
-
-    if (!image_url.empty()) {
-        const wxImage& img = wxGetApp().get_hms_query()->query_image_from_local(image_url);
-        if (!img.IsOk() && image_url.Contains("http"))
-        {
-            web_request = wxWebSession::GetDefault().CreateRequest(this, image_url);
-            BOOST_LOG_TRIVIAL(trace) << "monitor: create new webrequest, state = " << web_request.GetState() << ", url = " << image_url;
-            if (web_request.GetState() == wxWebRequest::State_Idle) web_request.Start();
-            BOOST_LOG_TRIVIAL(trace) << "monitor: start new webrequest, state = " << web_request.GetState() << ", url = " << image_url;
-        }
-        else
-        {
-            const wxImage& resize_img = img.Scale(FromDIP(320), FromDIP(180), wxIMAGE_QUALITY_HIGH);
-            m_error_prompt_pic_static->SetBitmap(wxBitmap(resize_img));
-
-            Layout();
-            Fit();
-        }
-
-        m_error_prompt_pic_static->Show();
-
-    }
-    else {
-        m_error_prompt_pic_static->Hide();
-    }
-    sizer_text_release_note->Layout();
-    m_staticText_release_note->SetMaxSize(wxSize(FromDIP(300), -1));
-    m_staticText_release_note->SetMinSize(wxSize(FromDIP(300), -1));
-    m_staticText_release_note->SetLabelText(text);
-    m_staticText_error_code->SetMaxSize(wxSize(FromDIP(300), -1));
-    m_staticText_error_code->SetMinSize(wxSize(FromDIP(300), -1));
-    m_staticText_error_code->SetLabelText(error_code_msg);
-    m_vebview_release_note->Layout();
-
-    auto text_size = m_staticText_release_note->GetBestSize();
-    if (text_size.y < FromDIP(360))
-        if (!image_url.empty()) {
-            m_vebview_release_note->SetMinSize(wxSize(FromDIP(320), text_size.y + FromDIP(220)));
-        }
-        else {
-            m_vebview_release_note->SetMinSize(wxSize(FromDIP(320), text_size.y + FromDIP(50)));
-        }
-    else {
-        m_vebview_release_note->SetMinSize(wxSize(FromDIP(320), FromDIP(340)));
-    }
-
-    Layout();
-    Fit();
-}
-
-void PrintErrorDialog::on_show()
-{
-    wxGetApp().UpdateFrameDarkUI(this);
-
-    this->Show();
-    this->Raise();
-}
-
-void PrintErrorDialog::on_hide()
-{
-    //m_sizer_button->Clear();
-    //m_sizer_button->Layout();
-    //m_used_button.clear();
-    this->Hide();
-    if (web_request.IsOk() && web_request.GetState() == wxWebRequest::State_Active) {
-        BOOST_LOG_TRIVIAL(info) << "web_request: cancelled";
-        web_request.Cancel();
-    }
-    m_error_prompt_pic_static->SetBitmap(wxBitmap());
-
-    if (wxGetApp().mainframe != nullptr) {
-        wxGetApp().mainframe->Show();
-        wxGetApp().mainframe->Raise();
-    }
-}
-
-void PrintErrorDialog::update_title_style(wxString title, std::vector<int> button_style, wxWindow* parent)
-{
-    SetTitle(title);
-    event_parent = parent;
-    for (int used_button_id : m_used_button) {
-        if (m_button_list.find(used_button_id) != m_button_list.end()) {
-            m_button_list[used_button_id]->Hide();
-        }
-    }
-
-    m_sizer_button->Clear();
-    m_used_button = button_style;
-    bool need_remove_close_btn = false;
-    for (int button_id : button_style) {
-        if (m_button_list.find(button_id) != m_button_list.end()) {
-            m_sizer_button->Add(m_button_list[button_id], 0, wxALL, FromDIP(5));
-            m_button_list[button_id]->Show();
-        }
-
-        need_remove_close_btn |= (button_id == REMOVE_CLOSE_BTN); // special case, do not show close button
-    }
-
-    // Special case, do not show close button
-    if (need_remove_close_btn)
-    {
-        SetWindowStyle(GetWindowStyle() & ~wxCLOSE_BOX);
-    }
-    else
-    {
-        SetWindowStyle(GetWindowStyle() | wxCLOSE_BOX);
-    }
-
-    Layout();
-    Fit();
-}
-
-void PrintErrorDialog::init_button(PrintErrorButton style,wxString buton_text)
-{
-    Button* print_error_button = new Button(this, buton_text);
-    print_error_button->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
-    print_error_button->SetSize(wxSize(FromDIP(300), FromDIP(30)));
-    print_error_button->SetMinSize(wxSize(FromDIP(300), FromDIP(30)));
-    print_error_button->SetMaxSize(wxSize(-1, FromDIP(30)));
-    print_error_button->Hide();
-    m_button_list[style] = print_error_button;
-    m_button_list[style]->Bind(wxEVT_LEFT_DOWN, [this, style](wxMouseEvent& e)
-    {
-        wxCommandEvent evt(EVT_ERROR_DIALOG_BTN_CLICKED);
-        evt.SetInt(style);
-        post_event(evt);
-        e.Skip();
-    });
-}
-
-void PrintErrorDialog::init_button_list()
-{
-    init_button(RESUME_PRINTING, _L("Resume Printing"));
-    init_button(RESUME_PRINTING_DEFECTS, _L("Resume (defects acceptable)"));
-    init_button(RESUME_PRINTING_PROBELM_SOLVED, _L("Resume (problem solved)"));
-    init_button(STOP_PRINTING, _L("Stop Printing"));// pop up recheck dialog?
-    init_button(CHECK_ASSISTANT, _L("Check Assistant"));
-    init_button(FILAMENT_EXTRUDED, _L("Filament Extruded, Continue"));
-    init_button(RETRY_FILAMENT_EXTRUDED, _L("Not Extruded Yet, Retry"));
-    init_button(CONTINUE, _L("Finished, Continue"));
-    init_button(LOAD_VIRTUAL_TRAY, _L("Load"));
-    init_button(OK_BUTTON, _L("OK"));
-    init_button(FILAMENT_LOAD_RESUME, _L("Filament Loaded, Resume"));
-    init_button(JUMP_TO_LIVEVIEW, _L("View Liveview"));
-    init_button(NO_REMINDER_NEXT_TIME, _L("No Reminder Next Time"));
-    init_button(IGNORE_NO_REMINDER_NEXT_TIME, _L("Ignore. Don't Remind Next Time"));
-    init_button(IGNORE_RESUME, _L("Ignore this and Resume"));
-    init_button(PROBLEM_SOLVED_RESUME, _L("Problem Solved and Resume"));
-    init_button(TURN_OFF_FIRE_ALARM, _L("Got it, Turn off the Fire Alarm."));
-    init_button(RETRY_PROBLEM_SOLVED, _L("Retry (problem solved)"));
-    init_button(STOP_DRYING, _L("Stop Drying"));
-}
-
-PrintErrorDialog::~PrintErrorDialog()
-{
-
-}
-
-void PrintErrorDialog::on_dpi_changed(const wxRect& suggested_rect)
-{
-    rescale();
-}
-
-void PrintErrorDialog::msw_rescale() {
-    wxGetApp().UpdateFrameDarkUI(this);
-    Refresh();
-}
-
-void PrintErrorDialog::rescale()
-{
-    for (auto used_button : m_used_button) {
-        if (m_button_list.find(used_button) != m_button_list.end()) {
-            m_button_list[used_button]->Rescale();
-        }
-     }
-}
-
 ConfirmBeforeSendDialog::ConfirmBeforeSendDialog(wxWindow* parent, wxWindowID id, const wxString& title, enum VisibleButtons btn_style, const wxPoint& pos, const wxSize& size, long style, bool not_show_again_check)
     :DPIDialog(parent, id, title, pos, size, style)
 {
@@ -1775,13 +1474,12 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
 
     switch_input_panel(0);
 
-    SetSizer(m_sizer_body);
+    SetSizerAndFit(m_sizer_body);
     Layout();
-    Fit();
 
     CentreOnParent(wxBOTH);
     Move(wxPoint(GetScreenPosition().x, GetScreenPosition().y - FromDIP(50)));
-    clamp_to_work_area(*this);
+    clamp_to_work_area();
     wxGetApp().UpdateDlgDarkUI(this);
 
     closeTimer = new wxTimer();
@@ -1804,9 +1502,32 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
         int mode = e.GetInt();
         update_test_msg(wxEmptyString, true);
         switch_input_panel(mode);
-        Layout();
-        Fit();
+        fit_to_content();
     });
+}
+
+// Its minimum and size follow the messages and inputs shown, which wrap: Fit() alone keeps a size measured
+// before GTK knows its fonts, which cut the Connect button off.
+void InputIpAddressDialog::fit_to_content()
+{
+    GetSizer()->SetSizeHints(this);
+    Layout();
+}
+
+void InputIpAddressDialog::clamp_to_work_area()
+{
+    // CentreOnParent picks the display from the parent, so the clamp has to use the same one.
+    const wxRect  work_area = wxDisplay(GetParent() ? GetParent() : this).GetClientArea();
+    const wxSize  size      = GetSize();
+    const wxPoint pos       = GetScreenPosition();
+
+    wxPoint clamped = pos;
+    // std::max runs last, so a dialog bigger than the work area keeps its top left corner, and its title bar, on screen.
+    clamped.x = std::max(work_area.x, std::min(clamped.x, work_area.x + work_area.width - size.x));
+    clamped.y = std::max(work_area.y, std::min(clamped.y, work_area.y + work_area.height - size.y));
+
+    if (clamped != pos)
+        Move(clamped);
 }
 
 void InputIpAddressDialog::switch_input_panel(int index)
@@ -1866,8 +1587,7 @@ void InputIpAddressDialog::set_machine_obj(MachineObject* obj)
     wxCommandEvent dummy;
     on_text(dummy); // same button state as after user input
 
-    Layout();
-    Fit();
+    fit_to_content();
 }
 
 void InputIpAddressDialog::update_test_msg(wxString msg,bool connected)
@@ -1897,8 +1617,7 @@ void InputIpAddressDialog::update_test_msg(wxString msg,bool connected)
          }
     }
 
-    Layout();
-    Fit();
+    fit_to_content();
 }
 
 bool InputIpAddressDialog::isValidEndpoint(std::string endpoint)
@@ -1940,7 +1659,7 @@ void InputIpAddressDialog::on_ok(wxMouseEvent& evt)
     std::string str_ip = m_input_ip->GetTextCtrl()->GetValue().ToStdString();
     std::string str_access_code = m_input_access_code->GetTextCtrl()->GetValue().ToStdString();
     if (str_access_code.empty())
-        str_access_code = "88888888";
+        str_access_code = NO_API_KEY_SENTINEL;
     std::string str_name = m_input_printer_name->GetTextCtrl()->GetValue().Strip(wxString::both).ToStdString();
     // Serial number should not contain lower case letters, and bambu_network plugin crashes
     // if user entered the wrong serial number, so we call `Upper()` here.
@@ -1957,8 +1676,7 @@ void InputIpAddressDialog::on_ok(wxMouseEvent& evt)
     m_button_ok->Enable(false);
 
     Refresh();
-    Layout();
-    Fit();
+    fit_to_content();
 
     if (wxGetApp().preset_bundle) {
         auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
@@ -1971,8 +1689,18 @@ void InputIpAddressDialog::on_ok(wxMouseEvent& evt)
     }
     std::string str_ca_file = is_bbl_agent() ? into_u8(m_input_cafile->GetValue().Strip(wxString::both)) : std::string();
 
+    // The click arrives in this dialog's own modal loop, which its self-close must be the one to end.
+    m_modal_loop = wxEventLoopBase::GetActive();
+    m_added_dev_id.clear();
+
+    // Resolved here, on the UI thread, for the worker.
+    m_bind_agent_id = bind_agent_id();
+    NetworkAgent* network_agent = wxGetApp().getAgent();
+    m_bind_agent = m_bind_agent_id.empty() || !network_agent ? nullptr : network_agent->agent_for(m_bind_agent_id);
+    if (!m_bind_agent)
+        m_bind_agent_id.clear();
     token_.reset(this, nop_deleter);
-    m_thread = new boost::thread(boost::bind(&InputIpAddressDialog::workerThreadFunc, this, str_ip, str_access_code, str_sn, str_model_id, str_name, str_ca_file));
+    m_thread = new boost::thread(boost::bind(&InputIpAddressDialog::workerThreadFunc, this, str_ip, str_access_code, str_sn, str_model_id, str_name, str_ca_file, current_input_index == 0, is_bbl_agent()));
 }
 
 // Bambu printers check certificates in the network plug-in and keep their CA per device; other
@@ -2004,9 +1732,18 @@ bool InputIpAddressDialog::is_bbl_agent() const
     // Like MachineObject::connect: a printer without an agent id belongs to the current agent.
     std::string agent_id = m_obj ? m_obj->printer_agent_id : std::string();
     if (agent_id.empty())
+        agent_id = bind_agent_id();
+    if (agent_id.empty())
         if (DeviceManager* dev = wxGetApp().getDeviceManager())
             agent_id = dev->get_current_printer_agent_id();
     return agent_id.empty() || agent_id == BBL_PRINTER_AGENT_ID;
+}
+
+std::string InputIpAddressDialog::bind_agent_id() const
+{
+    // The live agent may be another agent's, that of the printer connected on the Device page.
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    return dev && dev->cross_agent_selection() && wxGetApp().preset_bundle ? wxGetApp().preset_printer_agent_id() : std::string();
 }
 
 void InputIpAddressDialog::on_send_retry()
@@ -2016,12 +1753,11 @@ void InputIpAddressDialog::on_send_retry()
     m_img_step3->Hide();
     m_tip4->Hide();
     m_trouble_shoot->Hide();
-    Layout();
-    Fit();
+    fit_to_content();
     wxString ip              = m_input_ip->GetTextCtrl()->GetValue();
     wxString str_access_code = m_input_access_code->GetTextCtrl()->GetValue();
     if (str_access_code.IsEmpty())
-        str_access_code = "88888888";
+        str_access_code = NO_API_KEY_SENTINEL;
 
     // check support function
     if (!m_obj) return;
@@ -2109,8 +1845,7 @@ void InputIpAddressDialog::update_test_msg_event(wxCommandEvent& evt)
     wxString text = evt.GetString();
     bool beconnect = evt.GetInt();
     update_test_msg(text, beconnect);
-    Layout();
-    Fit();
+    fit_to_content();
 }
 
 void InputIpAddressDialog::post_update_test_msg(std::weak_ptr<InputIpAddressDialog> w,wxString text, bool beconnect)
@@ -2124,7 +1859,7 @@ void InputIpAddressDialog::post_update_test_msg(std::weak_ptr<InputIpAddressDial
     wxPostEvent(this, event);
 }
 
-void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file)
+void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file, bool auto_detect, [[maybe_unused]] bool bbl_agent)
 {
     std::weak_ptr<InputIpAddressDialog> w = std::weak_ptr<InputIpAddressDialog>(token_);
 
@@ -2132,14 +1867,19 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
 
     detectResult detectData;
     auto result = -1;
-    if (current_input_index == 0) {
-
+    if (auto_detect) {
 #ifdef __APPLE__
-        result = -3;
+        // Bambu's network plugin cannot find a printer by its address on macOS, so the dialog asks
+        // for the serial number and model instead. Other agents identify the printer at the address.
+        const bool detect = !bbl_agent;
 #else
-        result = wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData);
+        const bool detect = true;
 #endif
-
+        if (!detect)
+            result = -3;
+        else
+            result = m_bind_agent ? m_bind_agent->bind_detect(str_ip, "secure", detectData)
+                                  : wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData);
     } else {
         result = 0;
         detectData.model_id = model_id;
@@ -2181,7 +1921,8 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
     }
     if (w.expired()) return;
 
-    CallAfter([this, detectData, str_ip, str_access_code, ca_file, w]() {
+    const bool model_advertised = auto_detect && !detectData.model_id.empty();
+    CallAfter([this, detectData, str_ip, str_access_code, ca_file, w, model_advertised]() {
         DeviceManager* dev = wxGetApp().getDeviceManager();
         BBLocalMachine machine;
         machine.dev_name = detectData.dev_name;
@@ -2190,7 +1931,7 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
         machine.printer_type = detectData.model_id;
         m_obj = dev->insert_local_device(machine,
             detectData.connect_type, detectData.bind_state, detectData.version,
-            str_access_code);
+            str_access_code, model_advertised, m_bind_agent_id);
 
 
         if (w.expired()) return;
@@ -2198,7 +1939,10 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
         if (m_obj) {
             m_obj->set_ca_file(ca_file, false); // saved together with the access code below
             m_obj->set_access_code(str_access_code);
+            m_added_dev_id = m_obj->get_dev_id();
             wxGetApp().getDeviceManager()->set_selected_machine(m_obj->get_dev_id());
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << "IP bind dialog: device insertion returned no object";
         }
 
 
@@ -2221,11 +1965,24 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
 void InputIpAddressDialog::OnTimer(wxTimerEvent& event) {
     if (closeCount > 0) {
         closeCount--;
+        return;
     }
-    else {
-        closeTimer->Stop();
-        EndModal(wxID_CLOSE);
+    // A message over this dialog, such as the printer's refusal of the access code, runs a modal loop of
+    // its own, and ending this dialog under it would leave this dialog's loop running hidden: the close
+    // waits until that message is answered.
+    if (m_modal_loop && wxEventLoopBase::GetActive() != m_modal_loop)
+        return;
+    closeTimer->Stop();
+    // A failed connection deselects the printer the dialog added: the dialog goes back to its form, so the
+    // address or access code can be corrected.
+    DeviceManager* dev      = wxGetApp().getDeviceManager();
+    MachineObject* selected = dev ? dev->get_selected_machine() : nullptr;
+    if (!m_added_dev_id.empty() && (!selected || selected->get_dev_id() != m_added_dev_id)) {
+        update_test_msg(wxEmptyString, true);
+        update_test_msg(_L("Connection failed, please double check IP and Access Code"), false);
+        return;
     }
+    EndModal(wxID_CLOSE);
 }
 
 void InputIpAddressDialog::check_ip_address_failed(int result)
@@ -2238,7 +1995,7 @@ void InputIpAddressDialog::check_ip_address_failed(int result)
 void InputIpAddressDialog::on_check_ip_address_failed(wxCommandEvent& evt)
 {
     m_result = evt.GetInt();
-    if (m_result == -2) {
+    if (m_result == -2 || m_result == ORCA_NETWORK_ERR_UPLOAD_ACCESS_CODE) {
         update_test_msg(_L("Connection failed, please double check IP and Access Code"), false);
     }
     else {
@@ -2249,8 +2006,7 @@ void InputIpAddressDialog::on_check_ip_address_failed(wxCommandEvent& evt)
             update_test_msg(_L("Connection failed! Please refer to the wiki page."), false);
         }
 
-        Layout();
-        Fit();
+        fit_to_content();
     }
 
     m_button_ok->Enable(true);
@@ -2295,6 +2051,7 @@ InputIpAddressDialog::~InputIpAddressDialog()
 void InputIpAddressDialog::on_dpi_changed(const wxRect& suggested_rect)
 {
     m_button_cafile->Rescale();
+    fit_to_content();
 }
 
 

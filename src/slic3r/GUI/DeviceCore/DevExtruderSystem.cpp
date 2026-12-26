@@ -1,4 +1,5 @@
 #include "libslic3r/CommonDefs.hpp"
+#include <algorithm>
 #include <cassert>
 #include <boost/log/trivial.hpp>
 #include <map>
@@ -9,6 +10,7 @@
 #include <unordered_map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "DevExtruderSystem.h"
 #include "DevNozzleSystem.h"
@@ -162,14 +164,12 @@ namespace Slic3r
         return cur_extder ? GetCurrentExtder()->GetSlotTarget().ams_id : DevAmsSlotInfo().ams_id;
     }
 
-    std::string DevExtderSystem::GetTargetSlotId() const
-    {
-        auto cur_extder = GetCurrentExtder();
-        return cur_extder ? GetCurrentExtder()->GetSlotTarget().slot_id : DevAmsSlotInfo().slot_id;
-    }
-
     bool DevExtderSystem::HasFilamentBackup() const
     {
+        if (const MachineObject* owner = Owner())
+            if (const DevFilaSystem* fila = owner->GetFilaSystem().get())
+                if (fila->HasBackupGroups())
+                    return true;
         for (const auto& ext : m_extders)
         {
             if (ext.HasFilamBackup())
@@ -181,8 +181,49 @@ namespace Slic3r
         return false;
     }
 
+    std::vector<std::vector<DevAmsSlotId>> DevExtderSystem::GetBackupGroupsForTool(int ext_id) const
+    {
+        DevFilaSystem* fila = Owner() ? Owner()->GetFilaSystem().get() : nullptr;
+        if (fila && fila->HasBackupGroups()) {
+            const auto it = fila->GetBackupGroups().find(ext_id);
+            if (it == fila->GetBackupGroups().end())
+                return {};
+            return {it->second};
+        }
+
+        const auto ext = GetExtderById(ext_id);
+        if (!ext || !fila)
+            return {};
+        const std::map<int, DevAmsSlotId> tray_map = fila->GetTrayIndexMap();
+        std::vector<std::vector<DevAmsSlotId>> groups;
+        for (int fila_backup : ext->GetFilamBackup()) {
+            std::vector<DevAmsSlotId> group;
+            for (auto [tray_id, is_valid] : DevExtder::GetBackupStatus(fila_backup)) {
+                if (is_valid && tray_map.find(tray_id) != tray_map.end())
+                    group.emplace_back(tray_map.at(tray_id));
+            }
+            if (group.size() >= 2)
+                groups.emplace_back(std::move(group));
+        }
+        return groups;
+    }
+
     std::vector<DevAmsSlotId> DevExtderSystem::GetBackupAmsSlotInGroup(const DevAmsSlotId& ams_slot_id)
     {
+        DevFilaSystem* fila = Owner() ? Owner()->GetFilaSystem().get() : nullptr;
+        if (fila && fila->HasBackupGroups()) {
+            for (const auto& [tool, slots] : fila->GetBackupGroups()) {
+                if (std::find(slots.begin(), slots.end(), ams_slot_id) == slots.end())
+                    continue;
+                std::vector<DevAmsSlotId> backup_group;
+                for (const auto& slot : slots)
+                    if (slot != ams_slot_id)
+                        backup_group.push_back(slot);
+                return backup_group;
+            }
+            return {};
+        }
+
         std::map<int, DevAmsSlotId> tray_map = Owner()->GetFilaSystem()->GetTrayIndexMap();
 
         std::vector<DevAmsSlotId> backup_group;
@@ -199,136 +240,79 @@ namespace Slic3r
         return backup_group;
     }
 
-    void ExtderSystemParser::ParseV1_0(const nlohmann::json& print_json, DevExtderSystem* system)
+    namespace
     {
-        if (system->GetTotalExtderCount() != 1)
+        bool is_int(const nlohmann::json& object, const char* key)
         {
-            return;
-        }
-
-        if (print_json.contains("nozzle_temper") && print_json["nozzle_temper"].is_number())
-        {
-            system->m_extders[MAIN_EXTRUDER_ID].m_cur_temp = print_json["nozzle_temper"].get<float>();
-        }
-
-        if (print_json.contains("nozzle_target_temper") && print_json["nozzle_target_temper"].is_number())
-        {
-            system->m_extders[MAIN_EXTRUDER_ID].m_target_temp = print_json["nozzle_target_temper"].get<float>();
-        }
-
-        if (print_json.contains("ams") && print_json["ams"].contains("tray_tar"))
-        {
-            const std::string& tray_tar = print_json["ams"]["tray_tar"].get<std::string>();
-            if (!tray_tar.empty())
-            {
-                int tray_tar_int = atoi(tray_tar.c_str());
-                if (tray_tar_int == VIRTUAL_TRAY_MAIN_ID) /*255 means unloading*/ {
-                    system->m_extders[MAIN_EXTRUDER_ID].m_star.ams_id = "";
-                    system->m_extders[MAIN_EXTRUDER_ID].m_star.slot_id = std::to_string(VIRTUAL_TRAY_MAIN_ID);
-                }
-                else if (tray_tar_int == VIRTUAL_TRAY_DEPUTY_ID) /*254 means loading ext spool*/ {
-                    system->m_extders[MAIN_EXTRUDER_ID].m_star.ams_id = std::to_string(VIRTUAL_TRAY_MAIN_ID);
-                    system->m_extders[MAIN_EXTRUDER_ID].m_star.slot_id = "0";
-                }
-                else
-                {
-                    if (tray_tar_int >= 0x80 && tray_tar_int <= 0x87)
-                    {
-                        system->m_extders[MAIN_EXTRUDER_ID].m_star.ams_id = std::to_string(tray_tar_int);
-                    }
-                    else
-                    {
-                        system->m_extders[MAIN_EXTRUDER_ID].m_star.ams_id = std::to_string(tray_tar_int >> 2);
-                    }
-
-                    system->m_extders[MAIN_EXTRUDER_ID].m_star.slot_id = std::to_string(tray_tar_int & 0x3);
-                }
-            }
-        }
-
-        if (print_json.contains("ams") && print_json["ams"].contains("tray_now"))
-        {
-            const std::string& tray_now = print_json["ams"]["tray_now"].get<std::string>();
-            if (!tray_now.empty())
-            {
-                int tray_now_int = atoi(tray_now.c_str());
-                if (tray_now_int == VIRTUAL_TRAY_MAIN_ID)
-                {
-                    system->m_extders[MAIN_EXTRUDER_ID].m_snow.ams_id = "";
-                    system->m_extders[MAIN_EXTRUDER_ID].m_snow.slot_id = "";
-                }
-                else if (tray_now_int == VIRTUAL_TRAY_DEPUTY_ID)
-                {
-                    system->m_extders[MAIN_EXTRUDER_ID].m_snow.ams_id = std::to_string(VIRTUAL_TRAY_MAIN_ID);
-                    system->m_extders[MAIN_EXTRUDER_ID].m_snow.slot_id = "0";
-                }
-                else
-                {
-                    if (tray_now_int >= 0x80 && tray_now_int <= 0x87)
-                    {
-                        system->m_extders[MAIN_EXTRUDER_ID].m_snow.ams_id = std::to_string(tray_now_int);
-                    }
-                    else
-                    {
-                        system->m_extders[MAIN_EXTRUDER_ID].m_snow.ams_id = std::to_string(tray_now_int >> 2);
-                    }
-
-                    system->m_extders[MAIN_EXTRUDER_ID].m_snow.slot_id = std::to_string(tray_now_int & 0x3);
-                }
-            }
-        }
-
-        system->m_current_busy_for_loading = false;
-        system->m_current_loading_extder_id = INVALID_EXTRUDER_ID;
-        if (!system->m_extders[MAIN_EXTRUDER_ID].m_star.ams_id.empty())
-        {
-            system->m_current_busy_for_loading = (system->m_extders[MAIN_EXTRUDER_ID].m_snow != system->m_extders[MAIN_EXTRUDER_ID].m_star);
-            if (system->m_current_busy_for_loading)
-            {
-                system->m_current_loading_extder_id = MAIN_EXTRUDER_ID;
-            }
+            const auto it = object.find(key);
+            return it != object.end() && it->is_number_integer();
         }
     }
 
-    void ExtderSystemParser::ParseV2_0(const nlohmann::json& extruder_json, DevExtderSystem* system)
+    void ExtderSystemParser::ParseOpcpFlatTemps(const nlohmann::json& print_json, DevExtderSystem* system)
     {
-        system->m_total_extder_count = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 0, 4);
-        if (system->m_current_extder_id != DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 4, 4))
+        // device.extruder reports whole degrees; the flat fields add tool 0's decimals. Its slots and
+        // loading state stay as the block reported them.
+        if (system->m_extders.empty())
+            return;
+        if (print_json.contains("nozzle_temper") && print_json["nozzle_temper"].is_number())
+            system->m_extders[MAIN_EXTRUDER_ID].m_cur_temp = print_json["nozzle_temper"].get<float>();
+        if (print_json.contains("nozzle_target_temper") && print_json["nozzle_target_temper"].is_number())
+            system->m_extders[MAIN_EXTRUDER_ID].m_target_temp = print_json["nozzle_target_temper"].get<float>();
+    }
+
+    bool ExtderSystemParser::ParseOpcp(const nlohmann::json& extruder_json, DevExtderSystem* system)
+    {
+        if (!extruder_json.is_object() || !is_int(extruder_json, "state"))
+            return false;
+        const auto info_it = extruder_json.find("info");
+        if (info_it == extruder_json.end() || !info_it->is_array())
+            return false;
+
+        const int state = extruder_json["state"].get<int>();
+        const int count = DevUtil::get_flag_bits(state, 0, 4);
+        if (count < 1 || static_cast<int>(info_it->size()) != count)
+            return false;
+        // The current, target and loading tools must name a reported tool.
+        if (DevUtil::get_flag_bits(state, 4, 4) >= count || DevUtil::get_flag_bits(state, 8, 4) >= count ||
+            DevUtil::get_flag_bits(state, 15, 4) >= count)
+            return false;
+
+        nlohmann::json checked = extruder_json;
+        std::vector<int> mounted;
+        for (int id = 0; id < count; ++id)
         {
-            system->Owner()->targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
-            system->m_current_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 4, 4);
+            nlohmann::json& entry = checked["info"][id];
+            if (!entry.is_object())
+                return false;
+            for (const char* key : {"id", "temp", "info", "snow", "star", "spre", "hnow"})
+                if (!is_int(entry, key))
+                    return false;
+            if (entry["id"].get<int>() != id)
+                return false;
+            // OPCP 1.1 makes filam_bak empty-only: [] or omitted. Refill candidates use
+            // ams.backup_groups, so a non-empty legacy backup list is not canonical status.
+            if (const auto bak_it = entry.find("filam_bak"); bak_it != entry.end()) {
+                if (!bak_it->is_array() || !bak_it->empty())
+                    return false;
+            }
+            // hnow means nothing while no nozzle is mounted (bit 3).
+            mounted.push_back(DevUtil::get_flag_bits(entry["info"].get<int>(), 3) != 0 ? entry["hnow"].get<int>() : -1);
+            entry["hnow"] = id;
         }
-        else if (system->m_switch_extder_state == ES_SWITCHING_FAILED)
-        {
-            system->Owner()->targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
-        }
 
-        system->m_target_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 8, 4);
-        system->m_switch_extder_state = (DevExtderSwitchState)DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 12, 3);
-        system->m_current_loading_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 15, 4);
-        system->m_current_busy_for_loading = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 19);
-
-        system->m_extders.clear();
-        for (auto it = extruder_json["info"].begin(); it != extruder_json["info"].cend(); it++)
-        {
-
+        // Stage and apply the validated tools, as the former versioned reader did.
+        std::vector<DevExtder> staged;
+        staged.reserve(info_it->size());
+        for (const auto& njon : checked["info"]) {
             DevExtder extder_obj(system);
-
-            const auto&  njon = it.value();
             extder_obj.SetExtId(njon["id"].get<int>());
 
             extder_obj.m_filam_bak.clear();
-            // A Bambu Lab H3C's status can leave out filam_bak.
-            if (njon.contains("filam_bak")) {
-                const json& filam_bak_items = njon["filam_bak"];
-                for (const auto& filam_bak_item : filam_bak_items) {
-                    const auto& filam_bak_val = filam_bak_item.get<int>();
-                    extder_obj.m_filam_bak.emplace_back(filam_bak_val);
-                }
-            }
-
+            // bit 2 is reserved in canonical device.extruder.info[].info; only bits 16, 1 and 3
+            // carry meaning and other bits are ignored.
             extder_obj.m_ext_has_filament = (DevUtil::get_flag_bits(njon["info"].get<int>(), 1) != 0);
-            extder_obj.m_buffer_has_filament = (DevUtil::get_flag_bits(njon["info"].get<int>(), 2) != 0);
+            extder_obj.m_buffer_has_filament = false;
             extder_obj.m_has_nozzle = (DevUtil::get_flag_bits(njon["info"].get<int>(), 3) != 0);
             extder_obj.m_cur_temp = DevUtil::get_flag_bits(njon["temp"].get<int>(), 0, 16);
             extder_obj.m_target_temp = DevUtil::get_flag_bits(njon["temp"].get<int>(), 16, 16);
@@ -342,14 +326,48 @@ namespace Slic3r
             extder_obj.m_star.slot_id = std::to_string(DevUtil::get_flag_bits(njon["star"].get<int>(), 0, 8));
             extder_obj.m_star.ams_id = std::to_string(DevUtil::get_flag_bits(njon["star"].get<int>(), 8, 8));
 
-            extder_obj.m_ams_stat = DevUtil::get_flag_bits(njon["stat"].get<int>(), 0, 16);
-            extder_obj.m_rfid_stat = DevUtil::get_flag_bits(njon["stat"].get<int>(), 16, 16);
-
-            //current nozzle info
+            // current nozzle info
             extder_obj.m_current_nozzle_id = njon["hnow"].get<int>();
-            system->m_extders.push_back(extder_obj);
+            staged.push_back(std::move(extder_obj));
         }
+
+        const int current = DevUtil::get_flag_bits(state, 4, 4);
+        const int target = DevUtil::get_flag_bits(state, 8, 4);
+        const auto switch_state = (DevExtderSwitchState) DevUtil::get_flag_bits(state, 12, 3);
+        const int loading = DevUtil::get_flag_bits(state, 15, 4);
+        const bool busy = DevUtil::get_flag_bits(state, 19);
+
+        if (system->m_current_extder_id != current) {
+            system->Owner()->targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
+            system->m_current_extder_id = current;
+        } else if (system->m_switch_extder_state == ES_SWITCHING_FAILED) {
+            system->Owner()->targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
+        }
+        system->m_total_extder_count = count;
+        system->m_target_extder_id = target;
+        system->m_switch_extder_state = switch_state;
+        system->m_current_loading_extder_id = loading;
+        system->m_current_busy_for_loading = busy;
+        system->m_extders = std::move(staged);
+        system->m_tools_from_opcp_block = true;
+        system->m_opcp_mounted_nozzles  = std::move(mounted);
+        return true;
     }
+
+    void ExtderSystemParser::ResetToSingleTool(DevExtderSystem* system)
+    {
+        system->m_total_extder_count = 1;
+        system->m_extders.clear();
+        system->m_extders.emplace_back(system, MAIN_EXTRUDER_ID);
+        system->m_current_extder_id         = MAIN_EXTRUDER_ID;
+        system->m_target_extder_id          = MAIN_EXTRUDER_ID;
+        system->m_switch_extder_state       = DevExtderSwitchState::ES_IDLE;
+        system->m_current_busy_for_loading  = false;
+        system->m_current_loading_extder_id = INVALID_EXTRUDER_ID;
+        system->m_tools_from_opcp_block     = false;
+        system->m_opcp_mounted_nozzles.clear();
+    }
+
 
     DevAgentToolheads DevAgentToolheads::Parse(const nlohmann::json& print_json)
     {

@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_SelectMachine_hpp_
 #define slic3r_GUI_SelectMachine_hpp_
 
+#include <cstddef>
 #include <string>
 #include "libslic3r/PrintConfig.hpp"
 #include <vector>
@@ -344,6 +345,15 @@ private:
     std::vector<FilamentInfo>           m_ams_mapping_result;
     std::unordered_map<int, int>        m_nozzle_mapping_result; // cached rack print-dispatch mapping: filament/group id -> physical nozzle pos
     std::vector<int>                    m_filaments_map;
+    size_t                              m_display_nozzle_count{0};
+    long                                m_manual_mapping_generation{0};
+    // True once the user actually picked a different AMS/slot address for a used
+    // filament. Automatic matching never sets it; auto re-mapping, a printer
+    // switch and reopening the dialog clear it.
+    bool                                m_filament_mapping_manually_changed{false};
+    // Printer that manual selection belongs to, so a same-printer refresh can
+    // keep it while a switch to another printer drops it.
+    std::string                         m_filament_mapping_printer_id;
     std::shared_ptr<BBLStatusBarPrint>  m_status_bar;
     std::unique_ptr<Worker>             m_worker;
 
@@ -363,6 +373,8 @@ private:
     int                                 m_timelapse_check_elapsed_ms { 0 };
     int                                 m_timelapse_check_interval_ms { 100 };
     int                                 m_timelapse_total_layer { 0 };
+    // Set while the print waits for an OPCP printer to delete its oldest timelapse videos.
+    bool                                m_timelapse_waiting_delete { false };
 
     std::vector<POItem> ops_auto;
     std::vector<POItem> ops_no_auto;
@@ -538,11 +550,17 @@ public:
     bool Show(bool show) override;
     void show_init();
     bool do_ams_mapping(MachineObject *obj_,bool use_ams);
-    bool get_ams_mapping_result(std::string& mapping_array_str, std::string& mapping_array_str2, std::string& ams_mapping_info) const;
+    // obj is the printer the dialog prints to; it decides how external spools are encoded.
+    bool get_ams_mapping_result(const MachineObject* obj, std::string& mapping_array_str, std::string& mapping_array_str2, std::string& ams_mapping_info) const;
     bool build_nozzles_info(std::string& nozzles_info);
-    bool can_hybrid_mapping(MachineObject* obj_) const;
-    ShowType get_filament_mapping_show_type(MachineObject* obj_, int fila_logic_id) const;
     void update_material_item_pos(MachineObject* obj_);
+    const std::vector<int>& nozzle_display_map() const;
+    // The device tool of each logical tool of the print being sent (device_tool_map).
+    std::vector<int> print_device_tool_map() const;
+    // The printer tool that prints the filament, -1 when it can't be determined.
+    int manual_mapping_tool(const MachineObject* obj, int filament_id) const;
+    bool validate_manual_mapping(MachineObject* obj, int filament_id, int tray_id, int ams_id, int slot_id) const;
+    void advance_manual_mapping_generation();
     void auto_supply_with_ext(std::vector<DevAmsTray> slots);
     int  convert_filament_map_nozzle_id_to_task_nozzle_id(int nozzle_id) const;
 
@@ -646,7 +664,7 @@ private:
     void start_timelapse_storage_check(MachineObject* obj);
     void on_timelapse_storage_check_timer(wxTimerEvent& event);
     void on_timelapse_storage_check_result();
-    void show_timelapse_storage_dialog(MachineObject* obj);
+    void ask_to_free_opcp_timelapse_storage(MachineObject* obj);
     void navigate_to_timelapse_page();
 
     // save and restore from config

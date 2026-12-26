@@ -31,8 +31,8 @@ import traceback
 from dataclasses import dataclass
 
 MCP_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULTS = {"launch": "app", "setup": [], "args": [], "env": {}, "exclusive": False, "locks": [], "timeout_s": 900,
-            "why": ""}
+DEFAULTS = {"launch": "app", "setup": [], "args": [], "env": {}, "needs": [], "optional": False, "exclusive": False,
+            "locks": [], "timeout_s": 900, "why": ""}
 # "app" runs in its job's app and "fresh" in a new one the runner launches before it; "own" starts apps of its own
 # and "none" needs no app.
 APP_KINDS = ("app", "fresh")
@@ -53,8 +53,9 @@ NEW_SEED = object()  # --shuffle given without a seed: parse_args() picks one
 
 
 def entry(raw):
-    """A manifest entry with its defaults filled; ValueError on an unknown key, an unknown launch kind, or
-    `exclusive` or `locks` without the `why` that keeps a test apart."""
+    """A manifest entry with its defaults filled; ValueError on an unknown key, an unknown launch kind, `needs` that
+    is not a list of variable names, `optional` that is not true or false, or `optional`, `exclusive` or `locks`
+    without the `why` that says why the test is off by default or kept apart."""
     unknown = sorted(set(raw) - set(DEFAULTS) - {"path"})
     if unknown:
         raise ValueError(f"unknown key {', '.join(unknown)}")
@@ -63,9 +64,18 @@ def entry(raw):
     e = {**copy.deepcopy(DEFAULTS), **raw}
     if e["launch"] not in LAUNCH_KINDS:
         raise ValueError(f"launch is {e['launch']!r}, not one of {', '.join(LAUNCH_KINDS)}")
-    if (e["exclusive"] or e["locks"]) and not e["why"]:
-        raise ValueError("exclusive or locks without why")
+    if not isinstance(e["needs"], list) or not all(isinstance(v, str) and v for v in e["needs"]):
+        raise ValueError("needs is not a list of variable names")
+    if not isinstance(e["optional"], bool):
+        raise ValueError("optional is not true or false")
+    if (e["optional"] or e["exclusive"] or e["locks"]) and not e["why"]:
+        raise ValueError("optional, exclusive or locks without why")
     return e
+
+
+def unmet_needs(e, env):
+    """The variables of the entry's `needs` that `env` leaves unset or empty."""
+    return [v for v in e["needs"] if not env.get(v)]
 
 
 def load_manifest(path):
@@ -506,6 +516,9 @@ def parse_args(argv=None):
                                       "up to six)")
     ap.add_argument("--only", nargs="+", metavar="NAME", help="run only these tests")
     ap.add_argument("--skip", nargs="+", metavar="NAME", default=[], help="leave these tests out")
+    ap.add_argument("--optional", action="store_true",
+                    help="also run the tests sweep.json marks optional, which are off by default, such as those that "
+                         "drive the OPCP printer simulator")
     ap.add_argument("--out", help="folder for the jobs' data folders and each test's run (default: a new "
                                   "orca-sweep-<time> one in the temporary folder)")
     ap.add_argument("--history", default=os.path.expanduser(os.path.join("~", ".cache", "orca-mcp", "sweep-times.json")),
@@ -595,14 +608,23 @@ def main(argv=None, mcp_dir=MCP_DIR):
     manifest = load_manifest(os.path.join(mcp_dir, "sweep.json"))
     problems += manifest_problems(manifest, discover(mcp_dir), mcp_dir)
     problems += [f"{n}: no such test" for n in (a.only or []) + a.skip if n not in manifest]
+    # An optional test runs only when asked for: named by --only, or with --optional. A test that needs what this run
+    # lacks, such as a printer simulator's address, is not run: asked for, it stops the run, and otherwise the summary
+    # lists it.
+    optional = [n for n, e in manifest.items() if e["optional"] and n not in a.skip]
+    unmet = {n: unmet_needs(e, os.environ) for n, e in manifest.items() if unmet_needs(e, os.environ)}
+    asked = a.only or (optional if a.optional else [])
+    problems += [f"{n}: needs {', '.join(unmet[n])}" for n in asked if n in unmet]
     if not a.list:  # a list launches nothing, so it needs no display
         problems += session_problems(a, os.environ, sys.platform)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 2
     times = read_history(a.history)
-    pool, serial = order([n for n in manifest if (not a.only or n in a.only) and n not in a.skip], manifest, times,
-                         a.shuffle)
+    off = [] if a.only or a.optional else optional
+    chosen = [n for n in manifest if (n in a.only if a.only else n not in off) and n not in a.skip]
+    not_run = [n for n in chosen if n in unmet]
+    pool, serial = order([n for n in chosen if n not in unmet], manifest, times, a.shuffle)
     shuffled = "" if a.shuffle is None else f"shuffled with seed {a.shuffle}"
     if a.list:
         if shuffled:
@@ -611,6 +633,10 @@ def main(argv=None, mcp_dir=MCP_DIR):
             print(f"{n:45} {times.get(n, 0):7.1f}s")
         for n in serial:
             print(f"{n:45} {times.get(n, 0):7.1f}s  exclusive: {manifest[n]['why']}")
+        for n in not_run:
+            print(f"{n:45} not run, needs {', '.join(unmet[n])}")
+        for n in off:
+            print(f"{n:45} off by default, run with --optional")
         return 0
 
     sys.path.insert(0, MCP_DIR)
@@ -717,7 +743,10 @@ def main(argv=None, mcp_dir=MCP_DIR):
         print(f"FAIL {n}: never recorded")
     for c in crashes:
         print(f"crash report: {c}")
-    print(f"{len(passed)} passed ({len(alone)} alone), {len(failed)} failed; wall {wall / 60:.1f} min, "
+    for n in not_run:
+        print(f"not run {n}: needs {', '.join(unmet[n])}")
+    print(f"{len(passed)} passed ({len(alone)} alone), {len(failed)} failed, {len(not_run)} not run; "
+          f"wall {wall / 60:.1f} min, "
           f"tests {sum(r['seconds'] for r in results) / 60:.1f} min")
     return 0 if not failed and not unrecorded and not crashes and not stopping.is_set() else 1
 

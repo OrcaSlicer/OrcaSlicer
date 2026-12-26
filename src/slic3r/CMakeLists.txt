@@ -266,8 +266,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/EncodedFilament.cpp
     GUI/ExtraRenderers.cpp
     GUI/ExtraRenderers.hpp
-    GUI/ExtrusionCalibration.cpp
-    GUI/ExtrusionCalibration.hpp
     GUI/Field.cpp
     GUI/Field.hpp
     GUI/FileArchiveDialog.cpp
@@ -275,6 +273,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/format.hpp
     GUI/GCodeViewer.cpp
     GUI/GCodeViewer.hpp
+    GUI/GcodeConsoleDialog.cpp
+    GUI/GcodeConsoleDialog.hpp
     GUI/Gizmos/GizmoObjectManipulation.cpp
     GUI/Gizmos/GizmoObjectManipulation.hpp
     GUI/Gizmos/GLGizmoAssembly.cpp
@@ -421,6 +421,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/IMSlider.hpp
     GUI/DeviceErrorDialog.hpp
     GUI/DeviceErrorDialog.cpp
+    GUI/DeviceErrorText.hpp
     GUI/IMToolbar.cpp
     GUI/IMToolbar.hpp
     GUI/InstanceCheck.cpp
@@ -550,6 +551,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/OG_CustomCtrl.hpp
     GUI/OpenGLManager.cpp
     GUI/OpenGLManager.hpp
+    GUI/OPCPErrorCatalog.cpp
+    GUI/OPCPErrorCatalog.hpp
     GUI/OptionsGroup.cpp
     GUI/OptionsGroup.hpp
     GUI/OptionStateRegistry.hpp
@@ -586,6 +589,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
     GUI/PrinterCloudAuthDialog.hpp
+    GUI/Printer/OpcpFileTunnel.cpp
+    GUI/Printer/OpcpFileTunnel.hpp
     GUI/Printer/PrinterFileSystem.cpp
     GUI/Printer/PrinterFileSystem.h
     GUI/PrinterWebView.cpp
@@ -709,6 +714,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/WebMediaController.hpp
     GUI/WebMediaController.cpp
     GUI/Widgets/AMSControl.cpp
+    GUI/Widgets/AMSTopology.cpp
+    GUI/Widgets/AMSTopology.hpp
+    GUI/Widgets/AMSTopologyDialog.cpp
+    GUI/Widgets/AMSTopologyDialog.hpp
+    GUI/Widgets/AMSFocusMap.cpp
+    GUI/Widgets/AMSFocusMap.hpp
     GUI/Widgets/AMSControl.hpp
     GUI/Widgets/AMSItem.cpp
     GUI/Widgets/AMSItem.hpp
@@ -894,6 +905,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/CalibUtils.hpp
     Utils/CloudDeleteQueue.cpp
     Utils/CloudDeleteQueue.hpp
+    Utils/CloudPrinterConnection.cpp
+    Utils/CloudPrinterConnection.hpp
     Utils/ColorSpaceConvert.cpp
     Utils/ColorSpaceConvert.hpp
     Utils/CrealityCfs.cpp
@@ -926,6 +939,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/HexFile.hpp
     Utils/Http.cpp
     Utils/Http.hpp
+    Utils/AsyncWebsocket.cpp
+    Utils/AsyncWebsocket.hpp
     Utils/InstanceID.cpp
     Utils/InstanceID.hpp
     Utils/json_diff.cpp
@@ -941,8 +956,17 @@ set(SLIC3R_GUI_SOURCES
     Utils/ICameraSignalingChannel.hpp
     Utils/OrcaCloudServiceAgent.cpp
     Utils/OrcaCloudServiceAgent.hpp
+    Utils/OrcaCloudPrintError.hpp
+    Utils/OrcaMqttConnection.cpp
+    Utils/OrcaMqttConnection.hpp
+    Utils/OPCPCommands.cpp
+    Utils/OPCPCommands.hpp
     Utils/OrcaPrinterAgent.cpp
     Utils/OrcaPrinterAgent.hpp
+    Utils/PrinterSequenceIds.cpp
+    Utils/PrinterSequenceIds.hpp
+    Utils/OrcaCloudSignalingChannel.cpp
+    Utils/OrcaCloudSignalingChannel.hpp
     Utils/QidiPrinterAgent.cpp
     Utils/QidiPrinterAgent.hpp
     Utils/SnapmakerPrinterAgent.cpp
@@ -951,6 +975,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/MoonrakerPrinterAgent.hpp
     Utils/Moonraker.cpp
     Utils/Moonraker.hpp
+    Utils/MoonrakerOpcp.cpp
+    Utils/MoonrakerOpcp.hpp
     Utils/BBLCloudServiceAgent.cpp
     Utils/BBLCloudServiceAgent.hpp
     Utils/BBLPrinterAgent.cpp
@@ -997,7 +1023,14 @@ set(SLIC3R_GUI_SOURCES
     Utils/wxInspectorPlugins/CustomWidgetsPlugin.hpp
     Utils/wxInspectorPlugins/CustomWidgetsPlugin.cpp
     Utils/wxInspectorPlugins/Registration.hpp
+    Utils/PrinterCommLogger.hpp
 )
+
+# Developer tool: a redacted capture of all printer and cloud traffic. Off by default; the
+# call sites compile to nothing without it.
+if (ORCA_PRINTER_COMM_LOG)
+    list(APPEND SLIC3R_GUI_SOURCES Utils/PrinterCommLogger.cpp)
+endif ()
 
 # Design/CAD tab: parametric sketch UI, its gizmos, and the MCP server's Design commands.
 # All of it sits behind SLIC3R_CAD and links the CAD kernel in libslic3r.
@@ -1118,7 +1151,7 @@ target_include_directories(libslic3r_gui PRIVATE Utils ${CMAKE_CURRENT_BINARY_DI
 if (WIN32)
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/include)
     # d3d11, dwmapi and runtimeobject: MCP window captures through Windows Graphics Capture.
-    target_link_libraries(libslic3r_gui Advapi32 d3d11 dwmapi runtimeobject)
+    target_link_libraries(libslic3r_gui Advapi32 Crypt32 d3d11 dwmapi runtimeobject)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES})
@@ -1309,6 +1342,9 @@ endif ()
 
 # Add a definition so that we can tell we are compiling slic3r.
 target_compile_definitions(libslic3r_gui PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
+if (ORCA_PRINTER_COMM_LOG)
+    target_compile_definitions(libslic3r_gui PRIVATE ORCA_PRINTER_COMM_LOG)
+endif ()
 
 if (ORCA_BUILD_PYTHON_STUBGEN_MODULE)
     add_library(orca_stubgen MODULE

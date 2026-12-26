@@ -42,7 +42,7 @@ public:
     void ResetPAResult();
 
     /* calib history */
-    int RequestPAHistory(const PACalibExtruderInfo &calib_info);
+    int RequestPAHistory();
     CalibStatus GetPAHistoryStatus() const {return m_pa_table_status;}
     bool IsPAHistoryReady() const { return m_pa_table_status == CalibStatus::FINISHED;}
     void ResetPAHistory();
@@ -84,13 +84,6 @@ public:
     std::vector<PACalibResult>          GetPAResult() const {return m_pa_calib_results; }
     std::vector<FlowRatioCalibResult>   GetFlowRatioResult() const {return m_flow_ratio_results; }
 
-protected:
-    void ExtrusionCalibSetParse(const nlohmann::json &jj);
-    void ExtrusionCalibSelectParse(const nlohmann::json &jj);
-    void ExtrusionCalibGetTableParse(const nlohmann::json &jj);
-    void ExtrusionCalibGetResultParse(const nlohmann::json &jj);
-    void FlowrateGetResultParse(const nlohmann::json &jj);
-
 private:
     MachineObject* m_owner{nullptr};
 
@@ -116,13 +109,6 @@ private:
     // stash calibrating info
     float                       m_flow_ratio { 0.0 };
     bool                        m_calib_finished{false};
-
-public:
-    static void ParseCalibVersion(const nlohmann::json& j, DevCalib* system);
-
-    static void ParseSupportNewAutoCalib(int flag, DevCalib* system);
-
-    static void ParseV1_0(const nlohmann::json& print_json, DevCalib* system, bool key_field_only);
 };
 
 } // namespace Slic3r

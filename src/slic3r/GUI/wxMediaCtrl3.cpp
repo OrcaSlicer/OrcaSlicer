@@ -61,7 +61,8 @@ wxMediaCtrl3::~wxMediaCtrl3()
 {
     {
         std::unique_lock<std::mutex> lk(m_mutex);
-        m_url.reset(new wxURI);
+        m_thread_exit = true;
+        m_url.reset();
         m_generation.next();
         m_frame = wxImage(m_idle_image);
         m_cond.notify_all();
@@ -111,6 +112,18 @@ void wxMediaCtrl3::Stop()
     Refresh();
 }
 
+void wxMediaCtrl3::apply_frame_geometry(wxSize videoSize)
+{
+    // The reported size describes the frame before the turn.
+    if (!videoSize.IsFullySpecified())
+        m_video_size = m_frame.GetSize();
+    else if (m_orientation.rotation == 90 || m_orientation.rotation == 270)
+        m_video_size = wxSize(videoSize.y, videoSize.x);
+    else
+        m_video_size = videoSize;
+    adjust_frame_size(m_frame_size, m_video_size, GetSize());
+}
+
 void wxMediaCtrl3::SetExternalFrame(const wxImage& frame, wxSize videoSize)
 {
     if (!frame.IsOk())
@@ -119,9 +132,8 @@ void wxMediaCtrl3::SetExternalFrame(const wxImage& frame, wxSize videoSize)
         std::unique_lock<std::mutex> lk(m_mutex);
         if (!m_external)
             return;
-        m_frame = frame;
-        m_video_size = videoSize.IsFullySpecified() ? videoSize : frame.GetSize();
-        adjust_frame_size(m_frame_size, m_video_size, GetSize());
+        m_frame = m_orientation.is_identity() ? frame : orient_camera_frame(frame, frame.GetSize(), m_orientation);
+        apply_frame_geometry(videoSize);
     }
     CallAfter([this] { Refresh(); });
 }
@@ -135,9 +147,8 @@ void wxMediaCtrl3::SetExternalFrame(const wxBitmap& frame, wxSize videoSize)
         std::unique_lock<std::mutex> lk(m_mutex);
         if (!m_external)
             return;
-        m_frame = frame;
-        m_video_size = videoSize.IsFullySpecified() ? videoSize : frame.GetSize();
-        adjust_frame_size(m_frame_size, m_video_size, GetSize());
+        m_frame = wxBitmap(m_orientation.is_identity() ? frame : orient_camera_frame(frame.ConvertToImage(), frame.GetSize(), m_orientation));
+        apply_frame_geometry(videoSize);
     }
     CallAfter([this] { Refresh(); });
 }
@@ -197,6 +208,8 @@ void wxMediaCtrl3::SetOrientation(const Slic3r::CameraOrientation& orientation)
 {
     std::unique_lock<std::mutex> lk(m_mutex);
     m_orientation = orientation;
+    if (m_orientation.rotation != 90 && m_orientation.rotation != 180 && m_orientation.rotation != 270)
+        m_orientation.rotation = 0;
 }
 
 void wxMediaCtrl3::SetIdleImage(wxString const &image)
@@ -581,13 +594,19 @@ void wxMediaCtrl3::PlayThread()
     std::shared_ptr<wxURI> url;
     std::unique_lock<std::mutex> lk(m_mutex);
     while (true) {
-        m_cond.wait(lk, [this, &url] { return m_url != url; });
+        m_cond.wait(lk, [this, &url] { return m_thread_exit || m_url != url; });
+        if (m_thread_exit)
+            break;
         url = m_url;
         const int generation = m_generation.current();
         if (url == nullptr)
             continue;
-        if (!url->HasScheme())
-            break;
+        if (!url->HasScheme()) {
+            if (m_url == url)
+                m_error = 2;
+            NotifyStopped();
+            continue;
+        }
         const wxString scheme = url->GetScheme();
         const bool generic_ffmpeg = scheme.CmpNoCase("http") == 0 || scheme.CmpNoCase("https") == 0 ||
                                     scheme.CmpNoCase("rtsp") == 0 || scheme.CmpNoCase("rtsps") == 0;

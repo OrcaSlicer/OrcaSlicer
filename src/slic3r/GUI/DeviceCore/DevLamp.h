@@ -25,6 +25,14 @@ namespace Slic3r
         void SetChamberLight(LIGHT_EFFECT effect) { m_chamber_light = effect; }
         bool IsChamberLightOn() const { return m_chamber_light == LIGHT_EFFECT_ON || m_chamber_light == LIGHT_EFFECT_FLASHING; }
 
+        // Whether an OPCP printer's latest lights_report lists its chamber light, which the Device tab
+        // then offers to switch; false until a report lists it.
+        void SetChamberLightListed(bool listed) { m_chamber_light_listed = listed; }
+        bool IsChamberLightListed() const { return m_chamber_light_listed; }
+        // Whether that report lists chamber_light2, which the lamp switch then sets with chamber_light.
+        void SetChamberLight2Listed(bool listed) { m_chamber_light2_listed = listed; }
+        bool IsChamberLight2Listed() const { return m_chamber_light2_listed; }
+
         void SetLampCloseRecheck(bool enable) { m_lamp_close_recheck = enable;};
         bool HasLampCloseRecheck() const { return m_lamp_close_recheck; }
 
@@ -40,5 +48,7 @@ namespace Slic3r
 
         bool m_lamp_close_recheck = false;
         LIGHT_EFFECT m_chamber_light = LIGHT_EFFECT_UNKOWN;
+        bool m_chamber_light_listed = false;
+        bool m_chamber_light2_listed = false;
     };
 }

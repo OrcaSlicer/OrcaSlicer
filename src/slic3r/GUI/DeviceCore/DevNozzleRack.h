@@ -7,6 +7,9 @@
 #include "DevFirmware.h"
 
 #include <map>
+#include <optional>
+#include <string>
+#include <vector>
 
 // wx
 #include <string>
@@ -59,6 +62,43 @@ public:
         Rack_CALI_OK = 1,
     };
 
+    // One live physical rack position from canonical device.nozzle.racks[].positions[].
+    struct OpcpRackPosition
+    {
+        int                  id = -1;
+        bool                 occupied = false;
+        std::optional<int>   nozzle_id; // canonical device.nozzle.info id when identified
+        std::optional<bool>  connected; // electrical continuity, distinct from occupancy
+    };
+
+    // One live physical rack from canonical device.nozzle.racks[].
+    struct OpcpRackState
+    {
+        std::string                          id;
+        std::string                          kind; // canonical topology kind: shared/direct when known
+        bool                                 direct = false;
+        RackPos                              position = RACK_POS_UNKNOWN;
+        RackStatus                           status = RACK_STATUS_UNKNOWN;
+        RackCaliStatus                       cali_status = Rack_CALI_UNKNOWN;
+        std::map<int, OpcpRackPosition>      positions;
+        std::map<int, DevNozzle>             nozzles; // by rack position id, legacy/UI parity
+    };
+
+    // One physical position from canonical capabilities.topology.nozzle_racks[].
+    struct TopologyRackPosition
+    {
+        int              id = -1;
+        std::vector<int> tools; // tool indices the position can serve
+    };
+
+    // One static rack from canonical capabilities.topology.nozzle_racks[].
+    struct TopologyRack
+    {
+        std::string                            id;
+        bool                                   direct = false;
+        std::map<int, TopologyRackPosition>    positions;
+    };
+
 public:
     DevNozzleRack(DevNozzleSystem* nozzle_system);
     ~DevNozzleRack() = default;
@@ -69,6 +109,7 @@ public:
     // Each rack hotend is fed by its own AMS slot (P3C), so the slot also picks the hotend.
     bool IsDirectConnectedRack() const;
     void SetSupported(bool supported) { m_is_supported = supported; }
+    void SetDirectConnected(bool direct) { m_direct_connected = direct; }
 
     // getters
     DevNozzleSystem* GetNozzleSystem() const { return m_nozzle_system; }
@@ -76,6 +117,15 @@ public:
     RackPos     GetPosition() const { return m_position; }
     RackStatus  GetStatus() const { return m_status; }
     RackCaliStatus GetCaliStatus() const { return m_cali_status;}
+
+    // The complete canonical live racks and static topology racks, by id, so printers with more
+    // than one rack or position keep all of them; the single-rack getters reflect the first
+    // reported rack for existing UI.
+    const std::map<std::string, OpcpRackState>& GetOpcpRacks() const { return m_opcp_racks; }
+    const OpcpRackState* FindOpcpRack(const std::string& id) const;
+    const std::map<std::string, TopologyRack>& GetTopologyRacks() const { return m_topology_racks; }
+    const TopologyRack* FindTopologyRack(const std::string& id) const;
+    std::optional<DevNozzle> GetOpcpRackNozzle(const std::string& rack_id, int position_id) const;
 
     int      GetTotalRackNozzleCount() const; // one per external spool for a direct-connected rack, 0 until they are reported
 
@@ -107,7 +157,14 @@ public:
     void  ClearRackNozzles() { m_rack_nozzles.clear(); }
 
 public:
-    void ParseRackInfo(const nlohmann::json& rack_info);
+    // Live rack state from device.nozzle.racks[], which OPCP does not define.
+    void ParseOpcp(const nlohmann::json& nozzle_json);
+    // Static physical racks from capabilities.topology.nozzle_racks[].
+    void ParseOpcpTopology(const nlohmann::json& topology);
+    // Shows the canonical rack position nozzles decoded from device.nozzle.info, per rack id.
+    void SetOpcpRackNozzles(const std::map<std::string, std::map<int, DevNozzle>>& nozzles);
+    // Clears the live rack state (not the manifest topology).
+    void ClearOpcpState();
 
     void CtrlRackPosMove(RackPos new_pos) const;
     void CtrlRackPosGoHome() const;
@@ -127,8 +184,6 @@ public:
     bool CtrlCanUpdateAll() const;
 
 private:
-    void ParseRackInfoV1_0(const nlohmann::json& rack_info);
-
     int CtrlRackUpgrade(const std::string& module_str) const;
 
     bool CheckRackMoveWarningDlg() const;
@@ -137,13 +192,17 @@ private:
     DevNozzleSystem* m_nozzle_system = nullptr;
 
     bool m_is_supported = false; // Indicates if the nozzle rack is supported by the printer
-    int m_rack_type = -1; // From "info2"; -1 until the printer reports it
+    bool m_direct_connected = false; // From canonical topology nozzle_racks[].kind == direct
     RackPos m_position = RACK_POS_UNKNOWN;
     RackStatus m_status = RACK_STATUS_UNKNOWN;
     RackCaliStatus m_cali_status = Rack_CALI_UNKNOWN;
+    std::string m_primary_opcp_rack_id;
     int m_rack_cali_detail_bits = 0; // holder.info2 as reported
 
-    std::map<int, DevNozzle> m_rack_nozzles; // Map of nozzle ID to DevNozzle objects
+    std::map<std::string, OpcpRackState> m_opcp_racks;
+    std::map<std::string, TopologyRack>  m_topology_racks;
+
+    std::map<int, DevNozzle> m_rack_nozzles; // Map of position id to DevNozzle objects for the primary rack
     std::map<int, DevFirmwareVersionInfo> m_rack_nozzles_firmware;
 };
 };

@@ -26,19 +26,23 @@
 #include <functional>
 #include <deque>
 
+namespace Slic3r { namespace GUI { class OpcpFileTunnel; } }
+
 wxDECLARE_EVENT(EVT_STATUS_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MODE_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_FILE_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SELECT_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_THUMBNAIL, wxCommandEvent);
 wxDECLARE_EVENT(EVT_DOWNLOAD, wxCommandEvent);
-wxDECLARE_EVENT(EVT_RAMDOWNLOAD, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MEDIA_ABILITY_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPLOADING, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPLOAD_CHANGED, wxCommandEvent);
 
 class PrinterFileSystem : public wxEvtHandler, public boost::enable_shared_from_this<PrinterFileSystem>, BambuLib
 {
+    // Answers this protocol for an OPCP printer.
+    friend class Slic3r::GUI::OpcpFileTunnel;
+
     static const int CTRL_TYPE     = 0x3001;
 
     enum {
@@ -79,6 +83,7 @@ public:
         MD5_COMPARE_ERR          = 23,
         FILE_RENAME_ERR          = 24,
         SEND_ERR                 = 25,
+        PRINTER_UPDATE_REQUIRED  = 26,
     };
 
 
@@ -159,6 +164,8 @@ public:
         std::shared_ptr<Download> download;
         std::string local_path;
         std::map<std::string, std::string> metadata;
+        // A directory of an OPCP printer's model listing, which opens instead of printing or downloading.
+        bool        is_dir = false;
 
         bool IsSelect() const { return flags & FF_SELECT; }
         bool IsDownload() const { return flags & FF_DOWNLOAD; }
@@ -166,7 +173,8 @@ public:
         std::string Title() const;
         std::string Metadata(std::string const &key, std::string const &dflt) const;
 
-        friend bool operator<(File const & l, File const & r) { return l.time > r.time; }
+        // Directories first, then the most recent files.
+        friend bool operator<(File const & l, File const & r) { return l.is_dir != r.is_dir ? l.is_dir : l.time > r.time; }
     };
 
     struct UploadFile
@@ -194,17 +202,6 @@ public:
 
     void DownloadFiles(size_t index, std::string const &path);
 
-    void GetPickImage(int id, const std::string &local_path, const std::string &path);
-
-    void GetPickImages(const std::vector<std::string> &local_paths, const std::vector<std::string> &targetpaths);
-
-
-    void DownloadRamFile(int index, const std::string &local_path, const std::string &param);
-
-    void SendExistedFile();
-
-    void SendConnectFail();
-
     void DownloadCheckFiles(std::string const &path);
 
     bool DownloadCheckFile(size_t index);
@@ -230,6 +227,23 @@ public:
     File const &GetFile(size_t index);
 
     File const &GetFile(size_t index, bool &select);
+
+    // Whether the Storage tab offers to print `file`. An OPCP printer prints only G-code, plain or in a
+    // sliced .gcode.3mf (OPCP 07, File types); another printer prints every model file it lists.
+    bool IsPrintable(File const &file) const { return !m_opcp || IsOpcpPrintableName(file.name); }
+    static bool IsOpcpPrintableName(std::string const &name);
+
+    // Whether the printer left files out of the latest list (OPCP 07, Listing a directory).
+    bool IsListTruncated() const { return m_list_truncated; }
+
+    // The directory of an OPCP printer's `gcodes` root that the model listing shows, relative to the
+    // root: "" for the root itself. Entering another lists it at once.
+    std::string const &GetDirectory() const { return m_directory; }
+    void EnterDirectory(std::string const &path);
+    // The directory that holds `path`, "" for one at the top of the root.
+    static std::string ParentDirectory(std::string const &path);
+    // `name` inside the directory `directory`.
+    static std::string JoinPath(std::string const &directory, std::string const &name);
 
     enum Status {
         Initializing,
@@ -277,6 +291,8 @@ private:
     static bool ParseThumbnail(File &file);
 
     static bool ParseThumbnail(File &file, std::istream &is);
+
+    static bool ParseMetadata(File &file);
 
     void UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>> files, int type);
 
@@ -387,12 +403,13 @@ private:
     size_t m_lock_end   = 0;
     int m_task_flags = 0;
 
-    std::vector<bool> m_download_states;
 
 private:
     struct Session
     {
         Bambu_Tunnel tunnel = nullptr;
+        // The calls that opened `tunnel`: Bambu's library, or OpcpFileTunnel's for an OPCP printer.
+        BambuLib const * lib = nullptr;
         PrinterFileSystem * owner;
     };
     Session m_session;
@@ -409,6 +426,9 @@ private:
     boost::thread m_recv_thread;
     Status m_status;
     int m_last_error = 0;
+    bool m_opcp = false;
+    bool m_list_truncated = false;
+    std::string m_directory;
 
     MediaAbilityList m_media_ability_list;
     std::map<boost::uint32_t, callback_t3>  m_produce_message_cb_map;

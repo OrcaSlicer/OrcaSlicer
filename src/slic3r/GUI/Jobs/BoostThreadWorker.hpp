@@ -140,7 +140,9 @@ public:
     ProgressIndicator * get_pri() { return m_progress.get(); }
     const ProgressIndicator * get_pri() const  { return m_progress.get(); }
 
-    // The progress indicator updates the GUI and must only be called on the main thread.
+    // The worker thread calls these two, and the progress indicator is made of windows, which only
+    // the main thread may touch: macOS does not draw what another thread changes. They take the
+    // queue of the status updates, so the main thread applies all of them in the order they were made.
     void clear_percent() override
     {
         if (m_progress) {

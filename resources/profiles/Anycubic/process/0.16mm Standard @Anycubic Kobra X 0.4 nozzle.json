@@ -254,7 +254,6 @@
 	"support_type": "tree(auto)",
 	"thick_bridges": "0",
 	"thick_internal_bridges": "0",
-	"timelapse_type": "0",
 	"top_bottom_infill_wall_overlap": "15%",
 	"top_shell_layers": "6",
 	"top_shell_thickness": "1",

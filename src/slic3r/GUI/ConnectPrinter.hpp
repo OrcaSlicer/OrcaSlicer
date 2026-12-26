@@ -20,6 +20,7 @@
 #include <wx/statbmp.h>
 #include "Widgets/Button.hpp"
 #include "Widgets/TextInput.hpp"
+#include "Widgets/Label.hpp"
 #include "DeviceManager.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -29,6 +30,9 @@ private:
 protected:
     wxStaticText *  m_staticText_connection_code;
     TextInput *     m_textCtrl_code;
+    TextInput *     m_input_cafile;
+    Button *        m_button_cafile;
+    Label *         m_cafile_hint;
     Button *        m_button_confirm;
     wxStaticText*   m_staticText_hints;
     wxStaticBitmap* m_bitmap_diagram;
@@ -53,6 +57,7 @@ public:
     void on_input_enter(wxCommandEvent& evt);
     void on_button_confirm(wxCommandEvent &event);
     void on_dpi_changed(const wxRect &suggested_rect) override;
+    bool is_bbl_agent() const;
 };
 }} // namespace Slic3r::GUI
 

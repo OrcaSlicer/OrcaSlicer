@@ -50,13 +50,16 @@ public:
     static void stop_print_worker();
 
     static CalibMode get_calib_mode_by_name(const std::string name, int &cali_stage);
+    // A calibration print cannot take a smooth timelapse, which needs a prime tower: it takes a traditional one
+    // instead. A traditional or disabled timelapse is kept.
+    static void avoid_smooth_timelapse(DynamicPrintConfig &print_config);
 
     static void calib_PA(const X1CCalibInfos& calib_infos, int mode, wxString& error_message);
 
     static void emit_get_PA_calib_results(float nozzle_diameter);
     static bool get_PA_calib_results(std::vector<PACalibResult> &pa_calib_results);
 
-    static void emit_get_PA_calib_infos(const PACalibExtruderInfo &cali_info);
+    static void emit_get_PA_calib_infos();
     static bool get_PA_calib_tab(std::vector<PACalibResult> &pa_calib_infos);
 
     static void set_PA_calib_result(const std::vector<PACalibResult>& pa_calib_values, bool is_auto_cali);
@@ -96,13 +99,19 @@ public:
     static bool check_printable_status_before_cali(const MachineObject *obj, const CalibInfo &cali_info, wxString &error_message);
     static bool check_printable_status_before_cali(const MachineObject *obj, const std::vector<CalibInfo> &cali_infos, wxString &error_message);
 
+    // The slot mapping a calibration print sends, one entry per calibrated filament in order. A
+    // Bambu printer takes each slot's {ams_id, slot_id}. An OPCP start also names the tool that
+    // prints each filament, and carries no mapping to a printer that reports no box, where the tool
+    // numbers decide (OPCP 06, Per-print filament mapping).
+    static std::string calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos);
+
 private:
     static bool process_and_store_3mf(Model* model, const DynamicPrintConfig& full_config, const Calib_Params& params, wxString& error_message);
     static void send_to_print(const CalibInfo &calib_info, wxString& error_message, int flow_ratio_mode = 0); // 0: none  1: coarse  2: fine
     static void send_to_print(const std::vector<CalibInfo> &calib_infos, wxString &error_message, int flow_ratio_mode = 0); // 0: none  1: coarse  2: fine
 };
 
-extern void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, int &slot_id, int &tray_id);
+extern void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, int &slot_id);
 
 extern void get_default_k_n_value(const std::string &filament_id, float &k, float &n);
 extern wxString get_nozzle_volume_type_name(NozzleVolumeType type);

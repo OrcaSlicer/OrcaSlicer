@@ -432,7 +432,8 @@ struct SelectorChoices
 std::optional<SelectorChoices> selector_choices(wxWindow* w);
 
 // Rows of the lists widget_list reads: wxDataViewCtrl (every row, collapsed branches too), wxListBox and
-// wxCheckListBox, wxListCtrl, Orca's DropDown, wxGrid (read-only) and the Design tab's DesignRowList.
+// wxCheckListBox, wxListCtrl, Orca's DropDown, wxGrid (read-only), the Design tab's DesignRowList, the
+// Storage tab's cards (ImageGrid) and the steps of a step indicator (read-only, the current one noted).
 // Empty for other windows. With a `limit`, only shown rows are read (a tree's collapsed branches are
 // skipped), and at most `limit` of them: what a summary of the list costs, whatever its size.
 std::vector<ListRow> list_rows(wxWindow* list, std::size_t limit = std::numeric_limits<std::size_t>::max());
@@ -447,7 +448,8 @@ std::vector<std::pair<wxWindow*, ListRow>> find_rows(const std::vector<wxWindow*
 // the click would select it, with one wxEVT_DATAVIEW_SELECTION_CHANGED for it, while the pointer is
 // held over the cell for code that reads where it is; a double click activates it and a right click
 // sends its context menu event. A list box row is selected, a drop-down row picked, a table row's cell
-// made current, a Design list row clicked at its cell. Throws ToolFailure.
+// made current, a Design list row clicked at its cell, a Storage card or its button `column` pressed.
+// Throws ToolFailure.
 nlohmann::json click_row(wxWindow& list, const ListRow& row, const std::string& column, const ClickOptions& options);
 // Ticks or clears a row's checkbox cell as a person's click on it does. Throws ToolFailure.
 nlohmann::json input_row(wxWindow& list, const ListRow& row, const std::string& column, const nlohmann::json& value);

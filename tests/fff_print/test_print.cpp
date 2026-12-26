@@ -83,7 +83,7 @@
 using namespace Slic3r;
 using namespace Slic3r::Test;
 
-TEST_CASE("Timelapse g-code is emitted once per layer for Bambu and non-Bambu printers", "[Print][Regression]")
+TEST_CASE("Timelapse g-code is emitted once per layer for Bambu and non-Bambu printers and not at all with the timelapse disabled", "[Print][Regression]")
 {
     struct PrinterCase {
         std::string name;
@@ -99,7 +99,8 @@ TEST_CASE("Timelapse g-code is emitted once per layer for Bambu and non-Bambu pr
         { "Bambu CoreXY",      "corexy",   true },
         { "Bambu i3",          "i3",       true },
     }));
-    INFO("printer: " << printer.name);
+    const bool disabled = GENERATE(false, true);
+    INFO("printer: " << printer.name << (disabled ? ", timelapse disabled" : ", traditional timelapse"));
 
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
@@ -108,6 +109,7 @@ TEST_CASE("Timelapse g-code is emitted once per layer for Bambu and non-Bambu pr
         { "layer_height",                0.2 },
         { "printer_structure",           printer.structure },
         { "spiral_mode",                 false },
+        { "timelapse_type",              disabled ? "-1" : "0" },
         { "time_lapse_gcode",            "TIMELAPSE_TAKE_FRAME" },
     });
     Print print;
@@ -128,7 +130,7 @@ TEST_CASE("Timelapse g-code is emitted once per layer for Bambu and non-Bambu pr
 
     const size_t layer_changes = count("\n;TEST_LAYER_CHANGE\n");
     REQUIRE(layer_changes > 0);
-    CHECK(count("\nTIMELAPSE_TAKE_FRAME\n") == layer_changes);
+    CHECK(count("\nTIMELAPSE_TAKE_FRAME\n") == (disabled ? 0 : layer_changes));
 }
 
 SCENARIO("Changing the number of solid shell layers does not make all surfaces internal", "[Print]") {
@@ -555,10 +557,12 @@ TEST_CASE("Legacy excluded areas retain object placement validation", "[Print][E
 TEST_CASE("Print validation checks every nozzle used by a multimaterial object", "[Print][ExclusionVolume][MultiNozzle]")
 {
     const std::string colliding = "0..256;-100x-100,300x-100,300x300,-100x300";
-    const DynamicPrintConfig config = dual_extruder_exclusion_config(
+    DynamicPrintConfig config = dual_extruder_exclusion_config(
         BedExcludeVolumeMode::PerExtruder, {"", colliding}, {1, 2});
+    config.set_key_value("filament_diameter", new ConfigOptionFloats{1.75, 1.75});
 
     const StringObjectException error = validate_multimaterial_cube(config);
+    INFO(error.string);
     CHECK(error.string.find("extruder 2") != std::string::npos);
 }
 

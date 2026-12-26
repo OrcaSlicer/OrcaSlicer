@@ -28,6 +28,7 @@ namespace Slic3r
 {
 
 class MachineObject;
+class PresetBundle;
 
 /// Toolhead component type (extruder / nozzle / hotend)
 enum class ToolHeadComponent {
@@ -63,10 +64,27 @@ public:
     /*printer*/
     // info
     static std::map<std::string, std::string> get_all_model_id_with_name();
+    // Installed vendor models are the model registry. Matching an advertised id or name against
+    // it is a map lookup, with no GUI access and no per-event resource parsing.
+    struct PrinterModelIdentity
+    {
+        std::string              canonical_id;
+        std::vector<std::string> aliases;
+        // Installed preset vendor that owns this model. Empty when unknown.
+        std::string              vendor_id;
+    };
+    static void set_installed_printer_models(std::vector<PrinterModelIdentity> models);
+    static void set_installed_printer_models(const PresetBundle& preset_bundle);
+    static std::string resolve_printer_model_id(const std::string& reported_id);
+    // The installed preset vendor that owns `model_id`, resolved through the same model
+    // registry. Empty when the model is missing, unrecognized, or claimed by more than one
+    // vendor, so a caller never attributes a model to an ambiguous vendor.
+    static std::string resolve_printer_vendor_id(const std::string& model_id);
     // A printer agent may not know the physical model. Keep that case optional so
     // model compatibility checks do not turn missing identity into a hard error.
-    static bool is_printer_model_compatible(const std::string& source_model, MachineObject& machine);
-    static bool is_optional_printer_model_id(const std::string& model_id) { return model_id.empty(); }
+    static bool is_printer_model_compatible(const std::string& source_model, const MachineObject& machine);
+    // Missing or unrecognized identity is optional: warn, do not block.
+    static bool is_optional_printer_model_id(const std::string& model_id) { return resolve_printer_model_id(model_id).empty(); }
     static std::string get_printer_type(const std::string& type_str) { return get_value_from_config<std::string>(type_str, "printer_type"); }
     static std::string get_printer_display_name(const std::string& type_str) { return get_value_from_config<std::string>(type_str, "display_name"); }
     static std::string get_printer_series_str(std::string type_str) { return get_value_from_config<std::string>(type_str, "printer_series"); }
@@ -176,39 +194,6 @@ public:
         }
 
         return T();
-    }
-
-    static nlohmann::json get_json_from_config(const std::string& type_str, const std::string& key1, const std::string& key2 = std::string())
-    {
-        std::string config_file = m_resource_file_path + "/printers/" + type_str + ".json";
-        boost::nowide::ifstream json_file(config_file.c_str());
-        try
-        {
-            nlohmann::json jj;
-            if (json_file.is_open())
-            {
-                json_file >> jj;
-                if (jj.contains("00.00.00.00"))
-                {
-                    nlohmann::json const& printer = jj["00.00.00.00"];
-                    if (printer.contains(key1))
-                    {
-                        nlohmann::json const& key1_item = printer[key1];
-                        if (key2.empty())
-                        {
-                            return key1_item;
-                        }
-
-                        if (key1_item.contains(key2))
-                        {
-                            return key1_item[key2];
-                        }
-                    }
-                }
-            }
-        }
-        catch (...) { assert(0 && "get_json_from_config failed"); BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " failed"; }// there are file errors
-        return nlohmann::json();
     }
 
 private:

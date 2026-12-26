@@ -24,10 +24,7 @@ public: // getter
 
 public:
     // setter
-    void ParseChamber(const nlohmann::json &print_json);
-
-    void ParseChamberV1_0(const nlohmann::json& print_json);
-    void ParseChamberV2_0(const nlohmann::json& print_json);
+    void ParseOpcp(const nlohmann::json &print_json);
 
     // control
     int CtrlSetChamberTemp(int temp);

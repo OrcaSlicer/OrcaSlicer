@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <math.h>
@@ -1059,6 +1060,7 @@ WipeTower2::WipeTower2(const PrintConfig& config, const PrintRegionConfig& defau
     m_bridging(float(config.wipe_tower_bridging)),
     m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(config)),
     m_sparse_layers_combined(wipe_tower_sparse_layers_combined(config)),
+    m_enable_timelapse_print(config.timelapse_type.value == TimelapseType::tlSmooth),
     m_gcode_flavor(config.gcode_flavor),
     m_use_firmware_retraction(config.use_firmware_retraction.value),
     m_travel_speed(config.travel_speed.get_at(get_extruder_index(config, (unsigned int)initial_tool))),
@@ -2102,8 +2104,56 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer()
                       ";------------------\n\n\n\n\n\n\n");
     }
 
-    const float spacing = m_perimeter_width - m_layer_height*float(1.-M_PI_4);
-    feedrate = first_layer ? m_first_layer_speed * 60.f : std::min(m_wipe_tower_max_purge_speed * 60.f, m_perimeter_speed * 60.f);
+    if (! m_enable_timelapse_print) {
+        extrude_outer_wall(writer, first_layer);
+    } else {
+        // Smooth timelapse printed the wall first (timelapse_wall()): wipe along the sparse section's inner
+        // perimeter instead.
+        const Vec2f corners[] = { fill_box.ld, fill_box.rd, fill_box.ru, fill_box.lu };
+        const Vec2f pos       = writer.pos();
+        const Vec2f target    = *std::min_element(std::begin(corners), std::end(corners), [&pos](const Vec2f &a, const Vec2f &b) {
+            return (a - pos).squaredNorm() < (b - pos).squaredNorm();
+        });
+        writer.add_wipe_point(pos).add_wipe_point(target);
+    }
+
+    // Ask our writer about how much material was consumed.
+    // Skip this in case the layer is sparse and config option to not print sparse layers is enabled.
+    // A folded layer prints nothing, so it consumes nothing and adds no height of its own.
+    const bool combined_away = m_layer_info != m_plan.end() && m_layer_info->combined_away;
+    if ((! m_sparse_layers_skipped || toolchanges_on_layer || first_layer) && ! combined_away) {
+        if (m_current_tool < m_used_filament_length.size())
+            m_used_filament_length[m_current_tool] += writer.get_and_reset_used_filament_length();
+        m_current_height += m_layer_info->height;
+    }
+
+    return construct_tcr(writer, false, old_tool, true, false);
+}
+
+WipeTower::ToolChangeResult WipeTower2::timelapse_wall()
+{
+    WipeTowerWriter2 writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting, m_bbl_tags);
+    writer.set_extrusion_flow(m_extrusion_flow)
+        .set_z(m_z_pos)
+        .set_initial_tool(m_current_tool)
+        .set_y_shift(m_y_shift - (m_current_shape == SHAPE_REVERSED ? m_layer_info->toolchanges_depth() : 0.f));
+    // Start at the wall's corner on the side the layer's infill starts from, as finish_layer() does.
+    writer.set_initial_position(Vec2f(m_left_to_right ? m_wipe_tower_width : 0.f, m_layer_info->depth + m_perimeter_width),
+                                m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);
+
+    // Smooth timelapse never skips sparse layers (wipe_tower_sparse_layers_skipped()), so the first
+    // planned layer is the only one finish_layer() prints as a first layer.
+    extrude_outer_wall(writer, is_first_layer());
+
+    if (m_current_tool < m_used_filament_length.size())
+        m_used_filament_length[m_current_tool] += writer.get_and_reset_used_filament_length();
+    return construct_tcr(writer, false, m_current_tool, true, false);
+}
+
+void WipeTower2::extrude_outer_wall(WipeTowerWriter2 &writer, bool first_layer)
+{
+    const float spacing  = m_perimeter_width - m_layer_height*float(1.-M_PI_4);
+    const float feedrate = first_layer ? m_first_layer_speed * 60.f : std::min(m_wipe_tower_max_purge_speed * 60.f, m_perimeter_speed * 60.f);
 
     Polygon poly;
     if (m_wall_type == (int)wtwCone) {
@@ -2153,18 +2203,6 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer()
     int i = poly.closest_point_index(Point::new_scale(writer.x(), writer.y()));
     writer.add_wipe_point(writer.pos());
     writer.add_wipe_point(unscale(poly.points[i==0 ? int(poly.points.size())-1 : i-1]).cast<float>());
-
-    // Ask our writer about how much material was consumed.
-    // Skip this in case the layer is sparse and config option to not print sparse layers is enabled.
-    // A folded layer prints nothing, so it consumes nothing and adds no height of its own.
-    const bool combined_away = m_layer_info != m_plan.end() && m_layer_info->combined_away;
-    if ((! m_sparse_layers_skipped || toolchanges_on_layer || first_layer) && ! combined_away) {
-        if (m_current_tool < m_used_filament_length.size())
-            m_used_filament_length[m_current_tool] += writer.get_and_reset_used_filament_length();
-        m_current_height += m_layer_info->height;
-    }
-
-    return construct_tcr(writer, false, old_tool, true, false);
 }
 
 // Static method to get the radius and x-scaling of the stabilizing cone base.
@@ -2354,6 +2392,21 @@ void WipeTower2::plan_tower()
 				m_plan[i].depth = this_layer_depth;
 		}
 	}
+
+    // Smooth timelapse wipes the nozzle on the tower after every frame, so the tower keeps its full
+    // depth up to the last layer, as WipeTower's does. One that purges nothing still needs a body: the
+    // depth it needs to stand at its height, square with a rib wall, as WipeTowerEstimate sizes it.
+    if (m_enable_timelapse_print) {
+        float depth = m_wipe_tower_depth - m_perimeter_width;
+        if (depth < WT_EPSILON) {
+            depth = WipeTower::get_limit_depth_by_height(m_wipe_tower_height);
+            if (m_wall_type == (int)wtwRib)
+                m_wipe_tower_width = depth;
+        }
+        for (WipeTowerInfo &layer : m_plan)
+            layer.depth = depth;
+        m_wipe_tower_depth = depth + m_perimeter_width;
+    }
 }
 
 void WipeTower2::save_on_last_wipe()
@@ -2576,6 +2629,11 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> 
         if (m_layer_info->depth < m_wipe_tower_depth - m_perimeter_width)
 			m_y_shift = (m_wipe_tower_depth-m_layer_info->depth-m_perimeter_width)/2.f;
 
+        // Smooth timelapse: the layer's first result is its outer wall, printed before any toolchange.
+        WipeTower::ToolChangeResult wall_tcr;
+        if (m_enable_timelapse_print)
+            wall_tcr = timelapse_wall();
+
         int idx = first_toolchange_to_nonsoluble_nonsupport(layer.tool_changes);
         WipeTower::ToolChangeResult finish_layer_tcr;
 
@@ -2604,6 +2662,9 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> 
             else
                 layer_result[idx] = merge_tcr(layer_result[idx], finish_layer_tcr, m_filpar, m_use_firmware_retraction);
         }
+
+        if (m_enable_timelapse_print)
+            layer_result.insert(layer_result.begin(), std::move(wall_tcr));
 
         if (layer.combined_away)
             for (WipeTower::ToolChangeResult &tcr : layer_result)

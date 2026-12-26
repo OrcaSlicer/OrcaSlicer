@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <cassert>
 #include "libslic3r/calib.hpp"
+#include <wx/app.h>
 #include <wx/string.h>
 #include "libslic3r/CommonDefs.hpp"
 #include <cstdlib>
@@ -247,8 +248,7 @@ static int get_physical_extruder_idx(std::vector<int> physical_extruder_maps, in
 }
 
 // Ported from Bambu Studio CalibUtils::build_filament_ams_list: calibration keys every slot by its tray id
-// (GetTrayIdByAmsSlotId), so rack AMS slots (28+slot / 37+slot) neither clash nor drop out the way the
-// Sidebar's extruder + ams_id * 4 + slot_id keys do.
+// (GetTrayIdByAmsSlotId).
 std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObject* obj)
 {
     std::map<int, DynamicPrintConfig> filament_ams_list;
@@ -262,7 +262,9 @@ std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObj
         }
     }
 
-    auto build_tray_config = [](DevAmsTray const &tray, std::string const &name, std::string ams_id, std::string slot_id) {
+    const bool is_bbl_vendor = wxTheApp != nullptr && wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
+
+    auto build_tray_config = [is_bbl_vendor](DevAmsTray const &tray, std::string const &name, std::string ams_id, std::string slot_id) {
         DynamicPrintConfig tray_config;
         tray_config.set_key_value("filament_id", new ConfigOptionStrings{tray.setting_id});
         tray_config.set_key_value("tag_uid", new ConfigOptionStrings{tray.tag_uid});
@@ -273,8 +275,7 @@ std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObj
         tray_config.set_key_value("filament_colour", new ConfigOptionStrings{into_u8(wxColour("#" + tray.color).GetAsString(wxC2S_HTML_SYNTAX))});
         tray_config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
         tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
-        tray_config.set_key_value("filament_exist", new ConfigOptionBools{tray.is_exists});
-        tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{tray.is_slot_placeholder});
+        tray.write_sync_flags(tray_config, is_bbl_vendor);
         std::optional<FilamentBaseInfo> info;
         if (wxGetApp().preset_bundle) {
             info = wxGetApp().preset_bundle->get_filament_by_filament_id(tray.setting_id);
@@ -320,30 +321,22 @@ std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObj
     }
     return filament_ams_list;
 }
-void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, int &slot_id, int &tray_id)
+void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, int &slot_id)
 {
     assert(obj);
     if (!obj)
         return;
 
-    if (in_tray_id == VIRTUAL_TRAY_MAIN_ID || in_tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
+    if (obj->is_opcp_spool_holder(in_tray_id)) {
+        // Every tool's spool holder, 255 down to 256 - the tool count, is an external slot,
+        // named by its own id (OPCP 06, Slot identity).
         ams_id  = in_tray_id;
         slot_id = 0;
-        tray_id = ams_id;
-        if (!obj->is_enable_np)
-            tray_id = VIRTUAL_TRAY_DEPUTY_ID;
     } else {
-        // decode through the printer's tray map, as Bambu Studio: rack AMS trays are 28+slot / 37+slot
-        auto tray_ams_slot_map = obj->GetFilaSystem()->GetTrayIndexMap();
-        auto it = tray_ams_slot_map.find(in_tray_id);
-        if (it != tray_ams_slot_map.end()) {
-            ams_id  = it->second.first;
-            slot_id = it->second.second;
-        } else {
-            ams_id  = in_tray_id / 4;
-            slot_id = in_tray_id % 4;
-        }
-        tray_id = in_tray_id;
+        // A box slot is keyed by its pair, (ams_id << 8) | slot_id, so the lanes of a unit of
+        // any width stay apart (OPCP 06, Slot identity).
+        ams_id  = in_tray_id >> 8;
+        slot_id = in_tray_id & 0xFF;
     }
 }
 
@@ -493,6 +486,12 @@ static void init_multi_extruder_params_for_cali(DynamicPrintConfig& config, cons
 
 }
 
+
+void CalibUtils::avoid_smooth_timelapse(DynamicPrintConfig &print_config)
+{
+    if (print_config.opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlSmooth)
+        print_config.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+}
 
 CalibMode CalibUtils::get_calib_mode_by_name(const std::string name, int& cali_stage)
 {
@@ -704,7 +703,7 @@ bool CalibUtils::get_PA_calib_results(std::vector<PACalibResult>& pa_calib_resul
     return pa_calib_results.size() > 0;
 }
 
-void CalibUtils::emit_get_PA_calib_infos(const PACalibExtruderInfo &cali_info)
+void CalibUtils::emit_get_PA_calib_infos()
 {
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev)
@@ -714,7 +713,7 @@ void CalibUtils::emit_get_PA_calib_infos(const PACalibExtruderInfo &cali_info)
     if (obj_ == nullptr)
         return;
 
-    obj_->command_get_pa_calibration_tab(cali_info);
+    obj_->command_get_opcp_pa_table();
 }
 
 bool CalibUtils::get_PA_calib_tab(std::vector<PACalibResult> &pa_calib_infos)
@@ -1376,7 +1375,7 @@ void CalibUtils::calib_max_vol_speed(const CalibInfo &calib_info, wxString &erro
     filament_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(calib_info.bed_type));
 
     print_config.set_key_value("enable_overhang_speed", new ConfigOptionBoolsNullable({false}));
-    print_config.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    avoid_smooth_timelapse(print_config);
     print_config.set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
     print_config.set_key_value("top_shell_layers", new ConfigOptionInt(0));
@@ -1451,7 +1450,7 @@ void CalibUtils::calib_VFA(const CalibInfo &calib_info, wxString &error_message)
     filament_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(calib_info.bed_type));
 
     print_config.set_key_value("enable_overhang_speed", new ConfigOptionBoolsNullable({false}));
-    print_config.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    avoid_smooth_timelapse(print_config);
     print_config.set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config.set_key_value("detect_thin_wall", new ConfigOptionBool(false));
     print_config.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
@@ -1922,6 +1921,26 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
     return true;
 }
 
+std::string CalibUtils::calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos)
+{
+    if (!obj->printer_uses_filament_mapping()) {
+        std::string mapping = "[";
+        for (size_t i = 0; i < calib_infos.size(); ++i) {
+            mapping += "{\"ams_id\":" + std::to_string(calib_infos[i].ams_id) + ", \"slot_id\":" + std::to_string(calib_infos[i].slot_id) + "}";
+            if (i != calib_infos.size() - 1)
+                mapping += ",";
+        }
+        return mapping + "]";
+    }
+
+    if (!obj->HasAms())
+        return {};
+    json mapping = json::array();
+    for (const CalibInfo& info : calib_infos)
+        mapping.push_back({{"ams_id", info.ams_id}, {"slot_id", info.slot_id}, {"extruder_id", info.extruder_id}});
+    return mapping.dump();
+}
+
 void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_message, int flow_ratio_mode)
 {
     {  // before send
@@ -1970,7 +1989,6 @@ void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_mess
         error_message = _L("The printer is busy with another print job.");
         return;
     }
-
     else if (!obj_->GetConfig()->SupportPrintWithoutSD() && (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)) {
         error_message = _L("Insert storage or free up space before printing.");
         return;
@@ -2022,8 +2040,7 @@ void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_mess
     print_job->task_ams_mapping_info = "";
     print_job->task_use_ams = !devPrinterUtil::IsVirtualSlot(select_ams);
 
-    std::string new_ams_mapping = "[{\"ams_id\":" + std::to_string(calib_info.ams_id) + ", \"slot_id\":" + std::to_string(calib_info.slot_id) + "}]";
-    print_job->task_ams_mapping2 = new_ams_mapping;
+    print_job->task_ams_mapping2 = calibration_filament_mapping(obj_, {calib_info});
 
     CalibMode cali_mode       = calib_info.params.mode;
     print_job->m_project_name = get_calib_mode_name(cali_mode, flow_ratio_mode);
@@ -2076,7 +2093,6 @@ void CalibUtils::send_to_print(const std::vector<CalibInfo> &calib_infos, wxStri
         error_message = _L("The printer is busy with another print job.");
         return;
     }
-
     else if (!obj_->GetConfig()->SupportPrintWithoutSD() && (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)) {
         error_message = _L("Insert storage or free up space before printing.");
         return;
@@ -2124,21 +2140,16 @@ void CalibUtils::send_to_print(const std::vector<CalibInfo> &calib_infos, wxStri
     print_job->m_print_type = "from_normal";
 
     // set AMS mapping
-    std::string select_ams     = "[";
-    std::string new_select_ams = "[";
+    std::string select_ams = "[";
     for (size_t i = 0; i < calib_infos.size(); ++i) {
         select_ams += calib_infos[i].select_ams;
-        new_select_ams += "{\"ams_id\":" + std::to_string(calib_infos[i].ams_id) + ", \"slot_id\":" + std::to_string(calib_infos[i].slot_id) + "}";
-        if (i != calib_infos.size() - 1) {
+        if (i != calib_infos.size() - 1)
             select_ams += ",";
-            new_select_ams += ",";
-        }
     }
     select_ams += "]";
-    new_select_ams += "]";
     print_job->task_ams_mapping      = select_ams;
     print_job->task_ams_mapping_info = "";
-    print_job->task_ams_mapping2     = new_select_ams;
+    print_job->task_ams_mapping2     = calibration_filament_mapping(obj_, calib_infos);
 
     print_job->task_use_ams = false;
     for (const CalibInfo& calib_info : calib_infos) {

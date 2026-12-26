@@ -1,6 +1,7 @@
 #include "MultiMachine.hpp"
 #include "I18N.hpp"
 
+#include "DeviceManager.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include <wx/event.h>
@@ -63,7 +64,7 @@ void DeviceItem::sync_state()
             state_printable = 4;
         }
 
-        state_enable_ams = obj_->ams_exist_bits != 0 ? 1 : 0; // 0-no ams 1-enabled ams (ams_exist_bits is 64-bit)
+        state_enable_ams = obj_->HasAms() ? 1 : 0; // 0-no ams 1-enabled ams
 
 
         //device

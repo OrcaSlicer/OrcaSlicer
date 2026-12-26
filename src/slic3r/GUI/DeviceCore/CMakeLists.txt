@@ -4,12 +4,17 @@
 # status -- Building
 
 list(APPEND SLIC3R_GUI_SOURCES
+    GUI/DeviceCore/DevAgentOrder.h
+    GUI/DeviceCore/DevSyncCompat.h
+    GUI/DeviceCore/DevSyncSwitch.h
     GUI/DeviceCore/DevBed.cpp
     GUI/DeviceCore/DevBed.h
     GUI/DeviceCore/DevConfig.h
     GUI/DeviceCore/DevConfig.cpp
     GUI/DeviceCore/DevConfigUtil.h
     GUI/DeviceCore/DevConfigUtil.cpp
+    GUI/DeviceCore/DevConsole.h
+    GUI/DeviceCore/DevConsole.cpp
     GUI/DeviceCore/DevCtrl.h
     GUI/DeviceCore/DevCtrl.cpp
     GUI/DeviceCore/DevDefs.h
@@ -32,6 +37,7 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/DeviceCore/DevFilaSwitch.cpp
     GUI/DeviceCore/DevFirmware.h
     GUI/DeviceCore/DevFirmware.cpp
+    GUI/DeviceCore/DevPresetHost.h
     GUI/DeviceCore/DevPrintOptions.h
     GUI/DeviceCore/DevPrintOptions.cpp
     GUI/DeviceCore/DevPrintTaskInfo.h
@@ -51,6 +57,7 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/DeviceCore/DevMapping.cpp
     GUI/DeviceCore/DevMappingNozzle.h
     GUI/DeviceCore/DevMappingNozzle.cpp
+    GUI/DeviceCore/ToolDisplayOrder.hpp
     GUI/DeviceCore/DevNozzleSystem.h
     GUI/DeviceCore/DevNozzleSystem.cpp
     GUI/DeviceCore/DevNozzleRack.h
@@ -60,9 +67,10 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/DeviceCore/DevUtil.cpp
     GUI/DeviceCore/DevUtilBackend.h
     GUI/DeviceCore/DevUtilBackend.cpp
+    GUI/DeviceCore/DevSelectedPreset.h
+    GUI/DeviceCore/DevSelectedPreset.cpp
     GUI/DeviceCore/DevAxis.h
     GUI/DeviceCore/DevAxis.cpp
-    GUI/DeviceCore/DevAxisCtrl.cpp
     GUI/DeviceCore/DevCalib.h
     GUI/DeviceCore/DevCalib.cpp
     GUI/DeviceCore/DevChamber.h

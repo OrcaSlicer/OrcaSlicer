@@ -48,14 +48,13 @@ refuses it as another key beside a variant switch before any value is parsed, so
 covers it.
 
 **Starts from:** `start(client, printer=X1C)` for the job commands, which installs the X1 Carbon on the first test of
-a job that needs it. The X1 Carbon is chosen for what the folder may keep: on the Klipper printer, a machine of the
-Orca printer agent an earlier test stored is selected at the start when it is the agent's only one, and
-`printer_status` then reads it connected (measured with one machine of those `test_send_gcode` leaves). The Bambu
-printer agent selects only a Bambu Lab printer bound to the folder, and the folder has none: it is signed out
-(`use_encrypted_token_file`, and no test signs in), the Bambu network plugin is not installed, and no test binds a
-printer. Measured on the X1 Carbon with that Orca machine stored, and in the app `test_send_gcode` had just run in,
-its two machines stored: `{"connected": false}`. The guard stays, since a person's own folder may hold a bound
-printer.
+a job that needs it. The X1 Carbon is chosen for what the folder may keep: on the Klipper printer no test stores a
+machine (`test_send_gcode` leaves none), so `printer_status` reads `{"connected": false}`, while a person's folder
+that holds one bound Orca printer selects it when it is the agent's only one. The Bambu printer agent selects only a
+Bambu Lab printer bound to the folder, and the folder has none: it is signed out (`use_encrypted_token_file`, and no
+test signs in), the Bambu network plugin is not installed, and no test binds a printer. Measured on the X1 Carbon with
+an Orca machine stored, and after `test_send_gcode` had run in: `{"connected": false}`. The guard stays, since a
+person's own folder may hold a bound printer.
 
 The H2D part starts from `start()` on `Bambu Lab H2D 0.4 nozzle`, `0.20mm Standard @BBL H2D` and two slots of
 `Bambu PLA Basic @BBL H2D`, two filaments for two extruders; the ER20 part from `start()` on `Eryone ER20 0.4
@@ -111,8 +110,6 @@ lets the next part run.
   allows it only at the printer, and the status fields are unit cases against the printer agent double
   (`tests/slic3rutils/test_device_manager_integration.cpp`). No test reaches a physical printer: a real printer's
   status and refusals, and a print paused, resumed and stopped, are the maintainer's to check.
-- The machine a Klipper printer's print host makes, which `printer_status` reads as connected: a job command there
-  would go to the host.
 - "Nothing changed" after a refusal is judged by the printer preset's name and the flow types only.
 - The unsaved-changes dialog is answered with Discard without checking which dialog it is. The `printable_height`
   of 300 that made the change is never read back.
@@ -457,12 +454,10 @@ saved ones play no part. The machines earlier runs stored (see **Leaves**) play 
 preset's print host, not the machine the app selected.
 
 **Leaves:** In the conf, measured:
-- Two machines of the Orca printer agent in `local_machines`, the stub's `127.0.0.1:<port>` and the closed port's,
-  with `last_selected_machine` naming the closed port's. Setting a Klipper printer's `print_host` makes the app add
-  and select a machine for that address, as the connection settings do for a person, and it keeps them; while the app
-  runs, `printer_status` reads that address connected. A later launch with a Klipper printer whose `print_host` is
-  empty selects a stored machine only when it is the agent's only one: with these two, the next launch read
-  `{"connected": false}`; with one of them alone, the printer connected.
+- `local_machines` holds no machine for either print-host address, and `last_selected_machine` names none: the
+  preset's agent scans the LAN, so setting a Klipper printer's `print_host` creates no printer record and selects no
+  printer (its `print_host` only routes the print-host upload). While the app runs and after a later launch with the
+  Klipper printer, `printer_status` reads `{"connected": false}`.
 - The upload queue dialog's size, place and column widths (`print_host_queue_dialog_*`).
 
 The project holds the imported cube on plate 0 and an empty plate 1, with the printer's print-host changes unsaved;
@@ -537,8 +532,6 @@ check below passes.
   test opens them, since they message a physical printer. They are the maintainer's to check on a printer of his.
 - A SimplyPrint host's Print all, which only a Bambu Lab printer made a print host offers, and a cloud host's login:
   the stub is an OctoPrint host.
-- `printer_status` once a print host is set, which reads the host's address connected: `test_printers`
-  covers `printer_status`.
 - The host test's message in another language: the sweep runs the app in English.
 - Row ids are assumed to be `count + 1`. Different numbering makes `follow` time out, which fails rather than
   passes falsely.

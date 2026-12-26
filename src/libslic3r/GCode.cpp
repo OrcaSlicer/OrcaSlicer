@@ -2176,6 +2176,15 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (m_layer_idx >= (int) m_tool_changes.size())
             return gcode;
         if (gcodegen.wipe_tower_type() == WipeTowerType::Type2) {
+            // Smooth timelapse: the tower layer opens with its outer wall (WipeTower2::timelapse_wall()), printed
+            // first after the frame. Only a layer that does not join the one below resets the first print, so the
+            // wall prints at the layer's own z.
+            if (m_enable_timelapse_print && m_is_first_print) {
+                const WipeTower::ToolChangeResult &wall = m_tool_changes[m_layer_idx][0];
+                gcode += append_tcr2(gcodegen, wall, wall.new_tool);
+                m_tool_change_idx++;
+                m_is_first_print = false;
+            }
             if (gcodegen.writer().need_toolchange(extruder_id) || finish_layer) {
                 if (m_layer_idx < (int) m_tool_changes.size()) {
                     if (!(size_t(m_tool_change_idx) < m_tool_changes[m_layer_idx].size()))
@@ -3088,10 +3097,14 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     // Post-process the G-code to update time stamps.
 
     m_timelapse_warning_code = 0;
-    if (m_config.printer_structure.value == PrinterStructure::psI3 && m_spiral_vase) {
+    // A disabled timelapse has nothing to warn about.
+    const bool timelapse_enabled = m_config.timelapse_type.value != TimelapseType::tlDisabled;
+    // Bambu's bed-slinger Timelapse G-code takes no frames in vase mode; another printer's own Timelapse G-code decides.
+    if (timelapse_enabled && is_BBL_Printer() && m_config.printer_structure.value == PrinterStructure::psI3 && m_spiral_vase) {
         m_timelapse_warning_code += 1;
     }
-    if (m_config.printer_structure.value == PrinterStructure::psI3 && print->config().print_sequence == PrintSequence::ByObject) {
+    if (timelapse_enabled && m_config.printer_structure.value == PrinterStructure::psI3 &&
+        print->config().print_sequence == PrintSequence::ByObject) {
         m_timelapse_warning_code += (1 << 1);
     }
     if (m_config.timelapse_type.value == TimelapseType::tlSmooth && !m_config.enable_prime_tower.value) {
@@ -6895,6 +6908,24 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z
     return config;
 }
 
+bool GCode::timelapse_gcode_writes_nothing(const Print &print, coordf_t print_z, int most_used_extruder) const
+{
+    DynamicConfig values;
+    values.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
+    values.set_key_value("layer_z", new ConfigOptionFloat(print_z));
+    values.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
+    values.set_key_value("most_used_physical_extruder_id", new ConfigOptionInt(m_config.physical_extruder_map.get_at(most_used_extruder)));
+    try {
+        // Without the shared context, a line that calls random() or sets a global variable fails here too. Values the
+        // parser keeps itself, such as zhop or current_extruder, are read as they stand at the layer change.
+        const std::string text = m_placeholder_parser_integration.parser.process(
+            print.config().time_lapse_gcode.value, m_writer.filament()->id(), &values, nullptr, nullptr);
+        return std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isspace(c) != 0; });
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
 // In sequential mode, process_layer is called once per each object and its copy,
 // therefore layers will contain a single entry and single_object_instance_idx will point to the copy of the object.
 // In non-sequential mode, process_layer is called per each print_z height with all object and support layers accumulated.
@@ -7065,7 +7096,10 @@ LayerResult GCode::process_layer(
 
     bool need_insert_timelapse_gcode_for_traditional = false;
     if ((!m_wipe_tower || !m_wipe_tower->enable_timelapse_print()) && (is_BBL_Printer() || !m_config.time_lapse_gcode.value.empty())) {
-        need_insert_timelapse_gcode_for_traditional = ((is_i3_printer && !m_spiral_vase) || is_multi_extruder);
+        // On a printer that is not Bambu's, a vase print's frame stays at the layer change, with no retraction, on
+        // several tools as on one.
+        need_insert_timelapse_gcode_for_traditional = ((is_i3_printer && !m_spiral_vase) ||
+                                                       (is_multi_extruder && (is_BBL_Printer() || !m_spiral_vase)));
     }
 
     bool has_insert_timelapse_gcode = false;
@@ -7090,11 +7124,25 @@ LayerResult GCode::process_layer(
     m_layer = &layer;
     m_object_layer_over_raft = false;
 
-    if (!need_insert_timelapse_gcode_for_traditional && !m_config.time_lapse_gcode.value.empty() && !is_BBL_Printer()) {
+    // No frame is placed, with its retraction, where the timelapse is disabled, or on a printer that is not Bambu's where
+    // the Timelapse G-code writes nothing on this layer: such a layer prints as if the field were empty.
+    const bool take_timelapse_frame = m_config.timelapse_type.value != TimelapseType::tlDisabled &&
+        (is_BBL_Printer() || (!m_config.time_lapse_gcode.value.empty() &&
+                              !timelapse_gcode_writes_nothing(print, print_z, most_used_extruder)));
+    if (!take_timelapse_frame)
+        need_insert_timelapse_gcode_for_traditional = false;
+
+    if (take_timelapse_frame && !need_insert_timelapse_gcode_for_traditional && !is_BBL_Printer()) {
         const DynamicConfig config = timelapse_gcode_config(print, print_z, most_used_extruder, &m_printed_objects, false);
         gcode += this->placeholder_parser_process("time_lapse_gcode",
              print.config().time_lapse_gcode.value, m_writer.filament()->id(), &config)
              + "\n";
+        // A smooth timelapse frame takes the head out of the camera's view, and the Timelapse G-code may leave it
+        // there: the next travel starts from wherever the head is, as after a tool change.
+        if (m_config.timelapse_type == TimelapseType::tlSmooth) {
+            m_writer.set_current_position_clear(false);
+            m_last_pos_defined = false;
+        }
     }
 
     if (!m_config.layer_change_gcode.value.empty())
@@ -7773,7 +7821,7 @@ LayerResult GCode::process_layer(
     // With farthest-point-is-photo-head active, the snapshot is deferred to the inline _extrude
     // hook / layer-end fallback, so skip the layer-start placement here. The extra clause is inert (true)
     // whenever the subsystem is off → pre-existing behavior byte-for-byte.
-    if (!need_insert_timelapse_gcode_for_traditional  && is_BBL_Printer()
+    if (take_timelapse_frame && !need_insert_timelapse_gcode_for_traditional && is_BBL_Printer()
         && !m_spiral_vase_layer
         && !(m_farthest_point_timelapse.enabled && m_farthest_point_timelapse.farthest_is_photo_head)) { // Equivalent to the timelapse gcode placed in layer_change_gcode
         if (FILAMENT_CONFIG(retract_when_changing_layer)) {

@@ -65,8 +65,7 @@ class wgtMsgPanel;
 namespace Slic3r {
 namespace GUI {
 
-
-#define AMS_TOTAL_COUNT 4
+wxString mapping_tray_label(const MachineObject* obj, int tray_id);
 
 enum TrayType {
     NORMAL,
@@ -75,7 +74,6 @@ enum TrayType {
 };
 
 enum ShowType {
-    LEFT,   //  only show left ams and left ext
     RIGHT,  //only show right ams and right ext
     LEFT_AND_RIGHT,  //show left and right ams at the same time
     LEFT_AND_RIGHT_DYNAMIC  //show all left and right at one panel when use_dynamic_switch
@@ -94,6 +92,10 @@ struct TrayData
 
     int             ams_id = 0;
     int             slot_id = 0;
+    wxString        label;
+    // False for an OPCP slot that holds nothing or whose filament the printer has not reported (OPCP 06,
+    // Empty, unknown and unconfigured slots): no print is mapped to it.
+    bool            mappable = true;
 };
 
 class MaterialItem: public wxPanel
@@ -209,6 +211,7 @@ public:
 
     int     m_ams_id{255};
     int     m_slot_id{255};
+    long    m_send_generation{0};
 
 public:
     void update_data(TrayData data);
@@ -332,12 +335,14 @@ public:
 
     ScalableButton* m_reset_btn{nullptr};
     wxString     m_single_tip_text;
-    wxString     m_left_tip_text;
     wxString     m_right_tip_text;
     wxString     m_ams_tips_panel_text;
     wxBoxSizer* m_sizer_split_ams_left;
     wxBoxSizer* m_sizer_split_ams_right;
     bool        m_mapping_from_multi_machines {false};
+    // Set only by the send dialog; -1 means unresolved.
+    std::optional<int> m_tool_filter;
+    long m_send_generation{0};
 
     bool         get_use_in_sync_dialog() { return m_use_in_sync_dialog; }
     void         set_sizer_title(wxBoxSizer *sizer, wxString text);
@@ -361,11 +366,12 @@ public:
     void         paintEvent(wxPaintEvent &evt);
     void         set_parent_item(MaterialItem* item) {m_parent_item = item;};
     void         set_show_type(ShowType type) { m_show_type = type; };
+    void         set_tool_filter(std::optional<int> tool) { m_tool_filter = tool; }
     // Orca: kept as a no-op for SelectMachine — its only caller passes false, which
     // equals the update path's default (all slots shown).
     void         set_only_show_ext_spool(bool /*flag*/) {}
     // Orca: dropped by the reference but still consumed by SelectMachine.
-    std::vector<TrayData> parse_ams_mapping(const std::map<std::string, DevAms*, NumericStrCompare>& amsList);
+    std::vector<TrayData> parse_ams_mapping(MachineObject* obj);
 
 #ifdef __APPLE__
     void on_mouse_move(wxMouseEvent &evt);

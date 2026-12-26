@@ -224,6 +224,10 @@ std::string process_and_export(Print &print)
 // Slic3r::PlaceholderParserError.
 std::string slice_two_color_cube_and_export(DynamicPrintConfig cfg, bool is_bbl, bool by_object)
 {
+    // A preset that leaves the timelapse disabled has its Timelapse G-code left out of the print; slice it with a
+    // traditional timelapse so that G-code is expanded too.
+    if (cfg.opt_enum<TimelapseType>("timelapse_type") == tlDisabled)
+        cfg.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     const Vec2d        center = printable_area_center(cfg);
     const bool         belt   = cfg.opt_bool("belt_printer");
     std::vector<Vec2d> cube_mins;

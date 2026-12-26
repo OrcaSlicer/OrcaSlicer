@@ -89,6 +89,8 @@ private:
     bool        m_show_edit{false};
     bool        m_show_bind{false};
     bool        m_hover {false};
+    bool        m_usable {true};
+    bool        m_selected {false};
     bool        m_is_macos_special_version{false};
 
 
@@ -125,14 +127,27 @@ public:
     void set_printer_state(PrinterState state);
     void show_printer_bind(bool show, PrinterBindState state);
     void show_edit_printer_name(bool show);
+    void set_usable(bool usable);
+    void set_selected(bool selected);
     void update_machine_info(MachineObject *info, bool is_my_devices = false);
 protected:
     void OnPaint(wxPaintEvent &event);
     void render(wxDC &dc);
     void doRender(wxDC &dc);
+    // Width reserved at the right edge for the selected checkmark, 0 when not selected.
+    int selected_check_width() const;
+    bool can_unbind() const
+    {
+        return m_is_my_devices && m_show_bind && m_bind_state == ALLOW_UNBIND &&
+               (m_usable || (m_info && m_info->is_lan_mode_printer()));
+    }
     void on_mouse_enter(wxMouseEvent &evt);
     void on_mouse_leave(wxMouseEvent &evt);
     void on_mouse_left_up(wxMouseEvent &evt);
+    void on_unbind_machine(wxCommandEvent &evt);
+    void on_connect_lan_print(wxCommandEvent &evt);
+    void on_bind_machine(wxCommandEvent &evt);
+    void on_edit_printer_name(wxCommandEvent &evt);
 };
 
 class MachinePanel

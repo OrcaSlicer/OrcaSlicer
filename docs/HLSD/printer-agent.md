@@ -6,22 +6,36 @@ agent implements those operations for a particular printer ecosystem. The agent 
 Bambu, Moonraker-based printers, built-in integrations, and Python-provided integrations to use the
 same application workflow without making the GUI understand every printer protocol.
 
-The current boundary is an adapter boundary around the existing application contract. In particular,
-some request fields and message payloads still use the Bambu-shaped representation that existing
-`MachineObject` and `DeviceManager` code consumes. The printer agent is responsible for translating
-that representation into the protocol spoken by its printer. This is an intentional compatibility
-constraint of the current design; the interface is not yet a neutral printer protocol.
+The boundary carries one representation, the Orca Printing Communication Protocol (OPCP). The device layer
+builds OPCP commands and reads OPCP reports whatever the printer is, and each printer agent converts between
+OPCP and the protocol its printer speaks. OPCP has no command for a few functions, such as the nozzle rack;
+the device layer builds commands of its own for those, and a printer that does not know one refuses it.
 
-The v1 dialect migration path is deliberately narrow. `DeviceManager` currently speaks the Bambu JSON
-dialect because that is the payload shape already used throughout the command and state workflow. The
-v1 `OrcaPrinterAgent` also accepts that Bambu dialect. Its transport path places the small translation
-needed for the target printer at `deliver_to_sink`, keeping the compatibility code at the edge rather
-than spreading it through `DeviceManager` or the agent interface.
+`BBLPrinterAgent` converts in both directions. `to_opcp_envelopes()` turns a Bambu printer's messages into
+OPCP ones before the device layer sees them. Its outgoing preparation, `translate_outgoing_document()`,
+translates deterministic fields (AMS load/unload and slot edit fields, calibration table rows and the
+top-level flow calibration slot, and Orca filament ids) to Bambu wire form, and resolves BBL
+calibration tray ids from the addressed printer's session topology where a canonical command omits
+them. Explicit wire values, including -1 sentinels, are preserved; a calibration payload whose
+required context or topology is missing is rejected rather than sent partially translated. Stateless
+translation still removes negative table-row `cali_idx` values and rewrites filament ids even when
+tray resolution is deferred; only required tray resolution is skipped there or rejected on the send
+path.
 
-The eventual direction is for `DeviceManager` to produce an Orca JSON dialect. The Bambu agent will then
-own the translation from Orca JSON to Bambu's protocol, while `OrcaPrinterAgent` can forward the Orca
-payload directly to its sink. The v1 translation at `deliver_to_sink` can then be removed without
-changing `DeviceManager`, the command callers, or the rest of the agent workflow.
+`OrcaPrinterAgent` has little to convert, because its printers speak OPCP themselves. Its outgoing
+preparation keeps the payload unchanged after gating, its report path reads camera and manifest state but
+forwards the original report payload, and it adapts only a few typed commands.
+
+On the wire, `OrcaPrinterAgent` speaks the Orca Printing Communication Protocol (OPCP), the protocol
+OrcaSlicer, printers and the OrcaCloud gateway use with each other. The agent speaks it with a printer
+directly on the LAN, and with the OrcaCloud gateway, over the MQTT connection `OrcaCloudServiceAgent`
+owns, when it reaches a printer through OrcaCloud. The protocol's specification, JSON Schema and
+conformance traces are in `docs/OPCP/`, a git submodule of
+[OrcaSlicer/OPCP](https://github.com/OrcaSlicer/OPCP) that follows its `main` branch. Run
+`git submodule update --init docs/OPCP` to check it out, and `git submodule update --remote docs/OPCP`
+to move it to the latest specification. How the Orca agent speaks OPCP, from the requests it sends on its
+own and the payloads it rewrites to where it departs from the specification, is in
+[The Orca printer agent](orca-printer-agent.md).
 
 ## Components
 
@@ -40,13 +54,17 @@ GUI / DeviceManager / MachineObject
 ### `DeviceManager` and `MachineObject`
 
 `DeviceManager` owns the application-facing printer workflow. It maintains `MachineObject` instances,
-updates their state, filters devices for the active printer agent, and initiates operations such as
-homing, temperature changes, printing, subscriptions, and camera playback.
+updates their state, lists the devices a picker can select (`get_selectable_machine_list()`: the active
+agent's with `use_printer_agents` off, those of every registered agent with it on), and initiates
+operations such as homing, temperature changes, printing, subscriptions, and camera playback.
 
 `MachineObject` remains the shared state model used by the GUI. It does not contain the implementation
 of a printer protocol. When a device is discovered or returned by a cloud query, the device is tagged
-with the active `printer_agent_id`. Device lists and selected-machine operations use that tag to avoid
-sending an operation through an agent that does not own the device.
+with the `printer_agent_id` of the agent that found it. Selecting a device makes the agent in that tag
+live, so an operation never goes through an agent that does not own the device.
+
+Together they form the device layer: it builds the commands every agent receives and parses the status
+every agent delivers.
 
 ### `NetworkAgent`
 
@@ -57,9 +75,189 @@ sending an operation through an agent that does not own the device.
 - callbacks shared by the active printer agent and the application;
 - the forwarding methods for printer commands and cloud operations.
 
-There is one active printer agent for the currently selected printer preset. Switching the preset
-increments the machine-list generation, disconnects the old printer agent, removes its callbacks, and
-installs the newly selected agent. The façade then forwards printer operations to that agent.
+With `use_printer_agents` on, the live agent is the owner of the connected printer, which may differ
+from the agent the printer preset names. The preset's agent says what the G-code is for; the live
+agent says which printer the application is talking to. Selecting a printer makes its owning agent
+live: `DeviceManager::set_selected_machine()` resolves the owner first (a printer whose agent cannot be
+resolved leaves the current connection alone), disconnects the previous printer, installs the owner
+with `NetworkAgent::set_printer_agent()`, which increments the machine-list generation, disconnects the
+old agent and removes its callbacks, and tells the application once the new selection is stored.
+A printer whose agent is not registered cannot be selected: the picker greys it with a tooltip, and the
+print and send dialogs do not list it. With `use_printer_agents` on, a saved printer that names no agent
+belongs to the preset's agent: the picker lists it with that agent's printers, and selecting it
+connects through that agent, making it live when another agent is. The selection gives the printer that
+agent in memory, so the connect result finds it; a successful connect saves it under that agent, and a
+failed one takes the agent away again, so a wrong guess is not kept. Agents that never report a failed
+connect, the Moonraker family, keep the guessed agent in memory only until the next selection. The print
+and send dialogs list such a printer but never pick it as their default; only the user's own choice
+selects it. With the setting off, a printer that names no agent is greyed in the picker, cannot be
+selected and is dropped from the list at an agent install.
+
+With the setting off, there is one active printer agent for the currently selected printer preset.
+Switching the preset increments the machine-list generation, disconnects the old printer agent,
+removes its callbacks, and installs the newly selected agent. The façade then forwards printer
+operations to that agent.
+
+### Preset changes and the preset's host
+
+With `use_printer_agents` on, changing the printer preset leaves a connected printer and its agent in
+place. While a printer is connected, a preset that names a `print_host` selects that host only when its
+agent is registered and is not the Bambu agent, and its host target (agent, address and port, plus the
+access code for Moonraker) differs from the one last applied, so editing other printer settings, saving,
+or loading a plugin never replaces a printer picked on the Device page. A preset with no host resets the
+target last applied, and a printer reconnected at startup counts the preset's host as applied. With
+nothing connected, a preset change installs the preset's agent and selects its printer as it does with
+the setting off. An agent that connects to the host the preset names (the Moonraker family) creates a
+record for that host through the preset's agent, unless another agent already owns its `dev_id`, in
+which case it keeps that owner; a record owned by the Orca agent, which never connects, is re-inserted
+under the preset's agent. An agent that scans the LAN (the Orca agent and a Python agent that opts in)
+never creates a record from `print_host`: it selects the saved or discovered printer already known at
+that address and, when there is none, keeps a selected printer or restores the last selected one under
+the agent, otherwise leaving the selection alone for the user to connect on the Device page. A printer
+added by IP address is detected through, and recorded under, the preset's agent. If the live agent has
+been unregistered (a plugin unloaded), the preset change tears the connection down and installs the
+preset's agent.
+
+### Startup reconnect
+
+`last_connected_printers` holds the `dev_id` of the printer last selected. A selection writes it and a
+deselect erases it, whether by hand, on sign-out, or after a failed or lost connection (an Orca-agent
+printer stays selected on a lost connection while its agent retries); only the deselect before an agent
+swap leaves it. Turning the setting off erases it, since nothing records it while the setting is off.
+Once per session, at startup, that printer, when it is in the local list and belongs to another agent
+than the preset's, reconnects with the owner taken from its local record, before the preset's own
+selection. The preset's selection follows when it cannot be reconnected, when it leaves the device list,
+when its LAN connect later reports a failure or a lost connection (for an agent that deselects on a lost
+connection), or when it has neither connected nor sent its status within `DeviceManager::RESTORE_WAIT`
+(30 s), checked on the device refresher's 5 s tick. The time limit covers agents that keep retrying an
+unreachable printer without reporting it, as the Orca agent does, and those that report no failed
+connect (the Moonraker family). The wait ends at the next selection of any kind, so a printer picked by
+hand is never replaced.
+
+### Networking restart
+
+Before a networking restart rebuilds the agent, a connected printer of an agent other than the preset's
+is disconnected through its own agent, which is still live; the rebuild then installs the preset's agent
+and selects its printer. A printer of the preset's own agent is left to the rebuild, as with the setting
+off.
+
+### Printing and sending to another agent's printer
+
+When Prepare prints or sends to a printer whose agent differs from the preset's, it warns before
+anything is sent and lets the user continue; an incompatible printer model blocks. Picking another
+agent's printer in the Print or Send dialog selects it, which makes its agent live and disconnects the
+current printer. With nothing connected, the Print dialog lists the preset's agent's printers first,
+and the Send dialog, with no remembered printer either, picks the first of them, so both default to the
+preset's agent when it has a printer online.
+
+The Device page draws a printer from what it reports and what its capability manifest offers, not from its
+agent or the preset's vendor. Decisions about the preset's own layout, such as how its extruders map to the
+printer's tools, still read the preset's vendor.
+
+With `use_printer_agents` on, the Print dialog (for the plate, not a file on the printer) and the
+Send to printer storage dialog decide with `print_gate()` (`DevSyncCompat.h`) from the printer's
+`classify_sync()` differences. Two cases block (`print_blocked()`): a known model other than the
+preset's that the app does not treat as compatible with it (`compatible_machine`, as
+`DevPrinterConfigUtil::is_printer_model_compatible()` reads it; an upgrade kit already counts through
+the shown model), and a printer of another agent than the preset's that reports no model or one no
+installed profile knows. Every other difference is printed to after the dialog's warnings: the agent,
+the extruder count, a compatible model, and no model or an unknown one through the preset's own agent,
+which is the usual Klipper printer under its own Klipper preset. The sync is stricter: it still asks
+about any of these.
+
+The Print and Send buttons stay enabled and the status line states the block, so pressing them opens a
+modal instead of starting a job. Where a switch can be planned, the status line names the printer's
+model and the preset's and says that Send switches to its preset, as the modal will offer; the plan
+behind it is kept until the printer or its inputs change, since a plan may read every vendor's models. Where `plan_switch()` in `Plater.cpp` plans a switch to, or install
+of, the printer's own preset, as for a sync, the modal names the printer, its model and the preset's
+model and offers Switch, Device Page and Cancel. Switch closes the dialog, then plans again and
+switches or installs with no sync, and the modal has said the plate must be sliced again; Device
+Page closes the dialog and opens the Device tab; Cancel returns to it. Otherwise (no model, an
+unknown model no vendor offers, a failed plan) the modal says the printer cannot be printed to and
+offers Device Page and OK. A blocked printer that has reported no model while it holds one to
+confirm, such as a saved record before its first discovery reply, is waited for rather than called a
+mismatch, for 15 seconds from the first time Print or Send asked about it (in practice from when the
+dialog opened); the block is then worded as waiting for its model, and after the wait the usual rule
+applies. MCP `print_start` and `printer_send` refuse a blocked printer before opening a dialog
+(`printer_model_mismatch`, `printer_model_pending`). With the setting off none of this applies and the
+existing model checks and their unknown-model warning stand; the print host's upload dialog is never
+affected.
+
+### Syncing from an incompatible printer
+
+With `use_printer_agents` on, `classify_sync()` (`DevSyncCompat.h`) compares the printer with the preset:
+the agent, the model and the extruder count. A printer that reports no model is unidentified and one
+whose model no installed profile knows is unknown; both are differences, not mismatches. An extruder
+count of 0 is unknown and never a mismatch. The automatic syncs (on picking a printer preset, on
+returning to Prepare, on loading a project) do not run for an incompatible printer. A sync started by
+hand (the printer sync button, the pre-slice "Sync now", the filament sync button) asks once before
+anything is synced.
+
+A printer of another known model, or of an unknown model while the preset's model is known
+(`sync_may_switch()`), is offered its own preset where a vendor offers the model with a nozzle.
+`plan_sync_switch()` (`DevSyncSwitch.h`) is a pure function that picks the model and nozzle, and plans
+no switch to the preset's own model. `Plater::switch_preset_for_sync()` gives it the loaded vendors'
+models, and reads every vendor the app ships, on the UI thread behind a busy cursor, when that plans no
+switch. Installed, the question names the target preset, with Yes, No and Device Page,
+which opens the Device tab; not installed, a Yes/No question offers the install, and its Yes asks about
+unsaved changes, runs `Ops::install_printers()` and refreshes the model registry. Either question starts
+with the agent line when the agents differ too. A Yes selects the preset, and whatever still differs
+syncs as after a Yes to the best-effort question; a No syncs nothing. Where the switch cannot be done, a
+message says why and nothing syncs: before the question, when the planned preset is not found or, for a
+known model, the vendors' models cannot be read or offer no nozzle; after a Yes, when the install fails
+or leaves no preset, the preset cannot be selected or is still for another model, or the print target
+changes. A Cancel at either unsaved-changes prompt, or Device Page, syncs nothing without a message. A
+printer of another known model is not synced best effort, unless its model arrives while the best-effort
+question is open; the consent then covers it.
+
+A printer of another agent than the preset's whose model cannot be found (`sync_model_unfound()` in
+`DevSyncSwitch.h`): it reports no model, or one no installed profile knows and no switch could be
+planned for, is not synced best effort. A message says the printer does not report its model, or names
+the model it reports that no installed preset is for, so the preset cannot be matched to it, and asks the
+user to select its preset and sync again, with Go to Device Page and OK; nothing syncs. This is the agent rule of `print_blocked()`, so a printer the sync
+cannot match is the one Print and Send block.
+
+Any other difference gets the best-effort question, which lists each difference and has Yes, No and
+Device Page: the agent, the extruder count, and, through the preset's own agent, an unidentified model
+and an unknown model that no vendor offers (or whose vendors cannot be read) or that meets a preset of
+unknown model. On Yes to it each item
+syncs where it can. The nozzle diameter comes from the preset's variant that has it, so the printer
+preset can switch variant, and a user preset can move to the system preset of that variant. The AMS
+counts sync on a two-extruder preset. A printer that reports no flow type never has it forced to
+Standard, and a best-effort sync writes only a flow type the preset offers. With a different extruder
+count the nozzles and AMS counts are skipped, and a multi-nozzle preset gets no nozzle sync from an
+unidentified or unknown model. A change of print target during the sync stops it and says so. When the
+printer sync button leaves something unsynced, a modal report lists it and offers the filaments. The
+project-load preset switch runs for an incompatible printer too.
+
+With the setting on, the filament sync does not refuse a printer of another model as another printer; it
+asks the question above, and every other refusal stays. The printer sync button's Yes covers the one
+filament step it offers; if the printer or its inputs changed meanwhile, that step asks again. MCP
+`filament_sync_ams` with a `mode` asks nothing and keeps its refusals; with no arguments it is the
+filament sync button and asks as it does.
+
+The diameter, flow and AMS checkmarks show what matches and are recomputed from the config against the
+device on every printer message. The flow mark needs the setting on and a printer that reports flow, and
+with the setting on a single-extruder preset also shows the nozzle mark on its Variant box. A printer of
+the preset's model shows the preset mark whatever its agent; an unidentified or unknown model loses only
+that mark. A printer of another known model, or with a different extruder count, clears every mark, as
+with the setting off.
+
+### Several printers
+
+`NetworkAgent::agent_for(agent_id)` returns the agent for any registered ID, through a resolver the
+application installs, so a caller is not limited to the live agent. The application holds one printer
+connection at a time. Three places enforce it: `DeviceManager::set_selected_machine()` disconnects the
+previous printer before it connects the new one, `NetworkAgent::set_printer_agent()` disconnects the
+outgoing agent whenever another one goes live, and `GUI_App::restart_networking()` disconnects a
+selected printer of another agent before the rebuild. `DeviceManager::get_print_target()` returns the
+printer Prepare prints to and syncs from, the connected printer. Three places assume the one connection:
+
+- `DeviceManager::get_my_machine()` filters by the live agent;
+- `restart_networking()` disconnects `get_selected_machine()`, not every printer in `get_connected_machines()`;
+- `DeviceManager::record_user_last_machine()` and `last_connected_printers` store one `dev_id`, overwriting the last.
+
+Discovery is not tied to the active agent. See [Discovery](#discovery).
 
 Cloud operations are selected separately using a provider key. `NetworkAgent` forwards a cloud request
 to the matching `ICloudServiceAgent`, and forwards cloud camera operations with a device ID. The
@@ -73,16 +271,26 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - cloud-relay and direct-LAN message delivery;
 - LAN connection, discovery, binding, and certificates;
 - printer subscriptions and callbacks;
+- per-device capability queries (`supports_command`, `supports_feature`);
 - print operations;
+- printer file listing and thumbnails, in the G-code or the timelapse root, metadata, deletion, and
+  reading a file a range at a time;
 - filament synchronization;
 - camera capability and local camera URL reporting, the camera list and selection, and camera
   orientation;
-- optional device-scoped web interface URL reporting;
+- optional device-scoped web interface and administration page URL reporting;
 - printer command methods.
 
 Concrete built-in implementations include the Bambu wrapper, the native Orca/Moonraker path, and
 other printer-agent implementations registered by the application. A printer agent may use either
 the cloud agent, a direct LAN connection, or both.
+
+An agent may report `tool_display_order(dev_id, tool_count)` from cached device state. Each entry
+is a zero-based device tool ID in display order; for a two-tool printer the first entry is the left
+tool. An empty result leaves the order unspecified. The GUI uses identity order for generic devices
+and the Bambu two-tool convention when the corresponding agent is unavailable. Invalid permutations
+are rejected. This order controls presentation, not the preset's `physical_extruder_map`, which
+routes logical tools to physical tools.
 
 #### Cameras
 
@@ -109,8 +317,16 @@ a stream it plays and reports the turned video size, while `WebMediaController` 
 with CSS. The default is the identity orientation. The minimum stream width check in `MediaPlayCtrl`
 uses the width the camera sends, before rotation, so a camera turned a quarter is not rejected.
 
-The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
-Moonraker returns the connected host and scheme, including the connection port when present.
+The Device sidebar shows Web interface and Admin tabs independently when the selected printer's
+agent returns the corresponding device-scoped URL. Both pages are loaded on demand and cleared
+when the selected printer or agent changes. The default for either URL is empty; no built-in agent
+currently supplies an Admin URL.
+
+For the web interface, Moonraker returns the connected host and scheme, including the connection port when present.
+For an active OrcaSonar LAN printer, the Orca agent returns its host on the default HTTP
+port. This opens an installed printer interface such as Fluidd or Mainsail, or OrcaSonar's
+interface when it is configured to listen on that port. For a cloud printer, the Orca agent returns
+the OrcaCloud printer page at the cloud agent's frontend address.
 
 ### `ICloudServiceAgent`
 
@@ -121,8 +337,8 @@ cloud camera operations.
 Cloud camera operations are device-scoped:
 
 - `get_camera_url(dev_id, callback)` obtains a stream URL for one device;
-- `create_camera_signaling_channel(dev_id)` creates signaling for one device where the provider
-  supports it.
+- `get_printer_connection(dev_id)` returns the WebRTC connection to one device, which its camera and its
+  files share, where the provider supports it.
 
 This is separate from the local camera URL exposed by `IPrinterAgent`, which is currently scoped to
 the active printer agent because a normal LAN agent represents one physical printer connection.
@@ -136,8 +352,22 @@ Python printer-agent capabilities register dynamically and contribute an agent I
 The selected printer preset contains the printer-agent choice. If no explicit choice is stored, the
 application preserves the existing default behavior: Bambu presets select the Bambu agent and other
 presets select the native Orca agent. When a preset is changed, `GUI_App` resolves the effective agent
-ID, obtains the corresponding cloud agent, creates the printer agent through the registry, and installs
-it in `NetworkAgent`.
+ID, takes that agent from the registry, which created it when networking was built, and installs it in
+`NetworkAgent`, unless a printer is connected and printer agents are on (see
+[Preset changes and the preset's host](#preset-changes-and-the-presets-host)).
+
+A preset counts as a Bambu preset when its `printer_model` names a model of the installed Bambu vendor
+profile, so a user preset derived from a Bambu system preset keeps the Bambu agent, and a custom printer
+with no vendor model gets the Orca agent. Other vendors' system profiles name their agent in
+`printer_agent` explicitly, as the Creality, Qidi and Snapmaker profiles do. The user changes the choice
+with the *Printer Agent* option (printer settings, *Basic information* › *Advanced*, Advanced mode),
+which lists the registered agents. Picking the preset's default agent stores an empty value, so the
+preset keeps following the default.
+
+For a preset that does not use the Bambu device tab, the native *Device* page, the printer picker and
+printing through an agent appear only while the preference *Use printer agents instead of print hosts*
+(`use_printer_agents`, *Developer* › *Experimental Features*) is on. It is off by default, and such
+presets then use the print-host upload flow.
 
 The registry rejects conflicting agent IDs. This matters for Python plugins because an agent ID is the
 stable identity used by presets and device ownership; two enabled plugin capabilities must not claim
@@ -153,9 +383,51 @@ There are two low-level message paths:
 Both paths accept a JSON string, quality-of-service and flag values, and return the existing network
 status code domain. The agent owns the conversion from that JSON contract to its native transport.
 
-The typed `command_*` methods are the application-facing convenience layer. The five generic defaults
-currently implemented by `IPrinterAgent` construct the existing JSON dialect and route through the
-same message path:
+Device-layer requests leave through one funnel, `MachineObject::publish_json`. It uses the LAN path for
+a device whose connection type is `lan` and the cloud relay otherwise; a request never falls back from
+one path to the other. It refuses with `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` a request for a device whose
+owning agent is not the active one. In the other direction the agent hands messages to the device layer
+through its message callbacks, one for the LAN and one for the cloud relay, as OPCP messages, which is
+all the device layer reads: `MachineObject::parse_json()` is the single entry for reports and replies.
+The agent may adapt a message on the way and may keep one to itself: the Orca agent forwards the
+printer's messages unchanged and keeps the Cloud relay's refusals to itself, the Bambu agent converts its
+printer's messages to OPCP, and the agents of Klipper printers write OPCP messages themselves
+([Klipper printers](#klipper-printers)).
+
+### Error catalogues
+
+An error lookup first asks the device's owning printer agent. If that agent has no matching
+message, the client looks in the catalogue for the vendor of the advertised model, then in the
+Orca catalogue. A missing or unrecognized model skips the vendor step. The printer's owner and
+vendor are independent: an OrcaSonar agent can own a device from another vendor.
+
+The optional `IPrinterAgent::initialize_error_lookup()` and `lookup_error()` methods provide
+per-device, per-language lookup. The default methods do no initialization and return no match.
+An agent can return an empty message as a match to suppress an error, which must not fall through
+to another catalogue. Printer-agent plugins can override the same methods.
+
+`IPrinterAgent::allows_diagnostic_network(dev_id)` reports whether an agent's own diagnostic
+sources may use the network; it defaults to true. The lookup policy applies stealth mode first,
+then the owning agent's answer, so the Bambu agent narrows it to its network plug-in preference
+(`installed_networking`) and other agents keep their sources while stealth mode is off. A device
+whose owning agent is not cached fails closed, because no agent can vouch for its remote sources.
+A denied network only removes downloads, remote images and help links: bundled and writable
+catalogues and local images remain available. The policy never lets an agent widen the global
+stealth-mode stop.
+
+Bundled catalogues live under `resources/hms/<vendor>/`; downloaded data lives in the
+corresponding writable data directory. Orca's fallback is under `resources/hms/orca/`. OPCP
+catalogues use separate `dialog` and `hms` entries with exact hexadecimal keys; matching does not
+interpret the bits in the error code. The Bambu agent owns its serial-prefix-specific files,
+download behavior and error actions.
+
+When an agent reports a connection, the device layer sends requests of its own through the same funnel:
+a full status push and the firmware versions when the local-connect callback reports a LAN connection
+up, and the access code as well when the printer-connected callback reports a cloud subscription. The
+Orca agent reports only the LAN event, so a printer it reaches through the Cloud receives none of these.
+
+The typed `command_*` methods are the application-facing convenience layer. The six generic defaults
+currently implemented by `IPrinterAgent` build a command and route it through the same message path:
 
 | Method | Default operation |
 | --- | --- |
@@ -164,10 +436,17 @@ same message path:
 | `command_go_home()` | Use the supported homing operation or send `G28` |
 | `command_set_bed()` | Use the supported bed control or send `M140` |
 | `command_set_nozzle()` | Send `M104` for nozzle temperature |
+| `command_axis_control()` | Send a relative move: `G91`/`G1` for an axis, `M83`/`G0` for the extruder |
 
 These are compatibility defaults for common printer workflows, not a guarantee that every firmware
 implements every command identically. An agent can override a method when its protocol needs another
 operation. For example, a Klipper configuration may use `BED_MESH_CALIBRATE` instead of `G29`.
+
+`command_go_home()`, `command_set_bed()` and `command_axis_control()` take a flag that says whether the
+printer has a command of its own for the operation. No report tells the device layer that, so it passes
+false, and an agent decides from its own knowledge; the Orca agent ignores the flags and follows the
+printer's capability manifest. The device page sets a nozzle temperature with `print.set_nozzle_temp`, which
+names the tool, and calls `command_set_nozzle()` nowhere.
 
 The remaining common command methods default to `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` because their
 existing behavior is vendor-specific or has no portable implementation:
@@ -175,19 +454,269 @@ existing behavior is vendor-specific or has no portable implementation:
 - AMS RFID refresh;
 - AMS calibration;
 - AMS tray selection;
-- camera start;
-- axis control.
+- camera start.
 
 The methods remain on the common interface so an agent that supports them can override them explicitly.
+
+An agent refuses a request it cannot carry with one of two codes in the Orca range:
+`ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` (−7010) when it has no translation for the command, and
+`ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE` (−7020) when a translation exists but this printer lacks the
+capability. The agents of Klipper printers report the second case in the command's reply instead
+([Commands](#commands)). The device layer turns either code into a dialog that tells the user which of the
+two it is, so no list of unsupported commands is kept outside the agents. Before building the commands that
+load, unload, read or edit a filament slot, change the AMS settings, control the AMS, or stop drying
+automatically, the device layer also asks the owning agent `supports_command(dev_id, command)` and refuses
+locally with the same dialog. Which typed commands the Orca agent overrides, which requests it refuses and how it
+rewrites the rest is in [The Orca printer agent](orca-printer-agent.md).
+
 `sequence_id` remains part of the command contract because `DeviceManager` creates and tracks it as
-the command ID.
+the command ID. Device-layer commands draw it from one process-wide atomic counter,
+`PrinterSequenceIds`, inside the 20000-29999 band that marks a reply as an answer to this app. The
+counter wraps inside the band, so replies still count as the app's own however many commands a session
+sends. It starts at a random point in the band at each launch, so a printer that remembers recent ids
+does not take a new launch's commands for repeats. The Orca agent's connect requests keep their fixed
+ids in the band.
+
+The JSON commands the device layer sends are built in one place, `Utils/OPCPCommands`, with one
+builder per wire message grouped by the message's top-level namespace. `MachineObject` and the
+`DeviceCore` controls call the builders and keep their own gating and state updates; the builders hold
+the field names and types, which are the contract every agent translates. A test pins the exact text
+each command hands its agent, so moving a builder cannot change what a printer receives.
+
+The *Storage* page uses the agent's file operations when the device's agent reports the
+`printer_files` feature, and the Bambu file tunnel otherwise. Which session carries the file requests is
+the agent's choice.
+
+A build with the `ORCA_PRINTER_COMM_LOG` option, which is on by default, records what every agent
+exchanges with printers and clouds; see [Printer communication capture](printer-comm-log.md).
+
+## Klipper printers
+
+The Moonraker agent reaches a Klipper printer through Moonraker, over HTTP and a websocket. The Creality,
+Snapmaker and Qidi agents derive from it. Creality and Qidi add their own way to read the filament and to
+start a print, Snapmaker its camera.
+
+A Klipper printer does not speak OPCP, so `MoonrakerOpcp` translates: Klipper's state into OPCP messages,
+and OPCP's commands into G-code or Moonraker calls. It is a set of plain functions over one struct,
+`PrinterState`, and has no network, lock, wx or `MachineObject`, so that it can be tested without a
+printer. The agent fills that struct and sends what the functions return. The printer's state reaches the
+device layer only in an OPCP message; discovery and the connect callbacks tell it of the printer and the
+connection.
+
+### Reports
+
+`PrinterState` holds the Klipper objects as last reported, the printer's object list and configuration,
+the slots of the last filament read, and what other requests told: storage, webcam, thumbnail, model and
+Moonraker's version. The agent subscribes to the objects over the websocket, and reads the object list and
+the configuration again before each subscription, since a restart of Klipper can change both.
+
+A report is the capability manifest, when it differs from the last one sent, and then a full
+`print.push_status`. The manifest comes unasked, and first because the status depends on it. A stream
+update, a filament read and a heartbeat only ask for a report. It is built on the main thread at the moment
+it is delivered, from the state of that moment, so an older report never follows a newer one. An agent
+without a queue function for the main thread builds it on the calling thread. A connection to another
+printer, a disconnect and the end of the agent invalidate the reports still queued.
+
+- **Tools** are numbered from 0 without gaps, in the order of Klipper's extruder numbers, so `extruder4` can
+  be tool 1. Commands and filament lanes are matched through Klipper's own names and numbers. OPCP's status
+  holds 15 tools, so a printer with more reports tool 0 alone, and only the topology lists them all.
+- **Errors** have one `print_error` code each: a cancelled print, a failed print, a Klipper that is shut down
+  or has a configuration error, and one that Moonraker cannot reach. Klipper's text is the `message`; a
+  cancel and a Klipper that cannot be reached have none. An error the user dismissed is reported as 0 until
+  it changes.
+- **While Klipper is away** the last readings stay. While it starts they are replaced by what it tells,
+  except by a temperature of 0 °C, which it reports until it has measured one. `homed_axes` is empty in both
+  cases, and with a configuration error. A Klipper that is shut down still tells its axes, and they are
+  reported as it tells them.
+- **A Klipper that goes away** is most often restarting. So a printer whose state is known is reported as
+  while Klipper starts: the job as last read and no error, also when Klipper was shut down before. That
+  Klipper cannot be reached is reported at the fourth subscription Moonraker refuses in one connection,
+  after about 8 s, and at the first when the printer's state was never read. It then stays until Klipper
+  answers, also through a new connection.
+- **Fans** are recognised by name, because Klipper lets the owner name them. The manifest offers the
+  auxiliary and the chamber fan only when one is found, and never a fan that Klipper runs by itself.
+
+### Filament
+
+The slots come from the first source that has any: the Creality CFS or the Qidi Box on those agents, then
+Moonraker's lane data (AFC, Happy Hare), Happy Hare's own object, Klipper's object for a CFS, and
+`print_task_config`, which tells of one spool per tool. Lane data with no filament loaded gives way to
+either object after it when that reports filament, and is used when neither does. The Qidi agent asks only
+for its Box. Every report carries the slots whole, as `ams` and `vir_slot` with a spool holder for each
+reported tool. An empty slot has OPCP's empty form, and a holder the printer says nothing about has its
+`id` alone. A box is named after its source, and the topology in the manifest says which tools it feeds.
+
+`FilamentSyncMode` says who starts a read:
+
+- **Subscription**, with `use_printer_agents` on: the status stream reads the filament in the background when
+  it connects and then about every 10 s. The slots are matched to presets and stored on the main thread,
+  which owns the presets, and a report follows.
+- **Pull**, with the setting off, and always on the Creality agent: the app calls `fetch_filament_info()`
+  and reads the device right after it returns, when a report through the message callback would not have
+  arrived. So before it returns, the agent hands its messages straight to `MachineObject::parse_json()`:
+  the version when the device has none, the manifest and the status. An ordinary report follows, so that an
+  older one still queued does not have the last word.
+
+A pull reads the filament, then the printer's status when the agent has none yet, and then hands its
+messages over. It does so whenever the printer answered any of its requests, be it with an error, or its
+filament was found: stock Creality firmware takes uploads and starts prints on its own ports and may not
+offer Moonraker's status, while the print and send dialogs wait for a report. When nothing answered,
+nothing is handed over, because any message marks the printer connected.
+
+The manifest is also handed over directly before a printer is reported connected, so that the dialogs a
+connection opens know its model and tools.
+
+### Commands
+
+`MoonrakerOpcp::command()` decides what a request does, from one table that `supports_command()` answers
+from as well, whatever the connected printer has. A command outside the table returns
+`ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED`. One in the table that this printer cannot carry out, such as a fan it
+lacks or extruding during a print, is answered with `result` −19 and a reason, and nothing is sent to the
+printer.
+
+The reply to a command that is sent waits for Moonraker's answer and carries Klipper's own text when it
+refuses. A command that went out whole but got no answer counts as accepted, since the printer may have run
+it. Pause, resume and stop go out one at a time, in order, to the printer they were given for, also after a
+disconnect or a switch to another printer. When the agent ends, those that still wait are not sent and are
+answered as when the printer cannot be reached. The emergency stop does not wait for them.
+
+A name the printer's owner chose goes into G-code only when it consists of letters, digits, `_`, `-` and `.`.
+
+## Discovery
+
+With the `use_printer_agents` app setting on, every registered printer agent that scans the LAN
+discovers at the same time, whether or not it is the active agent, and each device it finds is recorded
+under that agent.
+
+With the setting off (the default) only the active agent discovers. The Orca agent scans in the
+background once one of its printers is configured, and otherwise from when the printer picker is first
+opened; any other active agent always discovers. When another agent goes live, the old one's scan is left
+running with its events dropped, and it reports again once it is live again, since stopping a scan can
+wait on the agent's thread. Every agent is still created up front, as described below, but no other
+agent is started for discovery, and the `disabled_discovery_agents` setting does not apply and is not
+shown in Preferences.
+`GUI_App::refresh_discovery_agents()` picks the mode, and turning the setting on or off applies it at
+once. The rest of this section describes the setting on.
+
+`IPrinterAgent::discovers_on_lan()` says whether `start_discovery()` really scans. It defaults to
+false. The Orca agent returns true. The Bambu agent returns true only while the network plug-in is
+loaded, because its discovery runs inside the plug-in. The Moonraker family does not scan: it reports
+the host the user configured in the preset. A Python agent opts in by overriding `discovers_on_lan()`;
+without it, the agent discovers only while it is the active agent.
+
+Every registered printer agent exists up front. `NetworkAgentFactory::create_printer_agents()` creates
+the built-in ones when `GUI_App::on_init_network()` builds networking, and hands each cached built-in
+agent the rebuilt cloud agent when networking is rebuilt; a Python agent is put in the cache when its plugin
+registers it, since its capability object is the agent. `NetworkAgentFactory::get_discovery_candidates()`
+only reads that cache, so an agent that scans discovers without a preset having selected it, and
+`discovers_on_lan()` is the only thing that says whether it scans. Creating the agents is cheap: the
+built-in constructors do no I/O and start no threads.
+
+The cache also records which agents `create_printer_agent_by_id()` handed out to be selected. Only those
+are disconnected when the cache lets an agent go, at shutdown or when a Python plugin is reloaded or
+unloaded, since the others never connected.
+
+`NetworkAgent::sync_discovery()` takes those agents (from the factory's cache, so the active agent and
+the discovering agent are the same object) and makes the discovering set: each agent
+that scans and is not disabled, plus the active agent when it does not scan, so it reports its
+configured host. A scanning active agent that is disabled joins only while a printer picker asks for
+devices (`set_live_discovery_requested()`). Agents that join are started, agents that leave are
+stopped, and the others are left running, so an agent switch never stops or re-registers another
+agent's discovery. `GUI_App::refresh_discovery_agents()` calls it at startup, after an agent switch,
+after the network plug-in is reloaded, and when a Python printer agent is registered or deregistered.
+
+Each discovering agent has its own SSDP callback, which carries the agent's id, and its own session
+token. A callback only queues work onto the UI thread while its session is alive, and the queued work
+checks the session again, so nothing from an agent fires after it was stopped, replaced, deregistered
+or its `NetworkAgent` destroyed. Shutdown stops every discovering agent except the Bambu agent, whose
+plug-in scan is stopped only on Windows. Nothing clears the listener at shutdown (only a network
+plug-in reload does); an event that still arrives is dropped because the listener checks
+`GUI_App::is_closing()`, and every session expires when the `NetworkAgent` is destroyed.
+
+The `disabled_discovery_agents` app setting turns a scanning agent's background discovery off. It holds
+agent ids joined by `;` and is empty by default, so every scanning agent discovers. It does not affect
+an active agent that only reports its configured host. While printer agents are on, Preferences shows it
+on the Online tab under Printer discovery as one checkbox per agent whose `discovers_on_lan()` is true,
+checked while it discovers: the Orca agent, the Bambu agent while its network plug-in is loaded, and any
+Python agent that opts in. An open printer picker asks for devices regardless: while it is open, the active agent
+discovers even when its background discovery is turned off.
+
+`DeviceManager::on_machine_alive()` receives the id of the agent that found the device and uses it
+instead of the active agent. A discovery does not take over a device that another agent owns: one saved
+in the app config, one in that agent's cloud list, or one in the local list. The active agent is the
+exception for two of them. It takes over a local record another agent only found, one that is not
+connected and not saved under that agent, so arrival order does not decide which agent owns a printer
+they both find. It also takes over a cloud record, which is owned by whichever agent was active when the
+list was fetched, and nothing fetches the list again on an agent switch. A refused discovery is logged
+once per device and agent, then ignored. With `use_printer_agents` on, a device with no owner counts as
+the preset's agent's (`DeviceManager::printer_owner_agent_id()`), so only that agent's discovery takes it
+over and records itself as the owner in memory; a device saved without an owner is not saved again by a
+discovery, which would save the guessed owner and the announced name, and is saved only by a successful
+connect. With it off, any finder takes it and the record is saved. Changing the owner is deliberate
+and goes through `DeviceManager::insert_local_device()`, called for the agent the user selected.
+`clear_other_devices()` keeps the devices the other agents discovered across an agent switch. It removes
+the devices with no owner unless the setting is on, which lists them under the preset's agent.
+
+The printer picker lists every agent's printers: the active agent's first, then each other agent's in
+registration order. Only the active agent's printers can be selected; the others carry a hint to select
+a matching preset. A discovered LAN printer is listed among the other devices, locked, until the user
+enters its access code, and among the user's own devices afterwards. A discovered device is listed only
+while its `bind_state` is `free`. A LAN printer of the user's own is listed while offline too and can be
+removed: removal erases its saved record and hides it from both lists until the user binds it again or a
+discovery finds it anew. A printer removed while its preset still names its `print_host` is not recreated
+by that preset in the same session.
+
+### The discovery record
+
+An agent reports each printer it finds as one JSON object. Built-in and Python agents use the same
+record:
+
+```json
+{"dev_id":"printer-0a1b2c3d4e","dev_name":"Workshop Q1 Pro","dev_ip":"192.0.2.10:8280","dev_type":"Qidi-Q1Pro","dev_signal":"0","connect_type":"lan","bind_state":"free","connection_name":"printer-0a1b2c3d4e"}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `dev_id` | yes | Device id, the key of the device record |
+| `dev_name` | yes | Display name |
+| `dev_ip` | yes | Address the agent connects to |
+| `dev_type` | yes | Reported model; empty makes no model claim ([Printer model identity](#printer-model-identity)) |
+| `dev_signal` | yes | Wi-Fi signal text |
+| `connect_type` | yes | `lan` marks a LAN printer; `farm` is read as `lan` with `bind_state` `free` |
+| `bind_state` | yes | `free` lets the printer be listed |
+| `sec_link`, `ssdp_version` | no | Binding details, stored with the device |
+| `connection_name` | no | When present, a known device's address follows the report only while its stored connection name is empty or the same |
+
+A record that lacks a required field, or carries a non-string value in one, is dropped without a
+message. A report refreshes the device with the same `dev_id`: its name, address and connection details
+and, when `dev_type` is not empty, its model. A device that stops answering stays listed for the rest of
+the session.
+
+### Adding a printer by address
+
+The add-by-address dialog reaches a printer that discovery cannot. It asks the active agent to probe the
+address (`bind_detect`), refuses a printer that reports `bind_state` `occupied` or `connect_type`
+`cloud`, then inserts the device through `insert_local_device()` for the active agent with the address
+as typed and the entered access code, and selects it. A model the probe reported counts as advertised.
+On macOS a Bambu printer is not probed: the dialog opens its manual form, whose serial number and model
+the user types and which never count as advertised.
 
 ## Device ownership and stale responses
 
 Printer-agent ownership is represented by `printer_agent_id` on device records and `MachineObject`
-instances. The active agent ID is attached when a device is discovered, returned by a cloud list, or
-reused after a preset switch. Local-machine configuration also persists the agent ID so a saved LAN
-device is not silently reused by an unrelated agent.
+instances. The finding agent's ID is attached when a device is discovered and the active agent's ID when
+one is returned by a cloud list. `insert_local_device()` sets the owner its caller passes, else the
+active agent's ID; with the setting on, the caller passes the preset's agent for the preset's host or a
+printer added by IP address. With the setting on, a device with no owner is saved under the agent it
+connects through once that connect succeeds. Local-machine configuration also persists the agent ID so a
+saved LAN device is not silently reused by an unrelated agent.
+
+`DeviceManager` keeps two lists: the cloud list, filled from the cloud provider's printer list, and the
+local list, filled by discovery and by adding a printer by address. The user's devices in the picker
+merge them by device id: cloud entries whose connection type is not `lan`, and local LAN entries that
+have an access code and are `free`. A local entry is hidden when a cloud entry has the same id. A
+printer that is reachable both ways under two ids therefore appears twice, and the entry the user
+selects decides the path ([Message and command flow](#message-and-command-flow)).
 
 Cloud printer-list responses carry three pieces of request context added by `NetworkAgent`:
 
@@ -206,12 +735,76 @@ provider and other agents map to the Orca cloud provider. The generation check p
 selection from races; it does not make cloud-provider ownership intrinsic to an agent. Cloud-printer
 ownership and the broader Orca cloud services are therefore still separate architectural concerns.
 
+## Printer model identity
+
+Model identity is separate from printer-agent ownership. `MachineObject::printer_type` can contain a
+saved or preset-derived value, but `printer_model_advertised` marks whether the model was actually
+reported by the printer. Saved and manually supplied values are not proof of the connected model.
+Agents must provide a printer-reported model in binding and discovery responses, or leave it empty;
+Moonraker also accepts a model reported by `/server/info`, which its capability manifest then names.
+
+`DevPrinterConfigUtil` resolves reported IDs and names using installed vendor models and legacy
+protocol aliases to obtain a canonical model ID; ambiguous aliases are not resolved. An empty report
+makes no new model claim, while a nonempty unrecognized report leaves the model unknown. Compatibility
+checks compare the canonical ID with the selected preset's model ID, while retaining the existing
+compatible-machine and upgrade-kit rules; an installed upgrade kit changes the shown model used for
+comparison, not the advertised identity. With `use_printer_agents` off, a missing or unrecognized model
+is optional: the user is warned, but model compatibility does not block printing. With it on, Print and
+Send to such a printer are blocked when its agent differs from the preset's (see
+[Printing and sending to another agent's printer](#printing-and-sending-to-another-agents-printer)).
+
+A capability manifest that names no model makes no claim either, unless the agent answers
+`supports_feature(dev_id, "printer_identity")` with true. That says the agent has read the printer's own
+description, so the printer has no model to report, and `MachineObject::apply_capability_manifest()` clears
+the model, its advertised mark and the reported id. The agents of Klipper printers answer true for the
+connected printer once they have read `/server/info`: most Klipper printers name no model there, and the one
+taken from the preset must not pass for theirs. Every other built-in agent answers false.
+
+The agents resolve a reported model against the installed vendors and leave `printer_type` empty when
+none knows it, so `MachineObject::reported_printer_model` keeps the id as the printer reported it; such a
+printer counts as an unknown model, not an unidentified one. It is cleared whenever the model stops
+counting as advertised (a model taken from a preset, the Bambu C11 fallback, such a manifest without a
+model, or a change of owning agent), so a stale report never offers a switch.
+
+With `use_printer_agents` off, model sync does not choose a printer or nozzle preset for an unknown
+model. With it on, a sync started by hand can switch to, or install, the printer's own preset and
+switch the nozzle variant (see [Syncing from an incompatible printer](#syncing-from-an-incompatible-printer)).
+
+When the connected printer reports a usable model that is not a mismatch with the selected preset,
+the sidebar syncs the installed nozzles. It maps each reported toolhead diameter onto the logical
+extruder that drives it through the effective `physical_extruder_map`. A one- or two-tool printer
+keeps the existing diameter controls: a shared diameter may select the matching printer preset and
+mixed diameters update the edited preset. A printer with more than two tools writes each reported
+diameter directly to the edited preset. A diameter the printer does not report, or one that is not
+a finite positive number, leaves every diameter in the preset unchanged; for one or two tools, a
+reported diameter that is not one of the printer's variants is skipped as well. Every diameter
+switch, from a printer of the preset's model or one the user consented to sync from, takes the same
+path: a switch cancelled at the unsaved-changes dialog puts the diameter controls back, and a change
+of print target during it stops the sync (a sync started by hand says so). Unless the user
+consented to a sync from another model, a model mismatch or a missing model leaves the diameters and
+the selected preset untouched; AMS and filament synchronization still run.
+
+Device lists name a printer after its model, taken from the built-in printer data or the installed
+vendor profiles, and show "Unknown" for a printer without a recognized model. Model-dependent device
+features come from the built-in printer data under `resources/printers/`, looked up by the canonical ID;
+one of them is the printer series, which decides what the calibration wizard offers. A model that data
+does not list falls into the P1P series, for which the wizard offers no automatic calibration.
+
 ## Python printer agents
 
 `PrinterAgentPluginCapability` implements `IPrinterAgent` directly. The live capability object is
 registered with `NetworkAgentFactory` and handed out as the printer agent when its agent ID is selected.
 The plugin receives the selected `ICloudServiceAgent` through `set_cloud_agent()` just like a built-in
 printer agent.
+
+When a plugin starts to unload, its capability is marked as unloading before its calls are drained and
+its module is released. From then on every `IPrinterAgent` method of the capability answers with the
+value of a missing agent instead of calling into Python, so the host can keep holding the agent, as a
+deferred deregistration or a discovery refresh does. The guard has two limits. A call that is already
+inside Python when the mark is set is waited for only 2 s before the module is released. And when the
+unload runs on a worker thread, the deregistration is deferred to the UI thread and runs after the
+mark, so the plugin never receives the `disconnect_printer()` or `start_discovery(False)` that
+deregistration sends; a plugin must not rely on them to release its connections or threads.
 
 Python plugins must implement the core communication and lifecycle methods required by the interface,
 including agent metadata, printer connection, discovery callbacks, and the two message-send methods.
@@ -221,13 +814,13 @@ class provides a default.
 All ten `command_*` methods are available in the Python binding and in the trampoline. Their override
 status is intentionally optional:
 
-- the five generic commands use the C++ default when Python does not override them;
-- the five vendor-specific commands return `NOT_SUPPORTED` unless Python supplies an implementation;
+- the six generic commands use the C++ default when Python does not override them;
+- the four vendor-specific commands return `NOT_SUPPORTED` unless Python supplies an implementation;
 - a Python implementation can replace either behavior for its own protocol.
 
 The Python camera binding exposes HTTP, HTTPS, RTSP, and HTTP-snapshot modes. WebRTC remains a
 built-in C++ camera mode, but is not exposed as a Python mode because the current Python capability
-does not provide the corresponding cloud signaling-channel contract.
+does not provide the corresponding cloud connection contract.
 
 ### Device panel capabilities
 
@@ -260,7 +853,21 @@ the wxWidgets view that renders it. `MediaPlayCtrl` selects and tears down the a
 the wx parent owns the child window or renderer. This is important because a web view, native media
 control, and frame-based/WebRTC renderer have different wx window-lifetime requirements.
 
-Cloud URL and signaling requests are routed through `NetworkAgent` to the cloud provider selected for
+The active agent's stream mode picks the backend. `http_snapshot` uses an embedded web view that polls
+the URL for still images. `webrtc` uses `WebRtcMediaController`, which opens the camera on the device's
+connection from the cloud provider and hands decoded frames to the frame renderer, `wxMediaCtrl3`. `http`, `https` and
+`rtsp` give the frame renderer the agent's local camera URL. The renderer opens `http`, `https`, `rtsp`
+and `rtsps` URLs with FFmpeg, and any other URL, such as the Bambu path's, with the Bambu streaming
+library. FFmpeg reads an HTTP stream without read-ahead buffering, probes enough of it to see one whole
+frame, and gives up after 5 s without data on connect or read, so a stalled stream fails and is retried;
+RTSP runs over TCP. A stream whose first frame is narrower than 320 px counts as a failure.
+
+The Bambu agent's printers take the Bambu camera path instead. It chooses LAN or remote streaming from
+what the agent tells through `get_private_transport_state()`, which `MachineObject` reads after each report
+(`refresh_private_transport_state()`), and from the report's `ipcam.rtsp_url`. That state describes Bambu's
+own transports, so it is no part of the OPCP report, and other agents have none.
+
+Cloud URL and connection requests are routed through `NetworkAgent` to the cloud provider selected for
 the device. Local URL requests are routed to the active printer agent. The distinction keeps cloud
 account services device-scoped while preserving the current one-LAN-agent/one-printer model.
 
@@ -268,7 +875,7 @@ account services device-scoped while preserving the current one-LAN-agent/one-pr
 
 The printer-agent boundary intentionally preserves several existing application contracts:
 
-- Bambu-shaped JSON is still the shared command representation;
+- OPCP is the shared representation of commands and reports, and only the agents know another one;
 - existing network status codes are reused, with Orca-specific unsupported/capability errors added
   in the Orca-reserved range;
 - `MachineObject` remains the shared device-state model;
@@ -276,9 +883,8 @@ The printer-agent boundary intentionally preserves several existing application 
 - Python plugins use the existing capability and pybind11 registration system.
 
 The agent abstraction is therefore responsible for containing vendor differences, not for pretending
-that all vendor protocols are identical. The planned Orca JSON dialect is the protocol-neutral command
-model for the `DeviceManager`/agent boundary. Once it is introduced, Bambu-specific translation remains
-inside the Bambu agent and the Orca agent's v1 sink adapter can be removed as a self-contained cleanup.
+that all vendor protocols are identical. A printer that lacks a function says so in its capability manifest,
+and the agent refuses the commands it cannot carry.
 
 ## Main implementation locations
 
@@ -287,8 +893,13 @@ inside the Bambu agent and the Orca agent's v1 sink adapter can be removed as a 
   cloud camera contract
 - [`NetworkAgent`](../../src/slic3r/Utils/NetworkAgent.hpp) — façade and dispatch between active agents
 - [`NetworkAgentFactory`](../../src/slic3r/Utils/NetworkAgentFactory.hpp) — built-in and Python agent registry
+- [`MoonrakerPrinterAgent`](../../src/slic3r/Utils/MoonrakerPrinterAgent.cpp) — connection, status stream,
+  filament reads and delivery for Klipper printers
+- [`MoonrakerOpcp`](../../src/slic3r/Utils/MoonrakerOpcp.hpp) — Klipper's state as OPCP, and OPCP's commands
+  for Klipper
 - [`DeviceManager`](../../src/slic3r/GUI/DeviceCore/DevManager.cpp) — device ownership, filtering, and
   stale-response checks
 - [`PrinterAgentPluginCapability`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp)
   — Python bindings
 - [`MediaPlayCtrl`](../../src/slic3r/GUI/MediaPlayCtrl.cpp) — camera backend selection and playback lifecycle
+- [`wxMediaCtrl3`](../../src/slic3r/GUI/wxMediaCtrl3.cpp) — frame renderer; FFmpeg and Bambu stream playback

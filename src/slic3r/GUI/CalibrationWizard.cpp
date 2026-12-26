@@ -4,6 +4,7 @@
 #include "GUI_App.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "MsgDialog.hpp"
+#include "format.hpp"
 #include "CalibrationWizardPage.hpp"
 #include "../../libslic3r/calib.hpp"
 #include "Tabbook.hpp"
@@ -30,6 +31,7 @@
 #include "slic3r/GUI/CalibrationWizardStartPage.hpp"
 #include "slic3r/GUI/CalibrationWizardCaliPage.hpp"
 #include "slic3r/GUI/CalibrationWizardSavePage.hpp"
+#include "slic3r/GUI/AmsMappingPopup.hpp"
 #include "slic3r/GUI/DeviceCore/DevCalib.h"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/arrstr.h>
@@ -433,8 +435,6 @@ void CalibrationWizard::cache_preset_info(MachineObject *obj, float nozzle_dia, 
         result.name = item.second->name;
 
         if (obj->is_multi_extruders()) {
-            int ams_id, slot_id, tray_id;
-            get_tray_ams_and_slot_id(curr_obj, result.tray_id, ams_id, slot_id, tray_id);
             result.extruder_id = preset_page->get_extruder_id_by_tray_id(result.tray_id);
             result.nozzle_diameter  = preset_page->get_nozzle_diameter(result.extruder_id);
         }
@@ -637,11 +637,7 @@ void PressureAdvanceWizard::update(MachineObject* obj)
     if (!m_show_result_dialog) {
         if (obj->cali_version != -1 && obj->cali_version != cali_version) {
             cali_version = obj->cali_version;
-            PACalibExtruderInfo cali_info;
-            cali_info.nozzle_diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
-            cali_info.use_extruder_id        = false;
-            cali_info.use_nozzle_volume_type = false;
-            CalibUtils::emit_get_PA_calib_infos(cali_info);
+            CalibUtils::emit_get_PA_calib_infos();
         }
     }
 }
@@ -739,7 +735,8 @@ void PressureAdvanceWizard::on_cali_start()
 
     //std::string error_message;
     wxString wx_err_string;
-    if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO && curr_obj->get_printer_series() == PrinterSeries::SERIES_X1) {
+    // The printer runs the automatic calibration itself on print.extrusion_cali (OPCP 05, print.extrusion_cali).
+    if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO) {
         X1CCalibInfos calib_infos;
         for (auto &item : selected_filaments) {
             int   nozzle_temp          = -1;
@@ -752,7 +749,7 @@ void PressureAdvanceWizard::on_cali_start()
             }
 
             X1CCalibInfos::X1CCalibInfo calib_info;
-            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id, calib_info.tray_id);
+            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id);
             calib_info.extruder_id          = preset_page->get_extruder_id_by_tray_id(item.first);
             calib_info.extruder_type        = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type   = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
@@ -788,15 +785,14 @@ void PressureAdvanceWizard::on_cali_start()
                 return;
             }
 
-            int selected_tray_id = 0;
             CalibInfo calib_info;
             calib_info.dev_id            = curr_obj->get_dev_id();
-            get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
+            get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id);
             calib_info.extruder_id       = preset_page->get_extruder_id_by_tray_id(selected_filaments.begin()->first);
             calib_info.extruder_type     = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
             calib_info.nozzle_diameter    = preset_page->get_nozzle_diameter(calib_info.extruder_id);
-            calib_info.select_ams         = std::to_string(selected_tray_id);
+            calib_info.select_ams         = std::to_string(selected_filaments.begin()->first);
             Preset *preset               = selected_filaments.begin()->second;
             Preset * temp_filament_preset = new Preset(preset->type, preset->name + "_temp");
             temp_filament_preset->config = preset->config;
@@ -872,16 +868,15 @@ void PressureAdvanceWizard::on_cali_start()
                 continue;
             }
 
-            int       selected_tray_id = 0;
             CalibInfo calib_info;
             calib_info.dev_id = curr_obj->get_dev_id();
-            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
+            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id);
             calib_info.index              = preset_page->get_index_by_tray_id(item.first);
             calib_info.extruder_id        = preset_page->get_extruder_id_by_tray_id(item.first);
             calib_info.nozzle_diameter    = preset_page->get_nozzle_diameter(calib_info.extruder_id);
             calib_info.extruder_type      = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
-            calib_info.select_ams         = std::to_string(selected_tray_id);
+            calib_info.select_ams         = std::to_string(item.first);
             Preset *preset                = item.second;
             Preset *temp_filament_preset  = new Preset(preset->type, preset->name + "_temp");
             temp_filament_preset->config  = preset->config;
@@ -991,6 +986,39 @@ void PressureAdvanceWizard::on_cali_save()
             return;
         }
 
+        if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO) {
+            // The printer's own calibration reports a result per slot. A printer that keeps a table
+            // (cali_version) stores them; one that does not stores none, so the user is given the values
+            // to set at the printer (OPCP 05, Calibration).
+            std::vector<PACalibResult> new_pa_cali_results;
+            auto save_page = static_cast<CalibrationPASavePage*>(save_step->page);
+            if (!save_page->get_auto_result(new_pa_cali_results))
+                return;
+            if (save_page->is_all_failed()) {
+                MessageDialog msg_dlg(nullptr, _L("The failed test result has been dropped."), wxEmptyString, wxOK);
+                msg_dlg.ShowModal();
+            } else if (curr_obj->cali_version >= 0) {
+                if (!can_save_cali_result(new_pa_cali_results))
+                    return;
+                CalibUtils::set_PA_calib_result(new_pa_cali_results, true);
+                MessageDialog msg_dlg(nullptr, _L("Flow Dynamics Calibration result has been saved to the printer."), wxEmptyString, wxOK);
+                msg_dlg.ShowModal();
+            } else {
+                wxString values;
+                for (const PACalibResult& result : new_pa_cali_results)
+                    values += (values.empty() ? "" : "\n") + mapping_tray_label(curr_obj, result.tray_id) + ": " + wxString::Format("%.3f", result.k_value);
+                // TRN %1% lists each calibrated slot with the pressure advance factor K found for it, one per line, such as "A1: 0.025".
+                MessageDialog msg_dlg(nullptr,
+                                      format_wxstr(_L("This printer does not store Flow Dynamics Calibration results. Set these pressure advance values in the printer's own settings:\n%1%"),
+                                                   values),
+                                      wxEmptyString, wxOK);
+                msg_dlg.ShowModal();
+            }
+            back_preset_info(curr_obj, true);
+            show_step(start_step);
+            return;
+        }
+
         if (curr_obj->get_printer_series() == PrinterSeries::SERIES_X1) {
             if (m_cali_method == CalibrationMethod::CALI_METHOD_AUTO || m_cali_method == CalibrationMethod::CALI_METHOD_NEW_AUTO) {
                 std::vector<PACalibResult> new_pa_cali_results;
@@ -1036,35 +1064,23 @@ void PressureAdvanceWizard::on_cali_save()
 
                 CalibUtils::set_PA_calib_result({new_pa_cali_result}, false);
             } else {
+                // A printer that reports no cali_version keeps no table and takes no single-slot
+                // result (OPCP 05, Calibration), so the user is given the value to set on the printer.
                 auto  save_page   = static_cast<CalibrationPASavePage *>(save_step->page);
                 float new_k_value = 0.0f;
                 float new_n_value = 0.0f;
                 if (!save_page->get_p1p_result(&new_k_value, &new_n_value)) {
                     return;
                 }
-
-                float                  nozzle_dia  = 0.4;
-                BedType                plate_type  = BedType::btDefault;
-                CalibrationPresetPage *preset_page = (static_cast<CalibrationPresetPage *>(preset_step->page));
-                preset_page->get_preset_info(nozzle_dia, plate_type);
-                std::map<int, Preset *> selected_filaments = get_cached_selected_filament(curr_obj);
-                if (selected_filaments.empty()) {
-                    BOOST_LOG_TRIVIAL(error) << "CaliPreset: get selected filaments error";
-                    return;
-                }
-                int         tray_id    = selected_filaments.begin()->first;
-                std::string setting_id = selected_filaments.begin()->second->setting_id;
-
-                int   nozzle_temp          = -1;
-                int   bed_temp             = -1;
-                float max_volumetric_speed = -1;
-                if (!get_preset_info(selected_filaments.begin()->second->config, plate_type, nozzle_temp, bed_temp, max_volumetric_speed)) {
-                    BOOST_LOG_TRIVIAL(error) << "CaliPreset: get preset info error";
-                    return;
-                }
-
-                curr_obj->command_extrusion_cali_set(tray_id, setting_id, "", new_k_value, new_n_value, bed_temp, nozzle_temp, max_volumetric_speed);
-
+                // TRN %1% is the pressure advance factor K the calibration found, such as 0.025.
+                MessageDialog msg_dlg(nullptr,
+                                      format_wxstr(_L("This printer does not store Flow Dynamics Calibration results. Set its pressure advance to %1% in the printer's own settings."),
+                                                   wxString::Format("%.3f", new_k_value)),
+                                      wxEmptyString, wxOK);
+                msg_dlg.ShowModal();
+                back_preset_info(curr_obj, true);
+                show_step(start_step);
+                return;
             }
 
             MessageDialog msg_dlg(nullptr, _L("Flow Dynamics Calibration result has been saved to the printer."), wxEmptyString, wxOK);
@@ -1250,8 +1266,7 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
             }
 
             X1CCalibInfos::X1CCalibInfo calib_info;
-            calib_info.tray_id          = item.first;
-            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id, calib_info.tray_id);
+            get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id);
             calib_info.extruder_id      = preset_page->get_extruder_id_by_tray_id(item.first);
             calib_info.extruder_type    = preset_page->get_extruder_type(calib_info.extruder_id);
             calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);
@@ -1305,9 +1320,8 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
         }
 
         if (!selected_filaments.empty()) {
-            int selected_tray_id  = 0;
-            get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
-            calib_info.select_ams         = std::to_string(selected_tray_id);
+            get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id);
+            calib_info.select_ams         = std::to_string(selected_filaments.begin()->first);
             calib_info.extruder_id = preset_page->get_extruder_id_by_tray_id(selected_filaments.begin()->first);
             if (from_page == FlowRatioCaliSource::FROM_COARSE_PAGE) {
                 // The fine pass must run on the extruder the coarse pass used. The cache records it;
@@ -1729,9 +1743,8 @@ void MaxVolumetricSpeedWizard::on_cali_start()
     calib_info.params = params;
     calib_info.dev_id = curr_obj->get_dev_id();
     if (!selected_filaments.empty()) {
-        int selected_tray_id = 0;
-        get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
-        calib_info.select_ams     = std::to_string(selected_tray_id);
+        get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id);
+        calib_info.select_ams     = std::to_string(selected_filaments.begin()->first);
         calib_info.extruder_id        = preset_page->get_extruder_id_by_tray_id(selected_filaments.begin()->first);
         calib_info.extruder_type      = preset_page->get_extruder_type(calib_info.extruder_id);
         calib_info.nozzle_volume_type = preset_page->get_nozzle_volume_type(calib_info.extruder_id);

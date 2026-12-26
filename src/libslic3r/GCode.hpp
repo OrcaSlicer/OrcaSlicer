@@ -699,6 +699,10 @@ protected:
     DynamicConfig   timelapse_gcode_config(const Print &print, coordf_t print_z, int most_used_extruder,
                                            const std::vector<const PrintObject*> *printed_objects,
                                            bool skip_pos_pick);
+    // Whether the Timelapse G-code writes nothing on this layer, rendered with the layer's values only. A line that
+    // reads what a frame placement sets, such as the frame position or the tool in use, cannot render that way and
+    // counts as writing something.
+    bool            timelapse_gcode_writes_nothing(const Print &print, coordf_t print_z, int most_used_extruder) const;
     // Build the per-layer timelapse snapshot g-code (safe-position or, when skip_pos_pick,
     // an inline photo at the current head position). Extracted from the former process_layer lambda so the
     // per-extrusion farthest-point hook (_extrude) can call it too. Identical to the old lambda when the

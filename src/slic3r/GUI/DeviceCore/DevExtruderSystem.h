@@ -62,8 +62,8 @@ public:
     float          GetNozzleDiameter() const;
 
     // temperature
-    int  GetCurrentTemp() const { return m_cur_temp; }
-    int  GetTargetTemp() const { return m_target_temp; }
+    float GetCurrentTemp() const { return m_cur_temp; }
+    float GetTargetTemp() const { return m_target_temp; }
 
     // filament
     bool             HasFilamentInExt() const { return m_ext_has_filament; }
@@ -95,8 +95,8 @@ private:
     int    m_target_nozzle_id = 0; // target nozzle id
 
     // temperature
-    int    m_cur_temp = 0;
-    int    m_target_temp = 0;
+    float  m_cur_temp = 0.0f;
+    float  m_target_temp = 0.0f;
 
     // filament
     bool             m_ext_has_filament = false;
@@ -105,11 +105,9 @@ private:
 
     // binded ams
     DevAmsSlotInfo m_spre; // tray_pre
-    DevAmsSlotInfo m_snow; // tray_now
-    DevAmsSlotInfo m_star; // tray_tar
+    DevAmsSlotInfo m_snow; // current slot
+    DevAmsSlotInfo m_star; // target slot
 
-    int m_ams_stat = 0;
-    int m_rfid_stat = 0;
 };
 
 // ExtderSystem is the extruder management system for the device.
@@ -149,12 +147,16 @@ public:
     std::optional<DevExtder> GetExtderById(int extder_id) const;
     const std::vector<DevExtder>&  GetExtruders() const { return m_extders;};
 
+    // The OPCP id of the nozzle mounted on each tool, -1 for a tool without one, from the last
+    // device.extruder block that passed its checks.
+    const std::vector<int>& GetOpcpMountedNozzles() const { return m_opcp_mounted_nozzles; }
+
     // get nozzle info which is installed on the extruder
     NozzleType     GetNozzleType(int extder_id)     const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetNozzleType() : NozzleType::ntUndefine; }
     NozzleFlowType GetNozzleFlowType(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetNozzleFlowType() : NozzleFlowType::NONE_FLOWTYPE;; }
     float          GetNozzleDiameter(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetNozzleDiameter() : 0.0; }
-    int            GetNozzleTempCurrent(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetCurrentTemp() : 0; }
-    int            GetNozzleTempTarget(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetTargetTemp() : 0; }
+    float          GetNozzleTempCurrent(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetCurrentTemp() : 0.0f; }
+    float          GetNozzleTempTarget(int extder_id) const { return GetExtderById(extder_id) ? GetExtderById(extder_id)->GetTargetTemp() : 0.0f; }
     bool           NozzleDiameterMatchesOrUnknown(int extder_id, float target_diameter) const
     {
         float diameter = GetNozzleDiameter(extder_id);
@@ -169,13 +171,16 @@ public:
     std::string GetCurrentAmsId() const;
     std::string GetCurrentSlotId() const;
     std::string GetTargetAmsId() const;
-    std::string GetTargetSlotId() const;
 
     // filament
     bool IsBusyLoading() const { return m_current_busy_for_loading; }
     int  GetLoadingExtderId() const { return m_current_loading_extder_id; }
     bool HasFilamentBackup() const;
     bool HasFilamentInExt(int exter_id) { return GetExtderById(exter_id) ? GetExtderById(exter_id)->HasFilamentInExt() : false; }
+
+    // Refill candidate groups for one tool: canonical ams.backup_groups when reported, else the
+    // legacy per-extruder fila_bak bit groups. Each inner vector is one unordered candidate group.
+    std::vector<std::vector<DevAmsSlotId>> GetBackupGroupsForTool(int ext_id) const;
 
     // List the other AMS slots that back up the given slot within the same filament-backup group,
     // across all extruders. Uses DevFilaSystem::GetTrayIndexMap() to translate backup bits (incl. the
@@ -202,6 +207,13 @@ private:
     // loading extruder
     bool m_current_busy_for_loading{ false };
     int m_current_loading_extder_id = INVALID_EXTRUDER_ID;
+
+    // The tools come from an OPCP device.extruder block, so the flat status fields only refine
+    // tool 0's temperatures (ParseOpcpFlatTemps).
+    bool m_tools_from_opcp_block{ false };
+    // Each OPCP tool's hnow while bit 3 of its info says a nozzle is mounted, else -1. The tools
+    // themselves carry their own number as their nozzle id (ExtderSystemParser::ParseOpcp).
+    std::vector<int> m_opcp_mounted_nozzles;
 };
 
 // Orca: the toolheads of a printer agent other than Bambu's (a Moonraker toolchanger or IDEX printer), from the
@@ -232,8 +244,19 @@ struct DevAgentToolheads
 class ExtderSystemParser
 {
 public:
-    static void ParseV1_0(const nlohmann::json& extruder_json, DevExtderSystem* system);
-    static void ParseV2_0(const nlohmann::json& extruder_json, DevExtderSystem* system);
+    // Reads an OPCP printer's device.extruder (OPCP 04, Tool status). The block is checked first:
+    // one that fails changes nothing and returns false, and the previous tools stay. OPCP numbers
+    // nozzles freely while a Bambu nozzle id is a place (0x0n on tool n, 0x1n in the rack), so each
+    // tool keeps its hnow aside and numbers its own tool: the tool's nozzle is then the nozzle
+    // system's entry n, which DevNozzleSystemParser::MountOpcp fills.
+    static bool ParseOpcp(const nlohmann::json& extruder_json, DevExtderSystem* system);
+    // Tool 0's nozzle temperatures with their decimals from an OPCP report's flat fields, once
+    // device.extruder has given the tools.
+    static void ParseOpcpFlatTemps(const nlohmann::json& print_json, DevExtderSystem* system);
+
+    // Returns the system to the single tool of a printer that reports no device.extruder, so the
+    // flat status fields describe tool 0 again.
+    static void ResetToSingleTool(DevExtderSystem* system);
 };
 
 };

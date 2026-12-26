@@ -8852,7 +8852,8 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 //plate index
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PLATE_IDX_ATTR        << "\" " << VALUE_ATTR << "=\"" << plate_data->plate_index + 1 << "\"/>\n";
 
-                int timelapse_type = int(config.opt_enum<TimelapseType>("timelapse_type"));
+                // The setting's keys are the plate's values: -1 for no timelapse, 0 traditional, 1 smooth.
+                int timelapse_type = std::stoi(config.opt_serialize("timelapse_type"));
                 for (auto it = plate_data->warnings.begin(); it != plate_data->warnings.end(); it++) {
                     if (it->msg == NOT_GENERATE_TIMELAPSE) {
                         timelapse_type = -1;

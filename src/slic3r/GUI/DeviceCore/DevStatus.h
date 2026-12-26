@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include <string>
 #include <nlohmann/json.hpp>
 
 
@@ -30,12 +31,15 @@ public:
 public:
     std::optional<DevJobState> GetJobState() const { return m_job_state; }
 
+    // Maps canonical flat print.gcode_state to the internal job-state enum.
+    static std::optional<DevJobState> JobStateFromGcodeState(const std::string& gcode_state);
+
     // Parse
     void ParseStatus(const nlohmann::json& print_jj);
 
 private:
     [[maybe_unused]] MachineObject *m_owner = nullptr;
-    std::optional<DevJobState> m_job_state; // could be nullopt for some old firmware
+    std::optional<DevJobState> m_job_state; // unset until a full snapshot reports gcode_state
 };
 
 } // namespace Slic3r

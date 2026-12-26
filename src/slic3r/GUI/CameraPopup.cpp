@@ -8,6 +8,7 @@
 #include <wx/event.h>
 #include <wx/colour.h>
 #include <wx/popupwin.h>
+#include <wx/tglbtn.h>
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
@@ -60,6 +61,24 @@ wxDEFINE_EVENT(EVT_CAM_SOURCE_CHANGE, wxCommandEvent);
 #define CAMERAPOPUP_CLICK_INTERVAL 20
 
 const wxColour TEXT_COL = wxColour(54, 54, 54); // #363636 label color
+
+static bool point_in_window(const wxWindow *window, const wxPoint &screen_pos)
+{
+    const wxPoint origin = window->ClientToScreen(wxPoint(0, 0));
+    const wxSize  size   = window->GetSize();
+    return screen_pos.x > origin.x && screen_pos.y > origin.y &&
+           screen_pos.x < origin.x + size.x && screen_pos.y < origin.y + size.y;
+}
+
+static void toggle_switch(SwitchButton *sw)
+{
+    // The switch did not take the click itself, so toggle it as a click does.
+    sw->SetValue(!sw->GetValue());
+    wxCommandEvent evt(wxEVT_TOGGLEBUTTON, sw->GetId());
+    evt.SetEventObject(sw);
+    evt.SetInt(sw->GetValue());
+    sw->GetEventHandler()->ProcessEvent(evt);
+}
 
 CameraPopup::CameraPopup(wxWindow *parent)
    : PopupWindow(parent, wxBORDER_NONE | wxPU_CONTAINS_CONTROLS)
@@ -115,10 +134,22 @@ CameraPopup::CameraPopup(wxWindow *parent)
     m_text_vcamera->SetForegroundColour(TEXT_COL);
     m_switch_vcamera = new SwitchButton(m_panel);
 
+    //timelapse
+    m_text_timelapse = new wxStaticText(m_panel, wxID_ANY, _L("Timelapse"));
+    m_text_timelapse->Wrap(-1);
+    m_text_timelapse->SetFont(Label::Head_14);
+    m_text_timelapse->SetForegroundColour(TEXT_COL);
+    m_switch_timelapse = new SwitchButton(m_panel);
+    // Shown by check_func_supported() only for a printer that offers it.
+    m_text_timelapse->Hide();
+    m_switch_timelapse->Hide();
+
     top_sizer->Add(m_text_recording, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL, FromDIP(5));
     top_sizer->Add(m_switch_recording, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT | wxALL, FromDIP(5));
     top_sizer->Add(m_text_vcamera, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL, FromDIP(5));
     top_sizer->Add(m_switch_vcamera, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT | wxALL, FromDIP(5));
+    top_sizer->Add(m_text_timelapse, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL, FromDIP(5));
+    top_sizer->Add(m_switch_timelapse, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT | wxALL, FromDIP(5));
 
 #if !BBL_RELEASE_TO_PUBLIC
     m_text_liveview_retry = new wxStaticText(m_panel, wxID_ANY, _L("Liveview Retry"));
@@ -195,7 +226,9 @@ CameraPopup::CameraPopup(wxWindow *parent)
     main_sizer->Fit(m_panel);
 
     SetClientSize(m_panel->GetSize());
-    m_switch_recording->Connect(wxEVT_LEFT_DOWN, wxCommandEventHandler(CameraPopup::on_switch_recording), NULL, this);
+    // A click, a key or automation toggles the switch; the toggle is what sends the setting.
+    m_switch_recording->Bind(wxEVT_TOGGLEBUTTON, &CameraPopup::on_switch_recording, this);
+    m_switch_timelapse->Bind(wxEVT_TOGGLEBUTTON, &CameraPopup::on_switch_timelapse, this);
     m_switch_vcamera->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &e) {
         wxMouseEvent evt(EVT_VCAMERA_SWITCH);
         evt.SetEventObject(this);
@@ -221,14 +254,26 @@ void CameraPopup::sdcard_absent_hint()
 
 void CameraPopup::on_switch_recording(wxCommandEvent& event)
 {
+    // The switch's own handler redraws it after this one.
+    event.Skip();
     if (!m_obj) return;
+    const bool on = m_switch_recording->GetValue();
     if (m_obj->GetStorage()->get_sdcard_state()  != DevStorage::SdcardState::HAS_SDCARD_NORMAL) {
+        m_switch_recording->SetValue(!on);
         sdcard_absent_hint();
         return;
     }
-    bool value = m_switch_recording->GetValue();
-    m_switch_recording->SetValue(!value);
-    m_obj->command_ipcam_record(!value);
+    m_obj->command_ipcam_record(on);
+}
+
+void CameraPopup::on_switch_timelapse(wxCommandEvent& event)
+{
+    // The switch's own handler redraws it after this one.
+    event.Skip();
+    if (!m_obj) return;
+    // command_ipcam_timelapse holds the shown value until the printer replies, and puts it back
+    // when the printer refuses.
+    m_obj->command_ipcam_timelapse(m_switch_timelapse->GetValue());
 }
 
 void CameraPopup::on_camera_source_changed(wxCommandEvent& event)
@@ -373,6 +418,16 @@ void CameraPopup::reset_resolution_setting()
     curr_sel_resolution = RESOLUTION_OPTIONS_NUM;
 }
 
+void CameraPopup::update_timelapse_switch()
+{
+    // Timelapse is a camera setting: the printer says it supports it and has a camera.
+    const bool supported = m_obj && m_obj->is_support_timelapse && m_obj->has_ipcam;
+    m_text_timelapse->Show(supported);
+    m_switch_timelapse->Show(supported);
+    if (supported)
+        m_switch_timelapse->SetValue(m_obj->camera_timelapse);
+}
+
 void CameraPopup::sync_vcamera_state(bool show_vcamera)
 {
     is_vcamera_show = show_vcamera;
@@ -394,13 +449,8 @@ void CameraPopup::check_func_supported(MachineObject *obj2)
     if (m_obj == nullptr)
         return;
     // function supported
-    if (m_obj->has_ipcam) {
-        m_text_recording->Show();
-        m_switch_recording->Show();
-    } else {
-        m_text_recording->Hide();
-        m_switch_recording->Hide();
-    }
+    m_text_recording->Show(m_obj->offers_camera_recording());
+    m_switch_recording->Show(m_obj->offers_camera_recording());
 
     if (m_obj->virtual_camera && m_obj->has_ipcam) {
         m_text_vcamera->Show();
@@ -413,6 +463,8 @@ void CameraPopup::check_func_supported(MachineObject *obj2)
         m_switch_vcamera->Hide();
         vcamera_guide_link->Hide();
     }
+
+    update_timelapse_switch();
 
     const bool custom_source = custom_source_supported();
     m_custom_camera_hint->Show(custom_source);
@@ -454,7 +506,12 @@ void CameraPopup::check_func_supported(MachineObject *obj2)
 void CameraPopup::update(bool vcamera_streaming)
 {
     if (!m_obj) return;
+    // An OPCP printer's storage can come and go while the popup is open.
+    m_text_recording->Show(m_obj->offers_camera_recording());
+    m_switch_recording->Show(m_obj->offers_camera_recording());
     m_switch_recording->SetValue(m_obj->camera_recording_when_printing);
+    // The capability can arrive with a later status, so it is rechecked while the popup is open.
+    update_timelapse_switch();
     sync_resolution_setting(m_obj->camera_resolution);
     sync_vcamera_state(vcamera_streaming);
 
@@ -506,10 +563,8 @@ void CameraPopup::OnLeftUp(wxMouseEvent &event)
 
     if (mouse_pos.x > wxscroll_win_pos.x && mouse_pos.y > wxscroll_win_pos.y && mouse_pos.x < (wxscroll_win_pos.x + m_panel->GetSize().x) && mouse_pos.y < (wxscroll_win_pos.y + m_panel->GetSize().y)) {
         //recording
-        auto recording_rect = m_switch_recording->ClientToScreen(wxPoint(0, 0));
-        if (mouse_pos.x > recording_rect.x && mouse_pos.y > recording_rect.y && mouse_pos.x < (recording_rect.x + m_switch_recording->GetSize().x) && mouse_pos.y < (recording_rect.y + m_switch_recording->GetSize().y)) {
-            wxMouseEvent recording_evt(wxEVT_LEFT_DOWN);
-            m_switch_recording->GetEventHandler()->ProcessEvent(recording_evt);
+        if (point_in_window(m_switch_recording, mouse_pos)) {
+            toggle_switch(m_switch_recording);
             return;
         }
         //vcamera
@@ -517,6 +572,11 @@ void CameraPopup::OnLeftUp(wxMouseEvent &event)
         if (mouse_pos.x > vcamera_rect.x && mouse_pos.y > vcamera_rect.y && mouse_pos.x < (vcamera_rect.x + m_switch_vcamera->GetSize().x) && mouse_pos.y < (vcamera_rect.y + m_switch_vcamera->GetSize().y)) {
             wxMouseEvent vcamera_evt(wxEVT_LEFT_DOWN);
             m_switch_vcamera->GetEventHandler()->ProcessEvent(vcamera_evt);
+            return;
+        }
+        //timelapse
+        if (m_switch_timelapse->IsShown() && point_in_window(m_switch_timelapse, mouse_pos)) {
+            toggle_switch(m_switch_timelapse);
             return;
         }
         //resolution

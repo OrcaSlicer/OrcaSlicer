@@ -8,7 +8,15 @@
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
+#include "slic3r/GUI/DeviceCore/DevFan.h"
+#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevFirmware.h"
+#include "slic3r/GUI/DeviceCore/DevHMS.h"
+#include "slic3r/GUI/DeviceCore/DevLamp.h"
+#include "slic3r/GUI/DeviceCore/DevPrintOptions.h"
+#include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/GUI/DeviceCore/DevSyncCompat.h"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -28,9 +36,13 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <libslic3r/CommonDefs.hpp>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <wx/app.h>
@@ -105,6 +117,19 @@ Outcome<Done> open_print_dialog(const OpenPrintDialogArgs& args)
     const Outcome<PrintRoute>   route  = print_route(args.send, args.all, frame.available_print_actions(), !host.empty());
     if (!route)
         return route.refusal();
+    // With printer agents, the Print and Send dialogs block a printer whose model does not match the printer preset
+    // behind a modal; a call is refused instead.
+    if (route.value().dialog != PrintDialog::HostUpload)
+        if (MachineObject* printer = connected_printer(); printer != nullptr && plater.print_to_blocked(*printer)) {
+            if (plater.print_gate_for(*printer) == PrintGate::Waiting)
+                // TRN Shown in the Print and Send dialogs while the connected printer has not reported its model yet. %1% is the printer's name.
+                return Refusal{RefusalKind::Precondition, "printer_model_pending", L("Waiting for %1% to report its model."),
+                               {printer->get_dev_name()}};
+            return Refusal{RefusalKind::Precondition, "printer_model_mismatch",
+                           // TRN Shown in the Print and Send dialogs. %1% is the printer's name.
+                           L("%1% does not report a model that matches the current printer preset, so it cannot be printed to."),
+                           {printer->get_dev_name()}};
+        }
 
     const int previous = plater.get_partplate_list().get_curr_plate_index();
     if (args.plate)
@@ -220,9 +245,10 @@ Outcome<JobCommandSent> send_job_command(MachineObject* printer, JobCommand comm
 
 std::string printer_model_name(const MachineObject& printer, const PresetBundle* bundle)
 {
-    // As MachineObject::get_printer_type_display_str() names it, without its translated "Unknown".
+    // As MachineObject::get_printer_type_display_str() names it, without its translated "Unknown". An empty
+    // printer_type is unknown, not a match for a vendor model whose model_id is also empty.
     std::string name = DevPrinterConfigUtil::get_printer_display_name(printer.printer_type);
-    if (name.empty() && bundle != nullptr)
+    if (name.empty() && bundle != nullptr && !printer.printer_type.empty())
         for (const auto& [vendor_id, vendor] : bundle->vendors)
             for (const auto& model : vendor.models)
                 if (model.model_id == printer.printer_type)
@@ -231,6 +257,27 @@ std::string printer_model_name(const MachineObject& printer, const PresetBundle*
         name = "OrcaSonar Printer";
     return name;
 }
+
+namespace {
+
+std::optional<int> int_id(const std::string& id)
+{
+    try {
+        return std::stoi(id);
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+SlotStatus slot_status(int ams_id, int slot_id, const DevAmsTray& tray)
+{
+    return {ams_id, slot_id, tray.is_empty, tray.m_fila_type, tray.color, tray.rfid_state};
+}
+
+// A fan's speed as the fan panel shows it: in tenths of full speed, as a percentage.
+int fan_percent(int speed) { return int(std::round(speed / 25.5f)) * 10; }
+
+} // namespace
 
 std::optional<PrinterStatus> printer_status(MachineObject* printer)
 {
@@ -244,7 +291,8 @@ std::optional<PrinterStatus> printer_status(MachineObject* printer)
     status.printer_type      = printer->printer_type;
     status.online            = printer->is_online();
     status.state             = printer->print_status;
-    status.stage             = printer->mc_print_stage;
+    status.stage_code        = printer->stage_list_info.empty() ? 255 : printer->stage_curr;
+    status.stage             = status.stage_code;
     status.percent           = printer->mc_print_percent;
     if (printer->mc_left_time >= 0)
         status.remaining_seconds = printer->mc_left_time;
@@ -252,17 +300,85 @@ std::optional<PrinterStatus> printer_status(MachineObject* printer)
     status.total_layers      = printer->total_layers;
     status.file              = printer->subtask_name;
     status.error_code        = printer->print_error;
-    // The Device tab's temperature fields: a nozzle per extruder, the bed, and the chamber's current temperature on the
-    // X1 series and its target where the printer lets it be set, blank otherwise.
+    // The Device tab's temperature fields: a nozzle per extruder, the bed, and the chamber's current temperature where
+    // the tab shows it (shows_chamber_temp) and its target where the printer lets it be set, blank otherwise.
     if (const DevExtderSystem* extruders = printer->GetExtderSystem())
         for (int id = 0; id < extruders->GetTotalExtderCount(); ++id)
             status.nozzles.push_back({float(extruders->GetNozzleTempCurrent(id)), float(extruders->GetNozzleTempTarget(id))});
     if (DevBed* bed = printer->GetBed())
         status.bed = {bed->GetBedTemp(), bed->GetBedTempTarget()};
-    if (printer->get_printer_series() == PrinterSeries::SERIES_X1)
+    if (printer->shows_chamber_temp())
         status.chamber.current = printer->chamber_temp;
     if (const DevConfig* config = printer->GetConfig(); config != nullptr && config->SupportChamberEdit())
         status.chamber.target = printer->chamber_temp_target;
+
+    status.print_type = printer->print_type;
+    if (const DevExtderSystem* extruders = printer->GetExtderSystem()) {
+        status.current_tool = extruders->GetCurrentExtderId();
+        for (const DevExtder& tool : extruders->GetExtruders()) {
+            ToolStatus t;
+            t.id          = tool.GetExtId();
+            t.temperature = {float(extruders->GetNozzleTempCurrent(t.id)), float(extruders->GetNozzleTempTarget(t.id))};
+            if (tool.GetNozzleDiameter() > 0.f)
+                t.nozzle_diameter = tool.GetNozzleDiameter();
+            if (const auto type = NozzleTypeEumnToStr.find(tool.GetNozzleType());
+                tool.GetNozzleType() != NozzleType::ntUndefine && type != NozzleTypeEumnToStr.end())
+                t.nozzle_type = type->second;
+            t.filament = tool.HasFilamentInExt();
+            // A slot of 0xFF is none, whatever unit its high byte names.
+            const DevAmsSlotInfo& now = tool.GetSlotNow();
+            const auto ams = int_id(now.ams_id), slot = int_id(now.slot_id);
+            if (ams && slot && *slot != 0xFF)
+                t.slot = std::make_pair(*ams, *slot);
+            status.tools.push_back(std::move(t));
+        }
+    }
+    if (const auto fila = printer->GetFilaSystem()) {
+        for (const auto& [id, unit] : fila->GetAmsList()) {
+            const auto unit_id = int_id(id);
+            if (!unit_id || unit == nullptr)
+                continue;
+            UnitStatus u;
+            u.id    = *unit_id;
+            u.tools.assign(unit->GetBindedExtruderSet().begin(), unit->GetBindedExtruderSet().end());
+            std::map<int, const DevAmsTray*> trays;
+            for (const auto& [tray_id, tray] : unit->GetTrays())
+                if (const auto slot = int_id(tray_id); slot && tray != nullptr)
+                    trays[*slot] = tray;
+            for (const auto& [slot, tray] : trays)
+                u.slots.push_back(slot_status(u.id, slot, *tray));
+            if (unit->GetHumidityPercent() >= 0)
+                u.humidity_percent = unit->GetHumidityPercent();
+            if (unit->GetCurrentTemperature() != INVALID_AMS_TEMPERATURE)
+                u.temperature = unit->GetCurrentTemperature();
+            if (const auto dry = unit->GetDryStatus())
+                u.dry_status = int(*dry);
+            u.dry_minutes_left = unit->GetLeftDryTime();
+            status.units.push_back(std::move(u));
+        }
+    }
+    for (const DevAmsTray& holder : printer->vt_slot)
+        if (const auto id = int_id(holder.id))
+            status.spool_holders.push_back(slot_status(*id, 0, holder));
+    if (DevFan* fan = printer->GetFan()) {
+        status.part_fan    = fan_percent(fan->GetCoolingFanSpeed());
+        status.aux_fan     = fan_percent(fan->GetBigFan1Speed());
+        status.chamber_fan = fan_percent(fan->GetBigFan2Speed());
+    }
+    if (const DevLamp* lamp = printer->GetLamp())
+        status.light = lamp->IsChamberLightOn();
+    status.speed_level   = int(printer->GetPrintingSpeedLevel());
+    status.speed_percent = printer->printing_speed_mag;
+    status.homed_axes    = printer->m_homed_axes;
+    status.home_state    = printer->m_home_state;
+    if (const DevHMS* hms = printer->GetHMS())
+        for (const DevHMSItem& item : hms->GetHMSItems())
+            status.hms.push_back(item.get_long_error_code());
+    for (const auto& [name, module] : printer->module_vers)
+        status.firmware.emplace_back(name, module.sw_ver);
+    if (const DevStorage* storage = printer->GetStorage())
+        status.storage = storage->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL;
+    status.timelapse = printer->camera_timelapse;
     return status;
 }
 

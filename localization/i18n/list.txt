@@ -103,6 +103,8 @@ src/slic3r/GUI/HintNotification.cpp
 src/slic3r/GUI/IMSlider.cpp
 src/slic3r/GUI/Widgets/SideTools.cpp
 src/slic3r/GUI/Widgets/AMSControl.cpp
+src/slic3r/GUI/Widgets/AMSTopology.cpp
+src/slic3r/GUI/Widgets/AMSTopologyDialog.cpp
 src/slic3r/GUI/Widgets/FanControl.cpp
 src/slic3r/GUI/Widgets/FilamentLoad.cpp
 src/slic3r/GUI/Widgets/TempInput.cpp
@@ -130,7 +132,6 @@ src/slic3r/GUI/ActionRegistry.cpp
 src/slic3r/GUI/ActionReplayDialog.cpp
 src/slic3r/GUI/AgentActivityPanel.cpp
 src/slic3r/GUI/AMSMaterialsSetting.cpp
-src/slic3r/GUI/ExtrusionCalibration.cpp
 src/slic3r/GUI/AmsMappingPopup.cpp
 src/slic3r/GUI/AMSSetting.cpp
 src/slic3r/GUI/BBLTopbar.cpp
@@ -148,6 +149,7 @@ src/slic3r/GUI/EditGCodeDialog.cpp
 src/slic3r/GUI/Field.cpp
 src/slic3r/GUI/Field.hpp
 src/slic3r/GUI/GCodeViewer.cpp
+src/slic3r/GUI/GcodeConsoleDialog.cpp
 src/slic3r/GUI/GLCanvas3D.cpp
 src/slic3r/GUI/Calibration.cpp
 src/slic3r/GUI/CameraPopup.cpp

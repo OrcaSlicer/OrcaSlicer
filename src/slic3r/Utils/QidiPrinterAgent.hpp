@@ -16,17 +16,22 @@ namespace Slic3r {
 
 class PresetCollection;
 
-class QidiPrinterAgent final : public MoonrakerPrinterAgent
+class QidiPrinterAgent : public MoonrakerPrinterAgent
 {
 public:
     explicit QidiPrinterAgent(std::string log_dir);
-    ~QidiPrinterAgent() override = default;
+    ~QidiPrinterAgent() override { shutdown(); }
 
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
 
     // Override filament sync (Qidi-specific implementation)
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+
+    static bool parse_slot_response(const std::string& response_body,
+                                    nlohmann::json&    status,
+                                    nlohmann::json&    variables,
+                                    std::string&       error);
 
     // Builds the SAVE_VARIABLE lines that turn the printer's Use QIDI Box on or off for the print dialog's mapping
     // and make each T<n> macro load the Box slot picked for filament n.
@@ -60,7 +65,9 @@ public:
     static bool parse_external_spool(const nlohmann::json& status, ExternalSpool& spool);
 
 protected:
-    // Saves the Box slot picked for each filament in the print dialog, then starts the print through Moonraker
+    // Saves the Box config picked in the print dialog, then starts the print through Moonraker. Only the LAN print
+    // path uploads and starts a print; the cloud/record/sdcard variants are inherited and return
+    // ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
     std::string chamber_light() const override { return "output_pin caselight"; }
     std::string ams_unit_name(int ams_id) const override { return "Qidi Box " + std::to_string(ams_id + 1); }
@@ -71,22 +78,24 @@ private:
         std::map<int, std::string> colors;
         std::map<int, std::string> filaments;
     };
+    // The filament a Box slot reports by name on newer firmware, matched to a preset on the main thread
+    struct BoxSlotFilament
+    {
+        std::string name; // Vendor and product, e.g. "QIDI PETG Tough"
+        std::string type; // Raw type before normalize_filament_type, e.g. "PETG-CF"
+    };
 
     // Qidi-specific methods
-    bool fetch_slot_info(const std::string&          base_url,
-                         const std::string&          api_key,
-                         const QidiFilamentDict&     dict,
-                         const std::string&          series_id,
-                         std::vector<AmsTrayData>&   trays,
+    bool fetch_slot_info(const ConnectionSettings& connection,
+                         const QidiFilamentDict&   dict,
+                         const std::string&        series_id,
+                         std::vector<AmsTrayData>& trays,
                          std::optional<AmsTrayData>& external_spool,
-                         int&                        box_count,
-                         std::string&                error);
-    // find_filament_id in the loaded presets, falling back to the generic preset of the spool's type
-    std::string resolve_filament_id(const std::string& filament_name,
-                                    const std::string& raw_type,
-                                    const std::string& type,
-                                    const std::string& setting_id) const;
-    bool fetch_filament_dict(const std::string& base_url, const std::string& api_key, QidiFilamentDict& dict, std::string& error) const;
+                         std::optional<BoxSlotFilament>& external_spool_filament,
+                         int&                      box_count,
+                         std::map<int, BoxSlotFilament>& slot_filaments, // Keyed by slot index
+                         std::string&              error);
+    bool fetch_filament_dict(const ConnectionSettings& connection, QidiFilamentDict& dict, std::string& error) const;
     std::string normalize_filament_type(const std::string& filament_type);
     std::string infer_series_id(const std::string& model_id, const std::string& dev_name);
     std::string normalize_model_key(std::string value);

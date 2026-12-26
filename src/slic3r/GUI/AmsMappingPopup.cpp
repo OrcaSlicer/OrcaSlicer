@@ -12,6 +12,7 @@
 #include <wx/event.h>
 #include <wx/colour.h>
 #include <string>
+#include <exception>
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include <vector>
@@ -79,6 +80,29 @@ namespace Slic3r { namespace GUI {
 #define MATERIAL_ITEM_SIZE wxSize(FromDIP(65), FromDIP(50))
 #define MATERIAL_REC_WHEEL_SIZE wxSize(FromDIP(17), FromDIP(16))
 #define MAPPING_ITEM_REAL_SIZE wxSize(FromDIP(48), FromDIP(60))
+
+wxString mapping_tray_label(const MachineObject* obj, int tray_id)
+{
+    if (!obj)
+        return wxGetApp().transition_tridid(tray_id);
+
+    const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
+    const auto tray = tray_map.find(tray_id);
+    if (tray == tray_map.end())
+        return "-";
+
+    if (const wxString label = obj->GetFilaSystem()->GetSlotLabelByPosition(tray->second.first, tray->second.second); !label.empty())
+        return label;
+    for (const auto& external : obj->vt_slot) {
+        try {
+            if (std::stoi(external.id) == tray_id)
+                return _L("Ext");
+        } catch (const std::exception&) {
+            // Invalid external slot IDs are omitted from GetTrayIndexMap().
+        }
+    }
+    return "-";
+}
 
 
 wxDEFINE_EVENT(EVT_SET_FINISH_MAPPING, wxCommandEvent);
@@ -909,8 +933,6 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
 
      std::string amp_pt = wxGetApp().preset_bundle->printers.get_edited_preset().get_printer_type(wxGetApp().preset_bundle);
      m_single_tip_text = _L("Please select from the following filaments");
-     m_left_tip_text = wxString::Format(_L("Select filament that installed to the %s"),
-         _L(DevPrinterConfigUtil::get_toolhead_display_name(amp_pt, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)));
      m_right_tip_text = wxString::Format(_L("Select filament that installed to the %s"),
          _L(DevPrinterConfigUtil::get_toolhead_display_name(amp_pt, MAIN_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)));
 
@@ -918,7 +940,6 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
      m_left_tips->SetForegroundColour(StateColor::darkModeColorFor("0x262E30"));
      m_left_tips->SetBackgroundColour(StateColor::darkModeColorFor("0xFFFFFF"));
      m_left_tips->SetFont(::Label::Body_13);
-     m_left_tips->SetLabel(m_left_tip_text);
      m_left_first_text_panel->SetSizer(m_sizer_ams_left_horizonal);
 
      m_sizer_ams_left->Add(m_left_first_text_panel, 0, wxEXPAND | wxBOTTOM | wxTOP , FromDIP(8));
@@ -1105,9 +1126,12 @@ void AmsMapingPopup::show_reset_button() {
 }
 
 // Orca: dropped by the reference but still consumed by SelectMachine.
-std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(const std::map<std::string, DevAms*, NumericStrCompare>& amsList)
+std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(MachineObject* obj)
 {
     std::vector<TrayData> m_tray_data;
+    if (!obj) return m_tray_data;
+    const auto& amsList = obj->GetFilaSystem()->GetAmsList();
+    const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
     for (auto ams_iter = amsList.begin(); ams_iter != amsList.end(); ams_iter++) {
         BOOST_LOG_TRIVIAL(trace) << "ams_mapping ams id " << ams_iter->first.c_str();
 
@@ -1119,9 +1143,13 @@ std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(const std::map<std::stri
             DevAmsTray* tray_data = tray_iter->second;
             TrayData    td;
 
-            td.id = ams_indx * AMS_TOTAL_COUNT + atoi(tray_data->id.c_str());
+            const auto slot = std::make_pair(ams_indx, atoi(tray_data->id.c_str()));
+            const auto found = std::find_if(tray_map.begin(), tray_map.end(),
+                [&slot](const auto& entry) { return entry.second == slot; });
+            if (found == tray_map.end()) continue;
+            td.id = found->first;
 
-            if (!tray_data->is_exists) {
+            if (!tray_data->has_spool()) {
                 td.type = EMPTY;
             } else {
                 if (!tray_data->is_tray_info_ready()) {
@@ -1217,10 +1245,21 @@ void AmsMapingPopup::on_left_down(wxMouseEvent &evt)
         }
     }
     for (MappingItem *item : m_mapping_item_list) {
+        // An unresolved two-tool layout invalidates the extra-slot targets; the popup-level
+        // handler must not select them either.
+        if (item->m_ams_id < 0) { continue; }
         auto p_rect = item->ClientToScreen(wxPoint(0, 0));
         auto left = item->GetSize();
 
         if (pos.x > p_rect.x && pos.y > p_rect.y && pos.x < (p_rect.x + item->GetSize().x) && pos.y < (p_rect.y + item->GetSize().y)) {
+            if (m_tool_filter) {
+                if (!item->m_unmatch && item->GetParent()->GetName() == "right") {
+                    item->send_event(m_current_filament_id);
+                    Dismiss();
+                }
+                evt.StopPropagation();
+                return;
+            }
             if (item->m_tray_data.type == TrayType::NORMAL) {
                 if (!m_ext_mapping_filatype_check && (item->m_ams_id == VIRTUAL_TRAY_MAIN_ID || item->m_ams_id == VIRTUAL_TRAY_DEPUTY_ID)) {
                     // Do nothing
@@ -1232,8 +1271,7 @@ void AmsMapingPopup::on_left_down(wxMouseEvent &evt)
             if (item->m_tray_data.type == TrayType::EMPTY && !m_mapping_from_multi_machines) return;
             if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC && devPrinterUtil::IsVirtualSlot(item->m_ams_id)) return;
 
-            if ((m_show_type == ShowType::LEFT && item->GetParent()->GetName() == "left") ||
-                (m_show_type == ShowType::RIGHT && item->GetParent()->GetName() == "right") ||
+            if ((m_show_type == ShowType::RIGHT && item->GetParent()->GetName() == "right") ||
                 m_show_type == ShowType::LEFT_AND_RIGHT ||
                 m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
                 item->send_event(m_current_filament_id);
@@ -1379,6 +1417,7 @@ void MappingItem::send_event(int fliament_id)
 {
     wxCommandEvent event(EVT_SET_FINISH_MAPPING);
     event.SetInt(m_tray_data.id);
+    event.SetExtraLong(m_send_generation);
 
     wxString param = wxString::Format("%d|%d|%d|%d|%s|%d|%d|%d", m_coloul.Red(), m_coloul.Green(), m_coloul.Blue(), m_coloul.Alpha(), m_tray_index, fliament_id,
        m_tray_data.ams_id, m_tray_data.slot_id);
@@ -2059,8 +2098,9 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
     else if (slots_num == 4)
     {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
-        SetMinSize(wxSize(FromDIP(230), FromDIP(82)));
-        SetMaxSize(wxSize(FromDIP(230), FromDIP(82)));
+        const int width = std::max(230, 14 + 54 * slots_num);
+        SetMinSize(wxSize(FromDIP(width), FromDIP(82)));
+        SetMaxSize(wxSize(FromDIP(width), FromDIP(82)));
     }
     else
     {
@@ -2119,9 +2159,7 @@ void MappingContainer::render(wxDC& dc)
 void MappingContainer::doRender(wxDC& dc)
 {
     const wxSize size = GetSize();
-    if (ams_mapping_item_container.IsOk()) {
-        dc.DrawBitmap(ams_mapping_item_container, 0, 0);
-    } else {
+    if (!ams_mapping_item_container.IsOk()) {
         // Same frame as ams_mapping_container_4.svg: grey border, grey label strip at the bottom.
         const double radius = FromDIP(3);
         const int    border = FromDIP(1);
@@ -2130,6 +2168,10 @@ void MappingContainer::doRender(wxDC& dc)
         dc.DrawRoundedRectangle(0, 0, size.x, size.y, radius);
         dc.SetBrush(wxBrush(GetBackgroundColour()));
         dc.DrawRoundedRectangle(border, border, size.x - 2 * border, FromDIP(65) - border, radius);
+    } else if (m_slots_num > 4) {
+        dc.DrawBitmap(wxBitmap(ams_mapping_item_container.ConvertToImage().Scale(size.x, size.y)), 0, 0);
+    } else {
+        dc.DrawBitmap(ams_mapping_item_container, 0, 0);
     }
 
     dc.SetFont(::Label::Head_11);
@@ -2290,74 +2332,46 @@ void  AmsReplaceMaterialDialog::update_to_nozzle(int nozzle_id)
     m_groups_sizer->Clear(true);
     if (m_obj->is_support_filament_backup && m_obj->GetFilaSystem()->IsAutoRefillEnabled())
     {
-        // traverse the amd list
-        std::unordered_map<int, DevAmsTray*> id2tray;// tray id to tray
-        try
+        // Canonical ams.backup_groups when present, else legacy fila_bak bit groups. Candidate
+        // groups are unordered hints; a slot absent from the current tray list is skipped.
+        const auto groups = m_obj->GetExtderSystem()->GetBackupGroupsForTool(nozzle_id);
+        for (const auto& group : groups)
         {
-            for (const auto& ams_info : m_obj->GetFilaSystem()->GetAmsList())
+            std::map<std::string, wxColour> group_info;
+            std::string    group_material;
+            bool   is_in_tray = false;
+
+            for (const auto& slot : group)
             {
-                for (auto& tray : ams_info.second->GetTrays()) {
-                    try {
-                        int ams_id  = std::stoi(ams_info.first);
-                        int slot_id = std::stoi(tray.first);
-
-                        // Orca: DevFilaSystem has no GetTrayIdByAmsSlotId wrapper; look the tray id up
-                        // in the (tray_id -> {ams_id, slot_id}) index map directly.
-                        int  tray_id       = -1;
-                        auto tray_index_map = m_obj->GetFilaSystem()->GetTrayIndexMap();
-                        auto tray_it        = std::find_if(tray_index_map.begin(), tray_index_map.end(),
-                            [ams_id, slot_id](const auto& item) { return ams_id == item.second.first && slot_id == item.second.second; });
-                        if (tray_it != tray_index_map.end()) { tray_id = tray_it->first; }
-                        if (tray_id != -1) {
-                            id2tray[tray_id] = tray.second;
-                        }
-                    } catch(...) {
-                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " invalid ams_id:" << ams_info.first << ", slot_id:" << tray.first;
-                    }
-                }
-            }
-        }
-        catch (...) {}
-
-        const auto& extder = m_obj->GetExtderSystem()->GetExtderById(nozzle_id);
-        if (extder)
-        {
-            for (int filam : extder->GetFilamBackup())
-            {
-                std::map<std::string, wxColour> group_info;
-                std::string    group_material;
-                bool   is_in_tray = false;
-
-                //get color & material
-                const auto& trayid_group = DevExtder::GetBackupStatus(filam);
-                for (const auto& elem : trayid_group)
-                {
-                    if (elem.second)
-                    {
-                        DevAmsTray* cur_tray = id2tray[elem.first];
-                        if (!cur_tray)
-                            continue;
-                        auto tray_name = wxGetApp().transition_tridid(elem.first, m_obj).ToStdString();
-                        auto it = std::find(m_tray_used.begin(), m_tray_used.end(), tray_name);
-                        if (it != m_tray_used.end())
-                        {
-                            is_in_tray = true;
-                        }
-                        group_info[tray_name] = DevAmsTray::decode_color(cur_tray->color);
-                        group_material = cur_tray->get_display_filament_type();
-                    }
-                }
-
-                if (group_info.size() < 2) /* do not show refill if there is one tray*/
-                {
+                const int ams_id  = slot.first;
+                const int slot_id = slot.second;
+                DevAmsTray* cur_tray = m_obj->GetFilaSystem()->GetAmsTray(std::to_string(ams_id), std::to_string(slot_id));
+                if (!cur_tray)
+                    cur_tray = m_obj->get_vt_slot(std::to_string(ams_id));
+                if (!cur_tray)
                     continue;
-                }
 
-                if (is_in_tray || m_tray_used.size() <= 0)
-                {
-                    m_groups_sizer->Add(create_backup_group(wxString::Format("%s%d", _L("Group"), group_index + 1), group_info, group_material), 0, wxALL, FromDIP(10));
-                    group_index++;
-                }
+                int tray_id = m_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id);
+                if (tray_id == -1 && ams_id >= 241)
+                    tray_id = ams_id;
+                if (tray_id == -1)
+                    continue;
+
+                auto tray_name = mapping_tray_label(m_obj, tray_id).ToStdString();
+                auto it = std::find(m_tray_used.begin(), m_tray_used.end(), tray_name);
+                if (it != m_tray_used.end())
+                    is_in_tray = true;
+                group_info[tray_name] = DevAmsTray::decode_color(cur_tray->color);
+                group_material = cur_tray->get_display_filament_type();
+            }
+
+            if (group_info.size() < 2) /* do not show refill if there is one tray*/
+                continue;
+
+            if (is_in_tray || m_tray_used.size() <= 0)
+            {
+                m_groups_sizer->Add(create_backup_group(wxString::Format("%s%d", _L("Group"), group_index + 1), group_info, group_material), 0, wxALL, FromDIP(10));
+                group_index++;
             }
         }
     }

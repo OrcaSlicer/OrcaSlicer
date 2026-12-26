@@ -1,0 +1,87 @@
+{
+ "printer": "Moonraker printer with one tool and no unit (Creality K1C's Klipper)",
+ "agent": "moonraker",
+ "source": [
+  {
+   "corpus": "orca-printer-sim cf67178 corpus/moonraker/k1c/v0.9.3/reply-http-real.json",
+   "grade": "captured-verified",
+   "url": "https://github.com/CrealityOfficial/K1_Series_Klipper/tree/e09f36e6ada60e5467b0bef731a96263b5d8095b",
+   "licence": "GPL-3.0",
+   "author_context": "replies of the vendor's Klipper and Moonraker in the orcasim-creality-k1c backend (roots, objects query, database, error replies); not from a printer"
+  }
+ ],
+ "status": {
+  "print_stats": {
+   "filename": "",
+   "total_duration": 0.0,
+   "print_duration": 0.0,
+   "filament_used": 0.0,
+   "state": "standby",
+   "message": "",
+   "info": {
+    "total_layer": null,
+    "current_layer": null
+   },
+   "power_loss": 0,
+   "z_pos": -5.0
+  },
+  "virtual_sdcard": {
+   "file_path": null,
+   "progress": 0.0,
+   "is_active": false,
+   "file_position": 0,
+   "file_size": 0,
+   "first_layer_stop": false,
+   "layer": 0,
+   "layer_count": 0,
+   "run_dis": 0.0
+  },
+  "extruder": {
+   "temperature": 25.04,
+   "target": 0.0,
+   "power": 0.0,
+   "can_extrude": false,
+   "pressure_advance": 0.04,
+   "smooth_time": 0.04
+  },
+  "heater_bed": {
+   "temperature": 25.04,
+   "target": 0.0,
+   "power": 0.0
+  },
+  "fan": {},
+  "toolhead": {
+   "homed_axes": "",
+   "axis_minimum": [
+    -5.0,
+    -0.5,
+    -5.0,
+    0.0
+   ],
+   "axis_maximum": [
+    229.0,
+    227.0,
+    255.0,
+    0.0
+   ],
+   "print_time": 0.001,
+   "stalls": 0,
+   "estimated_print_time": 6.5795697,
+   "extruder": "extruder",
+   "position": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max_velocity": 600.0,
+   "max_accel": 20000.0,
+   "max_accel_to_decel": 20000.0,
+   "square_corner_velocity": 5.0
+  },
+  "display_status": {
+   "progress": 0.0,
+   "message": null
+  }
+ }
+}

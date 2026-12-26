@@ -1,4 +1,6 @@
 #pragma once
+#include <optional>
+#include <vector>
 #include <functional>
 #include <cstdint>
 #include <nlohmann/json.hpp>
@@ -6,6 +8,7 @@
 #include <map>
 #include <vector>
 #include <string>
+#include <utility>
 
 namespace Slic3r {
 
@@ -23,7 +26,12 @@ enum AIR_FUN : int {
     FAN_MC_BOARD_0_IDX        = 5,
     FAN_INNNER_LOOP_FAN_0_IDX = 6,
     FAN_TOTAL_COUNT           = 7,
-    FAN_REMOTE_COOLING_1_IDX  = 10
+    FAN_REMOTE_COOLING_1_IDX  = 10,
+    AIR_FUN_FILTER            = 11,
+    AIR_FUN_CHAMBER_DAMPER    = 12,
+    AIR_FUN_RECIRCULATION_DAMPER = 13,
+    AIR_FUN_TOP_DAMPER        = 14,
+    AIR_FUN_OTHER             = 15
 };
 
 enum AIR_DOOR { AIR_DOOR_FUNC_CHAMBER = 0, AIR_DOOR_FUNC_INNERLOOP, AIR_DOOR_FUNC_TOP };
@@ -119,22 +127,37 @@ public:
      bool is_at_cooling_mode() const { return m_air_duct_data.curren_mode == AIR_DUCT_COOLING_FILT; };
 
      void SetSupportCoolingFilter(bool enable) { m_air_duct_data.m_support_cooling_filter = enable; }
+     void SetSupportAirflow(bool enable) { is_support_airduct = enable; }
      AirDuctData GetAirDuctData() { return m_air_duct_data; };
 
      void converse_to_duct(bool is_suppt_part_fun, bool is_suppt_aux_fun, bool is_suppt_cham_fun); // Convert the data to duct type to make the newand old protocols consistent
      int  command_handle_response(const nlohmann::json &response);
-     int  command_control_fan(int fan_type, int val);                              // Old protocol
      int  command_control_fan_new(int fan_id, int val); // New protocol
      int  command_control_air_duct(int mode_id, int submode, const CommandCallBack& cb);
 
-     void ParseV1_0(const nlohmann::json &print_json);
-     void ParseV2_0(const nlohmann::json &print_json);
-     void ParseV3_0(const nlohmann::json &print_json);
+     // The fan controls an OPCP printer offers (OPCP 05, print.set_fan): the auxiliary and chamber
+     // fans, from the manifest's support_aux_fan and support_chamber_fan, and each tool's part_fan
+     // from the manifest's topology, by tool (absent: unknown). Unset for other printers.
+     void SetManifestFans(bool aux, bool chamber) { m_manifest_fans = ManifestFans{aux, chamber}; }
+     bool HasManifestFans() const { return m_manifest_fans.has_value(); }
+     bool ManifestAuxFan() const { return m_manifest_fans && m_manifest_fans->aux; }
+     bool ManifestChamberFan() const { return m_manifest_fans && m_manifest_fans->chamber; }
+     void SetToolPartFans(std::vector<std::optional<bool>> tool_part_fans) { m_tool_part_fans = std::move(tool_part_fans); }
+     // A tool's part-cooling fan is offered unless its part_fan is false.
+     bool ToolPartFan(int tool) const;
+     // Fills the fan controls the fan panel offers a printer without airflow modes. They come from the
+     // manifest alone (OPCP 05, print.set_fan): the current tool's part-cooling fan, and the auxiliary and
+     // chamber fans only once a manifest names them.
+     void PrepareFanControls();
+     // What the fan panel shows: with airflow modes, the reported modes and parts and the manifest's fans.
+     // Status never lists those fans among the airflow parts, and print.set_fan sets them in every mode.
+     AirDuctData GetFanPanelData() const;
+
+     void ParseOpcpFan(const nlohmann::json &print_json);
+     void ParseOpcpAirflow(const nlohmann::json &print_json);
 
  public:
      bool     GetSupportAirduct() { return is_support_airduct; };
-     bool     GetSupportAuxFanData() { return is_support_aux_fan; };
-     bool     GetSupportChamberFan() { return is_support_aux_fan; };
      int      GetHeatBreakFanSpeed() { return heatbreak_fan_speed; }
      int      GetCoolingFanSpeed() { return cooling_fan_speed; }
      int      GetBigFan1Speed() { return big_fan1_speed; }
@@ -145,8 +168,14 @@ public:
 private:
       AirDuctData m_air_duct_data;
 
-      bool is_support_aux_fan{false};
-      bool is_support_chamber_fan{false};
+      struct ManifestFans
+      {
+          bool aux     = false;
+          bool chamber = false;
+      };
+      std::optional<ManifestFans>      m_manifest_fans;
+      std::vector<std::optional<bool>> m_tool_part_fans;
+
       bool is_support_airduct{false};
 
       int      heatbreak_fan_speed = 0;

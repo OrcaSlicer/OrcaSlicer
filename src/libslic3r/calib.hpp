@@ -137,7 +137,6 @@ public:
     struct X1CCalibInfo
     {
         int         extruder_id = 0;
-        int         tray_id;
         int         ams_id = 0;
         int         slot_id = 0;
         int         bed_temp;
@@ -188,14 +187,17 @@ public:
         CALI_RESULT_FAILED  = 2,
     };
     int         extruder_id = 0;
-    NozzleVolumeType nozzle_volume_type;
-    int         tray_id = 0;
-    int         ams_id = 0;
-    int         slot_id = 0;
+    NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
+    int         tray_id = -1;
+    int         ams_id = -1;
+    int         slot_id = -1;
     int         cali_idx = -1;
     int         nozzle_pos_id = -1; //-1 means no nozzle pos
     float       nozzle_diameter;
     std::string nozzle_sn;
+    // The nozzle label an OPCP printer filed the entry under, which a client sends back as it received
+    // it; empty when the entry named none.
+    std::string nozzle_id;
     std::string filament_id;
     std::string setting_id;
     std::string name;
@@ -207,27 +209,21 @@ public:
 struct PACalibIndexInfo
 {
     int         extruder_id = 0;
-    NozzleVolumeType nozzle_volume_type;
-    int         tray_id = 0;
     int         ams_id = 0;
     int         slot_id = 0;
     int         cali_idx = -1; // -1 means default
     int         nozzle_pos_id = -1; //-1 means no nozzle pos
     float       nozzle_diameter;
     std::string nozzle_sn;
+    // As PACalibResult::nozzle_id: the OPCP entry's own nozzle label.
+    std::string nozzle_id;
     std::string filament_id;
 };
 
 struct PACalibExtruderInfo
 {
-    int              extruder_id = 0;
-    NozzleVolumeType nozzle_volume_type;
-    int              nozzle_pos_id = -1; //-1 means no nozzle pos
-    float            nozzle_diameter;
-    std::string      nozzle_sn;
+    float            nozzle_diameter = 0.0f;
     std::string      filament_id = "";
-    bool             use_extruder_id{true};
-    bool             use_nozzle_volume_type{true};
 };
 
 struct PACalibTabInfo

@@ -126,6 +126,14 @@ json temperature(const Ops::Temperature& t)
     return {{"current", t.current ? json(*t.current) : json()}, {"target", t.target ? json(*t.target) : json()}};
 }
 
+template<class T> json or_null(const std::optional<T>& value) { return value ? json(*value) : json(); }
+
+json slot_json(const Ops::SlotStatus& s)
+{
+    return {{"ams_id", s.ams_id}, {"slot_id", s.slot_id}, {"empty", s.empty}, {"type", s.type}, {"color", s.color},
+            {"rfid_state", s.rfid_state.empty() ? json() : json(s.rfid_state)}};
+}
+
 // print_pause, print_resume or print_stop: `command` sent to the connected printer.
 NativeCommand job_command(const char* name, const char* title, Ops::JobCommand command, const std::string& description,
                           const char* examples, bool destructive)
@@ -167,6 +175,32 @@ json printer_status_reply(const std::optional<Ops::PrinterStatus>& status)
     json nozzles = json::array();
     for (const Ops::Temperature& nozzle : status->nozzles)
         nozzles.push_back(temperature(nozzle));
+    json tools = json::array();
+    for (const Ops::ToolStatus& t : status->tools)
+        tools.push_back({{"id", t.id},
+                         {"temperature", temperature(t.temperature)},
+                         {"nozzle", {{"diameter", or_null(t.nozzle_diameter)}, {"type", t.nozzle_type.empty() ? json() : json(t.nozzle_type)}}},
+                         {"filament", t.filament},
+                         {"slot", t.slot ? json{{"ams_id", t.slot->first}, {"slot_id", t.slot->second}} : json()}});
+    json units = json::array();
+    for (const Ops::UnitStatus& u : status->units) {
+        json slots = json::array();
+        for (const Ops::SlotStatus& s : u.slots)
+            slots.push_back(slot_json(s));
+        units.push_back({{"id", u.id},
+                         {"tools", u.tools},
+                         {"slots", std::move(slots)},
+                         {"humidity_percent", or_null(u.humidity_percent)},
+                         {"temperature", or_null(u.temperature)},
+                         {"dry_status", or_null(u.dry_status)},
+                         {"dry_minutes_left", u.dry_minutes_left}});
+    }
+    json holders = json::array();
+    for (const Ops::SlotStatus& s : status->spool_holders)
+        holders.push_back(slot_json(s));
+    json firmware = json::array();
+    for (const auto& [module, version] : status->firmware)
+        firmware.push_back({{"module", module}, {"version", version}});
     return {{"connected", true},
             {"name", status->name},
             {"model", status->model.empty() ? json() : json(status->model)},
@@ -181,7 +215,22 @@ json printer_status_reply(const std::optional<Ops::PrinterStatus>& status)
             {"file", status->file},
             {"error_code", status->error_code},
             {"temperatures",
-             {{"nozzles", std::move(nozzles)}, {"bed", temperature(status->bed)}, {"chamber", temperature(status->chamber)}}}};
+             {{"nozzles", std::move(nozzles)}, {"bed", temperature(status->bed)}, {"chamber", temperature(status->chamber)}}},
+            {"stage_code", status->stage_code},
+            {"print_type", status->print_type},
+            {"current_tool", status->current_tool},
+            {"tools", tools},
+            {"units", units},
+            {"spool_holders", holders},
+            {"fans", {{"part", status->part_fan}, {"aux", status->aux_fan}, {"chamber", status->chamber_fan}}},
+            {"light", status->light},
+            {"speed", {{"level", status->speed_level}, {"percent", status->speed_percent}}},
+            {"homed_axes", or_null(status->homed_axes)},
+            {"home_state", or_null(status->home_state)},
+            {"hms", status->hms},
+            {"firmware", firmware},
+            {"storage", status->storage},
+            {"timelapse", status->timelapse}};
 }
 
 std::string read_print_plates(const json& args, std::optional<int>& plate, bool& all)
@@ -335,7 +384,10 @@ void register_printer_tools(CommandCatalog& catalog)
         "`plate_slice` first. The call replies `blocked_by_dialog` while the dialog is open: read and set its fields with "
         "`widget_list` and `widget_set_value`, and press its buttons with `dialog_answer`. Nothing prints until its button is "
         "pressed. Refused: `all_plates_not_offered` for plates \"all\" where the button offers no Print all, `no_print_host` for "
-        "a printer with no print host address.",
+        "a printer with no print host address; with printer agents on, `printer_model_mismatch` for a connected printer the "
+        "Print dialog would block (a model the preset's is not compatible with, or, through another agent than the preset's, "
+        "no model or one no profile knows) and `printer_model_pending` while it waits for such a printer to report a model "
+        "it holds.",
         object_schema({{"plates", plates_prop("Print all")}}), [](const json& args, ToolContext& ctx) {
             Ops::OpenPrintDialogArgs op;
             if (const std::string err = read_print_plates(args, op.plate, op.all); !err.empty())
@@ -366,7 +418,8 @@ void register_printer_tools(CommandCatalog& catalog)
         "uploaded in the background: `app_state.uploads` shows the row's state, and a failed upload also opens an error "
         "dialog. The call replies `blocked_by_dialog` while the dialog is open. A replay sends again. Refused: "
         "`all_plates_not_offered` for plates \"all\" where the button offers no Send all, `no_print_host` for a printer with no "
-        "print host address.";
+        "print host address; with printer agents on, `printer_model_mismatch` and `printer_model_pending` as for `print_start`, "
+        "where the storage dialog would block.";
     const json    send_action  = NativeCommands::action("send_gcode", L("Send G-code to printer host"), L("Slice & Export"), "printer",
                                                         json::object(), send);
     NativeCommand printer_send = reaching({"open_print_dialog"},
@@ -406,10 +459,16 @@ void register_printer_tools(CommandCatalog& catalog)
         "printer_status", L("Printer status"),
         "Read what the Device tab shows of the printer it is connected to, without sending it anything. Reply: connected; "
         "with a printer, name, model (null where the tab would say Unknown), `printer_type` (the model's id), online, state "
-        "(IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...), stage (a number), percent, `remaining_seconds` (null "
-        "while unknown), layer, `total_layers`, file (the job's name), `error_code`, and temperatures: nozzles (one "
-        "`{current, target}` each), bed and chamber, null where the tab shows none. With no printer connected the reply is `{\"connected\": false}`, which is no "
-        "error. The values are what the printer last reported.",
+        "(IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...), stage (a compatibility alias of `stage_code`), percent, `remaining_seconds`, layer, "
+        "`total_layers`, file (the job's name), `error_code`, and temperatures: nozzles (one `{current, target}` each), bed and "
+        "chamber, null where the tab shows none. Then what the tab draws from the rest of the printer's reports: `stage_code` "
+        "(the canonical current stage number, 255 when unavailable), `print_type`, `current_tool`, tools (each `{id, temperature, nozzle: {diameter, type}, "
+        "filament, slot: {ams_id, slot_id} or null}`), units (each `{id, tools, slots, humidity_percent, temperature, "
+        "dry_status, dry_minutes_left}`, each slot `{ams_id, slot_id, empty, type, color, rfid_state}`), `spool_holders` "
+        "(slots), fans (`{part, aux, chamber}` in percent as the fan panel shows them), light (the chamber light on), speed "
+        "(`{level, percent}`), `homed_axes` and `home_state` (null where the printer reports none), hms (each alert's code), "
+        "firmware (each `{module, version}`), storage (a usable storage card) and timelapse. With no printer connected the "
+        "reply is `{\"connected\": false}`, which is no error. The values are what the printer last reported.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] { return printer_status_reply(Ops::printer_status(Ops::connected_printer())); }));
         });

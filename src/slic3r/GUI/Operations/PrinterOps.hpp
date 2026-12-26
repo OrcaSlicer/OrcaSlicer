@@ -5,7 +5,9 @@
 #include "slic3r/GUI/MainFrame.hpp"
 
 #include <optional>
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -106,6 +108,35 @@ struct Temperature
 };
 
 // What the Device tab's status shows for the connected printer.
+// A filament slot as the Device tab draws it: a unit's lane, or a tool's spool holder.
+struct SlotStatus
+{
+    int         ams_id  = 0;
+    int         slot_id = 0;
+    bool        empty   = false; // reported as holding no filament
+    std::string type;            // the material recorded for it, as the printer reports it
+    std::string color;           // RRGGBBAA, as the printer reports it
+    std::string rfid_state;      // the tag read the printer reports for it, empty when none
+};
+struct UnitStatus
+{
+    int                     id = 0;
+    std::vector<int>        tools; // the tools its lanes feed
+    std::vector<SlotStatus> slots; // in slot id order
+    std::optional<int>      humidity_percent;
+    std::optional<float>    temperature;
+    std::optional<int>      dry_status; // DevAms::DryStatus, none when the unit reports no drying state
+    int                     dry_minutes_left = 0;
+};
+struct ToolStatus
+{
+    int                                id = 0;
+    Temperature                        temperature;
+    std::optional<float>               nozzle_diameter; // none when the tool's nozzle is unknown
+    std::string                        nozzle_type;     // PrintConfig's name of the nozzle material, empty when unknown
+    bool                               filament = false; // filament at the tool
+    std::optional<std::pair<int, int>> slot;             // the slot it holds, (ams_id, slot_id); none when it holds none
+};
 struct PrinterStatus
 {
     std::string              name;
@@ -113,14 +144,29 @@ struct PrinterStatus
     std::string              printer_type; // the model's id, as the printer reports it
     bool                     online = false;
     std::string              state; // print_status: IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...
-    int                      stage = 0; // mc_print_stage, a number: its name is translated
+    int                      stage = 0; // compatibility alias of stage_code
     int                      percent = 0;
     std::optional<int>       remaining_seconds; // mc_left_time; none while the printer does not know it
     int                      layer = 0, total_layers = 0;
     std::string              file; // the job's name (subtask_name)
-    int                      error_code = 0;
+    uint32_t                 error_code = 0;
     std::vector<Temperature> nozzles; // one per nozzle
     Temperature              bed, chamber;
+    // The rest of what the Device tab draws from the printer's reports.
+    int                                              stage_code = 0; // the current stage (stg_cur), 255 when unavailable
+    std::string                                      print_type;     // "local", "cloud", "system"...
+    int                                              current_tool = 0;
+    std::vector<ToolStatus>                          tools;
+    std::vector<UnitStatus>                          units;
+    std::vector<SlotStatus>                          spool_holders;
+    int                                              part_fan = 0, aux_fan = 0, chamber_fan = 0; // percent, as the fan panel shows
+    bool                                             light = false; // the chamber light
+    int                                              speed_level = 0, speed_percent = 0;
+    std::optional<std::string>                       homed_axes, home_state;
+    std::vector<std::string>                         hms; // each alert's code
+    std::vector<std::pair<std::string, std::string>> firmware; // module name, its version
+    bool                                             storage   = false; // a usable storage card or disk
+    bool                                             timelapse = false;
 };
 // What `printer` holds for the Device tab, read without publishing anything; none with no printer. The serial number is
 // not in it. UI thread.

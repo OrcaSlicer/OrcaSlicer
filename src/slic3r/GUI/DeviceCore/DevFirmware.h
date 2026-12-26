@@ -39,6 +39,8 @@ public:
     std::string sw_ver;
     std::string sw_new_ver;
     int         firmware_flag = 0;
+    // An OPCP printer's module marked as meant to be shown to the user (OPCP 05, info.get_version).
+    bool        visible = false;
 
 public:
     bool isValid() const { return !sn.empty(); }
@@ -53,6 +55,12 @@ public:
     bool isExhaustFan() const { return product_name.Contains("Exhaust Fan"); }
     bool isHmshub() const { return product_name.find("Filament Buffer") != std::string::npos; }
     bool isFilaTrackSwitch() const { return product_name.find("Filament Track") != std::string::npos; }
+    // An accessory the Update tab shows in a row of its own.
+    bool isAccessory() const
+    {
+        return isAirPump() || isLaszer() || isCuttingModule() || isRotary() || isExtinguishSystem() || isWTM() || isExhaustFan() ||
+               isHmshub() || isFilaTrackSwitch();
+    }
 
 };
 

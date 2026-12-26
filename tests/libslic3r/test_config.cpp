@@ -8,6 +8,7 @@
 #include "catch2/catch_approx.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PlaceholderParser.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PrintConfigConstants.hpp"
@@ -22,6 +23,8 @@
 #include <cereal/archives/binary.hpp>
 
 #include <boost/nowide/fstream.hpp>
+#include <cctype>
+#include <algorithm>
 #include "libslic3r/Config.hpp"
 #include <cstddef>
 #include <initializer_list>
@@ -2258,6 +2261,67 @@ TEST_CASE("effective_physical_extruder_map - result is always one entry per extr
 TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yields a usable map", "[Config][PhysicalExtruderMap]") {
     // Never hand back an empty map: several consumers index it as a raw vector.
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
+}
+
+TEST_CASE("The timelapse is disabled unless a preset chooses a mode and disabled reads and writes as -1", "[Config]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    CHECK(config.opt_enum<TimelapseType>("timelapse_type") == tlDisabled);
+    CHECK(config.opt_serialize("timelapse_type") == "-1");
+    config.set_deserialize_strict("timelapse_type", "0");
+    CHECK(config.opt_enum<TimelapseType>("timelapse_type") == tlTraditional);
+    config.set_deserialize_strict("timelapse_type", "-1");
+    CHECK(config.opt_enum<TimelapseType>("timelapse_type") == tlDisabled);
+    // The legacy "2" is traditional.
+    config.set_deserialize_strict("timelapse_type", "2");
+    CHECK(config.opt_enum<TimelapseType>("timelapse_type") == tlTraditional);
+    // A G-code template reads the mode as -1, 0 or 1.
+    config.set_deserialize_strict("timelapse_type", "-1");
+    PlaceholderParser parser;
+    parser.apply_config(config);
+    CHECK(parser.process("{timelapse_type}{if timelapse_type == -1} off{endif}") == "-1 off");
+}
+
+TEST_CASE("The built-in Timelapse G-code calls the frame macro only on a Klipper printer", "[Config]")
+{
+    // Each printer differs in one or two settings from a Klipper corexy printer with one nozzle on a 250 mm square
+    // bed, in Smooth. A Traditional frame is taken where the head is, as is every frame of a belt printer, and a vase
+    // print's without the hold; a bed slinger's Smooth frame parks in X only, so its bed stays where it is; a delta's,
+    // known by its structure or a bed that is not four corners, parks above the bed's centre.
+    const auto [printer, key, value, key2, value2, frame] = GENERATE(table<const char *, const char *, const char *, const char *, const char *, const char *>({
+        { "Klipper with one nozzle",      "gcode_flavor",      "klipper", nullptr,          nullptr, "\nM971 M1 X5 Y245 Z2.2\n" },
+        { "a bed slinger",                "printer_structure", "i3",      nullptr,          nullptr, "\nM971 M1 X245 Z2.2\n" },
+        { "in Traditional",               "timelapse_type",    "0",       nullptr,          nullptr, "\nM971 M0\n" },
+        { "a bed slinger in Traditional", "printer_structure", "i3",      "timelapse_type", "0",     "\nM971 M0\n" },
+        { "a vase print",                 "spiral_mode",       "1",       "timelapse_type", "0",     "\nM971 M0 D0\n" },
+        { "a vase print in Smooth",       "spiral_mode",       "1",       nullptr,          nullptr, "\nM971 M0 D0\n" },
+        { "Marlin",                       "gcode_flavor",      "marlin2", nullptr,          nullptr, nullptr },
+        { "Marlin in Traditional",        "gcode_flavor",      "marlin2", "timelapse_type", "0",     nullptr },
+        { "two nozzles",                  "nozzle_diameter",   "0.4,0.4", nullptr,          nullptr, "\nM971 M1 X5 Y245 Z2.2\n" },
+        { "a round bed",                  "printable_area",    "125x0,213.4x36.6,250x125,213.4x213.4,125x250,36.6x213.4,0x125,36.6x36.6", nullptr, nullptr, "\nM971 M1 X125 Y125 Z2.2\n" },
+        { "a delta",                      "printer_structure", "delta",   nullptr,          nullptr, "\nM971 M1 X125 Y125 Z2.2\n" },
+        { "a delta in Traditional",       "printer_structure", "delta",   "timelapse_type", "0",     "\nM971 M0\n" },
+        { "a belt printer",               "belt_printer",      "1",       nullptr,          nullptr, "\nM971 M0\n" },
+        { "a belt printer in Traditional", "belt_printer",     "1",       "timelapse_type", "0",     "\nM971 M0\n" } }));
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "gcode_flavor", "klipper" }, { "timelapse_type", "1" }, { "nozzle_diameter", "0.4" },
+                                    { "printable_area", "0x0,250x0,250x250,0x250" }, { "belt_printer", "0" },
+                                    { "printer_structure", "corexy" } });
+    config.set_deserialize_strict(key, value);
+    if (key2)
+        config.set_deserialize_strict(key2, value2);
+    PlaceholderParser parser;
+    parser.apply_config(config);
+    // What the exporter passes the Timelapse G-code: the bed's corners and the top of the print so far.
+    parser.set("print_bed_min", new ConfigOptionFloats({ 0., 0. }));
+    parser.set("print_bed_max", new ConfigOptionFloats({ 250., 250. }));
+    parser.set("max_layer_z", new ConfigOptionFloat(1.2));
+    const std::string gcode = parser.process(config.opt_string("time_lapse_gcode"));
+    INFO(printer);
+    if (frame)
+        CHECK(gcode.find(frame) != std::string::npos);
+    else
+        CHECK(std::all_of(gcode.begin(), gcode.end(), [](unsigned char c) { return std::isspace(c) != 0; }));
 }
 
 TEST_CASE("The automatic modes start a filament on an extruder its filament_printable allows", "[Config]")

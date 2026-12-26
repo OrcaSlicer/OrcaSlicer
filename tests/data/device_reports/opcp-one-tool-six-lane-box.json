@@ -1,0 +1,233 @@
+{
+ "printer": "OPCP printer with one tool and a six-lane box (unit 1)",
+ "agent": "orca",
+ "source": "orca-printer-sim cf67178, orcasonar family, model single-box6, behaviour spec: the full snapshot and get_capabilities reply after connect, idle, no job. Simulated: no real OPCP capture exists.",
+ "messages": [
+  {
+   "info": {
+    "agent_id": "orcasonar",
+    "capabilities": {
+     "flags": {
+      "support_1080dpi": true,
+      "support_air_print_detect": false,
+      "support_air_purification": 0,
+      "support_auto_recovery_step_loss": false,
+      "support_aux_fan": false,
+      "support_bed_leveling": 0,
+      "support_chamber_fan": false,
+      "support_door_check": false,
+      "support_filament_backup": true,
+      "support_filament_mapping": true,
+      "support_filament_slots": true,
+      "support_filament_tangle_detect": true,
+      "support_flow_ratio_calibration": false,
+      "support_fms": false,
+      "support_nozzle_blob_detect": false,
+      "support_nozzle_offset_calibration": 0,
+      "support_pa_calibration": 0,
+      "support_prompt_sound": true,
+      "support_remote_dry": false,
+      "support_send_to_sd": true,
+      "support_skip_objects": true,
+      "support_timelapse": false,
+      "support_tool_select": false
+     },
+     "topology": {
+      "material_units": [
+       {
+        "ams_id": 1,
+        "dryer": false,
+        "feeds": [
+         "T0"
+        ],
+        "lane_count": 6,
+        "model": "Box 6",
+        "rfid": false
+       }
+      ],
+      "tools": [
+       {
+        "filament_sensor": false,
+        "id": "T0",
+        "part_fan": true
+       }
+      ]
+     }
+    },
+    "command": "get_capabilities",
+    "protocol_version": "1.1.0",
+    "result": 0,
+    "schema_version": "1.1.0",
+    "sequence_id": "20004"
+   }
+  },
+  {
+   "print": {
+    "ams": {
+     "ams": [
+      {
+       "id": "1",
+       "tray": [
+        {
+         "id": "0",
+         "nozzle_temp_max": "240",
+         "nozzle_temp_min": "190",
+         "setting_id": "",
+         "tag_uid": "0000000000000000",
+         "tray_color": "FFFFFFFF",
+         "tray_info_idx": "OFDSrzZ8",
+         "tray_type": "PLA"
+        },
+        {
+         "id": "1",
+         "nozzle_temp_max": "240",
+         "nozzle_temp_min": "190",
+         "setting_id": "",
+         "tag_uid": "0000000000000000",
+         "tray_color": "101010FF",
+         "tray_info_idx": "OFDSrzZ8",
+         "tray_type": "PLA"
+        },
+        {
+         "id": "2",
+         "nozzle_temp_max": "240",
+         "nozzle_temp_min": "190",
+         "setting_id": "",
+         "tag_uid": "0000000000000000",
+         "tray_color": "D02020FF",
+         "tray_info_idx": "OFYPdQJh",
+         "tray_type": "PETG"
+        },
+        {
+         "id": "3",
+         "nozzle_temp_max": "0",
+         "nozzle_temp_min": "0",
+         "setting_id": "",
+         "tag_uid": "0000000000000000",
+         "tray_color": "00000000",
+         "tray_info_idx": "",
+         "tray_type": ""
+        },
+        {
+         "id": "4",
+         "nozzle_temp_max": "0",
+         "nozzle_temp_min": "0",
+         "setting_id": "",
+         "tag_uid": "0000000000000000",
+         "tray_color": "00000000",
+         "tray_info_idx": "",
+         "tray_type": ""
+        },
+        {
+         "id": "5",
+         "nozzle_temp_max": "0",
+         "nozzle_temp_min": "0",
+         "setting_id": "",
+         "tag_uid": "0000000000000000",
+         "tray_color": "00000000",
+         "tray_info_idx": "",
+         "tray_type": ""
+        }
+       ]
+      }
+     ]
+    },
+    "bed_target_temper": 0,
+    "bed_temper": 24,
+    "cali_version": 1,
+    "command": "push_status",
+    "cooling_fan_speed": "0",
+    "device": {
+     "extruder": {
+      "info": [
+       {
+        "hnow": 0,
+        "id": 0,
+        "info": 8,
+        "snow": 65535,
+        "spre": 65535,
+        "star": 65535,
+        "temp": 24
+       }
+      ],
+      "state": 1
+     },
+     "nozzle": {
+      "info": [
+       {
+        "diameter": 0.4,
+        "id": 0,
+        "type": "HS01"
+       }
+      ]
+     }
+    },
+    "fan_gear": 0,
+    "gcode_state": "IDLE",
+    "heatbreak_fan_speed": "0",
+    "home_state": "idle",
+    "homed_axes": "",
+    "ipcam": {
+     "flip_h": false,
+     "flip_v": false,
+     "ipcam_record": "disable",
+     "resolution": "720p",
+     "resolution_supported": [
+      "720p",
+      "1080p"
+     ],
+     "rotation": 0,
+     "streams": [
+      {
+       "mode": "http",
+       "url": "http://127.103.4.1:16080/webcam/?action=stream"
+      },
+      {
+       "mode": "http_snapshot",
+       "url": "http://127.103.4.1:16080/webcam/?action=snapshot"
+      }
+     ]
+    },
+    "msg": 0,
+    "nozzle_target_temper": 0,
+    "nozzle_temper": 24,
+    "print_error": 0,
+    "print_options": {
+     "auto_switch_filament": false,
+     "filament_tangle_detect": false,
+     "sound_enable": true
+    },
+    "print_percent": 0,
+    "print_remain_time": 0,
+    "sdcard": true,
+    "sequence_id": "30001",
+    "spd_lvl": 2,
+    "spd_mag": 100,
+    "stg": [],
+    "stg_cur": 255,
+    "support_1080dpi": true,
+    "support_auto_recovery_step_loss": false,
+    "support_bed_leveling": 0,
+    "support_filament_backup": true,
+    "support_filament_tangle_detect": true,
+    "support_nozzle_offset_calibration": 0,
+    "support_prompt_sound": true,
+    "support_send_to_sd": true,
+    "support_timelapse": false,
+    "vir_slot": [
+     {
+      "id": "255",
+      "nozzle_temp_max": "240",
+      "nozzle_temp_min": "190",
+      "setting_id": "",
+      "tag_uid": "0000000000000000",
+      "tray_color": "FFFFFFFF",
+      "tray_info_idx": "OFDSrzZ8",
+      "tray_type": "PLA"
+     }
+    ]
+   },
+   "t_utc": 1797497444100
+  }
+ ]
+}

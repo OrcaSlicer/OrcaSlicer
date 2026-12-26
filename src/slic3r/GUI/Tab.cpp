@@ -7317,6 +7317,15 @@ void TabPrinter::toggle_options()
     if (m_active_page->title() == L("Basic information")) {
         const auto &printer_cfg = m_preset_bundle->printers.get_edited_preset().config;
 
+        // The Orca printer agent always sends sliced files as .gcode.3mf; show it checked and locked
+        // while the preset uses the agent, without replacing the stored value other paths still read.
+        const bool orca_agent = wxGetApp().app_config->get_bool("use_printer_agents") &&
+                                wxGetApp().preset_printer_agent_id() == ORCA_PRINTER_AGENT_ID;
+        if (Field *field = get_field("use_3mf")) {
+            field->set_value(boost::any(orca_agent || m_config->opt_bool("use_3mf")), false);
+        }
+        toggle_option("use_3mf", !orca_agent, -1, _L("The Orca printer agent always sends sliced files as .gcode.3mf."));
+
         // SoftFever: hide BBL specific settings
         for (auto el : {"scan_first_layer", "bbl_calib_mark_logo", "bbl_use_printhost"})
             toggle_line(el, is_BBL_printer, -1, _L("This setting requires a Bambu Lab printer."));

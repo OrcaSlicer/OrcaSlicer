@@ -3,7 +3,6 @@
 
 #include "../wxExtensions.hpp"
 #include "StaticBox.hpp"
-#include "StepCtrl.hpp"
 #include "Button.hpp"
 #include "AMSItem.hpp"
 #include "../DeviceManager.hpp"
@@ -18,6 +17,7 @@
 #include <utility>
 #include <wx/panel.h>
 #include <wx/scrolwin.h>
+#include <wx/scrolbar.h>
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/colour.h>
 #include <wx/event.h>
@@ -31,6 +31,8 @@
 
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/AMSDryControl.hpp"
+#include "slic3r/GUI/Widgets/AMSFocusMap.hpp"
+#include <wx/stattext.h>
 
 
 namespace Slic3r { namespace GUI {
@@ -47,28 +49,15 @@ public:
     void on_retry();
 
 protected:
-    std::string  m_current_ams;
-    std::string  m_current_slot_left;
-    std::string  m_current_slot_right;
-    std::string  m_current_show_ams_left;
-    std::string  m_current_show_ams_right;
-    std::map<std::string, int> m_ams_selection;
-
-    std::map<std::string, AMSPreview*> m_ams_preview_list;
-
     std::vector<AMSinfo>       m_ams_info;
     std::vector<AMSinfo>       m_ext_info;
     std::map<std::string, AmsItem*>  m_ams_item_list;
-    std::map<std::string, AMSExtImage*> m_ext_image_list;
 
     std::string                      m_dev_id;
-    std::vector<std::vector<std::string>> m_item_ids{ {}, {} };
-    std::vector<std::pair<std::string, std::string>> pair_id;
-
     int         m_total_ext_count = 1;
-    AMSextruder *m_extruder{nullptr};
+    // Orca: selected lane's device tool; used as the explicit OPCP load target. -1 until selected.
+    int         m_selected_tool = -1;
     SwitcherImage *m_switcher{nullptr};       // Orca: filament-switch routing glyph (hidden unless a switch is installed)
-    AMSRoadDownPart* m_down_road{ nullptr };
 
     // Orca: "AMS not initialized" warning banner, materialized lazily only when a switch needs it (see show_switcher_status)
     wxBoxSizer*     m_sizer_body{nullptr};
@@ -79,16 +68,8 @@ protected:
 
     /*items*/
     wxBoxSizer* m_sizer_ams_items{nullptr};
-    wxScrolledWindow* m_panel_prv_left {nullptr};
-    wxScrolledWindow* m_panel_prv_right{nullptr};
-    wxBoxSizer* m_sizer_prv_left{nullptr};
-    wxBoxSizer* m_sizer_prv_right{nullptr};
 
     /*ams */
-    wxBoxSizer *m_sizer_ams_body{nullptr};
-    wxBoxSizer* m_sizer_ams_area_left{nullptr};
-    wxBoxSizer* m_sizer_ams_area_right{nullptr};
-    wxBoxSizer* m_sizer_down_road{ nullptr };
 
     /*option*/
     wxBoxSizer *m_sizer_ams_option{nullptr};
@@ -99,43 +80,13 @@ protected:
 
     AmsIntroducePopup m_ams_introduce_popup;
 
-    //wxSimplebook *m_simplebook_right{nullptr};
-    wxSimplebook *m_simplebook_ams_left{nullptr};
-    wxSimplebook *m_simplebook_ams_right{ nullptr };
-    wxSimplebook *m_simplebook_bottom{nullptr};
-    wxPanel      *m_panel_down_road{ nullptr };
-    int          m_left_page_index = 0;
-    int          m_right_page_index = 0;
-
-
-    wxStaticText *m_tip_right_top{nullptr};
-    Label        *m_tip_load_info{nullptr};
     wxWindow *    m_amswin{nullptr};
-    wxBoxSizer*   m_vams_sizer{nullptr};
-    wxBoxSizer*   m_sizer_vams_tips{nullptr};
-
-    Label*          m_ams_tip       {nullptr};
-
-    Caninfo         m_vams_info;
-    StaticBox*      m_panel_virtual {nullptr};
-    AMSLib*         m_vams_lib      {nullptr};
-    AMSRoad*        m_vams_road     {nullptr};
-
-
-    wxBoxSizer *m_sizer_right_tip {nullptr};
-    wxBoxSizer* m_sizer_ams_tips  {nullptr};
-
-    ::StepIndicator *m_filament_load_step   {nullptr};
-    ::StepIndicator *m_filament_unload_step {nullptr};
-    ::StepIndicator *m_filament_vt_load_step {nullptr};
 
     Button *m_button_extruder_feed {nullptr};
     Button *m_button_extruder_back {nullptr};
     Button *m_button_auto_refill{ nullptr };
+    Button *m_button_topology {nullptr};
     wxStaticBitmap* m_button_ams_setting   {nullptr};
-    wxStaticBitmap* m_img_ams_backup  {nullptr};
-    wxStaticBitmap* m_img_amsmapping_tip {nullptr};
-    wxStaticBitmap* m_img_vams_tip {nullptr};
     ScalableBitmap m_button_ams_setting_normal;
     ScalableBitmap m_button_ams_setting_hover;
     ScalableBitmap m_button_ams_setting_press;
@@ -144,23 +95,63 @@ protected:
     uiAmsPercentHumidityDryPopup* m_percent_humidity_dry_popup;
     AMSDryCtrWin* m_ams_dry_ctr_win;
 
-    std::string m_last_ams_id = "";
-    std::string m_last_tray_id = "";
+
+    // Unified compact flow map: every AMS unit (or every external holder when there is no unit),
+    // wires from each lane group and a tool rail with each tool's external spool holder.
+    wxPanel*             m_focus_body{nullptr};
+    wxWindow*            m_focus_map{nullptr};
+    wxWindow*            m_focus_map_content{nullptr};
+    wxScrollBar*         m_focus_map_scroll{nullptr};
+    int                  m_focus_map_scroll_x{0};
+    int                  m_focus_content_width{0};
+    int                  m_focus_view_width{0};
+    AMSFocusWires*       m_focus_wires{nullptr};
+    AMSFocusToolRail*    m_focus_tools{nullptr};
+    std::string          m_focus_unit_ams;
+    std::vector<FocusToolCell> m_focus_tool_cells;
+    int                  m_focus_rail_target{-2};
+    MachineObject*       m_focus_machine{nullptr};
+    struct ToolRoadState
+    {
+        std::string      ams_id;
+        std::string      can_id;
+        AMSPassRoadType  type{AMSPassRoadType::AMS_ROAD_TYPE_NONE};
+        AMSPassRoadSTEP  step{AMSPassRoadSTEP::AMS_ROAD_STEP_NONE};
+    };
+    std::map<int, ToolRoadState> m_tool_roads;
+
+    void CreateFocusView(MachineObject* obj = nullptr);
+    void ClearFocusView();
+    void RefreshFocusView(MachineObject* obj);
+    void LayoutFocusMap();
+    void SetFocusMapScroll(int x);
+    void OnFocusMapWheel(wxMouseEvent& event);
+    void RefreshFocusRail();
+    void RefreshFocusWires();
+    void FocusAms(const std::string& ams_id);
+    bool focus_is_external() const;
+    bool is_focus_external_info(const std::string& ams_id) const;
+    void OnFocusToolSelected(int tool);
+    void UpdateFocusTargetFromLane(const std::string& ams_id, const std::string& slot_id);
+    const AMSinfo* FindFocusInfo(const std::string& ams_id) const;
+    MachineObject* focus_machine() const;
+    std::string FocusExtAmsForTool(int tool) const;
+    std::string FocusLoadedLaneForTool(const AMSinfo& info, int tool, MachineObject* machine = nullptr) const;
+    std::pair<const AMSinfo*, std::string> FocusLoadedSourceForTool(int tool, MachineObject* machine) const;
+    std::vector<int> FocusLaneReach(const std::string& ams_id, const std::string& slot_id) const;
+    std::vector<int> FocusUnitReach(const AMSinfo& info) const;
+    std::string      FocusUnitForTool(int tool) const;
+    bool             FocusToolCoveredByUnit(int tool) const;
+    wxString FocusUnitLabel(const AMSinfo& info) const;
+    wxString FocusUnitHeader(const AMSinfo& info) const;
 
 public:
     std::string GetCurentAms();
-    std::string GetCurentShowAms(AMSPanelPos pos = AMSPanelPos::RIGHT_PANEL);
     std::string GetCurrentCan(std::string amsid);
-    bool        IsAmsInRightPanel(std::string ams_id);
 	wxColour GetCanColour(std::string amsid, std::string canid);
-    void createAms(wxSimplebook* parent, int& idx, AMSinfo info, AMSPanelPos pos);
-    void createAmsPanel(wxSimplebook *parent, int &idx, std::vector<AMSinfo> infos, const std::string &series_name, const std::string &printer_type, AMSPanelPos pos, int total_ext_num);
-    AMSRoadShowMode findFirstMode(AMSPanelPos pos);
 
     AMSModel m_ams_model{AMSModel::EXT_AMS};
     AMSModel m_ext_model{AMSModel::EXT_AMS};
-    AMSModel m_is_none_ams_mode{AMSModel::EXT_AMS};
-    bool     m_single_nozzle_no_ams = { true };
 
     void SetAmsModel(AMSModel mode, AMSModel ext_mode) {m_ams_model = mode; m_ext_model = ext_mode;};
     void AmsSelectedSwitch(wxCommandEvent& event);
@@ -168,26 +159,17 @@ public:
     void EnableLoadFilamentBtn(bool enable, const std::string& ams_id, const std::string& can_id, const wxString& tips);
     void EnableUnLoadFilamentBtn(bool enable, const std::string& ams_id, const std::string& can_id,const wxString& tips);
 
-    void EnterNoneAMSMode();
-    void EnterGenericAMSMode();
-    void EnterExtraAMSMode();
 
     void PlayRridLoading(wxString amsid, wxString canid);
     void StopRridLoading(wxString amsid, wxString canid);
-    void ShowFilamentTip(bool hasams = true);
 
     // Orca: Filament Track Switch awareness. isFilaSwitchReady() resolves the selected machine and
     // returns {installed, ready}; show_switcher_status() toggles the "AMS not initialized" banner.
     std::tuple<bool, bool> isFilaSwitchReady();
     void show_switcher_status(bool show);
 
-    void UpdatePassRoad(std::string ams_id, AMSPassRoadType type, AMSPassRoadSTEP step);
-    void CreateAms();
-    void CreateAmsDoubleNozzle(const std::string &series_name, const std::string& printer_type);
-    void CreateAmsSingleNozzle(const std::string &series_name, const std::string &printer_type);
     void ClearAms();
     void UpdateAmsDryControl(MachineObject* obj);
-    void ShowAmsDryControl(const std::string& ams_id); // opened from the H3C Filament view's dryer box
     void UpdateAms(const std::string   &series_name,
                    const std::string   &printer_type,
                    std::vector<AMSinfo> ams_info,
@@ -200,30 +182,24 @@ public:
     // Orca: simulation-data generator for local AMS-layout testing (no device required)
     std::vector<AMSinfo> GenerateSimulateData();
 
-    void AddAms(AMSinfo info, AMSPanelPos pos = AMSPanelPos::LEFT_PANEL);
-    //void AddExtAms(int ams_id);
-    void AddAmsPreview(AMSinfo info, AMSModel type);
-    //void AddExtraAms(AMSinfo info);
 
-    void AddAms(std::vector<AMSinfo> single_info, const std::string &series_name, const std::string &printer_type, AMSPanelPos pos = AMSPanelPos::LEFT_PANEL);
-    void AddAmsPreview(std::vector<AMSinfo>single_info, AMSPanelPos pos);
-    //void AddExtraAms(std::vector<AMSinfo>single_info);
-    void SetExtruder(bool on_off, int nozzle_id, std::string ams_id, std::string slot_id);
-    void SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadType type, AMSPassRoadSTEP step);
+    void SetAmsStep(std::string ams_id, std::string canid, AMSPassRoadType type, AMSPassRoadSTEP step, int tool = -1);
     void SwitchAms(std::string ams_id);
+    int  GetSelectedTool() const { return m_selected_tool; }
+    // Select a slot or target tool from the topology dialog.
+    void SelectSlot(const std::string& ams_id, const std::string& slot_id, int tool);
 
     void msw_rescale();
     void on_filament_load(wxCommandEvent &event);
     void on_filament_unload(wxCommandEvent &event);
     void auto_refill(wxCommandEvent& event);
     void on_ams_setting_click(wxMouseEvent &event);
-    void on_extrusion_cali(wxCommandEvent &event);
+    void on_topology_click(wxCommandEvent &event);
     void on_ams_setting_click(wxCommandEvent &event);
     void on_clibration_again_click(wxMouseEvent &event);
     void on_clibration_cancel_click(wxMouseEvent &event);
     void Reset();
 
-    void show_noams_mode();
     void show_auto_refill(bool show);
     void enable_ams_setting(bool en);
     void show_vams_kn_value(bool show);
@@ -235,8 +211,11 @@ public:
 private:
     std::string get_filament_id(const std::string& ams_id, const std::string& can_id);
 
+    // Each unit and holder is shown once.
+    AmsItem* find_item(const std::string& ams_id) const;
+    void     select_first_can(AmsItem* item);
+
 public:
-    std::string m_current_select;
 };
 
 }} // namespace Slic3r::GUI

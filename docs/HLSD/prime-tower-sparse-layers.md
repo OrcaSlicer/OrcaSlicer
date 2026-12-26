@@ -49,8 +49,8 @@ a result only to finish the tower layer. So `wipe_tower_layer_ends` marks the la
 of the tower layer and its joined layers that changes tools, or the last of them
 when none does: a joined layer that changes nothing after the results are all
 taken has nothing left to finish with. A joined layer also does not reset the
-Type 1 tower's first print, so smooth timelapse prints each tower layer's wall
-once.
+tower's first print, so smooth timelapse prints each tower layer's wall once, on
+either tower type.
 
 `Print::_make_wipe_tower` plans every such object layer at its
 `wipe_tower_print_z`: one tower layer per object layer, except that a joined

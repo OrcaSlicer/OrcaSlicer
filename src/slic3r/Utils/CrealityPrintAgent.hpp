@@ -5,6 +5,7 @@
 #include "bambu_networking.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -39,7 +40,7 @@ public:
     };
 
     explicit CrealityPrintAgent(std::string log_dir);
-    ~CrealityPrintAgent() override = default;
+    ~CrealityPrintAgent() override { shutdown(); }
 
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
@@ -47,6 +48,7 @@ public:
     bool supports_upload_directories() const override { return false; }
 
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
 
     // K2 firmware uploads to /upload/<file>; Moonraker's free space is not queried, so it
     // is unknown rather than absent.
@@ -54,7 +56,7 @@ public:
     // The K2 validates the access code on the real /upload transfer; the Moonraker-style
     // probe would only leave a stray "verify_job" file on the printer.
     bool requires_upload_check() const override { return false; }
-    // Readiness is driven by the AMS payload this agent only produces on request.
+    // Stock firmware may offer no Moonraker status, and then only a filament pull makes the printer ready.
     bool needs_status_pull_before_ready() const override { return true; }
     // command_ams_refresh_rfid() is not implemented here.
     bool supports_ams_slot_refresh() const override { return false; }
@@ -70,10 +72,12 @@ public:
     // given a bare address over http. Other Creality models keep the entered port.
     static std::string moonraker_port_for(const std::string& model_code, const std::string& entered_port, bool use_ssl);
     // A bare address names Creality's own web server; a K2 has Moonraker on another port.
-    bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username,
-                          const std::string& password, bool use_ssl, const std::string& port) override;
+    bool init_device_info(const PrinterConnectionParams& params) override;
     // K2 firmware starts a print over the port-9999 CuraPrint WebSocket.
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+
+    // The colorMatch_n entries of a print start, which tell the firmware the CFS slot each tool feeds from.
+    static std::map<std::string, std::string> color_matches(const std::string& ams_mapping_info);
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into
     // a flat list of loaded slots, plus the count of CFS boxes the printer reports.
@@ -81,6 +85,10 @@ public:
                                    std::vector<CFSSlot>& slots,
                                    int&                  box_count,
                                    std::string&          error);
+
+    // One tray per slot of `box_count` four-slot boxes, from the loaded slots parse_cfs_response()
+    // read. With `filaments`, each loaded spool is matched to a filament preset.
+    static std::vector<AmsTrayData> cfs_trays(const std::vector<CFSSlot>& slots, int box_count, const PresetCollection* filaments);
 
     // Strip PLA/PETG/... subtype suffixes ("PLA Silk", "PLA+", "ABS Pro") to base
     // type so the preset_bundle->filaments.filament_id_by_type() lookup succeeds.
@@ -92,6 +100,10 @@ public:
                                              const std::string&      vendor,
                                              const std::string&      brand_name,
                                              const std::string&      base_type);
+
+private:
+    // Reads the CFS, or without one what Moonraker knows of the filament. The work of dispatch_filament_fetch().
+    bool read_cfs(bool apply_inline);
 };
 
 } // namespace Slic3r

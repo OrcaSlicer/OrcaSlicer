@@ -176,7 +176,6 @@
 	"post_process": "",
 	"enforce_support_layers": "0",
 	"exclude_object": "0",
-	"timelapse_type": "0",
 	"gap_fill_enabled": "0",
 	"single_extruder_multi_material_priming": "0"
 }

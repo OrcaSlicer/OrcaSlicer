@@ -511,7 +511,9 @@ enum BrimType {
 
 enum TimelapseType : int {
     tlTraditional = 0,
-    tlSmooth
+    tlSmooth,
+    // No timelapse: the printer's Timelapse G-code is left out of the print.
+    tlDisabled
 };
 
 // Which pair of opposite prime tower walls the diagonal side scrape runs on.
@@ -3029,6 +3031,18 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
 
+// Translate the nozzle diameters a printer reports per physical toolhead into the per-logical-extruder
+// order of a printer preset, following `physical_extruder_map` (one entry per logical extruder, holding
+// the toolhead it drives, as effective_physical_extruder_map() returns it). A toolhead whose diameter
+// is absent (missing entry, a negative or zero value, a non-finite value) invalidates the whole
+// report: applying only the readable toolheads would leave the preset with a mix of new and stale
+// diameters. `diameters` then stays empty and `invalid_preset_extruders` names, in logical order,
+// the extruders that need attention. Returns true and fills one `diameters` entry per map entry
+// otherwise.
+bool map_device_nozzle_diameters(const std::vector<int> &physical_extruder_map,
+                                 const std::vector<double> &device_nozzle_diameters,
+                                 std::vector<double> &diameters,
+                                 std::vector<int> &invalid_preset_extruders);
 // One entry of lane_feeds, with the toolhead the lane feeds and the position on it, both 1-based, and position 0 for an
 // entry that names none.
 struct LaneFeed

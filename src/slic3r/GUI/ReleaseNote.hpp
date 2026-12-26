@@ -7,11 +7,11 @@
 #include <wx/simplebook.h>
 #include <wx/toplevel.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
-#include <wx/webrequest.h>
 #include <map>
 #include <memory>
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include <wx/timer.h>
+#include <wx/evtloop.h>
 #include "slic3r/GUI/BBLStatusBarSend.hpp"
 #include <wx/wx.h>
 #include <wx/intl.h>
@@ -50,7 +50,9 @@
 
 #include "Jobs/Worker.hpp"
 
-namespace Slic3r { namespace GUI {
+namespace Slic3r {
+class IPrinterAgent;
+namespace GUI {
 
 wxDECLARE_EVENT(EVT_SECONDARY_CHECK_CONFIRM, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SECONDARY_CHECK_CANCEL, wxCommandEvent);
@@ -59,7 +61,6 @@ wxDECLARE_EVENT(EVT_SECONDARY_CHECK_DONE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SECONDARY_CHECK_RESUME, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPDATE_NOZZLE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPDATE_TEXT_MSG, wxCommandEvent);
-wxDECLARE_EVENT(EVT_ERROR_DIALOG_BTN_CLICKED, wxCommandEvent);
 
 class ReleaseNoteDialog : public DPIDialog
 {
@@ -184,71 +185,6 @@ public:
     std::string show_again_config_text = "";
 };
 
-class PrintErrorDialog : public DPIFrame
-{
-private:
-    wxWindow* event_parent{ nullptr };
-public:
-    enum PrintErrorButton : int {
-        RESUME_PRINTING = 2,
-        RESUME_PRINTING_DEFECTS = 3,
-        RESUME_PRINTING_PROBELM_SOLVED = 4,
-        STOP_PRINTING = 5,
-        CHECK_ASSISTANT = 6,
-        FILAMENT_EXTRUDED = 7,
-        RETRY_FILAMENT_EXTRUDED = 8,
-        CONTINUE = 9,
-        LOAD_VIRTUAL_TRAY = 10,
-        OK_BUTTON = 11,
-        FILAMENT_LOAD_RESUME = 12,
-        JUMP_TO_LIVEVIEW,
-
-        NO_REMINDER_NEXT_TIME = 23,
-        IGNORE_NO_REMINDER_NEXT_TIME = 25,
-        //LOAD_FILAMENT = 26*/
-        IGNORE_RESUME = 27,
-        PROBLEM_SOLVED_RESUME = 28,
-        TURN_OFF_FIRE_ALARM = 29,
-
-        RETRY_PROBLEM_SOLVED = 34,
-        STOP_DRYING = 35,
-        REMOVE_CLOSE_BTN = 39, // special case, do not show close button
-
-        ERROR_BUTTON_COUNT
-    };
-    PrintErrorDialog(
-        wxWindow* parent,
-        wxWindowID      id = wxID_ANY,
-        const wxString& title = wxEmptyString,
-        const wxPoint& pos = wxDefaultPosition,
-        const wxSize& size = wxDefaultSize,
-        long            style = wxCLOSE_BOX | wxCAPTION
-    );
-    void update_text_image(const wxString& text, const wxString& error_code,const wxString& image_url);
-    void on_show();
-    void on_hide();
-    void update_title_style(wxString title, std::vector<int> style, wxWindow* parent = nullptr);
-    void post_event(wxCommandEvent& event);
-    void post_event(wxCommandEvent&& event);
-    void rescale();
-    ~PrintErrorDialog();
-    void on_dpi_changed(const wxRect& suggested_rect);
-    void msw_rescale();
-    void init_button(PrintErrorButton style, wxString buton_text);
-    void init_button_list();
-    void on_webrequest_state(wxWebRequestEvent& evt);
-
-    wxWebRequest web_request;
-    wxStaticBitmap* m_error_prompt_pic_static;
-    Label* m_staticText_release_note{ nullptr };
-    Label* m_staticText_error_code{ nullptr };
-    wxBoxSizer* m_sizer_main;
-    wxBoxSizer* m_sizer_button;
-    wxScrolledWindow* m_vebview_release_note{ nullptr };
-    std::map<int, Button*> m_button_list;
-    std::vector<int> m_used_button;
-};
-
 struct ConfirmBeforeSendInfo
 {
 public:
@@ -318,6 +254,10 @@ public:
 
     std::shared_ptr<InputIpAddressDialog> token_;
     boost::thread* m_thread{nullptr};
+    // With printer agents on, the preset's agent, which detects and records the printer; else empty
+    // and null, for the live agent.
+    std::string                    m_bind_agent_id;
+    std::shared_ptr<IPrinterAgent> m_bind_agent;
 
     std::string m_ip;
     wxWindow* m_step_icon_panel3{ nullptr };
@@ -356,6 +296,9 @@ public:
     HyperLink* m_trouble_shoot{ nullptr }; // ORCA
     wxTimer* closeTimer{ nullptr };
     int     closeCount{3};
+    // The modal loop the dialog runs in, which its self-close ends, and the printer it added and selected.
+    wxEventLoopBase* m_modal_loop{ nullptr };
+    std::string      m_added_dev_id;
     bool   m_show_access_code{ false };
     bool   m_need_input_sn{true};
     int    m_result;
@@ -365,6 +308,8 @@ public:
     std::map<std::string, std::string> m_models_map;// display_name -> model_id
 
     void switch_input_panel(int index);
+    void fit_to_content();
+    void clamp_to_work_area();
     void on_cancel();
     void update_title(wxString title);
     void set_machine_obj(MachineObject* obj);
@@ -376,8 +321,10 @@ public:
     void on_send_retry();
     void update_test_msg_event(wxCommandEvent &evt);
     void post_update_test_msg(std::weak_ptr<InputIpAddressDialog> w, wxString text, bool beconnect);
-    void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file);
+    void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file, bool auto_detect, bool bbl_agent);
     bool is_bbl_agent() const;
+    // The agent a new printer is recorded under: the preset's with printer agents on, else empty (the live one).
+    std::string bind_agent_id() const;
     void init_cafile_input();
     void OnTimer(wxTimerEvent& event);
     void on_text(wxCommandEvent& evt);
