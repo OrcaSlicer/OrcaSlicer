@@ -1102,26 +1102,35 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/GeneratedConfig.hpp.in
                ${CMAKE_CURRENT_BINARY_DIR}/GeneratedConfig.hpp
                @ONLY)
 
+source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES})
+
+add_library(libslic3r_gui STATIC)
+set(_gui_targets libslic3r_gui)
+if (MSVC AND NOT (CMAKE_AR MATCHES "llvm-lib" AND CMAKE_LINKER MATCHES "lld-link"))
+    # Unoptimized builds can exceed lib.exe's 4 GiB limit, even with clang-cl.
+    # Keep device, plugin and automation code together and leave the editor
+    # and rendering in libslic3r_gui.
+    set(_gui_services ${SLIC3R_GUI_SOURCES})
+    list(FILTER _gui_services INCLUDE REGEX
+        "^(Config/|Utils/|plugin/|GUI/(Action|Device|Jobs/|Mcp/|NativeCommand|Operations/|Plugin|Printer))")
+    list(REMOVE_ITEM SLIC3R_GUI_SOURCES ${_gui_services})
+    add_library(libslic3r_gui_services STATIC ${_gui_services})
+    encoding_check(libslic3r_gui_services)
+    target_link_libraries(libslic3r_gui libslic3r_gui_services)
+    list(APPEND _gui_targets libslic3r_gui_services)
+endif ()
+
+target_sources(libslic3r_gui PRIVATE ${SLIC3R_GUI_SOURCES})
 if (WIN32)
-    add_library(libslic3r_gui STATIC
-        ${SLIC3R_GUI_SOURCES}
+    target_sources(libslic3r_gui PRIVATE
         ../dev-utils/BaseException.cpp
         ../dev-utils/BaseException.h
         ../dev-utils/StackWalker.cpp
         ../dev-utils/StackWalker.h
     )
-else ()
-    add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
-endif ()
-target_include_directories(libslic3r_gui PRIVATE Utils ${CMAKE_CURRENT_BINARY_DIR})
-
-if (WIN32)
-    target_include_directories(libslic3r_gui SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/include)
     # d3d11, dwmapi and runtimeobject: MCP window captures through Windows Graphics Capture.
     target_link_libraries(libslic3r_gui Advapi32 d3d11 dwmapi runtimeobject)
 endif()
-
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES})
 
 encoding_check(libslic3r_gui)
 
@@ -1144,13 +1153,31 @@ else()
     set(_opengl_link_lib OpenGL::GL)
 endif()
 
-target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed)
-target_include_directories(libslic3r_gui SYSTEM PRIVATE ${ASYNC_MQTT_INCLUDE_DIR})
-
 # MCP recordings encode their frames with libjpeg directly. libslic3r links it privately, and imported
 # targets are scoped to the directory that found them.
 find_package(JPEG REQUIRED)
-target_link_libraries(libslic3r_gui JPEG::JPEG)
+
+foreach (_gui_target IN LISTS _gui_targets)
+    target_include_directories(${_gui_target} PRIVATE Utils ${CMAKE_CURRENT_BINARY_DIR})
+    if (WIN32)
+        target_include_directories(${_gui_target} SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/include)
+    endif()
+    target_include_directories(${_gui_target} SYSTEM PRIVATE ${ASYNC_MQTT_INCLUDE_DIR})
+    target_link_libraries(${_gui_target} libslic3r libslic3r_automation cereal::cereal imgui imguizmo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed JPEG::JPEG)
+    if (SLIC3R_STATIC)
+        # The static wxWidgets build omits the definition normally exported by wx-config.
+        target_compile_definitions(${_gui_target} PUBLIC wxDEBUG_LEVEL=0)
+    endif()
+    target_compile_definitions(${_gui_target} PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
+
+    # The legacy PCH helper has only one output path per header in this directory.
+    if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY AND
+        (CMAKE_VERSION VERSION_GREATER_EQUAL 3.16 OR _gui_target STREQUAL "libslic3r_gui"))
+        add_precompiled_header(${_gui_target} pchheader.hpp FORCEINCLUDE)
+    elseif (MSVC)
+        target_compile_options(${_gui_target} PRIVATE "/FIslic3r/win_platform.hpp")
+    endif ()
+endforeach ()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Linux finds wxWidgets in module mode, whose include dirs and definitions
@@ -1228,25 +1255,12 @@ elseif (APPLE)
     endif ()
 endif()
 
-if (SLIC3R_STATIC)
-    # FIXME: This was previously exported by wx-config but the wxWidgets
-    # cmake build forgets this and the build fails in debug mode (or on raspberry release)
-    target_compile_definitions(libslic3r_gui PUBLIC -DwxDEBUG_LEVEL=0)
-endif()
-
 if (SPNAV_LIB)
     target_link_libraries(libslic3r_gui ${SPNAV_LIB})
 endif()
 
 if (SLIC3R_STATIC AND NOT SLIC3R_STATIC_EXCLUDE_CURL AND UNIX AND NOT APPLE)
     target_compile_definitions(libslic3r_gui PRIVATE OPENSSL_CERT_OVERRIDE)
-endif ()
-
-if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY)
-    add_precompiled_header(libslic3r_gui pchheader.hpp FORCEINCLUDE)
-elseif (MSVC)
-    # Puts the Windows headers first when the PCH is off.
-    target_compile_options(libslic3r_gui PRIVATE "/FIslic3r/win_platform.hpp")
 endif ()
 
 if (APPLE)
@@ -1306,9 +1320,6 @@ if (UNIX AND NOT APPLE)
     endif ()
 
 endif ()
-
-# Add a definition so that we can tell we are compiling slic3r.
-target_compile_definitions(libslic3r_gui PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
 
 if (ORCA_BUILD_PYTHON_STUBGEN_MODULE)
     add_library(orca_stubgen MODULE
