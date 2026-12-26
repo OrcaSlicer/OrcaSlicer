@@ -976,7 +976,7 @@ int ReselectMachineDialog::CaculateSwitcherDistribution(MachineObject* obj, cons
                 {
                     if (can.material_name.empty())
                     {
-                        material = L("?");
+                        material = "?";
                     }
                 }
                 if (can.material_state == AMSCanType::AMS_CAN_TYPE_EMPTY)
