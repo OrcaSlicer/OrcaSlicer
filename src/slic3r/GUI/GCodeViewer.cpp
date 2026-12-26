@@ -31,6 +31,7 @@
 #include <boost/container_hash/hash.hpp>
 #include "slic3r/GUI/MeshUtils.hpp"
 #include <initializer_list>
+#include <algorithm>
 #include <set>
 #include <string>
 #include "libvgcode/include/Types.hpp"
@@ -959,6 +960,30 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
     }
 }
 
+void GCodeViewer::SequentialView::GCodeWindow::GCodeTextView::update(uint64_t line_count, uint64_t visible_count, uint64_t current_line)
+{
+    m_line_count = line_count;
+    m_visible_count = std::min(line_count, visible_count);
+    if (m_following) {
+        const uint64_t half = m_visible_count / 2;
+        m_first_line = current_line > half ? current_line - half : 1;
+    }
+    m_first_line = std::clamp(m_first_line, uint64_t(1), max_first_line());
+}
+
+void GCodeViewer::SequentialView::GCodeWindow::GCodeTextView::scroll_to(uint64_t first_line)
+{
+    m_following = false;
+    m_first_line = std::clamp(first_line, uint64_t(1), max_first_line());
+}
+
+void GCodeViewer::SequentialView::GCodeWindow::GCodeTextView::scroll(int lines)
+{
+    const uint64_t distance = lines < 0 ? -int64_t(lines) : lines;
+    scroll_to(lines < 0 ? m_first_line - std::min(distance, m_first_line - 1) :
+        m_first_line + std::min(distance, max_first_line() - m_first_line));
+}
+
 void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends)
 {
     assert(! m_file.is_open());
@@ -968,8 +993,7 @@ void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& fil
     m_filename   = filename;
     m_lines_ends = lines_ends;
 
-    m_selected_line_id = 0;
-    m_last_lines_size = 0;
+    reset_view();
 
     try
     {
@@ -984,9 +1008,9 @@ void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& fil
 }
 
 // Byte offset just past the first count characters of str, or its length if it is shorter.
-static size_t utf8_offset(const std::string& str, size_t count)
+static size_t utf8_offset(std::string_view str, size_t count)
 {
-    const char* const begin = str.c_str();
+    const char* const begin = str.data();
     const char* const end   = begin + str.size();
     const char*       pos   = begin;
     for (size_t i = 0; i < count && pos < end; ++i) {
@@ -996,55 +1020,64 @@ static size_t utf8_offset(const std::string& str, size_t count)
     return pos - begin;
 }
 
-//BBS: GUI refactor: move to right
-void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, float right, uint64_t curr_line_id) const
+void GCodeViewer::SequentialView::GCodeWindow::on_navigation_succeeded(uint64_t current_line)
 {
-    // Orca: truncate long lines(>55 characters), add "..." at the end
-    auto update_lines = [this](uint64_t start_id, uint64_t end_id) {
-        std::vector<Line> ret;
-        ret.reserve(end_id - start_id + 1);
+    const uint64_t first_line = std::exchange(m_click_first_line_with_top_pin, 0);
+    if (first_line != 0 && first_line == m_viewport.first_line() &&
+        current_line >= first_line && current_line <= m_viewport.last_line()) {
+        // Replace the top pin with its adjacent source row, keeping the clicked row at the
+        // same height. Use the original first line so the full-height EOF clamp cannot shift twice.
+        m_viewport.scroll_to(first_line - 1);
+    }
+}
+
+//BBS: GUI refactor: move to right
+void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float top, float bottom, float right, uint64_t curr_line_id)
+{
+    // A click can only be acknowledged by navigation after this overlay frame.
+    m_click_first_line_with_top_pin = 0;
+    auto source_line = [this](uint64_t id) {
         // Orca: m_lines_ends indexes into a memory mapping, so it must be clamped to the mapping. If the
         // file was modified behind our back (an in-place post-processing script that shrank it), an
         // unchecked read is an access violation, which the caller's try/catch cannot catch on Windows.
         const size_t file_size = m_file.size();
-        for (uint64_t id = start_id; id <= end_id; ++id) {
-            // read line from file
-            // Keep one entry per id: render() indexes m_lines by (id - start_id).
-            const size_t start = id == 1 ? 0 : std::min(m_lines_ends[id - 2], file_size);
-            const size_t end   = std::min(m_lines_ends[id - 1], file_size);
-            const size_t original_len = end > start ? end - start : 0;
-            // A character is four bytes at most, so 55 of them always fit in 220.
-            const size_t len          = std::min(original_len, (size_t) 55 * 4);
-            std::string  gline(m_file.data() + start, len);
+        const size_t start = id == 1 ? 0 : std::min(m_lines_ends[id - 2], file_size);
+        const size_t end   = std::min(m_lines_ends[id - 1], file_size);
+        return std::string_view(m_file.data() + start, end > start ? end - start : 0);
+    };
 
-            // If original line is longer than 55 characters, truncate and append "...".
-            // The cut must land on a character boundary or it leaves half a character behind.
-            if (len < original_len || utf8_offset(gline, 55) < gline.size())
-                gline = gline.substr(0, utf8_offset(gline, 52)) + "...";
+    // Orca: truncate long lines(>55 characters), add "..." at the end
+    auto read_line = [&source_line](uint64_t id) -> Line {
+        const std::string_view source = source_line(id);
+        // A character is four bytes at most, so 55 of them always fit in 220.
+        std::string gline(source.substr(0, 55 * 4));
 
-            std::string command, parameters, comment;
-            const size_t comment_start = gline.find(';');
-            if (comment_start == std::string::npos)
-                command = gline;
-            else {
-                command = gline.substr(0, comment_start);
-                comment = gline.substr(comment_start);
-            }
+        // If original line is longer than 55 characters, truncate and append "...".
+        // The cut must land on a character boundary or it leaves half a character behind.
+        if (gline.size() < source.size() || utf8_offset(gline, 55) < gline.size())
+            gline = gline.substr(0, utf8_offset(gline, 52)) + "...";
 
-            // extract gcode command and parameters
-            if (!command.empty()) {
-                std::vector<std::string> tokens;
-                boost::split(tokens, command, boost::is_any_of(" "), boost::token_compress_on);
-                command = tokens.front();
-                if (tokens.size() > 1) {
-                    for (size_t i = 1; i < tokens.size(); ++i) {
-                        parameters += " " + tokens[i];
-                    }
+        std::string command, parameters, comment;
+        const size_t comment_start = gline.find(';');
+        if (comment_start == std::string::npos)
+            command = gline;
+        else {
+            command = gline.substr(0, comment_start);
+            comment = gline.substr(comment_start);
+        }
+
+        // extract gcode command and parameters
+        if (!command.empty()) {
+            std::vector<std::string> tokens;
+            boost::split(tokens, command, boost::is_any_of(" "), boost::token_compress_on);
+            command = tokens.front();
+            if (tokens.size() > 1) {
+                for (size_t i = 1; i < tokens.size(); ++i) {
+                    parameters += " " + tokens[i];
                 }
             }
-            ret.push_back({command, parameters, comment});
         }
-        return ret;
+        return {std::move(command), std::move(parameters), std::move(comment)};
     };
 
     static const ImVec4 LINE_NUMBER_COLOR    = ImGuiWrapper::COL_ORANGE_LIGHT;
@@ -1053,7 +1086,7 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     static const ImVec4 PARAMETERS_COLOR     = { 1.0f, 1.0f, 1.0f, 1.0f };
     static const ImVec4 COMMENT_COLOR        = { 0.7f, 0.7f, 0.7f, 1.0f };
 
-    if (!wxGetApp().show_gcode_window() || m_filename.empty() || m_lines_ends.empty() || curr_line_id == 0)
+    if (m_filename.empty() || m_lines_ends.empty() || curr_line_id == 0)
         return;
 
     // window height
@@ -1062,64 +1095,77 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     // number of visible lines
     const float text_height = ImGui::CalcTextSize("0").y;
     const ImGuiStyle& style = ImGui::GetStyle();
-    const uint64_t lines_count = static_cast<uint64_t>((wnd_height - 2.0f * style.WindowPadding.y + style.ItemSpacing.y) / (text_height + style.ItemSpacing.y));
+    const uint64_t lines_count = static_cast<uint64_t>(std::max(0.f,
+        (wnd_height - 2.0f * style.WindowPadding.y + style.ItemSpacing.y) / (text_height + style.ItemSpacing.y)));
 
     if (lines_count == 0)
         return;
 
-    // visible range
-    const uint64_t half_lines_count = lines_count / 2;
-    uint64_t start_id = (curr_line_id >= half_lines_count) ? curr_line_id - half_lines_count : 0;
-    uint64_t end_id = start_id + lines_count - 1;
-    if (end_id >= static_cast<uint64_t>(m_lines_ends.size())) {
-        end_id = static_cast<uint64_t>(m_lines_ends.size()) - 1;
-        start_id = end_id - lines_count + 1;
-    }
+    // Check the viewport at full height before reserving a row for the offscreen move.
+    auto update_viewport = [&] {
+        GCodeTextView full_viewport = m_viewport;
+        full_viewport.update(m_lines_ends.size(), lines_count, curr_line_id);
+        const bool above = curr_line_id < full_viewport.first_line();
+        const bool sticky = full_viewport.visible_count() > 1 && curr_line_id <= m_lines_ends.size() &&
+            (above || curr_line_id > full_viewport.last_line());
+        m_viewport.update(m_lines_ends.size(), lines_count - sticky, curr_line_id);
+        return std::pair{sticky, above};
+    };
+    const auto [show_sticky, sticky_above] = update_viewport();
+    const uint64_t start_id = m_viewport.first_line();
+    const uint64_t end_id = m_viewport.last_line();
 
+    std::optional<Line> sticky_line;
     // updates list of lines to show, if needed
-    if (m_selected_line_id != curr_line_id || m_last_lines_size != end_id - start_id + 1) {
-        try
-        {
-            *const_cast<std::vector<Line>*>(&m_lines) = update_lines(start_id, end_id);
+    try {
+        if (m_cached_first_line != start_id || m_lines.size() != end_id - start_id + 1) {
+            std::vector<Line> lines;
+            lines.reserve(end_id - start_id + 1);
+            for (uint64_t id = start_id; id <= end_id; ++id)
+                lines.push_back(read_line(id));
+            m_lines = std::move(lines);
+            m_cached_first_line = start_id;
         }
-        catch (...)
-        {
-            BOOST_LOG_TRIVIAL(error) << "Error while loading from file " << m_filename << ". Cannot show G-code window.";
-            return;
-        }
-        *const_cast<uint64_t*>(&m_selected_line_id) = curr_line_id;
-        *const_cast<size_t*>(&m_last_lines_size) = m_lines.size();
+        if (show_sticky)
+            sticky_line = read_line(curr_line_id);
+    }
+    catch (...) {
+        BOOST_LOG_TRIVIAL(error) << "Error while loading from file " << m_filename << ". Cannot show G-code window.";
+        return;
     }
 
     // line number's column width
-    const float id_width = ImGui::CalcTextSize(std::to_string(end_id).c_str()).x;
+    const float id_width = ImGui::CalcTextSize(std::to_string(show_sticky ? std::max(end_id, curr_line_id) : end_id).c_str()).x;
 
-    float required_width = 0.0f;
-    { // --- Compute required G-code window width ---
-        float max_text_width = id_width;
-        for (const Line& line : m_lines) {
-            float w = 0.0f;
+    // Measure the minimum source text width in digits of the active font.
+    constexpr int min_text_chars = 34;
+    const float min_text_width = ImGui::CalcTextSize("0").x * min_text_chars;
+    float max_text_width = style.ItemSpacing.x + min_text_width;
+    auto line_width = [&style](const Line& line) {
+        // Only the gap between the line number and the source text uses ItemSpacing.
+        float w = (!line.command.empty() || !line.comment.empty()) ? style.ItemSpacing.x : 0.f;
+        if (!line.command.empty())
+            w += ImGui::CalcTextSize(line.command.c_str()).x;
+        if (!line.parameters.empty())
+            w += ImGui::CalcTextSize(line.parameters.c_str()).x;
+        if (!line.comment.empty())
+            w += ImGui::CalcTextSize(line.comment.c_str()).x;
+        return w;
+    };
+    for (const Line& line : m_lines)
+        max_text_width = std::max(max_text_width, line_width(line));
+    if (sticky_line)
+        max_text_width = std::max(max_text_width, line_width(*sticky_line) + style.ItemSpacing.x + ImGui::GetFontSize());
 
-            if (!line.command.empty())
-                w += ImGui::CalcTextSize(line.command.c_str()).x;
+    const float scrollbar_width = m_lines_ends.size() > m_viewport.visible_count() ? style.ScrollbarSize : 0.f;
+    float required_width = id_width + max_text_width + 2.f * style.WindowPadding.x + scrollbar_width;
 
-            if (!line.parameters.empty())
-                w += ImGui::CalcTextSize(line.parameters.c_str()).x;
-
-            if (!line.comment.empty())
-                w += ImGui::CalcTextSize(line.comment.c_str()).x;
-
-            // spacing between segments
-            w += 3 * ImGui::GetStyle().ItemSpacing.x;
-
-            if (w > max_text_width)
-                max_text_width = w;
-        }
-
-        required_width = id_width + max_text_width;
-    }
-
-    ImGuiWrapper& imgui = *wxGetApp().imgui();
+    // Keep the left edge from moving past the pointer when scrolling into shorter rows.
+    // Also keep the width while a row or scrollbar drag owns the mouse.
+    const ImGuiContext& context = *ImGui::GetCurrentContext();
+    if (const ImGuiWindow* window = ImGui::FindWindowByName("G-code"); window && window->WasActive &&
+        (context.HoveredWindow == window || (context.ActiveId != 0 && context.ActiveIdWindow == window)))
+        required_width = std::max(required_width, window->Size.x);
 
     //BBS: GUI refactor: move to right
     imgui.set_next_window_pos(right, top + 6 * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap between legend and code viewer
@@ -1128,33 +1174,74 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     ImGui::SetNextWindowBgAlpha(0.8f);
     // ORCA: taking focus on appearing closes open popups, like the preview menu that shows this window
     const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | (popup_open ? ImGuiWindowFlags_NoFocusOnAppearing : 0));
+    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse | (popup_open ? ImGuiWindowFlags_NoFocusOnAppearing : 0));
+    ImGui::PushID(std::to_string(m_load_revision).c_str());
 
     // center the text in the window by pushing down the first line
-    const float f_lines_count = static_cast<float>(lines_count);
+    const float f_lines_count = static_cast<float>(m_viewport.visible_count() + show_sticky);
     ImGui::SetCursorPosY(0.5f * (wnd_height - f_lines_count * text_height - (f_lines_count - 1.0f) * style.ItemSpacing.y));
 
-    // render text lines
-    for (uint64_t id = start_id; id <= end_id; ++id) {
-        const Line& line = m_lines[id - start_id];
+    const ImGuiWindow* window = ImGui::GetCurrentWindowRead();
+    const ImRect pane_bounds = window->OuterRectClipped;
+    const ImRect window_bounds = window->Rect();
+    const ImRect scrollbar_bounds(ImVec2(window_bounds.Max.x - scrollbar_width, window_bounds.Min.y), window_bounds.Max);
+    const float text_right = std::min(pane_bounds.Max.x, scrollbar_bounds.Min.x);
+    const float half_spacing = 0.5f * style.ItemSpacing.y;
+    float row_top = ImGui::GetCursorScreenPos().y - half_spacing;
 
-        // rect around the current selected line
-        if (id == curr_line_id) {
-            //BBS: GUI refactor: move to right
-            const float pos_y = ImGui::GetCursorScreenPos().y;
-            const float pos_x = ImGui::GetCursorScreenPos().x;
-            const float half_ItemSpacing_y = 0.5f * style.ItemSpacing.y;
-            const float half_ItemSpacing_x = 0.5f * style.ItemSpacing.x;
-            //ImGui::GetWindowDrawList()->AddRect({ half_padding_x, pos_y - half_ItemSpacing_y },
-            //    { ImGui::GetCurrentWindow()->Size.x - half_padding_x, pos_y + text_height + half_ItemSpacing_y },
-            //    ImGui::GetColorU32(SELECTION_RECT_COLOR));
-            ImGui::GetWindowDrawList()->AddRect({ pos_x - half_ItemSpacing_x, pos_y - half_ItemSpacing_y },
-                { right - half_ItemSpacing_x, pos_y + text_height + half_ItemSpacing_y },
-                ImGui::GetColorU32(SELECTION_RECT_COLOR));
+    // Split each interline gap at its midpoint. Register the hit box without advancing text layout.
+    auto render_row = [&, sticky_above = sticky_above, show_sticky = show_sticky](uint64_t id, const Line& line, bool last, bool sticky) {
+        const std::string id_str = std::to_string(id);
+        const float text_y = ImGui::GetCursorScreenPos().y;
+        const float text_bottom = text_y + text_height;
+        const float row_bottom = last ? text_bottom + half_spacing :
+            0.5f * (text_bottom + IM_FLOOR(text_bottom + style.ItemSpacing.y));
+        const ImRect row_bounds(ImVec2(pane_bounds.Min.x + style.WindowBorderSize, row_top), ImVec2(text_right, row_bottom));
+        row_top = row_bottom;
+        const float rounding = 3.f * m_scale;
+
+        // The row includes the side padding beyond ImGui's normal text clip rectangle.
+        ImGui::PushClipRect(pane_bounds.Min, pane_bounds.Max, false);
+        ImGui::PushID(id_str.c_str());
+        const ImGuiID row_id = ImGui::GetID(sticky ? "##sticky_move" : "##source_line");
+        bool hovered = false;
+        if (!window->SkipItems && ImGui::ItemAdd(row_bounds, row_id) &&
+            ImGui::ButtonBehavior(row_bounds, row_id, &hovered, nullptr)) {
+            if (sticky) {
+                const uint64_t half = lines_count / 2;
+                m_viewport.scroll_to(id > half ? id - half : 1);
+            } else {
+                m_selected_line_id = id;
+                m_requested_line = id;
+                m_click_first_line_with_top_pin = show_sticky && sticky_above ? start_id : 0;
+                m_viewport.scroll_to(start_id);
+            }
+            imgui.set_requires_extra_frame();
+        }
+        ImGui::PopID();
+        if (sticky || id == m_selected_line_id) {
+            ImVec4 color = ImGuiWrapper::COL_ORANGE_LIGHT;
+            color.w = sticky && hovered ? 0.40f : (m_is_dark ? 0.25f : 0.18f);
+            ImGui::GetWindowDrawList()->AddRectFilled(row_bounds.Min, row_bounds.Max, ImGui::GetColorU32(color), rounding);
+        }
+        if (id == curr_line_id)
+            ImGui::GetWindowDrawList()->AddRect(row_bounds.Min, row_bounds.Max, ImGui::GetColorU32(SELECTION_RECT_COLOR), rounding);
+        if (sticky)
+            ImGui::RenderArrow(ImGui::GetWindowDrawList(),
+                ImVec2(text_right - style.WindowPadding.x - ImGui::GetFontSize(), text_y),
+                ImGui::GetColorU32(LINE_NUMBER_COLOR), sticky_above ? ImGuiDir_Up : ImGuiDir_Down);
+        ImGui::PopClipRect();
+
+        if (hovered) {
+            std::string_view source = source_line(id);
+            if (utf8_offset(source, 55) < source.size()) {
+                while (!source.empty() && (source.back() == '\r' || source.back() == '\n'))
+                    source.remove_suffix(1);
+                imgui.tooltip(std::string(source), ImGui::GetFontSize() * 20.f);
+            }
         }
 
         // render line number
-        const std::string id_str = std::to_string(id);
         // spacer to right align text
         ImGui::Dummy({ id_width - ImGui::CalcTextSize(id_str.c_str()).x, text_height });
         ImGui::SameLine(0.0f, 0.0f);
@@ -1182,14 +1269,55 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
 
         // render comment
         if (!line.comment.empty()) {
-            if (!line.command.empty())
+            if (!line.command.empty() || !line.parameters.empty()) // ORCA
                 ImGui::SameLine(0.0f, 0.0f);
             ImGui::PushStyleColor(ImGuiCol_Text, COMMENT_COLOR);
             imgui.text(line.comment);
             ImGui::PopStyleColor();
         }
+    };
+
+    if (sticky_line && sticky_above)
+        render_row(curr_line_id, *sticky_line, false, true);
+    for (uint64_t id = start_id; id <= end_id; ++id)
+        render_row(id, m_lines[id - start_id], id == end_id && !(sticky_line && !sticky_above), false);
+    if (sticky_line && !sticky_above)
+        render_row(curr_line_id, *sticky_line, true, true);
+
+    // Keep the text at whole source lines; do not create a full-file pixel-height ImGui list.
+    if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0.f) {
+        m_viewport.scroll(ImGui::GetIO().MouseWheel > 0.f ? -3 : 3);
+        update_viewport();
+        if (m_viewport.first_line() != start_id || m_viewport.last_line() != end_id)
+            imgui.set_requires_extra_frame();
+    }
+    if (scrollbar_width > 0.f) {
+        ImVec4 thumb_color = LINE_NUMBER_COLOR;
+        thumb_color.w = 0.75f;
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg         , ImVec4(0.f, 0.f, 0.f, 0.f)); // ORCA using background color with opacity creates a second color. This prevents secondary color
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive , LINE_NUMBER_COLOR);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, LINE_NUMBER_COLOR);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab       , thumb_color);
+        // Match a native ImGui scrollbar: draw outside the text clip, with only the outer corners rounded.
+        ImGui::PushClipRect(pane_bounds.Min, pane_bounds.Max, false);
+        float offset = static_cast<float>(m_viewport.first_line() - 1);
+        const bool held = ImGui::ScrollbarEx(scrollbar_bounds, ImGui::GetID("##gcode_scroll"), ImGuiAxis_Y, &offset,
+            static_cast<float>(m_viewport.visible_count()), static_cast<float>(m_lines_ends.size()), ImDrawFlags_RoundCornersRight);
+        ImGui::PopClipRect();
+        if (held) {
+            m_viewport.scroll_to(static_cast<uint64_t>(std::max(0.f, offset)) + 1);
+            const bool at_end = m_viewport.last_line() == m_lines_ends.size();
+            update_viewport();
+            // If the sticky row appears during this drag, keep the thumb at the end.
+            if (at_end)
+                m_viewport.scroll_to(m_lines_ends.size());
+            if (m_viewport.first_line() != start_id || m_viewport.last_line() != end_id)
+                imgui.set_requires_extra_frame();
+        }
+        ImGui::PopStyleColor(4);
     }
 
+    ImGui::PopID();
     imgui.end();
     ImGui::PopStyleVar();
 }
@@ -1224,8 +1352,9 @@ void GCodeViewer::SequentialView::render_overlay(const bool has_render_path, flo
     if (wxGetApp().is_editor())
         bottom -= wxGetApp().plater()->get_view_toolbar().get_height();
 #endif
-    if (has_render_path)
-        gcode_window.render(legend_height + 2, std::max(10.f, (float)canvas_height - 40), (float)canvas_width - (float)right_margin, gcode_id);
+    if (has_render_path && wxGetApp().show_gcode_window())
+        gcode_window.render(*wxGetApp().imgui(), legend_height + 2, std::max(10.f, (float)canvas_height - 40),
+            (float)canvas_width - (float)right_margin, gcode_id);
 }
 
 GCodeViewer::GCodeViewer()
@@ -1816,6 +1945,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
 //#endif // ENABLE_DATA_EXPORT
 
     // send data to the viewer
+    m_gcode_ids_sorted = std::is_sorted(data.vertices.begin(), data.vertices.end(),
+        [](const libvgcode::PathVertex& a, const libvgcode::PathVertex& b) { return a.gcode_id < b.gcode_id; });
     m_viewer.reset_default_extrusion_roles_colors();
     m_viewer.load(std::move(data));
 
@@ -2883,6 +3014,11 @@ void GCodeViewer::set_clipping_plane(const ClippingPlane& plane)
 
 void GCodeViewer::render_overlay(int canvas_width, int canvas_height, int right_margin)
 {
+    const bool layer_interaction = m_layers_slider->consume_user_interaction();
+    const bool move_interaction = m_moves_slider->consume_user_interaction();
+    if (layer_interaction || move_interaction)
+        resume_gcode_text_following();
+
     if (m_viewer.get_extrusion_roles().empty())
         return;
 
@@ -2974,6 +3110,153 @@ bool GCodeViewer::can_export_toolpaths() const
             return true;
     }
     return false;
+}
+
+namespace {
+
+struct GCodeNavigationTarget
+{
+    uint32_t line_id;
+    size_t first_vertex;
+    size_t last_vertex;
+};
+
+struct GCodeNavigationCategories
+{
+    std::array<bool, libvgcode::GCODE_EXTRUSION_ROLES_COUNT> roles{};
+    std::array<bool, libvgcode::OPTION_TYPES_COUNT> options{};
+};
+
+template<class VertexAt>
+GCodeNavigationCategories gcode_navigation_categories(const GCodeNavigationTarget& target, const VertexAt& vertex_at)
+{
+    GCodeNavigationCategories categories;
+    for (size_t i = target.first_vertex; i <= target.last_vertex; ++i) {
+        const auto& vertex = vertex_at(i);
+        if (vertex.type == libvgcode::EMoveType::Extrude) {
+            const size_t role = static_cast<size_t>(vertex.role);
+            if (role < categories.roles.size())
+                categories.roles[role] = true;
+        } else {
+            const size_t option = static_cast<size_t>(libvgcode::move_type_to_option(vertex.type));
+            if (option < categories.options.size())
+                categories.options[option] = true;
+        }
+    }
+    return categories;
+}
+
+// The accessor reads the viewer's existing vertices without copying a second line index.
+// The caller checks ordering once when loading a result; unusual order uses a linear fallback.
+template<class LineIdAt>
+std::optional<GCodeNavigationTarget> find_gcode_navigation_target(
+    uint32_t requested_line, size_t vertex_count, const LineIdAt& line_id_at, bool sorted)
+{
+    if (requested_line == 0 || vertex_count == 0)
+        return std::nullopt;
+
+    size_t candidate = vertex_count;
+    if (sorted) {
+        auto upper_bound = [&](uint32_t line) {
+            size_t first = 0, last = vertex_count;
+            while (first < last) {
+                const size_t mid = first + (last - first) / 2;
+                if (line_id_at(mid) <= line)
+                    first = mid + 1;
+                else
+                    last = mid;
+            }
+            return first;
+        };
+        const size_t next = upper_bound(requested_line);
+        candidate = next == 0 ? 0 : next - 1;
+        if (line_id_at(candidate) == 0)
+            candidate = upper_bound(0);
+    } else {
+        uint32_t preceding_line = 0;
+        uint32_t first_source_line = UINT32_MAX;
+        for (size_t i = 0; i < vertex_count; ++i) {
+            const uint32_t line = line_id_at(i);
+            if (line == 0)
+                continue;
+            if (line <= requested_line && line >= preceding_line) {
+                preceding_line = line;
+                candidate = i;
+            } else if (preceding_line == 0 && line <= first_source_line) {
+                first_source_line = line;
+                candidate = i;
+            }
+        }
+    }
+    if (candidate == vertex_count || line_id_at(candidate) == 0)
+        return std::nullopt;
+
+    const uint32_t line = line_id_at(candidate);
+    size_t first = candidate, last = candidate;
+    while (first > 0 && line_id_at(first - 1) == line)
+        --first;
+    while (last + 1 < vertex_count && line_id_at(last + 1) == line)
+        ++last;
+    return GCodeNavigationTarget{line, first, last};
+}
+
+void enable_gcode_navigation_categories(libvgcode::Viewer& viewer, const GCodeNavigationCategories& categories)
+{
+    for (size_t i = 0; i < categories.roles.size(); ++i) {
+        const auto role = static_cast<libvgcode::EGCodeExtrusionRole>(i);
+        if (categories.roles[i] && !viewer.is_extrusion_role_visible(role))
+            viewer.toggle_extrusion_role_visibility(role);
+    }
+    for (size_t i = 0; i < categories.options.size(); ++i) {
+        const auto option = static_cast<libvgcode::EOptionType>(i);
+        if (categories.options[i] && !viewer.is_option_visible(option))
+            viewer.toggle_option_visibility(option);
+    }
+}
+
+} // namespace
+
+bool GCodeViewer::navigate_to_gcode_line(uint64_t line_id)
+{
+    if (m_loaded_as_preview || !has_data() || line_id == 0 || line_id > UINT32_MAX)
+        return false;
+
+    const auto vertex_at = [this](size_t i) -> const libvgcode::PathVertex& { return m_viewer.get_vertex_at(i); };
+    const auto target = find_gcode_navigation_target(static_cast<uint32_t>(line_id), m_viewer.get_vertices_count(),
+        [&](size_t i) { return vertex_at(i).gcode_id; }, m_gcode_ids_sorted);
+    if (!target)
+        return false;
+
+    const auto old_layers = m_viewer.get_layers_view_range();
+    const auto old_lower = m_viewer.get_view_visible_range()[0];
+    const auto layer = vertex_at(target->last_vertex).layer_id;
+    const size_t lower_layer = m_layers_slider->is_one_layer() ? layer : std::min<size_t>(old_layers[0], layer);
+    const bool layer_changed = old_layers[0] != lower_layer || old_layers[1] != layer;
+    if (layer_changed) {
+        m_layers_slider->SetSelectionSpan(static_cast<int>(lower_layer), static_cast<int>(layer));
+        m_viewer.set_layers_view_range(lower_layer, layer);
+    }
+
+    const GCodeNavigationCategories categories = gcode_navigation_categories(*target, vertex_at);
+    enable_gcode_navigation_categories(m_viewer, categories);
+
+    // Visibility and layer changes can rebuild/clamp the range. Use vertex identities, not old ticks.
+    update_moves_slider();
+    const int target_tick = m_moves_slider->GetTickFromValue(static_cast<double>(target->last_vertex + 1));
+    if (target_tick < 0)
+        return false;
+    if (!layer_changed) {
+        const int lower_tick = m_moves_slider->GetTickFromValue(static_cast<double>(old_lower + 1));
+        m_moves_slider->SetLowerValue(lower_tick < 0 ? m_moves_slider->GetMaxValue() : lower_tick);
+    }
+    m_moves_slider->SetHigherValue(target_tick);
+    update_sequential_view_current(static_cast<unsigned int>(m_moves_slider->GetLowerValueD() - 1.0),
+        static_cast<unsigned int>(m_moves_slider->GetHigherValueD() - 1.0));
+    m_sequential_view.m_show_marker = true;
+    m_layers_slider->set_as_dirty(false);
+    m_moves_slider->set_as_dirty(false);
+    m_sequential_view.gcode_window.on_navigation_succeeded(m_viewer.get_current_vertex().gcode_id);
+    return true;
 }
 
 void GCodeViewer::update_sequential_view_current(unsigned int first, unsigned int last)
