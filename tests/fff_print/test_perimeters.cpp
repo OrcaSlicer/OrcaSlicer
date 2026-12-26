@@ -65,7 +65,7 @@ void set_argentum_limits(DynamicPrintConfig &config)
         { "argentum_max_line_width",        "160%" },
         { "argentum_max_gap_fill_width",    "160%" },
         { "argentum_prefer_wider_walls",    true },
-        { "argentum_min_inner_wall_length", 20 },
+        { "argentum_min_inner_wall_length", "2000%" },
     });
 }
 
@@ -2967,7 +2967,7 @@ TEST_CASE("Argentum inner walls fill rooms too small for infill inside the part 
     REQUIRE(print.objects().front()->layer_count() == 30);
     CHECK(infill_area(layer(20)) > 5.);
 
-    config.set_deserialize_strict("argentum_min_inner_wall_length", "20");
+    config.set_deserialize_strict("argentum_min_inner_wall_length", "2000%");
     print.apply(model, config);
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
     print.process();
@@ -3082,8 +3082,8 @@ TEST_CASE("Argentum prints short inner walls together with the longer one beside
     const auto [apart, volume] = walls();
     CHECK(apart == 5);
 
-    // A percentage is of the 0.4mm nozzle, so this is 10mm.
-    config.set_deserialize_strict("argentum_min_inner_wall_length", "2500%");
+    // A percentage is of the 0.4mm nozzle, so this is 8mm.
+    config.set_deserialize_strict("argentum_min_inner_wall_length", "2000%");
     print.apply(model, config);
     CHECK(walls().first == 5);
 

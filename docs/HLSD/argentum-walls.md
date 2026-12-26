@@ -141,9 +141,10 @@ left.
 
 Widening comes first, as it closes a space without any new line. Where it does not reach, loops are left that take
 longer to get to than to print. An inner wall shorter than `argentum_min_inner_wall_length` that runs along a longer one
-becomes part of it: the longer wall turns aside, runs around the short one and goes on where it left. The default is 10
-mm. The outermost loop of a room too small for infill can be longer than that and then prints on its own. At 0 every wall
-prints on its own, and small rooms get infill.
+becomes part of it: the longer wall turns aside, runs around the short one and goes on where it left. The default is
+2000% of the nozzle diameter, 8 mm with a 0.4 mm nozzle, as a wider line fills more in the same length. The outermost
+loop of a room too small for infill can be longer than that and then prints on its own. At 0 every wall prints on its
+own, and small rooms get infill.
 
 - **The joint.** Both walls leave out a stretch as long as the two links between them are wide, which is the mean width
   of both walls. So the links take the place of what is left out, and the space filled and the plastic used do not
