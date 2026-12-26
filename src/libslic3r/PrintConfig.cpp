@@ -4871,7 +4871,9 @@ void PrintConfigDef::init_fff_params()
     def = this->add("sparse_infill_pattern", coEnum);
     def->label = L("Sparse infill pattern");
     def->category = L("Strength");
-    def->tooltip = L("This is the line pattern for internal sparse infill.");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("This pattern applies to sparse regions, including those with a lower density override, "
+                     "and Internal solid infill pattern controls regions converted to solid infill at 100% density.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
     def->enum_values.push_back("rectilinear");
     def->enum_values.push_back("alignedrectilinear");
