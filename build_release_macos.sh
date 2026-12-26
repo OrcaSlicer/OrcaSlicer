@@ -409,7 +409,9 @@ function build_slicer() {
             # ditto, not cp or cmake -E copy_directory: the framework is a versioned
             # bundle whose Versions/Current entries are symlinks, and resolving them
             # invalidates its signature.
-            SPARKLE_FRAMEWORK="$DEPS/usr/local/Library/Frameworks/Sparkle.framework"
+            # The path is the one CMake linked against: -DCMAKE_PREFIX_PATH can point the
+            # slicer at a deps prefix outside this tree.
+            SPARKLE_FRAMEWORK="$(sed -n 's/^SPARKLE:[^=]*=//p' ../CMakeCache.txt)"
             if [ ! -d "$SPARKLE_FRAMEWORK" ]; then
                 echo "Error: Sparkle.framework not found at $SPARKLE_FRAMEWORK." >&2
                 echo "The bundle would ship without a macOS update checker; build the deps first." >&2
