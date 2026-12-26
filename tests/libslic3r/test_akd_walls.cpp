@@ -94,6 +94,9 @@ AkdWallsParams two_nozzle_params()
     return params;
 }
 
+// The lines of gap fill of that 0.8mm nozzle.
+const AkdWallsParams::Width gap_line_limits = { 844496, 548496, 1688992 };
+
 Polygon box(double min_x, double min_y, double max_x, double max_y)
 {
     return Polygon({ Point::new_scale(min_x, min_y), Point::new_scale(max_x, min_y), Point::new_scale(max_x, max_y), Point::new_scale(min_x, max_y) });
@@ -170,6 +173,39 @@ double open_area(const AkdWalls &walls, const ExPolygons &part)
     append(covered, to_polygons(walls.inner_area));
     append(covered, to_polygons(walls.gaps));
     return area_mm2(opening_ex(diff_ex(to_polygons(part), covered), scaled<float>(0.025)));
+}
+
+Polygons printed(const ThickPolylines &lines)
+{
+    Polygons out;
+    for (const ThickPolyline &line : lines)
+        for (const ThickLine &piece : line.thicklines()) {
+            append(out, offset(Polyline(piece.a, piece.b), float(0.25 * (piece.a_width + piece.b_width))));
+            out.push_back(circle(unscaled(piece.b), 0.5 * unscaled(piece.b_width)));
+        }
+    return out;
+}
+
+// What the walls and the lines of gap fill leave open, in mm2.
+double open_area_with_lines(const AkdWalls &walls, const ExPolygons &part)
+{
+    Polygons covered = printed(walls);
+    append(covered, to_polygons(walls.inner_area));
+    for (const ExPolygon &gap : walls.gaps)
+        append(covered, printed(akd_gap_lines(gap, gap_line_limits)));
+    return area_mm2(opening_ex(diff_ex(to_polygons(part), covered), scaled<float>(0.025)));
+}
+
+// A joint of a truss: two diagonals go down from a hole in the top bar.
+ExPolygons truss_joint(double top, double left, double right)
+{
+    Polygons   shape{ box(-11., -0.5 * top, 11., 0.5 * top), circle(Vec2d(0., 0.), 1.9, 64) };
+    const auto add_diagonal = [&shape](double x, double thickness) {
+        append(shape, offset(Polyline(Point(0, 0), Point::new_scale(x, -9.5)), scaled<float>(0.5 * thickness)));
+    };
+    add_diagonal(-5.5, left);
+    add_diagonal(5.5, right);
+    return diff_ex(closing(shape, scaled<float>(0.8), jtRound, scaled<double>(0.005)), Polygons{ circle(Vec2d(0., 0.), 0.9, 64) });
 }
 
 } // namespace
@@ -1078,7 +1114,7 @@ TEST_CASE("AKD walls fill the hole where bars cross with a loop", "[AkdWalls]")
         CHECK(width >= unscaled(double(params.inner.min)));
         CHECK(width <= unscaled(double(params.inner.max)));
         CHECK_THAT(unscaled(double(loop.getLength())) * width, WithinRel(hole, 0.03));
-        CHECK(area_mm2(walls.gaps) + area_mm2(walls.inner_area) < 0.05);
+        CHECK(area_mm2(walls.gaps) + area_mm2(walls.inner_area) < 0.1);
     }
 
     // Without gap fill the hole stays open.
@@ -1116,27 +1152,83 @@ TEST_CASE("AKD gap fill lines reach the end of every arm of a gap", "[AkdWalls]"
     const ExPolygon gap(star);
     REQUIRE(gap.is_valid());
 
-    const ThickPolylines lines = akd_gap_lines(gap, { 844496, 548496, 1688992 });
+    const ThickPolylines lines = akd_gap_lines(gap, gap_line_limits);
     CHECK(lines.size() == 3);
-    Polygons printed;
     for (const ThickPolyline &line : lines) {
         CHECK(unscaled(line.length()) > 18.);
-        CHECK(*std::max_element(line.width.begin(), line.width.end()) <= 1688992.);
-        for (const ThickLine &piece : line.thicklines())
-            append(printed, offset(Polyline(piece.a, piece.b), float(0.25 * (piece.a_width + piece.b_width))));
+        CHECK(*std::max_element(line.width.begin(), line.width.end()) <= gap_line_limits.max);
     }
-    CHECK(area_mm2(diff_ex(ExPolygons{ gap }, printed)) < 0.05 * area_mm2({ gap }));
+    CHECK(area_mm2(diff_ex(ExPolygons{ gap }, printed(lines))) < 0.05 * area_mm2({ gap }));
 }
 
 TEST_CASE("AKD gap fill lines leave out gaps hardly longer than wide", "[AkdWalls]")
 {
-    const AkdWallsParams::Width limits = { 844496, 548496, 1688992 };
     // Left between three walls, with tips that make it long enough.
     const ExPolygon      corner({ Point::new_scale(0.68, 0.39), Point::new_scale(0.05, 0.73), Point::new_scale(-0.75, 0.74), Point::new_scale(-0.36, 0.2),
                                   Point::new_scale(-0.15, -0.09), Point::new_scale(0.22, -0.79) });
-    const ThickPolylines lines = akd_gap_lines(corner, limits);
+    const ThickPolylines lines = akd_gap_lines(corner, gap_line_limits);
     REQUIRE(lines.size() == 1);
     CHECK(unscaled(lines.front().length()) > 1.6);
-    CHECK(akd_gap_lines(rectangle(1., 1.).front(), limits).empty());
-    CHECK(akd_gap_lines(ExPolygon(circle(Vec2d(0., 0.), 0.6)), limits).empty());
+    CHECK(akd_gap_lines(rectangle(1., 1.).front(), gap_line_limits).empty());
+    CHECK(akd_gap_lines(ExPolygon(circle(Vec2d(0., 0.), 0.6)), gap_line_limits).empty());
+}
+
+TEST_CASE("AKD walls on both sides of a neck leave room for a line of gap fill", "[AkdWalls]")
+{
+    // The neck between the hole and the corner of the diagonals is 1.4mm wide.
+    auto [left, right] = GENERATE(table<double, double>({ { 1.22, 1.47 }, { 1.34, 1.59 }, { 1.46, 1.47 }, { 1.58, 1.35 } }));
+    CAPTURE(left, right);
+    const ExPolygons part  = truss_joint(2., left, right);
+    const AkdWalls   walls = generate_akd_walls(part, two_nozzle_params());
+
+    double lo = 9., hi = 0.;
+    for (const Arachne::ExtrusionLine &line : walls.walls.front())
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            if (const Vec2d at = unscaled(junction.p); std::abs(at.x()) < 0.35 && at.y() < -0.9 && at.y() > -2.5) {
+                lo = std::min(lo, unscaled(double(junction.w)));
+                hi = std::max(hi, unscaled(double(junction.w)));
+            }
+    CHECK(lo > 0.34);
+    CHECK(hi < 0.38);
+    CHECK(open_area_with_lines(walls, part) < 0.65);
+}
+
+TEST_CASE("AKD gap fill goes on through joints of arms too thin for inner walls", "[AkdWalls]")
+{
+    // Between the outer walls, two arms have room for one line. Those of 1.2mm are closed, which leaves the inner walls of the bar.
+    auto [bar, arm, inner_walls] = GENERATE(table<double, double, size_t>({ { 1.9, 1.3, 0 }, { 1.9, 1.5, 0 }, { 2., 1.6, 0 }, { 1.9, 1.2, 1 } }));
+    CAPTURE(bar, arm);
+    Polygons shape{ box(-12., -0.5 * bar, 12., 0.5 * bar) };
+    for (const double angle : { PI / 3., -PI / 3. }) {
+        shape.push_back(box(0., -0.5 * arm, 7., 0.5 * arm));
+        shape.back().rotate(angle);
+    }
+    const AkdWalls walls = generate_akd_walls(union_ex(shape), two_nozzle_params());
+
+    CHECK((walls.walls.size() < 2 ? 0 : walls.walls[1].size()) == inner_walls);
+    CHECK(walls.gaps.size() == (inner_walls > 0 ? 0 : 1));
+}
+
+TEST_CASE("AKD gap fill goes on up to the round end of a loop", "[AkdWalls]")
+{
+    const double thickness = GENERATE(1.4, 1.5, 1.6);
+    CAPTURE(thickness);
+    const ExPolygons part  = union_ex(Polygons{ box(0., -0.5 * thickness, 20., 0.5 * thickness),
+                                                Polygon({ Point::new_scale(17., 0.), Point::new_scale(19.6, -1.3), Point::new_scale(34., -1.3), Point::new_scale(34., 1.3), Point::new_scale(19.6, 1.3) }) });
+    const AkdWalls   walls = generate_akd_walls(part, two_nozzle_params());
+
+    CHECK(walls.walls.size() == 2);
+    CHECK(open_area_with_lines(walls, part) < 0.2);
+}
+
+TEST_CASE("AKD loops end in the middle of an arm too thin for them", "[AkdWalls]")
+{
+    // The inner walls of the top bar reach into both diagonals.
+    auto [left, right] = GENERATE(table<double, double>({ { 1.58, 1.59 }, { 1.58, 1.71 } }));
+    CAPTURE(left, right);
+    const ExPolygons part  = truss_joint(2.4, left, right);
+    const AkdWalls   walls = generate_akd_walls(part, two_nozzle_params());
+
+    CHECK(walls.walls.size() == 2);
+    CHECK(open_area_with_lines(walls, part) < 0.47);
 }

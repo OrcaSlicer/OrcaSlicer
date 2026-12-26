@@ -81,6 +81,8 @@ wall is better than one more loop.
   end of a tooth, or where the widest walls leave only a slit, the walls widen instead. Parts a little thicker can have either: that
   line beside nominal outer walls, or inner walls beside narrower ones. Which one depends on the rest of the area, so that the
   line or the walls go on without a break: if more of it is too thin for inner walls than has room for them, it is the line.
+  The joint of arms that get such a line would have room for a small loop. If one line can fill the joint too, it goes
+  straight through instead.
 - **Limits.** They depend on the nozzle, since it decides how narrow or wide a line can print well. A line width set
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
@@ -96,7 +98,9 @@ wall is better than one more loop.
 - **Lines of gap infill.** They follow the middle of a gap as the lines of thin walls do: straight through the joints, without the
   short forks into the corners, and up to the ends of the gap. `ExPolygon::medial_axis()` does not suit them. It drops every line shorter
   than twice the widest point of the whole gap, so a wide joint would take the arms around it along. Only a gap that is
-  itself hardly longer than wide gets no line.
+  itself hardly longer than wide gets no line. Where a gap borders a loop, the line goes on up to the round end of that loop.
+- **Ends of inner walls.** Where an area gets too narrow for a wall on each side, their loop ends round, in the middle. With a sharp
+  end like at a corner it would run on along one of the sides, and leave a wedge beside it that no line can fill.
 - **Holes.** Where thick bars cross, the walls turn around the corners at their maximum width and may leave a hole in the
   middle. A line of gap infill does not suit it: the hole has no long axis, and `filter_out_gap_fill` drops such short lines. The hole
   gets one loop that follows its shape, as wide as its area needs, which prints as an inner wall. The areas of the walls have
@@ -126,8 +130,9 @@ calm:
 - The wall count holds up to the end of a side whose last samples are up to 2% thicker than its walls fill. The circle
   there may touch the facing side near a corner and measure a little more, and the walls would give way too early.
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the
-  thickness between them, with the same 2%. If a line of gap infill between them would be too short on one side, the
-  walls of both widen instead. Short stretches that this leaves are merged as above.
+  thickness between them, with the same 2%. If the walls of only one side leave room for a line of gap infill, it depends on
+  the length of that stretch: beside a long one, as at the neck between a hole and the corner of two bars, the other side
+  leaves the room too. Otherwise the walls of both widen. Short stretches that this leaves are merged as above.
 - Widths are averaged over one spacing, so a wall bends to its new position.
 - Opposite a junction, or outside a bend, a wall sees along the other part, which looks like room for infill. Between two
   thin parts such a side keeps their width, unless something faces it a little further on. Otherwise the wall would
