@@ -12194,3 +12194,33 @@ TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule 
     CHECK(doc.repeats_of(h2) == std::vector<int>{h1});
     CHECK(doc.repeats_of(h3).empty());
 }
+
+TEST_CASE("interference: pairs run in parallel unless ORCA_CAD_PAR_INTERFERENCE=0, same ordered result", "[CadDocument][interference]")
+{
+    // Four 20x20x10 boxes, each lifted 6 mm above the previous: consecutive ones overlap by 1600 mm^3, others only touch or miss.
+    CadDocument doc;
+    for (int i = 0; i < 4; ++i) {
+        int sk = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 0, "Box" + std::to_string(i));
+        doc.add_extrude(sk, 10.0, false, BooleanMode::New, "E" + std::to_string(i));
+    }
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.bodies.size() == 4);
+    for (int i = 1; i < 4; ++i)
+        doc.add_transform(i, Vec3d(0, 0, 6.0 * i), Vec3d(0, 0, 1), Vec3d(0, 0, 0), 0.0, false, "Lift" + std::to_string(i));
+    REQUIRE(doc.recompute());
+
+    const char* e = std::getenv("ORCA_CAD_PAR_INTERFERENCE");
+    const bool off = e && std::string(e) == "0";
+    INFO("switch state must follow ORCA_CAD_PAR_INTERFERENCE");
+    CHECK(CadDocument::interference_parallel() == !off);
+
+    const auto hits = doc.check_interference();
+    INFO("consecutive boxes overlap, got " << hits.size() << " pairs");
+    REQUIRE(hits.size() == 3);
+    const int want[3][2] = {{0, 1}, {1, 2}, {2, 3}};
+    for (int k = 0; k < 3; ++k) {
+        INFO("pair " << k << " out of order: " << hits[k].body_a << "," << hits[k].body_b);
+        CHECK((hits[k].body_a == want[k][0] && hits[k].body_b == want[k][1]));
+        CHECK_THAT(hits[k].volume, Catch::Matchers::WithinAbs(1600.0, 1e-3));
+    }
+}
