@@ -5375,7 +5375,6 @@ void PrintObject::discover_extra_elements()
         //top_mask = std::move(large_tops);
 
 //#define DEBUG_DISCOVER_LAYER
-#define DEBUG_DISCOVER_LAYER
 #ifdef DEBUG_DISCOVER_LAYER
         ExPolygons layer_fills, upper_fills;
         for (const LayerRegion* layer_region : layer->regions())
