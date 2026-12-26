@@ -6951,6 +6951,10 @@ msgstr "Laaghoogte"
 msgid "Line Width"
 msgstr "Lijn dikte"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Overhang"
+
 msgid "Actual Speed"
 msgstr "Werkelijke snelheid"
 
@@ -41594,3 +41598,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "svg importeren mislukt: de geïmporteerde svg-gegevens konden niet worden geparseerd."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Overhangmetadata"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Schrijft alleen overhanggegevens voor wanden, boven- en ondervlakken en externe bruggen naar de G-code. Hierdoor is de overhangweergave beschikbaar in de voorvertoning. De printeropdrachten blijven ongewijzigd, maar het slicen kan langer duren en de G-code kan groter worden."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Overhang: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Overhang: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Overhang: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Overhang (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Overhang (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Alleen wanden, boven- en ondervlakken en externe bruggen hebben overhanggegevens."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Weergeven als percentage"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Weergeven op logaritmische schaal"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Ondersteuning verbergen"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Aan: het deel van de breedte van elke lijn waar geen materiaal onder zit. Voor wanden die meer dan een volledige lijnbreedte uitsteken, wordt het maximale aandeel weergegeven.\n"
+"Uit: een hoek. De buitenste wanden geven de hoek van hun oppervlak weer, de binnenste wanden de hoek van hun eigen buitenrand. Boven- en ondervlakken en externe bruggen geven een equivalente hoek weer, die 90° wordt zodra er helemaal geen materiaal meer onder zit."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Verdeelt de kleuren over de lage waarden, zodat kleine overhangen opvallen, terwijl steile overhangen de laatste kleuren delen."

@@ -6538,6 +6538,10 @@ msgstr "Alçada de capa"
 msgid "Line Width"
 msgstr "Amplada de la línia"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Voladís"
+
 msgid "Actual Speed"
 msgstr "Velocitat Real"
 
@@ -39709,3 +39713,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "ha fallat la importació de l'SVG: no s'han pogut analitzar les dades SVG importades."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Metadades dels voladissos"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Escriu al G-code les dades dels voladissos només dels perímetres, els farciments sòlids superior i inferior i els ponts externs. Això activa la vista «Voladís» a la previsualització. Les ordres de la impressora no canvien, però el laminat pot trigar més i el G-code pot ocupar més espai."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Voladís: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Voladís: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Voladís: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Voladís (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Voladís (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Només els perímetres, els farciments sòlids superior i inferior i els ponts externs tenen dades de voladís."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Mostra com a percentatge"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Mostra en escala logarítmica"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Amaga els suports"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Encès: la proporció de l'amplada de cada línia que no té material a sota. Els perímetres que sobresurten més d'una amplada completa mostren la proporció màxima.\n"
+"Apagat: un angle. Els perímetres exteriors mostren l'angle de la seva cara i els interiors, el de la seva pròpia vora exterior. Els farciments sòlids superior i inferior i els ponts externs mostren un angle equivalent, que passa a 90° quan no tenen cap suport."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Distribueix els colors entre els valors petits perquè els voladissos lleus destaquin, mentre que els més pronunciats comparteixen els darrers colors."

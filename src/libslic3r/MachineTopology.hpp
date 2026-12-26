@@ -3,6 +3,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <string>
 #include <vector>
 
 namespace Slic3r {
@@ -66,6 +67,10 @@ struct MachineTopology
 
     // Whether any tool holds more than one nozzle.
     bool has_nozzle_rack() const;
+    // The number of nozzle positions on each tool.
+    std::vector<int> tool_positions() const;
+    // Whether a unit lists the tool of each lane, on a printer with more than one tool.
+    bool lanes_pick_tools() const;
     // The lanes that feed the tool alone and add to its capacity, which leaves out the lanes that name two or more of
     // its nozzles between them.
     int own_lanes(int tool) const;
@@ -104,7 +109,7 @@ struct ReportedCapabilities
 MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds);
 
 // Whether the topology reads lane_feeds, which it does with no report when a toolhead holds more than one nozzle or the
-// printer has two or more toolheads and no single extruder multi-material.
+// printer has two or more toolheads and neither single extruder multi-material nor IDEX/IQEX mode.
 bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *reported);
 
 // Describes the printer that config configures. full_config is the print's full config, which holds the keys the static
@@ -117,12 +122,31 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
 
 // Whether filament_map says which tool prints each filament, whoever filled it in: the slicer's grouping, the user
 // or the printer through its agent. It does on a printer whose slicer groups the filaments onto its nozzles
-// (Machine::groups_filaments_onto_nozzles()), on one tool with a nozzle rack, and on a printer that takes a
-// filament_mapping when a print starts.
+// (Machine::groups_filaments_onto_nozzles()), on one tool with a nozzle rack, on a printer that takes a
+// filament_mapping when a print starts, and on one whose lanes pick its tools.
 bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
 // The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
+
+// The tool_positions() of the topology that a printer config describes.
+std::vector<int> toolhead_positions(const ConfigBase &printer_config);
+
+// The lanes an empty lane_feeds stands for, one for each toolhead in order, or none where filament_map assigns the tools.
+std::vector<LaneFeed> default_lane_feeds(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
+
+// The 1-based toolhead of each lane when the printer's lanes pick its tools, read from the config's topology, without a
+// printer report. Empty otherwise.
+std::vector<int> configured_lane_feeds(const ConfigBase &config);
+// Sets filament_map to configured_lane_feeds() (slots past the list keep their value). Returns whether it did.
+bool apply_lane_feeds(const ConfigBase &config, std::vector<int> &filament_map);
+// The same for the filament_map of config, sized to its filaments. Also selects the manual filament map mode, because
+// the lanes fix each filament's toolhead.
+bool apply_lane_feeds(DynamicPrintConfig &config);
+
+// The lane_feeds text for the units a printer reports: the toolhead (1-based) of each lane of the units in order. Empty
+// when a lane has no single tool among the tool_count tools.
+std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count);
 
 // The diameter and flow type of a nozzle.
 struct NozzleKind

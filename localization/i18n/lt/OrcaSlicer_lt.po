@@ -6488,6 +6488,10 @@ msgstr "Sluoksnio aukštis"
 msgid "Line Width"
 msgstr "Linijos plotis"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Iškyša"
+
 msgid "Actual Speed"
 msgstr "Faktinis greitis"
 
@@ -39445,3 +39449,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "SVG importas nepavyko: nepavyko išanalizuoti importuotų SVG duomenų."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Iškyšų metaduomenys"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Į G-code įrašo tik sienelių, viršutinių ir apatinių paviršių bei išorinių tiltų iškyšų duomenis. Tai leidžia peržiūroje rodyti iškyšų vaizdą. Spausdintuvo komandos nesikeičia, tačiau sluoksniavimas gali užtrukti ilgiau, o G-code failas gali būti didesnis."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Iškyša: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Iškyša: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Iškyša: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Iškyša (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Iškyša (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Iškyšų duomenys pateikiami tik sienelėms, viršutiniams ir apatiniams paviršiams bei išoriniams tiltams."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Rodyti procentais"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Rodyti logaritmine skale"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Slėpti atramas"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Įjungta: kiekvienos linijos pločio dalis, po kuria nėra medžiagos. Sienelėms, išsikišusioms daugiau nei visu linijos pločiu, rodoma didžiausia dalis.\n"
+"Išjungta: kampas. Išorinės sienelės rodo savo paviršiaus kampą, vidinės sienelės – savo išorinio krašto kampą. Viršutiniams ir apatiniams paviršiams bei išoriniams tiltams rodomas lygiavertis kampas, kuris tampa 90°, kai po jais visiškai nelieka medžiagos."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Daugiau spalvų priskiriama mažoms reikšmėms, kad nedidelės iškyšos būtų ryškesnės, o stačios iškyšos dalytųsi paskutinėmis spalvomis."

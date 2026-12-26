@@ -6501,6 +6501,10 @@ msgstr "레이어 높이"
 msgid "Line Width"
 msgstr "선 너비"
 
+# AI Translated
+msgid "Overhang"
+msgstr "오버행"
+
 msgid "Actual Speed"
 msgstr "실제 속도"
 
@@ -39895,3 +39899,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "SVG 가져오기 실패: 가져온 SVG 데이터를 구문 분석할 수 없습니다."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "오버행 메타데이터"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "벽, 상단 표면, 하단 표면 및 외부 브릿지의 오버행 데이터만 G-code에 기록합니다. 이렇게 하면 미리 보기에서 오버행 보기를 사용할 수 있습니다. 프린터 명령은 변경되지 않지만 슬라이싱 시간이 길어지고 G-code 크기가 커질 수 있습니다."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "오버행: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "오버행: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "오버행: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "오버행 (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "오버행 (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "벽, 상단 표면, 하단 표면 및 외부 브릿지에만 오버행 데이터가 있습니다."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "백분율로 표시"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "로그 스케일로 표시"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "서포트 숨기기"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"켜기: 각 선 너비 중 아래에 재료가 없는 부분의 비율을 표시합니다. 선 너비 전체보다 더 돌출된 벽은 최대 비율로 표시됩니다.\n"
+"끄기: 각도를 표시합니다. 외벽은 표면의 각도를, 내벽은 각 벽의 바깥쪽 가장자리 각도를 표시합니다. 상단 표면, 하단 표면 및 외부 브릿지는 환산된 각도를 표시하며, 아래에 재료가 전혀 없으면 90°가 됩니다."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "작은 값에 더 많은 색상을 배분하여 약한 오버행이 잘 드러나게 하고, 심한 오버행에는 마지막 색상들을 공통으로 사용합니다."
