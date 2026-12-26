@@ -1,4 +1,8 @@
+#ifdef CURVE_EDITOR_AMALGAMATED_CATCH  // standalone only: in-tree, Catch2.lib already defines catch_strnlen
 #include <catch_amalgamated.hpp>
+#else
+#include <catch2/catch_all.hpp>
+#endif
 
 #include <cmath>
 #include <array>
