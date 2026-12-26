@@ -63,6 +63,12 @@ Operations that replace the meshes of all volumes keep the paint of painted
 modifiers through `ModelVolume::save_painting()` and `restore_painting()`, like
 any other paint. Repair skips painted modifiers, which follow their repaired host.
 
+A cut makes new parts of the parts of the object, and does not cut a painted
+modifier: `ModelObject::restore_painted_modifiers()` puts each of them on the
+cut parts of its host that take its paint, with or without "Keep paint". The cut
+tells which cut parts were made from which part, as the paint alone would also
+go to a part that touches or overlaps the host.
+
 The GUI calls it before every `Print::apply()`, before saving a project and when
 the paint tool opens. A painted modifier whose host was deleted keeps its own
 mesh and transformation; the object list deletes the painted modifiers of a part
@@ -143,6 +149,12 @@ as modifiers with prefixed settings only.
   in the scene to decide whether a whole instance is selected. Selecting a
   painted modifier in the list selects its instance, shows its settings and opens
   its paint tool.
+- **Mesh boolean.** The result stands for the parts it is made of, so their
+  painted modifiers go to it, whether or not paint is kept. On parts, where the
+  result takes the place of a part, they are linked to it and keep their place
+  in the list, and `sync_painted_modifiers()` carries their paint to its mesh; a
+  part that is kept keeps its own. On objects, where the result is a new object
+  of one part, each is painted anew on it with the paint of every instance.
 - **Paint tool.** `GLGizmoPaintedModifier` sits in the canvas toolbar with the
   other paint tools and paints one painted modifier at a time: the one selected
   in the list, or else the object's last one. Only its host can be painted; a hit
@@ -154,9 +166,9 @@ as modifiers with prefixed settings only.
 ## Known limitations
 
 - The paint tool shows the paint of the edited painted modifier only.
-- Cutting a host part or reloading it from disk replaces it with new volumes,
-  so its painted modifiers lose their host; they keep their shape but no longer
-  follow the part.
+- Reloading a host part from disk replaces it with new volumes, so its painted
+  modifiers lose their host; they keep their shape but no longer follow the
+  part.
 - Splitting a host part into parts keeps its painted modifiers on the first
   piece; paint on the other pieces is dropped.
 - The paint is not shown outside the paint tool.
