@@ -246,9 +246,8 @@ static int get_physical_extruder_idx(std::vector<int> physical_extruder_maps, in
     return extruder_id;
 }
 
-// Ported from Bambu Studio CalibUtils::build_filament_ams_list: calibration keys every slot by its tray id
-// (GetTrayIdByAmsSlotId), so rack AMS slots (28+slot / 37+slot) neither clash nor drop out the way the
-// Sidebar's extruder + ams_id * 4 + slot_id keys do.
+// Calibration keys slots by tray ID. The sidebar uses the same rack addresses (28 + slot and 37 + slot)
+// with an additional flag for the main extruder.
 std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObject* obj)
 {
     std::map<int, DynamicPrintConfig> filament_ams_list;
