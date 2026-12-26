@@ -92,25 +92,50 @@ Of the 134 modified-in-both files:
   versus main but slicer polish, not machine functionality. Deferred; port
   when Snapmaker users actually need paint tools.
 
-### Phase 2 progress (Dec 26 evening)
+### Phase 2 completed (Dec 26 late night)
 
-- Merge base discovered: the Snapmaker fork's parent commit IS upstream tag
-  `v2.4.3`, enabling true three-way merges via `git merge-file`. Fork history
-  is orphaned from main's (no shared ancestry), so the tag is the only anchor.
-- Clean auto-merged forks queued in `/tmp/opencode/merges/` pending a validated
-  batch apply: GLGizmosCommon cpp/hpp, Flatten cpp/hpp, Seam cpp/hpp, Cut.hpp,
-  WebView cpp/hpp. These carry fork features where main never diverged.
-- PainterBase.cpp / MmuSegmentation.cpp reverted to main state after build
-  errors revealed the fork cpp code depends on an extended API surface main
-  lacks (`FinishPaintingInteraction`, `m_last_mouse_click`,
-  `RectangleProjectionCursor`, `set_precision_factor`, mask-gesture members).
-  Porting those requires touching libslic3r headers; deliberate deferral.
-- The enum union keeps `LOCAL_SUBDIVISION` (fork) alongside main's own
-  `TEXTURE_DISPLACEMENT` / `PAINTED_MODIFIER`.
-- Model-station push: the "Enable Snapmaker Space" Preferences toggle now
-  exists and routes through `model_station_notify()` into the gateway push
-  worker. Config mirroring plus toggle UI complete; cloud-side push path
-  remains open.
+All three deferred critical items shipped on this branch:
+
+- **#2 Measure clipping**: ported onto main's own infrastructure instead of
+  resurrecting the deleted `AssembleViewDataPool`. Main replaced the old
+  assemble-view clip system with Section View (#15879); the fork's Measure
+  hunk now queries `GLCanvas3D::get_raycaster_clipping_plane()` when section
+  view is active or the canvas type is AssembleView. Commit `a42879df47`.
+- **#3 LocalSubdivision**: fully registered. Cross-layer symbols added:
+  `get_facets_indices_by_state` (libslic3r), `set_precision_factor` /
+  `GetStateRevision` / `m_stateRevision` (stubs; see degraded list below),
+  NotificationManager `(level, duration, text)` overload, PainterBase stroke
+  state members moved to protected, `ResetPaintingStroke` /
+  `FinishPaintingInteraction` / `FinalizePaintingStroke` implemented from the
+  fork's bodies adapted to main primitives, `DetachTriangleSelectorGlResources`
+  stubbed (main lacks `TriangleSelectorPatch::DetachGlResources` and the GL
+  buffer-delete queue). Manager wiring + CMake registration + toolbar icons
+  (`toolbar_local_subdivision*.svg`) all in place. Commit `ba14cb9510`.
+- **#4 Paint stack**: three-way merge of PainterBase/MmuSegmentation cpp+hpp
+  against v2.4.3 base with correct `<current> <base> <other>` argument order.
+  Conflicts resolved keeping main's evolution; fork-only additions survived
+  auto-merge. The Morton-code chunked rendering infrastructure was dropped by
+  conflict resolution (superseded regions); rect/polygon mask tools kept.
+  Commits `ca89c41cb9`, `42e5b92b41`.
+
+### Degraded functionality introduced tonight (TODO(port) backlog)
+
+These are deliberate simplifications where fork behavior needs deeper work:
+
+1. `set_precision_factor`: stores but does not subdivide brush boundaries
+   more finely (paint runs at stock precision).
+2. `GetStateRevision`: returns a counter bumped only by seed-fill application;
+   other paint mutation paths do not bump it yet.
+3. `seed_fill_apply_on_triangles`: uses main's real implementation (brute-force
+   stub removed as duplicate); revision bump added there.
+4. Rect/polygon mask tool cursors fall back to CIRCLE via main's single-point
+   factory; the fork's `RectangleProjectionCursor` / `PolygonProjectionCursor`
+   classes were not ported. Mask logic itself works (corner members drive
+   `apply_rectangle_mask`).
+5. `DetachTriangleSelectorGlResources`: empty stub; GL resource reclamation
+   deferred until patch-selector detach lands upstream.
+6. `FinishPaintingInteraction`/`FinalizePaintingStroke`: omit the fork's
+   `ReleasePaintingMouse()` call; mouse release relies on main's own flow.
 
 ### Phase 2 list corrected (Dec 26 late evening)
 
