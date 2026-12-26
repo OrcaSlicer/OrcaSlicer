@@ -888,6 +888,10 @@ void host_bindings::register_presets(py::module_& host)
             py::return_value_policy::reference_internal,
             "The edited printer preset, with its unsaved changes; same as printers.edited_preset().")
         .def(
+            "current_printer_model_id",
+            [](PresetBundle& bundle) { return bundle.printers.get_edited_preset().get_printer_type(&bundle); },
+            "Model ID of the edited printer preset from the loaded vendor profiles, or an empty string if unknown.")
+        .def(
             "current_filament_preset_names", [](PresetBundle& bundle) { return bundle.filament_presets; },
             "Preset name stored for each filament slot, as a new list where index i is slot i + 1.")
         .def("current_filament_presets", &current_filament_presets,
