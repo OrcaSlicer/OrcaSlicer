@@ -124,6 +124,8 @@ set(lisbslic3r_sources
     CurveModel.hpp
     CustomGCode.cpp
     CustomGCode.hpp
+    CutBounded.cpp
+    CutBounded.hpp
     CutUtils.cpp
     CutUtils.hpp
     DropOldestQueue.hpp

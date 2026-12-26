@@ -1,5 +1,6 @@
 
 #include "CutUtils.hpp"
+#include "CutBounded.hpp"
 #include "Config.hpp"
 #include "Geometry.hpp"
 #include "Point.hpp"
@@ -517,9 +518,14 @@ static void merge_solid_parts_inside_object(ModelObjectPtrs& objects)
 }
 
 
-const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count)
+const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count,
+                                               const BoundedCutPlan* plan /*= nullptr*/)
 {
     ModelObject* cut_mo = m_model.objects.front();
+
+    // Bounded cut: weld the shells rejoined outside the cut area before they are handed out.
+    if (plan != nullptr)
+        m_weld_fallbacks = weld_rejoined_shells(*cut_mo, *plan, m_instance, m_cut_matrix);
 
     // Clone the object to duplicate instances, materials etc.
     ModelObject* upper{ nullptr };
@@ -552,6 +558,8 @@ const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, st
     for (size_t id = 0; id < cut_parts_cnt; ++id) {
         if (parts[id].is_modifier)
             has_modifiers = true; // modifiers will be added later to the related parts
+        else if (plan != nullptr && cut_mo->volumes[id]->mesh().empty())
+            continue; // bounded cut: welded into another shell of its group
         else if (ModelObject* obj = (parts[id].selected ? upper : lower))
             obj->add_volume(*(cut_mo->volumes[id]));
     }
@@ -586,6 +594,7 @@ const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, st
         volumes.erase(volumes.begin(), volumes.begin() + cut_parts_cnt);
 
         // Perform cut just to get connectors
+        if (plan == nullptr) {
         Cut cut(cut_mo, m_instance, m_cut_matrix, m_attributes);
         const ModelObjectPtrs& cut_connectors_obj = cut.perform_with_plane();
         assert(dowels_count > 0 ? cut_connectors_obj.size() >= 3 : cut_connectors_obj.size() == 2);
@@ -611,6 +620,51 @@ const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, st
         if (cut_connectors_obj.size() >= 3)
             for (size_t id = 2; id < cut_connectors_obj.size(); id++)
                 m_model.add_object(*cut_connectors_obj[id]);
+        }
+        // ---- Bounded cut: route connectors by cut face -------------------------------------------------------------
+        else {
+            // A connector on a face whose shells went the opposite way to the plane (a flipped face) swaps sides with it.
+            const Transform3d to_plane = m_cut_matrix.inverse() * cut_mo->instances[m_instance]->get_transformation().get_matrix_no_offset();
+            auto on_flipped_face = [plan, &to_plane](const ModelVolume* volume) {
+                const int idx = plan->inside_contour_at((to_plane * volume->get_offset()).head<2>());
+                return idx >= 0 && size_t(idx) < plan->contour_flipped.size() && plan->contour_flipped[idx];
+            };
+
+            Model sides;
+            ModelObject* normal_mo  = sides.add_object(*cut_mo);
+            ModelObject* flipped_mo = sides.add_object(*cut_mo);
+            for (int i = int(cut_mo->volumes.size()) - 1; i >= 0; --i) {
+                if (on_flipped_face(cut_mo->volumes[i]))
+                    normal_mo->delete_volume(size_t(i));
+                else
+                    flipped_mo->delete_volume(size_t(i));
+            }
+
+            Model dowels;
+            for (ModelObject* side : { normal_mo, flipped_mo }) {
+                if (side->volumes.empty())
+                    continue;
+                const bool swap = side == flipped_mo;
+                Cut cut(side, m_instance, m_cut_matrix, m_attributes);
+                const ModelObjectPtrs& cut_connectors_obj = cut.perform_with_plane();
+                if (cut_connectors_obj.size() < 2)
+                    continue;
+                for (const ModelVolume* volume : cut_connectors_obj[0]->volumes)
+                    (swap ? lower : upper)->add_volume(*volume, volume->type());
+                for (const ModelVolume* volume : cut_connectors_obj[1]->volumes)
+                    (swap ? upper : lower)->add_volume(*volume, volume->type());
+                for (size_t id = 2; id < cut_connectors_obj.size(); id++)
+                    dowels.add_object(*cut_connectors_obj[id]);
+            }
+
+            post_process(upper, lower, cut_object_ptrs);
+            merge_solid_parts_inside_object(cut_object_ptrs);
+            finalize(cut_object_ptrs, saved_paintings);
+
+            for (const ModelObject* dowel : dowels.objects)
+                m_model.add_object(*dowel);
+        }
+        // ---- end bounded cut ---------------------------------------------------------------------------------------
     }
 
     return m_model.objects;

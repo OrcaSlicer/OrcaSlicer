@@ -3,6 +3,7 @@
 #include "libslic3r/Tesselate.hpp"
 #include "libslic3r/TriangleMeshSlicer.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/CutBounded.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/CSGMesh/SliceCSGMesh.hpp"
 
@@ -165,7 +166,10 @@ void MeshClipper::render_contour(const ColorRGBA& color, const std::vector<size_
             if (ignore_idxs && std::binary_search(ignore_idxs->begin(), ignore_idxs->end(), i))
                 continue;
             CutIsland& isl = m_result->cut_islands[i];
-            isl.model_expanded.set_color(isl.disabled ? ColorRGBA(1.f, 0.f, 0.f, 1.f) : color);
+            // ---- Bounded cut: only a face outside the cut area is disabled, and it is outlined grey, not red,
+            // because red marks a cut that cannot be done.
+            isl.model_expanded.set_color(isl.disabled ? ColorRGBA(0.5f, 0.5f, 0.5f, 1.f) : color);
+            // ---- Bounded cut end
             isl.model_expanded.render();
         }
         shader->stop_using();
@@ -428,7 +432,52 @@ void MeshClipper::recalculate_triangles()
     std::sort(m_result->cut_islands.begin(), m_result->cut_islands.end(), [](const CutIsland& a, const CutIsland& b) {
         return a.hash < b.hash;
     });
+
+    apply_cut_area();
 }
+
+// ---- Bounded cut: the cut area of the Cut gizmo ----
+bool MeshClipper::set_cut_area(const std::vector<Vec3d>& area_world)
+{
+    const bool same = area_world.size() == m_cut_area.size() &&
+                      std::equal(area_world.begin(), area_world.end(), m_cut_area.begin(), [](const Vec3d& a, const Vec3d& b) { return a.isApprox(b); });
+    if (same)
+        return m_cut_area_straddling;
+    m_cut_area = area_world;
+    // Without a cut yet, the islands are marked once they are made (see recalculate_triangles()).
+    return apply_cut_area();
+}
+
+bool MeshClipper::apply_cut_area()
+{
+    m_cut_area_straddling = false;
+    if (!m_result)
+        return false;
+    for (CutIsland& isl : m_result->cut_islands)
+        isl.disabled = false;
+    if (m_cut_area.size() < 3)
+        return false;
+
+    // The quad in the islands' own 2D frame, counter-clockwise.
+    const Transform3d to_2d = m_result->trafo.inverse();
+    Polygon           area;
+    for (const Vec3d& p : m_cut_area) {
+        const Vec3d q = to_2d * p;
+        area.points.emplace_back(Point::new_scale(q.x(), q.y()));
+    }
+    if (area.is_clockwise())
+        area.reverse();
+
+    bool straddling = false;
+    for (CutIsland& isl : m_result->cut_islands) {
+        const CapClass cls = classify_cap(isl.expoly, area);
+        isl.disabled       = cls == CapClass::Outside;
+        straddling        |= cls == CapClass::Straddling;
+    }
+    m_cut_area_straddling = straddling;
+    return straddling;
+}
+// ---- end of bounded cut ----
 
 
 Vec3f MeshRaycaster::get_triangle_normal(size_t facet_idx) const
