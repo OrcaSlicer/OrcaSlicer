@@ -62,6 +62,9 @@ struct JumpTo
 	Preset::Type opt_type;
 };
 
+// Orca: the preset type whose settings tab holds a validation option, for its "Jump to" link.
+Preset::Type resolve_validation_option_type(const std::string& opt_key);
+
 enum class NotificationType
 {
 	CustomNotification = 0,

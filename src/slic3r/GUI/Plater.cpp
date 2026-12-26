@@ -12117,9 +12117,11 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
                 }
             }
             if (!opt.empty()) {
-                if ((!is_inst && id.id) || (is_inst && parent_id.id))
+                // Orca: jump to the option's own tab; a printer or filament option is not in the process tab
+                const Preset::Type opt_type = resolve_validation_option_type(opt);
+                if (opt_type == Preset::TYPE_PRINT && ((!is_inst && id.id) || (is_inst && parent_id.id)))
 				    wxGetApp().params_panel()->switch_to_object();
-                wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
+                wxGetApp().sidebar().jump_to_option(opt, opt_type, L"");
 		    }
 		    return false;
 	    } : std::function<bool(wxEvtHandler *)>();
