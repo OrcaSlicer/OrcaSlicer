@@ -5,7 +5,7 @@
 `wall_generator = akd` places walls like the classic generator, each one an offset of the area the previous wall
 left, and changes their width where a whole number of nominal walls does not fit. The walls then fill thin parts
 without overlapping, and without the gaps that the classic generator leaves to gap infill as many short
-extrusions. It has four settings, against the ten of Arachne:
+extrusions. It has five settings, against the ten of Arachne:
 
 | Setting | Meaning |
 |---|---|
@@ -13,9 +13,11 @@ extrusions. It has four settings, against the ten of Arachne:
 | `akd_max_line_width` | The widest line, as a percentage of the nozzle diameter |
 | `akd_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
 | `akd_prefer_wider_walls` | Whether fewer and wider inner walls fill a thin part, or as many as keep them closest to their line width |
+| `akd_min_inner_wall_length` | The shortest inner wall, in mm, that prints on its own beside a longer one |
 
 `AkdWalls.cpp` holds the geometry: `generate_akd_walls()` takes an outline and returns the walls, the area inside
-them and the gaps that are left. `PerimeterGenerator::process_arachne()` does the rest for both variable width
+them and the gaps that are left. `join_short_walls()` then makes one path of the short inner walls and the longer ones
+beside them. `PerimeterGenerator::process_arachne()` does the rest for both variable width
 generators: wall order, overhangs, fuzzy skin, one wall on top and bottom surfaces, precise outer wall and infill
 overlap. The walls therefore come out as `Arachne::ExtrusionLine`s, with contours clockwise and holes
 counterclockwise. An open wall of this generator starts at its nearer end, to save travel. Spiral vase uses the classic
@@ -50,7 +52,7 @@ a difference. The outer walls of a part with no room for others fill it in both 
   of solid infill, or stay empty. Teeth on a thin rim are an example: the walls close the rim, but the tooth is a little too
   thick. The walls, with the outer one, widen up to the maximum there, if that closes the pocket everywhere it is wide enough for
   infill and the sides that face each other hold at least half of its area. A pocket in a corner has sides that wider walls do not
-  close, so it stays as it is. Changing that setting therefore generates the walls again.
+  close, so it is a room for more inner walls instead (below). Changing that setting therefore generates the walls again.
 - **A slit instead of a gap infill line.** Walls of the maximum width that miss up to 5% of what they should fill keep
   that width and leave the slit, 0.03 mm on each side at most for a 0.4 mm nozzle. A line of gap infill there would need
   much narrower walls beside it.
@@ -110,17 +112,43 @@ a difference. The outer walls of a part with no room for others fill it in both 
   sharp corners and the printed lines round ones, so the holes are measured with those corners open. A hole narrower than a
   line stays open, as it is not worth the travel move, and a longer one is a strip for gap infill. Without gap infill the
   holes stay open too. So do those between outer walls generated on their own, where the inner walls are not known yet.
+- **Small rooms.** What the walls do not close, and is smaller than `minimum_sparse_infill_area` or narrower than two lines
+  of solid infill, would print as many short lines of solid infill, or as a few pieces of sparse infill in a strip. It gets
+  inner walls up to its middle instead, generated like the others, and the short ones are joined (below). A single line
+  shorter than three spacings is left out there, as at a tip. Some rooms keep their infill: at the top or bottom of the part,
+  where the surface pattern belongs or a bridge has to span what is below, in a hollow part, and in one with a single wall.
+  What is too narrow for infill is no room but a gap.
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.
+
+## Joining short inner walls
+
+Widening comes first, as it closes a space without any new line. Where it does not reach, loops are left that take longer to
+get to than to print. An inner wall shorter than `akd_min_inner_wall_length` that runs along a longer one becomes part of it:
+the longer wall turns aside, runs around the short one and goes on where it left. The default is 20 mm, as that covers all the
+loops in rooms too small for infill with the usual limit of 15 mm². At 0 every wall prints on its own, and small rooms get
+infill.
+
+- **The joint.** Both walls leave out a stretch as long as the two links between them are wide, which is the mean width of
+  both walls. So the links take the place of what is left out, and the space filled and the plastic used do not change.
+- **The place.** The joint is in the middle of the longest straight stretch where both walls touch, away from the corners.
+  Both have to be straight over the whole joint, as another wall may touch the longer one from its other side. The longer
+  wall keeps its starting point. The order of the walls goes by these points, and the seam of an inner wall by the outer
+  wall closest to its own, so another point means more travel moves.
+- **Which walls.** The shortest wall goes first and joins a longer one only, so the joints never form a circle. A wall counts
+  with all that has joined it: once the total is long enough, it stays on its own. Several short loops become one path that
+  way.
+- **The outer wall** takes no part. A joined wall counts as deep as its outermost piece, which decides when it prints.
+- **What stays short.** A loop in a pin or a spike has only the outer wall beside it.
 
 ## Measuring the thickness
 
 `WidthField` cuts the contours of an area into steps of half a spacing and measures the thickness at each sample:
 the diameter of the circle that touches the contour there and another side facing it. Sides face each other up to
 an angle of 30 degrees, which includes the sharp tips that would otherwise get a short gap infill line. In a wider
-wedge the walls turn around the corner and leave no such gap. An area without facing sides or necks (below) takes a plain offset,
-with the same result as the classic generator.
+wedge the walls turn around the corner and leave no such gap. An area without facing sides takes a plain offset, with the same
+result as the classic generator.
 
 A thickness measured at each point alone gives walls that jump at every corner and junction. These rules keep them
 calm:
@@ -130,12 +158,11 @@ calm:
   within the limits. This avoids short extra loops.
 - A short stretch that seems to have room for infill is the view along another part of the outline, at a bend or a
   T junction, and counts as a corner. Real room for infill does not, however short the stretch is (below).
-- The wall count holds up to the end of a side whose last samples are up to 2% thicker than its walls fill. The circle
-  there may touch the facing side near a corner and measure a little more, and the walls would give way too early.
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the
-  thickness between them, with the same 2%. If the walls of only one side leave room for a line of gap infill, it depends on
-  the length of that stretch: beside a long one, as at the neck between a hole and the corner of two bars, the other side
-  leaves the room too. Otherwise the walls of both widen. Short stretches that this leaves are merged as above.
+  thickness between them, and the lower one up to 2% above the limit, so that noise does not decide. If the walls of only
+  one side leave room for a line of gap infill, it depends on the length of that stretch: beside a long one, as at the neck
+  between a hole and the corner of two bars, the other side leaves the room too. Otherwise the walls of both widen. Short
+  stretches that this leaves are merged as above.
 - Widths are averaged over one spacing, so a wall bends to its new position.
 - Opposite a junction, or outside a bend, a wall sees along the other part, which looks like room for infill. Between two
   thin parts such a side keeps their width, unless something faces it a little further on. Otherwise the wall would
@@ -165,10 +192,6 @@ calm:
   widen to the radius of the largest circle that fits, if that closes the pocket between them and it is not just a small
   bump in the thickness. Corners keep their width, as a wider wall there would close the mouth of the part beside it. If
   the wider walls would split a loop in the narrowest part of a joint, the area keeps the walls it has without this rule.
-- Where a corner points at a side, as beside a hexagonal hole, the nominal walls may leave a strip in the neck with room for
-  infill before and after it. The innermost walls widen there if that closes the strip, as gap infill would print short
-  lines. Between two corners the strip is usually too short for gap infill. It stays open, as closing it would cut the
-  infill into small areas that print solid.
 - Around a sharp corner between thin parts, the centerline runs out to a point that the round line does not reach, which
   leaves a small gap before the next wall. Such a corner is cut flat, by two corners 4 um apart in its place. The walls on
   the other side then have more to fill, so only corners with inner walls that have width to spare are tried, and those

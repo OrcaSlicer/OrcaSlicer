@@ -2220,8 +2220,13 @@ TEST_CASE("AKD walls of any width print in the wall sequence order", "[Perimeter
     round_tube(print, model, config, wall);
     const std::vector<std::vector<TubeLoop>> layers = tube_loops(print, wall);
     REQUIRE(layers.size() == 10);
-    CHECK(side_insets(layers[5], TubeSide::Contour) == std::vector<int>{ 2, 0, 1 });
-    CHECK(side_insets(layers[5], TubeSide::Hole) == std::vector<int>{ 2, 0, 1 });
+    // From 3.5mm on the strip between them is too narrow for infill, but holds another pair.
+    const size_t walls = wall > 3.475 ? 4 : 3;
+    for (const TubeSide side : { TubeSide::Contour, TubeSide::Hole }) {
+        const std::vector<int> insets = side_insets(layers[5], side);
+        REQUIRE(insets.size() == walls);
+        CHECK(insets == wall_sequence_insets("inner-outer-inner wall", false, int(walls) - 1));
+    }
 }
 
 // The outer wall of a thin wall hole touches the contour's with nothing between them. The hole is printed first, so
@@ -2890,6 +2895,97 @@ TEST_CASE("AKD prints wider walls or more of them", "[Perimeters]")
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
     print.process();
     CHECK(wall_count() == 4);
+}
+
+// Two walls leave a room of 7.7mm2 in the 4.5mm column. It stands on two legs, so the lowest layer of it is a bridge.
+TEST_CASE("AKD inner walls fill rooms too small for infill inside the part only", "[Perimeters]")
+{
+    const char *one_wall_top = GENERATE("0", "1");
+    CAPTURE(one_wall_top);
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "only_one_wall_top",          one_wall_top },
+        { "minimum_sparse_infill_area", 15 },
+        { "akd_min_inner_wall_length",  0 },
+    });
+    TriangleMesh mesh = make_cube(4.5, 4.5, 4.);
+    mesh.translate(0.f, 0.f, 2.f);
+    for (const float x : { 0.f, 3.5f }) {
+        TriangleMesh leg = make_cube(1., 4.5, 2.);
+        leg.translate(x, 0.f, 0.f);
+        mesh.merge(leg);
+    }
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config);
+    print.process();
+    const auto infill_area = [&print](double print_z) {
+        double area = 0.;
+        for (const Layer *layer : print.objects().front()->layers())
+            if (std::abs(layer->print_z - print_z) < EPSILON)
+                for (const LayerRegion *region : layer->regions())
+                    for (const Surface &surface : region->fill_surfaces.surfaces)
+                        area += unscaled(unscaled(surface.expolygon.area()));
+        return area;
+    };
+    CHECK(infill_area(4.) > 5.);
+
+    config.set_deserialize_strict("akd_min_inner_wall_length", "20");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    print.process();
+    CHECK(infill_area(2.2) > 5.);
+    for (const double print_z : { 2.4, 4., 5.8 }) {
+        CAPTURE(print_z);
+        CHECK(infill_area(print_z) < 0.1);
+    }
+    CHECK(infill_area(6.) > 5.);
+}
+
+// The rim of a comb holds two walls a side, and the third one is a 13mm long loop in each of its four teeth.
+TEST_CASE("AKD prints short inner walls together with the longer one beside them", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 3 },
+        { "minimum_sparse_infill_area", 0 },
+        { "akd_min_inner_wall_length",  0 },
+    });
+    TriangleMesh comb = make_cube(34., 1.8, 2.);
+    for (int i = 0; i < 4; ++i) {
+        TriangleMesh tooth = make_cube(4.5, 6., 2.);
+        tooth.translate(1.5f + 8.5f * i, 0.f, 0.f);
+        comb.merge(tooth);
+    }
+    Print print;
+    Model model;
+    init_print({ comb }, print, model, config);
+    // The number of inner walls and the plastic of all.
+    const auto walls = [&print] {
+        print.process();
+        std::pair<size_t, double> out{ 0, 0. };
+        for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+                out.first  += entity->role() == erPerimeter;
+                out.second += entity->total_volume();
+            }
+        return out;
+    };
+    const auto [apart, volume] = walls();
+    CHECK(apart == 5);
+
+    config.set_deserialize_strict("akd_min_inner_wall_length", "20");
+    print.apply(model, config);
+    const auto [joined, volume_joined] = walls();
+    CHECK(joined == 1);
+    CHECK_THAT(volume_joined, Catch::Matchers::WithinRel(volume, 0.001));
 }
 
 // The innermost walls leave a strip for a 1mm wide line, more than 160% of the 0.4mm outer wall nozzle and less than 160% of the

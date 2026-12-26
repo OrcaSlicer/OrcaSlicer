@@ -3120,6 +3120,35 @@ void PerimeterGenerator::process_arachne()
             }
             //PS
 
+            // ORCA: AKD prints no inner wall shorter than this on its own beside a longer one.
+            if (const double min_length = akd ? scaled<double>(this->object_config->akd_min_inner_wall_length.value) : 0.; min_length > 0. && ! perimeters.empty()) {
+                // So more inner walls can fill the rooms too small for infill, except at the top and bottom of the part.
+                ExPolygons rooms;
+                if (akd_params.min_infill_area > 0. && this->config->wall_loops > 1 && upper_slices != nullptr && lower_slices != nullptr)
+                    rooms = akd_small_rooms(infill_contour, akd_params);
+                rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&](const ExPolygon &room) {
+                    const BoundingBox room_bbox = get_extents(room).inflated(SCALED_EPSILON);
+                    const auto        covers    = [&](const ExPolygons &slices) {
+                        return opening_ex(diff_ex(room, ClipperUtils::clip_clipper_polygons_with_subject_bbox(slices, room_bbox)), 0.1f * float(ext_perimeter_width)).empty(); };
+                    return ! covers(*upper_slices) || ! covers(*lower_slices);
+                }), rooms.end());
+                if (! rooms.empty()) {
+                    VariableWidthWalls room_walls = generate_walls(to_polygons(rooms), false, 100, 0, input_params);
+                    infill_contour = diff_ex(infill_contour, rooms);
+                    append(gaps, std::move(room_walls.gaps));
+                    append(gaps, union_ex(room_walls.inner_contour));
+                    for (Arachne::VariableWidthLines &walls : room_walls.walls) {
+                        // A short line is not worth the travel move.
+                        walls.erase(std::remove_if(walls.begin(), walls.end(), [&](const Arachne::ExtrusionLine &wall) {
+                            return ! wall.is_closed && wall.getLength() < 3 * perimeter_spacing; }), walls.end());
+                        for (Arachne::ExtrusionLine &wall : walls)
+                            wall.inset_idx += perimeters.size();
+                    }
+                    append(perimeters, std::move(room_walls.walls));
+                }
+                join_short_walls(perimeters, min_length);
+            }
+
             loop_number = int(perimeters.size()) - 1;
 
             #ifdef ARACHNE_DEBUG

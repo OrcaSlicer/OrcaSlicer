@@ -246,23 +246,11 @@ void measure_thickness(Sample &sample, const AABBTreeLines::LinesDistancer<Line>
         sample.thickness = radius < max_radius ? 2. * radius : open;
 }
 
-// The largest circle inside the contours that touches them at a point, whatever else it touches.
-struct InscribedCircle
+// The diameter of the largest circle inside the contours that touches them at a point, whatever else it touches.
+double inscribed_circle(const Point &point, const Vec2d &normal, const AABBTreeLines::LinesDistancer<Line> &contours, double max_diameter)
 {
-    double diameter;
-    // Where it touches something else, seen from the point.
-    Vec2d  touch     = Vec2d::Zero();
-    bool   at_corner = false;
-};
-
-InscribedCircle inscribed_circle(const Point &point, const Vec2d &normal, const AABBTreeLines::LinesDistancer<Line> &contours, double max_diameter)
-{
-    const Vec2d     p = point.cast<double>();
-    InscribedCircle out{ max_diameter };
-    const auto      shrink = [&out](double diameter, const Vec2d &touch, bool at_corner) {
-        if (diameter < out.diameter)
-            out = { diameter, touch, at_corner };
-    };
+    const Vec2d p   = point.cast<double>();
+    double      out = max_diameter;
     for (const size_t idx : contours.all_lines_in_radius((p + normal * (0.5 * max_diameter)).cast<coord_t>(), 0.5 * max_diameter)) {
         const Line  &line   = contours.get_line(idx);
         const Vec2d  a      = line.a.cast<double>() - p, b = line.b.cast<double>() - p;
@@ -271,11 +259,11 @@ InscribedCircle inscribed_circle(const Point &point, const Vec2d &normal, const 
         if (const double turn = 1. - normal.dot(facing), distance = -a.dot(facing); turn > EPSILON && distance > SCALED_EPSILON) {
             const Vec2d touch = (normal - facing) * (distance / turn);
             if (const double t = (touch - a).dot(b - a); t >= 0. && t <= (b - a).squaredNorm())
-                shrink(2. * distance / turn, touch, false);
+                out = std::min(out, 2. * distance / turn);
         }
         for (const Vec2d &end : { a, b })
             if (const double ahead = end.dot(normal); ahead > SCALED_EPSILON)
-                shrink(end.squaredNorm() / ahead, end, true);
+                out = std::min(out, end.squaredNorm() / ahead);
     }
     return out;
 }
@@ -397,68 +385,6 @@ void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines:
             for (size_t k = 1; k < count; ++k)
                 samples[(i + k) % n].thickness = unknown;
     }
-}
-
-// Measures the thickness of a neck between a corner and a side, if wider walls close the strip in it. Returns whether there is one.
-bool measure_necks(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours)
-{
-    if (sharing.nominal_depth > sharing.width.nominal)
-        return false;
-    const size_t n       = samples.size();
-    const auto   is_open = [&samples, n](size_t i) { return samples[i % n].thickness == open; };
-    std::vector<std::pair<size_t, InscribedCircle>> necks;
-    for (size_t i = 0; i < n; ++i) {
-        if (! is_open(i) || is_open(i + 1))
-            continue;
-        size_t count = 1;
-        while (samples[(i + count) % n].thickness == unknown)
-            ++count;
-        if (! is_open(i + count))
-            continue;
-        for (size_t k = 1; k < count; ++k) {
-            const size_t at     = (i + k) % n;
-            Vec2d        normal = samples[at].normal;
-            const bool   corner = normal == Vec2d::Zero();
-            if (corner) {
-                const Vec2d in = left_normal(samples[(at + n - 1) % n].point, samples[at].point), on = left_normal(samples[at].point, samples[(at + 1) % n].point);
-                // Only a corner that points into the part.
-                if (cross2(in, on) >= 0. || in.dot(on) < -0.99)
-                    continue;
-                normal = (in + on).normalized();
-            }
-            const InscribedCircle circle = inscribed_circle(samples[at].point, normal, contours, 2. * sharing.width.max);
-            // Not between two corners, where infill goes on through the strip, nor to a side more than 45 degrees off square.
-            if (corner != circle.at_corner && circle.diameter > 2. * sharing.width.nominal && circle.diameter < 2. * sharing.width.max &&
-                circle.touch.dot(normal) > 0.85 * circle.diameter)
-                necks.emplace_back(at, circle);
-        }
-    }
-    for (const auto &[at, circle] : necks)
-        // The sides of a corner are as close to the other side as the corner itself.
-        for (const size_t i : samples[at].normal == Vec2d::Zero() ? std::vector<size_t>{ (at + n - 1) % n, at, (at + 1) % n } : std::vector<size_t>{ at }) {
-            samples[i].thickness = circle.diameter;
-            samples[i].facing    = samples[at].point + circle.touch.cast<coord_t>();
-        }
-    return ! necks.empty();
-}
-
-// Keeps the wall count up to the end of a side whose last samples are only slightly thicker than these walls fill.
-void hold_levels(Samples &samples, const Sharing &sharing)
-{
-    const size_t n = samples.size();
-    for (const bool forward : { true, false })
-        for (size_t i = 0; i < n; ++i) {
-            const auto at      = [&samples, i, n, forward](size_t k) -> Sample & { return samples[(forward ? i + k : i + n - k) % n]; };
-            const int  level   = at(0).level;
-            const auto exceeds = [&sharing, level](const Sample &sample) {
-                return sample.thickness != unknown && sample.level == level + 1 && sample.thickness < hold_margin * sharing.from(level + 1); };
-            size_t count = 1;
-            while (count < n && exceeds(at(count)))
-                ++count;
-            if (at(0).thickness != unknown && (at(count).thickness == unknown || at(count).level <= level))
-                for (size_t k = 1; k < count; ++k)
-                    at(k).level = level;
-        }
 }
 
 // Samples with the same wall count next to each other.
@@ -669,7 +595,7 @@ bool fill_joints(Samples &samples, const Sharing &sharing, const AABBTreeLines::
         for (size_t k = 1; k < count && widest <= 1.1 * most; ++k)
             // At a corner a wider wall would close the thin part beside it.
             if (const Sample &sample = samples[(i + k) % n]; sample.normal != Vec2d::Zero()) {
-                circles[k] = inscribed_circle(sample.point, sample.normal, contours, 1.2 * most).diameter;
+                circles[k] = inscribed_circle(sample.point, sample.normal, contours, 1.2 * most);
                 widest     = std::max(widest, circles[k]);
             }
         // Otherwise there is no pocket, or infill has room in it.
@@ -904,7 +830,6 @@ public:
         for (Samples &samples : all) {
             varies |= std::any_of(samples.begin(), samples.end(), [](const Sample &sample) { return sample.thickness != unknown && sample.thickness != open; });
             ignore_views(samples, sharing, contours);
-            varies |= measure_necks(samples, sharing, contours);
         }
         if (! varies)
             return std::nullopt;
@@ -936,7 +861,6 @@ public:
                     level = sharing.open_level();
                 sample.level = level;
             }
-            hold_levels(samples, sharing);
             while (merge_short_stretch(samples, sharing, 8. * nominal));
         }
         agree_across(all, sharing, 2.25 * sharing.open_from);
@@ -1144,10 +1068,20 @@ void shorten_wider_line(std::vector<ExtrusionJunction> &before, std::vector<Extr
     }
 }
 
+// Whether a wall changes its width between two junctions at the same place.
+bool changes(const ExtrusionJunction &a, const ExtrusionJunction &b) { return a.p == b.p && a.w != b.w; }
+
+// Clipping a wall against the layer below drops points that coincide. Lines this short are not extruded.
+void separate_steps(std::vector<ExtrusionJunction> &junctions)
+{
+    for (size_t i = 1; i + 1 < junctions.size(); ++i)
+        if (changes(junctions[i - 1], junctions[i]))
+            junctions[i].p += ((junctions[i + 1].p - junctions[i].p).cast<double>().normalized() * (0.5 * SCALED_EPSILON)).cast<coord_t>();
+}
+
 // Simplifies a wall without moving the corners where its width changes, and gives those their final shape.
 void finish_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
 {
-    const auto changes = [](const ExtrusionJunction &a, const ExtrusionJunction &b) { return a.p == b.p && a.w != b.w; };
     if (! changes(wall.junctions.back(), wall.junctions.front())) {
         wall.simplify(segment, deviation, Arachne::meshfix_maximum_extrusion_area_deviation());
         return;
@@ -1170,10 +1104,7 @@ void finish_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
     std::vector<ExtrusionJunction> junctions;
     for (std::vector<ExtrusionJunction> &piece : pieces)
         append(junctions, std::move(piece));
-    // Clipping the wall against the layer below drops points that coincide. Lines this short are not extruded.
-    for (size_t i = 1; i + 1 < junctions.size(); ++i)
-        if (changes(junctions[i - 1], junctions[i]))
-            junctions[i].p += ((junctions[i + 1].p - junctions[i].p).cast<double>().normalized() * (0.5 * SCALED_EPSILON)).cast<coord_t>();
+    separate_steps(junctions);
     wall.junctions = std::move(junctions);
 }
 
@@ -1208,10 +1139,10 @@ std::vector<SharpCorner> find_sharp_corners(const ExPolygons &outline, const Akd
                 if (! contours)
                     contours.emplace(to_lines(area));
                 const Vec2d  middle = (in + on).normalized();
-                const double circle = inscribed_circle(corner, middle, *contours, limit).diameter;
+                const double circle = inscribed_circle(corner, middle, *contours, limit);
                 const auto   beside = [&](const Point &end, const Vec2d &normal) {
                     const Vec2d along = (end - corner).cast<double>();
-                    return inscribed_circle(corner + (along * std::min(0.5, circle / along.norm())).cast<coord_t>(), normal, *contours, limit).diameter;
+                    return inscribed_circle(corner + (along * std::min(0.5, circle / along.norm())).cast<coord_t>(), normal, *contours, limit);
                 };
                 if (circle <= most && std::min(beside(before, in), beside(after, on)) >= inner_from)
                     out.push_back({ corner, middle, circle });
@@ -1777,6 +1708,135 @@ AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
     return out;
 }
 
+// A closed wall that others may join. The places on it are measured along its length, from its first junction.
+struct Ring
+{
+    // The way around a wall that has joined this one, in place of a short stretch.
+    struct Detour
+    {
+        double                         from, to;
+        std::vector<ExtrusionJunction> way;
+    };
+
+    ExtrusionLine      *wall;
+    std::vector<double> places;
+    // With the walls that have joined it.
+    double              total;
+    std::vector<Detour> detours;
+
+    explicit Ring(ExtrusionLine &line) : wall(&line), places(1, 0.)
+    {
+        for (size_t i = 1; i < line.size(); ++i)
+            places.push_back(places.back() + (line.junctions[i].p - line.junctions[i - 1].p).cast<double>().norm());
+        total = length();
+    }
+
+    double length() const { return places.back(); }
+    // The way forward from one place to another.
+    double ahead(double from, double to) const { return std::fmod(to - from + 2. * length(), length()); }
+
+    ExtrusionJunction at(double place) const
+    {
+        place = ahead(0., place);
+        const size_t             i = std::clamp<size_t>(std::upper_bound(places.begin(), places.end(), place) - places.begin(), 1, places.size() - 1);
+        const ExtrusionJunction &a = wall->junctions[i - 1], &b = wall->junctions[i];
+        const double             t = std::min(1., (place - places[i - 1]) / std::max(1., places[i] - places[i - 1]));
+        return { Point(a.p + ((b.p - a.p).cast<double>() * t).cast<coord_t>()), a.w + coord_t(std::lround(t * double(b.w - a.w))), coord_t(a.perimeter_index) };
+    }
+
+    // Whether no other wall joins near a place.
+    bool is_free(double place, double width) const
+    {
+        return std::none_of(detours.begin(), detours.end(), [&](const Detour &detour) {
+            return ahead(detour.from - 1.5 * width, place) < ahead(detour.from, detour.to) + 3. * width; });
+    }
+
+    // The junctions from one place forward to another, or all the way around to the same one.
+    std::vector<ExtrusionJunction> way(double from, double to)
+    {
+        std::sort(detours.begin(), detours.end(), [this, from](const Detour &a, const Detour &b) { return ahead(from, a.from) < ahead(from, b.from); });
+        std::vector<ExtrusionJunction> out;
+        const auto                     go_on = [this, &out, &from](double next) {
+            const double begin = ahead(0., from), end = begin + ahead(from, next);
+            out.push_back(at(from));
+            // Two rounds, as the way may pass the first junction.
+            for (const double round : { 0., length() })
+                for (size_t i = 0; i < places.size(); ++i)
+                    if (const double place = round + places[i]; place > begin + 1. && place < end - 1.)
+                        out.push_back(wall->junctions[i]);
+            out.push_back(at(next));
+        };
+        for (const Detour &detour : detours) {
+            go_on(detour.from);
+            append(out, detour.way);
+            from = detour.to;
+        }
+        go_on(to);
+        return out;
+    }
+};
+
+// Where a wall can join another one beside it: the place on each of them, and whether they run in opposite directions there.
+struct Joint
+{
+    size_t  host;
+    double  place;
+    double  host_place = 0.;
+    bool    opposite   = false;
+    coord_t width      = 0;
+};
+
+// Finds a joint with a longer wall where both run along each other, as far from the next corner as possible.
+std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, const AABBTreeLines::LinesDistancer<Line> &edges,
+                                const std::vector<std::pair<size_t, size_t>> &owners, coord_t widest)
+{
+    const Ring                          &ring = rings[idx];
+    std::vector<std::pair<long, double>> places;
+    for (size_t i = 1; i < ring.places.size(); ++i) {
+        const double begin = ring.places[i - 1], edge = ring.places[i] - begin;
+        const int    cuts  = std::max(1, int(2. * edge / double(ring.wall->junctions[i].w)) | 1);
+        for (int cut = 0; cut < cuts; ++cut) {
+            const double at = edge * (cut + 0.5) / cuts;
+            // In steps, so that noise does not make the place jump from layer to layer.
+            places.emplace_back(-std::lround(std::min(at, edge - at) / scaled<double>(0.05)), begin + at);
+        }
+    }
+    std::stable_sort(places.begin(), places.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    const auto distance = [](const Point &a, const Point &b) { return (b - a).cast<double>().norm(); };
+    for (const auto &[order, place] : places) {
+        const ExtrusionJunction here = ring.at(place);
+        Joint                   joint{ rings.size(), place };
+        double                  least = std::numeric_limits<double>::max();
+        for (const size_t line : edges.all_lines_in_radius(here.p, 0.55 * double(here.w + widest)))
+            if (const auto [other, edge] = owners[line]; other > idx) {
+                Point nearest;
+                if (const double off = std::sqrt(edges.get_line(line).distance_to_squared(here.p, &nearest)); off < least) {
+                    least            = off;
+                    joint.host       = other;
+                    joint.host_place = rings[other].places[edge] + distance(edges.get_line(line).a, nearest);
+                }
+            }
+        if (joint.host == rings.size())
+            continue;
+        const Ring  &host  = rings[joint.host];
+        const double touch = 0.5 * double(here.w + host.at(joint.host_place).w), half = 0.5 * touch;
+        if (least > 1.1 * touch || ! ring.is_free(place, touch) || ! host.is_free(joint.host_place, touch))
+            continue;
+        // The longer wall still starts where it did, as the walls beside it start close to there.
+        if (std::min(joint.host_place, host.length() - joint.host_place) < touch)
+            continue;
+        const Point  a = ring.at(place - half).p, b = ring.at(place + half).p, c = host.at(joint.host_place - half).p, d = host.at(joint.host_place + half).p;
+        const double along = distance(a, c) + distance(b, d), against = distance(a, d) + distance(b, c);
+        // Both walls have to be straight there, the longer one more so, as another wall may lie on its other side.
+        if (distance(a, b) < 0.6 * touch || distance(c, d) < 0.9 * touch || std::min(along, against) > 2.5 * touch)
+            continue;
+        joint.opposite = against < along;
+        joint.width    = coord_t(std::lround(touch));
+        return joint;
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &params)
@@ -1790,6 +1850,77 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
     if (corners.size() < tried)
         out = generate_walls(with_cut_corners(outline, corners), params);
     return out;
+}
+
+void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
+{
+    std::vector<Ring> rings;
+    coord_t           widest = 0;
+    for (VariableWidthLines &lines : walls)
+        for (ExtrusionLine &line : lines)
+            if (line.is_closed && line.inset_idx > 0 && line.size() > 3) {
+                rings.emplace_back(line);
+                for (const ExtrusionJunction &junction : line.junctions)
+                    widest = std::max(widest, junction.w);
+            }
+    std::stable_sort(rings.begin(), rings.end(), [](const Ring &a, const Ring &b) { return a.length() < b.length(); });
+    if (rings.size() < 2 || rings.front().length() >= min_length)
+        return;
+
+    Lines                                  sides;
+    std::vector<std::pair<size_t, size_t>> owners;
+    for (size_t i = 0; i < rings.size(); ++i)
+        for (size_t j = 1; j < rings[i].wall->size(); ++j) {
+            sides.emplace_back(rings[i].wall->junctions[j - 1].p, rings[i].wall->junctions[j].p);
+            owners.emplace_back(i, j - 1);
+        }
+    const AABBTreeLines::LinesDistancer<Line> edges(std::move(sides));
+    // A wall joins longer ones only, so all that join it have done so before.
+    for (size_t i = 0; i < rings.size(); ++i) {
+        Ring &ring = rings[i];
+        if (ring.total < min_length)
+            if (const std::optional<Joint> joint = find_joint(rings, i, edges, owners, widest)) {
+                Ring                          &host = rings[joint->host];
+                // Both walls leave out a stretch as long as the links between them are wide, so what they fill stays the same.
+                const double                   half = 0.5 * double(joint->width);
+                std::vector<ExtrusionJunction> way  = ring.way(joint->place + half, joint->place - half);
+                if (! joint->opposite)
+                    std::reverse(way.begin(), way.end());
+                const auto link = [&joint, &host](const Point &point) { return ExtrusionJunction(point, joint->width, coord_t(host.wall->inset_idx)); };
+                const double from = joint->host_place - half, to = joint->host_place + half;
+                way.insert(way.begin(), { link(host.at(from).p), link(way.front().p) });
+                way.insert(way.end(), { link(way.back().p), link(host.at(to).p) });
+                host.detours.push_back({ from, to, std::move(way) });
+                host.total += ring.total;
+                // The order of the walls goes by the depth, so that of the wall next to the outer one counts.
+                host.wall->inset_idx = std::min(host.wall->inset_idx, ring.wall->inset_idx);
+                ring.wall->clear();
+                continue;
+            }
+        if (! ring.detours.empty()) {
+            std::vector<ExtrusionJunction> way = ring.way(0., 0.);
+            // The width may change where a wall starts.
+            way.back() = ring.wall->junctions.back();
+            way.erase(std::unique(way.begin(), way.end(), [](const ExtrusionJunction &a, const ExtrusionJunction &b) { return a.p == b.p && a.w == b.w; }), way.end());
+            separate_steps(way);
+            ring.wall->junctions = std::move(way);
+        }
+    }
+    for (VariableWidthLines &lines : walls)
+        lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());
+}
+
+ExPolygons akd_small_rooms(const ExPolygons &inner_area, const AkdWallsParams &params)
+{
+    ExPolygons large = opening_ex(inner_area, 0.5f * float(std::max(params.max_gap, params.narrow_infill)));
+    large.erase(std::remove_if(large.begin(), large.end(), [&params](const ExPolygon &room) { return room.area() < params.min_infill_area; }), large.end());
+    // Something narrower than this is a gap.
+    const double gap = params.max_gap > 0 ? params.max_gap : 0.5 * params.narrow_infill;
+    if (area(inner_area) - area(large) < Slic3r::sqr(gap))
+        return {};
+    ExPolygons rooms = large.empty() ? inner_area : opening_ex(diff_ex(inner_area, large, ApplySafetyOffset::Yes), 0.05f * float(params.inner.nominal));
+    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [gap](const ExPolygon &room) { return offset_ex(room, -0.5f * float(gap)).empty(); }), rooms.end());
+    return rooms;
 }
 
 ThickPolylines akd_gap_lines(const ExPolygon &gap, const AkdWallsParams::Width &limits)

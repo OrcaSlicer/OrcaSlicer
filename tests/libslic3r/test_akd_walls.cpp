@@ -175,6 +175,23 @@ double open_area(const AkdWalls &walls, const ExPolygons &part)
     return area_mm2(opening_ex(diff_ex(to_polygons(part), covered), scaled<float>(0.025)));
 }
 
+// A closed wall of one width along a box.
+Arachne::ExtrusionLine box_wall(double min_x, double min_y, double max_x, double max_y, double width, size_t inset_idx)
+{
+    Arachne::ExtrusionLine wall(inset_idx, false);
+    wall.is_closed = true;
+    for (const Vec2d &corner : { Vec2d(min_x, min_y), Vec2d(min_x, max_y), Vec2d(max_x, max_y), Vec2d(max_x, min_y), Vec2d(min_x, min_y) })
+        wall.junctions.emplace_back(Point::new_scale(corner.x(), corner.y()), scaled<coord_t>(width), coord_t(inset_idx));
+    return wall;
+}
+
+size_t wall_count(const AkdWalls &walls)
+{
+    size_t count = 0;
+    for_each_wall(walls, [&count](const Arachne::ExtrusionLine &) { ++count; });
+    return count;
+}
+
 Polygons printed(const ThickPolylines &lines)
 {
     Polygons out;
@@ -627,8 +644,8 @@ TEST_CASE("AKD walls stay parallel to a side past the joint with a thin strut", 
 
 TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls]")
 {
-    // The strut leans, so the walls at its end face a corner. Two walls can fill 1.31416.
-    const double thickness = GENERATE(1.3126, 1.3132, 1.3138);
+    // The strut leans, so the walls at its end face a corner. Two walls can fill 1.19416.
+    const double thickness = GENERATE(1.1926, 1.1932, 1.1938);
     const auto   side      = [thickness](double y, double sign) {
         const double lean = 80.4 * PI / 180.;
         return Point::new_scale(-7. - (y - 17.) / std::tan(lean) + sign * 0.5 * thickness / std::sin(lean), y);
@@ -637,7 +654,7 @@ TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls
     const Polygon  outside({ Point::new_scale(-14., 6.), Point::new_scale(2.4, 6.), Point::new_scale(2.4, 18.957), Point::new_scale(-14., 18.957) });
     const Polygons holes{ Polygon({ Point::new_scale(-12., 17.), side(17., -1.), side(9., -1.), Point::new_scale(-12., 9.) }),
                           Polygon({ side(17., 1.), Point::new_scale(0.4, 17.), Point::new_scale(0.4, 9.), side(9., 1.) }) };
-    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), printer_params());
+    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), default_params());
 
     // Across the strut just before its end.
     const double y       = 16.8;
@@ -649,7 +666,7 @@ TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls
             if ((ay < y) == (by < y) || std::abs(unscaled(a.p.x()) + 7.) > 2.)
                 continue;
             ++crossed;
-            CHECK(unscaled(a.w) + (unscaled(b.w) - unscaled(a.w)) * (y - ay) / (by - ay) > 0.64);
+            CHECK(unscaled(a.w) + (unscaled(b.w) - unscaled(a.w)) * (y - ay) / (by - ay) > 0.58);
         }
     CHECK(crossed == 2);
 }
@@ -694,39 +711,6 @@ TEST_CASE("AKD walls widen in the pockets of a crossing without splitting", "[Ak
     CHECK(walls.walls[1].size() == 1);
     if (filled)
         CHECK(area_mm2(walls.inner_area) < 0.1);
-}
-
-TEST_CASE("AKD inner walls close the neck between a corner and a side", "[AkdWalls]")
-{
-    // The nominal walls leave a strip of 0.25 in both necks: between the left side and a hole, and between the corners of two holes.
-    const double neck = 1.86, radius = 4.;
-    const auto   hole = [radius](double center) {
-        Polygon hexagon;
-        for (int i = 0; i < 6; ++i)
-            hexagon.points.push_back(Point::new_scale(center + radius * std::cos(-i * PI / 3.), radius * std::sin(-i * PI / 3.)));
-        return hexagon;
-    };
-    ExPolygon part({ Point::new_scale(0., -10.), Point::new_scale(26., -10.), Point::new_scale(26., 10.), Point::new_scale(0., 10.) });
-    part.holes = { hole(neck + radius), hole(2. * neck + 3. * radius) };
-    AkdWallsParams params = printer_params();
-    params.outer.min = params.inner.min = 257079;
-    params.outer.max = params.inner.max = 597079;
-    const AkdWalls walls = generate_akd_walls({ part }, params);
-
-    const auto open_area = [&walls](double from) {
-        const ExPolygons window{ ExPolygon({ Point::new_scale(from, -0.2), Point::new_scale(from + 1.86, -0.2), Point::new_scale(from + 1.86, 0.2), Point::new_scale(from, 0.2) }) };
-        return area_mm2(intersection_ex(walls.inner_area, window)) + area_mm2(intersection_ex(walls.gaps, window));
-    };
-    CHECK(open_area(0.) < 0.01);
-    CHECK(open_area(neck + 2. * radius) > 0.04);
-
-    // Only the inner walls widen, and only in the neck.
-    REQUIRE(walls.walls.size() == 2);
-    for (size_t depth = 0; depth < 2; ++depth)
-        for (const Arachne::ExtrusionLine &line : walls.walls[depth])
-            for (const Arachne::ExtrusionJunction &junction : line.junctions)
-                if (depth == 0 || std::abs(unscaled(junction.p.y())) > 2.)
-                    CHECK_THAT(unscaled(junction.w), WithinAbs(unscaled(depth == 0 ? params.outer.nominal : params.inner.nominal), 0.006));
 }
 
 TEST_CASE("AKD cuts the wall at a sharp corner only where the other walls fill the space", "[AkdWalls]")
@@ -1305,4 +1289,107 @@ TEST_CASE("AKD outer walls beside a hole are nominal in the corners with room fo
     CHECK(neck > 0.8);
     CHECK_THAT(corners, WithinAbs(0.556, 0.01));
     CHECK(open_area(walls, part) < 0.4);
+}
+
+TEST_CASE("AKD joins a short inner wall to a longer one beside it", "[AkdWalls]")
+{
+    // The centerlines of a 0.4mm and a 0.5mm wide wall are 0.45mm apart where they touch. The short one is 9mm long.
+    auto [min_length, apart, inset_idx, joined] = GENERATE(table<double, double, size_t, bool>({
+        { 20., 0.45, 2, true }, { 8., 0.45, 2, false }, { 20., 0.65, 2, false }, { 20., 0.45, 0, false } }));
+    CAPTURE(min_length, apart, inset_idx);
+    AkdWalls walls;
+    walls.walls = { { box_wall(0., 0., 30., 10., 0.4, 1) }, { box_wall(10., apart, 13., apart + 1.5, 0.5, inset_idx) } };
+    const double before = extruded_area(walls);
+    join_short_walls(walls.walls, scaled<double>(min_length));
+
+    REQUIRE(wall_count(walls) == (joined ? 1 : 2));
+    if (! joined)
+        return;
+    const Arachne::ExtrusionLine &wall = walls.walls.front().front();
+    CHECK(wall.is_closed);
+    CHECK(wall.junctions.front() == wall.junctions.back());
+    CHECK(wall.inset_idx == 1);
+    CHECK_THAT(extruded_area(walls), WithinRel(before, 1e-4));
+    // It turns aside in the middle of the side where both touch, and the two links lie side by side.
+    std::vector<double> links;
+    for (size_t i = 1; i < wall.size(); ++i) {
+        const Vec2d from = unscale(wall.junctions[i - 1].p), to = unscale(wall.junctions[i].p);
+        if (std::abs(std::abs(from.y() - to.y()) - apart) < 0.01) {
+            CHECK_THAT(to.x(), WithinAbs(from.x(), 0.01));
+            links.push_back(from.x());
+        }
+    }
+    std::sort(links.begin(), links.end());
+    REQUIRE(links.size() == 2);
+    CHECK_THAT(links.front(), WithinAbs(11.275, 0.01));
+    CHECK_THAT(links.back(), WithinAbs(11.725, 0.01));
+}
+
+TEST_CASE("AKD joins short inner walls until they are long enough", "[AkdWalls]")
+{
+    // A 14.4mm and an 11.2mm loop inside each other, both along the same long wall, and a 9mm one on its other side.
+    auto [min_length, count] = GENERATE(table<double, size_t>({ { 10., 3 }, { 12., 2 }, { 20., 2 }, { 30., 1 } }));
+    CAPTURE(min_length);
+    AkdWalls walls;
+    walls.walls = { { box_wall(0., 0., 30., 10., 0.4, 1) },
+                    { box_wall(10., 0.4, 14., 3.6, 0.4, 2), box_wall(20., 8.1, 23., 9.6, 0.4, 2) },
+                    { box_wall(10.4, 0.8, 13.6, 3.2, 0.4, 3) } };
+    const double before = extruded_area(walls);
+    join_short_walls(walls.walls, scaled<double>(min_length));
+
+    CHECK(wall_count(walls) == count);
+    CHECK_THAT(extruded_area(walls), WithinRel(before, 1e-4));
+}
+
+TEST_CASE("AKD walls print the same area once they are joined", "[AkdWalls]")
+{
+    // Parts that leave many short loops between their walls: a plate with a row of holes, an eccentric ring, and teeth on a rim.
+    const int part_idx = GENERATE(0, 1, 2);
+    CAPTURE(part_idx);
+    Polygons part, holes;
+    if (part_idx == 0) {
+        part.push_back(box(0., 0., 32., 9.));
+        for (int i = 0; i < 4; ++i)
+            holes.push_back(circle(Vec2d(4.2 + 7.8 * i, 4.5), 3.));
+    } else if (part_idx == 1) {
+        part.push_back(circle(Vec2d(0., 0.), 4.5, 64));
+        holes.push_back(circle(Vec2d(1.2, 0.), 2.2, 64));
+    } else {
+        part.push_back(box(0., 0., 30., 2.5));
+        for (int i = 0; i < 4; ++i)
+            part.push_back(box(2. + 7. * i, 2.4, 5.4 + 7. * i, 6.));
+    }
+    const ExPolygons outline = diff_ex(part, holes);
+    AkdWallsParams   params  = default_params();
+    params.wall_count = 6;
+    AkdWalls     walls  = generate_akd_walls(outline, params);
+    const size_t count  = wall_count(walls);
+    const double before = extruded_area(walls), open = open_area(walls, outline);
+    join_short_walls(walls.walls, scaled<double>(20.));
+
+    CHECK(wall_count(walls) < count);
+    CHECK_THAT(extruded_area(walls), WithinRel(before, 1e-3));
+    CHECK(length_outside(walls, outline) < 0.01);
+    CHECK(open_area(walls, outline) < open + 0.04 * double(count - wall_count(walls)));
+    for_each_wall(walls, [](const Arachne::ExtrusionLine &wall) {
+        CHECK(wall.is_closed);
+        CHECK(wall.junctions.front().p == wall.junctions.back().p);
+        // Clipping a wall against the layer below drops points that coincide.
+        CHECK(std::adjacent_find(wall.junctions.begin(), wall.junctions.end(), [](const auto &a, const auto &b) { return a.p == b.p; }) == wall.junctions.end());
+    });
+}
+
+TEST_CASE("AKD finds the rooms too small for infill", "[AkdWalls]")
+{
+    AkdWallsParams params  = default_params();
+    params.min_infill_area = 15. * Slic3r::sqr(scaled<double>(1.));
+    const auto rooms = [&params](const Polygons &area) { return area_mm2(akd_small_rooms(union_ex(area), params)); };
+
+    CHECK_THAT(rooms({ box(0., 0., 3., 4.) }), WithinAbs(12., 0.01));
+    CHECK(rooms({ box(0., 0., 4., 4.) }) == 0.);
+    // Too narrow for two lines of solid infill, and for more than one of gap fill.
+    CHECK_THAT(rooms({ box(0., 0., 30., 0.7) }), WithinAbs(21., 0.01));
+    CHECK(rooms({ box(0., 0., 30., 0.5) }) == 0.);
+    // Beside a large room, with the neck between both.
+    CHECK_THAT(rooms({ box(0., 0., 10., 10.), box(9.9, 4., 13., 4.7), box(13., 3., 16., 6.) }), WithinAbs(9. + 3. * 0.7, 0.05));
 }

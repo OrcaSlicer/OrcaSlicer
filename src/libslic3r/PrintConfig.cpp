@@ -10063,6 +10063,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("akd_min_inner_wall_length", coFloat);
+    def->label = L("Minimum inner wall length");
+    def->category = L("Quality");
+    def->tooltip = L("An inner wall shorter than this isn't printed on its own if there is a longer one beside it. The longer wall gets wider and takes its place, "
+                     "or it turns aside and runs around the short one on its way. Either way the space is filled in one go, with fewer starts and stops.\n\n"
+                     "Areas smaller than the minimum sparse infill threshold are then filled with inner walls too, instead of solid infill, except on top and bottom surfaces.\n\n"
+                     "Set it to 0 to print every inner wall on its own.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode = comAdvanced;
+    def->min = 0;
+    def->set_default_value(new ConfigOptionFloat(20));
+
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");
     def->category = L("Quality");
