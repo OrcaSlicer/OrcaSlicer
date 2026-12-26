@@ -167,11 +167,11 @@ def scenario_tee(client, test):
     before = state(client)
     test.near("the tee's volume", before["volume"], 5500, AREA_T)
 
-    reply = cad(client, "body_print_check")
+    reply = cad(client, "body_print_check", overhang_angle=45)
     report(test, "the tee at the default angle", reply, 15, [30, 30], 100, 800, 28.5714, 45)
     level(test, "the tee at the default angle", reply, origin, 10, 800, 15)
 
-    reply = cad(client, "body_print_check", rotate=[180, 0, 0])
+    reply = cad(client, "body_print_check", overhang_angle=45, rotate=[180, 0, 0])
     report(test, "the tee turned 180° about x", reply, 15, None, 900, 0, 0)
     test.equal("the tee turned 180° about x: no level is left", reply["overhang_levels"], [])
 
@@ -181,7 +181,7 @@ def scenario_tee(client, test):
 def scenario_slant(client, test):
     """The slant at 45°, the same slant at 60°, and the command's two refusals."""
     slant_part(client)
-    reply = cad(client, "body_print_check")
+    reply = cad(client, "body_print_check", overhang_angle=45)
     report(test, "the slant at 45°", reply, None, None, 200, 622.29, 32.12)
     reply = cad(client, "body_print_check", overhang_angle=60)
     report(test, "the slant at 60°", reply, None, None, 200, 0, 0)
@@ -203,7 +203,7 @@ def scenario_placed(client, test):
     cad(client, "design_new", discard_changes=True)
     cad(client, "solid_extrude", width=40, height=20, distance=5)
     cad(client, "body_place", body=0, rotate={"axis": "x", "angle": 90})
-    reply = cad(client, "body_print_check")
+    reply = cad(client, "body_print_check", overhang_angle=45)
     report(test, "the plate on its edge", reply, 20, [40, 5], 200, 0, 0)
 
 

@@ -25,15 +25,19 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "libslic3r/CAD/GeometryEngine.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/CAD/ThreadStandards.hpp"
+#include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/ActionReplayDialog.hpp"
 #include "slic3r/GUI/CAD/DesignOffer.hpp"
+#include "slic3r/GUI/CAD/DesignPrintCheck.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -343,7 +347,7 @@ TEST_CASE("a renamed entry keeps its menu item", "[Mcp][CAD]")
 
 TEST_CASE("the Design table has a form for every row but its greyed align_to and pat_curve", "[Mcp][CAD]")
 {
-    REQUIRE(GUI::kDesignToolCount == 141);
+    REQUIRE(GUI::kDesignToolCount == 142);
     const std::set<std::string> greyed = {"align_to", "pat_curve"};
     for (int i = 0; i < GUI::kDesignToolCount; ++i) {
         const GUI::DesignTool& t = GUI::kDesignTools[i];
@@ -379,7 +383,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 97);
+    CHECK(blocks.size() == 98);
     CHECK(blocks == functions);
 }
 
@@ -397,7 +401,7 @@ TEST_CASE("a row with no slot has no menu item", "[Mcp][CAD]")
         CHECK(t.action == nullptr);
         CHECK(t.doc != nullptr);
     }
-    CHECK(commands_only == 49);
+    CHECK(commands_only == 50);
 }
 
 TEST_CASE("the Design table names the row and the family submenu each verb sits in", "[Mcp][CAD]")
@@ -1185,8 +1189,8 @@ TEST_CASE("a CAD param whose default is null takes null, which its function read
         }
     // The params with a null default that admit null, sketch_draw's twenty-seven fields of its shapes, sketch_mirror's
     // axis, sketch_project's and sketch_insert_svg's plane, sketch_text's height, design_select's eight and body_place's
-    // move, rotate and face, and sketch_set_grid_snap's step, among them.
-    CHECK(admitting == 87);
+    // move, rotate and face, sketch_set_grid_snap's step and body_print_check's overhang_angle, among them.
+    CHECK(admitting == 88);
 }
 
 TEST_CASE("a CAD command takes the names its function also reads", "[Mcp][CAD]")
@@ -1672,7 +1676,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "solid_sheet_base", "solid_sheet_flange", "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}},
         {"Surface", {"surface_extrude", "surface_revolve", "surface_loft", "surface_patch", "surface_offset"}},
         {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix", "construct_curve_3d"}},
-        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "body_print_check", "design_show_dimensions", "body_section", "body_compare"}},
+        {"Inspect", {"design_measure", "design_interference", "body_describe", "body_mass_properties", "body_print_check", "design_show_dimensions", "design_show_print_check", "body_section", "body_compare"}},
         {"Bodies", {"body_transform", "body_set", "body_delete", "body_place"}},
         {"History",
          {"feature_describe", "feature_edit", "feature_set_expression", "feature_suppress", "feature_move", "feature_rename",
@@ -1972,12 +1976,12 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
             CHECK(calls.back().at("tool") == c.key);
         }
     }
-    // The 83 Design commands with a silent form, undo and redo, the six object and part commands of Parts 4a and 4b,
+    // The 84 Design commands with a silent form, undo and redo, the six object and part commands of Parts 4a and 4b,
     // Part 4c's filament_add_mixed, filament_edit_mixed, Part 5a's printer_list_models, printer_install and printer_uninstall, Part 5b's
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 130);
+    CHECK(described == 131);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
@@ -6757,9 +6761,104 @@ TEST_CASE("the print check reads the body where it is placed", "[Mcp][CAD]")
 TEST_CASE("the commands that change what the app shows are not read-only", "[Mcp][CAD]")
 {
     const GUI::CommandCatalog catalog = cad_catalog();
-    for (const char* name : {"sketch_set_grid_snap", "sketch_show_dimension_names", "design_show_dimensions"}) {
+    for (const char* name : {"sketch_set_grid_snap", "sketch_show_dimension_names", "design_show_dimensions", "design_show_print_check"}) {
         INFO(name);
         CHECK_FALSE(command_of(catalog, name).read_only);
+    }
+    CHECK(command_of(catalog, "body_print_check").read_only);
+}
+
+namespace {
+
+// The print check's notes of one kind, as the body lies.
+std::vector<json> print_notes(const CadDocument& doc, const std::string& kind, const PrintCheck::Options& options = {}, const json& params = json::object())
+{
+    std::vector<json> found;
+    const json        reply = GUI::Mcp::cad_print_check(doc, params, Transform3d::Identity(), options);
+    for (const json& note : reply.at("notes"))
+        if (note.at("kind") == kind)
+            found.push_back(note);
+    return found;
+}
+
+CadDocument print_block(double width, double depth, double height)
+{
+    CadDocument doc;
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), width, depth, 0, "Sketch"), height, false, BooleanMode::New, "Extrude");
+    return doc;
+}
+
+} // namespace
+
+TEST_CASE("the print check says what would print badly, and where", "[Mcp][CAD]")
+{
+    SECTION("a plain block has nothing that will fail") {
+        CadDocument doc = print_block(30, 30, 10);
+        REQUIRE(doc.recompute());
+        const json r = GUI::Mcp::cad_print_check(doc, json::object());
+        INFO(r.dump());
+        for (const json& note : r.at("notes"))
+            CHECK(note.at("severity") == "suggestion");
+        CHECK(print_notes(doc, "vertical_edge").size() == 1);
+        CHECK(print_notes(doc, "elephant_foot").size() == 1);
+        PrintCheck::Options compensated;
+        compensated.elephant_foot = false;
+        CHECK(print_notes(doc, "elephant_foot", compensated).empty());
+    }
+    SECTION("a roof longer than the bridge limit, pinned under the roof") {
+        CadDocument doc = print_block(10, 10, 10);
+        SketchPlane top = SketchPlane::XY();
+        top.origin      = Vec3d(0, 0, 10);
+        doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, top, 30, 30, 0, "Sketch"), 5.0, false, BooleanMode::Add, "Extrude");
+        REQUIRE(doc.recompute());
+        CHECK(print_notes(doc, "long_bridge").empty());
+        CHECK(print_notes(doc, "sacrificial_layer").size() == 1);
+        PrintCheck::Options short_bridges;
+        short_bridges.bridge_max = 5;
+        const std::vector<json> roof = print_notes(doc, "long_bridge", short_bridges);
+        REQUIRE(roof.size() == 1);
+        CHECK(roof[0].at("severity") == "warning");
+        CHECK_THAT(roof[0].at("at").at(2).get<double>(), WithinAbs(10.0, 1e-3));
+    }
+    SECTION("a wall under two lines is thin, one of exactly two lines is not") {
+        CadDocument thin = print_block(30, 0.6, 10);
+        REQUIRE(thin.recompute());
+        CHECK(print_notes(thin, "thin_wall").size() == 1);
+        CadDocument two = print_block(30, 0.84, 10);
+        REQUIRE(two.recompute());
+        CHECK(print_notes(two, "thin_wall").empty());
+    }
+    SECTION("a part larger than the build volume, either way round on the bed") {
+        CadDocument doc = print_block(30, 20, 10);
+        REQUIRE(doc.recompute());
+        PrintCheck::Options bed;
+        bed.bed = Vec3d(20, 30, 10);
+        CHECK(print_notes(doc, "exceeds_bed", bed).empty());
+        bed.bed = Vec3d(25, 25, 25);
+        CHECK(print_notes(doc, "exceeds_bed", bed).size() == 1);
+    }
+    SECTION("a lying bore wants a teardrop, a standing one does not") {
+        CadDocument doc = print_block(20, 20, 20);
+        doc.add_extrude(doc.add_sketch(SketchShape::Circle, SketchPlane::XY(), 0, 0, 4.0, "Sketch"), 20.0, false, BooleanMode::Cut, "Extrude");
+        REQUIRE(doc.recompute());
+        CHECK(print_notes(doc, "horizontal_hole").empty());
+        const std::vector<json> lying = print_notes(doc, "horizontal_hole", {}, {{"rotate", {90, 0, 0}}});
+        REQUIRE(lying.size() == 1);
+        // the pin is on the bore of the part as it stands, not where the trial turn put it: on the bore's surface
+        const json& at = lying[0].at("at");
+        CHECK_THAT(std::hypot(at.at(0).get<double>(), at.at(1).get<double>()), WithinAbs(4.0, 1e-3));
+    }
+    SECTION("two bodies closer than the clearance") {
+        CadDocument doc = print_block(10, 10, 10);
+        SketchPlane beside = SketchPlane::XY();
+        beside.origin      = Vec3d(10.1, 0, 0);
+        doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, beside, 10, 10, 0, "Sketch"), 10.0, false, BooleanMode::New, "Extrude");
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.bodies.size() == 2);
+        CHECK(print_notes(doc, "tight_pair").size() == 1);
+        PrintCheck::Options loose;
+        loose.clearance = 0.05;
+        CHECK(print_notes(doc, "tight_pair", loose).empty());
     }
 }
 
@@ -7254,6 +7353,273 @@ TEST_CASE("a Diameter quote typed on a circle sized by a radius keeps the radius
     REQUIRE(doc.recompute());
     REQUIRE(doc.features[sk].entities.size() == 1);
     CHECK_THAT(doc.features[sk].entities[0].radius, WithinAbs(4.0, 1e-6));
+}
+
+namespace {
+
+// A block of its own body with a corner at (x, 0, 0) and the sides along the axes.
+void add_print_body(CadDocument& doc, double x, double width, double depth, double height)
+{
+    SketchPlane plane = SketchPlane::XY();
+    plane.origin      = Vec3d(x + width / 2, 0, 0);
+    doc.add_extrude(doc.add_sketch(SketchShape::Rectangle, plane, width, depth, 0, "Sketch"), height, false, BooleanMode::New, "Extrude");
+}
+
+// The notes of one kind over `mesh`, for the kinds read off the mesh alone.
+std::vector<PrintCheck::Note> mesh_notes(const TriangleMesh& mesh, const std::string& kind, const PrintCheck::Options& options = {})
+{
+    CadDocument doc = print_block(10, 10, 10);
+    REQUIRE(doc.recompute());
+    std::vector<PrintCheck::Note> found;
+    for (PrintCheck::Note& note : PrintCheck::notes(doc, 0, mesh, Transform3d::Identity(), options))
+        if (note.kind == kind)
+            found.push_back(std::move(note));
+    return found;
+}
+
+// A text sketch whose one stroke is 0.2 mm wide, under the 0.42 mm line, with its left end at x.
+int add_thin_text(CadDocument& doc, double x, double z)
+{
+    CadFeature text;
+    text.type             = CadFeatureType::Sketch;
+    text.name             = "Text";
+    text.plane            = SketchPlane::XY();
+    text.plane.origin     = Vec3d(0, 0, z);
+    text.text_string      = "I";
+    text.imported_regions = {{{Vec2d(x, -3), Vec2d(x + 0.2, -3), Vec2d(x + 0.2, 3), Vec2d(x, 3)}}};
+    doc.features.push_back(text);
+    return int(doc.features.size()) - 1;
+}
+
+} // namespace
+
+TEST_CASE("the print check measures each warning kind", "[Mcp][CAD]")
+{
+    SECTION("floating_part") {
+        TriangleMesh mesh = make_cube(10, 10, 10), above = make_cube(5, 5, 5);
+        above.translate(20, 0, 8);
+        mesh.merge(above);
+        const auto found = mesh_notes(mesh, "floating_part");
+        REQUIRE(found.size() == 1);
+        CHECK(found[0].warning);
+        CHECK_THAT(*found[0].value, WithinAbs(8.0, 1e-3));
+        CHECK(mesh_notes(make_cube(10, 10, 10), "floating_part").empty());
+    }
+    SECTION("mesh_integrity: a hole and a face turned over") {
+        TriangleMesh open = make_cube(10, 10, 10);
+        open.its.indices.pop_back();
+        const auto hole = mesh_notes(open, "mesh_integrity");
+        REQUIRE(hole.size() == 1);
+        CHECK_THAT(hole[0].text, ContainsSubstring("3 open edges"));
+        TriangleMesh turned = make_cube(10, 10, 10);
+        std::swap(turned.its.indices.back()[0], turned.its.indices.back()[1]);
+        const auto reversed = mesh_notes(turned, "mesh_integrity");
+        REQUIRE(reversed.size() == 1);
+        CHECK_THAT(reversed[0].text, ContainsSubstring("3 reversed faces"));
+        CHECK(mesh_notes(make_cube(10, 10, 10), "mesh_integrity").empty());
+    }
+    SECTION("knife_edge: a 20 degree wedge") {
+        CadDocument doc;
+        doc.add_extrude(doc.add_sketch_entities({line(0, 0, 40, 0), line(40, 0, 40, 14.5588), line(40, 14.5588, 0, 0)}, SketchPlane::XY(), "Sketch"),
+                        10.0, false, BooleanMode::New, "Extrude");
+        REQUIRE(doc.recompute());
+        const std::vector<json> found = print_notes(doc, "knife_edge");
+        REQUIRE(found.size() == 1);
+        CHECK_THAT(found[0].at("value").get<double>(), WithinAbs(20.0, 0.01));
+        CHECK_THAT(found[0].at("limit").get<double>(), WithinAbs(30.0, 1e-9));
+    }
+    SECTION("steep_chamfer: sides 50 degrees from vertical, over a 45 degree limit and within a 60 degree one") {
+        CadDocument doc;
+        doc.add_extrude(doc.add_sketch_entities({line(-5, 0, 5, 0), line(5, 0, 16.917536, 10), line(16.917536, 10, -16.917536, 10),
+                                                 line(-16.917536, 10, -5, 0)},
+                                                SketchPlane::XZ(), "Sketch"),
+                        20.0, false, BooleanMode::New, "Extrude");
+        REQUIRE(doc.recompute());
+        const std::vector<json> found = print_notes(doc, "steep_chamfer");
+        REQUIRE_FALSE(found.empty());
+        CHECK_THAT(found[0].at("value").get<double>(), WithinAbs(50.0, 0.01));
+        CHECK_THAT(found[0].at("limit").get<double>(), WithinAbs(45.0, 1e-9));
+        PrintCheck::Options preset;
+        preset.overhang_angle = 60;
+        CHECK(print_notes(doc, "steep_chamfer", preset).empty());
+        // an angle given to the command judges the notes too
+        CHECK_FALSE(print_notes(doc, "steep_chamfer", preset, {{"overhang_angle", 45}}).empty());
+        // without one the figures are measured at the preset's angle, as the notes are
+        const json at_preset = GUI::Mcp::cad_print_check(doc, json::object(), Transform3d::Identity(), preset);
+        CHECK(at_preset.at("overhang_angle") == 60.0);
+        CHECK_THAT(at_preset.at("overhang_mm2").get<double>(), WithinAbs(0.0, 0.01));
+    }
+    SECTION("bed_adhesion: a small contact, then a narrow one") {
+        CadDocument small = print_block(5, 5, 10);
+        REQUIRE(small.recompute());
+        std::vector<json> found = print_notes(small, "bed_adhesion");
+        REQUIRE(found.size() == 1);
+        CHECK_THAT(found[0].at("value").get<double>(), WithinAbs(25.0, 1e-3));
+        CHECK_THAT(found[0].at("limit").get<double>(), WithinAbs(100.0, 1e-9));
+        CadDocument narrow = print_block(60, 2, 5);
+        REQUIRE(narrow.recompute());
+        found = print_notes(narrow, "bed_adhesion");
+        REQUIRE(found.size() == 1);
+        CHECK_THAT(found[0].at("value").get<double>(), WithinAbs(2.0, 1e-3));
+        CHECK_THAT(found[0].at("limit").get<double>(), WithinAbs(3.0, 1e-9));
+    }
+    SECTION("warp_risk: a large first layer with square corners") {
+        CadDocument doc = print_block(60, 60, 5);
+        REQUIRE(doc.recompute());
+        const std::vector<json> found = print_notes(doc, "warp_risk");
+        REQUIRE(found.size() == 1);
+        CHECK_THAT(found[0].at("value").get<double>(), WithinAbs(60.0, 1e-3));
+        CadDocument little = print_block(40, 40, 5);
+        REQUIRE(little.recompute());
+        CHECK(print_notes(little, "warp_risk").empty());
+    }
+    SECTION("thin_text: on the body that is built from it, and on no other") {
+        CadDocument doc;
+        add_print_body(doc, 0, 20, 20, 5);
+        add_print_body(doc, 15, 20, 20, 5);   // overlaps the first, for the union below
+        doc.add_extrude(add_thin_text(doc, 10, 5), 1.0, false, BooleanMode::Add, "Raised");
+        doc.features.back().target_body = 0;
+        add_thin_text(doc, 30, 5);   // nothing extrudes it
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.bodies.size() == 2);
+        const auto count = [&doc](int body) {
+            const json reply = GUI::Mcp::cad_print_check(doc, {{"body", body}});
+            return std::count_if(reply.at("notes").begin(), reply.at("notes").end(), [](const json& n) { return n.at("kind") == "thin_text"; });
+        };
+        CHECK(count(0) == 1);
+        CHECK(count(1) == 0);
+        // a union takes the text with it
+        doc.add_boolean(BooleanMode::Add, 1, 0, false, 0.0, -1, -1, "Union");
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.bodies.size() == 1);
+        CHECK(count(0) == 1);
+    }
+    SECTION("tight_pair: bodies that touch, by their numbers and names") {
+        CadDocument doc;
+        add_print_body(doc, 0, 10, 10, 10);
+        add_print_body(doc, 10, 10, 10, 10);
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.bodies.size() == 2);
+        const std::vector<json> found = print_notes(doc, "tight_pair");
+        REQUIRE(found.size() == 1);
+        CHECK_THAT(found[0].at("value").get<double>(), WithinAbs(0.0, 1e-6));
+        CHECK_THAT(found[0].at("text").get<std::string>(), ContainsSubstring("Body 1 (Extrude) and Body 2 (Extrude) touch"));
+    }
+}
+
+TEST_CASE("the print check takes its limits from the presets, and its kinds are documented", "[Mcp][CAD]")
+{
+    DynamicPrintConfig config;
+    config.set_key_value("max_bridge_length", new ConfigOptionFloat(12));
+    config.set_key_value("support_threshold_angle", new ConfigOptionInt(30));
+    PrintCheck::Options options = PrintCheck::options(config);
+    CHECK(options.bridge_max == 12.0);
+    CHECK(options.overhang_angle == 60.0);
+    config.set_key_value("support_threshold_angle", new ConfigOptionInt(0));   // by overlap: no angle to take
+    CHECK(PrintCheck::options(config).overhang_angle == 45.0);
+
+    const GUI::CommandCatalog catalog = cad_catalog();
+    const std::string&        text    = command_of(catalog, "body_print_check").description;
+    for (const PrintCheck::Kind& kind : PrintCheck::kinds()) {
+        INFO(kind.name);
+        CHECK_THAT(text, ContainsSubstring(kind.name));
+    }
+}
+
+namespace {
+
+// What DesignPanel gives the check, over a document of its own.
+struct PrintPanel
+{
+    CadDocument                        doc;
+    std::vector<Transform3d>           placements;
+    std::vector<bool>                  visible;
+    std::vector<std::function<void()>> pending;
+    GUI::DesignPrintNotesOverlay       overlay;
+    GUI::DesignPrintCheck              check{overlay, {[this] { return GUI::DesignPrintCheck::Bodies{doc, doc.display_body_meshes, placements, visible}; },
+                                                       [] { return PrintCheck::Options(); }, [](GUI::DesignPrintCheck::Report, const wxString&) {}, [] {},
+                                                       [this](std::function<void()> run) { pending.push_back(std::move(run)); }}};
+
+    // The bodies were fed to the view again, and the event loop turned.
+    void feed()
+    {
+        check.follow();
+        for (const auto& run : std::exchange(pending, {}))
+            run();
+    }
+    int find(const std::string& kind) const
+    {
+        for (int i = 0; i < int(overlay.entries().size()); ++i)
+            if (overlay.entries()[i].note.kind == kind)
+                return i;
+        return -1;
+    }
+};
+
+} // namespace
+
+TEST_CASE("the print check stays on its body, with what was dismissed", "[Mcp][CAD]")
+{
+    PrintPanel panel;
+    add_print_body(panel.doc, 0, 20, 20, 10);
+    add_print_body(panel.doc, 40, 30, 0.6, 10);
+    add_print_body(panel.doc, 90, 20, 20, 10);
+    REQUIRE(panel.doc.recompute());
+    REQUIRE(panel.doc.bodies.size() == 3);
+
+    SECTION("a delete and an undo that renumber the bodies") {
+        REQUIRE(panel.check.show(1));
+        REQUIRE(panel.find("thin_wall") >= 0);
+        panel.doc.checkpoint();
+        REQUIRE(panel.doc.remove_feature(0));
+        REQUIRE(panel.doc.bodies.size() == 2);
+        panel.feed();
+        CHECK(panel.check.body() == 0);
+        CHECK(panel.find("thin_wall") >= 0);
+        REQUIRE(panel.doc.undo());
+        panel.feed();
+        CHECK(panel.check.body() == 1);
+        CHECK(panel.find("thin_wall") >= 0);
+    }
+    SECTION("the checked body deleted") {
+        REQUIRE(panel.check.show(1));
+        REQUIRE(panel.doc.remove_feature(2));   // the second body's sketch, and its extrude with it
+        REQUIRE(panel.doc.bodies.size() == 2);
+        panel.feed();
+        CHECK(panel.check.body() == -1);
+        CHECK(panel.overlay.entries().empty());
+    }
+    SECTION("dismissed and resolved notes stay so through an edit of another body and a move of this one") {
+        REQUIRE(panel.check.show(0));
+        const int edge = panel.find("vertical_edge"), foot = panel.find("elephant_foot");
+        REQUIRE(edge >= 0);
+        REQUIRE(foot >= 0);
+        panel.overlay.dismiss(edge);
+        panel.overlay.set_resolved(foot, true);
+        panel.doc.features.back().distance = 12;   // the third body
+        REQUIRE(panel.doc.recompute());
+        panel.feed();
+        CHECK_FALSE(panel.overlay.entries()[panel.find("vertical_edge")].open);
+        CHECK(panel.overlay.entries()[panel.find("elephant_foot")].resolved);
+        panel.placements.assign(3, Transform3d::Identity());
+        panel.placements[0].translate(Vec3d(0, 50, 0));
+        panel.doc.display_body_meshes[0].translate(0, 50, 0);   // as the panel's placed meshes are
+        panel.feed();
+        CHECK_FALSE(panel.overlay.entries()[panel.find("vertical_edge")].open);
+        CHECK(panel.overlay.entries()[panel.find("elephant_foot")].resolved);
+        // asked for again, everything shows
+        REQUIRE(panel.check.show(0));
+        CHECK(panel.overlay.entries()[panel.find("vertical_edge")].open);
+    }
+    SECTION("a kind dismissed as a whole stays dismissed where it comes back elsewhere") {
+        REQUIRE(panel.check.show(0));
+        panel.overlay.dismiss_kind(panel.find("vertical_edge"));
+        panel.doc.features[1].distance = 15;   // the checked body: its pins move
+        REQUIRE(panel.doc.recompute());
+        panel.feed();
+        REQUIRE(panel.find("vertical_edge") >= 0);
+        CHECK_FALSE(panel.overlay.entries()[panel.find("vertical_edge")].open);
+    }
 }
 
 TEST_CASE("a body is paired by its maker when a deletion moves the feature indices", "[Mcp][CAD]")

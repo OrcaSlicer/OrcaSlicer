@@ -2,7 +2,7 @@
  "commands": [
   {
    "completion": "immediate",
-   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`, `design_sheet_rule`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`, `sketch_name_dimension`, `sketch_split`, `sketch_set_grid_snap`, `sketch_show_dimension_names`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`, `construct_curve_3d`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`, `body_print_check`, `design_show_dimensions`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
+   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`, `design_sheet_rule`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`, `sketch_name_dimension`, `sketch_split`, `sketch_set_grid_snap`, `sketch_show_dimension_names`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`, `construct_curve_3d`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`, `body_print_check`, `design_show_dimensions`, `design_show_print_check`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
    "destructive": false,
    "group": "Tools and actions",
    "guard": "inspect",
@@ -19294,7 +19294,7 @@
   },
   {
    "completion": "immediate",
-   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
+   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings, notes. notes lists what would print badly, each {kind, severity (warning or suggestion), text}, at (a point on the body) where it has a place and, where something was measured, value and limit: in mm, unless the kind says otherwise. Kinds, warnings: long_bridge (span, bridge limit), horizontal_hole (diameter), warp_risk (footprint, limit), mesh_integrity, knife_edge (wedge and limit in degrees), floating_part (gap), bed_adhesion (narrowest side or, in mm2, contact area), steep_chamfer (lean from vertical and limit, degrees), thin_wall (thickness, two line widths), thin_text (glyph area lost and limit, %), tight_pair (gap, clearance), exceeds_bed (the side that does not fit, the bed's). Suggestions: sacrificial_layer (span, bridge limit), small_overhang (span, limit), orientation, elephant_foot, shelf_underside, vertical_edge, inside_vertical_edge, base_corner, slender_peg (diameter), curve_axis (degrees from Z), fillet_from_below. They are judged with the line width, bridge length, support threshold angle, elephant foot compensation and build volume of the presets in force. design_show_print_check pins them on the body.",
    "destructive": false,
    "examples": [
     {
@@ -19335,11 +19335,14 @@
       "type": "integer"
      },
      "overhang_angle": {
-      "default": 45,
-      "description": "from vertical (deg)",
+      "default": null,
+      "description": "from vertical, for the overhang figures and the notes; without it, the print preset's support threshold angle (deg)",
       "exclusiveMinimum": 0,
       "maximum": 90,
-      "type": "number"
+      "type": [
+       "number",
+       "null"
+      ]
      },
      "rotate": {
       "default": null,
@@ -19417,6 +19420,71 @@
    "operations": [],
    "read_only": false,
    "title": "Show dimensions"
+  },
+  {
+   "completion": "immediate",
+   "description": "Pin the print check's notes on a body in the Design tab, or close them. The notes body_print_check gives for the body as it lies, judged with the presets in force, drawn on it with the faces concerned tinted, and listed in a corner of the view. They follow the design's edits and close when the body is deleted or hidden. It changes no document and no history. Showing them where there is no such body on show is refused (precondition). `show` left out is true. Reply: shown, body.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "distance": 5,
+        "height": 20,
+        "width": 20
+       },
+       "tool": "solid_extrude"
+      },
+      {
+       "args": {
+        "show": true
+       },
+       "tool": "design_show_print_check"
+      },
+      {
+       "args": {
+        "show": false
+       },
+       "tool": "design_show_print_check"
+      }
+     ],
+     "title": "A plate's notes shown, then closed"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Inspect",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "body": {
+      "default": 0,
+      "description": "body index (design_describe)",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "show": {
+      "default": true,
+      "description": "pin the notes, or close them",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "key": "design_show_print_check",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Show print check"
   },
   {
    "completion": "immediate",

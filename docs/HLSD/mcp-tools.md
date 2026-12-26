@@ -1323,7 +1323,8 @@ every argument, its default and its range are in the command's schema.
 | `body_describe` | A body's faces and edges, with ids, kinds and geometry, filtered and paged; its vertices on request | `body`; filters by kind, direction, extreme and convexity; `adjacency`; `vertices`; `before`: a feature, for the body as it stood just before it |
 | `body_mass_properties` | Volume, surface area, centre of mass, inertia | `body` |
 | `design_show_dimensions` | Draw the dimensions of the selected body over the viewport, or hide them | `show` |
-| `body_print_check` | Whether a body prints as it stands: bed contact, overhang area and levels, with an optional trial turn | `body`, `overhang_angle`, `rotate` |
+| `body_print_check` | Whether a body prints as it stands: bed contact, overhang area and levels, with notes on what would print badly and an optional trial turn | `body`, `overhang_angle`, `rotate` |
+| `design_show_print_check` | Pin the print check's notes on a body over the viewport, or close them | `body`, `show` |
 | `body_section` | The cross-section of a body at a base plane through the world origin, as contours | `body`, `plane`, `offset` |
 | `body_compare` | Compare a body with another body or a STEP file: volume, bounding box, centroid, surface deviation | `body`, `reference` |
 

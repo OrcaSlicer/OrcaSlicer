@@ -39,6 +39,7 @@
 //   objects; one Prepare undo takes the commit back;
 // - no_silent_form: an entry with no silent form called as one (run_design_tool() called directly).
 
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/Point.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -393,10 +394,13 @@ nlohmann::json cad_measure(const CadDocument& doc, const nlohmann::json& params)
 
 // body_print_check's reply for body params.body of `doc`: a read-only report of the body's mesh as a printable
 // part, its height and footprint, the area flat on the bed, the area of the down-facing faces that overhang by
-// more than params.overhang_angle (default 45) degrees from vertical and the levels that area gathers on;
-// `placement` is where the body is shown (body_place); params.rotate ([rx, ry, rz], degrees) then turns the copy
-// about its bounding-box centre. The document is not changed. Throws std::runtime_error.
-nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params, const Transform3d& placement = Transform3d::Identity());
+// more than params.overhang_angle (default: options.overhang_angle) degrees from vertical and the levels that area
+// gathers on; `placement` is where the body is shown (body_place); params.rotate ([rx, ry, rz], degrees) then turns the copy
+// about its bounding-box centre. "notes" lists what would print badly (PrintCheck::notes with `options`, at the
+// same angle), each {kind, severity, text}, value and limit where something
+// was measured and, where it has a place, at: a point on the body as placed. The document is not changed. Throws std::runtime_error.
+nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params, const Transform3d& placement = Transform3d::Identity(),
+                               const PrintCheck::Options& options = {});
 
 // A boolean argument of a command: params[name] when given (anything but true or false is refused with
 // std::runtime_error), else `fallback`. The view commands (design_show_dimensions, sketch_show_dimension_names) take one.

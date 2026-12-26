@@ -36,6 +36,8 @@
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "libslic3r/CAD/Quotes.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
+#include "slic3r/GUI/CAD/DesignPrintCheck.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstdlib>
 #include <exception>
@@ -3279,6 +3281,8 @@ DesignPanel::DesignPanel(wxWindow* parent)
         up->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_move_feature(-1); });
         auto* down = sidebar_icon_btn(m_tree_box, "design_movedown", _L("Move down"));
         down->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_move_feature(+1); });
+        auto* check = sidebar_icon_btn(m_tree_box, "info", _L("Print check: pin on the selected body what would print badly"));
+        check->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_print_check(); });
         m_btn_interfere = sidebar_icon_btn(m_tree_box, "color_palette", _L("Check interference — find overlapping bodies"));
         m_btn_interfere->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_check_interference(); });
         const int gap = FromDIP(SidebarProps::ElementSpacing());
@@ -3290,6 +3294,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                   0, wxALIGN_CENTER_VERTICAL);
         trow->AddSpacer(8);
         trow->Add(m_btn_interfere, 0, wxALIGN_CENTER_VERTICAL);
+        trow->Add(check, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
         // trow IS the header sizer — already added to root above the tree.
     }
 
@@ -6269,6 +6274,45 @@ void DesignPanel::on_mass_properties()
                                                       name, mp.volume, mp.surface_area));
 }
 
+PrintCheck::Options DesignPanel::mcp_print_check_options() const { return PrintCheck::options(wxGetApp().preset_bundle->full_config()); }
+
+void DesignPanel::on_print_check()
+{
+    const int body = m_sel_solid_body >= 0 && m_sel_solid_body < int(m_doc.bodies.size()) ? m_sel_solid_body : int(m_doc.bodies.size()) - 1;
+    std::string why;
+    if (!mcp_show_print_check(true, body, why))
+        set_status(StatusKind::Info, _L("Select a body to check it for printing"));
+}
+
+bool DesignPanel::mcp_show_print_check(bool show, int body, std::string& why)
+{
+    why.clear();
+    if (!m_viewport) { why = "the Design tab has no view"; return false; }
+    if (!show) {
+        if (m_print_check) m_print_check->close();
+        return true;
+    }
+    if (!m_print_check) {
+        DesignPrintCheck::Owner owner;
+        owner.bodies  = [this] { return DesignPrintCheck::Bodies{m_doc, m_disp_body_meshes, m_body_xform, m_body_visible}; };
+        owner.options = [this] { return mcp_print_check_options(); };
+        owner.report  = [this](DesignPrintCheck::Report report, const wxString& text) {
+            using Report = DesignPrintCheck::Report;
+            set_status(report == Report::Error   ? StatusKind::Error :
+                       report == Report::Warning ? StatusKind::Warning :
+                       report == Report::Ok      ? StatusKind::Ok : StatusKind::Info, text);
+        };
+        owner.repaint = [this] { m_viewport->repaint_print_notes(); };
+        owner.later   = [this](std::function<void()> run) { CallAfter(std::move(run)); };
+        m_print_check = std::make_unique<DesignPrintCheck>(m_viewport->print_notes(), std::move(owner));
+    }
+    if (!m_print_check->show(body)) {
+        why = "there is no body on show to check";
+        return false;
+    }
+    return true;
+}
+
 // The rows are only the SHEET bodies, so a row index is NOT a body index — with a solid at 0
 // and a sheet at 1 the single row is row 0 but body 1. Every caller must therefore read the
 // real body index out of the client data (3-arg Append; the 2-arg form takes a bitmap), never
@@ -8124,6 +8168,7 @@ void DesignPanel::feed_bodies()
     if (m_viewport == nullptr) return;
     rebuild_disp_meshes();
     m_viewport->set_bodies(&m_disp_body_meshes, m_body_visible);
+    if (m_print_check) m_print_check->follow();
     // A new topology may renumber faces, so the feature's faces are found again; until then the
     // viewport drops those on a body whose shape has changed.
     if (m_hl_generation != m_doc.topo_generation)

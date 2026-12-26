@@ -10,6 +10,7 @@
     "test_cad_grid_snap": {"path": "test_cad_grid_snap.py"},
     "test_cad_named_dimensions": {"path": "test_cad_named_dimensions.py"},
     "test_cad_print_check": {"path": "test_cad_print_check.py"},
+    "test_cad_print_notes": {"path": "test_cad_print_notes.py"},
     "test_cad_replays": {"path": "test_cad_replays.py"},
     "test_cad_sheet_metal": {"path": "test_cad_sheet_metal.py"},
     "test_cad_sketch_split": {"path": "test_cad_sketch_split.py"},

@@ -1,4 +1,5 @@
 #include "slic3r/GUI/CAD/DesignQuotes.hpp"
+#include "slic3r/GUI/CAD/DesignOverlayDraw.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "libslic3r/format.hpp"
 #include <libslic3r/CAD/Quotes.hpp>
@@ -21,43 +22,11 @@
 
 namespace Slic3r { namespace GUI {
 
+using namespace OverlayDraw;
+
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-
-// World to canvas pixels, refusing a point behind the eye (it would come back mirrored).
-struct Projector {
-    Eigen::Matrix4d     to_clip;
-    std::array<int, 4>  vp;
-    Vec3d               eye;
-
-    explicit Projector(const Camera& cam)
-        : to_clip(cam.get_projection_matrix().matrix() * cam.get_view_matrix().matrix()), vp(cam.get_viewport()), eye(cam.get_position()) {}
-
-    bool operator()(const Vec3d& w, ImVec2& out) const
-    {
-        const Eigen::Vector4d clip = to_clip * w.homogeneous();
-        if (clip.w() <= 1e-9) return false;
-        const Vec3d ndc = clip.head<3>() / clip.w();
-        out = ImVec2(float(vp[0] + (ndc.x() * 0.5 + 0.5) * vp[2]), float(vp[1] + (1.0 - (ndc.y() * 0.5 + 0.5)) * vp[3]));
-        return true;
-    }
-};
-
-ImVec2 operator+(ImVec2 a, ImVec2 b) { return ImVec2(a.x + b.x, a.y + b.y); }
-ImVec2 operator-(ImVec2 a, ImVec2 b) { return ImVec2(a.x - b.x, a.y - b.y); }
-ImVec2 operator*(ImVec2 a, float k) { return ImVec2(a.x * k, a.y * k); }
-float  len(ImVec2 a) { return std::sqrt(a.x * a.x + a.y * a.y); }
-ImVec2 unit(ImVec2 a) { const float l = len(a); return l > 1e-6f ? a * (1.f / l) : ImVec2(1.f, 0.f); }
-ImVec2 perp(ImVec2 a) { return ImVec2(-a.y, a.x); }
-
-struct Style {
-    ImU32 line, text, chip, chip_hot, edge;
-    float em, thin;
-};
-
-struct Rect { ImVec2 lo, hi; };
-bool overlaps(const Rect& a, const Rect& b) { return a.lo.x < b.hi.x && b.lo.x < a.hi.x && a.lo.y < b.hi.y && b.lo.y < a.hi.y; }
 
 // A filled arrowhead whose tip is at `tip`, the shaft behind it along -dir.
 void arrow(ImDrawList* dl, ImVec2 tip, ImVec2 dir, const Style& s)
@@ -74,27 +43,6 @@ void dim_line(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Style& s)
     dl->AddLine(p0, p1, s.line, s.thin);
     arrow(dl, p0, d * -1.f, s);
     arrow(dl, p1, d, s);
-}
-
-// The number, set in a break of the line, nudged down until it clears the numbers already placed. Returns the box it took.
-Rect place_text(ImDrawList* dl, const std::string& text, ImVec2 at, std::vector<Rect>& taken, const Style& s, bool hot, bool dim_chip = true)
-{
-    const ImVec2 ts  = ImGui::CalcTextSize(text.c_str());
-    const ImVec2 pad(5.f * s.em, 2.f * s.em);
-    Rect r{at - ts * 0.5f - pad, at + ts * 0.5f + pad};
-    for (int tries = 0; tries < 8; ++tries) {
-        bool clash = false;
-        for (const Rect& o : taken) if (overlaps(r, o)) { clash = true; break; }
-        if (!clash) break;
-        const float dy = (r.hi.y - r.lo.y) + 2.f * s.em;
-        r.lo.y += dy;
-        r.hi.y += dy;
-    }
-    taken.push_back(r);
-    dl->AddRectFilled(r.lo, r.hi, hot ? s.chip_hot : s.chip, 3.f * s.em);
-    if (dim_chip) dl->AddRect(r.lo, r.hi, s.edge, 3.f * s.em, ImDrawCornerFlags_All, s.thin);
-    dl->AddText(r.lo + pad, s.text, text.c_str());
-    return r;
 }
 
 } // namespace
