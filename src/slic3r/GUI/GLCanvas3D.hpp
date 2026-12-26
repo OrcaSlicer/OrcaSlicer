@@ -714,7 +714,8 @@ public:
     enum ECursorType : unsigned char
     {
         Standard,
-        Cross
+        Cross,
+        Hidden
     };
 
     // Totals since the canvas was made, unlike the rates for the last second in RenderStats.
