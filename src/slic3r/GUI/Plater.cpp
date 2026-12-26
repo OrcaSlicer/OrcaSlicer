@@ -1354,10 +1354,12 @@ struct DynamicFilamentList : DynamicList
     // resolution (see ConfigManipulation::update_print_fff_config), so their dropdowns list
     // physical slots only; the per-feature *_filament_id keys keep every slot. BBS uses one
     // physical-only list for all of its keys.
-    explicit DynamicFilamentList(bool physical_only = false) : physical_only(physical_only) {}
+    explicit DynamicFilamentList(bool physical_only = false, const char *default_label = L("Default"))
+        : physical_only(physical_only), default_label(default_label) {}
     bool physical_only;
+    const char *default_label;
     std::vector<std::pair<wxString, wxBitmap *>> items;
-    std::vector<int> slot_map{0}; // combo index -> 1-based filament slot; slot_map[0] = 0 is "Default"
+    std::vector<int> slot_map{0}; // combo index -> 1-based filament slot; slot_map[0] = 0 is default_label
 
     void apply_on(Choice *c) override
     {
@@ -1374,7 +1376,7 @@ struct DynamicFilamentList : DynamicList
         // still listed and sends a vanished slot to the fallback below.
         int old_slot = old_index >= 0 && old_index < int(slot_map.size()) ? slot_map[old_index] : -1;
         cb->Clear();
-        cb->Append(_L("Default"));
+        cb->Append(_(default_label));
         for (auto i : items) {
             cb->Append(i.first, i.second ? *i.second : wxNullBitmap);
         }
@@ -1434,6 +1436,7 @@ struct DynamicFilamentList : DynamicList
 
 static DynamicFilamentList dynamic_filament_list;                // every slot, mixed included (per-feature *_filament_id keys)
 static DynamicFilamentList dynamic_physical_filament_list(true); // physical slots only (support_*, brim_filament_id, wipe_tower_filament)
+static DynamicFilamentList dynamic_paint_base_filament_list(true, L("Follow object"));
 
 class AMSCountPopupWindow : public PopupWindow
 {
@@ -2893,6 +2896,7 @@ Sidebar::Sidebar(Plater *parent)
         Choice::register_dynamic_list(key, &dynamic_filament_list);
     Choice::register_dynamic_list("brim_filament_id", &dynamic_physical_filament_list);
     Choice::register_dynamic_list("wipe_tower_filament", &dynamic_physical_filament_list);
+    Choice::register_dynamic_list("mmu_segmented_region_base_filament", &dynamic_paint_base_filament_list);
 
     p->scrolled = new wxPanel(this);
     //    p->scrolled->SetScrollbars(0, 100, 1, 2); // ys_DELETE_after_testing. pixelsPerUnitY = 100
@@ -6986,6 +6990,7 @@ void Sidebar::update_dynamic_filament_list()
 {
     dynamic_filament_list.update();
     dynamic_physical_filament_list.update();
+    dynamic_paint_base_filament_list.update();
 }
 
 PlaterPresetComboBox* Sidebar::printer_combox()
@@ -22848,7 +22853,7 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
     sidebar().obj_list()->update_objects_list_filament_column_when_delete_filament(filament_id, num_filaments, replace_filament_id);
 
     // update global support and brim filament
-    static const char *keys[] = {"support_filament", "support_interface_filament", "brim_filament_id"};
+    static const char *keys[] = {"support_filament", "support_interface_filament", "brim_filament_id", "mmu_segmented_region_base_filament"};
     for (auto key : keys)
         if (p->config->has(key)) {
             if(p->config->opt_int(key) == filament_id + 1)

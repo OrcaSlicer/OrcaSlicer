@@ -1321,7 +1321,7 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
         if (PrintObject::has_support_material(object_config))
             append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
-        if (append_painted_everywhere_extruders(object_config, *model_object, extruders))
+        if (append_painted_everywhere_extruders(object_config, *model_object, num_extruders, extruders))
             continue;
         std::vector<const ModelVolume*> modifiers;
         std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_region_modifier(); });
@@ -2234,6 +2234,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 if (used_facet_states[state_idx])
                     painting_extruders.emplace_back(state_idx);
             }
+            // Ensure an explicit Paint base filament override also gets PaintedRegion entries even if not painted on any facet.
+            const PrintObjectConfig &po_cfg = print_object.config();
+            if (!po_cfg.interlocking_beam.value && po_cfg.mmu_segmented_region_depth_percent.value < 100. &&
+                po_cfg.mmu_segmented_region_base_filament.value > 0 &&
+                po_cfg.mmu_segmented_region_base_filament.value <= int(num_extruders)) {
+                const unsigned int base_ext = static_cast<unsigned int>(po_cfg.mmu_segmented_region_base_filament.value);
+                if (std::find(painting_extruders.begin(), painting_extruders.end(), base_ext) == painting_extruders.end()) {
+                    painting_extruders.emplace_back(base_ext);
+                    std::sort(painting_extruders.begin(), painting_extruders.end());
+                }
+            }
         }
         if (model_object_status.print_object_regions_status == ModelObjectStatus::PrintObjectRegionsStatus::Valid) {
             // Verify that the trafo for regions & volume bounding boxes thus for regions is still applicable.
@@ -2267,6 +2278,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                     invalidate();
                     model_object_status.print_object_regions_status = ModelObjectStatus::PrintObjectRegionsStatus::PartiallyValid;
                     print_regions_reshuffled = true;
+                } else if (!painting_extruders.empty() && !print_object_regions->layer_ranges.empty()) {
+                    const auto &pr = print_object_regions->layer_ranges.front().painted_regions;
+                    for (unsigned int peid : painting_extruders) {
+                        const bool has_peid = std::any_of(pr.begin(), pr.end(), [peid](const auto &r) { return r.extruder_id == peid; });
+                        if (!has_peid) {
+                            invalidate();
+                            model_object_status.print_object_regions_status = ModelObjectStatus::PrintObjectRegionsStatus::PartiallyValid;
+                            print_regions_reshuffled = true;
+                            break;
+                        }
+                    }
                 }
                 // Regions are valid, just keep them.
             } else {

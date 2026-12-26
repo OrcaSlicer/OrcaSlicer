@@ -47,12 +47,29 @@ struct ModelVolumeFacetsInfo {
     const bool              replace_default_extruder;
 };
 
+struct SegmentationDepthParams {
+    // Legacy absolute max width in mm (0 disables). Used only when depth_percent >= 100.
+    float max_width          = 0.f;
+    // Legacy alternating-layer interlocking depth in mm (0 disables). Used only when depth_percent >= 100.
+    float interlocking_depth = 0.f;
+    // Percentage of local inscribed radius via 2D Voronoi MAT (0..100). 100 reaches the center.
+    float depth_percent      = 100.f;
+    // Minimum number of wall lines across a painted side strip (normalized to an even integer in [2, 100]).
+    int   min_walls          = 2;
+    // Enable shape-adaptive bidirectional Z-axis smoothing (capped at 32 layers).
+    bool  smooth_transition  = true;
+    // Explicit base filament override (0 = follow object's own filament; 1..N = 1-based filament slot).
+    int   base_filament      = 0;
+};
+
+// Normalizes Paint minimum wall lines to an even integer in [2, 100].
+int normalize_min_paint_walls(int min_walls);
+
 // Returns segmentation based on painting in segmentation gizmos.
 std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject                                               &print_object,
                                                               const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
                                                               size_t                                                           num_facets_states,
-                                                              float                                                            segmentation_max_width,
-                                                              float                                                            segmentation_interlocking_depth,
+                                                              const SegmentationDepthParams                                   &depth_params,
                                                               bool                                                             segmentation_interlocking_beam,
                                                               IncludeTopAndBottomLayers                                        include_top_and_bottom_layers,
                                                               const std::function<void()>                                     &throw_on_cancel_callback);

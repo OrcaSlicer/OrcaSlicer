@@ -1405,6 +1405,7 @@ void SpinCtrl::BUILD() {
     temp->SetSize(size);
     temp->SetLabel(_L(m_opt.sidetext));
     temp->SetRange(min_val, max_val);
+    temp->SetStep(m_opt.step);
     temp->SetValue(default_value);
     m_combine_side_text = true;
 #ifdef __WXGTK3__

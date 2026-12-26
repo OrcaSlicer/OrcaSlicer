@@ -647,6 +647,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "enable_arc_fitting"
             || opt_key == "print_order"
             || opt_key == "wall_sequence") {
+            if (opt_key == "initial_layer_line_width") {
+                for (PrintObject *object : m_objects)
+                    if (object->is_mm_painted() && object->config().mmu_segmented_region_depth_percent.value < 100.)
+                        invalidated |= object->invalidate_step(posSlice);
+            }
             osteps.emplace_back(posPerimeters);
             osteps.emplace_back(posEstimateCurledExtrusions);
             osteps.emplace_back(posInfill);
@@ -721,8 +726,16 @@ std::vector<unsigned int> Print::object_extruders() const
 		for (const PrintRegion &region : object->all_regions())
         	region.collect_object_printing_extruders(*this, extruders);
 
-    for (const PrintObject* object : m_objects)
+    for (const PrintObject* object : m_objects) {
         append_model_object_extruders(*object->model_object(), extruders);
+        const PrintObjectConfig &cfg = object->config();
+        if (!cfg.interlocking_beam.value && cfg.mmu_segmented_region_depth_percent.value < 100. &&
+            cfg.mmu_segmented_region_base_filament.value > 0 && object->is_mm_painted()) {
+            const size_t base_idx = size_t(cfg.mmu_segmented_region_base_filament.value - 1);
+            if (base_idx < m_config.filament_diameter.size())
+                extruders.push_back(static_cast<unsigned int>(base_idx));
+        }
+    }
     sort_remove_duplicates(extruders);
     return extruders;
 }
@@ -2207,13 +2220,16 @@ bool Print::wipe_tower_certain_before_slicing() const
     return extruders.size() > 1;
 }
 
-// Painted all over, the object prints only its painted filaments, unless the segmented region
+// Painted all over, the object prints only its painted filaments, unless legacy segmented region
 // max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
-// Beam interlocking turns that band off.
-bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders)
+// Percentage paint depth omits hidden base cores on fully painted islands, and beam interlocking turns
+// band cutting off.
+bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, size_t num_extruders, std::vector<unsigned int> &extruders)
 {
+    const bool legacy_max_width_active    = config.mmu_segmented_region_depth_percent.value >= 100. && config.mmu_segmented_region_max_width.value > 0.;
+    const bool legacy_interlocking_active = config.mmu_segmented_region_depth_percent.value >= 100. && config.mmu_segmented_region_interlocking_depth.value > 0.;
     if (! ((config.interlocking_beam.value ||
-            (config.mmu_segmented_region_max_width.value == 0. && config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
+            (!legacy_max_width_active && !legacy_interlocking_active)) &&
            std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
                return !volume->is_model_part() || volume->is_mm_painted_everywhere();
            })))
@@ -2222,6 +2238,10 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
         if (volume->is_model_part())
             for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
                 extruders.push_back(static_cast<unsigned int>(filament_id));
+    if (!config.interlocking_beam.value && config.mmu_segmented_region_depth_percent.value < 100. &&
+        config.mmu_segmented_region_base_filament.value > 0 &&
+        size_t(config.mmu_segmented_region_base_filament.value) <= num_extruders)
+        extruders.push_back(static_cast<unsigned int>(config.mmu_segmented_region_base_filament.value - 1));
     return true;
 }
 
@@ -2680,7 +2700,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         const auto &is_mixed = m_config.filament_is_mixed.values;
         if (m_config.spiral_mode) for (const PrintObject *object : m_objects) {
             std::vector<unsigned int> used_filament_ids;
-            if (! append_painted_everywhere_extruders(object->config(), *object->model_object(), used_filament_ids))
+            if (! append_painted_everywhere_extruders(object->config(), *object->model_object(), m_config.filament_diameter.size(), used_filament_ids))
                 used_filament_ids = object->object_extruders();
             sort_remove_duplicates(used_filament_ids);
             if (used_filament_ids.size() > 1 ||

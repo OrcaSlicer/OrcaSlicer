@@ -2603,6 +2603,8 @@ public:
     // By setting min=0, only nonnegative input is allowed.
     float                               min = -FLT_MAX;
     float                               max =  FLT_MAX;
+    // Increment step for integer spin controls.
+    int                                 step = 1;
     bool                                is_value_valid(const double value, const int max_precision = 4) const;
     // To check if it's not a typo and a % is missing
     double                              max_literal = 1;
