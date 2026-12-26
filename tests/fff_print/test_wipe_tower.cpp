@@ -582,10 +582,11 @@ TEST_CASE("The wipe tower sets Klipper's acceleration and accel_to_decel on one 
 
 TEST_CASE("A Type 2 tower extrudes at the default or first layer acceleration", "[WipeTower]")
 {
-    // Every acceleration a tower move could inherit differs from the two it should print at: the
-    // travel to the tower (one ACCEL on Klipper) and the walls printed right before the toolchange
-    // (Marlin 2 keeps the print acceleration apart from the travel one). The machine limits sit
-    // above all of them, since Klipper also caps ACCEL at the X and Y limits.
+    // The accelerations a tower move would otherwise inherit differ from the two it should print at:
+    // the travel to the tower (one ACCEL on Klipper), the walls printed right before the toolchange
+    // (Marlin 2 keeps the print acceleration apart from the travel one) and the one the toolchange
+    // G-code sets. The machine limits sit above all of them, since Klipper also caps ACCEL at the X
+    // and Y limits.
     const std::string flavor      = GENERATE("klipper", "marlin2");
     // A toolchanger that doesn't ram changes tools in place, then travels into the tower through
     // the opening the skip points leave in its wall.
@@ -610,7 +611,7 @@ TEST_CASE("A Type 2 tower extrudes at the default or first layer acceleration", 
                                     { "outer_wall_acceleration", "2000" }, { "inner_wall_acceleration", "2000" },
                                     { "machine_max_acceleration_extruding", "20000,20000" },
                                     { "machine_max_acceleration_x", "20000,20000" }, { "machine_max_acceleration_y", "20000,20000" },
-                                    { "machine_max_acceleration_travel", "20000,20000" } });
+                                    { "change_filament_gcode", flavor == "klipper" ? "SET_VELOCITY_LIMIT ACCEL=7000" : "M204 P7000" } });
     const std::string gcode = slice_with_prime_tower(config);
 
     const std::string &layer_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change, false);
@@ -631,7 +632,7 @@ TEST_CASE("A Type 2 tower extrudes at the default or first layer acceleration", 
             ++layers;
         else if (raw.rfind(role_tag, 0) == 0)
             in_tower = raw == tower_tag;
-        else if (line.cmd_is("M204") && (line.has_value('P', value) || line.has_value('S', value)))
+        else if (line.cmd_is("M204") && line.has_value('P', value))
             acceleration = (unsigned int) value;
         else if (line.cmd_is("SET_VELOCITY_LIMIT") && klipper_at != std::string::npos)
             acceleration = (unsigned int) std::stoul(raw.substr(klipper_at + klipper_accel.size()));

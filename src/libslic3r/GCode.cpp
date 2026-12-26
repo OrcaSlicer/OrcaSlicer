@@ -1831,8 +1831,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
         // WipeTower2 emits no acceleration, so the tower would print at whatever the travel to it or
         // the last object extrusion left (on Klipper one ACCEL serves travel too). Use what _extrude()
-        // picks for a role without an acceleration of its own, and call this again after any later
-        // travel into the tower so the writer's last acceleration follows the G-code order.
+        // picks for a role without an acceleration of its own, and call this again after the toolchange
+        // so the writer's last acceleration follows the G-code order.
         auto tower_acceleration = [&gcodegen, &tcr]() -> std::string {
             if (gcodegen.writer().filament() == nullptr)
                 return {};
@@ -1910,12 +1910,15 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                     gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
                     std::string travel = travel_to_tower_gap(gcodegen, route_start, start_wipe_pos);
                     travel += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
-                    travel += tower_acceleration();
                     check_add_eol(travel);
                     toolchange_gcode_str += travel;
                     gcodegen.set_last_pos(start_wipe_pos);
                 }
             }
+            // The toolchange G-code and the travel above can set another acceleration, and the new
+            // filament may use another nozzle's.
+            check_add_eol(toolchange_gcode_str);
+            toolchange_gcode_str += tower_acceleration();
             if (gcodegen.config().enable_prime_tower) {
                 deretraction_str += gcodegen.writer().travel_to_z(z, "Force restore layer Z", true);
                 Vec3d position{gcodegen.writer().get_position()};
