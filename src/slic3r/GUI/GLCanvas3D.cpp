@@ -4988,6 +4988,7 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
             apply_selection_rotate(angle_z_rad);
     };
     auto step_slider = [this, held](auto&& step) {
+        get_gcode_viewer().resume_gcode_text_following();
         IMSlider* layers = get_gcode_viewer().get_layers_slider();
         IMSlider* moves  = get_gcode_viewer().get_moves_slider();
         step(layers, moves, held != 0 ? 5 : 1);
@@ -5346,8 +5347,9 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
             m_layers_slider->on_mouse_wheel(evt);
             m_moves_slider->on_mouse_wheel(evt);
         }
-        render();
-        m_dirty = true;
+        // ImGui wheel consumers request scene updates when they change the scene.
+        _render_frame(m_dirty || m_extra_frame_requested);
+        wxWakeUpIdle();
         return;
     }
 
@@ -11182,6 +11184,14 @@ void GLCanvas3D::send_layer_ticks_changes()
         evt.SetInt((int)layers_slider->get_post_tick_event_type());
         wxPostEvent(m_canvas, evt);
         layers_slider->reset_post_tick_event();
+    }
+
+    if (const auto line = m_gcode_viewer.take_gcode_line_request()) {
+        if (m_gcode_viewer.navigate_to_gcode_line(*line)) {
+            set_volumes_z_range({layers_slider->GetLowerValueD(), layers_slider->GetHigherValueD()});
+            m_dirty = true;
+            post_event(SimpleEvent(EVT_GLCANVAS_UPDATE));
+        }
     }
 }
 
