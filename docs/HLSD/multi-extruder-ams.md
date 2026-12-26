@@ -273,25 +273,28 @@ The device-control widgets follow the same device-reported counts.
 - A **Topology** button in the AMS options row opens `AMSTopologyDialog` for every connected
   printer. `build_ams_topology` in `AMSTopology.cpp` builds its read-only snapshot from the shared
   device model: tools from `DevExtderSystem`, units from the manifest topology plus `GetAmsList()`,
-  per-lane reach from `DevAms`/`DevTopologyUnit`, rack nozzles from `DevNozzleSystem` (for a
-  direct-connected rack, one tile per dock with its diameter, flow type and mounted state), and
+  per-lane reach and hotend target from `DevAms`/`DevTopologyUnit`, rack nozzles from `DevNozzleSystem`
+  (for a direct-connected rack, one tile per dock with its diameter, flow type and mounted state), and
   external holders from `vt_slot`. Every reported holder keeps its own slot id, including extra
   holders such as the H3C's 247..255; a holder whose id names no tool feeds the printer's only tool,
   and one that cannot be tied to a tool is drawn below the tools without a wire. A printer whose
   manifest has no topology shows the same map with what its status reports, and a unit the topology
   lists that status leaves out shows as absent. The dialog draws units above feeding tools below,
-  rack nozzles under the tools, and each external spool holder beside its tool with a dotted (solid
-  while loaded) connector and arrowhead into it, using the AMS panel's card language: rounded
-  bordered units with the AMS badge and a humidity/dryer pill, panel-sized material tiles with teal
-  selection and loaded-lane wire colour, spool-badge external holder cards, nozzle tiles with the
-  position number and mounted marker, and compact toolhead icon/label cells with the active-tool
-  dot. Icons are rasterized supersampled and drawn through the canvas graphics context at their
-  logical size, so zooming keeps them sharp. Opening the map selects the current tool's loaded lane
-  (or the tool itself when nothing is loaded), and routes feeding other tools are dimmed while a
-  tool is selected. Each source group gets its own horizontal wiring track and wires meeting the
-  same tool enter at separate points, so routes stay readable when several sources feed one tool.
-  The canvas opens at a larger default size and supports wheel zoom around the pointer, drag
-  panning, and zoom in/out and reset view controls. Selecting a lane, tool or holder and choosing
+  with a rack's hotend tiles beside its toolhead instead of in a separate row, and each external
+  spool holder beside its tool with a dotted (solid while loaded) connector and arrowhead into it.
+  It uses the AMS panel's card language: rounded bordered units with the AMS badge and a
+  humidity/dryer pill, panel-sized material tiles with teal selection and loaded-lane wire colour,
+  spool-badge external holder cards, nozzle tiles with the position number and mounted marker, and
+  compact vertical toolhead cards with the connected-lane count and the active-tool dot. Icons are
+  rasterized supersampled and drawn through the canvas graphics context at their logical size, so
+  zooming keeps them sharp. Opening the map selects the current tool's loaded lane (or the tool
+  itself when nothing is loaded), and routes feeding other tools are dimmed while a tool is selected;
+  selecting a tool highlights its connected routes, and a lane also emphasises sibling routes to the
+  same tool. Wires use `ConnectionLines`: a lane naming a hotend ends on that hotend's tile, a lane
+  for any hotend ends on its toolhead card, and wires meeting the same target enter at separate
+  points so routes stay readable when several sources feed one tool. The selection summary sits in
+  the top bar. The canvas opens at a larger default size and supports wheel zoom around the pointer,
+  drag panning, and zoom in/out and reset view controls. Selecting a lane, tool or holder and choosing
   *Show in panel* focuses the matching unit or holder and selects that lane and target tool in the
   compact focus map.
 - The status panel builds external-spool entries from `MachineObject::vt_slot`; slot synthesis keeps one

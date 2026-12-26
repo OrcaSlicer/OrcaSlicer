@@ -10,11 +10,7 @@
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 
-#include <slic3r/GUI/Widgets/AMSItem.hpp>
-#include <slic3r/GUI/DeviceCore/DevDefs.h>
-#include <cstddef>
 #include <wx/app.h>
-#include <wx/string.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -265,6 +261,13 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
                 }
             }
             lane.tools.assign(reach.begin(), reach.end());
+            if (topo && slot < static_cast<int>(topo->lane_nozzles.size()))
+                lane.nozzle = topo->lane_nozzles[static_cast<std::size_t>(slot)];
+            if (present) {
+                const int info_nozzle = info.lane_nozzle(slot);
+                if (info_nozzle >= 0)
+                    lane.nozzle = info_nozzle;
+            }
             unit.lanes.push_back(std::move(lane));
         }
         model.units.push_back(std::move(unit));

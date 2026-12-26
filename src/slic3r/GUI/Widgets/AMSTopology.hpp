@@ -23,6 +23,7 @@ struct AMSTopologyLane
     bool             configured = false; // reported in ams.ams[].tray (status)
     Caninfo          can;
     std::vector<int> tools;              // tools this lane can reach
+    int              nozzle     = -1;    // addr_id this lane feeds on its tool, -1 for any hotend
     wxString         label;              // existing slot label, e.g. A1 or B9
 };
 
