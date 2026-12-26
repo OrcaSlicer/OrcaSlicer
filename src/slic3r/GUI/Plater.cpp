@@ -13561,6 +13561,13 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
         // Wayland may report the first canvas as not yet shown while the frame is still mapping.
         // Keep the panel switch anyway so handlers are bound and the first paint can initialize GL later.
         panel->Show();
+
+        // Commit b328dae removed the following line to fix a bug on wayland,
+        // which caused a bug on X11. Add it back, but only for X11.
+#ifdef __WXGTK__
+        if (!Slic3r::GUI::is_running_on_wayland() && !panel->IsShownOnScreen())
+            return;
+#endif
     }
 //#endif
     current_panel = panel;
