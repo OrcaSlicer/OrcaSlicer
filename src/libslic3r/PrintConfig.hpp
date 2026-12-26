@@ -404,7 +404,7 @@ enum SupportMaterialPattern {
 };
 
 enum SupportMaterialStyle {
-    smsDefault, smsGrid, smsSnug, smsTreeOrganic, smsTreeSlim, smsTreeStrong, smsTreeHybrid,
+    smsDefault, smsGrid, smsSnug, smsTreeOrganic, smsTreeSlim, smsTreeStrong, smsTreeHybrid, smsPerforated,
 };
 
 enum LongRectrationLevel
@@ -1483,6 +1483,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsOrPercentsNullable, small_support_perimeter_speed))
     ((ConfigOptionFloatsNullable,      small_support_perimeter_threshold))
     ((ConfigOptionEnum<SupportMaterialStyle>, support_style))
+    // Perforated support: geometry of the stubs, in mm. See Support/SupportPerforation.hpp.
+    ((ConfigOptionFloat,               perforation_stub_length))
+    ((ConfigOptionFloat,               perforation_gap_length))
+    ((ConfigOptionFloat,               perforation_neck_width))
+    ((ConfigOptionFloat,               perforation_row_pitch))
 
     // Orca: a flag enabling the ability to override flow ratios
     ((ConfigOptionBool,     set_other_flow_ratios))
