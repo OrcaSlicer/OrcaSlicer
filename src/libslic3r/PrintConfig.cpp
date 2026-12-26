@@ -4342,6 +4342,91 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionPercents{ 100 });
 
+    // Circle compensation (enable_circle_compensation): each circular contour or hole of the outer wall
+    // filament is offset radially by coef_1 * speed + coef_2 * diameter + coef_3, clamped to the limits.
+    def = this->add("circle_compensation_speed", coFloats);
+    def->label = L("Circle compensation speed");
+    def->tooltip = L("Wall speed used in the speed term of the circle compensation formula. "
+                     "It does not change the speed walls are printed at.");
+    def->sidetext = L("mm/s");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 200 });
+
+    def = this->add("counter_coef_1", coFloats);
+    def->label = L("Contour speed coefficient");
+    def->tooltip = L("Circle compensation: offset of a circular contour, in mm, per mm/s of circle compensation speed.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 0 });
+
+    def = this->add("counter_coef_2", coFloats);
+    def->label = L("Contour diameter coefficient");
+    def->tooltip = L("Circle compensation: offset of a circular contour, in mm, per mm of its diameter.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 0.025 });
+
+    def = this->add("counter_coef_3", coFloats);
+    def->label = L("Contour constant offset");
+    def->tooltip = L("Circle compensation: constant offset of a circular contour. Positive values make the contour bigger.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ -0.11 });
+
+    def = this->add("counter_limit_min", coFloats);
+    def->label = L("Contour offset minimum");
+    def->tooltip = L("Circle compensation: the offset of a circular contour is clamped to this minimum.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ -0.04 });
+
+    def = this->add("counter_limit_max", coFloats);
+    def->label = L("Contour offset maximum");
+    def->tooltip = L("Circle compensation: the offset of a circular contour is clamped to this maximum.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 0.05 });
+
+    def = this->add("hole_coef_1", coFloats);
+    def->label = L("Hole speed coefficient");
+    def->tooltip = L("Circle compensation: offset of a circular hole, in mm, per mm/s of circle compensation speed.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 0 });
+
+    def = this->add("hole_coef_2", coFloats);
+    def->label = L("Hole diameter coefficient");
+    def->tooltip = L("Circle compensation: offset of a circular hole, in mm, per mm of its diameter.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ -0.025 });
+
+    def = this->add("hole_coef_3", coFloats);
+    def->label = L("Hole constant offset");
+    def->tooltip = L("Circle compensation: constant offset of a circular hole. Positive values make the hole bigger.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 0.28 });
+
+    def = this->add("hole_limit_min", coFloats);
+    def->label = L("Hole offset minimum");
+    def->tooltip = L("Circle compensation: the offset of a circular hole is clamped to this minimum.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 0.08 });
+
+    def = this->add("hole_limit_max", coFloats);
+    def->label = L("Hole offset maximum");
+    def->tooltip = L("Circle compensation: the offset of a circular hole is clamped to this maximum.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 0.25 });
+
+    def = this->add("diameter_limit", coFloats);
+    def->label = L("Circle compensation diameter limit");
+    def->tooltip = L("Circle compensation only applies to circular contours and holes smaller than this diameter.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{ 50 });
+
     def           = this->add("filament_adhesiveness_category", coInts);
     def->label    = L("Adhesiveness Category");
     def->tooltip  = L("Filament category.");
@@ -9903,6 +9988,27 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     def->tooltip = L("Contours of objects will expand or contract in the XY plane by the set value. Positive values make contours bigger and negative values make contours smaller. This function is used to adjust sizes slightly when objects have assembly issues.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("enable_circle_compensation", coBool);
+    def->label = L("Auto circle contour-hole compensation");
+    def->category = L("Quality");
+    def->tooltip = L("Experimental. Detects circular holes and circular outer contours on every layer and resizes them "
+                     "by an amount computed from the circle diameter and the circle compensation coefficients of the "
+                     "outer wall filament, so they print closer to their nominal size. Applies to circles below the "
+                     "filament's diameter limit and is added on top of X-Y hole and contour compensation. Holes in "
+                     "regions that convert holes to polyholes are left to the polyhole conversion.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("circle_compensation_manual_offset", coFloat);
+    def->label = L("Circle compensation user offset");
+    def->category = L("Quality");
+    def->tooltip = L("Extra diameter change added to the automatic circle compensation, for a looser or tighter fit. "
+                     "Positive values make circular holes bigger and circular contours smaller by this amount, "
+                     "negative values do the opposite.");
+    def->sidetext = L("mm");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
 

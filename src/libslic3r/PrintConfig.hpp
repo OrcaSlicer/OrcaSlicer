@@ -1510,6 +1510,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               support_ironing_spacing))
     ((ConfigOptionFloat,               xy_hole_compensation))
     ((ConfigOptionFloat,               xy_contour_compensation))
+    ((ConfigOptionBool,                enable_circle_compensation))
+    ((ConfigOptionFloat,               circle_compensation_manual_offset))
     ((ConfigOptionBool,                flush_into_objects))
     // BBS
     ((ConfigOptionBool,                flush_into_infill))
@@ -2365,6 +2367,19 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // SoftFever
     ((ConfigOptionPercents,            filament_shrink))
     ((ConfigOptionPercents,            filament_shrinkage_compensation_z))
+    // Circle compensation coefficients, per filament
+    ((ConfigOptionFloats,              circle_compensation_speed))
+    ((ConfigOptionFloats,              counter_coef_1))
+    ((ConfigOptionFloats,              counter_coef_2))
+    ((ConfigOptionFloats,              counter_coef_3))
+    ((ConfigOptionFloats,              counter_limit_min))
+    ((ConfigOptionFloats,              counter_limit_max))
+    ((ConfigOptionFloats,              hole_coef_1))
+    ((ConfigOptionFloats,              hole_coef_2))
+    ((ConfigOptionFloats,              hole_coef_3))
+    ((ConfigOptionFloats,              hole_limit_min))
+    ((ConfigOptionFloats,              hole_limit_max))
+    ((ConfigOptionFloats,              diameter_limit))
     ((ConfigOptionBool,                gcode_label_objects))
     ((ConfigOptionBool,                exclude_object))
     ((ConfigOptionFloat,               exclude_object_tolerance))

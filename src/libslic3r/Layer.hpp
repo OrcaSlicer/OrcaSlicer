@@ -189,6 +189,8 @@ public:
     const LayerRegionPtrs&  regions() const { return m_regions; }
     // Test whether whether there are any slices assigned to this layer.
     bool                    empty() const;
+    // Resizes the circular contours and holes of the region slices (enable_circle_compensation).
+    void                    apply_circle_compensation();
     void                    make_slices();
     // Backup and restore raw sliced regions if needed.
     //FIXME Review whether not to simplify the code by keeping the raw_slices all the time.
