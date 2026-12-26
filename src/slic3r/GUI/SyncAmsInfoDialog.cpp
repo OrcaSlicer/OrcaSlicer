@@ -1,5 +1,7 @@
 #include "SyncAmsInfoDialog.hpp"
 
+#include <wx/display.h>
+
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
@@ -90,8 +92,6 @@ using json = nlohmann::json;
 #define OK_BUTTON_SIZE wxSize(FromDIP(90), FromDIP(24))
 #define CANCEL_BUTTON_SIZE wxSize(FromDIP(58), FromDIP(24))
 #define SyncAmsInfoDialogWidth  FromDIP(675)
-#define SyncAmsInfoDialogHeightMIN FromDIP(620)
-#define SyncAmsInfoDialogHeightMIDDLE FromDIP(630)
 #define SyncAmsInfoDialogHeightMAX FromDIP(700)
 #define SyncLabelWidth FromDIP(640)
 #define SyncAttentionTipWidth FromDIP(550)
@@ -151,10 +151,8 @@ bool SyncAmsInfoDialog::Show(bool show)
         }
         m_confirm_title->SetLabel(m_undone_str);
     }
-    m_scrolledWindow->FitInside();
+    fit_scroll_height();
     m_scrolledWindow->Scroll(0, 0);
-    Layout();
-    Fit();
     CenterOnScreen();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " SyncAmsInfoDialog finish show";
@@ -382,8 +380,6 @@ void SyncAmsInfoDialog::update_when_change_map_mode(int idx)
         m_confirm_title->SetLabel(m_undone_str);
         m_after_map_text->SetLabel(_L("After mapping"));
         m_tip_text->SetLabel(m_tip_attention_color_map);
-        m_scrolledWindow->SetMinSize(wxSize(-1, SyncAmsInfoDialogHeightMAX));
-        m_scrolledWindow->SetMaxSize(wxSize(-1, SyncAmsInfoDialogHeightMAX));
 
     } else if (m_map_mode == MapModeEnum::Override) {
         show_color_panel(false,false);
@@ -392,13 +388,36 @@ void SyncAmsInfoDialog::update_when_change_map_mode(int idx)
         m_are_you_sure_title->Show();
         m_after_map_text->SetLabel(_L("After overwriting"));
         m_tip_text->SetLabel(m_tip_attention_override);
-        m_scrolledWindow->SetMinSize(wxSize(-1, SyncAmsInfoDialogHeightMIN));
-        m_scrolledWindow->SetMaxSize(wxSize(-1, SyncAmsInfoDialogHeightMIN));
     }
     update_map_when_change_map_mode();
+    fit_scroll_height();
+}
+
+// Size the scroll area to its content, so it scrolls only when the content is taller than the screen
+// has room for, then fit the dialog around it and keep it on screen.
+void SyncAmsInfoDialog::fit_scroll_height()
+{
+    const int display_idx = wxDisplay::GetFromWindow(this);
+    const wxRect area     = wxDisplay(display_idx == wxNOT_FOUND ? 0 : display_idx).GetClientArea();
+
+    m_scrolledWindow->SetMinSize(wxSize(-1, -1));
+    m_scrolledWindow->SetMaxSize(wxSize(-1, -1));
+    const int content = m_scrolledWindow->GetSizer() ? m_scrolledWindow->GetSizer()->GetMinSize().y : 0;
+    // Everything in the dialog but the scroll area: title bar, buttons and margins.
+    const int other   = IsShown() ? std::max(GetSize().y - m_scrolledWindow->GetSize().y, FromDIP(60)) : FromDIP(160);
+    const int room    = area.height - other - FromDIP(20);
+    const int height  = std::max(std::min(content, room), std::min(FromDIP(300), room));
+    m_scrolledWindow->SetMinSize(wxSize(-1, height));
+    m_scrolledWindow->SetMaxSize(wxSize(-1, height));
     m_scrolledWindow->FitInside();
     Layout();
     Fit();
+
+    wxRect rect = GetScreenRect();
+    if (rect.GetBottom() > area.GetBottom() || rect.GetTop() < area.GetTop()) {
+        rect.SetTop(std::max(area.GetTop(), area.GetBottom() - rect.height));
+        Move(rect.GetTopLeft());
+    }
 }
 
 void SyncAmsInfoDialog::update_plate_combox()
@@ -496,26 +515,12 @@ void SyncAmsInfoDialog::show_color_panel(bool flag, bool update_layout)
 
 void SyncAmsInfoDialog::update_more_setting(bool layout, bool from_more_seting_text)
 {
-    if (!m_expand_more_settings) {
-        m_advanced_options_icon->SetBitmap(create_scaled_bitmap("advanced_option3", m_scrolledWindow, 18));
-        if (from_more_seting_text) {
-            m_scrolledWindow->SetMinSize(wxSize(-1, SyncAmsInfoDialogHeightMIDDLE));
-            m_scrolledWindow->SetMaxSize(wxSize(-1, SyncAmsInfoDialogHeightMIDDLE));
-        }
-    } else {
-        m_advanced_options_icon->SetBitmap(create_scaled_bitmap("advanced_option4", m_scrolledWindow, 18));
-        if (from_more_seting_text) {
-            m_scrolledWindow->SetMinSize(wxSize(-1, SyncAmsInfoDialogHeightMAX));
-            m_scrolledWindow->SetMaxSize(wxSize(-1, SyncAmsInfoDialogHeightMAX));
-        }
-    }
+    m_advanced_options_icon->SetBitmap(
+        create_scaled_bitmap(m_expand_more_settings ? "advanced_option4" : "advanced_option3", m_scrolledWindow, 18));
     show_sizer(m_append_color_sizer, m_expand_more_settings);
     show_sizer(m_merge_color_sizer, m_expand_more_settings);
-    if (layout) {
-        m_scrolledWindow->FitInside();
-        Layout();
-        Fit();
-    }
+    if (layout)
+        fit_scroll_height();
 }
 
 void SyncAmsInfoDialog::init_bitmaps()
@@ -2866,6 +2871,10 @@ void SyncAmsInfoDialog::reset_and_sync_ams_list()
         m_sizer_ams_mapping->SetCols(SYNC_FLEX_GRID_COL);
         m_sizer_ams_mapping->Layout();
         m_filament_panel_sizer->Layout();
+        // The panel was sized while empty: refit it to its rows, or they are cut off.
+        m_filament_panel->InvalidateBestSize();
+        m_filament_panel->Fit();
+        m_scrolledWindow->FitInside();
     }
     // reset_ams_material();//show "-"
 }
@@ -3031,6 +3040,10 @@ void SyncAmsInfoDialog::generate_override_fix_ams_list()
     m_fix_sizer_ams_mapping->SetCols(SYNC_FLEX_GRID_COL);
     m_fix_sizer_ams_mapping->Layout();
     m_fix_filament_panel_sizer->Layout();
+    // The panel was sized while empty: refit it to its rows, or they are cut off.
+    m_fix_filament_panel->InvalidateBestSize();
+    m_fix_filament_panel->Fit();
+    m_scrolledWindow->FitInside();
 }
 
 void SyncAmsInfoDialog::clone_thumbnail_data()
@@ -3207,7 +3220,7 @@ void SyncAmsInfoDialog::show_advanced_settings(bool flag, bool update_layout)
 void SyncAmsInfoDialog::show_ams_controls(bool flag)
 {
     m_filament_panel->Show(flag);
-    if (flag) { m_filament_panel->Fit(); }
+    if (flag) { m_filament_panel->InvalidateBestSize(); m_filament_panel->Fit(); }
     m_attention_text->Show(flag);
     m_tip_text->Show(flag);
 }
