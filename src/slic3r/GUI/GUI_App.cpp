@@ -2506,8 +2506,7 @@ void GUI_App::init_networking_callbacks()
 
                 const std::string provider = this->get_printer_cloud_provider();
                 if (MachineObject* obj = this->m_device_manager->get_user_machine(dev_id, provider)) {
-                    auto sel = this->m_device_manager->get_selected_machine();
-                    if (sel && sel->get_dev_id() == dev_id) {
+                    if (this->m_device_manager->get_selected_machine() == obj) {
                         obj->parse_json("cloud", msg);
                         GUI::wxGetApp().sidebar().load_ams_list(obj);
                     } else {

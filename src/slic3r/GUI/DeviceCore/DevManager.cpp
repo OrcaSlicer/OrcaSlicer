@@ -66,10 +66,10 @@ namespace {
     // printer under one agent doesn't silently appear as already-bound under a different,
     // independent agent. This only covers LAN devices (BBLocalMachine's own scope); access_code
     // and user_access_code used to be the only, flat dev_id-only AppConfig keys before
-    // BBLocalMachine::access_code existed, and codes saved back then are still stored flat (no
-    // agent association at all). Since BBL was the only agent that existed at the time, honor
-    // those flat legacy keys as implicitly BBL's - but only for the BBL agent, so they aren't
-    // leaked to other agents that never bound the device themselves.
+    // BBLocalMachine::access_code existed, and codes saved back then stay flat (no agent
+    // association at all) until migrate_legacy_access_code() moves them. Since BBL was the only
+    // agent that existed at the time, honor those flat legacy keys as implicitly BBL's - but only
+    // for the BBL agent, so they aren't leaked to other agents that never bound the device themselves.
     std::string get_access_code_with_legacy_fallback(Slic3r::AppConfig* config, const std::string& dev_id, const std::string& agent_id)
     {
         const auto& machines = config->get_local_machines();
@@ -78,12 +78,35 @@ namespace {
             return it->second.access_code;
 
         if (agent_id == Slic3r::BBL_PRINTER_AGENT_ID || agent_id.empty()) {
-            std::string code = config->get("access_code", dev_id);
+            // Prefers the code the user typed over a discovered one.
+            std::string code = config->get("user_access_code", dev_id);
             if (code.empty())
-                code = config->get("user_access_code", dev_id);
+                code = config->get("access_code", dev_id);
             return code;
         }
         return "";
+    }
+
+    // Moves the flat legacy codes of a saved BBL printer into its record, so they are read only once.
+    void migrate_legacy_access_code(Slic3r::AppConfig* config, const std::string& dev_id)
+    {
+        const std::string code      = config->get("access_code", dev_id);
+        const std::string user_code = config->get("user_access_code", dev_id);
+        if (code.empty() && user_code.empty())
+            return;
+
+        const auto& machines = config->get_local_machines();
+        auto        it       = machines.find(dev_id);
+        if (it == machines.end() || it->second.printer_agent_id != Slic3r::BBL_PRINTER_AGENT_ID)
+            return;
+
+        Slic3r::BBLocalMachine machine = it->second;
+        // A record written by 2.5.x can hold the discovered code instead of the one the user typed.
+        if (machine.access_code.empty() || machine.access_code == code)
+            machine.access_code = user_code.empty() ? code : user_code;
+        config->update_local_machine(machine);
+        config->erase("access_code", dev_id);
+        config->erase("user_access_code", dev_id);
     }
 
     // Scoped to the agent like the access code above; there is no legacy flat key to fall back to.
@@ -92,6 +115,19 @@ namespace {
         const auto& machines = config->get_local_machines();
         auto        it       = machines.find(dev_id);
         return it != machines.end() && it->second.printer_agent_id == agent_id ? it->second.ca_file : "";
+    }
+
+    bool is_usable_lan_machine(Slic3r::MachineObject* machine, const std::string& agent_id)
+    {
+        return machine && (agent_id.empty() || machine->printer_agent_id == agent_id) && machine->has_access_right() &&
+               machine->is_avaliable() && machine->is_lan_mode_printer();
+    }
+
+    // Sets the account's code on a cloud printer without saving it over the code of the same printer's LAN object.
+    void set_cloud_access_code(Slic3r::MachineObject& cloud, const Slic3r::MachineObject* lan, const std::string& code)
+    {
+        const bool keep_saved_code = cloud.is_lan_mode_printer() && lan && lan->has_access_right();
+        cloud.set_access_code(code, !keep_saved_code);
     }
 }
 
@@ -128,6 +164,7 @@ namespace Slic3r
             const auto& m = it.second;
             if (localMachineList.count(m.dev_id))
                 continue;
+            migrate_legacy_access_code(config, m.dev_id);
             MachineObject* obj       = new MachineObject(this, m_agent, m.dev_name, m.dev_id, m.dev_ip);
             obj->printer_type        = m.printer_type;
             obj->model_code          = m.model_code;
@@ -515,6 +552,8 @@ namespace Slic3r
                 if (config) {
                     obj->set_access_code(get_access_code_with_legacy_fallback(config, dev_id, obj->printer_agent_id), false);
                     obj->set_ca_file(get_stored_ca_file(config, dev_id, obj->printer_agent_id), false);
+                    update_local_machine(*obj, config);
+                    migrate_legacy_access_code(config, dev_id);
                 }
                 localMachineList.insert(std::make_pair(dev_id, obj));
                 refresh_web_view = true;
@@ -683,7 +722,7 @@ namespace Slic3r
         {
             if (it->second)
             {
-                it->second->set_access_code("");
+                set_cloud_access_code(*it->second, get_local_machine(it->first), "");
                 delete it->second;
                 it->second = nullptr;
             }
@@ -863,16 +902,20 @@ namespace Slic3r
     {
         if (selected_machine.empty()) return nullptr;
 
+        // LAN messages go to the object get_my_machine_list() returns, so the selection has to be the same one.
+        auto local_it = localMachineList.find(selected_machine);
+        if (local_it != localMachineList.end() && is_usable_lan_machine(local_it->second, get_current_printer_agent_id()))
+            return local_it->second;
+
         MachineObject* obj = get_user_machine(selected_machine, GUI::wxGetApp().get_printer_cloud_provider());
         if (obj)
             return obj;
 
         // return local machine has access code
-        auto it = localMachineList.find(selected_machine);
-        if (it != localMachineList.end())
+        if (local_it != localMachineList.end())
         {
-            if (it->second->has_access_right())
-                return it->second;
+            if (local_it->second->has_access_right())
+                return local_it->second;
         }
         return nullptr;
     }
@@ -957,6 +1000,14 @@ namespace Slic3r
     {
         std::map<std::string, MachineObject*> result;
 
+        // Lists the LAN printers first, so a cloud duplicate is not used while discovery has yet to
+        // update its connection type.
+        for (auto it = localMachineList.begin(); it != localMachineList.end(); it++)
+        {
+            if (is_usable_lan_machine(it->second, agent_id))
+                result.emplace(it->first, it->second);
+        }
+
         for (auto it = userMachineList.begin(); it != userMachineList.end(); it++)
         {
             if (!it->second || (!agent_id.empty() && it->second->printer_agent_id != agent_id))
@@ -964,22 +1015,8 @@ namespace Slic3r
 
             if (!it->second->is_lan_mode_printer())
             {
-                result.insert(std::make_pair(it->first, it->second));
-            }
-        }
-
-        for (auto it = localMachineList.begin(); it != localMachineList.end(); it++)
-        {
-            if (!it->second || (!agent_id.empty() && it->second->printer_agent_id != agent_id))
-                continue;
-
-            if (it->second->has_access_right() && it->second->is_avaliable() && it->second->is_lan_mode_printer())
-            {
-                // remove redundant in userMachineList
-                if (result.find(it->first) == result.end())
-                {
-                    result.emplace(std::make_pair(it->first, it->second));
-                }
+                // Does not replace the LAN object of the same printer.
+                result.emplace(it->first, it->second);
             }
         }
         return result;
@@ -1149,7 +1186,7 @@ namespace Slic3r
                     {
                         std::string acc_code = elem["dev_access_code"].get<std::string>();
                         acc_code.erase(std::remove(acc_code.begin(), acc_code.end(), '\n'), acc_code.end());
-                        obj->set_access_code(acc_code);
+                        set_cloud_access_code(*obj, get_local_machine(dev_id), acc_code);
                     }
 
                     BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: parsed cloud machine dev_id=" << dev_id
