@@ -35,6 +35,8 @@ public:
     void refresh_rows();              // show the rows of the chosen look; call after the card's sizer is shown
     void refresh_bindings(const CadFeature &f); // after an expression was set or cleared: only those rows change
     int  look() const;                // the chosen WallLook
+    // The corners the wall really has: their toggles show ticked and locked. What the user ticked is kept.
+    void set_found(bool start, bool end);
     void set_computed(const WallPattern::Values &v);                  // into the fields that are on "auto"
     void set_info(const wxString &summary, const wxString &warnings); // the wall and the pattern, and what is untested
 
@@ -66,6 +68,8 @@ private:
     Row           m_base_h, m_top_h, m_amplitude, m_wavelength, m_ramp;
     Row           m_rx, m_ry, m_mouth, m_depth, m_pitch;
     Row           m_post, m_taper, m_ear_r, m_ear_h;
+    bool          m_found_start{false}, m_found_end{false};
+    bool          m_asked_start{false}, m_asked_end{false}; // the user's ticks while a found corner covers them
 };
 
 } // namespace GUI

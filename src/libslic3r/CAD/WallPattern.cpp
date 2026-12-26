@@ -2,25 +2,34 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <Bnd_Box.hxx>
 #include <ElCLib.hxx>
 #include <GC_MakeArcOfCircle.hxx>
+#include <GeomAbs_CurveType.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_Ellipse.hxx>
@@ -32,6 +41,7 @@
 #include <TColgp_Array2OfPnt.hxx>
 #include <TColStd_Array1OfInteger.hxx>
 #include <TColStd_Array1OfReal.hxx>
+#include <TopAbs_State.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
@@ -67,6 +77,25 @@ double smoothstep(double t)
 bool same(double a, double b)
 {
     return std::fabs(a - b) <= 1e-6;
+}
+
+// A number as the warnings print it, and a list of them on one line.
+std::string fmt_num(double v)
+{
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.0f", v);
+    return buf;
+}
+
+std::string join(const std::vector<std::string> &items)
+{
+    std::string out;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (i > 0)
+            out += ", ";
+        out += items[i];
+    }
+    return out;
 }
 
 double volume_of(const TopoDS_Shape &shape)
@@ -354,25 +383,78 @@ TopoDS_Shape omega_void(const Wall &wall, double xc, int side, const Values &v, 
     return BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, 1) * (z1 - z0)).Shape();
 }
 
-TopoDS_Shape mouse_ears(const TopoDS_Shape &shape, const Wall &wall, const Params &params)
+// A mouse ear on every outer corner of the part's footprint on the bed, so that a wall turning at its end is held
+// down along with the wall it turns into.
+TopoDS_Shape mouse_ears(const TopoDS_Shape &shape, const TopoDS_Shape &body, const Params &params)
 {
-    if (params.ear_r <= 0 || params.ear_h <= 0)
+    if ((!params.corner_start && !params.corner_end) || params.ear_r <= 0 || params.ear_h <= 0)
         return shape;
-    std::vector<double> ends;
-    if (params.corner_start)
-        ends.push_back(0.0);
-    if (params.corner_end)
-        ends.push_back(wall.L);
-    if (ends.empty())
+
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(body, box, false, false);
+    if (box.IsVoid())
+        return shape;
+    const double zmin = box.CornerMin().Z();
+
+    // The outer corners are the convex vertices of the outer wires of the faces lying on the bed.
+    std::vector<gp_Pnt> corners;
+    for (TopExp_Explorer ex(body, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face face = TopoDS::Face(ex.Current());
+        if (BRepAdaptor_Surface(face).GetType() != GeomAbs_Plane)
+            continue;
+        Bnd_Box fbox;
+        BRepBndLib::AddOptimal(face, fbox, false, false);
+        if (std::fabs(fbox.CornerMin().Z() - zmin) > 1e-6 || std::fabs(fbox.CornerMax().Z() - zmin) > 1e-6)
+            continue;
+
+        std::vector<gp_Pnt> pts;
+        std::vector<bool>   lines;
+        BRepTools_WireExplorer explorer(BRepTools::OuterWire(face), face);
+        for (; explorer.More(); explorer.Next()) {
+            pts.push_back(BRep_Tool::Pnt(TopoDS::Vertex(explorer.CurrentVertex())));
+            lines.push_back(BRepAdaptor_Curve(explorer.Current()).GetType() == GeomAbs_Line);
+        }
+        const size_t n = pts.size();
+        if (n < 3)
+            continue;
+
+        // Signed area of the polygon, so that "convex" means the same turn as the whole outline.
+        double area = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const gp_Pnt &a = pts[i];
+            const gp_Pnt &b = pts[(i + 1) % n];
+            area += a.X() * b.Y() - b.X() * a.Y();
+        }
+        area *= 0.5;
+        if (std::fabs(area) < 1e-9)
+            continue;
+        const double sign = area > 0.0 ? 1.0 : -1.0;
+
+        for (size_t i = 0; i < n; ++i) {
+            if (!lines[i] || !lines[(i + n - 1) % n])
+                continue;
+            const gp_Vec a(pts[(i + n - 1) % n], pts[i]);
+            const gp_Vec b(pts[i], pts[(i + 1) % n]);
+            const gp_Vec a2(a.X(), a.Y(), 0.0);
+            const gp_Vec b2(b.X(), b.Y(), 0.0);
+            const double cross = a2.Crossed(b2).Z();
+            if (cross * sign <= 0.0 || std::fabs(cross) <= 0.5 * a2.Magnitude() * b2.Magnitude())
+                continue;
+            const bool used = std::any_of(corners.begin(), corners.end(),
+                                          [&](const gp_Pnt &c) { return c.Distance(pts[i]) <= 1e-6; });
+            if (!used)
+                corners.push_back(pts[i]);
+        }
+    }
+    if (corners.empty())
         return shape;
 
     TopoDS_Shape result = shape;
-    for (const double x : ends)
-        for (const double y : {0.0, wall.W}) {
-            const TopoDS_Shape ear =
-                BRepPrimAPI_MakeCylinder(gp_Ax2(wall_point(wall, x, y, 0), gp_Dir(0, 0, 1)), params.ear_r, params.ear_h).Shape();
-            result = BRepAlgoAPI_Fuse(result, ear).Shape();
-        }
+    for (const gp_Pnt &corner : corners) {
+        const TopoDS_Shape ear = BRepPrimAPI_MakeCylinder(
+            gp_Ax2(gp_Pnt(corner.X(), corner.Y(), zmin), gp_Dir(0, 0, 1)), params.ear_r, params.ear_h).Shape();
+        result = BRepAlgoAPI_Fuse(result, ear).Shape();
+    }
     return unify(result);
 }
 
@@ -448,27 +530,46 @@ Values resolve(const Params &params, double L, double W, double H)
             v.centres.push_back(first + i * v.pitch);
     }
 
-    if (W < 9 || W > 11)
-        v.warnings.push_back("W is outside the validated 9-11 mm");
-    if (H > 140)
-        v.warnings.push_back("H is above the validated 140 mm");
-    if (L > 220)
-        v.warnings.push_back("L is above the validated 220 mm");
-    if (params.base_h > 6 || params.top_h > 6)
-        v.warnings.push_back("bands above 6 mm are untested");
-    if (omega && (params.base_h > 0 || params.top_h > 0))
-        v.warnings.push_back("omega voids with straight bands are not validated");
-    if (omega && v.mouth < 0.4)
-        v.warnings.push_back("a mouth below 0.4 mm may close");
-    if (omega && (!same(v.rx, 2.5) || !same(v.ry, 2.5) || !same(v.mouth, 0.6) || !same(v.depth, preset_depth)
-                  || !same(v.pitch, preset_pitch)))
-        v.warnings.push_back("these void dimensions are not tested");
-    if (v.amplitude > 0 && (v.amplitude < 0.5 || v.amplitude > 4.5))
-        v.warnings.push_back("amplitude is outside the measured 0.5-4.5 mm");
-    if (v.amplitude > 0 && v.wavelength * v.wavelength / (4.0 * kPi * kPi * v.amplitude) < 1.0)
-        v.warnings.push_back("crest radius is below 1 mm");
+    if (omega) {
+        std::vector<std::string> items;
+        if (std::fabs(L - 200.0) > 2.0)
+            items.push_back("L " + fmt_num(L) + " (tested 200)");
+        if (std::fabs(H - 60.0) > 2.0)
+            items.push_back("H " + fmt_num(H) + " (tested 60)");
+        if (std::fabs(W - 10.0) > 1.0)
+            items.push_back("W " + fmt_num(W) + " (tested 10)");
+        if (params.base_h > 0 || params.top_h > 0)
+            items.push_back("flat bands");
+        if (!items.empty())
+            v.warnings.push_back("omega untested at " + join(items));
+        if (v.mouth < 0.4)
+            v.warnings.push_back("a mouth below 0.4 mm may close");
+        if (!same(v.rx, 2.5) || !same(v.ry, 2.5) || !same(v.mouth, 0.6) || !same(v.depth, preset_depth)
+            || !same(v.pitch, preset_pitch))
+            v.warnings.push_back("these void dimensions are not tested");
+    } else {
+        std::vector<std::string> items;
+        if (L < 100.0 || L > 200.0)
+            items.push_back("L " + fmt_num(L) + " (tested 100-200)");
+        if (H < 30.0 || H > 140.0)
+            items.push_back("H " + fmt_num(H) + " (tested 30-140)");
+        if (std::fabs(W - 10.0) > 1.0)
+            items.push_back("W " + fmt_num(W) + " (tested 10)");
+        if (params.base_h > 6.0 || params.top_h > 6.0)
+            items.push_back("bands above 6 mm");
+        if (!items.empty())
+            v.warnings.push_back("sine untested at " + join(items));
+        if (params.base_h > 0 || params.top_h > 0)
+            v.warnings.push_back("flat bands cost about 0.2 mm lift");
+        if (L > 150.0 && H > 100.0)
+            v.warnings.push_back("at L 200, H 140 the best sine tested still lifted 0.4 mm");
+        if (v.amplitude < 0.5 || v.amplitude > 4.5)
+            v.warnings.push_back("amplitude is outside the measured 0.5-4.5 mm");
+        if (v.wavelength * v.wavelength / (4.0 * kPi * kPi * v.amplitude) < 1.0)
+            v.warnings.push_back("crest radius is below 1 mm");
+    }
     if (params.corner_start || params.corner_end)
-        v.warnings.push_back("the corner treatment is not validated");
+        v.warnings.push_back("corners: the tested ring (straight posts, no ears) lifted 0.4 mm, limit 0.2");
     return v;
 }
 
@@ -514,7 +615,8 @@ Wall measure(const TopoDS_Shape &body, const TopoDS_Face &face)
                          wall.along.Z() * smin + inward.Z() * d + zmin);
 
     const double full = wall.L * wall.H;
-    if (std::fabs(area_of(face) - full) > 1e-3 * full)
+    // A face notched by the thin mouse ears of an earlier pattern still is the wall's face.
+    if (std::fabs(area_of(face) - full) > std::max(1e-3 * full, 8.0))
         throw std::invalid_argument("the picked face is not a plain rectangle");
 
     IntCurvesFace_ShapeIntersector intersector;
@@ -538,7 +640,28 @@ Wall measure(const TopoDS_Shape &body, const TopoDS_Face &face)
     const double volume = wall.L * wall.W * wall.H;
     if (std::fabs(volume_of(common.Shape()) - volume) > 1e-3 * volume)
         throw std::invalid_argument("the wall is not a solid full slab");
+
+    // A corner: the body goes on past the end of the wall, or turns there instead of ending flat.
+    const double mz = wall.H / 2.0;
+    BRepClass3d_SolidClassifier classifier(body);
+    auto inside = [&](double x, double y) {
+        classifier.Perform(wall_point(wall, x, y, mz), 1e-7);
+        return classifier.State() == TopAbs_IN;
+    };
+    wall.corner_start = inside(-0.5, wall.W / 2.0) || inside(0.5, wall.W + 0.5) || inside(0.5, -0.5);
+    wall.corner_end =
+        inside(wall.L + 0.5, wall.W / 2.0) || inside(wall.L - 0.5, wall.W + 0.5) || inside(wall.L - 0.5, -0.5);
     return wall;
+}
+
+Params with_corners(const Params &params, const Wall &wall)
+{
+    Params p = params;
+    p.corner_start = p.corner_start || wall.corner_start;
+    p.corner_end = p.corner_end || wall.corner_end;
+    if (wall.corner_start || wall.corner_end)
+        p.post = std::max(p.post, wall.W);
+    return p;
 }
 
 std::vector<std::pair<TopoDS_Face, Wall>> long_walls(const TopoDS_Shape &body)
@@ -573,18 +696,17 @@ std::vector<std::pair<TopoDS_Face, Wall>> long_walls(const TopoDS_Shape &body)
 TopoDS_Shape apply(const TopoDS_Shape &body, const TopoDS_Face &face, const Params &params, Values *values)
 {
     const Wall wall = measure(body, face);
-    const Values v = resolve(params, wall.L, wall.W, wall.H);
+    const Params p = with_corners(params, wall);
+    const Values v = resolve(p, wall.L, wall.W, wall.H);
     if (values != nullptr)
         *values = v;
 
     TopoDS_Shape result;
-    if (params.style == Style::Sine) {
-        const TopoDS_Shape wave = wave_solid(wall, params, v);
+    if (p.style == Style::Sine) {
+        const TopoDS_Shape wave = wave_solid(wall, p, v);
         if (volume_of(body) - wall.L * wall.W * wall.H < 1e-3) {
             result = wave;
         } else {
-            if (!(params.corner_start && params.corner_end))
-                throw std::invalid_argument("a pattern on a wall with free ends is not supported here");
             BRepAlgoAPI_Cut cut(body, slab_of(wall));
             cut.Build();
             BRepAlgoAPI_Fuse fuse(cut.Shape(), wave);
@@ -596,8 +718,8 @@ TopoDS_Shape apply(const TopoDS_Shape &body, const TopoDS_Face &face, const Para
         BRep_Builder builder;
         builder.MakeCompound(voids);
         for (size_t i = 0; i < v.centres.size(); ++i) {
-            const int side = (static_cast<int>(i) + params.first_side) % 2;
-            builder.Add(voids, omega_void(wall, v.centres[i], side, v, params));
+            const int side = (static_cast<int>(i) + p.first_side) % 2;
+            builder.Add(voids, omega_void(wall, v.centres[i], side, v, p));
         }
         if (v.centres.empty())
             throw std::invalid_argument("the wall is too short for any void");
@@ -606,7 +728,7 @@ TopoDS_Shape apply(const TopoDS_Shape &body, const TopoDS_Face &face, const Para
         result = cut.Shape();
     }
 
-    result = mouse_ears(result, wall, params);
+    result = mouse_ears(result, body, p);
 
     if (solid_count(result) != 1)
         throw std::invalid_argument("the result is not one solid");

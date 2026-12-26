@@ -278,8 +278,8 @@ struct CadFeature {
     int         wp_first_side{0};
     bool        wp_corner_start{false};
     bool        wp_corner_end{false};
-    double      wp_base_h{3};
-    double      wp_top_h{3};
+    double      wp_base_h{0};            // 0 and 0: the plain look, the one that was warp-tested for the omega
+    double      wp_top_h{0};
     double      wp_amplitude{0};
     double      wp_wavelength{0};
     double      wp_rx{0};

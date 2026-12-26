@@ -1336,7 +1336,7 @@
       "access": "change",
       "ok_false": true,
       "summary": "Turn a long straight wall into a sinusoidal or recessed-omega wall that warps less.",
-      "details": "The wall keeps its place; the pattern follows later changes of its size. warnings lists the inputs outside what was printed and measured.",
+      "details": "The wall keeps its place; the pattern follows later changes of its size. warnings lists the inputs outside what was printed and measured. Print it with 1 wall loop: every test used one.",
       "params": [
        {
         "name": "face",
@@ -1364,17 +1364,17 @@
         "name": "base_h",
         "type": "number",
         "unit": "mm",
-        "default": 3,
+        "default": 0,
         "min": 0,
-        "description": "straight band at the bottom"
+        "description": "straight band at the bottom, 0 = none"
        },
        {
         "name": "top_h",
         "type": "number",
         "unit": "mm",
-        "default": 3,
+        "default": 0,
         "min": 0,
-        "description": "straight band at the top"
+        "description": "straight band at the top, 0 = none"
        },
        {
         "name": "amplitude",
@@ -1450,7 +1450,7 @@
         "name": "corner_start",
         "type": "boolean",
         "default": false,
-        "description": "the wall meets a corner at its start: post, taper, mouse ears"
+        "description": "treat the start as a corner: post, taper, mouse ears (real corners are found by themselves)"
        },
        {
         "name": "corner_end",

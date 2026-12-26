@@ -12,6 +12,7 @@
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
 #include <wx/stattext.h>
+#include <wx/arrstr.h>
 #include <wx/string.h>
 
 #include "libslic3r/CAD/CadDocument.hpp"
@@ -147,6 +148,9 @@ void DesignWallPatternCard::load(const CadFeature &f)
     m_first_side->SetSelection(f.wp_first_side == 0 ? 0 : 1);
     m_corner_start->SetValue(f.wp_corner_start);
     m_corner_end->SetValue(f.wp_corner_end);
+    m_corner_start->Enable(true);
+    m_corner_end->Enable(true);
+    m_found_start = m_found_end = false;
     m_advanced->SetValue(false);
 
     // A plain look keeps the bands at their defaults, so switching to a banded one starts from a sane shape.
@@ -186,8 +190,8 @@ void DesignWallPatternCard::load(const CadFeature &f)
 void DesignWallPatternCard::store(CadFeature &f) const
 {
     f.wp_first_side   = m_first_side->GetSelection();
-    f.wp_corner_start = m_corner_start->GetValue();
-    f.wp_corner_end   = m_corner_end->GetValue();
+    f.wp_corner_start = m_found_start ? m_asked_start : m_corner_start->GetValue();
+    f.wp_corner_end   = m_found_end ? m_asked_end : m_corner_end->GetValue();
     f.wp_base_h       = m_base_h.spin->GetValue();
     f.wp_top_h        = m_top_h.spin->GetValue();
     const auto auto_value = [](const Row &row) { return row.autobox->GetValue() ? 0.0 : row.spin->GetValue(); };
@@ -274,6 +278,22 @@ int DesignWallPatternCard::look() const
     return m_look_choice->GetSelection();
 }
 
+void DesignWallPatternCard::set_found(bool start, bool end)
+{
+    const auto one = [](wxCheckBox *box, bool found, bool &was_found, bool &asked) {
+        if (found == was_found)
+            return;
+        if (found)
+            asked = box->GetValue();
+        box->SetValue(found || asked);
+        box->Enable(!found);
+        was_found = found;
+    };
+    one(m_corner_start, start, m_found_start, m_asked_start);
+    one(m_corner_end, end, m_found_end, m_asked_end);
+    refresh_rows();
+}
+
 void DesignWallPatternCard::set_computed(const WallPattern::Values &v)
 {
     struct Field
@@ -299,10 +319,27 @@ void DesignWallPatternCard::set_computed(const WallPattern::Values &v)
 
 void DesignWallPatternCard::set_info(const wxString &summary, const wxString &warnings)
 {
-    m_summary->SetLabel(summary);
-    m_summary->Wrap(380);
-    m_warnings->SetLabel(warnings);
-    m_warnings->Wrap(380);
+    // Broken by hand: wxStaticText::Wrap() does not take effect here, and one long line widens the whole panel.
+    const auto wrapped = [](const wxString &text) {
+        wxString out;
+        size_t   line = 0;
+        for (const wxString &word : wxSplit(text, ' ', '\0')) {
+            const size_t first = word.find('\n');
+            const size_t head  = first == wxString::npos ? word.length() : first;
+            if (line > 0 && line + 1 + head > 52) {
+                out += "\n";
+                line = 0;
+            } else if (!out.empty()) {
+                out += " ";
+                ++line;
+            }
+            out += word;
+            line = first == wxString::npos ? line + word.length() : word.length() - word.rfind('\n') - 1;
+        }
+        return out;
+    };
+    m_summary->SetLabel(wrapped(summary));
+    m_warnings->SetLabel(wrapped(warnings));
     m_warnings->Show(!warnings.empty());
     m_parent->Layout();
 }

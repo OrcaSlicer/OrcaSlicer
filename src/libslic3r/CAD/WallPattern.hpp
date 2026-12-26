@@ -59,11 +59,17 @@ struct Wall {
     gp_Dir along;            // +x
     gp_Dir inward;           // +y; along ^ inward = +Z
     double L{0}, W{0}, H{0};
+    // The body goes on past that end of the wall, or turns there: a corner of the part.
+    bool   corner_start{false}, corner_end{false};
 };
 
 // The straight wall under the vertical planar face `face` of `body`. Throws std::invalid_argument when there is
 // no full rectangular solid slab there, or the face is not one of its long faces.
 Wall measure(const TopoDS_Shape &body, const TopoDS_Face &face);
+
+// `params` with the corners `wall` really has added to the ones asked for; where one was found the post is at least
+// the wall's thickness, so that it covers the block the two walls share.
+Params with_corners(const Params &params, const Wall &wall);
 
 // The straight walls of `body` long and thin enough to lift at their ends: length >= 70 mm, thickness <= 14 mm,
 // at least 6 times as long as thick, at least 10 mm high. One entry per wall, with one of its two long faces.

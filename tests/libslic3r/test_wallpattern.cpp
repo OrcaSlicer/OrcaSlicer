@@ -21,6 +21,8 @@
 #include <gp_Trsf.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 
@@ -185,25 +187,43 @@ TEST_CASE("Wall pattern: omega presets, depth from the thickness, void count cen
     CHECK(near_to(WP::resolve(params(WP::Style::R1), 200, 8, 60).depth, 6.8, 1e-9));
 }
 
-TEST_CASE("Wall pattern: warnings outside the validated range", "[WallPattern]")
+TEST_CASE("Wall pattern: what was not printed and measured is said, in few lines", "[WallPattern]")
 {
-    const WP::Values clean = WP::resolve(params(WP::Style::L3, 0, 0), 200, 10, 60);
-    INFO(all(clean));
-    CHECK(clean.warnings.empty());
-    CHECK(WP::resolve(params(WP::Style::Sine), 200, 10, 60).warnings.empty());
+    const WP::Values omega = WP::resolve(params(WP::Style::L3, 0, 0), 200, 10, 60);
+    INFO(all(omega));
+    CHECK(omega.warnings.empty()); // the one size the omega was measured at
+    const WP::Values sine = WP::resolve(params(WP::Style::Sine, 0, 0), 200, 10, 60);
+    INFO(all(sine));
+    CHECK(sine.warnings.empty());
 
-    CHECK(warns(WP::resolve(params(WP::Style::L3, 0, 0), 200, 13, 60), "9-11"));
-    CHECK(warns(WP::resolve(params(WP::Style::Sine), 200, 7, 60), "9-11"));
-    CHECK(warns(WP::resolve(params(WP::Style::L3, 0, 0), 200, 10, 150), "140 mm"));
-    CHECK(warns(WP::resolve(params(WP::Style::L3, 0, 0), 250, 10, 60), "220 mm"));
-    CHECK(warns(WP::resolve(params(WP::Style::Sine, 7, 3), 200, 10, 60), "6 mm"));
-    CHECK(warns(WP::resolve(params(WP::Style::L3), 200, 10, 60), "bands"));
+    // Every omega size that was not measured is in one line.
+    const WP::Values big = WP::resolve(params(WP::Style::L3), 150, 12, 100);
+    INFO(all(big));
+    REQUIRE(big.warnings.size() == 1);
+    CHECK(warns(big, "omega untested"));
+    CHECK(warns(big, "L 150 (tested 200)"));
+    CHECK(warns(big, "H 100 (tested 60)"));
+    CHECK(warns(big, "W 12 (tested 10)"));
+    CHECK(warns(big, "flat bands"));
+    CHECK(WP::resolve(params(WP::Style::R1, 0, 0), 200, 10, 130).warnings.size() == 1);
+
+    // The sine was measured at L 100-200, H 30-140, W 10.
+    CHECK(WP::resolve(params(WP::Style::Sine, 0, 0), 100, 10, 30).warnings.empty());
+    const WP::Values s = WP::resolve(params(WP::Style::Sine, 0, 0), 250, 7, 160);
+    INFO(all(s));
+    CHECK(warns(s, "sine untested"));
+    CHECK(warns(s, "L 250 (tested 100-200)"));
+    CHECK(warns(s, "H 160 (tested 30-140)"));
+    CHECK(warns(s, "W 7 (tested 10)"));
+    CHECK(warns(WP::resolve(params(WP::Style::Sine, 3, 3), 200, 10, 60), "bands cost about 0.2 mm"));
+    CHECK(warns(WP::resolve(params(WP::Style::Sine, 7, 3), 200, 10, 60), "bands above 6 mm"));
+    CHECK(warns(WP::resolve(params(WP::Style::Sine, 0, 0), 200, 10, 120), "still lifted 0.4 mm"));
 
     WP::Params p = params(WP::Style::L3, 0, 0);
     p.mouth      = 0.3;
-    CHECK(warns(WP::resolve(p, 200, 10, 60), "0.4 mm"));
+    CHECK(warns(WP::resolve(p, 200, 10, 60), "0.4 mm may close"));
     CHECK(warns(WP::resolve(p, 200, 10, 60), "not tested"));
-    p       = params(WP::Style::Sine);
+    p           = params(WP::Style::Sine, 0, 0);
     p.amplitude = 6;
     CHECK(warns(WP::resolve(p, 200, 10, 60), "0.5-4.5"));
     p.amplitude  = 2.5;
@@ -211,7 +231,7 @@ TEST_CASE("Wall pattern: warnings outside the validated range", "[WallPattern]")
     CHECK(warns(WP::resolve(p, 200, 10, 60), "crest radius"));
     p              = params(WP::Style::L3, 0, 0);
     p.corner_start = true;
-    CHECK(warns(WP::resolve(p, 200, 10, 60), "corner"));
+    CHECK(warns(WP::resolve(p, 200, 10, 60), "lifted 0.4 mm, limit 0.2"));
 }
 
 TEST_CASE("Wall pattern: inputs that cannot give a one-piece wall are refused", "[WallPattern]")
@@ -415,6 +435,121 @@ TEST_CASE("Wall pattern: elliptical voids follow their radii", "[WallPattern]")
     }
 }
 
+namespace {
+TopoDS_Shape unified(const TopoDS_Shape &s)
+{
+    ShapeUpgrade_UnifySameDomain u(s);
+    u.Build();
+    return u.Shape();
+}
+TopoDS_Shape box_at(double x, double y, double z, double dx, double dy, double dz)
+{
+    return BRepPrimAPI_MakeBox(gp_Pnt(x, y, z), dx, dy, dz).Shape();
+}
+// 100 x 70 outside, 10 mm walls, 30 high.
+TopoDS_Shape ring() { return unified(BRepAlgoAPI_Cut(box_at(0, 0, 0, 100, 70, 30), box_at(10, 10, 0, 80, 50, 30)).Shape()); }
+// A front wall along x and a side wall going back from its far end.
+TopoDS_Shape ell() { return unified(BRepAlgoAPI_Fuse(box_at(0, 0, 0, 100, 10, 30), box_at(90, 0, 0, 10, 70, 30)).Shape()); }
+// The longest vertical face in the plane x (axis 0) or y (axis 1) == at.
+TopoDS_Face face_in(const TopoDS_Shape &s, int axis, double at)
+{
+    TopoDS_Face best;
+    double      len = 0;
+    for (TopExp_Explorer e(s, TopAbs_FACE); e.More(); e.Next()) {
+        Bnd_Box b;
+        BRepBndLib::AddOptimal(e.Current(), b, false, false);
+        double c[6];
+        b.Get(c[0], c[1], c[2], c[3], c[4], c[5]);
+        const int o = 1 - axis;
+        if (std::abs(c[axis] - at) < 1e-3 && std::abs(c[axis + 3] - at) < 1e-3 && c[5] - c[2] > 1 && c[o + 3] - c[o] > len) {
+            len  = c[o + 3] - c[o];
+            best = TopoDS::Face(e.Current());
+        }
+    }
+    return best;
+}
+double filled(const TopoDS_Shape &s, const TopoDS_Shape &where) { return volume(BRepAlgoAPI_Common(s, where).Shape()); }
+} // namespace
+
+TEST_CASE("Wall pattern: corners of the part are found", "[WallPattern]")
+{
+    const struct { TopoDS_Shape body; int axis; double at; bool start, end; const char *name; } cases[] = {
+        {slab(100, 10, 30), 1, 0, false, false, "slab"},
+        {ring(), 1, 0, true, true, "ring, outer face"},
+        {ring(), 1, 10, true, true, "ring, inner face"},
+        {ell(), 1, 0, false, true, "L, outer face"},
+        {ell(), 1, 10, false, true, "L, inner face"},
+    };
+    for (const auto &c : cases) {
+        const WP::Wall w = WP::measure(c.body, face_in(c.body, c.axis, c.at));
+        // Which end is the start depends on the face's direction: compare as the end nearer x = 0 and x = 100.
+        const bool forward = w.along.X() > 0;
+        const bool low = forward ? w.corner_start : w.corner_end, high = forward ? w.corner_end : w.corner_start;
+        INFO(c.name << " low " << low << " high " << high);
+        CHECK(low == c.start);
+        CHECK(high == c.end);
+    }
+}
+
+TEST_CASE("Wall pattern: found corners keep the voids out of the corner blocks", "[WallPattern]")
+{
+    for (double at : {0.0, 10.0}) {
+        const TopoDS_Shape r = ring();
+        const TopoDS_Shape p = WP::apply(r, face_in(r, 1, at), params(WP::Style::L3, 0, 0));
+        const double left = filled(p, box_at(0, 0, 1, 10, 10, 28)), right = filled(p, box_at(90, 0, 1, 10, 10, 28));
+        INFO("face y=" << at << " blocks " << left << " " << right << " solids " << solids(p));
+        CHECK(solids(p) == 1);
+        CHECK(watertight(p));
+        CHECK(near_to(left, 2800, 0.01));
+        CHECK(near_to(right, 2800, 0.01));
+        CHECK(volume(p) < volume(r) - 500);
+    }
+    // From the inner face the pattern also stays 10 mm clear of the inner corner.
+    const TopoDS_Shape r = ring();
+    const TopoDS_Shape p = WP::apply(r, face_in(r, 1, 10), params(WP::Style::L3, 0, 0));
+    CHECK(near_to(filled(p, box_at(10, 0, 1, 10, 10, 28)), 2800, 0.01));
+}
+
+TEST_CASE("Wall pattern: mouse ears at every outer corner of the part, and nowhere else", "[WallPattern]")
+{
+    for (double at : {0.0, 10.0}) {
+        const TopoDS_Shape r = ring();
+        const TopoDS_Shape p = WP::apply(r, face_in(r, 1, at), params(WP::Style::L3, 0, 0));
+        const Box          b = bounds(p);
+        INFO("face y=" << at << " x " << b.x0 << ".." << b.x1 << " y " << b.y0 << ".." << b.y1);
+        CHECK(near_to(b.x0, -8, 1e-3));
+        CHECK(near_to(b.x1, 108, 1e-3));
+        CHECK(near_to(b.y0, -8, 1e-3));
+        CHECK(near_to(b.y1, 78, 1e-3));
+        CHECK(filled(p, box_at(-9, 12, 0, 8, 46, 0.2)) < 1e-6);  // no ear half way along the side wall
+        CHECK(filled(p, box_at(11, 11, 0, 3, 3, 0.2)) < 1e-6);   // nor in the inner corner
+        CHECK(filled(p, box_at(-4, -4, 0, 2, 2, 0.2)) > 0.7);    // one outside each outer corner
+        CHECK(filled(p, box_at(102, 72, 0, 2, 2, 0.2)) > 0.7);
+    }
+    const TopoDS_Shape l = ell();
+    const TopoDS_Shape p = WP::apply(l, face_in(l, 1, 0), params(WP::Style::Sine, 0, 0));
+    const Box          b = bounds(p);
+    INFO("L x " << b.x0 << ".." << b.x1 << " y " << b.y0 << ".." << b.y1 << " solids " << solids(p));
+    CHECK(solids(p) == 1);
+    CHECK(watertight(p));
+    CHECK(near_to(b.y1, 78, 1e-3));
+    CHECK(near_to(b.x1, 108, 1e-3));
+    CHECK(filled(p, box_at(84, 14, 0, 3, 3, 0.2)) < 1e-6); // the inner corner of the L
+}
+
+TEST_CASE("Wall pattern: a second wall of a ring takes a pattern after the first", "[WallPattern]")
+{
+    for (WP::Style style : {WP::Style::L3, WP::Style::Sine}) {
+        const TopoDS_Shape r     = ring();
+        const TopoDS_Shape first = WP::apply(r, face_in(r, 1, 0), params(style, 0, 0));
+        const TopoDS_Shape both  = WP::apply(first, face_in(first, 0, 0), params(style, 0, 0));
+        INFO("style " << int(style) << " solids " << solids(both) << " vol " << volume(both));
+        CHECK(solids(both) == 1);
+        CHECK(watertight(both));
+        CHECK(near_to(bounds(both).y1, 78, 1e-3));
+    }
+}
+
 #include "libslic3r/CAD/CadDocument.hpp"
 
 // The feature in a document: it measures the wall at every rebuild, its dimensions follow variables, and it survives
@@ -529,8 +664,9 @@ TEST_CASE("Wall pattern: thin walls of a larger part are not suggested, no patte
 
 TEST_CASE("Wall pattern feature: the card's four looks over style and bands", "[WallPattern][CadDocument]")
 {
-    CadFeature f; // a new feature: omega L3 with the default bands
-    CHECK(wall_look(f) == WallLook::OmegaBands);
+    CadFeature f; // a new feature: the plain omega, the look that was warp-tested
+    CHECK(wall_look(f) == WallLook::Omega);
+    CHECK((f.wp_base_h == 0 && f.wp_top_h == 0));
     set_wall_look(f, WallLook::Sine, false);
     CHECK(f.wp_style == 0);
     CHECK((f.wp_base_h == 0 && f.wp_top_h == 0));

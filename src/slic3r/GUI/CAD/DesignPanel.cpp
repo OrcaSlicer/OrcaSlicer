@@ -7716,17 +7716,24 @@ void DesignPanel::update_wall_pattern_info(const std::vector<std::string>& warni
             if (!face.IsNull()) {
                 const WallPattern::Wall wall = WallPattern::measure(before.bodies[size_t(body)].shape, face);
                 figures = wxString::Format(_L("Wall %.1f x %.1f x %.1f mm, preview: slice at mid height"), wall.L, wall.W, wall.H);
-                const WallPattern::Values v = WallPattern::resolve(wall_pattern_params(f), wall.L, wall.W, wall.H);
+                const WallPattern::Params p = WallPattern::with_corners(wall_pattern_params(f), wall);
+                m_wall_pattern->set_found(wall.corner_start, wall.corner_end);
+                const WallPattern::Values v = WallPattern::resolve(p, wall.L, wall.W, wall.H);
                 m_wall_pattern->set_computed(v);
-                if (f.wp_style == 0)
-                    figures += "\n" + _L("Slice it with 1 wall loop.");
-                else
+                if (f.wp_style != 0)
                     figures += "\n" + wxString::Format(_L_PLURAL("%d void", "%d voids", unsigned(v.centres.size())), int(v.centres.size()));
-                if ((f.wp_corner_start || f.wp_corner_end) && f.wp_ear_r > 0 && f.wp_ear_h > 0)
-                    figures += "\n" + _L("Mouse ears are on the bed, below this slice.");
+                figures += "\n" + _L("Print it with 1 wall loop.");
+                if (wall.corner_start || wall.corner_end)
+                    figures += "\n" + _L("Corners of the part found: straight posts there.");
+                if ((p.corner_start || p.corner_end) && p.ear_r > 0 && p.ear_h > 0)
+                    figures += "\n" + _L("Mouse ears at the outer corners, below this slice.");
                 all.clear();
                 for (const std::string& w : v.warnings)
                     all.push_back("wall pattern: " + w);
+                // Read only: the user's print settings are theirs to change.
+                const int loops = wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_int("wall_loops");
+                if (loops != 1)
+                    all.insert(all.begin(), std::string(wxString::Format(_L("The print settings use %d wall loops, not 1."), loops).ToUTF8().data()));
             }
         } catch (const std::exception&) {
             // the preview's status line says why the wall cannot take the pattern
