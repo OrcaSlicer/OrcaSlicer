@@ -255,6 +255,11 @@ struct SupportParameters {
     bool                    has_base_interfaces() const { return this->num_top_base_interface_layers + this->num_bottom_base_interface_layers > 0; }
     size_t                  num_top_interface_layers_only() const { return this->num_top_interface_layers - this->num_top_base_interface_layers; }
     size_t                  num_bottom_interface_layers_only() const { return this->num_bottom_interface_layers - this->num_bottom_base_interface_layers; }
+    // The base interfaces print as dense as the top interfaces, or as the bottom ones where there are no top layers.
+    coordf_t                base_interface_density() const {
+        return this->num_top_interface_layers > 0 || this->num_bottom_interface_layers == 0 ?
+            this->top_interface_density : this->bottom_interface_density;
+    }
 
 	// Flow at the 1st print layer.
 	Flow 					first_layer_flow;

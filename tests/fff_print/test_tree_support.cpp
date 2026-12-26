@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <limits>
 #include <utility>
@@ -60,6 +61,7 @@
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_vector.hpp>
 #include <oneapi/tbb/global_control.h>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/BuildVolume.hpp"
@@ -4250,6 +4252,52 @@ TEST_CASE("Organic support beside the model on the bed stands on its first layer
         CHECK(z > first_layer_height + 3. * layer_height + EPSILON);
 }
 
+TEST_CASE("Organic roofs keep off the first layer gap over a roof on the bed too narrow to print", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // Two islands of roof lie on the bed within the first layer gap of the model, with the same islands on the layers
+    // above: a disc, which prints, and beside it a strip. The fill takes a strip narrower than its spacing in to
+    // nothing: it holds nothing over it, unless the flange prints it as a rim.
+    // The width of the strip in lines.
+    struct Case { double width; bool rim, kept; };
+    const auto [width, rim, kept] = GENERATE(Case{.7, false, false}, Case{.7, true, true}, Case{1.5, false, true});
+    CAPTURE(width, rim);
+    const size_t count = 5;
+    const auto   rectangle = [](double x0, double y0, double x1, double y1) {
+        return Polygon({Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1),
+                        Point::new_scale(x0, y1)});
+    };
+    const Polygons model{ rectangle(-4., -4., 0., 4.) };
+    Polygons       disc{ make_circle_num_segments(scale_(.8), 64) };
+    disc.front().translate(Point::new_scale(1.5, -1.));
+    const Polygons strip{ rectangle(1., 1., 2.5, 1. + width * line_width) };
+    SupportGeneratorLayerStorage           storage;
+    SupportGeneratorLayersPtr              bodies(count, nullptr);
+    std::vector<SupportGeneratorLayersPtr> roof_layers(count);
+    std::vector<Polygons>                  roofs(count);
+    for (size_t i = 1; i < count; ++ i) {
+        SupportGeneratorLayer &roof = storage.allocate(SupporLayerType::TopInterface);
+        roof.bottom_z = i * layer_height;
+        roof.print_z  = roof.bottom_z + layer_height;
+        roof.height   = layer_height;
+        roof.polygons = union_(disc, strip);
+        roof_layers[i].push_back(&roof);
+        roofs[i] = roof.polygons;
+    }
+    roofs.front() = rim ? disc : union_(disc, strip);
+    const Polygons on_bed = roofs.front();
+    TreeSupport3D::organic_keep_off_first_layer_gap(bodies, roof_layers, roofs, rim ? strip : Polygons{}, model,
+        scaled<coord_t>(3.), scaled<coord_t>(line_width), scaled<coord_t>(.2), scaled<coord_t>(line_width),
+        scaled<coord_t>(layer_height), 0, true);
+    CHECK(diff(on_bed, roofs.front()).empty());
+    for (size_t i = 1; i < count; ++ i) {
+        CAPTURE(i);
+        CHECK(intersection(roofs[i], strip).empty() == ! kept);
+        CHECK(intersection(roof_layers[i].front()->polygons, strip).empty() == ! kept);
+        CHECK(diff(disc, offset(roofs[i], scaled<float>(.001))).empty());
+    }
+}
+
 TEST_CASE("Organic supports in a hole narrower than the first layer gap leaves stand on the bed", "[TreeSupport][Organic][Regression]")
 {
     // A frame round a hole 5 mm square under a lid. The gap of the first layer, 3 mm, takes in the whole hole, and is
@@ -4863,7 +4911,9 @@ TEST_CASE("Organic walls run on through an island of a sparse interface lying in
                              Row{SupporLayerType::BottomInterface, false, 1, 2, false},
                              Row{SupporLayerType::TopContact, false, 1, 1, true},
                              Row{SupporLayerType::TopContact, false, 1, 2, false},
-                             Row{SupporLayerType::TopContact, false, 0, 1, false});
+                             Row{SupporLayerType::TopContact, false, 0, 1, false},
+                             // A base interface, which prints with the filament of the walls, over the model as well.
+                             Row{SupporLayerType::Base, true, 1, 2, true});
     CAPTURE(int(row.type), row.over_model, row.base_filament, row.interface_filament);
     const auto box = [](double x0, double y0, double x1, double y1) {
         return Polygon({ Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1),
@@ -4889,7 +4939,7 @@ TEST_CASE("Organic walls run on through an island of a sparse interface lying in
         const SupportParameters parameters(object);
         REQUIRE(parameters.top_interface_density < 1.);
         SupportGeneratorLayerStorage storage;
-        SupportGeneratorLayersPtr bases, tops, interfaces;
+        SupportGeneratorLayersPtr bases, tops, interfaces, base_interfaces;
         const SupportGeneratorLayersPtr none;
         for (int i = 0; i < 3; ++ i) {
             SupportGeneratorLayer &layer = storage.allocate(SupporLayerType::Base);
@@ -4907,10 +4957,11 @@ TEST_CASE("Organic walls run on through an island of a sparse interface lying in
         interface.polygons = with_dot ? union_(dot, middle) : middle;
         if (with_dot && row.over_model)
             interface.bottom_interface_polygons = dot;
-        (row.type == SupporLayerType::TopContact ? tops : interfaces).push_back(&interface);
-        generate_support_layers(object, none, none, tops, bases, interfaces, none);
+        (row.type == SupporLayerType::TopContact ? tops :
+         row.type == SupporLayerType::Base       ? base_interfaces : interfaces).push_back(&interface);
+        generate_support_layers(object, none, none, tops, bases, interfaces, base_interfaces);
         generate_support_toolpaths(object.support_layers(), object.config(), parameters, object.slicing_parameters(),
-                                   none, none, tops, bases, interfaces, none);
+                                   none, none, tops, bases, interfaces, base_interfaces);
         REQUIRE(object.support_layers().size() == 3);
         std::pair<Polylines, Polylines> paths;
         for_each_extrusion_path(object.support_layers().back()->support_fills, [&paths](const ExtrusionPath &path) {
@@ -4920,7 +4971,9 @@ TEST_CASE("Organic walls run on through an island of a sparse interface lying in
     };
     const auto [walls, roofs]             = printed(true);
     const auto [walls_alone, roofs_alone] = printed(false);
-    CHECK(total_length(intersection_pl(roofs, middle)) > scaled<double>(2.));
+    // A base interface prints in the role of the base.
+    CHECK(total_length(intersection_pl(row.type == SupporLayerType::Base ? walls : roofs, middle)) >
+        scaled<double>(2.));
     CHECK(unscaled<double>(total_length(intersection_pl(walls_alone, dot))) > .5);
     CHECK((walls == walls_alone) == row.in_wall);
     CHECK((roofs == roofs_alone) == row.in_wall);
@@ -5556,6 +5609,89 @@ TEST_CASE("Organic inner trees fuse with the walls of a body that shares them wi
     CHECK(contains(at_z(path_beads(object), z), Point::new_scale(5. - radius + .75 * line_width + .12, 0.)));
 }
 
+TEST_CASE("Organic inner trees print beside the corners and the hairs of the interfaces of their layer", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // Rounded where it passes a corner of an interface, a tree reaches a few microns into it, and an interface may
+    // have hairs as narrow, which print nothing. A loop not much longer than a line prints all the same: what the layer
+    // above prints stands on it.
+    auto settings = config("default");
+    settings.set_deserialize_strict({{"layer_change_gcode", "G92 E0\n"}, {"layer_height", .1},
+        {"initial_layer_print_height", .1}, {"support_on_build_plate_only", 0},
+        {"printable_area", "-40x-40,40x-40,40x40,-40x40"}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., .2)}, print, model, settings, nullptr, false);
+    REQUIRE(print.validate().string.empty());
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    print.process();
+    object.clear_support_layers();
+    const auto &sp = object.slicing_parameters();
+    SupportParameters params(object);
+    TreeSupport3D::TreeSupportSettings tree{TreeSupport3D::TreeSupportMeshGroupSettings{object}, sp};
+    const double width = params.support_material_flow.width();
+    const float  half  = .5f * float(scale_(width));
+    // Discs of the least radius of a tree in a wide body, each cut and rounded as
+    // organic_grow_trees_inside_hollow_bodies() does it, with a corner of an interface reaching into it, from beside
+    // its middle to its edge. In the last row smaller ones, which print a loop less than two lines long, with a hair
+    // that they were not cut by reaching as far into them.
+    Polygons roofs, trees;
+    for (int row = 0; row < 9; ++ row)
+        for (int column = 0; column < 12; ++ column) {
+            const Vec2d  center(5. + 3. * column, 3. * row);
+            const auto   point  = [&center](const double x, const double y) {
+                return Point::new_scale(center.x() + x, center.y() + y);
+            };
+            const double from   = (.05 + .08 * column) * width;
+            const double spread = (20. + 8. * row) * PI / 180.;
+            const bool   hair   = row == 8;
+            const Polygon roof  = hair ?
+                Polygon({point(from, 0.), point(1.2, -.002), point(1.2, .002)}) :
+                Polygon({point(from, 0.), point(from + std::cos(spread), -std::sin(spread)),
+                         point(from + std::cos(spread), std::sin(spread))});
+            Polygon disc = make_circle(scale_((hair ? .73 : 1.) * width), scaled<double>(.005));
+            disc.translate(point(0., 0.));
+            const Polygons shape = opening(hair ? Polygons{disc} : diff(Polygons{disc}, Polygons{roof}), half, jtRound,
+                scaled<double>(.005));
+            for (ExPolygon &part : union_ex(shape)) {
+                const Polygons loops = offset(part, -half);
+                if (std::any_of(loops.begin(), loops.end(),
+                                [width](const Polygon &loop) { return loop.length() >= 1.15 * scale_(width); }))
+                    append(trees, to_polygons(std::move(part)));
+            }
+            roofs.push_back(roof);
+        }
+    SupportGeneratorLayerStorage storage;
+    SupportGeneratorLayersPtr bases, interfaces;
+    for (size_t i = 3; i < 7; ++ i) {
+        auto &layer = TreeSupport3D::layer_allocate(storage, SupporLayerType::Base, sp, tree, i);
+        layer.polygons = { Polygon({Point::new_scale(2., -3.), Point::new_scale(41., -3.), Point::new_scale(41., 27.),
+                                    Point::new_scale(2., 27.)}) };
+        if (i == 5)
+            layer.inner_trees = trees;
+        bases.push_back(&layer);
+    }
+    auto &interface = TreeSupport3D::layer_allocate(storage, SupporLayerType::TopInterface, sp, tree, 5);
+    interface.polygons = roofs;
+    interfaces.push_back(&interface);
+    const SupportGeneratorLayersPtr none;
+    generate_support_layers(object, none, none, none, bases, interfaces, none);
+    generate_support_toolpaths(object.support_layers(), object.config(), params, sp, none, none, none, bases,
+        interfaces, none);
+    Polygons beads;
+    for (const Bead &bead : path_beads(object))
+        if (bead.role == erSupportMaterial && std::abs(bead.z - bases[2]->print_z) <= geometry_tolerance)
+            append(beads, footprint(bead));
+    beads = union_(beads);
+    REQUIRE(trees.size() > 60);
+    for (const Polygon &shape : trees) {
+        const Point middle = get_extents(shape).center();
+        CAPTURE(unscaled(middle.x()), unscaled(middle.y()), unscaled(unscaled(shape.area())));
+        CHECK(area(intersection(Polygons{shape}, beads)) > .5 * shape.area());
+    }
+}
+
 TEST_CASE("Organic leaning roots acquire a printable interface under their bead edge", "[TreeSupport][Organic][Material][Regression]")
 {
     using namespace organic_tdd;
@@ -6074,6 +6210,122 @@ TEST_CASE("Organic anchors on a stack of roofs are left out where the lowest wou
             laid += unscale<double>(entity->length());
         CHECK_THAT(laid, Catch::Matchers::WithinAbs(length, .8));
     }
+}
+
+TEST_CASE("Organic anchors on a roof get an anchor under them where a line below only touches them",
+    "[TreeSupport][Organic][Material][Regression]")
+{
+    // A wall 2.4 mm long over two layers of top interface, the upper of which prints nothing under it and gets an
+    // anchor there. On the lower one a line of its pattern runs along the anchor. Where they only touch, 0.35 mm
+    // apart, the anchor does not stand on the line: it was left out as hanging, and the wall hung, for no anchor went
+    // under it. It gets one beside the line, and stays, also where the free space is wide enough for a bead across it
+    // or along its middle, which would hold little of the anchor, and where it is hardly wider than a bead and closed
+    // at one end: a bead goes into it once, not there and back, also where the line on one side of it, whichever, is
+    // the shorter one, so that the way back is but a part of the way. Where it lies on half of the line, it needs none,
+    // nor where it bridges two lines across it 1.7 mm from middle to middle, no farther than any load may over a roof
+    // that prints a line every millimetre, nor on a belt, where nothing is left out, nor where it lies on a bottom
+    // interface, and so on the model, though there is a roof elsewhere on its layer.
+    enum class Lines { Touching, Apart, Closed, ShortBelow, ShortAbove, Under, Across, OnBottom };
+    const Lines pattern = GENERATE(Lines::Touching, Lines::Apart, Lines::Closed, Lines::ShortBelow, Lines::ShortAbove,
+        Lines::Under, Lines::Across, Lines::OnBottom);
+    const bool  on_belt = GENERATE(false, true);
+    CAPTURE(int(pattern), on_belt);
+    DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
+    settings.set_deserialize_strict({{"enable_support", 1}, {"support_type", "tree(auto)"},
+        {"support_style", "organic"}, {"support_on_build_plate_only", 0}, {"layer_height", .1},
+        {"initial_layer_print_height", .1}, {"support_base_pattern", "default"}, {"support_line_width", .4}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, settings, nullptr, false);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    SupportParameters params(object);
+    params.support_material_interface_flow = Flow(.4f, .1f, .4f);
+    params.top_interface_spacing = 1.;
+    std::vector<SupportLayer*> layers;
+    for (int i = 0; i < 4; ++ i)
+        layers.push_back(object.add_support_layer(i, i, .1, .4 + .1 * i));
+    std::vector<SupportGeneratorLayer> storage(2);
+    SupportGeneratorLayersPtr          roofs;
+    for (int i = 0; i < 2; ++ i) {
+        storage[i].layer_type = SupporLayerType::TopInterface;
+        storage[i].print_z    = layers[i + 1]->print_z;
+        storage[i].height     = .1;
+        const double y = pattern >= Lines::Apart && pattern <= Lines::ShortAbove ? -1.3 : -.5;
+        storage[i].polygons   = { Polygon({ Point::new_scale(-.3, y), Point::new_scale(2.7, y),
+            Point::new_scale(2.7, .6), Point::new_scale(-.3, .6) }) };
+        roofs.push_back(&storage[i]);
+    }
+    SupportGeneratorLayer elsewhere;
+    if (pattern == Lines::OnBottom) {
+        storage.back().layer_type = SupporLayerType::BottomInterface;
+        elsewhere.layer_type      = SupporLayerType::TopInterface;
+        elsewhere.print_z         = storage.back().print_z;
+        elsewhere.height          = .1;
+        elsewhere.polygons        = storage.back().polygons;
+        elsewhere.polygons.front().translate(Point::new_scale(50., 0.));
+        roofs.push_back(&elsewhere);
+    }
+    const auto add = [](SupportLayer &layer, const Vec2d &from, const Vec2d &to, const ExtrusionRole role) {
+        const Flow flow(.4f, .1f, .4f);
+        extrusion_entities_append_paths(layer.support_fills.entities,
+            Polylines{ Polyline(Point::new_scale(from.x(), from.y()), Point::new_scale(to.x(), to.y())) }, role,
+            flow.mm3_per_mm(), flow.width(), flow.height());
+    };
+    // Lines side by side all over the support below the roofs, the lines of the lower roof, and the wall.
+    for (int i = -3; i <= 3; ++ i)
+        add(*layers[0], { -1., .4 * i }, { 3.4, .4 * i }, erSupportMaterial);
+    if (pattern == Lines::Across)
+        for (const double x : { .35, 2.05 })
+            add(*layers[1], { x, -.3 }, { x, .4 }, erSupportMaterialInterface);
+    else if (pattern == Lines::ShortBelow || pattern == Lines::ShortAbove) {
+        const double side = pattern == Lines::ShortBelow ? 1. : -1.;
+        add(*layers[1], { 0., .35 * side }, { 2.8, .35 * side }, erSupportMaterialInterface);
+        add(*layers[1], { 1.6, -.48 * side }, { 2.8, -.48 * side }, erSupportMaterialInterface);
+        add(*layers[1], { 2.8, -.48 * side }, { 2.8, .35 * side }, erSupportMaterialInterface);
+    } else {
+        const double y = pattern == Lines::Under ? .2 : .35;
+        add(*layers[1], { 0., y }, { 2.4, y }, erSupportMaterialInterface);
+        if (pattern == Lines::Apart)
+            add(*layers[1], { 0., -1. }, { 2.4, -1. }, erSupportMaterialInterface);
+        if (pattern == Lines::Closed) {
+            add(*layers[1], { 0., -.48 }, { 2.4, -.48 }, erSupportMaterialInterface);
+            add(*layers[1], { 2.2, -.48 }, { 2.2, .35 }, erSupportMaterialInterface);
+        }
+    }
+    const size_t lines = layers[1]->support_fills.entities.size();
+    add(*layers[3], { 0., 0. }, { 2.4, 0. }, erSupportMaterial);
+    organic_anchor_interfaces(layers, organic_interface_layers(roofs, {}), params, on_belt);
+    const bool touching = pattern <= Lines::ShortAbove;
+    const ExtrusionEntitiesPtr &printed = layers[1]->support_fills.entities;
+    // Of the two ways into the gap the one farther back goes first. Where that is the short one, the rest of the long
+    // one follows as a bead of its own.
+    REQUIRE(printed.size() == lines + (! touching || on_belt ? 0 : pattern == Lines::ShortAbove ? 2 : 1));
+    // Laid once: they cover all they are long and wide, but for the square of a width.
+    double   laid_twice = 0.;
+    Polygons covered;
+    for (size_t i = lines; i < printed.size(); ++ i) {
+        const Polyline anchor = printed[i]->as_polyline();
+        laid_twice += .4 * unscale<double>(anchor.length()) + .04 * PI;
+        append(covered, organic_bead(anchor, scale_(.4)));
+    }
+    laid_twice -= area(union_(covered)) * SCALING_FACTOR * SCALING_FACTOR;
+    CHECK(laid_twice < .16);
+    // The anchor under the wall, all along it, and what of it lies on nothing of the lower roof.
+    Polygons lower;
+    for_each_extrusion_path(layers[1]->support_fills, [&lower](const ExtrusionPath &path) {
+        append(lower, organic_bead(path.as_polyline(), scale_(path.width)));
+    });
+    double laid = 0., hanging = 0.;
+    for_each_extrusion_path(layers[2]->support_fills, [&](const ExtrusionPath &path) {
+        const Polyline axis = path.as_polyline();
+        laid += unscale<double>(axis.length());
+        for (const Polyline &part : diff_pl(Polylines{ axis }, offset(union_(lower), scaled<float>(.06))))
+            hanging += unscale<double>(part.length());
+    });
+    CHECK_THAT(laid, Catch::Matchers::WithinAbs(2.4, .4));
+    if (touching && ! on_belt)
+        CHECK(hanging < .4);
 }
 
 TEST_CASE("Organic anchors on a roof print as the support they hold", "[TreeSupport][Organic][Material][Regression]")
@@ -7155,6 +7407,74 @@ TEST_CASE("Organic cleanup removes unused floating appendages while preserving c
     CHECK(object.support_layers().back()->support_fills.entities.size() == 2);
 }
 
+TEST_CASE("Organic contacts standing on nothing are dropped with their ironing where they hold nothing",
+    "[TreeSupport][Organic][Interface][Material][Regression]")
+{
+    // The contact of a lone tip, a loop 0.8 mm across and so no crumb, starts in the air: beside it, 0.1 mm away, lies
+    // a step of the model that the lines ironing it reach over. Ironing holds nothing, so the contact does not stand on
+    // the step by it. Where nothing lies over the contact, or the model does so by a twentieth of a line only, it is
+    // dropped with its ironing. Where it holds the model or support, it stays, and is told of as standing on nothing,
+    // and so it is in a raft, which holds the model across a gap of its own. On a line of support it stays whatever
+    // lies over it. A line ironing the layer elsewhere stays.
+    enum class Over { Nothing, Edge, Model, Support, Standing, Raft };
+    const Over over       = GENERATE(Over::Nothing, Over::Edge, Over::Model, Over::Support, Over::Standing, Over::Raft);
+    const bool plate_only = GENERATE(false, true);
+    CAPTURE(int(over), plate_only);
+    auto settings = organic_tdd::config("default");
+    settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
+        {"support_on_build_plate_only", plate_only ? 1 : 0}, {"support_top_z_distance", .1},
+        {"support_bottom_z_distance", 0.}, {"support_line_width", .4}, {"support_ironing", 1},
+        {"raft_layers", over == Over::Raft ? 2 : 0}});
+    TriangleMesh mesh = make_cube(1., 1., .2);
+    TriangleMesh step = make_cube(1., 2., .2);
+    step.translate(4.5, 0., 0.);
+    mesh.merge(step);
+    // Its outline goes 0.4 mm round the middle of the contact.
+    const double middle = 6.;
+    if (over == Over::Edge || over == Over::Model) {
+        TriangleMesh roof = make_cube(3., 2., .2);
+        roof.translate(over == Over::Edge ? middle + .38 : middle - .4, 0., .5);
+        mesh.merge(roof);
+    }
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{mesh}, print, model, settings, nullptr, false);
+    print.process();
+    PrintObject &object = *print.get_object(0);
+    object.clear_support_layers();
+    const Flow flow(.4f, .2f, .2f);
+    const auto line = [&](double x0, double y0, double x1, double y1) {
+        return Polyline(Point::new_scale(x0, y0) - object.center_offset(),
+            Point::new_scale(x1, y1) - object.center_offset());
+    };
+    const auto add = [&flow](SupportLayer &layer, Polylines axes, const ExtrusionRole role, const double part) {
+        extrusion_entities_append_paths(layer.support_fills.entities, std::move(axes), role, part * flow.mm3_per_mm(),
+            flow.width(), flow.height());
+    };
+    std::vector<SupportLayer*> layers;
+    for (int i = 0; i < 3; ++ i)
+        layers.push_back(object.add_support_layer(i, i, .2, .2 * (i + 1)));
+    if (over == Over::Standing)
+        add(*layers[0], { line(middle, .6, middle, 1.4) }, erSupportMaterial, 1.);
+    Polygon loop = make_circle_num_segments(scale_(.2), 64);
+    loop.translate(Point::new_scale(middle, 1.) - object.center_offset());
+    add(*layers[1], { loop.split_at_first_point() }, erSupportMaterialInterface, 1.);
+    // Four lines, whose beads end 0.1 mm over the step.
+    for (const double y : { .85, .95, 1.05, 1.15 })
+        add(*layers[1], { line(middle - .4, y, middle + .3, y) }, erIroning, .1);
+    add(*layers[1], { line(0., .5, 1., .5) }, erIroning, .1);
+    if (over == Over::Support)
+        add(*layers[2], { line(middle - .3, 1., middle + .3, 1.) }, erSupportMaterial, 1.);
+    std::vector<coordf_t> floating;
+    const bool            dropped = over == Over::Nothing || over == Over::Edge;
+    const size_t          left    = over == Over::Model || over == Over::Support || over == Over::Raft ? 1 : 0;
+    const size_t          removed = remove_floating_support_crumbs(object, scale_(1.) * scale_(.4), &floating);
+    CHECK(removed == size_t(dropped));
+    CHECK(layers[1]->support_fills.entities.size() == (dropped ? 1 : 6));
+    CHECK(floating.size() == left);
+    CHECK(floating_support_islands(object, 0.).size() == left);
+}
+
 TEST_CASE("Organic cleanup climbing from an appendage takes what the cleanup has left below as the support it stands on",
     "[TreeSupport][Organic][Material][Regression]")
 {
@@ -7339,6 +7659,54 @@ TEST_CASE("Organic warnings hold each bead of a layer by the reach of its own wi
     add(upper, Polyline({point(0., wide_y), point(4., wide_y)}), .8f);
     add(upper, Polyline({point(4., 0.), point(4., wide_y)}), .4f);
     CHECK(floating_support_islands(object, 0.).empty() == ! wide_far);
+}
+
+TEST_CASE("Organic warnings tell of a small part that only grazes what is below it", "[TreeSupport][Organic][Material][Regression]")
+{
+    // A stroke 0.25 mm wide goes 0.2 mm out and back, its turn over the end of a bead of the layer below or beside it.
+    // With the turn 0.01 mm over the edge of that bead nothing holds the stroke, though it touches the bead: its ends
+    // lie as close as those of a loop, and what the turn leaves of it is too short to hang as a run. A tenth of a
+    // millimetre over it, the stroke stands on the edge. As
+    // part of a bead that stands on the one below, it is held however little it reaches over that itself. The cleanup
+    // of the support, which tells of what it leaves on nothing, tells of the stroke that grazes the bead and prints it.
+    // How far the turn reaches over the bead below.
+    const double over = GENERATE(-.05, .01, .1);
+    CAPTURE(over);
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, organic_warning_settings(), nullptr,
+        false);
+    print.process();
+    PrintObject &object = *print.get_object(0);
+    require_organic_warning_gap(object);
+    object.clear_support_layers();
+    const Flow flow(.25f, .2f, .2f);
+    const auto add = [&](SupportLayer &layer, const std::vector<Vec2d> &points) {
+        Polyline axis;
+        for (const Vec2d &point : points)
+            axis.append(Point::new_scale(point.x(), point.y()) - object.center_offset());
+        extrusion_entities_append_paths(layer.support_fills.entities, Polylines{axis}, erSupportMaterial,
+            flow.mm3_per_mm(), flow.width(), flow.height());
+    };
+    add(*object.add_support_layer(0, 0, .2, .2), {{0., 0.}, {4., 0.}});
+    // The axis of the bead below ends at 4, its material half its width farther.
+    const double turn = 4. + .25 - over;
+    SupportLayer &upper = *object.add_support_layer(1, 1, .2, .4);
+    add(upper, {{turn + .2, .03}, {turn, 0.}, {turn + .2, -.03}});
+    const std::vector<coordf_t> heights(over < .1 ? 1 : 0, .4);
+    CHECK_THAT(floating_support_islands(object, 0.), Catch::Matchers::Approx(heights));
+    if (over > 0.)
+        for (const size_t crumbs : {0, 1}) {
+            // Also where the cleanup drops a dot over nothing from the layer.
+            if (crumbs > 0)
+                add(upper, {{8., 0.}, {8.1, 0.}});
+            std::vector<coordf_t> left;
+            CHECK(remove_floating_support_crumbs(object, scaled<double>(1.) * scaled<double>(.25), &left) == crumbs);
+            CHECK_THAT(left, Catch::Matchers::Approx(heights));
+            CHECK(upper.support_fills.entities.size() == 1);
+        }
+    add(upper, {{0., 0.}, {4., 0.}, {turn, 0.}});
+    CHECK(floating_support_islands(object, 0.).empty());
 }
 
 TEST_CASE("Organic warnings find support beside what is below it on a bed too large for the usual scale", "[TreeSupport][Organic][Material][Regression]")
@@ -8387,6 +8755,10 @@ TEST_CASE("Organic walls repaired on the build plate only go round where a join 
             add(*top, Polyline({point(1.95, .35), point(2.45, .35)}), erSupportMaterialInterface);
         if (extra == AboveAndBottom || extra == AboveTwoAndBottom)
             add(*top, Polyline({point(1.8, -.5), point(2.6, -.5)}), erSupportMaterialInterface);
+        // The interface over the bottom of the U holds another: one that holds nothing is dropped where it hangs.
+        if (extra == AboveTwoAndBottom)
+            add(*object.add_support_layer(3, 3, .2, .8), Polyline({point(1.8, -.5), point(2.6, -.5)}),
+                erSupportMaterialInterface);
     }
     const bool trimmed = join != Kept;
     CHECK((remove_floating_support_crumbs(object, scale_(1.) * scale_(flow.width())) > 0) == trimmed);
@@ -9239,7 +9611,7 @@ TEST_CASE("Organic solid flanges of neighbouring instances that overlap print as
 {
     // Two supports of one layer whose flanges overlap print one outline round both and one fill in it, all with the
     // first of them, but round an interface or a line of a base interface one of them prints on the bed. Printed of
-    // another filament, the second one keeps the rest of its flange.
+    // another filament, the second one keeps the rest of its flange, and each prints what it stands on itself.
     enum class Second { Same, Interface, BaseInterface, BaseInterfaceOfFirst, OtherFilament };
     const Second second = GENERATE(Second::Same, Second::Interface, Second::BaseInterface, Second::BaseInterfaceOfFirst,
         Second::OtherFilament);
@@ -9298,8 +9670,21 @@ TEST_CASE("Organic solid flanges of neighbouring instances that overlap print as
     REQUIRE(joined.count({ fills[1], ordering[1] }) == 1);
     const ExtrusionEntityCollection &rest = joined.at({ fills[1], ordering[1] });
     if (second == Second::OtherFilament) {
-        CHECK(joined.count({ fills[0], ordering[0] }) == 0);
-        CHECK(mm2(diff(covered_by(rest, ordering[1]->shift), alone[0])) > 5.);
+        REQUIRE(joined.count({ fills[0], ordering[0] }) == 1);
+        std::vector<Polygons> feet, prints;
+        for (size_t i = 0; i < 2; ++ i) {
+            feet.push_back(closing(covered_by(print.objects()[i]->support_layers()[1]->support_fills,
+                ordering[i]->shift), scaled<float>(.3)));
+            prints.push_back(covered_by(joined.at({ fills[i], ordering[i] }), ordering[i]->shift));
+        }
+        for (size_t i = 0; i < 2; ++ i) {
+            CAPTURE(i);
+            REQUIRE(mm2(intersection(feet[i], alone[1 - i])) > 1.);
+            CHECK(mm2(intersection(feet[i], prints[1 - i])) < .3);
+            CHECK(mm2(opening(diff(feet[i], closing(prints[i], scaled<float>(.3))), scaled<float>(.25))) < .01);
+        }
+        CHECK(mm2(intersection(prints[0], prints[1])) < .3);
+        CHECK(mm2(diff(prints[1], alone[0])) > 5.);
         return;
     }
     // The second one prints nothing but its interface.
@@ -9351,6 +9736,100 @@ TEST_CASE("Organic solid flanges of neighbouring instances that overlap print as
     }
 }
 
+TEST_CASE("Organic flanges of two filaments leave no gap under the feet of three supports", "[TreeSupport][Organic][Regression]")
+{
+    // Three supports whose flanges overlap, the third one almost in the place of the second. Either the flanges of the
+    // first and the third one print as one, and the second one, of another filament, has a foot where the third one has
+    // one. Or both of the others print another filament than the first, each its own flange, as the density differs.
+    // The first one leaves out what stands on the others, so one of these prints there.
+    const bool other_between = GENERATE(true, false);
+    CAPTURE(other_between);
+    DynamicPrintConfig settings = flange_settings("90%");
+    settings.set_deserialize_strict({{"support_filament", 1}, {"support_interface_filament", 1}, {"support_angle", 0.},
+        {"filament_diameter", "1.75,1.75"}, {"filament_colour", "#FF0000;#00FF00"},
+        {"flush_volumes_matrix", "0,280,280,0"}, {"enable_prime_tower", 0}});
+    std::vector<TriangleMesh> plates = plates_with_flanges();
+    plates.push_back(plates.back());
+    plates.back().translate(0.f, 3.f, 0.f);
+    Model model;
+    Print print;
+    init_print(std::move(plates), print, model, settings, nullptr, false);
+    model.objects[1]->config.set_key_value("support_filament", new ConfigOptionInt(2));
+    if (! other_between) {
+        model.objects[1]->config.set_key_value("raft_first_layer_density", new ConfigOptionPercent(100));
+        model.objects[2]->config.set_key_value("support_filament", new ConfigOptionInt(2));
+    }
+    print.apply(model, settings);
+    print.set_status_silent();
+    print.process();
+    REQUIRE(print.objects().size() == 3);
+    std::vector<const PrintInstance*> ordering;
+    for (const PrintObject *object : print.objects())
+        ordering.push_back(&object->instances().front());
+    const OrganicJoinedFlanges joined = organic_join_flanges(ordering, false);
+    const auto mm2 = [](const Polygons &polygons) { return unscaled<double>(unscaled<double>(area(polygons))); };
+    // What each one would print alone, what stands on it, and what all of them print.
+    std::vector<Polygons> alone, feet;
+    Polygons              printed;
+    for (size_t i = 0; i < 3; ++ i) {
+        const auto  covered_by = [&](const ExtrusionEntityCollection &entities) {
+            Polygons covered = entities.polygons_covered_by_spacing();
+            for (Polygon &polygon : covered)
+                polygon.translate(ordering[i]->shift);
+            return closing(covered, scaled<float>(.3));
+        };
+        const auto &layers = print.objects()[i]->support_layers();
+        alone.push_back(covered_by(layers[0]->support_fills));
+        feet.push_back(covered_by(layers[1]->support_fills));
+        const auto  it = joined.find({ &layers[0]->support_fills, ordering[i] });
+        append(printed, it == joined.end() ? alone.back() : covered_by(it->second));
+    }
+    // Where the first one leaves out a foot, and the second one alone would leave it to the first or to the third.
+    REQUIRE(mm2(intersection(alone[0], alone[2])) > 5.);
+    REQUIRE(mm2(other_between ? intersection(feet[1], feet[2]) :
+        diff(intersection(feet[2], intersection(alone[0], alone[1])), feet[1])) > 1.);
+    CHECK(mm2(opening(diff(union_(union_(feet[0], feet[1]), feet[2]), union_(printed)), scaled<float>(.25))) < .01);
+}
+
+TEST_CASE("Organic flanges printed as one run their lines as each of them does", "[TreeSupport][Organic][Regression]")
+{
+    // The lines of the first layer run across the angle of the support, beside a single raft layer as well, but along
+    // it in the first of two raft layers.
+    const int raft = GENERATE(0, 1, 2);
+    CAPTURE(raft);
+    DynamicPrintConfig settings = flange_settings("90%");
+    settings.set_deserialize_strict({{"raft_layers", raft}, {"support_angle", 90.}, {"support_filament", 1},
+        {"support_interface_filament", 1}});
+    Model model;
+    Print print;
+    init_print(plates_with_flanges(), print, model, settings, nullptr, false);
+    print.set_status_silent();
+    print.process();
+    REQUIRE(print.objects().size() == 2);
+    std::vector<const PrintInstance*> ordering;
+    for (const PrintObject *object : print.objects())
+        ordering.push_back(&object->instances().front());
+    const ExtrusionEntityCollection &fills = print.objects().front()->support_layers().front()->support_fills;
+    // How far the lines of the base run along X and along Y.
+    const auto lengths = [](const ExtrusionEntityCollection &entities) {
+        Vec2d along(0., 0.);
+        for_each_extrusion_path(entities, [&along](const ExtrusionPath &path) {
+            if (path.role() == erSupportMaterial)
+                for (const Line &line : path.as_polyline().lines())
+                    along += unscaled(line.vector()).cwiseAbs();
+        });
+        return along;
+    };
+    const OrganicJoinedFlanges joined = organic_join_flanges(ordering, false);
+    REQUIRE(joined.count({ &fills, ordering.front() }) == 1);
+    const Vec2d alone = lengths(fills), one = lengths(joined.at({ &fills, ordering.front() }));
+    CAPTURE(alone.x(), alone.y(), one.x(), one.y());
+    // Along one of the two runs little but the outline.
+    REQUIRE(alone.maxCoeff() > 2. * alone.minCoeff());
+    CHECK(one.maxCoeff() > 2. * one.minCoeff());
+    CHECK((one.x() > one.y()) == (alone.x() > alone.y()));
+}
+
 TEST_CASE("Organic flanges print as one only where the bed gets the same of both", "[TreeSupport][Organic][Interface][Regression]")
 {
     // Two flanges that overlap, their filament left to the layer, which keeps off that of the interface of each: one
@@ -9387,9 +9866,10 @@ TEST_CASE("Organic flanges print as one only where the bed gets the same of both
     const auto joined_with = [&](const size_t i) {
         return joined.count({ &print.objects()[i]->support_layers().front()->support_fills, ordering[i] }) == 1;
     };
-    // The second one gives way in any case, and the first one changes where it prints both.
+    // The second one gives way in any case, and the first one changes where it prints both or leaves out what the
+    // second one, of another filament, stands on.
     CHECK(joined_with(1));
-    CHECK(joined_with(0) == (second == Second::Same || second == Second::FlushedSame));
+    CHECK(joined_with(0) == (second != Second::Denser));
 }
 
 TEST_CASE("An Organic flange giving way to another support keeps a closed outline", "[TreeSupport][Organic][Interface][Regression]")
@@ -9397,7 +9877,7 @@ TEST_CASE("An Organic flange giving way to another support keeps a closed outlin
     // The second of two supports whose flanges overlap is of another filament, or prints when the first one stands
     // already: its outline runs along that, also where a third one beside it prints as one with the first, or after
     // both. So does that of the first one where the second one prints interfaces on the bed or is of another style,
-    // which all give way to.
+    // which all give way to. The first one changes too where it leaves out what one of another filament stands on.
     enum class Second { OtherFilament, BesideThird, ByObject, Interfaces, OtherStyle };
     const Second second = GENERATE(Second::OtherFilament, Second::BesideThird, Second::ByObject, Second::Interfaces,
         Second::OtherStyle);
@@ -9470,7 +9950,7 @@ TEST_CASE("An Organic flange giving way to another support keeps a closed outlin
     }
     const OrganicJoinedFlanges joined = organic_join_flanges(ordering, second == Second::ByObject);
     const auto   other = joined.find({ fills[whole], ordering[whole] });
-    CHECK((other != joined.end()) == (second == Second::BesideThird));
+    CHECK((other != joined.end()) == (second == Second::OtherFilament || second == Second::BesideThird));
     if (second == Second::ByObject) {
         // The third one prints its own flange, as the second one stands already.
         REQUIRE(joined.count({ fills[2], ordering[2] }) == 1);
@@ -9503,7 +9983,9 @@ TEST_CASE("An Organic flange giving way to another support keeps a closed outlin
     });
     CAPTURE(length, beads);
     REQUIRE(length > 5.);
-    CHECK(beads > .95 * length);
+    // Where the seam runs round a foot of the second one, the first one ends a little farther off in the corners beside
+    // it.
+    CHECK(beads > (second == Second::OtherFilament || second == Second::BesideThird ? .8 : .95) * length);
     // The foot is printed as it was, and nothing over it.
     if (! foot.empty()) {
         size_t   feet = 0;
@@ -9517,6 +9999,116 @@ TEST_CASE("An Organic flange giving way to another support keeps a closed outlin
         CHECK(feet == 1);
         CHECK(intersection_pl(Polylines{foot}, union_(lines)).empty());
     }
+}
+
+TEST_CASE("Organic flanges print nothing between the lines of a base interface printed before them", "[TreeSupport][Organic][Interface][Regression]")
+{
+    // The first of two supports that overlap on the bed prints a base interface there, lines 0.5 mm wide with gaps of
+    // 0.6 mm between them. The flange of the second one, of another filament or printed after the first, has no room
+    // for an outline in such a gap, whose two sides would print over each other and over the lines. Lines set to no
+    // flow take no place: the flange then gives way only to a line of the interface, which does print.
+    const bool by_object = GENERATE(false, true);
+    const bool prints    = GENERATE(true, false);
+    CAPTURE(by_object, prints);
+    DynamicPrintConfig settings = flange_settings("90%");
+    settings.set_deserialize_strict({{"support_filament", 1}, {"support_interface_filament", 1},
+        {"filament_diameter", "1.75,1.75"}, {"filament_colour", "#FF0000;#00FF00"},
+        {"flush_volumes_matrix", "0,280,280,0"}, {"enable_prime_tower", 0}});
+    Model model;
+    Print print;
+    init_print(plates_with_flanges(), print, model, settings, nullptr, false);
+    if (! by_object)
+        model.objects.back()->config.set_key_value("support_filament", new ConfigOptionInt(2));
+    if (! prints) {
+        model.objects.front()->config.set_key_value("set_other_flow_ratios", new ConfigOptionBool(true));
+        model.objects.front()->config.set_key_value("support_flow_ratio", new ConfigOptionFloat(0.));
+        model.objects.front()->config.set_key_value("support_interface_flow_ratio", new ConfigOptionFloat(1.));
+    }
+    print.apply(model, settings);
+    print.set_status_silent();
+    print.process();
+    REQUIRE(print.objects().size() == 2);
+    std::vector<const PrintInstance*>       ordering;
+    std::vector<ExtrusionEntityCollection*> fills;
+    for (PrintObject *object : print.objects()) {
+        ordering.push_back(&object->instances().front());
+        fills.push_back(&object->support_layers().front()->support_fills);
+    }
+    const auto covered_by = [](const ExtrusionEntityCollection &entities, const Point &shift) {
+        Polygons covered = entities.polygons_covered_by_spacing();
+        for (Polygon &polygon : covered)
+            polygon.translate(shift);
+        return union_(covered);
+    };
+    const auto mm2 = [](const Polygons &polygons) { return unscaled<double>(unscaled<double>(area(polygons))); };
+    ExtrusionEntityCollection lines;
+    const BoundingBox         box = get_extents(fills.front()->polygons_covered_by_spacing());
+    for (coord_t x = box.min.x(); x <= box.max.x(); x += scaled<coord_t>(1.1))
+        lines.append(ExtrusionPath(Polyline3(Polyline(Point(x, box.min.y()), Point(x, box.max.y()))),
+            ExtrusionPath(erSupportMaterial, .1, .5f, .2f)));
+    ExtrusionEntityCollection interface;
+    interface.append(ExtrusionPath(Polyline3(Polyline(Point(box.min.x(), box.center().y()),
+        Point(box.max.x(), box.center().y()))), ExtrusionPath(erSupportMaterialInterface, .1, .5f, .2f)));
+    const Polygons alone = covered_by(*fills.back(), ordering.back()->shift);
+    const Polygons place = closing(covered_by(prints ? lines : interface, ordering.front()->shift), scaled<float>(.35));
+    REQUIRE(mm2(intersection(alone, place)) > 1.);
+    if (! prints)
+        lines.append(interface.entities);
+    *fills.front() = std::move(lines);
+    const OrganicJoinedFlanges joined = organic_join_flanges(ordering, by_object);
+    CHECK(joined.count({ fills.front(), ordering.front() }) == 0);
+    REQUIRE(joined.count({ fills.back(), ordering.back() }) == 1);
+    const Polygons printed = covered_by(joined.at({ fills.back(), ordering.back() }), ordering.back()->shift);
+    CHECK(mm2(intersection(printed, place)) < .3);
+    // The rest of its flange it prints.
+    CHECK(mm2(opening(diff(alone, union_(place, printed)), scaled<float>(.25))) < .01);
+}
+
+TEST_CASE("Organic sparse flanges print no line between those of an interface beside them", "[TreeSupport][Organic][Interface][Regression]")
+{
+    // The second of two supports that overlap on the bed prints an interface there, a line 0.55 mm to each side of
+    // every line of the sparse flange of the first one: those would run in gaps of 0.6 mm between lines 0.5 mm wide.
+    DynamicPrintConfig settings = flange_settings("30%");
+    settings.set_deserialize_strict({{"support_filament", 1}, {"support_interface_filament", 1},
+        {"support_angle", 0.}});
+    Model model;
+    Print print;
+    init_print(plates_with_flanges(), print, model, settings, nullptr, false);
+    print.set_status_silent();
+    print.process();
+    REQUIRE(print.objects().size() == 2);
+    std::vector<const PrintInstance*>       ordering;
+    std::vector<ExtrusionEntityCollection*> fills;
+    for (PrintObject *object : print.objects()) {
+        ordering.push_back(&object->instances().front());
+        fills.push_back(&object->support_layers().front()->support_fills);
+    }
+    const auto covered_by = [](const ExtrusionEntityCollection &entities, const Point &shift) {
+        Polygons covered = entities.polygons_covered_by_spacing();
+        for (Polygon &polygon : covered)
+            polygon.translate(shift);
+        return union_(covered);
+    };
+    const auto mm2 = [](const Polygons &polygons) { return unscaled<double>(unscaled<double>(area(polygons))); };
+    ExtrusionEntityCollection lines;
+    for_each_extrusion_path(*fills.front(), [&](const ExtrusionPath &path) {
+        for (Line line : path.as_polyline().lines())
+            if (line.length() > scaled<double>(3.) && std::abs(line.vector().x()) < SCALED_EPSILON) {
+                line.translate(ordering.front()->shift - ordering.back()->shift);
+                for (const double side : { -.55, .55 }) {
+                    const Point beside = Point::new_scale(side, 0.);
+                    lines.append(ExtrusionPath(Polyline3(Polyline(line.a + beside, line.b + beside)),
+                        ExtrusionPath(erSupportMaterialInterface, .1, .5f, .2f)));
+                }
+            }
+    });
+    *fills.back() = std::move(lines);
+    const Polygons place = closing(covered_by(*fills.back(), ordering.back()->shift), scaled<float>(.35));
+    REQUIRE(mm2(intersection(covered_by(*fills.front(), ordering.front()->shift), place)) > 5.);
+    const OrganicJoinedFlanges joined = organic_join_flanges(ordering, false);
+    REQUIRE(joined.count({ fills.front(), ordering.front() }) == 1);
+    const Polygons printed = covered_by(joined.at({ fills.front(), ordering.front() }), ordering.front()->shift);
+    CHECK(mm2(intersection(printed, place)) < .3);
 }
 
 TEST_CASE("Organic flanges another filament is purged into are not printed as one with others", "[TreeSupport][Organic][Regression]")
@@ -9533,7 +10125,8 @@ TEST_CASE("Organic flanges another filament is purged into are not printed as on
         {"flush_into_objects", 0}, {"flush_multiplier", "1"}, {"filament_diameter", "1.75,1.75"},
         {"filament_colour", "#FF0000;#00FF00"},
         {"flush_volumes_matrix", "0,280,280,0"}, {"enable_prime_tower", 1}, {"wipe_tower_x", "20"},
-        {"wipe_tower_y", "20"}});
+        {"wipe_tower_y", "20"}, {"wipe_tower_type", "type2"}, {"single_extruder_multi_material", 1},
+        {"purge_in_prime_tower", 1}, {"filament_minimal_purge_on_wipe_tower", "15,15"}});
     Model model;
     Print print;
     init_print(plates_with_flanges(), print, model, settings, nullptr, false);
@@ -11559,6 +12152,66 @@ TEST_CASE("Organic hollow bodies hold the walls over the narrow parts of a base 
         CHECK(area(intersection(printed.trees, printed.band)) < .01 * area(printed.band));
 }
 
+TEST_CASE("Organic inner trees go on beside a small solid part of a narrow base interface", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // A tree under a small roof leans toward the wall of its body and ends in it. On two layers of its way a plate lies
+    // before it, what the walls leave of a base interface given to the body. On its next move the plate would leave
+    // less of the tree than prints, but not where it stands. The plate is no wall for it to end in: it goes on beside.
+    const double lines = GENERATE(1.15, 1.25);
+    const size_t plate = GENERATE(size_t(10), size_t(12));
+    CAPTURE(lines, plate);
+    DynamicPrintConfig settings = config("default");
+    settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
+        {"tree_support_tip_diameter", .4}});
+    Model model;
+    Print print;
+    organic_far_model(print, model, settings);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    const SupportParameters params(object);
+    const TreeSupport3D::TreeSupportSettings tree{TreeSupport3D::TreeSupportMeshGroupSettings{object},
+        object.slicing_parameters()};
+    const double   width = unscaled(tree.support_line_width);
+    const size_t   count = 20, top = 16;
+    const Polygons body  = organic_rectangle(-5., -5., 5., 5.);
+    // The inner trees by layer, with a plate over the layers plate and the one below it.
+    const auto grow = [&](const Polygons &solid) {
+        SupportGeneratorLayerStorage storage;
+        SupportGeneratorLayersPtr    bases;
+        std::vector<Polygons>        roofs(count), trees;
+        for (size_t i = 0; i < count; ++ i) {
+            auto &layer =
+                TreeSupport3D::layer_allocate(storage, SupporLayerType::Base, object.slicing_parameters(), tree, i);
+            layer.polygons = body;
+            if (i == plate || i + 1 == plate)
+                layer.narrow_interface = solid;
+            bases.push_back(&layer);
+        }
+        roofs[top] = {make_circle_num_segments(scale_(.3), 32)};
+        roofs[top].front().translate(Point::new_scale(3.9, 0.));
+        TreeSupport3D::organic_grow_trees_inside_hollow_bodies(bases, roofs, std::vector<Polygons>(count), tree,
+            scaled<coord_t>(.235), params.first_layer_flow.scaled_width());
+        for (const SupportGeneratorLayer *layer : bases)
+            trees.push_back(layer->inner_trees);
+        return trees;
+    };
+    const Polygons free = grow({})[plate + 1];
+    REQUIRE_FALSE(free.empty());
+    const double x = unscaled<double>(get_extents(free).min.x()) + lines * width;
+    REQUIRE(x + 2. * width < 5. - width);
+    const std::vector<Polygons> trees = grow(organic_rectangle(x, -.8, x + 2. * width, .8));
+    const Polygons walls = diff(body, offset(body, - float(scale_(width))));
+    REQUIRE_FALSE(trees[plate + 1].empty());
+    for (size_t i = 1; i <= plate + 1; ++ i) {
+        const Polygons below = offset(union_(trees[i - 1], walls), float(scale_(.3 * width)));
+        for (const ExPolygon &part : union_ex(trees[i])) {
+            CAPTURE(i);
+            CHECK_FALSE(intersection(to_polygons(part), below).empty());
+        }
+    }
+}
+
 TEST_CASE("Organic hollow supports print the base interface under a narrow contact along it", "[TreeSupport][Organic][Interface][Material][Regression]")
 {
     using namespace organic_tdd;
@@ -12154,6 +12807,111 @@ TEST_CASE("Organic bodies do not widen over the model under a roof that lies on 
     CAPTURE(base, roof);
     CHECK(roof > 50.);
     CHECK(base < .1 * roof);
+}
+
+TEST_CASE("Organic bodies hold the model beside a bottom interface where no interface is on top", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // A plate over a pedestal, half over it and half beside it, held by bodies alone, those on the pedestal with a
+    // bottom interface all the way up: right under the plate the ones beside it print as much as with no interface.
+    const auto beside = [](const int bottom_layers) {
+        DynamicPrintConfig settings = config("default");
+        settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
+            {"support_top_z_distance", .1}, {"support_bottom_z_distance", .1}, {"support_interface_top_layers", 0},
+            {"support_interface_bottom_layers", bottom_layers}, {"support_bottom_interface_spacing", .5},
+            {"support_on_build_plate_only", 0}, {"tree_support_tip_diameter", .8}, {"tree_support_top_rate", 100},
+            {"tree_support_branch_distance_organic", .5}});
+        TriangleMesh mesh = make_cube(12., 24., 1.), plate = make_cube(4., 4., .5);
+        mesh.translate(-12.f, -12.f, 0.f);
+        plate.translate(-2.f, -2.f, 3.f);
+        mesh.merge(plate);
+        mesh.translate(100.f, 100.f, 0.f);
+        Model model;
+        Print print;
+        init_print(std::vector<TriangleMesh>{std::move(mesh)}, print, model, settings, nullptr, false);
+        print.process();
+        // Of the mesh, centered on the object: the pedestal ends at 5 and the plate at 7.
+        double length = 0., interface = 0.;
+        for (const Bead &bead : path_beads(*print.get_object(0)))
+            if (bead.z > 2.65) {
+                const bool   beside = unscaled<double>(bead.a.x() + bead.b.x()) > 10.;
+                const double bead_length = unscaled<double>((bead.b - bead.a).cast<double>().norm());
+                (beside ? length : interface) += beside || bead.role == erSupportMaterialInterface ? bead_length : 0.;
+            }
+        return std::pair<double, double>(length, interface);
+    };
+    const auto [alone, no_interface]             = beside(0);
+    const auto [over_interfaces, with_interface] = beside(20);
+    CAPTURE(alone, no_interface, over_interfaces, with_interface);
+    REQUIRE(no_interface == 0.);
+    REQUIRE(with_interface > 10.);
+    REQUIRE(alone > 10.);
+    CHECK(over_interfaces > .8 * alone);
+}
+
+TEST_CASE("Organic bottom interfaces print right on the model where no support stands on the bed", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // A pad over a plate its support stands on, with bottom interfaces of another filament than the base, one of them a
+    // base interface: the lowest layers of all the support print the interface, and the base interface lies over them.
+    const int only = GENERATE(1, 2);
+    CAPTURE(only);
+    Fixture      input{"bottom_interface_on_model", {{50., 100., 1., 1.}}};
+    TriangleMesh plate = make_cube(10., 10., 2.02);
+    plate.translate(45.f, 95.f, 0.f);
+    input.extra_solids.push_back(std::move(plate));
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"support_on_build_plate_only", 0}, {"support_interface_bottom_layers", only + 1},
+        {"support_filament", 1}, {"support_interface_filament", 2}, {"filament_diameter", "1.75,1.75"},
+        {"filament_colour", "#FF0000;#00FF00"}, {"flush_volumes_matrix", "0,280,280,0"}, {"enable_prime_tower", 0}});
+    Print print;
+    const auto beads = process(input, "default", print, &overrides);
+    REQUIRE_FALSE(beads.empty());
+    std::map<double, bool> interface_at;
+    for (const Bead &bead : beads)
+        interface_at[bead.z] |= bead.role == erSupportMaterialInterface;
+    REQUIRE(interface_at.size() > 4);
+    REQUIRE(interface_at.begin()->first > 2.02);
+    int layer = 0;
+    for (const auto &[z, interface] : interface_at) {
+        if (layer > only)
+            break;
+        CAPTURE(z);
+        CHECK(interface == (layer ++ < only));
+    }
+}
+
+TEST_CASE("Organic narrow base interfaces print a wall over a bottom interface with none on top", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // A pad over a plate, held by a trunk some four lines wide that stands on the plate with a dense interface of
+    // another filament and a base interface over it. Too narrow for lines of its own, the base interface prints as the
+    // trunk does, a wall round it, not lines of one direction.
+    Fixture      input{"narrow_bottom_base_interface", {{50., 100., 1., 1.}}};
+    TriangleMesh plate = make_cube(10., 10., 2.02);
+    plate.translate(45.f, 95.f, 0.f);
+    input.extra_solids.push_back(std::move(plate));
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"support_on_build_plate_only", 0}, {"support_interface_top_layers", 0},
+        {"support_interface_bottom_layers", 2}, {"support_bottom_interface_spacing", 0.}, {"support_filament", 1},
+        {"support_interface_filament", 2}, {"support_angle", 0.}, {"tree_support_wall_count", 1},
+        {"tree_support_branch_diameter_organic", 1.}, {"tree_support_branch_diameter_angle", 0.},
+        {"tree_support_tip_diameter", .4}, {"filament_diameter", "1.75,1.75"}, {"filament_colour", "#FF0000;#00FF00"},
+        {"flush_volumes_matrix", "0,280,280,0"}, {"enable_prime_tower", 0}});
+    Print print;
+    const auto beads = process(input, "default", print, &overrides);
+    double interface_z = 0.;
+    for (const Bead &bead : beads)
+        if (bead.role == erSupportMaterialInterface)
+            interface_z = std::max(interface_z, bead.z);
+    REQUIRE(interface_z > 2.02);
+    Vec2d along(0., 0.);
+    for (const Bead &bead : beads)
+        if (bead.role == erSupportMaterial && std::abs(bead.z - interface_z - layer_height) < geometry_tolerance)
+            along += unscaled(Point(bead.b - bead.a)).cwiseAbs();
+    CAPTURE(interface_z, along.x(), along.y());
+    REQUIRE(along.maxCoeff() > 1.);
+    CHECK(along.minCoeff() > .5 * along.maxCoeff());
 }
 
 TEST_CASE("Organic overhangs keep their area interface beside a speck the interface cannot reach", "[TreeSupport][Interface][Regression]")

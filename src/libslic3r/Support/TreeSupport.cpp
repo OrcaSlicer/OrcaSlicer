@@ -880,7 +880,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
     max_cantilever_dist = 0;
     m_highest_overhang_layer = 0;
 
-    // Organic supports hold what the walls print narrower than a line as well, and nothing the walls leave out.
+    // Organic supports hold the islands the walls print narrower than a line as well, and nothing the walls leave out.
     const bool        organic = ! check_support_necessity && m_support_params.support_style == smsTreeOrganic;
     std::atomic<bool> read_walls{ false };
 

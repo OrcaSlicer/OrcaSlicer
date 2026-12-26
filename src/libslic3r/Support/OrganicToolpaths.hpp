@@ -184,6 +184,8 @@ coord_t organic_base_span(const PrintObject &object);
 // of the layer below nor on the object within the bottom Z distance, or 0.1 mm, below. The first layer stands on the
 // bed. Whole islands smaller than min_area are not counted. Returns the print Z of the layer of each island, going up; none on a
 // belt printer, whose floor slopes. Before tool ordering, retain any possible material of an unresolved assignment.
+// Also counts, whatever min_area, the islands of a few beads that only graze what is below them: those of half to four
+// square line widths that meet it, taken 0.01 mm wider as for any touch, over less than a twentieth of one.
 // A hollow Organic support also counts the runs of its beads that hang beside a rooted island, as one joined to it
 // sideways, inside a hollow body's cavity among them, with a bead-scale test instead of the island-area cutoff: longer
 // than a bead and ending in the air or bent, or bridging straight farther than a line between two lines of the base, or
@@ -253,9 +255,10 @@ using OrganicJoinedFlanges =
 // with the first in the order given, where the filament, the first layer flow and the first layer density are the same.
 // Else an instance leaves out what the support of another one covers there: a base gives way to the interfaces of all
 // the others, and what is left to share goes to the first in the order given, but for a support of another style, which
-// is printed whole. Printing by objects, only what is printed already can take the place. A solid flange gets its
-// outline along what it gives way to. flushed tells the filaments the layer on the bed flushes into the supports of one
-// or the other role, from 0, or -1.
+// is printed whole. Of two solid flanges of different filaments, each leaves out what stands on the other, but for a
+// raft of three layers or more, whose layers keep no islands. Printing by objects, only what is printed already can
+// take the place. A solid flange gets its outline along what it gives way to. flushed tells the filaments the layer on
+// the bed flushes into the supports of one or the other role, from 0, or -1.
 using OrganicFlushedFilament = std::function<int(const PrintObject &object, ExtrusionRole role)>;
 OrganicJoinedFlanges organic_join_flanges(const std::vector<const PrintInstance*> &ordering, bool by_object,
     const OrganicFlushedFilament &flushed = {});
@@ -267,8 +270,11 @@ std::vector<PrintBase::SlicingStatus> organic_support_warning_statuses(const Pri
 // even a dot covers the disc of its width, about three quarters of the width squared.
 double organic_sliver_area(const PrintObject &object);
 
-// Drop the crumbs of the support of an object, the islands of its extrusions smaller than max_area standing on nothing,
-// as floating_support_islands() finds them, going up so that a crumb standing on a crumb goes too. Bed-only base
+// Drop the crumbs of the support of an object, the islands of its extrusions standing on nothing, as
+// floating_support_islands() finds them, that are smaller than max_area or, outside a raft, have nothing over them,
+// neither the support of the next layer nor the model within the top Z distance, but for a tenth of a line along their
+// edge: going up, so that a crumb standing on a crumb goes too. Ironing holds nothing and goes with the contact it
+// smooths. Bed-only base
 // appendages that carry no contact before joining rooted support can also be dropped, and so can the dots of a hollow
 // base, base paths no longer than they are wide, whose axis lies over nothing, and its stubs, base paths up to three
 // times as long that hang loose beside a wall where nothing needs them. Returning unloaded walls are shortened while

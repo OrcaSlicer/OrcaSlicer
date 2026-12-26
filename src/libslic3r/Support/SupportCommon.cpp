@@ -304,7 +304,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             [&bottom_contacts, &top_contacts, &top_interface_layers, &top_base_interface_layers, &intermediate_layers, &insert_layer,
              num_top_interface_layers, num_bottom_interface_layers, num_top_base_interface_layers, num_bottom_base_interface_layers,
              num_top_interface_layers_only, num_bottom_interface_layers_only,
-             snug_supports, &interface_layers,
+             organic_tree, snug_supports, &interface_layers,
              &base_interface_layers](const tbb::blocked_range<int>& range) {
                 // Gather the top / bottom contact layers intersecting with num_interface_layers resp. num_interface_layers_only intermediate layers above / below
                 // this intermediate layer.
@@ -356,6 +356,10 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                             bottom_interface_z = num_bottom_interface_layers_only == 0 ?
                                 // Only base interface layers to generate.
                                 std::numeric_limits<coordf_t>::max() :
+                                // No layer lies as far below the lowest ones, which hold no base interface: with
+                                // no support on the bed they stand on the model.
+                                organic_tree && idx_intermediate_layer < int(num_bottom_interface_layers_only) ?
+                                - std::numeric_limits<coordf_t>::max() :
                                 intermediate_layers[std::max(0, idx_intermediate_layer - int(num_bottom_interface_layers_only))]->bottom_z;
                         // Move idx_bottom_contact_first up until touching bottom_z.
                         idx_bottom_contact_first = idx_higher_or_equal(bottom_contacts, idx_bottom_contact_first, [bottom_z](const SupportGeneratorLayer *layer){ return layer->print_z >= bottom_z - EPSILON; });
@@ -1890,9 +1894,7 @@ void generate_support_toolpaths(
         auto filler_first_layer     = filler_first_layer_ptr ? filler_first_layer_ptr.get() : filler_interface.get();
         // Filler for the 1st layer interface, if different from filler_interface.
         const bool top_interfaces_enabled    = support_params.num_top_interface_layers > 0;
-        const bool bottom_interfaces_enabled = support_params.num_bottom_interface_layers > 0;
-        const coordf_t base_interface_density = top_interfaces_enabled || !bottom_interfaces_enabled ?
-            support_params.top_interface_density : support_params.bottom_interface_density;
+        const coordf_t base_interface_density = support_params.base_interface_density();
         auto filler_raft_contact_ptr = std::unique_ptr<Fill>(range.begin() == n_raft_layers && !top_interfaces_enabled ?
             Fill::new_from_type(support_params.raft_interface_fill_pattern) : nullptr);
         // Pointer to the 1st layer interface filler.
@@ -2379,19 +2381,19 @@ void generate_support_toolpaths(
                         Polygons printed;
                         for (const SupportGeneratorLayerExtruded *item : { &base_layer, &top_contact_layer, &interface_layer, &base_interface_layer })
                             organic_append_beads(printed, item->extrusions);
-                        // A tree grows in a hole of the body as in its inside, see organic_grow_trees_inside_hollow_bodies(),
-                        // unless an interface of this layer lies there.
+                        // A tree grows in a hole of the body as in its inside, see
+                        // organic_grow_trees_inside_hollow_bodies(), and fuses with the walls of the body, those shared
+                        // with an interface too: only an interface of this layer cuts it, and that less a hair. Rounded
+                        // where it passes a corner of an interface, a tree reaches a few microns into it, and an
+                        // interface may have hairs as narrow, which print nothing. Notched there, a loop not much
+                        // longer than a line comes out shorter and is left out, and what the tree was grown to hold
+                        // hangs.
                         Polygons outline;
                         for (const ExPolygon &part : union_ex(base_layer.layer->polygons))
                             outline.push_back(part.contour);
-                        Polygons tree_space = diff(outline, union_(base_layer.layer->polygons, interface_regions));
-                        append(tree_space, base_layer.polygons_to_extrude());
-                        // A shell shared with an interface takes the band of its walls off the area of the base, see above. A
-                        // tree fuses with those walls all the same, as with walls of its own: cut short of them, one a line
-                        // across beside a wall prints nothing, and what it was grown to hold hangs.
-                        append(tree_space, diff(shell_coverage, interface_regions));
                         organic_generate_inner_tree_paths(base_layer.extrusions,
-                            intersection(base_layer.layer->inner_trees, union_(tree_space)), printed, flow);
+                            diff(intersection(base_layer.layer->inner_trees, outline),
+                                 offset(union_(interface_regions), - scaled<float>(0.01))), printed, flow);
                     }
                     done = true;
                 } else if (common_shell) {

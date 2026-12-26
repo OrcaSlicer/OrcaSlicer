@@ -405,6 +405,7 @@ void recover_pending_branch_roofs(InterfacePlacer &interface_placer, const std::
 // the base, which a branch hardly holds to, also what the branch covers of a part, with the strip narrower than a line
 // by which the body of the layer reaches past the branch above.
 // own_filament: the interface prints with another filament than the base, which would stick to the model.
+// The layers of the base interfaces, which print as the bodies do, lose their record of the bottom interfaces then.
 void organic_remove_roofs_inside_branches(SupportGeneratorLayersPtr &top_contacts,
     SupportGeneratorLayersPtr &interface_layers, SupportGeneratorLayersPtr &base_interface_layers,
     const SupportGeneratorLayersPtr &intermediate_layers, coord_t line_width, bool sparse, bool own_filament);
@@ -412,9 +413,10 @@ void organic_remove_roofs_inside_branches(SupportGeneratorLayersPtr &top_contact
 // Take what the fill prints nothing of, an island or an arm of a roof narrower than a line, out of roof_layers, the
 // roof layers of each layer, and of roofs, their polygons, where the hollow body of the layer prints in its place: the
 // inner trees keep out of the roofs of their layer and take them for material, so the roof above, often a little wider
-// there, would stand on nothing. A bottom interface stays, and so does a contact if own_filament, as the base would
-// stick to the model in its place. roof_lines: the roofs print lines, not loops. The rest is as for
-// organic_widen_bodies_under_roofs(). Returns for each layer what it took out of the contacts, right under the model.
+// there, would stand on nothing. A bottom interface stays, but for one in a base interface, which prints as the body
+// does, and so does a contact if own_filament, as the base would stick to the model in its place. roof_lines: the roofs
+// print lines, not loops. The rest is as for organic_widen_bodies_under_roofs(). Returns for each layer what it took
+// out of the contacts, right under the model.
 std::vector<Polygons> organic_leave_out_silent_roofs(const SupportGeneratorLayersPtr &bodies,
     const std::vector<SupportGeneratorLayersPtr> &roof_layers, std::vector<Polygons> &roofs, coord_t line_width,
     coord_t roof_line_width, coord_t layer_height, coord_t roof_loop_clip, bool roof_lines, bool own_filament);
@@ -423,9 +425,10 @@ std::vector<Polygons> organic_leave_out_silent_roofs(const SupportGeneratorLayer
 // prints both, and the lines of an interface as narrow would break the walls round it into dashes. The walls run on
 // through them, and what they leave is filled, see SupportGeneratorLayer::narrow_interface. base_interfaces holds the
 // base interface of the layer of each body, or null, and roofs and, if not empty, base_roofs the roofs and the base
-// interfaces of each layer, which lose these parts too. Where one reaches a line or more over nothing, it stays, as its
-// lines bridge from body to body. The layer on the bed and those up to raft_top, the top of the raft, keep theirs: the
-// raft is laid under its interfaces, see generate_raft_base(), and prints them.
+// interfaces of each layer, which lose these parts too. Where one reaches a line or more past the bodies and roofs of
+// the layer below, onto the model too, it stays, as its lines bridge from body to body. The layer on the bed and those
+// up to raft_top, the top of the raft, keep theirs: the raft is laid under its interfaces, see generate_raft_base(),
+// and prints them.
 void organic_take_narrow_base_interfaces(const SupportGeneratorLayersPtr &bodies,
     const SupportGeneratorLayersPtr &base_interfaces, std::vector<Polygons> &roofs, std::vector<Polygons> &base_roofs,
     coord_t line_width, coordf_t raft_top = 0.);
@@ -442,10 +445,13 @@ void organic_fill_covered_holes(SupportGeneratorLayersPtr &bodies, const std::ve
 // support of the layer below over it, but for its parts narrower than a line, so that each stands on the one below,
 // until that reach has crossed it. A branch out of that reach is kept down to its foot, which is set as feet_in_gap of
 // the first body layer. bodies hold a layer each and may hold nullptr, roof_layers the roof layers of each, and roofs
-// their polygons, kept in step. Returns the gap round first_model but for those feet.
+// their polygons, kept in step. What the fill prints nothing of the roofs on the bed holds nothing over it; rims are
+// the parts of roofs on the bed the flange prints, which hold as the roofs do, see organic_bed_roofs_printed(). The
+// rest is as for organic_leave_out_silent_roofs(). Returns the gap round first_model but for those feet.
 Polygons organic_keep_off_first_layer_gap(SupportGeneratorLayersPtr &bodies,
-    const std::vector<SupportGeneratorLayersPtr> &roof_layers, std::vector<Polygons> &roofs,
-    const Polygons &first_model, coord_t gap, coord_t line_width, coord_t rate);
+    const std::vector<SupportGeneratorLayersPtr> &roof_layers, std::vector<Polygons> &roofs, const Polygons &rims,
+    const Polygons &first_model, coord_t gap, coord_t line_width, coord_t rate, coord_t roof_line_width,
+    coord_t layer_height, coord_t roof_loop_clip, bool roof_lines);
 
 // Keep a body whole where it splits going down into the branches that merge into it going up, narrowing by move a layer
 // into them, away from the model on the layer and below it, but its end in the air between them where it comes apart
