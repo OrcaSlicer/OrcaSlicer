@@ -11698,7 +11698,10 @@ void GUI_App::query_gateway_current_device()
                                        BOOST_LOG_TRIVIAL(warning)
                                            << "[gateway][device-status] failed to query current device: " << error.message;
                                        m_gateway_device.connected = false;
-                                       sidebar().update_all_preset_comboboxes(false);
+                                       // Gateway RPC callbacks can land during early startup, before the Plater
+        // exists; skip UI refresh until it does (state still applies).
+        if (plater_)
+            sidebar().update_all_preset_comboboxes(false);
                                        return;
                                    }
 
@@ -11724,7 +11727,10 @@ void GUI_App::query_gateway_current_device()
                                        << "[gateway][device-status] current device applied, sn_present="
                                        << !m_gateway_device.serial_number.empty();
 
-                                   sidebar().update_all_preset_comboboxes(false);
+                                   // Gateway RPC callbacks can land during early startup, before the Plater
+        // exists; skip UI refresh until it does (state still applies).
+        if (plater_)
+            sidebar().update_all_preset_comboboxes(false);
                                    query_gateway_device_objects();
 
                                    if (m_gateway_device.watched_serial_number == current_device->serial_number)
@@ -11816,7 +11822,10 @@ void GUI_App::refresh_gateway_machine_slots_ui()
     if (is_closing())
         return;
     load_current_presets();
-    sidebar().update_all_preset_comboboxes(false);
+    // Gateway RPC callbacks can land during early startup, before the Plater
+        // exists; skip UI refresh until it does (state still applies).
+        if (plater_)
+            sidebar().update_all_preset_comboboxes(false);
 }
 
 void GUI_App::clear_gateway_device()
