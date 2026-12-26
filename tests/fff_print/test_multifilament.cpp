@@ -964,6 +964,83 @@ TEST_CASE("Toolchange temperature wait moves to the wipe tower when enabled", "[
     }
 }
 
+TEST_CASE("Wipe tower temperature commands target independent heaters and omit T for SEMM",
+          "[MultiFilament][Regression]")
+{
+    const bool semm = GENERATE(false, true);
+    DynamicPrintConfig config = multifilament_config(4, {
+        { "gcode_flavor",                      "klipper" },
+        { "nozzle_diameter",                   semm ? "0.4" : "0.4,0.4,0.4,0.4" },
+        { "printer_extruder_id",               semm ? "1" : "1,2,3,4" },
+        { "printer_extruder_variant",          semm ? "Direct Drive Standard" :
+            "Direct Drive Standard,Direct Drive Standard,Direct Drive Standard,Direct Drive Standard" },
+        { "extruder_printable_height",         semm ? "0" : "0,0,0,0" },
+        { "single_extruder_multi_material",    semm ? 1 : 0 },
+        { "enable_prime_tower",                1 },
+        { "prime_tower_width",                 35 },
+        { "wipe_tower_x",                      "50" },
+        { "wipe_tower_y",                      "50" },
+        { "ooze_prevention",                   semm ? 0 : 1 },
+        { "preheat_time",                      0 },
+        { "wait_for_temp_on_wipe_tower",       1 },
+        { "enable_tower_interface_features",   1 },
+        { "enable_tower_interface_cooldown_during_tower", 1 },
+        { "filament_tower_interface_print_temp", "240,240,240,240" },
+        { "nozzle_temperature",               "215,215,215,215" },
+        { "nozzle_temperature_initial_layer", "215,215,215,215" },
+    });
+    size_flush_to_nozzles(config);
+    const std::string gcode = slice_with_object_overrides(
+        { make_cube(20., 20., 2.), make_cube(20., 20., 2.),
+          make_cube(20., 20., 2.), make_cube(20., 20., 2.) },
+        config, { { { "extruder", 1 } }, { { "extruder", 2 } },
+                  { { "extruder", 3 } }, { { "extruder", 4 } } });
+
+    std::set<int> waited_tools;
+    std::set<int> cooled_tools;
+    int shared_heater_commands = 0;
+    int tool = -1;
+    bool in_block = false, waited = false;
+    std::istringstream ss(gcode);
+    for (std::string line; std::getline(ss, line);) {
+        if (line.find("; CP TOOLCHANGE START") != std::string::npos) {
+            in_block = true;
+            waited = false;
+        } else if (line.find("; CP TOOLCHANGE END") != std::string::npos) {
+            in_block = false;
+        } else if (line.size() >= 2 && line[0] == 'T' && std::isdigit((unsigned char)line[1])) {
+            tool = std::stoi(line.substr(1));
+        } else if (in_block && (line.rfind("M104 ", 0) == 0 || line.rfind("M109 ", 0) == 0)) {
+            const std::string command = line.substr(0, line.find(';'));
+            const size_t t = command.find(" T");
+            const bool tagged = line.find("_WAIT_FOR_TEMP_ON_WIPE_TOWER") != std::string::npos;
+            INFO(line);
+            if (semm) {
+                CHECK_FALSE(tagged);
+                CHECK(t == std::string::npos);
+                ++shared_heater_commands;
+            } else if (tagged || (waited && command.rfind("M104 S215", 0) == 0)) {
+                REQUIRE(tool >= 0);
+                REQUIRE(t != std::string::npos);
+                CHECK(std::stoi(command.substr(t + 2)) == tool);
+                if (tagged) {
+                    waited = true;
+                    waited_tools.insert(tool);
+                } else {
+                    cooled_tools.insert(tool);
+                }
+            }
+        }
+    }
+    if (semm) {
+        CHECK(shared_heater_commands > 0);
+    } else {
+        const std::set<int> all_tools{0, 1, 2, 3};
+        CHECK(waited_tools == all_tools);
+        CHECK(cooled_tools == all_tools);
+    }
+}
+
 // Priming runs before the first layer is set up, so set_extruder sees no layer at all: its
 // on_first_layer() test is false and print_z is the initial layer height rather than 0. The
 // tower nonetheless blocks on the first layer temperature there, so the pre-heat raised ahead
@@ -1025,10 +1102,18 @@ TEST_CASE("Wipe tower priming pre-heats to the first layer temperature", "[Multi
         CHECK(temp_of(lines[i]) == 215); // the tower waits on the first layer temperature
         // The most recent set-temperature before it is the pre-heat, and must agree with it.
         int preheat = -1;
+        size_t preheat_line = i;
         for (size_t j = i; j-- > start;)
-            if ((preheat = temp_of(lines[j])) != -1)
+            if ((preheat = temp_of(lines[j])) != -1) {
+                preheat_line = j;
                 break;
+            }
         CHECK(preheat == 215);
+        const size_t wait_tool = lines[i].find(" T");
+        const size_t preheat_tool = lines[preheat_line].find(" T");
+        REQUIRE(wait_tool != std::string::npos);
+        REQUIRE(preheat_tool != std::string::npos);
+        CHECK(std::stoi(lines[i].substr(wait_tool + 2)) == std::stoi(lines[preheat_line].substr(preheat_tool + 2)));
     }
     REQUIRE(checked_waits > 0); // the feature under test is active
 }
