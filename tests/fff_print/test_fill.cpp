@@ -1510,6 +1510,8 @@ Slic3r::ThickPolylines concentric_fill(const Slic3r::ExPolygon &shape, double sp
     params.dont_adjust  = false;
     params.use_arachne  = true;
     params.layer_height = 0.2;
+    params.flow = Slic3r::Flow(Slic3r::Flow::rounded_rectangle_extrusion_width_from_spacing(float(spacing), params.layer_height),
+                              params.layer_height, print_config.nozzle_diameter.get_at(0));
     const Slic3r::Surface surface(Slic3r::stTop, shape);
     return filler->fill_surface_arachne(&surface, params);
 }
