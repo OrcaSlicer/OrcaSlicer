@@ -400,6 +400,30 @@ void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines:
     }
 }
 
+// Forgets the thickness of a few samples that only see the end of a corner across a small part, where the circle does not fit between its sides.
+void ignore_far_corners(Samples &samples, double min_length, const AABBTreeLines::LinesDistancer<Line> &contours)
+{
+    const size_t n     = samples.size();
+    const auto   known = [&samples, n](size_t i) { return samples[i % n].thickness != unknown; };
+    for (size_t i = 0; i < n; ++i) {
+        if (known(i) || ! known(i + 1))
+            continue;
+        size_t count  = 1;
+        double length = 0.;
+        bool   far    = true;
+        for (; far && known(i + count); ++count) {
+            const Sample &sample = samples[(i + count) % n];
+            length += step_length(samples, (i + count) % n);
+            far     = length < min_length && sample.thickness != open &&
+                      inscribed_circle(sample.point, sample.normal, contours, sample.thickness) < 0.92 * sample.thickness;
+        }
+        // Without any other thickness the walls would be nominal.
+        if (far && std::count_if(samples.begin(), samples.end(), [](const Sample &sample) { return sample.thickness != unknown; }) > std::ptrdiff_t(count - 1))
+            for (size_t k = 1; k < count; ++k)
+                samples[(i + k) % n].thickness = unknown;
+    }
+}
+
 // Samples with the same wall count next to each other.
 struct Stretch
 {
@@ -840,9 +864,12 @@ public:
         if (sharing.pocket_to > sharing.room_from() && measure_pockets(all, sharing, area, contours))
             sharing.close_pockets();
         find_rooms(all, sharing, area);
+        const bool small = area.holes.empty() && area.area() < 6. * Slic3r::sqr(double(sharing.width.max));
         for (Samples &samples : all) {
             varies |= std::any_of(samples.begin(), samples.end(), [](const Sample &sample) { return sample.thickness != unknown && sample.thickness != open; });
             ignore_views(samples, sharing, contours);
+            if (small)
+                ignore_far_corners(samples, 1.5 * nominal, contours);
         }
         if (! varies)
             return std::nullopt;

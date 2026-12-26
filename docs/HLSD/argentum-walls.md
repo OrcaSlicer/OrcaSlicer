@@ -173,6 +173,10 @@ of 30 degrees, which includes the sharp tips that would otherwise get a short ga
 walls turn around the corner and leave no such gap. An area without facing sides takes a plain offset, with the same
 result as the classic generator.
 
+A few samples may face only the blunt end of a sharp corner across a small part, as in a part with one curved side.
+Their circle does not fit between the sides of that corner, so the thickness they measure is not one that walls can
+share. Those samples are treated like the ones beside them, or the pocket would widen on one side only.
+
 A thickness measured at each point alone gives walls that jump at every corner and junction. These rules keep them
 calm:
 

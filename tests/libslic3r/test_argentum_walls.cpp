@@ -18,6 +18,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/Line.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -567,6 +568,39 @@ TEST_CASE("Argentum outer walls stay nominal where a sharp tip gets wide enough 
     // The walls are straight there, so only their ends may be junctions.
     INFO("junctions between: " << checked);
     CHECK(checked < 4);
+}
+
+// The pupil of a relief, 1.2mm wide with a concave side and a sharp corner across from it. Few points of that side see only the blunt end of the corner.
+TEST_CASE("Argentum gives a small part with a sharp corner across from its longest side one even loop", "[ArgentumWalls]")
+{
+    const std::vector<Vec2d> pupil = {
+        { -0.551, -0.683 }, { -0.622, -0.785 }, { -0.728, -0.907 }, { -0.819, -0.989 }, { -0.828, -1.005 }, { -0.826, -1.024 }, { -0.810, -1.036 },
+        { -0.607, -0.987 }, { -0.289, -0.868 }, { 0.025, -0.712 }, { 0.322, -0.523 }, { 0.609, -0.294 }, { 0.865, -0.040 }, { 0.868, -0.015 },
+        { 0.788, 0.151 }, { 0.637, 0.327 }, { 0.431, 0.493 }, { 0.182, 0.641 }, { -0.121, 0.778 }, { -0.451, 0.888 }, { -0.779, 0.963 },
+        { -0.802, 0.958 }, { -0.812, 0.942 }, { -0.808, 0.921 }, { -0.700, 0.818 }, { -0.621, 0.725 }, { -0.532, 0.590 }, { -0.476, 0.482 },
+        { -0.419, 0.330 }, { -0.389, 0.212 }, { -0.371, 0.092 }, { -0.365, -0.030 }, { -0.376, -0.192 }, { -0.398, -0.312 }, { -0.431, -0.429 },
+        { -0.493, -0.579 }
+    };
+    const double angle  = GENERATE(0., 37., 90., 180.);
+    const bool   mirror = GENERATE(false, true);
+    CAPTURE(angle, mirror);
+    Polygon outline;
+    for (const Vec2d &point : pupil)
+        outline.points.push_back(Point::new_scale(mirror ? -point.x() : point.x(), point.y()));
+    outline.rotate(Geometry::deg2rad(angle));
+    outline.make_counter_clockwise();
+    const ArgentumWalls walls = generate_argentum_walls(offset_ex(ExPolygon(outline), -scaled<float>(0.02)), default_params());
+    size_t  count  = 0;
+    coord_t widest = 0;
+    for_each_wall(walls, [&count, &widest](const Arachne::ExtrusionLine &line) {
+        ++count;
+        CHECK(line.is_closed);
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            widest = std::max(widest, junction.w);
+    });
+    CHECK(count == 1);
+    CHECK(unscaled(widest) < 0.52);
+    CHECK(area_mm2(walls.gaps) + area_mm2(walls.inner_area) < 0.02);
 }
 
 TEST_CASE("Argentum gives the end of a sharp tip a line only where it is long", "[ArgentumWalls]")
