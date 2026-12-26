@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PLA Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+  "renamed_from": "Namma N-PLA Granulé @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
+  "inherits": "fdm_filament_pla_granule",
+  "from": "system",
+  "setting_id": "RDMXsmhNqQMRWlOB",
+  "filament_id": "OFp5vKKu",
+  "instantiation": "true",
+  "compatible_printers": ["Namma EVA 1000 - 3DP25 - 3.0 nozzle"]
+}

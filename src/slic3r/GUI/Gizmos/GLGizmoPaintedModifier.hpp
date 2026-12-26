@@ -70,6 +70,7 @@ private:
     std::vector<std::pair<wxString, wxString>> m_shortcuts_brush;
     std::vector<std::pair<wxString, wxString>> m_shortcuts_triangle;
     std::vector<std::pair<wxString, wxString>> m_shortcuts_smart_fill;
+    std::vector<std::pair<wxString, wxString>> m_shortcuts_planar_fill; // ORCA
 };
 
 } // namespace Slic3r::GUI

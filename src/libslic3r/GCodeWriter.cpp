@@ -612,7 +612,9 @@ std::string GCodeWriter::set_pressure_advance(double pa, int tool) const
             gcode << " EXTRUDER=extruder" << tool;
         else if (tool == 0)
             gcode << " EXTRUDER=extruder";
-        gcode << "; Override pressure advance value\n";
+        // Keep the space before ';': Anycubic's Klipper port otherwise reads the value as "0.04;"
+        // and sets pressure advance to 0.
+        gcode << " ; Override pressure advance value\n";
     } else if (FLAVOR_IS(gcfRepRapFirmware)) {
         // RRF: M572 D<n> targets a specific extruder; a bare M572 applies to whatever tool is
         // currently selected and errors when there isn't one. Callers with no tool index keep
@@ -795,7 +797,7 @@ std::string GCodeWriter::toolchange_prefix() const
     // Orca: the manual-filament-change tag must stay ahead of the flavor selection so
     // MMU manual-change handling keeps working.
     if (config.manual_filament_change)
-        return ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change) + "T";
+        return ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change, m_is_bbl_printers) + "T";
     return FLAVOR_IS(gcfMakerWare) ? "M135 T" :
            FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
 }
@@ -1603,6 +1605,13 @@ std::string GCodeWriter::set_fan(unsigned int speed) const
 }
 
 //BBS: set additional fan speed for BBS machine only
+std::string GCodeWriter::set_additional_fan(unsigned int speed, bool sync_second_fan)
+{
+    const std::string gcode = set_additional_fan(speed);
+    // The second auxiliary fan of Bambu Lab printers is fan 10. Without it, it stays off while the auxiliary fan runs.
+    return sync_second_fan ? gcode + "M106 P10" + gcode.substr(std::string("M106 P2").size()) : gcode;
+}
+
 std::string GCodeWriter::set_additional_fan(unsigned int speed)
 {
     std::ostringstream gcode;

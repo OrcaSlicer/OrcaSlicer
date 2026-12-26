@@ -3,23 +3,55 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 
 #include <functional>
+#include <future>
 #include <chrono>
 #include <cstdint>
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; }
+namespace Slic3r {
+class AppConfig;
+class ICloudServiceAgent;
+class PresetBundle;
+class PresetCollection;
+}
 
 namespace Slic3r {
+
+// The Device tab's toolhead switch (T<n>): the status report shows the toolhead switching while the G-code runs, and
+// the toolhead selector unlocks once it ends, whether it worked or not. Thread-safe.
+class MoonrakerToolSelectTracker
+{
+public:
+    // A switch starts; returns the request to finish
+    uint64_t start();
+    // The request ended; a request another one has superseded changes nothing
+    void finish(uint64_t request, bool success);
+    // ES_SWITCHING while the latest request runs, ES_SWITCHING_FAILED once after it failed, ES_IDLE otherwise
+    DevExtderSwitchState next_state();
+    // Forgets the switch of a printer the agent left; its request finishes nothing
+    void reset();
+
+private:
+    std::mutex m_mutex;
+    uint64_t   m_latest  = 0;
+    bool       m_running = false;
+    bool       m_failed  = false;
+};
 
 class MoonrakerPrinterAgent : public IPrinterAgent
 {
@@ -49,8 +81,11 @@ public:
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
+    // Uses the connected printer's host, scheme and port, if configured.
+    std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
+    bool supports_upload_directories() const override { return true; }
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -70,6 +105,46 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    std::vector<MachineTopology::MaterialUnit> material_units() const override;
+
+    // The cameras found at connection: every enabled webcam Moonraker lists that the player can open. The getters
+    // below describe the selected one, the first unless the user picked another.
+    CameraStreamMode        get_camera_stream_mode() const override;
+    std::string             get_camera_url() const override;
+    CameraOrientation       get_camera_orientation() const override;
+    std::vector<CameraInfo> get_cameras() const override;
+    int                     get_selected_camera_index() const override;
+    bool                    select_camera(int index) override;
+
+    // Every enabled webcam of a /server/webcams/list answer the player can open, in Moonraker's order: its MJPEG or
+    // RTSP stream when the player can open it, else its snapshot. Relative URLs are resolved against the origin of
+    // base_url, as the web frontends do. Only http, https, rtsp and rtsps URLs are taken. Its flip_horizontal,
+    // flip_vertical and rotation give the orientation. A webcam without a name has an empty one, for the Device tab to
+    // number; one without a uid is known by its name, or by its position when it has neither.
+    static std::vector<CameraInfo> parse_webcams(const nlohmann::json& webcams, const std::string& base_url);
+    // The most toolheads the status report lists
+    static constexpr int MAX_TOOLHEADS = DevAgentToolheads::MAX_TOOLHEADS;
+    // The cached extruder objects ("extruder", "extruder1", ...) by their index, in order, at most MAX_TOOLHEADS
+    static std::vector<std::pair<int, const nlohmann::json*>> collect_extruder_status(const nlohmann::json& status);
+    // The status report MachineObject parses, from the cached Moonraker objects
+    // chamber_light: the Klipper object (LED or output pin) shown as the chamber light, or empty for none;
+    // chamber_sensor: the Klipper object whose temperature is the chamber's, or empty for none;
+    // estimated_time: the slicer's estimate of the printed file's print time in seconds, from its metadata, if known
+    static nlohmann::json build_print_payload(const nlohmann::json&        status,
+                                              const std::set<std::string>& objects,
+                                              bool                         has_storage,
+                                              const std::string&           chamber_light  = {},
+                                              const std::string&           chamber_sensor = {},
+                                              MoonrakerToolSelectTracker*  tool_select    = nullptr,
+                                              std::optional<double>        estimated_time = std::nullopt);
+    // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
+    static int speed_percent_for_level(int level);
+    // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
+    // it, else the first temperature sensor, temperature fan or generic heater with "chamber" in its name; empty for none
+    static std::string find_chamber_sensor(const std::set<std::string>& objects, const std::string& preferred);
+    static int speed_level_for_factor(double speed_factor);
+    // The URL of the largest thumbnail in a /server/files/metadata answer for a file in the gcodes root, or empty
+    static std::string thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename);
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);
@@ -78,14 +153,19 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
+    // Reads the filament slots from lane_data alone. False when no lane there holds filament.
+    bool fetch_lane_filament_info();
+
     struct MoonrakerDeviceInfo
     {
         std::string dev_id;
         std::string dev_ip;
+        std::string port;
         std::string api_key;
         std::string base_url;
         std::string model_id;
         std::string model_name;
+        std::string model_code; // firmware model code stored on the printer record, if known ("F012")
         std::string dev_name;
         std::string version;
         std::string klippy_state;
@@ -116,21 +196,50 @@ protected:
         std::string tray_info_idx;       // Filament ID (optional)
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
+        int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
+        int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
     };
 
-    // Build ams JSON and call parser
-    void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays);
-    // Name shown for a filament unit, or empty for the AMS Lite name
+    // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
+    // material among `filaments` when given. False when the response lists no lane.
+    static bool parse_lane_data(const nlohmann::json& json, const PresetCollection* filaments, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // Keeps the extruder of each lane for material_units(), which reports no unit without lanes.
+    void store_lane_extruders(const std::vector<AmsTrayData>& lanes);
+
+    // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
+    // spool (vt_slot), so the print dialog can map filaments to it; without one the external spool is left as it is.
+    // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level.
+    void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                           const AmsTrayData* external_spool = nullptr, DevAmsType ams_type = DevAmsType::AMS_LITE);
+    // Name shown for a filament unit, or empty for the default name of its `ams_type`
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
+    // A slot reported its filament level, so status reports keep the level display on
+    std::atomic<bool> reports_filament_level{false};
+    // Whether the printer answers Moonraker's /server/files/directory for the gcodes root.
+    // A printer that accepts uploads without implementing the directory listing cannot
+    // report free space, and must not be published as having no storage at all.
+    virtual bool queries_free_space() const { return true; }
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username, const std::string& password, bool use_ssl, const std::string& port);
+    void init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle);
     // An override must give up its request once `cancelled` returns true, or the destructor waits out its timeout
     virtual bool fetch_device_info(const std::string&           base_url,
                                    const std::string&           api_key,
                                    MoonrakerDeviceInfo&         info,
                                    std::string&                 error,
                                    const std::function<bool()>& cancelled) const;
+    // The printer's cameras, read once per connection; an override must give up once `cancelled` returns true
+    virtual std::vector<CameraInfo> fetch_cameras(const std::string&           base_url,
+                                                  const std::string&           api_key,
+                                                  const std::function<bool()>& cancelled) const;
+    // Takes the cameras a connection found, keeping the user's camera selected when it is among them
+    void set_cameras(std::vector<CameraInfo> found);
+    // The Klipper object (full name) the Device tab switches as the chamber light: an LED ("led chamber") or an output
+    // pin ("output_pin caselight"); empty for none
+    virtual std::string chamber_light() const { return {}; }
+    // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
+    virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
     // Starts the print of a file already uploaded to the gcodes root
     virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
     // Whether the printer prints a .gcode.3mf bundle as is (its use_3mf option)
@@ -140,6 +249,18 @@ protected:
 
     // State access for derived classes
     mutable std::recursive_mutex       state_mutex;
+    // The Device tab's toolhead switch, reported in the status
+    mutable MoonrakerToolSelectTracker tool_select_tracker;
+
+    mutable std::recursive_mutex payload_mutex;
+    void update_status_cache(const nlohmann::json& updates);
+    // The status report; payload_mutex held
+    nlohmann::json build_print_payload_locked() const;
+    // Starts reading the printed file's thumbnail on a task of its own when the file changed, or when a new job starts;
+    // stream thread only
+    void follow_job_thumbnail(const std::string& base_url, const std::string& api_key);
+    // Forgets the printed file's thumbnail; only while the status stream is stopped
+    void clear_job_thumbnail();
 
     // Helpers
     bool        is_numeric(const std::string& value);
@@ -169,14 +290,18 @@ private:
                   nlohmann::json&              json,
                   std::string&                 error) const;
     bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
-    bool fetch_has_free_storage(const std::string& base_url, const std::string& api_key, bool& has_free, std::string& error) const;
+    bool fetch_has_free_storage(const std::string&           base_url,
+                                const std::string&           api_key,
+                                bool&                        has_free,
+                                std::string&                 error,
+                                const std::function<bool()>& cancelled) const;
     bool query_printer_status(const std::string&           base_url,
                               const std::string&           api_key,
                               nlohmann::json&              status,
                               std::string&                 error,
                               const std::function<bool()>& cancelled) const;
     void send_gcode_async(const std::string& dev_id, const std::string& gcode,
-                          std::function<void(bool)> on_result = {}) const;
+                          std::function<void(bool)> on_result = {}, long timeout_max_s = 10) const;
 
     void announce_printhost_device();
     void dispatch_local_connect(int state, const std::string& dev_id, const std::string& msg);
@@ -190,8 +315,6 @@ private:
     void dispatch_status(const std::string& dev_id);
     // Re-reads whether the gcodes root has free space, and returns whether the answer changed
     bool refresh_storage(const std::string& base_url, const std::string& api_key);
-    void update_status_cache(const nlohmann::json& updates);
-    nlohmann::json build_print_payload_locked() const;
 
     // Print control helpers
     int pause_print(const std::string& dev_id);
@@ -199,8 +322,8 @@ private:
     int cancel_print(const std::string& dev_id);
 
     // File upload
-    bool upload_gcode(const std::string& local_path, const std::string& filename,
-                      const std::string& base_url, const std::string& api_key,
+    virtual bool upload_gcode(const std::string& local_path, const std::string& filename,
+                      const std::string& directory, const std::string& base_url, const std::string& api_key,
                       OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
 
     // Connection thread management
@@ -231,8 +354,28 @@ private:
     QueueOnMainFn        queue_on_main_fn;
     OnServerErrFn        on_server_err_fn;
 
-    mutable std::recursive_mutex payload_mutex;
+    // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
+    // job_estimated_time; false when its metadata could not be read
+    bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key);
+    std::future<bool>  job_thumbnail_task;    // the read of job_thumbnail_pending, waited for when the stream ends
+    std::string        job_thumbnail_pending; // stream thread only, as the five below
+    std::string        job_thumbnail_state;   // the print state the thumbnail was last followed at
+    bool               job_thumbnail_new_job = false; // a job started: its thumbnail is read again, whatever its name
+    std::string        job_thumbnail_file;    // the file job_thumbnail_url is for
+    std::string        job_thumbnail_failed; // the file whose metadata read failed, tried again at job_thumbnail_retry
+    std::chrono::steady_clock::time_point job_thumbnail_retry;
+    std::string        job_thumbnail_url; // guarded by payload_mutex, as the one below
+    std::optional<double> job_estimated_time; // the printed file's estimated print time in seconds, from its metadata
+
+    mutable std::mutex      camera_mutex;
+    std::vector<CameraInfo> cameras;               // guarded by camera_mutex, as the two below
+    int                     selected_camera_index = 0;
+    std::string             selected_camera_uid;   // the user's choice, kept across connections
+
     nlohmann::json     status_cache;
+
+    mutable std::mutex lane_extruder_indices_mutex;
+    std::vector<int>   lane_extruder_indices; // From the last lane_data read; empty when another source supplied the filaments
 
     std::atomic<int>       next_jsonrpc_id{1};
     std::set<std::string>  available_objects;  // Track for feature detection
@@ -253,8 +396,18 @@ private:
 
     // Connection thread management
     std::atomic<uint64_t>  connect_generation{0};
+    // Shared with the callbacks of the requests the agent does not wait for, which can end after it: a callback runs
+    // only while the agent is alive and on the connection its request was sent on
+    struct CallbackGuard
+    {
+        std::mutex mutex;
+        bool       alive = true;
+    };
+    std::shared_ptr<CallbackGuard> callback_guard = std::make_shared<CallbackGuard>();
+    // Waits for a callback already running, so that none runs for the connection just left
+    void wait_for_running_callback() const;
     std::thread            connect_thread;
-    std::recursive_mutex   connect_mutex;
+    mutable std::recursive_mutex connect_mutex; // Also read by the const get_printer_web_url()
 };
 
 } // namespace Slic3r

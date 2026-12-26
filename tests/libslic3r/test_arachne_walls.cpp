@@ -25,7 +25,6 @@
 #include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
 #include "libslic3r/Arachne/BeadingStrategy/BeadingStrategyFactory.hpp"
 #include "libslic3r/Arachne/BeadingStrategy/BeadingStrategy.hpp"
-#include "libslic3r/Feature/FuzzySkin/FuzzySkin.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/ExPolygon.hpp"
@@ -327,74 +326,6 @@ TEST_CASE("Beading interpolation tolerates a thicker side with fewer insets", "[
     }
 }
 
-namespace {
-
-// Closed 20 mm square loop at a uniform width.
-Arachne::ExtrusionJunctions square_loop(coord_t width)
-{
-    const coord_t s = scaled<coord_t>(20.);
-    return {{Point(0, 0), width, 0}, {Point(s, 0), width, 0}, {Point(s, s), width, 0}, {Point(0, s), width, 0}, {Point(0, 0), width, 0}};
-}
-
-FuzzySkinConfig thick_fuzzy_config(FuzzySkinMode mode, NoiseType noise_type, double thickness_mm)
-{
-    FuzzySkinConfig cfg{};
-    cfg.type              = FuzzySkinType::All;
-    cfg.thickness         = scaled<coord_t>(thickness_mm);
-    cfg.point_distance    = scaled<coord_t>(0.3);
-    cfg.fuzzy_first_layer = true;
-    cfg.noise_type        = noise_type;
-    cfg.noise_scale       = 1.0;
-    cfg.noise_octaves     = 4;
-    cfg.noise_persistence = 0.5;
-    cfg.mode              = mode;
-    cfg.layer_id          = 5;
-    return cfg;
-}
-
-} // namespace
-
-// Extrusion and Combined mode add noise to each junction's width. A junction narrower than
-// height * (1 - PI/4) makes Flow::rounded_rectangle_extrusion_spacing() throw and fails the slice.
-// The fuzz thickness is 3x the line width so the clamp is hit on every run regardless of RNG seed.
-// Ridged multifractal is covered because its output is not bounded to [-1, 1], so it scales past
-// the configured thickness; the floor has to hold for any noise value, not just an in-range one.
-TEST_CASE("Fuzzy skin extrusion width is floored at the minimum the flow accepts", "[Arachne][FuzzySkin]") {
-    using namespace Slic3r::Feature::FuzzySkin;
-
-    const double layer_height = GENERATE(0.08, 0.2, 0.28);
-    const auto   mode         = GENERATE(FuzzySkinMode::Extrusion, FuzzySkinMode::Combined);
-    const auto   noise_type   = GENERATE(NoiseType::Classic, NoiseType::Perlin, NoiseType::Billow, NoiseType::RidgedMulti, NoiseType::Voronoi);
-    CAPTURE(layer_height, int(mode), int(noise_type));
-
-    const double line_width_mm = 0.42;
-    auto         loop          = square_loop(scaled<coord_t>(line_width_mm));
-    fuzzy_extrusion_line(loop, /*slice_z*/ 1.0, layer_height, thick_fuzzy_config(mode, noise_type, 3 * line_width_mm));
-
-    REQUIRE(loop.size() > 100);
-
-    const auto   narrowest    = std::min_element(loop.begin(), loop.end(), [](const auto& a, const auto& b) { return a.w < b.w; });
-    const double narrowest_mm = unscaled<double>(narrowest->w);
-    const double floor_mm     = layer_height * (1. - 0.25 * PI);
-    CAPTURE(narrowest_mm, floor_mm);
-
-    CHECK(narrowest_mm < line_width_mm); // the clamp was exercised
-    CHECK(narrowest_mm > floor_mm);
-    CHECK_NOTHROW(Flow::rounded_rectangle_extrusion_spacing(float(narrowest_mm), float(layer_height)));
-}
-
-// Displacement mode only moves points; widths must pass through unchanged.
-TEST_CASE("Fuzzy skin displacement mode leaves widths untouched", "[Arachne][FuzzySkin]") {
-    using namespace Slic3r::Feature::FuzzySkin;
-
-    const coord_t width = scaled<coord_t>(0.42);
-    auto          loop  = square_loop(width);
-    fuzzy_extrusion_line(loop, /*slice_z*/ 1.0, /*layer_height*/ 0.2, thick_fuzzy_config(FuzzySkinMode::Displacement, NoiseType::Classic, 1.26));
-
-    REQUIRE(loop.size() > 100);
-    CHECK(std::all_of(loop.begin(), loop.end(), [width](const auto& j) { return j.w == width; }));
-}
-
 // A long strip whose edge is almost straight, with shallow notches: the narrow internal solid infill
 // outline of an OpenSCAD part, as FillConcentricInternal hands it to Arachne. Simplifying the edge meets
 // nearly parallel lines whose intersection lies metres away; such a point must never replace a vertex.
@@ -498,4 +429,101 @@ TEST_CASE("Arachne generates no toolpaths from an unrepairable Voronoi diagram",
         for (const ExtrusionLine &line : lines)
             junctions += line.size();
     CHECK(junctions == 0);
+}
+
+namespace {
+// The perimeter settings of a 0.6 mm nozzle with 0.62 mm walls at 0.3 mm layers and one wall left, as on a
+// tapering tip where only the outer wall still fits.
+struct SingleWallSetup
+{
+    static constexpr double nozzle_mm = 0.6, width_mm = 0.62, layer_height = 0.3;
+    const coord_t           width   = scaled<coord_t>(width_mm);
+    const coord_t           spacing = scaled<coord_t>(Flow::rounded_rectangle_extrusion_spacing(float(width_mm), float(layer_height)));
+    WallToolPathsParams     params;
+
+    explicit SingleWallSetup(bool keep_last_printed_line)
+    {
+        params.min_bead_width                   = static_cast<float>(0.85 * nozzle_mm);
+        params.min_feature_size                 = static_cast<float>(0.25 * nozzle_mm);
+        params.wall_transition_length           = static_cast<float>(nozzle_mm);
+        params.wall_transition_angle            = 10.f;
+        params.wall_transition_filter_deviation = static_cast<float>(0.25 * nozzle_mm);
+        params.wall_distribution_count          = 1;
+        params.keep_last_printed_line           = keep_last_printed_line;
+    }
+
+    // Generates one wall for the outline and returns its printed lines; zero-width contour lines are not printed.
+    std::vector<ExtrusionLine> printed_lines(const Polygon &shape) const
+    {
+        // WallToolPaths keeps a reference to its outline, so the outline must outlive it.
+        const Polygons outline{shape};
+        WallToolPaths  wall_tool_paths(outline, spacing, spacing, 1, -coord_t(width / 2 - spacing / 2), layer_height, params);
+        std::vector<ExtrusionLine> lines;
+        for (const VariableWidthLines &inset : wall_tool_paths.getToolPaths())
+            for (const ExtrusionLine &line : inset)
+                if (std::any_of(line.begin(), line.end(), [](const ExtrusionJunction &j) { return j.w > 0; }))
+                    lines.push_back(line);
+        return lines;
+    }
+};
+
+Polygon rectangle(coord_t short_side, coord_t long_side)
+{
+    // Away from the origin, like a part on the bed.
+    const Point o = Point::new_scale(100., 100.);
+    return Polygon{o, o + Point(long_side, 0), o + Point(long_side, short_side), o + Point(0, short_side)};
+}
+
+Polygon rotated_regular_polygon(size_t sides, double diameter_mm, double phase)
+{
+    Polygon polygon;
+    for (size_t i = 0; i < sides; ++i) {
+        const double a = phase + 2. * M_PI * double(i) / double(sides);
+        polygon.points.emplace_back(Point(scaled<double>(100. + diameter_mm / 2. * std::cos(a)), scaled<double>(100. + diameter_mm / 2. * std::sin(a))));
+    }
+    return polygon;
+}
+} // anonymous namespace
+
+// Narrower than about 1.7 line widths an island prints as one centre bead. A near-square island's bead runs
+// along its short central medial-axis edge, as long as the two sides differ, which is too short to print as a line.
+TEST_CASE("Arachne keeps the only bead of a near-square island", "[Arachne][Regression]") {
+    const double  side_mm = GENERATE(0.4, 0.6, 0.8, 0.9);
+    const coord_t side    = scaled<coord_t>(side_mm);
+    const coord_t excess  = GENERATE_COPY(coord_t(0), coord_t(6), coord_t(1000), side / 20, side / 5);
+    const bool    top     = GENERATE(false, true);
+    CAPTURE(side_mm, excess, top);
+
+    SingleWallSetup setup(true);
+    setup.params.is_top_or_bottom_layer = top;
+    CHECK(setup.printed_lines(rectangle(side, side + excess)).size() == 1);
+}
+
+TEST_CASE("Arachne keeps the only bead of a small rotated polygon", "[Arachne][Regression]") {
+    // Each of these lost its bead with a 0.1234 rad rotation, and printed one unrotated.
+    const auto [sides, diameter_mm] = GENERATE(table<size_t, double>({{12, 0.45}, {12, 0.5}, {12, 0.75}, {64, 0.75}}));
+    CAPTURE(sides, diameter_mm);
+
+    const SingleWallSetup setup(true);
+    CHECK(setup.printed_lines(rotated_regular_polygon(sides, diameter_mm, 0.1234)).size() == 1);
+}
+
+TEST_CASE("Arachne keeps the only bead as a line when it is long enough to print as one", "[Arachne][Regression]") {
+    // A 0.9 x 1.8 mm island's bead is a straight line about 0.9 mm long. A large minimum wall length would remove
+    // it; it must stay a line rather than shrink to a dot.
+    SingleWallSetup setup(true);
+    setup.params.min_length_factor = 5.f;
+    const coord_t side             = scaled<coord_t>(0.9);
+
+    const std::vector<ExtrusionLine> lines = setup.printed_lines(rectangle(side, 2 * side));
+    REQUIRE(lines.size() == 1);
+    // A dot would be 5/8 of the bead width, about 0.56 mm.
+    CHECK(lines.front().getLength() > side * 3 / 4);
+}
+
+TEST_CASE("Arachne removes a near-square island's short bead unless asked to keep the last line", "[Arachne]") {
+    // The option is off for fills and inner walls, where the outline is already surrounded by printed walls.
+    const SingleWallSetup setup(false);
+    const coord_t         side = scaled<coord_t>(0.9);
+    CHECK(setup.printed_lines(rectangle(side, side + side / 20)).empty());
 }

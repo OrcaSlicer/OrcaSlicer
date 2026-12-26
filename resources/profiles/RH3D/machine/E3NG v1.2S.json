@@ -4,7 +4,7 @@
 	"nozzle_diameter": "0.2;0.3;0.4;0.5;0.6",
 	"bed_model": "E3NG-bed.stl",
 	"bed_texture": "E3NG-bed-texture.svg",
-	"model_id": "E3NGV12S",
+	"model_id": "rh3d-e3ng-v1.2s",
 	"family": "RH3D",
 	"hotend_model": "",
 	"machine_tech": "FFF",

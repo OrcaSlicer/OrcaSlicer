@@ -34,12 +34,14 @@
 #include "Widgets/StepCtrl.hpp"
 #include "Widgets/CheckBox.hpp"
 
+class LabeledCheckBox;
+
 namespace Slic3r { namespace GUI {
 
 class CalibrationDialog : public DPIDialog
 {
 private:
-    std::map<std::string, ::CheckBox*> m_checkbox_list;
+    std::map<std::string, LabeledCheckBox*> m_checkbox_list;
 
     wxWindow* select_xcam_cali { nullptr };
     wxWindow* select_bed_leveling { nullptr };

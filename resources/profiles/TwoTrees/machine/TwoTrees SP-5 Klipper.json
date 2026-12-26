@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "TwoTrees SP-5 Klipper",
-	"model_id": "TwoTrees_SP-5_Klipper",
+	"model_id": "twotrees-twotrees-sp-5-klipper",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "TwoTreesDesign",

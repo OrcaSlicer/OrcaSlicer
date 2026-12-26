@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "FlyingBear Reborn3",
-	"model_id": "FlyingBear Reborn3",
+	"model_id": "flyingbear-flyingbear-reborn3",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "FlyingBearDesign",

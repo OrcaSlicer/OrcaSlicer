@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "EXO65 Stage 2",
-	"model_id": "V650S2",
+	"model_id": "volumic-exo65-stage-2",
 	"nozzle_diameter": "0.6",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "CoLiDo 160 V2",
-	"model_id": "CoLiDo_160_V2",
+	"model_id": "colido-colido-160-v2",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "CoLiDo",

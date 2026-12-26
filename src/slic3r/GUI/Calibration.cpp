@@ -24,6 +24,7 @@
 #include "slic3r/GUI/Widgets/StepCtrl.hpp"
 #include <utility>
 #include "slic3r/GUI/Widgets/Button.hpp"
+#include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
 #include <wx/event.h>
 #include <wx/string.h>
 #include <wx/stattext.h>
@@ -33,7 +34,7 @@
 static wxColour FG_COLOR = wxColour(0x32, 0x3A, 0x3D);
 static wxColour BG_COLOR = wxColour(0xF8, 0xF8, 0xF8);
 
-#define CALI_FLOW_CONTENT_WIDTH  FromDIP(200)
+#define CALI_FLOW_CONTENT_WIDTH  FromDIP(220)
 
 namespace Slic3r { namespace GUI {
 
@@ -57,7 +58,7 @@ CalibrationDialog::CalibrationDialog(Plater *plater)
     cali_left_panel->SetBorderColor(BG_COLOR);
 
     wxBoxSizer *cali_left_sizer = new wxBoxSizer(wxVERTICAL);
-    cali_left_sizer->Add(0, 0, 0, wxTOP, FromDIP(25));
+    cali_left_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
 
     // calibration step selection
     auto cali_step_select_title = new wxStaticText(cali_left_panel, wxID_ANY, _L("Calibration step selection"), wxDefaultPosition, wxDefaultSize, 0);
@@ -81,7 +82,7 @@ CalibrationDialog::CalibrationDialog(Plater *plater)
         m_checkbox_list["bed_cali"]->SetValue(false);
     }
 
-    cali_left_sizer->Add(0, FromDIP(18), 0, wxEXPAND, 0);
+    cali_left_sizer->Add(0, FromDIP(15), 0, wxEXPAND, 0);
     cali_left_sizer->Add(select_xcam_cali, 0, wxLEFT, FromDIP(15));
     cali_left_sizer->Add(select_bed_leveling, 0, wxLEFT, FromDIP(15));
     cali_left_sizer->Add(select_vibration, 0, wxLEFT, FromDIP(15));
@@ -90,6 +91,7 @@ CalibrationDialog::CalibrationDialog(Plater *plater)
     cali_left_sizer->Add(select_heatbed_cali, 0, wxLEFT, FromDIP(15));
     cali_left_sizer->Add(select_clumppos_cali, 0, wxLEFT, FromDIP(15));
     cali_left_sizer->Add(0, FromDIP(30), 0, wxEXPAND, 0);
+    cali_left_sizer->AddStretchSpacer();
 
     auto cali_left_text_top = new wxStaticText(cali_left_panel, wxID_ANY, _L("Calibration program"), wxDefaultPosition, wxDefaultSize, 0);
     cali_left_text_top->SetFont(::Label::Head_14);
@@ -103,13 +105,13 @@ CalibrationDialog::CalibrationDialog(Plater *plater)
 
     auto cali_left_text_body =
         new Label(cali_left_panel, _L("The calibration program detects the status of your device automatically to minimize deviation.\nIt keeps the device performing optimally."));
-    cali_left_text_body->Wrap(FromDIP(260));
-    cali_left_text_body->SetForegroundColour(wxColour(0x6B, 0x6B, 0x6B));
+    cali_left_text_body->SetForegroundColour(wxColour("#363636"));
     cali_left_text_body->SetBackgroundColour(BG_COLOR);
     cali_left_text_body->SetFont(::Label::Body_13);
+    cali_left_text_body->Wrap(FromDIP(270)); // ORCA set wrap after setting font size
     cali_left_sizer->Add(cali_left_text_body, 0, wxLEFT, FromDIP(15));
 
-    cali_left_sizer->Add(0, 0, 0, wxTOP, FromDIP(20));
+    cali_left_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
 
    /* auto cali_left_text_top_prepar = new wxStaticText(cali_left_panel, wxID_ANY, _L("Preparation before calibration"), wxDefaultPosition, wxDefaultSize, 0);
      cali_left_text_top_prepar->SetFont(::Label::Head_14);
@@ -130,46 +132,39 @@ CalibrationDialog::CalibrationDialog(Plater *plater)
 
     cali_left_panel->SetSizer(cali_left_sizer);
     cali_left_panel->Layout();
-    sizer_body->Add(cali_left_panel, 0, wxALIGN_CENTER, 0);
+    sizer_body->Add(cali_left_panel, 0, wxEXPAND, 0);
 
     sizer_body->Add(0, 0, 0, wxLEFT, FromDIP(8));
 
     wxBoxSizer *cali_right_sizer_h = new wxBoxSizer(wxHORIZONTAL);
     wxBoxSizer *cali_right_sizer_v = new wxBoxSizer(wxVERTICAL);
 
-    auto cali_right_panel = new StaticBox(body_panel, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(182), FromDIP(200)));
+    auto cali_right_panel = new StaticBox(body_panel, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(240), FromDIP(200)));
     cali_right_panel->SetBackgroundColor(BG_COLOR);
     cali_right_panel->SetBorderColor(BG_COLOR);
 
     auto cali_text_right_top = new wxStaticText(cali_right_panel, wxID_ANY, _L("Calibration Flow"), wxDefaultPosition, wxDefaultSize, 0);
     cali_text_right_top->Wrap(-1);
     cali_text_right_top->SetFont(::Label::Head_14);
-    cali_text_right_top->SetForegroundColour(AMS_CONTROL_BRAND_COLOUR);
+    cali_text_right_top->SetForegroundColour(FG_COLOR);
     cali_text_right_top->SetBackgroundColour(BG_COLOR);
-
-    auto staticline = new ::StaticLine(cali_right_panel);
-    staticline->SetLineColour(AMS_CONTROL_BRAND_COLOUR);
-    auto calibration_sizer = new wxBoxSizer(wxVERTICAL);
 
     m_calibration_flow = new StepIndicator(cali_right_panel, wxID_ANY);
     StateColor bg_color(std::pair<wxColour, int>(BG_COLOR, StateColor::Normal));
     m_calibration_flow->SetBackgroundColor(bg_color);
-    m_calibration_flow->SetFont(Label::Body_12);
+    m_calibration_flow->SetFont(Label::Body_13);
     m_calibration_flow->SetMinSize(wxSize(CALI_FLOW_CONTENT_WIDTH, FromDIP(160)));
     m_calibration_flow->SetSize(wxSize(CALI_FLOW_CONTENT_WIDTH, FromDIP(160)));
 
     m_calibration_btn = new Button(cali_right_panel, _L("Start Calibration"));
-    m_calibration_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
+    m_calibration_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Expanded);
 
-    cali_right_sizer_v->Add(cali_text_right_top, 0, wxALIGN_CENTER, 0);
-    cali_right_sizer_v->Add(0, 0, 0, wxTOP, FromDIP(7));
-    cali_right_sizer_v->Add(staticline, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
-    cali_right_sizer_v->Add(0, 0, 0, wxTOP, FromDIP(3));
+    cali_right_sizer_v->Add(cali_text_right_top, 0, wxALIGN_CENTER | wxALL, FromDIP(15));
     cali_right_sizer_v->Add(m_calibration_flow, 0, wxALIGN_CENTER_HORIZONTAL | wxLEFT | wxRIGHT, FromDIP(6));
-    cali_right_sizer_v->Add(0, 0, 1, wxEXPAND, 5);
-    cali_right_sizer_v->Add(m_calibration_btn, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+    cali_right_sizer_v->AddStretchSpacer();
+    cali_right_sizer_v->Add(m_calibration_btn, 0, wxEXPAND | wxALL, FromDIP(15));
 
-    cali_right_sizer_h->Add(cali_right_sizer_v, 0, wxALIGN_CENTER, 0);
+    cali_right_sizer_h->Add(cali_right_sizer_v, 1, wxEXPAND, 0);
     cali_right_panel->SetSizer(cali_right_sizer_h);
     cali_right_panel->Layout();
 
@@ -178,7 +173,7 @@ CalibrationDialog::CalibrationDialog(Plater *plater)
     body_panel->SetSizer(sizer_body);
     body_panel->Layout();
 
-    m_sizer_main->Add(body_panel, 0, wxEXPAND | wxALL, FromDIP(25));
+    m_sizer_main->Add(body_panel, 1, wxEXPAND | wxALL, FromDIP(15));
     SetSizerAndFit(m_sizer_main);
     Layout();
     Fit();
@@ -196,29 +191,19 @@ wxWindow* CalibrationDialog::create_check_option(wxString title, wxWindow* paren
     checkbox->SetBackgroundColour(BG_COLOR);
 
     wxBoxSizer* sizer_checkbox = new wxBoxSizer(wxHORIZONTAL);
-    wxBoxSizer* sizer_check = new wxBoxSizer(wxVERTICAL);
 
-    auto check = new ::CheckBox(checkbox);
+    auto check = new LabeledCheckBox(checkbox, title);
+    check->SetFont(Label::Head_14);
+    check->Wrap(FromDIP(270));
 
-    sizer_check->Add(check, 0, wxBOTTOM | wxEXPAND | wxTOP, FromDIP(5));
-
-    sizer_checkbox->Add(sizer_check, 0, wxEXPAND, FromDIP(5));
-    sizer_checkbox->Add(0, 0, 0, wxEXPAND | wxLEFT, FromDIP(11));
-
-    auto text = new wxStaticText(checkbox, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-    text->SetFont(::Label::Body_13);
-    text->SetForegroundColour(wxColour(107, 107, 107));
-    text->Wrap(-1);
-    sizer_checkbox->Add(text, 0, wxBOTTOM | wxEXPAND | wxTOP, FromDIP(5));
+    sizer_checkbox->Add(check, 0, wxBOTTOM, parent->FromDIP(5));
 
     checkbox->SetSizer(sizer_checkbox);
     checkbox->Layout();
     sizer_checkbox->Fit(checkbox);
 
     checkbox->SetToolTip(tooltip);
-    text->SetToolTip(tooltip);
 
-    text->Bind(wxEVT_LEFT_DOWN, [check](wxMouseEvent&) { check->SetValue(check->GetValue() ? false : true); });
     m_checkbox_list[param] = check;
     m_checkbox_list[param]->SetValue(true);
     return checkbox;

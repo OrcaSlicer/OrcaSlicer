@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "IdeaFormer IR3 V2",
-	"model_id": "IdeaFormer_IR3_V2",
+	"model_id": "ideaformer-ideaformer-ir3-v2",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "IdeaFormer",

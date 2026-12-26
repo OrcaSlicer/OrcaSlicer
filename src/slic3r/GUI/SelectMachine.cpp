@@ -12,7 +12,7 @@
 #include "Widgets/ProgressDialog.hpp"
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/StaticBox.hpp"
-#include "Widgets/CheckBox.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/RadioBox.hpp"
 #include "ConnectPrinter.hpp"
@@ -36,6 +36,7 @@
 #include "libslic3r/MultiNozzleUtils.hpp" // filament-change-gap model for the best-position popup
 #include "BackgroundSlicingProcess.hpp"   // complete type for background_process().get_current_gcode_result()
 #include "DeviceCore/DevStorage.h"
+#include "format.hpp"
 
 #include <wx/event.h>
 #include <string>
@@ -59,6 +60,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/busycursor.h>
 #include <boost/lexical_cast.hpp>
+#include <boost/lexical_cast/try_lexical_convert.hpp>
 #include <boost/log/trivial.hpp>
 #include <cstdio>
 #include <cstddef>
@@ -101,6 +103,7 @@
 #include <wx/progdlg.h>
 #include <wx/clipbrd.h>
 #include <wx/dcgraph.h>
+#include <wx/dcbuffer.h>
 #include <wx/mstream.h>
 #include <miniz.h>
 #include <algorithm>
@@ -131,6 +134,7 @@
 #include "slic3r/GUI/Tabbook.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/GUI/Widgets/PopupWindow.hpp"
+#include "slic3r/GUI/Widgets/StaticLine.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
@@ -224,22 +228,13 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     SetDoubleBuffered(true);
 #endif //__WINDOWS__
 
+    // ORCA support translations on all languages
+    ops_auto.push_back(POItem{"auto", _L("Auto")});
+    ops_auto.push_back(POItem{"on"  , _L("On")});
+    ops_auto.push_back(POItem{"off" , _L("Off")});
 
-    if (wxGetApp().app_config->get("language") == "zh_CN") {
-        ops_auto.push_back(POItem{"auto", _L("Auto")});
-        ops_auto.push_back(POItem{"on", _L("On")});
-        ops_auto.push_back(POItem{"off", _L("Off")});
-
-        ops_no_auto.push_back(POItem{"on", _L("On")});
-        ops_no_auto.push_back(POItem{"off", _L("Off")});
-    } else {
-        ops_auto.push_back(POItem{"auto", "Auto"});
-        ops_auto.push_back(POItem{"on", "On"});
-        ops_auto.push_back(POItem{"off", "Off"});
-
-        ops_no_auto.push_back(POItem{"on", "On"});
-        ops_no_auto.push_back(POItem{"off", "Off"});
-    }
+    ops_no_auto.push_back(POItem{"on" , _L("On")});
+    ops_no_auto.push_back(POItem{"off", _L("Off")});
 
     // bind
     Bind(wxEVT_CLOSE_WINDOW, &SelectMachineDialog::on_cancel, this);
@@ -308,6 +303,10 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     /*basic info right*/
     auto  sizer_basic_right_info = new wxBoxSizer(wxVERTICAL);
 
+    auto m_model_title = new StaticLine(m_basic_panel, false, _L("Model Information"));
+    m_model_title->SetFont(::Label::Head_14);
+    m_model_title->SetForegroundColour(0x363636);
+
     /*rename*/
     auto sizer_rename = new wxBoxSizer(wxHORIZONTAL);
 
@@ -326,8 +325,8 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_rename_text->SetFont(::Label::Head_14);
     m_rename_text->SetBackgroundColour(*wxWHITE);
     m_rename_text->SetMaxSize(wxSize(FromDIP(340), -1));
-    rename_editable       = new ScalableBitmap(m_scroll_area, "rename_edit", FromDIP(13)); // ORCA Match edit icon and its size
-    rename_editable_light = new ScalableBitmap(m_scroll_area, "rename_edit", FromDIP(13)); // ORCA Match edit icon and its size
+    rename_editable       = new ScalableBitmap(m_scroll_area, "rename_edit", 13); // ORCA Match edit icon and its size
+    rename_editable_light = new ScalableBitmap(m_scroll_area, "rename_edit", 13); // ORCA Match edit icon and its size
     m_rename_button = new wxStaticBitmap(m_rename_normal_panel, wxID_ANY, rename_editable->bmp(), wxDefaultPosition, wxSize(FromDIP(20), FromDIP(20)), 0);
     m_rename_button->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) {SetCursor(wxCURSOR_HAND); });
     m_rename_button->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) {SetCursor(wxCURSOR_ARROW); });
@@ -447,10 +446,12 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_saveTimeText->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent&) { m_saveTimeText->SetCursor(wxCURSOR_DEFAULT); });
     Bind(wxEVT_REFRESH_DATA, &SelectMachineDialog::update_best_pos_dialog, this);
 
+    sizer_basic_right_info->Add(m_model_title, 0, wxEXPAND, 0);
+    sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(10));
     sizer_basic_right_info->Add(sizer_rename, 0, wxTOP, 0);
     sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(5));
     sizer_basic_right_info->Add(m_sizer_basic_weight_time, 0, wxTOP, 0);
-    sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(10));
+    sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(5));
     sizer_basic_right_info->Add(m_printer_box, 0, wxTOP, 0);
     sizer_basic_right_info->Add(0, 0, 0, wxTOP, FromDIP(4));
     sizer_basic_right_info->Add(m_text_printer_msg, 0, wxLEFT, 0);
@@ -460,8 +461,8 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
 
     m_basicl_sizer->Add(m_sizer_thumbnail_area, 0, wxLEFT, 0);
-    m_basicl_sizer->Add(0, 0, 0, wxLEFT, FromDIP(8));
-    m_basicl_sizer->Add(sizer_basic_right_info, 0, wxLEFT, 0);
+    m_basicl_sizer->Add(0, 0, 0, wxLEFT, FromDIP(15));
+    m_basicl_sizer->Add(sizer_basic_right_info, 1, wxLEFT, 0);
 
     m_basic_panel->SetSizer(m_basicl_sizer);
     m_basic_panel->Layout();
@@ -470,14 +471,9 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     /*filaments info*/
     wxBoxSizer* sizer_split_filament = new wxBoxSizer(wxHORIZONTAL);
 
-    auto m_stext_filament_title = new Label(m_scroll_area, _L("Filament"));
-    m_stext_filament_title->SetFont(::Label::Head_13);
-    m_stext_filament_title->SetForegroundColour(0x909090);
-
-    auto m_split_line_filament = new wxPanel(m_scroll_area, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    m_split_line_filament->SetBackgroundColour(0xeeeeee);
-    m_split_line_filament->SetMinSize(wxSize(-1, 1));
-    m_split_line_filament->SetMaxSize(wxSize(-1, 1));
+    auto m_stext_filament_title = new StaticLine(m_scroll_area, false, _L("Filament"));
+    m_stext_filament_title->SetFont(::Label::Head_14);
+    m_stext_filament_title->SetForegroundColour(0x363636);
 
     m_sizer_autorefill = new wxBoxSizer(wxHORIZONTAL);
     m_ams_backup_tip = new Label(m_scroll_area, _L("Auto Refill"));
@@ -504,16 +500,15 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     img_ams_backup->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {if (!m_is_in_sending_mode) popup_filament_backup(); on_rename_enter(); });
 
     sizer_split_filament->Add(0, 0, 0, wxEXPAND, 0);
-    sizer_split_filament->Add(m_stext_filament_title, 0, wxALIGN_CENTER, 0);
-    sizer_split_filament->Add(m_split_line_filament, 1, wxALIGN_CENTER_VERTICAL, 0);
+    sizer_split_filament->Add(m_stext_filament_title, 1, wxALIGN_CENTER, 0);
     sizer_split_filament->Add(m_sizer_autorefill, 0, wxALIGN_CENTER, 0);
     /*filament area*/
     /*1 extruder*/
     m_filament_panel = new StaticBox(m_scroll_area);
     m_filament_panel->SetBackgroundColour(wxColour("#F8F8F8"));
     m_filament_panel->SetBorderWidth(0);
-    m_filament_panel->SetMinSize(wxSize(FromDIP(637), -1));
-    m_filament_panel->SetMaxSize(wxSize(FromDIP(637), -1));
+    m_filament_panel->SetMinSize(wxSize(FromDIP(670), -1)); // dialog size (700) - 15x2 side margin
+    m_filament_panel->SetMaxSize(wxSize(FromDIP(670), -1));
     m_filament_panel_sizer = new wxBoxSizer(wxVERTICAL);
 
     m_sizer_ams_mapping = new wxGridSizer(0, 10, FromDIP(7), FromDIP(7));
@@ -579,14 +574,8 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
     /*ams mapping suggestions*/
 
-    m_link_edit_nozzle = new Label(m_scroll_area, wxEmptyString);
-    m_link_edit_nozzle->SetFont(::Label::Body_13);
-    m_link_edit_nozzle->SetForegroundColour("#009688");
-    m_link_edit_nozzle->SetBackgroundColour(*wxWHITE);
-    m_link_edit_nozzle->Bind(wxEVT_ENTER_WINDOW, [this](auto &e) { SetCursor(wxCURSOR_HAND); });
-    m_link_edit_nozzle->Bind(wxEVT_LEAVE_WINDOW, [this](auto &e) { SetCursor(wxCURSOR_ARROW); });
-    m_link_edit_nozzle->SetLabel(_L("Not satisfied with the grouping of filaments? Regroup and slice ->"));
-
+    m_link_edit_nozzle = new HyperLink(m_scroll_area, _L("Not satisfied with the grouping of filaments? Regroup and slice ->"));
+    m_link_edit_nozzle->SetFont(Label::Body_13);
     m_link_edit_nozzle->Bind(wxEVT_LEFT_DOWN, [this](auto &e) {
 
         if (m_is_in_sending_mode) {
@@ -604,24 +593,14 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
         wxPostEvent(plater, evt);
     });
 
-    m_check_ext_change_assist = new CheckBox(m_scroll_area, wxID_ANY);
+    m_check_ext_change_assist = new LabeledCheckBox(m_scroll_area, _L("Multi-color with external"));
     m_check_ext_change_assist->SetValue(false);
-    m_check_ext_change_assist->SetBackgroundColour(*wxWHITE);
     m_check_ext_change_assist->SetToolTip(_L("Manually change external spool during printing for multi-color printing"));
     m_check_ext_change_assist->Hide();
-    m_label_ext_change_assist = new Label(m_scroll_area, _L("Multi-color with external"));
-    m_label_ext_change_assist->Wrap(-1);
-    m_label_ext_change_assist->Hide();
-    m_label_ext_change_assist->SetMaxSize(wxSize(FromDIP(200), -1));
-    m_label_ext_change_assist->SetFont(::Label::Body_13);
-    m_label_ext_change_assist->SetBackgroundColour(*wxWHITE);
-    m_label_ext_change_assist->SetToolTip(_L("Manually change external spool during printing for multi-color printing"));
 
-    wxSizer* suggestion_sizer = new wxBoxSizer(wxHORIZONTAL);
-    suggestion_sizer->Add(m_link_edit_nozzle, 0, wxLEFT, 0);
-    suggestion_sizer->Add(0, 0, 1, wxEXPAND, 0);
-    suggestion_sizer->Add(m_check_ext_change_assist, 0, wxRIGHT, FromDIP(10));
-    suggestion_sizer->Add(m_label_ext_change_assist, 0, wxRIGHT, 0);
+    wxSizer* suggestion_sizer = new wxBoxSizer(wxVERTICAL); // ORCA use vertical layout for ensuring all items fits without wrapping
+    suggestion_sizer->Add(m_link_edit_nozzle, 0, wxBOTTOM, FromDIP(5));
+    suggestion_sizer->Add(m_check_ext_change_assist, 0, wxALIGN_RIGHT);
 
     m_mapping_sugs_sizer = new wxBoxSizer(wxHORIZONTAL);
     //auto m_img_mapping_sugs = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("warning", this, 16), wxDefaultPosition, wxSize(FromDIP(16), FromDIP(16)));
@@ -656,14 +635,9 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_warn_when_drying_sizer->Add(m_txt_warn_when_drying, 0, wxTOP, FromDIP(2));
 
     /*Advanced Options*/
-    wxBoxSizer* sizer_split_options = new wxBoxSizer(wxHORIZONTAL);
-    auto m_split_options_line = new wxPanel(m_scroll_area, wxID_ANY);
-    m_split_options_line->SetBackgroundColour(0xEEEEEE);
-    m_split_options_line->SetSize(wxSize(-1, FromDIP(1)));
-    m_split_options_line->SetMinSize(wxSize(-1, FromDIP(1)));
-    m_split_options_line->SetMaxSize(wxSize(-1, FromDIP(1)));
-    sizer_split_options->Add(0, 0, 0, wxEXPAND, 0);
-    sizer_split_options->Add(m_split_options_line, 1, wxALIGN_CENTER, 0);
+    auto m_settings_title = new StaticLine(m_scroll_area, false, _L("Settings"));
+    m_settings_title->SetFont(::Label::Head_14);
+    m_settings_title->SetForegroundColour(0x363636);
 
     m_options_other = new wxPanel(m_scroll_area);
     m_options_other->SetBackgroundColour(*wxWHITE);
@@ -719,7 +693,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
         ops_no_auto, "pa_value"
     );
 
-    m_sizer_options = new wxGridSizer(0, 2, FromDIP(5), FromDIP(10));
+    m_sizer_options = new wxGridSizer(0, 1, FromDIP(5), FromDIP(10)); // ORCA use all options on single row to improve readability. prevents overflowing and supports longer translations
     m_sizer_options->Add(option_timelapse, 0, wxEXPAND);
     m_sizer_options->Add(option_auto_bed_level, 0, wxEXPAND);
     m_sizer_options->Add(option_flow_dynamics_cali, 0, wxEXPAND);
@@ -889,13 +863,12 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     sizer_print_failed_info->Add(sizer_extra_info, 0, wxLEFT, 5);
 
     m_scroll_sizer->Add(m_line_top, 0, wxEXPAND, 0);
-    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(11));
-    //m_sizer_main->Add(m_sizer_mode_switch, 0, wxALIGN_CENTER, 0);
-    //m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    m_scroll_sizer->AddStretchSpacer();
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
     m_scroll_sizer->Add(m_basic_panel, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
-    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(14));
-    m_scroll_sizer->Add(sizer_split_filament, 1, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
+    m_scroll_sizer->AddStretchSpacer();
+    m_scroll_sizer->Add(sizer_split_filament, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
     m_scroll_sizer->Add(m_filament_panel, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(m_sizer_filament_2extruder, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(6));
@@ -903,12 +876,13 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
     m_scroll_sizer->Add(m_mapping_sugs_sizer, 0, wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(m_change_filament_times_sizer, 0,wxLEFT|wxRIGHT, FromDIP(15));
-    // m_scroll_sizer->Add(m_link_edit_nozzle, 0, wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(suggestion_sizer, 0, wxLEFT|wxRIGHT|wxEXPAND, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
     m_scroll_sizer->Add(m_warn_when_drying_sizer, 0, wxLEFT|wxRIGHT, FromDIP(15));
-    m_scroll_sizer->Add(sizer_split_options, 1, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
-    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(10));
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
+    m_scroll_sizer->AddStretchSpacer();
+    m_scroll_sizer->Add(m_settings_title, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
+    m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
     m_scroll_sizer->Add(m_options_other, 0, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
     m_scroll_sizer->Add(0, 0, 0, wxTOP, FromDIP(30));
 
@@ -921,7 +895,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     sizer_main->Add(m_simplebook, 0, wxALIGN_CENTER, 0);
     sizer_main->Add(0, 0, 0, wxTOP, FromDIP(10));
     sizer_main->Add(m_sw_print_failed_info, 0, wxALIGN_CENTER, 0);
-    sizer_main->Add(0, 0, 0, wxTOP, FromDIP(18));
+    sizer_main->Add(0, 0, 0, wxTOP, FromDIP(15));
 
     SetSizer(sizer_main);
     Layout();
@@ -980,11 +954,6 @@ void SelectMachineDialog::init_bind()
             set_default_from_sdcard();
             Layout();
         }
-    });
-
-    m_check_ext_change_assist->Bind(wxEVT_TOGGLEBUTTON, [this](auto &e) {
-        m_ext_change_assist = e.IsChecked();
-        e.Skip();
     });
 }
 
@@ -1158,6 +1127,9 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
         return;
     }
 
+    // The printer labels a direct-connected rack's slots and external spools by hotend.
+    DeviceManager* dev       = wxGetApp().getDeviceManager();
+    MachineObject* label_obj = dev ? dev->get_selected_machine() : nullptr;
     for (auto f = result.begin(); f != result.end(); f++) {
         BOOST_LOG_TRIVIAL(trace) << "ams_mapping f id = " << f->id << ", tray_id = " << f->tray_id << ", color = " << f->color << ", type = " << f->type;
 
@@ -1171,11 +1143,8 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
                 wxString ams_id;
                 wxColour ams_col;
 
-                if (f->tray_id == VIRTUAL_TRAY_MAIN_ID || f->tray_id == VIRTUAL_TRAY_DEPUTY_ID)
-                {
-                    ams_id = _L("Ext");
-                }else if (f->tray_id >= 0) {
-                    ams_id = wxGetApp().transition_tridid(f->tray_id);
+                if (f->tray_id >= 0) {
+                    ams_id = wxGetApp().transition_tridid(f->tray_id, label_obj);
                 } else {
                     ams_id = "-";
                 }
@@ -1531,7 +1500,8 @@ ShowType SelectMachineDialog::get_filament_mapping_show_type(MachineObject* obj_
     try {
         const auto& full_config = wxGetApp().preset_bundle->full_config();
         size_t total_ext_count = full_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
-        if (total_ext_count < 2) {
+        if (total_ext_count < 2 ||
+            (obj_ && obj_->GetExtderSystem()->GetTotalExtderCount() == 1)) {
             return ShowType::RIGHT;
         }
 
@@ -1585,6 +1555,23 @@ int SelectMachineDialog::convert_filament_map_nozzle_id_to_task_nozzle_id(int no
     }
 }
 
+// H3C: hotends are numbered from 1 for the user ("Hotend 1").
+static constexpr int kNozzleDisplayOffset = 1;
+
+// The AMS slot or external spool a filament is mapped to.
+static std::optional<DevAmsSlotId> s_mapped_slot(const FilamentInfo& fila)
+{
+    if (fila.tray_id < 0 || fila.ams_id.empty() || fila.get_ams_id() < 0) return std::nullopt;
+    return DevAmsSlotId{fila.get_ams_id(), std::max(fila.get_slot_id(), 0)};
+}
+
+// The rack address of the hotend a mapped filament prints on, from the AMS slot it is mapped to.
+static std::optional<int> s_mapped_nozzle_addr_id(MachineObject* obj_, const FilamentInfo& fila)
+{
+    const auto slot = s_mapped_slot(fila);
+    return obj_ && slot ? obj_->GetNozzleSystem()->GetAddrIdByBindSlot(*slot) : std::nullopt;
+}
+
 // Physical nozzle(s) a mapped filament prints on. key: nozzle pos id, value: nozzle.
 // (fila_id is the filament index, i.e. FilamentInfo::id.) Non-rack printers resolve from the
 // filament->extruder map; a rack printer (H2C) resolves from the print-dispatch mapping the printer
@@ -1628,6 +1615,15 @@ std::map<int, DevNozzle> SelectMachineDialog::get_mapped_nozzles(int fila_id) co
                 }
             }
         }
+    } else if (m_print_type == FROM_NORMAL && nozzle_system->GetNozzleRack()->IsDirectConnectedRack()) {
+        // Rack wired to an AMS (H3C, P3C): the printer is not asked for a nozzle mapping, so the hotend is the
+        // one the mapped AMS slot feeds, in the rack or on the toolhead, as Bambu Studio resolves it.
+        if (const auto fila = get_mapped_filament_info(fila_id)) {
+            if (const auto addr_id = s_mapped_nozzle_addr_id(obj_, *fila)) {
+                if (const auto nozzle = nozzle_system->GetNozzleByAddrId(*addr_id))
+                    nozzle_map[RACK_NOZZLE_POS_BASE + *addr_id] = *nozzle;
+            }
+        }
     } else if (m_print_type == FROM_NORMAL) {
         // Rack printer (H2C): resolve the physical rack nozzle(s) the print-dispatch mapping assigned
         // to this filament. Empty until the printer returns the auto-mapping result.
@@ -1657,7 +1653,11 @@ wxString SelectMachineDialog::get_mapped_nozzle_str(int fila_id) const
         return "?";
 
     if (fila_switch_installed || rack_supported) {
-        if (rack_supported) {
+        if (rack_supported && nozzle_system->GetNozzleRack()->IsDirectConnectedRack()) {
+            const auto nozzles = get_mapped_nozzles(fila_id);
+            if (nozzles.empty()) return "?";
+            return wxString::Format("R%d", nozzles.begin()->first - RACK_NOZZLE_POS_BASE + kNozzleDisplayOffset);
+        } else if (rack_supported) {
             return obj_->get_nozzle_mapping_result()->GetMappedNozzlePosStrByFilaId(fila_id);
         } else {
             const auto& nozzle_map = get_mapped_nozzles(fila_id);
@@ -1883,6 +1883,9 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
     if (use_dynamic_nozzle_map())
         return true; // handled by the V1 path
 
+    if (obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack())
+        return true; // the AMS slot decides the hotend, see CheckErrorSlotHotendWithSlicing()
+
     auto nozzle_group_res = DevUtilBackend::GetNozzleGroupResult(m_plater);
     if (nozzle_group_res && nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID).empty())
         return true; // no right-extruder nozzles used in slicing -> nothing to map
@@ -2069,6 +2072,193 @@ bool SelectMachineDialog::CheckWarningSmartNozzleBlobAuto(MachineObject* obj_)
         }
     }
     return true;
+}
+
+bool SelectMachineDialog::CheckWarningRackAmsNeedManualUnload(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_) return true;
+
+    auto fila_sys = obj_->GetFilaSystem();
+    for (const auto& fila : m_ams_mapping_result) {
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
+        if (!addr_opt.has_value()) continue; // cannot resolve the hotend -> avoid a false positive
+
+        const auto nozzle_opt = obj_->GetNozzleSystem()->GetNozzleByAddrId(addr_opt.value());
+        if (!nozzle_opt.has_value() || !nozzle_opt->HasFilamentAtNozzleInlet()) continue;
+
+        const auto slot_now = nozzle_opt->GetSlotNowId();
+        if (!slot_now.has_value()) continue; // occupant unknown: stay permissive
+
+        // The mapped slot is already the one in the feed path: nothing to swap.
+        if (slot_now->first == fila.get_ams_id() && slot_now->second == fila.get_slot_id()) continue;
+
+        // Filament from an AMS that pulls it back out is not stuck.
+        const DevAms* occupant_ams = fila_sys ? fila_sys->GetAmsById(std::to_string(slot_now->first)) : nullptr;
+        if (!occupant_ams || occupant_ams->CanAutoRetract()) continue;
+
+        warning_msg = wxString::Format(_L("Hotend %d is loaded with %s filament and cannot unload automatically. "
+                                          "Please pull it out manually."),
+                                       addr_opt.value() + kNozzleDisplayOffset, occupant_ams->GetDisplayName());
+        return false;
+    }
+
+    return true;
+}
+
+bool SelectMachineDialog::CheckWarningRackAmsMixExtAms(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_ || !obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) return true;
+
+    auto fila_sys = obj_->GetFilaSystem();
+    if (!fila_sys) return true;
+
+    // Judged on the mapping alone, not on what currently feeds the hotend: printing from both
+    // sources on one hotend always needs a swap, and the AMS 3H cannot retract its own filament.
+    struct HotendSources
+    {
+        const DevAms* rack_ams    = nullptr;
+        bool          has_ext_ams = false;
+    };
+    std::map<int, HotendSources> sources_by_hotend; // key: rack position (addr id)
+
+    for (const auto& fila : m_ams_mapping_result) {
+        if (fila.tray_id < 0 || fila.ams_id.empty()) continue;    // never mapped
+        if (devPrinterUtil::IsVirtualSlot(fila.ams_id)) continue; // the external spool has its own warning
+
+        const DevAms* ams = fila_sys->GetAmsById(fila.ams_id);
+        if (!ams) continue;
+
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
+        if (!addr_opt.has_value()) continue; // cannot resolve the hotend
+
+        if (ams->CanAutoRetract())
+            sources_by_hotend[addr_opt.value()].has_ext_ams = true;
+        else
+            sources_by_hotend[addr_opt.value()].rack_ams = ams;
+    }
+
+    for (const auto& [addr_id, sources] : sources_by_hotend) {
+        if (!sources.rack_ams || !sources.has_ext_ams) continue;
+
+        const wxString ams_name = sources.rack_ams->GetDisplayName();
+        // boost::format so translations can reorder the arguments (%2$d, %1$s, %3$s)
+        warning_msg = format_wxstr(_L("External AMS and %1$s filaments are both selected for Hotend %2$d. Because %3$s cannot "
+                                      "unload automatically, you will need to change the filament manually."),
+                                   ams_name, addr_id + kNozzleDisplayOffset, ams_name);
+        return false;
+    }
+
+    return true;
+}
+
+bool SelectMachineDialog::CheckWarningTpuSlipOnToolChange(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_) return true;
+
+    // 1-based hotend position from the printer config. Missing or 0 skips the check.
+    const int warn_nozzle = DevPrinterConfigUtil::get_tpu_slip_on_toolchange_nozzle(obj_->printer_type);
+    if (warn_nozzle <= 0) return true;
+
+    // A single color never changes tools, so the filament stays seated.
+    if (m_filaments.size() < 2) return true;
+
+    for (const auto& fila : m_ams_mapping_result) {
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
+        if (!addr_opt.has_value() || addr_opt.value() + kNozzleDisplayOffset != warn_nozzle) continue;
+
+        // The loaded filament's type, else the sliced one.
+        std::string fila_type;
+        if (obj_->contains_tray(fila.ams_id, fila.slot_id))
+            fila_type = obj_->get_tray(fila.ams_id, fila.slot_id).get_filament_type();
+        if (fila_type.empty()) {
+            for (const auto& sliced : m_filaments) {
+                if (sliced.id == fila.id) {
+                    fila_type = sliced.type;
+                    break;
+                }
+            }
+        }
+        if (fila_type.find("TPU") == std::string::npos) continue;
+
+        warning_msg = wxString::Format(_L("TPU in slot %d may slip out during a hotend change. Move it to another slot and retry."),
+                                       warn_nozzle);
+        return false;
+    }
+
+    return true;
+}
+
+bool SelectMachineDialog::CheckWarningHotendLowTempResidue(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_ || m_print_type != PrintFromType::FROM_NORMAL) return true;
+    if (!obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) return true;
+
+    const auto  full_config = wxGetApp().preset_bundle->full_config();
+    const auto* type_opt    = full_config.option<ConfigOptionStrings>("filament_type");
+    const auto* chamber_opt = full_config.option<ConfigOptionInts>("chamber_temperature");
+    if (!type_opt || !chamber_opt) return true;
+
+    // Only a print with high-temperature filament and a hot chamber is at risk.
+    std::vector<int> used_fila_ids;
+    bool has_high_temp    = false;
+    int  max_chamber_temp = 0;
+    for (const auto& fila : m_filaments) {
+        const int fid = fila.id;
+        if (fid < 0) continue;
+        used_fila_ids.push_back(fid);
+        if (fid < (int) type_opt->size() && Print::get_filament_temp_type(type_opt->get_at(fid)) == FilamentTempType::HighTemp)
+            has_high_temp = true;
+        if (fid < (int) chamber_opt->size())
+            max_chamber_temp = std::max(max_chamber_temp, chamber_opt->get_at(fid));
+    }
+    if (!has_high_temp || max_chamber_temp < 40) return true;
+
+    // The hotends of the first filament are loaded at the start of the print, so their residue is
+    // purged anyway; only the hotends used later are checked.
+    GCodeProcessorResult* gcode_result = m_plater->background_process().get_current_gcode_result();
+    if (!gcode_result || gcode_result->filament_change_sequence.empty()) return true;
+    const int first_fila_id = static_cast<int>(gcode_result->filament_change_sequence.front());
+
+    const auto first_mapped = get_mapped_nozzles(first_fila_id);
+    if (first_mapped.empty()) return true;
+
+    std::unordered_set<int> skip_pos_ids;
+    for (const auto& [pos_id, nozzle] : first_mapped)
+        skip_pos_ids.insert(pos_id);
+
+    std::set<int> residue_display_ids;
+    for (int fid : used_fila_ids) {
+        for (const auto& [pos_id, nozzle] : get_mapped_nozzles(fid)) {
+            if (skip_pos_ids.count(pos_id)) continue;
+
+            const bool filament_in_nozzle = !nozzle.GetFilamentId().empty() || !nozzle.GetFilamentColor().empty();
+            if (!filament_in_nozzle) continue;
+
+            std::string fila_type;
+            if (!nozzle.GetFilamentId().empty()) {
+                if (auto info = wxGetApp().preset_bundle->get_filament_by_filament_id(nozzle.GetFilamentId()))
+                    fila_type = info->filament_type;
+            }
+            if (Print::get_filament_temp_type(fila_type) != FilamentTempType::LowTemp) continue;
+
+            residue_display_ids.insert((pos_id >= RACK_NOZZLE_POS_BASE ? pos_id - RACK_NOZZLE_POS_BASE : pos_id) + kNozzleDisplayOffset);
+        }
+    }
+    if (residue_display_ids.empty()) return true;
+
+    wxString nums;
+    for (int id : residue_display_ids) {
+        if (!nums.empty()) nums += ",";
+        nums += wxString::Format("%d", id);
+    }
+    warning_msg = wxString::Format(_L("Low-temperature filament residue detected in Hotend %s. High chamber temperature printing may cause nozzle "
+                                      "clogging. Please load filament first."),
+                                   nums);
+    return false;
 }
 
 std::optional<FilamentInfo> SelectMachineDialog::get_mapped_filament_info(int fila_logic_id) const
@@ -2519,6 +2709,13 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     } else if (status == PrintStatusTPUUnsuggestCali) { // advisory — Send stays enabled
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
+    } else if (status == PrintStatusRackAmsNeedManualUnloadWarning ||
+               status == PrintStatusRackAmsMixExtAmsWarning ||
+               status == PrintStatusTpuSlipOnToolChangeWarning ||
+               status == PrintStatusFilamentWarningHotendLowTempResidue) {
+        // Advisory only: the print still runs, it just needs a manual swap.
+        Enable_Refresh_Button(true);
+        Enable_Send_Button(true);
     } else if (status == PrintStatusSmartNozzleBlobNeedAuto) { // advisory — Send stays enabled
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
@@ -2575,6 +2772,15 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         Enable_Send_Button(false);
     } else if (status == PrintDialogStatus::PrintStatusRackReading) {
         // Rack hotend info is being read: block Send until it finishes.
+        Enable_Refresh_Button(true);
+        Enable_Send_Button(false);
+    } else if (status == PrintDialogStatus::PrintStatusRackMoving ||
+               status == PrintDialogStatus::PrintStatusNoAvailableHotend ||
+               status == PrintDialogStatus::PrintStatusHotendLost ||
+               status == PrintDialogStatus::PrintStatusCutterLost ||
+               status == PrintDialogStatus::PrintStatusPenLost ||
+               status == PrintDialogStatus::PrintStatusNoneHotendDockingCali) {
+        // The rack is busy, or the tools it reports cannot print: block Send.
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
     } else if (status == PrintDialogStatus::PrintStatusRackNozzleNumUnmeetWarning ||
@@ -2775,7 +2981,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     }
 
     if (main_external_spool_filas.size() > 1 || deputy_external_spool_filas.size() > 1) {
-        if(!m_ext_change_assist ){
+        if (!is_ext_change_assist()) { // ORCA
             confirm_text.push_back(ConfirmBeforeSendInfo(_L("More than one filament types have been mapped to the same external spool, which may cause printing issues. The printer won't pause during printing.")));
             has_slice_warnings = true;
         }
@@ -3193,6 +3399,12 @@ static bool _HasAms(const std::vector<FilamentInfo> &ams_mapping_result) {
     return false;
 }
 
+// ORCA read the checkbox itself. A cached flag missed it being cleared by code or hidden for another printer
+bool SelectMachineDialog::is_ext_change_assist() const
+{
+    return m_check_ext_change_assist->IsShown() && m_check_ext_change_assist->GetValue();
+}
+
 bool SelectMachineDialog::is_enable_external_change_assist(std::vector<FilamentInfo>& ams_mapping_result) {
     // if (_HasAms(ams_mapping_result)) return false;
 
@@ -3217,8 +3429,17 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
     if (!config) return;
     if (!obj) return;
 
+    /*STUDIO-9197*/
+    wxString error_messgae;
+    const bool can_timelapse = obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae);
+
     for (auto item : m_checkbox_list) {
         PrintOption       *opt = item.second;
+        // ORCA set the forced value only. Setting the saved value first, then "off", repainted it on every timer tick
+        if (item.first == "timelapse" && !can_timelapse) {
+            opt->setValue("off");
+            continue;
+        }
         const std::string &val = config->get(obj->printer_type, item.first);
         if (opt->contain_opt(val)) {
             opt->setValue(val);
@@ -3229,14 +3450,11 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
         }
     }
 
-    /*STUDIO-9197*/
-    wxString error_messgae;
-    if (obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae)) {
+    if (can_timelapse) {
         m_checkbox_list["timelapse"]->enable(true);
-        m_checkbox_list["timelapse"]->update_tooltip(wxEmptyString);
+        m_checkbox_list["timelapse"]->update_tooltip(_L("If timelapse is enabled, the camera will take a snapshot after each layer is printed, and once the print job is complete, all snapshots will be compiled into a timelapse video."));
     } else {
         m_checkbox_list["timelapse"]->enable(false);
-        m_checkbox_list["timelapse"]->setValue("off");
         m_checkbox_list["timelapse"]->update_tooltip(error_messgae);
     }
 }
@@ -3608,6 +3826,19 @@ void SelectMachineDialog::on_send_print()
     assert(obj_->get_dev_id() == m_printer_last_select);
     if (obj_ == nullptr) { return; }
 
+    auto* network_agent = wxGetApp().getAgent();
+    const auto printer_agent = network_agent ? network_agent->get_printer_agent() : nullptr;
+    const bool supports_directories = m_print_type == PrintFromType::FROM_NORMAL && printer_agent && printer_agent->supports_upload_directories();
+    std::string upload_name = m_current_project_name.utf8_string();
+    std::string upload_directory;
+    if (m_print_type == PrintFromType::FROM_NORMAL && !split_upload_path(upload_name, upload_directory,
+            supports_directories && obj_->is_lan_mode_printer())) {
+        MessageDialog dialog(this, _L("Invalid upload path. Use a relative directory and a file name."), "", wxICON_WARNING | wxOK);
+        dialog.ShowModal();
+        Enable_Send_Button(true);
+        return;
+    }
+
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
     show_status(PrintDialogStatus::PrintStatusSending);
 
@@ -3676,7 +3907,7 @@ void SelectMachineDialog::on_send_print()
 
     m_print_job = std::make_shared<PrintJob>(m_printer_last_select);
     m_print_job->m_dev_ip = obj_->get_dev_ip();
-    m_print_job->m_ftp_folder = obj_->get_ftp_folder();
+    m_print_job->m_ftp_folder = supports_directories && obj_->is_lan_mode_printer() ? upload_directory : obj_->get_ftp_folder();
     m_print_job->m_access_code = obj_->get_access_code();
 #if !BBL_RELEASE_TO_PUBLIC
     m_print_job->m_local_use_ssl_for_ftp = wxGetApp().app_config->get("enable_ssl_for_ftp") == "true" ? true : false;
@@ -3691,7 +3922,7 @@ void SelectMachineDialog::on_send_print()
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         BOOST_LOG_TRIVIAL(info) << "print_job: m_print_type = from_normal";
         m_print_job->m_print_type = "from_normal";
-        m_print_job->set_project_name(m_current_project_name.utf8_string());
+        m_print_job->set_project_name(upload_name);
     }
     else if(m_print_type == PrintFromType::FROM_SDCARD_VIEW){
         BOOST_LOG_TRIVIAL(info) << "print_job: m_print_type = from_sdcard_view";
@@ -3728,8 +3959,10 @@ void SelectMachineDialog::on_send_print()
     }
 
     /* build nozzles info for multi extruders printers */
-    if (build_nozzles_info(m_print_job->task_nozzles_info)) {
-        BOOST_LOG_TRIVIAL(error) << "build_nozzle_info errors";
+    // build_nozzles_info() returns true when it built the info; it logs its own errors when the config is
+    // missing, and returns false without one for printers that don't send per-nozzle info.
+    if (!build_nozzles_info(m_print_job->task_nozzles_info)) {
+        BOOST_LOG_TRIVIAL(info) << "build_nozzles_info: no per-nozzle info for this printer";
     }
 
     m_print_job->sdcard_state = obj_->GetStorage()->get_sdcard_state();
@@ -3768,7 +4001,7 @@ void SelectMachineDialog::on_send_print()
         false,
         timelapse_option,
         true,
-        m_ext_change_assist,
+        is_ext_change_assist(), // ORCA
         m_checkbox_list["bed_leveling"]->getValueInt(),
         m_checkbox_list["flow_cali"]->getValueInt(),
         m_checkbox_list["nozzle_offset_cali"]->getValueInt(),
@@ -4112,6 +4345,10 @@ void SelectMachineDialog::update_user_printer()
 
 void SelectMachineDialog::on_rename_click(wxMouseEvent& event)
 {
+    auto* agent = wxGetApp().getAgent();
+    const auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const bool supports_directories = m_print_type == PrintFromType::FROM_NORMAL && printer_agent && printer_agent->supports_upload_directories();
+    m_rename_input->GetTextCtrl()->SetToolTip(supports_directories ? _L("Use forward slashes ( / ) as a directory separator if needed.") : wxString{});
     m_is_rename_mode = true;
     m_rename_input->GetTextCtrl()->SetValue(m_current_project_name);
     m_rename_switch_panel->SetSelection(1);
@@ -4140,11 +4377,15 @@ void SelectMachineDialog::on_rename_enter()
             temp += t;
         }
     }
-    new_file_name         = temp;
+    if (new_file_name.find('/') == wxString::npos)
+        new_file_name = temp;
     auto     m_valid_type = Valid;
     wxString info_line;
 
-    const char* unusable_symbols = "<>[]:/\\|?*\"";
+    auto* agent = wxGetApp().getAgent();
+    const auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const bool supports_directories = m_print_type == PrintFromType::FROM_NORMAL && printer_agent && printer_agent->supports_upload_directories();
+    const char* unusable_symbols = supports_directories ? "<>[]:\\|?*\"" : "<>[]:/\\|?*\"";
 
     const std::string unusable_suffix = PresetCollection::get_suffix_modified(); //"(modified)";
     for (size_t i = 0; i < std::strlen(unusable_symbols); i++) {
@@ -4153,6 +4394,13 @@ void SelectMachineDialog::on_rename_enter()
             m_valid_type = NoValid;
             break;
         }
+    }
+
+    std::string name = new_file_name.utf8_string();
+    std::string directory;
+    if (m_valid_type == Valid && !split_upload_path(name, directory, supports_directories)) {
+        info_line = _L("Invalid upload path. Use a relative directory and a file name.");
+        m_valid_type = NoValid;
     }
 
     if (m_valid_type == Valid && new_file_name.find(unusable_suffix) != std::string::npos) {
@@ -4391,18 +4639,20 @@ static wxString _check_kval_not_default(const MachineObject* obj, const std::vec
 {
     if (!obj) { return wxEmptyString;}
 
+    // On a direct-connected rack the external spools are labelled by hotend, not by side.
+    const bool rack_labels = obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
     wxString ams_names;
     for (const auto& info : mapping_result) {
         if (!obj->contains_tray(info.ams_id, std::to_string(info.tray_id))) { continue; }
         if (obj->get_tray(info.ams_id, std::to_string(info.tray_id)).cali_idx == -1) { continue; } /*-1 means default*/
 
         wxString ams_name;
-        if (info.tray_id == VIRTUAL_TRAY_MAIN_ID) {
+        if (!rack_labels && info.tray_id == VIRTUAL_TRAY_MAIN_ID) {
             ams_name = _L("Right-Ext");
-        } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
+        } else if (!rack_labels && info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
             ams_name = _L("Left-Ext");
         } else {
-            ams_name = wxGetApp().transition_tridid(info.tray_id);
+            ams_name = wxGetApp().transition_tridid(info.tray_id, obj);
         }
 
         if (!ams_names.empty()) { ams_names += ", ";}
@@ -4523,7 +4773,8 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
         return true;
     }
 
-    auto rack = obj_->GetNozzleSystem()->GetNozzleRack();
+    const DevNozzleSystem* nozzle_sys = obj_->GetNozzleSystem();
+    auto rack = nozzle_sys->GetNozzleRack();
     if (!rack->IsSupported()) {
         return true;
     }
@@ -4531,6 +4782,72 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
     if (rack->GetReadingCount() > 0) {
         const wxString& msg = wxString::Format(_L("Refreshing information of hotends(%d/%d)."), rack->GetReadingIdx(), rack->GetReadingCount());
         show_status(PrintDialogStatus::PrintStatusRackReading, { msg + " " + _L("Please wait a moment...") });
+        return false;
+    }
+
+    // Block printing while the tool rack is in an auto tool-change / moving state. UNKNOWN (-1) is
+    // skipped so a printer that has not reported its rack status yet is not blocked forever.
+    if (rack->GetStatus() > DevNozzleRack::RACK_STATUS_IDLE) {
+        show_status(PrintDialogStatus::PrintStatusRackMoving, { _L("Hotend rack moving, please wait.") });
+        return false;
+    }
+
+    // The tool checks below only apply to a rack wired straight to an AMS 3H (H3C); the H2C's
+    // AB rack is covered by CheckErrorExtruderNozzleWithSlicing.
+    if (!rack->IsDirectConnectedRack()) {
+        return true;
+    }
+
+    // Block printing when neither the toolhead nor any rack position holds a hotend (a rack of
+    // only cutter / pen tools would otherwise fail later with a confusing message).
+    auto has_hotend = [](const std::map<int, DevNozzle>& nozzles) {
+        for (const auto& item : nozzles) {
+            if (item.second.IsExist() && item.second.IsHotend()) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (!has_hotend(nozzle_sys->GetExtNozzles()) && !has_hotend(nozzle_sys->GetRackNozzles())) {
+        show_status(PrintDialogStatus::PrintStatusNoAvailableHotend, { _L("No hotend available. Please install a compatible hotend and try again.") });
+        return false;
+    }
+
+    // Block printing when a rack position reports a detached tool (holder connected, tool not
+    // there). Hotend, cutter and pen are reported separately when several kinds are lost at once.
+    bool hotend_lost = false;
+    bool cutter_lost = false;
+    bool pen_lost    = false;
+    for (const auto& item : nozzle_sys->GetRackNozzles()) {
+        if (!item.second.IsToolLostInHolder()) {
+            continue;
+        }
+        switch (item.second.GetToolKind()) {
+        case DevNozzle::ToolKind::Cutter: cutter_lost = true; break;
+        case DevNozzle::ToolKind::Pen: pen_lost = true; break;
+        default: hotend_lost = true; break; // an unknown lost tool still blocks; treat it as a hotend
+        }
+    }
+
+    if (hotend_lost) {
+        show_status(PrintDialogStatus::PrintStatusHotendLost, { _L("Hotend detached. Please install it before printing.") });
+    }
+    if (cutter_lost) {
+        show_status(PrintDialogStatus::PrintStatusCutterLost, { _L("Cutter detached. Please install it before printing.") });
+    }
+    if (pen_lost) {
+        show_status(PrintDialogStatus::PrintStatusPenLost, { _L("Pen detached. Please install it before printing.") });
+    }
+    if (hotend_lost || cutter_lost || pen_lost) {
+        return false;
+    }
+
+    // Block printing until at least one rack position has finished docking calibration
+    // (holder.info2 bits 5..; only when all positions are uncalibrated).
+    if (!rack->HasHotendSlotDockingCalibrated()) {
+        show_status(PrintDialogStatus::PrintStatusNoneHotendDockingCali,
+                    { _L("None of the current tools have completed Docking Calibration. Please calibrate and try again.") });
         return false;
     }
 
@@ -4558,9 +4875,9 @@ void SelectMachineDialog::CheckWarningRackStatus(MachineObject* obj_)
         return;// there are no slicing data when print from sdcard
     }
 
-    const auto& nozzle_vec = nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID);
+    const auto& nozzle_vec = nozzle_group_res->get_used_nozzles_in_extruder(nozzle_sys->GetRackLogicExtruderId());
     if (nozzle_vec.empty()) {
-        return;// no need to check if no right nozzles used in slicing
+        return;// no need to check if no rack nozzles used in slicing
     }
 
     std::unordered_map<NozzleDef, int> need_nozzle_map;
@@ -4733,6 +5050,51 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
     return true;
 }
 
+bool SelectMachineDialog::CheckErrorSlotHotendWithSlicing(MachineObject* obj_)
+{
+    if (!obj_ || m_print_type != FROM_NORMAL)
+        return true; // there is no slicing data when printing from sdcard
+
+    const DevNozzleSystem* nozzle_sys = obj_->GetNozzleSystem();
+    if (!nozzle_sys->GetNozzleRack()->IsDirectConnectedRack())
+        return true;
+
+    const auto nozzle_group_res = DevUtilBackend::GetNozzleGroupResult(m_plater);
+    if (!nozzle_group_res)
+        return true;
+
+    for (const auto& fila : m_ams_mapping_result) {
+        // The position, not the hotend: an empty position must block too.
+        const auto slot    = s_mapped_slot(fila);
+        const auto addr_id = slot ? nozzle_sys->GetRackPositionByBindSlot(*slot) : std::nullopt;
+        if (!addr_id)
+            continue; // cannot tell which position the slot feeds
+
+        for (const auto& slicing_nozzle : nozzle_group_res->get_nozzles_for_filament(fila.id)) {
+            if (slicing_nozzle.extruder_id != nozzle_sys->GetRackLogicExtruderId())
+                continue;
+
+            float diameter = 0.0f;
+            if (!boost::conversion::try_lexical_convert(slicing_nozzle.diameter, diameter))
+                continue;
+
+            const NozzleFlowType flow_type = DevNozzle::ToNozzleFlowType(slicing_nozzle.volume_type);
+            if (nozzle_sys->IsMatchingHotendAt(*addr_id, flow_type, diameter))
+                continue;
+
+            const wxString nozzle_str = DevNozzle::GetNozzleFlowTypeStr(flow_type) + wxString::Format(" %.1fmm", diameter);
+            const wxString msg = format_wxstr(
+                // TRN %1% is the number of a hotend rack position, %2% the nozzle the file was sliced for, e.g. "Standard 0.4mm".
+                _L("Hotend %1% is missing or does not match the slicing file (%2%). Please install a matching hotend there, or map the filament to another slot."),
+                *addr_id + kNozzleDisplayOffset, nozzle_str);
+            show_status(PrintDialogStatus::PrintStatusNozzleNoMatchedHotends, { msg });
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static wxString _get_ext_loc_str(const std::unordered_set<int>& extruders, int total_ext_num)
 {
     assert(!extruders.empty());
@@ -4814,6 +5176,20 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         return;
     }
 
+    // Orca: Creality K-series agents publish their first status only when asked, and
+    // MachineObject::is_info_ready() counts those status pushes, so the request has to
+    // come before the readiness wait -- otherwise the dialog times out on a healthy printer.
+    if (m_pull_filament_pending && agent->needs_status_pull_before_ready()) {
+        m_pull_filament_pending = false;
+        if (agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
+            wxBusyCursor busy;
+            if (agent->fetch_filament_info(obj_->get_dev_id())) {
+                m_ams_mapping_result.clear();
+                m_check_flag = false;
+            }
+        }
+    }
+
     if (!obj_->is_info_ready()) {
         if (is_timeout()) {
             m_ams_mapping_result.clear();
@@ -4864,10 +5240,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     bool is_support_mutile_color = obj_->is_support_ext_change_assist_old || obj_->is_support_ext_change_assist;
     if (is_support_mutile_color && !m_check_ext_change_assist->IsShown()) {
         m_check_ext_change_assist->Show(true);
-        m_label_ext_change_assist->Show(true);
     } else if (!is_support_mutile_color && m_check_ext_change_assist->IsShown()) {
         m_check_ext_change_assist->Hide();
-        m_label_ext_change_assist->Hide();
     }
     /*check external change assist*/
     if(!m_ams_mapping_result.empty() && is_enable_external_change_assist(m_ams_mapping_result)){
@@ -4942,7 +5316,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     // shows the actual count.
     int max_color = obj_->get_max_filament_color_count();
     if (max_color < 16) max_color = 16;
-    if (wxGetApp().preset_bundle->filament_presets.size() > (size_t)max_color && m_print_type != PrintFromType::FROM_SDCARD_VIEW) {
+    // Slicing resolves mixed colors to their source filaments. Only physical spools use printer slots.
+    if (m_print_type != PrintFromType::FROM_SDCARD_VIEW && wxGetApp().preset_bundle->num_physical_filaments() > static_cast<size_t>(max_color)) {
         if (!obj_->is_enable_ams_np && !obj_->is_enable_np)
         {
             show_status(PrintDialogStatus::PrintStatusColorQuantityExceed, {wxString::Format("%d", max_color)});
@@ -5043,6 +5418,9 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
         return;
     }
+
+    // Uses the validated AMS mapping too: the slot picks the hotend on a direct-connected rack.
+    if (!CheckErrorSlotHotendWithSlicing(obj_)) return;
 
     // Rack print-dispatch nozzle mapping (static rack V0): consumes the validated AMS mapping, so it
     // runs after the AMS-validity check and before the per-nozzle blacklist loop (which needs the result).
@@ -5229,6 +5607,22 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         }
     }
 
+    // H3C rack AMS feed warnings (non-blocking)
+    wxString rack_ams_unload_warning_msg;
+    if (!CheckWarningRackAmsNeedManualUnload(obj_, rack_ams_unload_warning_msg)) {
+        show_status(PrintDialogStatus::PrintStatusRackAmsNeedManualUnloadWarning, { rack_ams_unload_warning_msg });
+    }
+
+    wxString rack_ams_mix_warning_msg;
+    if (!CheckWarningRackAmsMixExtAms(obj_, rack_ams_mix_warning_msg)) {
+        show_status(PrintDialogStatus::PrintStatusRackAmsMixExtAmsWarning, { rack_ams_mix_warning_msg });
+    }
+
+    wxString tpu_slip_warning_msg;
+    if (!CheckWarningTpuSlipOnToolChange(obj_, tpu_slip_warning_msg)) {
+        show_status(PrintDialogStatus::PrintStatusTpuSlipOnToolChangeWarning, { tpu_slip_warning_msg });
+    }
+
     if (m_ams_mapping_res) {
         if (has_timelapse_warning()) {
             show_status(PrintDialogStatus::PrintStatusTimelapseWarning);
@@ -5335,6 +5729,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             show_status(PrintDialogStatus::PrintStatusFilamentWarningUnknownHighChamberTempSoft, std::vector<wxString> {msg});
             if (PrePrintChecker::is_error(PrintDialogStatus::PrintStatusFilamentWarningUnknownHighChamberTempSoft)) { return; }
         }
+
+        wxString hotend_residue_msg;
+        if (!CheckWarningHotendLowTempResidue(obj_, hotend_residue_msg)) {
+            show_status(PrintDialogStatus::PrintStatusFilamentWarningHotendLowTempResidue, { hotend_residue_msg });
+        }
     }
 
     // check extension tool warning
@@ -5433,12 +5832,15 @@ void SelectMachineDialog::on_dpi_changed(const wxRect &suggested_rect)
     weightimg->SetBitmap(print_weight->bmp());
     rename_editable->msw_rescale();
     rename_editable_light->msw_rescale();
+    sys_color_changed(); // ORCA puts the rescaled edit icon on the button
     if (ams_mapping_help_icon != nullptr) {
         ams_mapping_help_icon->msw_rescale();
         if (img_amsmapping_tip)img_amsmapping_tip->SetBitmap(ams_mapping_help_icon->bmp());
     }
     m_button_ensure->Rescale(); // ORCA
     m_status_bar->msw_rescale();
+    m_thumbnailPanel->msw_rescale(); // ORCA
+    m_printer_box->Rescale(); // ORCA
 
     for (auto material1 : m_materialList) {
         material1.second->item->msw_rescale();
@@ -6143,7 +6545,6 @@ void SelectMachineDialog::set_default_normal(const ThumbnailData &data)
                 image.SetAlpha((int) c, (int) r, px[3]);
             }
         }
-        image = image.Rescale(FromDIP(198), FromDIP(198));
         m_thumbnailPanel->set_thumbnail(image);
     }
 
@@ -6196,7 +6597,6 @@ void SelectMachineDialog::set_default_from_sdcard()
     if (data.pixels.size() > 0) {
         wxMemoryInputStream mis((unsigned char*)data.pixels.data(), data.pixels.size());
         wxImage image = wxImage(mis);
-        image = image.Rescale(FromDIP(198), FromDIP(198));
         m_thumbnailPanel->set_thumbnail(image);
     }
 
@@ -6534,7 +6934,8 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
  void ThumbnailPanel::set_thumbnail(wxImage &img)
  {
      m_brightness_value = get_brightness_value(img);
-     m_bitmap = img;
+     m_image = img;
+     m_bitmap = img.Scale(GetMinSize().x, GetMinSize().y); // ORCA min size follows DPI changes
      //Paint the background bitmap to the thumbnail bitmap with wxMemoryDC
      wxMemoryDC dc;
      bitmap_with_background.Create(wxSize(m_bitmap.GetWidth(), m_bitmap.GetHeight()));
@@ -6543,6 +6944,13 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
      dc.DrawBitmap(m_bitmap, 0, 0);
      dc.SelectObject(wxNullBitmap);
      Refresh();
+ }
+
+ void ThumbnailPanel::msw_rescale()
+ {
+     m_background_bitmap.msw_rescale();
+     if (m_image.IsOk())
+         set_thumbnail(m_image);
  }
 
  void ThumbnailPanel::OnPaint(wxPaintEvent& event) {
@@ -6590,19 +6998,18 @@ void SelectMachineDialog::UpdateStatusCheckWarning_ExtensionTool(MachineObject* 
      wxBoxSizer *sizer = new wxBoxSizer(wxHORIZONTAL);
 
      m_printoption_title = new Label(this, title);
-     m_printoption_title->SetFont(Label::Body_13);
+     m_printoption_title->SetFont(Label::Body_14);
+     m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor("#363636"));
 
      update_title_display();
 
-     m_printoption_tips = new ScalableButton(this, wxID_ANY, "icon_qusetion", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true);
-     m_printoption_tips->SetMinSize(wxSize(FromDIP(18), FromDIP(18)));
-     m_printoption_tips->SetMaxSize(wxSize(FromDIP(18), FromDIP(18)));
+     m_printoption_tips = new ScalableButton(this, wxID_ANY, "icon_qusetion", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true, 18);
 
      m_printoption_item = new PrintOptionItem(this, m_ops, param);
      m_printoption_item->SetFont(Label::Body_13);
 
+     sizer->Add(m_printoption_tips, 0, wxALIGN_LEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(10)); // ORCA keep label position same even tooltip icon hidden
      sizer->Add(m_printoption_title, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
-     sizer->Add(m_printoption_tips, 0, wxLEFT | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, FromDIP(2));
      sizer->AddStretchSpacer();
      sizer->Add(m_printoption_item, 0, wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL, 0);
 
@@ -6654,11 +7061,7 @@ void PrintOption::enable(bool en)
     {
         m_printoption_item->enable(en);
 
-        if (en) {
-            m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor("#262E30"));
-        } else {
-            m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor(wxColour(144, 144, 144)));
-        }
+        m_printoption_title->SetForegroundColour(StateColor::darkModeColorFor(en ? "#363636" : "#6B6B6B"));
     }
 }
 
@@ -6722,9 +7125,10 @@ void PrintOption::update_title_display()
         return;
     }
 
-    wxGCDC dc;
+    wxClientDC dc(m_printoption_title); // ORCA measure with the label's font at its DPI
+    dc.SetFont(m_printoption_title->GetFont());
     wxSize titleSize = dc.GetTextExtent(m_full_title);
-    int maxTitleWidth = FromDIP(150);
+    int maxTitleWidth = FromDIP(250);
 
     wxString displayTitle = m_full_title;
     if (titleSize.x > maxTitleWidth) {
@@ -6746,62 +7150,61 @@ void PrintOption::msw_rescale()
 
 void PrintOption::insert_extra_widget(wxWindow* widget)
 {
-    // insert after title (index 0), before tips (index 1)
-    // sizer layout: [title][tips][stretch][item]
-    // after insert:  [title][widget][tips][stretch][item]
+    // ORCA show the widget after the title. Only used for the timelapse folder icon
+    // sizer layout: [tips][title][stretch][item]
+    // after insert: [tips][title][widget][stretch][item]
     wxSizer* sizer = GetSizer();
     if (!sizer || !widget) return;
     widget->Reparent(this);
-    sizer->Insert(1, widget, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+    sizer->Insert(2, widget, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
     Layout();
 }
 
 PrintOptionItem::PrintOptionItem(wxWindow* parent, std::vector<POItem> ops, std::string param)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
 {
-#ifdef __WINDOWS__
-    SetDoubleBuffered(true);
-#endif //__WINDOWS__
-
     m_param = param;
-    SetBackgroundColour(PRINT_OPT_ITEM_BG_GRAY);
+    SetBackgroundColour(parent->GetBackgroundColour());
+    SetBackgroundStyle(wxBG_STYLE_PAINT); // ORCA doRender fills the background. No separate erase that shows between frames
 
     Bind(wxEVT_PAINT, &PrintOptionItem::OnPaint, this);
     Bind(wxEVT_ENTER_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_HAND); });
     Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) { SetCursor(wxCURSOR_ARROW); });
     Bind(wxEVT_LEFT_DOWN, &PrintOptionItem::on_left_down, this);
 
-    m_selected_bk = ScalableBitmap(this, "print_options_bg", 22);
-    m_selected_bk_dark = ScalableBitmap(this, "print_options_bg_dark", 22);
-    m_selected_disabled_bk = ScalableBitmap(this, "print_options_bg_disabled", 22);
-    m_selected_disabled_bk_dark = ScalableBitmap(this, "print_options_bg_disabled_dark", 22);
-
     // update the options
     update_options(ops);
 }
 
-void PrintOptionItem::OnPaint(wxPaintEvent& event)
+bool PrintOptionItem::SetFont(const wxFont& font)
 {
-    wxPaintDC dc(this);
-    doRender(dc);
+    const bool changed = wxPanel::SetFont(font);
+    update_size();
+    return changed;
 }
 
-void PrintOptionItem::render(wxDC& dc)
+// ORCA segments as wide as the longest label, at least PRINT_OPT_WIDTH. Height matches the PrintOption row
+void PrintOptionItem::update_size()
 {
+    wxClientDC dc(this);
+    dc.SetFont(GetFont());
+    m_opt_width = PRINT_OPT_WIDTH;
+    // every row uses these labels. Measuring all of them lines up the On and Off columns on rows with and without Auto
+    for (const wxString& label : {_L("Auto"), _L("On"), _L("Off")})
+        m_opt_width = std::max(m_opt_width, dc.GetTextExtent(label).x + FromDIP(16));
+
+    const wxSize size(int(m_ops.size()) * m_opt_width + FromDIP(8), FromDIP(22) + FromDIP(6));
+    SetMinSize(size);
+    SetMaxSize(size);
+}
+
+void PrintOptionItem::OnPaint(wxPaintEvent& event)
+{
+    // ORCA a buffered DC on MSW: the frame reaches the screen in one blit. It knows its window, so text uses this window's DPI
+    wxAutoBufferedPaintDC dc(this);
 #ifdef __WXMSW__
-    wxSize     size = GetSize();
-    wxMemoryDC memdc;
-    wxBitmap   bmp(size.x, size.y);
-    memdc.SelectObject(bmp);
-    memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
-
-    {
-        wxGCDC dc2(memdc);
-        doRender(dc2);
-    }
-
-    memdc.SelectObject(wxNullBitmap);
-    dc.DrawBitmap(bmp, 0, 0);
+    wxGCDC gcdc(dc); // anti-aliased rounded shapes
+    doRender(gcdc);
 #else
     doRender(dc);
 #endif
@@ -6814,21 +7217,10 @@ void PrintOptionItem::on_left_down(wxMouseEvent& evt)
         return;
     }
 
-    auto pos = ClientToScreen(evt.GetPosition());
-    auto rect = ClientToScreen(wxPoint(0, 0));
-    auto select_size = GetSize().x / m_ops.size();
-
-    int i = 0;
-    for (const auto& entry : m_ops)
-    {
-        auto left_edge = rect.x + i * select_size;
-        auto right_edge = rect.x + (i + 1) * select_size;
-
-        if (pos.x > left_edge && pos.x < right_edge)
-        {
-            selected_key = entry.key;
-        }
-        i++;
+    // ORCA hit test the drawn segments: FromDIP(4) padding, then m_opt_width each
+    if (!m_ops.empty() && m_opt_width > 0) {
+        const int i = std::clamp((evt.GetPosition().x - FromDIP(4)) / m_opt_width, 0, int(m_ops.size()) - 1);
+        selected_key = m_ops[i].key;
     }
 
     wxCommandEvent event(EVT_SWITCH_PRINT_OPTION);
@@ -6842,9 +7234,11 @@ void PrintOptionItem::on_left_down(wxMouseEvent& evt)
 void PrintOptionItem::doRender(wxDC& dc)
 {
     auto size = GetSize();
+    dc.SetBackground(wxBrush(GetBackgroundColour())); // ORCA corners outside the rounded track
+    dc.Clear();
     dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
-    dc.SetBrush(GetBackgroundColour());
-    dc.DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(5));
+    dc.SetBrush(StateColor::darkModeColorFor(PRINT_OPT_ITEM_BG_GRAY));
+    dc.DrawRoundedRectangle(0, 0, size.x, size.y, size.y / 2);
 
     auto left = FromDIP(4);
 
@@ -6859,21 +7253,11 @@ void PrintOptionItem::doRender(wxDC& dc)
     }
 
     /*selected*/
-    auto selected_left = selected * PRINT_OPT_WIDTH + FromDIP(4);
-    if (m_enable) {
-        if (!wxGetApp().dark_mode()) {
-            dc.DrawBitmap(m_selected_bk.bmp(), selected_left, (size.y - m_selected_bk.GetBmpHeight()) / 2);
-        } else {
-            dc.DrawBitmap(m_selected_bk_dark.bmp(), selected_left, (size.y - m_selected_bk_dark.GetBmpHeight()) / 2);
-        }
-
-    } else {
-        if (!wxGetApp().dark_mode()) {
-            dc.DrawBitmap(m_selected_disabled_bk.bmp(), selected_left, (size.y - m_selected_disabled_bk.GetBmpHeight()) / 2);
-        } else {
-            dc.DrawBitmap(m_selected_bk_dark.bmp(), selected_left, (size.y - m_selected_bk_dark.GetBmpHeight()) / 2);
-        }
-    }
+    // ORCA draw the selected pill instead of using bitmaps
+    const int pill_h    = FromDIP(22);
+    const int pill_left = selected * m_opt_width + FromDIP(4);
+    dc.SetBrush(StateColor::darkModeColorFor(m_enable ? "#009688" : "#DFDFDF"));
+    dc.DrawRoundedRectangle(pill_left, (size.y - pill_h) / 2, m_opt_width, pill_h, pill_h / 2);
 
     for (auto it = m_ops.begin(); it != m_ops.end(); ++it)
     {
@@ -6882,30 +7266,30 @@ void PrintOptionItem::doRender(wxDC& dc)
 
         if (text_key == selected_key)
         {
-            const wxColour& clr = m_enable ? StateColor::darkModeColorFor("#009688") : StateColor::darkModeColorFor(wxColour(144, 144, 144));
+            const wxColour& clr = StateColor::darkModeColorFor(m_enable ? "#FEFEFE" : "#6B6A6A");
             dc.SetPen(wxPen(clr));
             dc.SetTextForeground(clr);
 
-            dc.SetFont(::Label::Body_13);
+            dc.SetFont(GetFont()); // ORCA own font, wx rescales it on DPI change
             auto text_size = dc.GetTextExtent(text_value);
-            auto text_left = left + (PRINT_OPT_WIDTH - text_size.x) / 2;
+            auto text_left = left + (m_opt_width - text_size.x) / 2;
             auto text_top = (size.y - text_size.y) / 2;
             dc.DrawText(text_value, wxPoint(text_left, text_top));
         }
         else
         {
-            const wxColour& clr = m_enable ? StateColor::darkModeColorFor("#262E30") : StateColor::darkModeColorFor(wxColour(144, 144, 144));
+            const wxColour& clr = StateColor::darkModeColorFor(m_enable ? "#6B6B6B" : "#6B6A6A");
             dc.SetPen(wxPen(clr));
             dc.SetTextForeground(clr);
 
-            dc.SetFont(::Label::Body_13);
+            dc.SetFont(GetFont()); // ORCA own font, wx rescales it on DPI change
             auto text_size = dc.GetTextExtent(text_value);
-            auto text_left = left + (PRINT_OPT_WIDTH - text_size.x) / 2;
+            auto text_left = left + (m_opt_width - text_size.x) / 2;
             auto text_top = (size.y - text_size.y) / 2;
             dc.DrawText(text_value, wxPoint(text_left, text_top));
         }
 
-        left += PRINT_OPT_WIDTH;
+        left += m_opt_width;
     }
 }
 
@@ -7048,11 +7432,17 @@ void PrinterInfoBox::UpdatePlate(const std::string& plate_name)
             name = _L("Textured PEI Plate");
             m_bed_image->SetBitmap(create_scaled_bitmap("bed_pei", this, 40));
         }
+        else if (plate_name == "Textured Cool Plate") { // ORCA
+            name = _L("Textured Cool Plate");
+            m_bed_image->SetBitmap(create_scaled_bitmap("bed_pei_cool", this, 40));
+        }
         else if (plate_name == "Supertack Plate" || plate_name == "SuperTack Plate") {
             name = _L("Cool Plate (SuperTack)");
             m_bed_image->SetBitmap(create_scaled_bitmap("bed_cool_supertack", this, 40));
         }
 
+        if (!name.empty())
+            m_plate_name = plate_name; // ORCA plate of the shown icon, for Rescale()
         m_bed_image->SetToolTip(name);
 
         //if (name.length() > 8) {
@@ -7092,9 +7482,25 @@ static wxString _get_tips(MachineObject* obj_)
     return tips;
 }
 
+// ORCA printer preview icons of a combo box item, BL-P001 when the printer type has none
+static void _set_printer_icons(DropDown::Item& item, const std::string& printer_type, wxWindow* win)
+{
+    try
+    {
+        item.icon          = create_scaled_bitmap("printer_preview_" + printer_type, win, 32);
+        item.icon_textctrl = create_scaled_bitmap("printer_preview_" + printer_type, win, 52);
+    }
+    catch (const std::exception&)
+    {   // use placeholder image for all brands when printer cover not found
+        item.icon          = create_scaled_bitmap("printer_placeholder", win, 32); 
+        item.icon_textctrl = create_scaled_bitmap("printer_placeholder", win, 52);
+    }
+}
+
 void PrinterInfoBox::SetPrinters(const std::vector<MachineObject*>& sorted_printers)
 {
     m_comboBox_printer->Clear();
+    m_printer_types.clear();
 
     std::vector<DropDown::Item> drop_items;
     for (MachineObject* obj : sorted_printers)
@@ -7104,22 +7510,39 @@ void PrinterInfoBox::SetPrinters(const std::vector<MachineObject*>& sorted_print
         drop_item.text_static_tips = _get_tips(obj);
 
         // update image
-        try
-        {
-            drop_item.icon = create_scaled_bitmap("printer_preview_" + obj->printer_type, this, 32);
-            drop_item.icon_textctrl = create_scaled_bitmap("printer_preview_" + obj->printer_type, this, 52);
-        }
-        catch (const std::exception&)
-        {
-            drop_item.icon = create_scaled_bitmap("printer_preview_BL-P001", this, 32);
-            drop_item.icon_textctrl = create_scaled_bitmap("printer_preview_BL-P001", this, 52);
-        }
+        _set_printer_icons(drop_item, obj->printer_type, this);
 
         drop_item.tip = obj->get_printer_type_display_str();
         drop_items.emplace_back(drop_item);
+        m_printer_types.push_back(obj->printer_type);
     }
 
     m_comboBox_printer->SetItems(drop_items);
+}
+
+// ORCA images here are plain bitmaps, recreate them for the new DPI
+void PrinterInfoBox::Rescale()
+{
+    m_button_question->msw_rescale();
+    m_button_refresh->msw_rescale();
+
+    if (m_plate_name.empty())
+        m_bed_image->SetBitmap(create_scaled_bitmap("bed_cool", this, 40));
+    else
+        UpdatePlate(m_plate_name);
+
+    std::vector<DropDown::Item> items = m_comboBox_printer->GetDropDown().GetItems();
+    for (size_t i = 0; i < items.size() && i < m_printer_types.size(); ++i)
+        _set_printer_icons(items[i], m_printer_types[i], this);
+    m_comboBox_printer->SetItems(items); // keeps the selection
+    m_comboBox_printer->Rescale();
+
+    // select again by index (names may repeat) to show the selected printer's new icon in the box
+    const int sel = m_comboBox_printer->GetSelection();
+    if (sel >= 0) {
+        m_comboBox_printer->SetSelection(-1);
+        m_comboBox_printer->SetSelection(sel);
+    }
 }
 
 void PrinterInfoBox::EnableEditing(bool enable)
@@ -7158,14 +7581,12 @@ void PrinterInfoBox::Create()
     /*printer combobox*/
     wxBoxSizer* sizer_split_printer = new wxBoxSizer(wxHORIZONTAL);
     m_stext_printer_title = new Label(this, _L("Printer"), wxALIGN_TOP);
-    m_stext_printer_title->SetFont(::Label::Head_13);
-    m_stext_printer_title->SetForegroundColour(0x909090);
+    m_stext_printer_title->SetFont(::Label::Head_14);
+    m_stext_printer_title->SetForegroundColour(0x363636);
 
-    m_button_question = new ScalableButton(this, wxID_ANY, "icon_qusetion", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true);
+    m_button_question = new ScalableButton(this, wxID_ANY, "icon_qusetion", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true, 18);
     m_button_question->Bind(wxEVT_BUTTON, &PrinterInfoBox::OnBtnQuestionClicked, this);
     m_button_question->SetToolTip(_L("Click here if you can't connect to the printer"));
-    m_button_question->SetMinSize(wxSize(FromDIP(18), FromDIP(18)));
-    m_button_question->SetMaxSize(wxSize(FromDIP(18), FromDIP(18)));
 
     auto m_split_line = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
     m_split_line->SetBackgroundColour(0xeeeeee);
@@ -7175,6 +7596,7 @@ void PrinterInfoBox::Create()
     sizer_split_printer->Add(m_stext_printer_title, 0, wxALIGN_CENTER_VERTICAL, 0);
     sizer_split_printer->AddSpacer(FromDIP(5));
     sizer_split_printer->Add(m_button_question, 0, wxALIGN_CENTER_VERTICAL, 0);
+    sizer_split_printer->AddSpacer(FromDIP(5));
     sizer_split_printer->Add(m_split_line, 1, wxALIGN_CENTER_VERTICAL, 0);
 
     wxBoxSizer* sizer_printer_area = new wxBoxSizer(wxHORIZONTAL);
@@ -7183,14 +7605,14 @@ void PrinterInfoBox::Create()
 
     /*printer area*/
     auto printer_staticbox = new StaticBox(this);
-    printer_staticbox->SetMinSize(wxSize(FromDIP(338), FromDIP(68)));
-    printer_staticbox->SetMaxSize(wxSize(FromDIP(338), FromDIP(68)));
+    printer_staticbox->SetMinSize(wxSize(FromDIP(385), FromDIP(68))); // ORCA row fits 670: thumbnail 198 + 15 + 385 + 4 + plate 68
+    printer_staticbox->SetMaxSize(wxSize(FromDIP(385), FromDIP(68)));
     printer_staticbox->SetBorderColor(wxColour("#CECECE"));
 
     m_comboBox_printer = new ComboBox(printer_staticbox, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_READONLY);
     m_comboBox_printer->SetBorderWidth(0);
-    m_comboBox_printer->SetMinSize(wxSize(FromDIP(300), FromDIP(60)));
-    m_comboBox_printer->SetMaxSize(wxSize(FromDIP(300), FromDIP(60)));
+    m_comboBox_printer->SetMinSize(wxSize(FromDIP(347), FromDIP(60)));
+    m_comboBox_printer->SetMaxSize(wxSize(FromDIP(347), FromDIP(60)));
     m_comboBox_printer->SetBackgroundColor(*wxWHITE);
     m_comboBox_printer->Bind(wxEVT_COMBOBOX, &SelectMachineDialog::on_selection_changed, m_select_dialog);
 

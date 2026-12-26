@@ -28,6 +28,7 @@
 #include <wx/panel.h>
 #include <wx/colour.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
+#include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
 #include <wx/gdicmn.h>
 #include "libslic3r/Exception.hpp"
 #include <wx/dcclient.h>
@@ -82,6 +83,57 @@ static std::string get_humidity_level_img_path(int humidity_percent)
 
 }
 
+// Studio DevDryer (DevDryerMgr::FromAms) - an AMS with a dryable zone (AMS 3H on the H3C) reports
+// its dryer's readings and state in that zone; other AMS keep the AMS-level values.
+static const DevAms::DevAmsZone* s_dry_zone(const DevAms* ams)
+{
+    if (!ams) return nullptr;
+    for (const auto& kv : ams->GetZones()) {
+        if (kv.second.SupportDrying()) return &kv.second;
+    }
+    return nullptr;
+}
+static std::optional<int> s_dry_zone_id(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? std::optional<int>(zone->zone_id) : std::nullopt;
+}
+static std::optional<DevAms::DryStatus> s_dry_status(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->dry_status : ams->GetDryStatus();
+}
+static std::optional<DevAms::DrySubStatus> s_dry_sub_status(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->dry_sub_status : ams->GetDrySubStatus();
+}
+static int s_dry_humidity_percent(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->humidity_percent : ams->GetHumidityPercent();
+}
+static float s_dry_current_temperature(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->current_temperature : ams->GetCurrentTemperature();
+}
+static int s_dry_left_time(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->left_dry_time : ams->GetLeftDryTime();
+}
+static std::optional<std::vector<DevAms::CannotDryReason>> s_dry_cannot_reasons(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->dry_cannot_reasons : ams->GetCannotDryReason();
+}
+static std::optional<DevAms::DrySettings> s_dry_settings(const DevAms* ams)
+{
+    const DevAms::DevAmsZone* zone = s_dry_zone(ams);
+    return zone ? zone->dry_settings : ams->GetDrySettings();
+}
+
 static std::string get_dry_status_img_path(DevAmsType type, DevAms::DryStatus status, DevAms::DrySubStatus sub_status)
 {
     std::string img_name = "dev_ams_dry_ctr_";
@@ -91,6 +143,9 @@ static std::string get_dry_status_img_path(DevAmsType type, DevAms::DryStatus st
             break;
         case DevAmsType::N3F:
             img_name += "n3f";
+            break;
+        case DevAmsType::ZMULTI_A: // Studio dev_ams_dry_ctr_zmulti_a_*
+            img_name += "zmulti_a";
             break;
         default:
             return "";
@@ -411,46 +466,12 @@ wxBoxSizer* AMSDryCtrWin::create_left_panel(wxPanel* parent)
     return left_sizer;
 }
 
-Button* AMSDryCtrWin::create_button(wxPanel* parent, const wxString& title,
-    const wxColour& background_color, const wxColour& border_color, const wxColour& text_color)
-{
-    Button* button = new Button(parent, title);
-
-    // Create state colors for background
-    StateColor bg_color(
-        std::pair<wxColour, int>(AMS_CONTROL_DISABLE_COLOUR, StateColor::Disabled),
-        std::pair<wxColour, int>(background_color.ChangeLightness(80), StateColor::Pressed),
-        std::pair<wxColour, int>(background_color.ChangeLightness(120), StateColor::Hovered),
-        std::pair<wxColour, int>(background_color, StateColor::Normal)
-    );
-
-    // Create state colors for border
-    StateColor bd_color(
-        std::pair<wxColour, int>(AMS_CONTROL_WHITE_COLOUR, StateColor::Disabled),
-        std::pair<wxColour, int>(border_color, StateColor::Enabled)
-    );
-
-    button->SetBackgroundColor(bg_color);
-    button->SetBorderColor(bd_color);
-    button->SetTextColor(text_color);
-    button->SetFont(Label::Body_14);
-
-    // Auto-size button based on text content with padding
-    wxSize best_size = button->GetBestSize();
-    int padding_width = FromDIP(4);
-    int padding_height = FromDIP(2);
-    wxSize final_size(best_size.GetWidth() + padding_width, best_size.GetHeight() + padding_height);
-    button->SetMinSize(final_size);
-
-    return button;
-}
-
 wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
 {
     wxBoxSizer* normal_state_sizer = new wxBoxSizer(wxVERTICAL);
 
     Label* description_label = new Label(parent, _L("Filament Drying Settings"));
-    description_label->SetForegroundColour(*wxBLACK);
+    description_label->SetForegroundColour(wxColour("#363636"));
     description_label->SetFont(Label::Head_14);
     normal_state_sizer->Add(description_label, 0, wxALL, FromDIP(5));
 
@@ -466,8 +487,8 @@ wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
 
     // part 3 time and temperature
     // Temperature part
-    wxBoxSizer* temp_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_temperature_input = new wxTextCtrl(parent, wxID_ANY, "", wxDefaultPosition, wxSize(FromDIP(80), -1));
+    m_temperature_box = new TextInput(parent, "", wxString::FromUTF8(u8"\u2103" /* °C */), "", wxDefaultPosition, wxSize(FromDIP(80), -1));
+    m_temperature_input = m_temperature_box->GetTextCtrl();
     m_temperature_input->SetMaxLength(3); // Limit to 3 digits
 
     m_temperature_input->Bind(wxEVT_CHAR, [](wxKeyEvent& event) {
@@ -484,17 +505,9 @@ wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
         m_start_button->Disable();
     });
 
-    m_temperature_input->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
-    m_temperature_input->SetForegroundColour(StateColor::darkModeColorFor(*wxBLACK));
-
-    Label* temp_unit_label = new Label(parent, wxString::FromUTF8(u8"\u2103" /* °C */));
-    temp_unit_label->SetForegroundColour(*wxBLACK);
-    temp_sizer->Add(m_temperature_input, 1, wxRIGHT, FromDIP(1));
-    temp_sizer->Add(temp_unit_label, 0, wxALIGN_CENTER_VERTICAL);
-
     // Time part
-    wxBoxSizer* time_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_time_input = new wxTextCtrl(parent, wxID_ANY, "", wxDefaultPosition, wxSize(FromDIP(100), -1));
+    m_time_box = new TextInput(parent, "", _L_CONTEXT("H", "Hours unit"), "", wxDefaultPosition, wxSize(FromDIP(100), -1));
+    m_time_input = m_time_box->GetTextCtrl();
     m_time_input->SetMaxLength(3); // Limit to 3 digits
 
     m_time_input->Bind(wxEVT_CHAR, [](wxKeyEvent& event) {
@@ -511,17 +524,9 @@ wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
         m_start_button->Disable();
     });
 
-    m_time_input->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
-    m_time_input->SetForegroundColour(StateColor::darkModeColorFor(*wxBLACK));
-
-    Label* time_unit_label = new Label(parent, _L_CONTEXT("H", "Hours unit"));
-    time_unit_label->SetForegroundColour(*wxBLACK);
-    time_sizer->Add(m_time_input, 1, wxRIGHT, FromDIP(1));
-    time_sizer->Add(time_unit_label, 0, wxALIGN_CENTER_VERTICAL);
-
     wxBoxSizer* input_sizer = new wxBoxSizer(wxHORIZONTAL);
-    input_sizer->Add(temp_sizer, 1, wxRIGHT, FromDIP(10));
-    input_sizer->Add(time_sizer, 1, 0);
+    input_sizer->Add(m_temperature_box, 1, wxRIGHT, FromDIP(10)); // ORCA
+    input_sizer->Add(m_time_box, 1, 0); // ORCA
     normal_state_sizer->Add(input_sizer, 0, wxEXPAND | wxALL, FromDIP(5));
 
     // Part 4: Abnormal description/message area
@@ -531,28 +536,18 @@ wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
     normal_state_sizer->Add(m_normal_description, 0, wxALL, FromDIP(5));
 
     // Part 5: Start button
-    m_next_button = create_button(
-        parent,
-        _L("Start"),
-        AMS_CONTROL_BRAND_COLOUR,  // Background color - green
-        AMS_CONTROL_BRAND_COLOUR,  // Border color - green
-        wxColour("#FFFFFE")        // Text color - white
-    );
+    m_next_button = new Button(parent, _L("Start")); // ORCA
+    m_next_button->SetStyle(ButtonStyle::Confirm, ButtonType::Expanded);
 
     m_next_button->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent& event) {
         m_main_simplebook->SetSelection(1);
     });
 
-    normal_state_sizer->Add(m_next_button, 0, wxALL, FromDIP(5));
+    normal_state_sizer->Add(m_next_button, 0, wxEXPAND | wxALL, FromDIP(5));
     m_next_button->Disable();
 
-    m_stop_button = create_button(
-        parent,
-        _L("Stop"),
-        wxColour(255, 0, 0),       // Background color - red
-        wxColour(255, 0, 0),       // Border color - red
-        wxColour("#FFFFFE")        // Text color - white
-    );
+    m_stop_button = new Button(parent, _L("Stop")); // ORCA
+    m_stop_button->SetStyle(ButtonStyle::Alert, ButtonType::Expanded);
 
     m_stop_button->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent& event) {
         auto fila_system = get_fila_system();
@@ -565,7 +560,7 @@ wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
         // Temporarily show stopping state, then restore after 2 seconds
         if (m_stop_button) {
             m_stop_button->SetLabel(_L("Stopping"));
-            update_button_size(m_stop_button);  // Adjust button size for longer text
+            //update_button_size(m_stop_button);  // Adjust button size for longer text
             m_stop_button->Disable();
             m_stop_button->Layout();
             m_stop_button->GetParent()->Layout();  // Relayout parent container
@@ -577,7 +572,7 @@ wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
     });
 
     m_stop_button->Show(false);
-    normal_state_sizer->Add(m_stop_button, 0, wxALL, FromDIP(5));
+    normal_state_sizer->Add(m_stop_button, 0, wxEXPAND | wxALL, FromDIP(5));
 
     return normal_state_sizer;
 }
@@ -601,13 +596,8 @@ wxBoxSizer* AMSDryCtrWin::create_cannot_dry_panel(wxPanel* parent)
     abnormal_sizer->Add(m_cannot_dry_description_label, 0, wxALIGN_CENTER_VERTICAL, FromDIP(10));
 
     // Unload button shown only when ConsumableAtAmsOutlet reason is active
-    m_unload_button = create_button(
-        parent,
-        _L("Unload"),
-        AMS_CONTROL_BRAND_COLOUR,       // Background color - light gray
-        AMS_CONTROL_BRAND_COLOUR,       // Border color - gray
-        *wxWHITE                   // Text color - white
-    );
+    m_unload_button = new Button(parent, _L("Unload")); // ORCA
+    m_unload_button->SetStyle(ButtonStyle::Regular, ButtonType::Expanded);
 
     m_unload_button->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent& event) {
         auto fila_system = get_fila_system();
@@ -630,7 +620,7 @@ wxBoxSizer* AMSDryCtrWin::create_cannot_dry_panel(wxPanel* parent)
     });
 
     m_unload_button->Show(false);
-    abnormal_sizer->Add(m_unload_button, 0, wxALL, FromDIP(5));
+    abnormal_sizer->Add(m_unload_button, 0, wxEXPAND | wxALL, FromDIP(5));
 
     return abnormal_sizer;
 }
@@ -710,13 +700,14 @@ wxBoxSizer* AMSDryCtrWin::create_guide_info_section(wxPanel* parent)
 
     // Part 1: Title
     m_guide_title_label = new Label(parent, _L("Please remove and store the filament (as shown)."));
-    m_guide_title_label->SetForegroundColour(*wxBLACK);
-    m_guide_title_label->SetFont(Label::Head_18);
+    m_guide_title_label->SetForegroundColour(wxColour("#363636"));
+    m_guide_title_label->SetFont(Label::Head_14);
+    m_guide_title_label->Wrap(FromDIP(300)); // Wrap text to fit within panel
     info_section->Add(m_guide_title_label, 0, wxEXPAND | wxALL, FromDIP(5));
 
     // Part 2: Description
     m_guide_description_label = new Label(parent, _L("The AMS can rotate the filament which is properly stored, providing better drying results."));
-    m_guide_description_label->SetForegroundColour(*wxBLACK);
+    m_guide_description_label->SetForegroundColour(wxColour("#363636"));
     m_guide_description_label->SetFont(Label::Body_14);
     m_guide_description_label->Wrap(FromDIP(300)); // Wrap text to fit within panel
     info_section->Add(m_guide_description_label, 0, wxEXPAND | wxALL, FromDIP(5));
@@ -728,7 +719,7 @@ wxBoxSizer* AMSDryCtrWin::create_guide_info_section(wxPanel* parent)
     // Part 4: Circular toggle with description
     wxBoxSizer* toggle_section = new wxBoxSizer(wxHORIZONTAL);
 
-    m_rotate_spool_toggle = new wxCheckBox(parent, wxID_ANY, "");
+    m_rotate_spool_toggle = new LabeledCheckBox(parent, _L("Rotate spool when drying"));
     m_rotate_spool_toggle->SetValue(false);
 
     m_rotate_spool_toggle->Bind(wxEVT_CHECKBOX, [](wxCommandEvent& event) {
@@ -736,15 +727,7 @@ wxBoxSizer* AMSDryCtrWin::create_guide_info_section(wxPanel* parent)
         // Add toggle behavior logic here
     });
 
-    toggle_section->Add(m_rotate_spool_toggle, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
-
-    // Toggle description
-    Label* toggle_description = new Label(parent, _L("Rotate spool when drying"), LB_AUTO_WRAP);
-    toggle_description->SetForegroundColour(*wxBLACK);
-    toggle_description->SetFont(Label::Body_12);
-    toggle_section->Add(toggle_description, 1, wxALIGN_CENTER_VERTICAL | wxEXPAND, 0);
-
-    info_section->Add(toggle_section, 0, wxEXPAND | wxALL, FromDIP(5));
+    info_section->Add(m_rotate_spool_toggle, 0, wxEXPAND | wxALL, FromDIP(5));
 
     return info_section;
 }
@@ -765,29 +748,18 @@ wxBoxSizer* AMSDryCtrWin::create_guide_right_section(wxPanel* parent)
     right_section->Add(image_container, 0, wxEXPAND | wxALL, FromDIP(5));
 
     wxBoxSizer* buttons_container = new wxBoxSizer(wxHORIZONTAL);
-    buttons_container->AddStretchSpacer(1);
 
-    m_back_button = create_button(
-        parent,
-        wxString::FromUTF8(_u8L_CONTEXT(L_CONTEXT("Back", "amsdrying"), "amsdrying")),
-        wxColour("#F8F8F8"),       // Background color - light gray
-        wxColour("#D0D0D0"),       // Border color - gray
-        *wxBLACK                   // Text color - black
-    );
+    m_back_button = new Button(parent, wxString::FromUTF8(_u8L_CONTEXT(L_CONTEXT("Back", "amsdrying"), "amsdrying"))); // ORCA
+    m_back_button->SetStyle(ButtonStyle::Regular, ButtonType::Expanded);
 
     m_back_button->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent& event) {
         m_main_simplebook->SetSelection(0);
     });
 
-    buttons_container->Add(m_back_button, 0, wxALL, FromDIP(5));
+    buttons_container->Add(m_back_button, 1, wxEXPAND | wxALL, FromDIP(5));
 
-    m_start_button = create_button(
-        parent,
-        _L("Start"),
-        AMS_CONTROL_BRAND_COLOUR,  // Background color - green
-        AMS_CONTROL_BRAND_COLOUR,  // Border color - green
-        wxColour("#FFFFFE")        // Text color - white
-    );
+    m_start_button = new Button(parent, _L("Start")); // ORCA
+    m_start_button->SetStyle(ButtonStyle::Confirm, ButtonType::Expanded);
 
     m_start_button->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent& event) {
         m_main_simplebook->SetSelection(2);
@@ -798,7 +770,7 @@ wxBoxSizer* AMSDryCtrWin::create_guide_right_section(wxPanel* parent)
         start_sending_drying_command();
     });
 
-    buttons_container->Add(m_start_button, 0, wxALL, FromDIP(5));
+    buttons_container->Add(m_start_button, 1, wxEXPAND | wxALL, FromDIP(5));
 
     right_section->Add(buttons_container, 0, wxEXPAND | wxALL, FromDIP(5));
 
@@ -854,7 +826,8 @@ void AMSDryCtrWin::start_sending_drying_command()
     }
 
     fila_system->CtrlAmsStartDryingHour(std::stoi(m_ams_info.m_ams_id), m_tray_ids[tray_index].filament_type,
-        temperature, time, m_rotate_spool_toggle->GetValue(), cooling_temp, false);
+        temperature, time, m_rotate_spool_toggle->GetValue(), cooling_temp, false,
+        s_dry_zone_id(fila_system->GetAmsById(m_ams_info.m_ams_id))); // AMS 3H dries its dryable zone
 
     m_dry_setting.m_filament_names[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_name;
     m_dry_setting.m_filament_type[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_type;
@@ -896,7 +869,7 @@ void AMSDryCtrWin::restore_stop_button_if_deadline_passed()
         if (std::chrono::steady_clock::now() >= m_stop_button_restore_deadline.value()) {
             if (m_stop_button) {
                 m_stop_button->SetLabel(_L("Stop"));
-                update_button_size(m_stop_button);  // Adjust button size back to original
+                //update_button_size(m_stop_button);  // Adjust button size back to original
                 m_stop_button->Enable();
                 m_stop_button->Layout();
                 m_stop_button->GetParent()->Layout();
@@ -967,7 +940,7 @@ void AMSDryCtrWin::OnClose(wxCloseEvent& event)
     // Clean up and restore stop button state
     if (m_stop_button) {
         m_stop_button->SetLabel(_L("Stop"));
-        update_button_size(m_stop_button);  // Adjust button size back to original
+        //update_button_size(m_stop_button);  // Adjust button size back to original
         m_stop_button->Enable();
         m_stop_button->Layout();
         m_stop_button->GetParent()->Layout();
@@ -1074,36 +1047,11 @@ void AMSDryCtrWin::msw_rescale()
     if (m_image_description_icon && m_description_icon_bitmap.bmp().IsOk()) {m_description_icon_bitmap.msw_rescale(); m_image_description_icon->SetBitmap(m_description_icon_bitmap.bmp());}
 
     // Rescale and update button sizes based on text content
-    if (m_next_button) {
-        m_next_button->Rescale();
-        update_button_size(m_next_button);
-        m_next_button->Layout();
-        m_next_button->Refresh();
-    }
-    if (m_stop_button) {
-        m_stop_button->Rescale();
-        update_button_size(m_stop_button);
-        m_stop_button->Layout();
-        m_stop_button->Refresh();
-    }
-    if (m_start_button) {
-        m_start_button->Rescale();
-        update_button_size(m_start_button);
-        m_start_button->Layout();
-        m_start_button->Refresh();
-    }
-    if (m_back_button) {
-        m_back_button->Rescale();
-        update_button_size(m_back_button);
-        m_back_button->Layout();
-        m_back_button->Refresh();
-    }
-    if (m_unload_button) {
-        m_unload_button->Rescale();
-        update_button_size(m_unload_button);
-        m_unload_button->Layout();
-        m_unload_button->Refresh();
-    }
+    if (m_next_button)   m_next_button->Rescale();   // ORCA
+    if (m_stop_button)   m_stop_button->Rescale();   // ORCA
+    if (m_start_button)  m_start_button->Rescale();  // ORCA
+    if (m_back_button)   m_back_button->Rescale();   // ORCA
+    if (m_unload_button) m_unload_button->Rescale(); // ORCA
 
     if (m_guide_page) {m_guide_page->Layout();}
     if (m_original_page) {m_original_page->Layout();}
@@ -1163,7 +1111,8 @@ int AMSDryCtrWin::update_image(DevAmsType model, DevAms::DryStatus status, DevAm
     std::string img_path;
 
     if (status == DevAms::DryStatus::Off && sub_status == DevAms::DrySubStatus::Off) {
-        img_path = get_humidity_level_img_path(humidity_percent);
+        img_path = model == DevAmsType::ZMULTI_A ? std::string("dev_ams_dry_ctr_zmulti_a_idle")
+                                                 : get_humidity_level_img_path(humidity_percent);
     } else {
         img_path = get_dry_status_img_path(model, status, sub_status);
     }
@@ -1189,18 +1138,18 @@ bool AMSDryCtrWin::check_values_changed(DevAms* dev_ams)
         changed = true;
     }
 
-    if (dev_ams->GetDryStatus().has_value() && m_ams_info.m_dry_status != dev_ams->GetDryStatus()) {
-        m_ams_info.m_dry_status = dev_ams->GetDryStatus().value();
+    if (s_dry_status(dev_ams).has_value() && m_ams_info.m_dry_status != s_dry_status(dev_ams)) {
+        m_ams_info.m_dry_status = s_dry_status(dev_ams).value();
         changed = true;
     }
 
-    if (dev_ams->GetDrySubStatus().has_value() && m_ams_info.m_dry_sub_status != dev_ams->GetDrySubStatus()) {
-        m_ams_info.m_dry_sub_status = dev_ams->GetDrySubStatus().value();
+    if (s_dry_sub_status(dev_ams).has_value() && m_ams_info.m_dry_sub_status != s_dry_sub_status(dev_ams)) {
+        m_ams_info.m_dry_sub_status = s_dry_sub_status(dev_ams).value();
         changed = true;
     }
 
-    if (m_ams_info.m_humidity_percent != dev_ams->GetHumidityPercent()) {
-        m_ams_info.m_humidity_percent = dev_ams->GetHumidityPercent();
+    if (m_ams_info.m_humidity_percent != s_dry_humidity_percent(dev_ams)) {
+        m_ams_info.m_humidity_percent = s_dry_humidity_percent(dev_ams);
         changed = true;
     }
 
@@ -1223,7 +1172,8 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
     struct AmsTempLimit { DevAmsType type; int min_temp; int max_temp; const char* name; };
     static const AmsTempLimit ams_limits[] = {
         { DevAmsType::N3F, 45, 65, "AMS2" },
-        { DevAmsType::N3S, 45, 85, "AMS-S" }
+        { DevAmsType::N3S, 45, 85, "AMS-S" },
+        { DevAmsType::ZMULTI_A, 45, 85, "AMS 3H" } // Studio s_ams_dryer_specs
     };
 
     for (const auto& lim : ams_limits) {
@@ -1298,8 +1248,8 @@ void AMSDryCtrWin::update_normal_state(DevAms* dev_ams)
         m_normal_description->Hide();
 
         m_trays_combo->Hide();
-        m_temperature_input->Hide();
-        m_time_input->Hide();
+        m_temperature_box->Hide(); //ORCA
+        m_time_box->Hide(); //ORCA
         m_stop_button->Show(true);
     } else {
         m_next_button->Hide();
@@ -1441,8 +1391,8 @@ wxString organize_cannot_reasons_text(std::vector<DevAms::CannotDryReason>& reas
 
 int AMSDryCtrWin::update_state(DevAms* dev_ams)
 {
-    std::vector<DevAms::CannotDryReason> cannot_reasons = dev_ams->GetCannotDryReason().has_value()?
-        dev_ams->GetCannotDryReason().value(): std::vector<DevAms::CannotDryReason>();
+    std::vector<DevAms::CannotDryReason> cannot_reasons = s_dry_cannot_reasons(dev_ams).has_value()?
+        s_dry_cannot_reasons(dev_ams).value(): std::vector<DevAms::CannotDryReason>();
 
     if (cannot_reasons.size() == 0 ||
         (cannot_reasons.size() == 1 && cannot_reasons[0] == DevAms::CannotDryReason::DryingInProgress)) {
@@ -1478,7 +1428,7 @@ int AMSDryCtrWin::update_ams_change(DevAms* dev_ams)
     m_ams_info.m_ams_id = dev_ams->GetAmsId();
     if (dev_ams->GetAmsType() == DevAmsType::N3F) {
         m_temperature_input->SetHint("45-65" + wxString::FromUTF8(u8"\u2103" /* °C */));
-    } else if (dev_ams->GetAmsType() == DevAmsType::N3S) {
+    } else if (dev_ams->GetAmsType() == DevAmsType::N3S || dev_ams->GetAmsType() == DevAmsType::ZMULTI_A) {
         m_temperature_input->SetHint("45-85" + wxString::FromUTF8(u8"\u2103" /* °C */));
     }
 
@@ -1491,15 +1441,15 @@ int AMSDryCtrWin::update_dryness_status(DevAms* dev_ams)
 {
     int updated = 0;
 
-    if (m_ams_info.m_humidity_percent != dev_ams->GetHumidityPercent()) {
+    if (m_ams_info.m_humidity_percent != s_dry_humidity_percent(dev_ams)) {
         updated += 1;
-        m_ams_info.m_humidity_percent = dev_ams->GetHumidityPercent();
+        m_ams_info.m_humidity_percent = s_dry_humidity_percent(dev_ams);
         m_humidity_data_label->SetLabel(std::to_string(m_ams_info.m_humidity_percent) + "%");
     }
 
-    if (m_ams_info.m_temperature != dev_ams->GetCurrentTemperature()) {
+    if (m_ams_info.m_temperature != s_dry_current_temperature(dev_ams)) {
         updated += 1;
-        m_ams_info.m_temperature = dev_ams->GetCurrentTemperature();
+        m_ams_info.m_temperature = s_dry_current_temperature(dev_ams);
         m_temperature_data_label->SetLabel(std::to_string(m_ams_info.m_temperature) + wxString::FromUTF8(u8"\u2103" /* °C */));
     }
 
@@ -1512,9 +1462,9 @@ int AMSDryCtrWin::update_dryness_status(DevAms* dev_ams)
             m_original_page->Layout();
         }
 
-        if (m_ams_info.m_left_dry_time != dev_ams->GetLeftDryTime()) {
+        if (m_ams_info.m_left_dry_time != s_dry_left_time(dev_ams)) {
             updated += 1;
-            m_ams_info.m_left_dry_time = dev_ams->GetLeftDryTime();
+            m_ams_info.m_left_dry_time = s_dry_left_time(dev_ams);
             m_time_data_label->SetLabel(wxString::Format("%02d : %02d",
                 m_ams_info.m_left_dry_time / 60, m_ams_info.m_left_dry_time % 60));
         }
@@ -1669,7 +1619,7 @@ int AMSDryCtrWin::update_filament_list(DevAms* dev_ams, MachineObject* obj)
 
     if (!is_dry_ctr_idle(dev_ams)) {
         const std::string& ams_id = dev_ams->GetAmsId();
-        const auto settings_opt = dev_ams->GetDrySettings();
+        const auto settings_opt = s_dry_settings(dev_ams);
 
         // Set the combobox display label by the filament "type" string.
         // Priority: last saved selection for this AMS (if the type matches) -> fallback to current `m_tray_ids`.
@@ -1825,9 +1775,9 @@ void AMSDryCtrWin::update(std::shared_ptr<DevFilaSystem> fila_system, MachineObj
     update_ams_change(dev_ams);
 
     update_image(dev_ams->GetAmsType(),
-        dev_ams->GetDryStatus().has_value()? dev_ams->GetDryStatus().value(): DevAms::DryStatus::Off,
-        dev_ams->GetDrySubStatus().has_value()? dev_ams->GetDrySubStatus().value(): DevAms::DrySubStatus::Off,
-        dev_ams->GetHumidityPercent());
+        s_dry_status(dev_ams).has_value()? s_dry_status(dev_ams).value(): DevAms::DryStatus::Off,
+        s_dry_sub_status(dev_ams).has_value()? s_dry_sub_status(dev_ams).value(): DevAms::DrySubStatus::Off,
+        s_dry_humidity_percent(dev_ams));
 
     update_state(dev_ams);
     update_dryness_status(dev_ams);
@@ -1850,22 +1800,22 @@ bool AMSDryCtrWin::is_ams_changed(DevAms* dev_ams)
 
 bool AMSDryCtrWin::is_dry_status_changed(DevAms* dev_ams)
 {
-    if (!dev_ams->GetDryStatus().has_value() || !dev_ams->GetDrySubStatus().has_value()) {
+    if (!s_dry_status(dev_ams).has_value() || !s_dry_sub_status(dev_ams).has_value()) {
         return true;
     }
 
-    return dev_ams->GetDryStatus().value() != m_ams_info.m_dry_status
-        || dev_ams->GetDrySubStatus().value() != m_ams_info.m_dry_sub_status;
+    return s_dry_status(dev_ams).value() != m_ams_info.m_dry_status
+        || s_dry_sub_status(dev_ams).value() != m_ams_info.m_dry_sub_status;
 }
 
 bool AMSDryCtrWin::is_dry_ctr_idle(DevAms* dev_ams)
 {
-    if (!dev_ams->GetDryStatus().has_value() || !dev_ams->GetDrySubStatus().has_value()) {
+    if (!s_dry_status(dev_ams).has_value() || !s_dry_sub_status(dev_ams).has_value()) {
         return true;
     }
 
-    return dev_ams->GetDryStatus().value() == DevAms::DryStatus::Off
-        || dev_ams->GetDryStatus().value() == DevAms::DryStatus::Cooling;
+    return s_dry_status(dev_ams).value() == DevAms::DryStatus::Off
+        || s_dry_status(dev_ams).value() == DevAms::DryStatus::Cooling;
 }
 
 bool AMSDryCtrWin::is_dry_ctr_idle()
@@ -1875,11 +1825,11 @@ bool AMSDryCtrWin::is_dry_ctr_idle()
 
 bool AMSDryCtrWin::is_dry_ctr_err(DevAms* dev_ams)
 {
-    if (!dev_ams->GetDryStatus().has_value() || !dev_ams->GetDrySubStatus().has_value()) {
+    if (!s_dry_status(dev_ams).has_value() || !s_dry_sub_status(dev_ams).has_value()) {
         return false;
     }
 
-    return dev_ams->GetDryStatus().value() == DevAms::DryStatus::Error;
+    return s_dry_status(dev_ams).value() == DevAms::DryStatus::Error;
 }
 
 } // GUI

@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Lulzbot Taz Pro S",
-	"model_id": "Lulzbot-Taz-Pro-S",
+	"model_id": "lulzbot-lulzbot-taz-pro-s",
 	"nozzle_diameter": "0.5",
 	"machine_tech": "FFF",
 	"family": "Lulzbot",

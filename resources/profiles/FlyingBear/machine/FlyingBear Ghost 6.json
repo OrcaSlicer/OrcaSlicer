@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "FlyingBear Ghost 6",
-	"model_id": "FlyingBear Ghost 6",
+	"model_id": "flyingbear-flyingbear-ghost-6",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "FlyingBearDesign",

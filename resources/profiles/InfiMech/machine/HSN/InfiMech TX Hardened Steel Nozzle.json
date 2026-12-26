@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "InfiMech TX Hardened Steel Nozzle",
-	"model_id": "InfiMech_TX_HSN",
+	"model_id": "infimech-infimech-tx-hardened-steel-nozzle",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "InfiMechDesign",

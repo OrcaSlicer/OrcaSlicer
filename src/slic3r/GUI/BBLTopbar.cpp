@@ -24,6 +24,7 @@
 #include "wxExtensions.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
+#include "SyntheticInput.hpp"
 #ifdef SLIC3R_CAD
 #include "CAD/DesignPanel.hpp"
 #endif
@@ -63,7 +64,7 @@ CenteredTitle::CenteredTitle(wxWindow* parent)
     Create(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
     Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
         wxBufferedPaintDC dc(this);
-        dc.SetBackground(wxBrush(wxColour(38, 46, 48)));
+        dc.SetBackground(wxBrush(StateColor::darkModeColorFor(wxColour("#3B4446"))));
         dc.Clear();
 
         dc.SetTextForeground(*wxWHITE);
@@ -119,13 +120,9 @@ public:
 
 void BBLTopbarArt::DrawBackground(wxDC& dc, wxWindow* wnd, const wxRect& rect)
 {
-    dc.SetBrush(wxBrush(wxColour(38, 46, 48)));
-    wxRect clipRect = rect;
-    clipRect.y -= 8;
-    clipRect.height += 8;
-    dc.SetClippingRegion(clipRect);
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#3B4446"))));
     dc.DrawRectangle(rect);
-    dc.DestroyClippingRegion();
 }
 
 void BBLTopbarArt::DrawButton(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& item, const wxRect& rect)
@@ -245,10 +242,6 @@ void BBLTopbar::Init(wxFrame* parent)
     art->SetFont(Label::Body_12);
     SetArtProvider(art);
     m_frame = parent;
-    m_skip_popup_file_menu = false;
-    m_skip_popup_dropdown_menu = false;
-    m_skip_popup_calib_menu    = false;
-
     wxInitAllImageHandlers();
 
     bool window_btns_on_left = false;
@@ -384,7 +377,6 @@ void BBLTopbar::Init(wxFrame* parent)
 
     this->Bind(wxEVT_MOTION, &BBLTopbar::OnMouseMotion, this);
     this->Bind(wxEVT_MOUSE_CAPTURE_LOST, &BBLTopbar::OnMouseCaptureLost, this);
-    this->Bind(wxEVT_MENU_CLOSE, &BBLTopbar::OnMenuClose, this);
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnFileToolItem, this, ID_TOP_FILE_MENU);
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnDropdownToolItem, this, ID_TOP_DROPDOWN_MENU);
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnCalibToolItem, this, ID_CALIB);
@@ -632,7 +624,7 @@ void BBLTopbar::OnMouseLeftDClock(wxMouseEvent& mouse)
     wxAuiToolBarItem* item = this->FindToolByPosition(mouse.GetX(), mouse.GetY());
     // check whether mouse is not on any tool item
     if (item != NULL && item->GetWindow() != m_title_ctrl) {
-        mouse.Skip();
+        ProcessToolClick(mouse);
         return;
     }
 #ifdef __W1XMSW__
@@ -644,57 +636,44 @@ void BBLTopbar::OnMouseLeftDClock(wxMouseEvent& mouse)
     OnFullScreen(evt);
 }
 
+void BBLTopbar::ProcessToolClick(wxMouseEvent& event)
+{
+    wxAuiToolBar::OnLeftDown(event);
+    // wxAuiToolBar clears the pressed state only on mouse up with capture, which it never has here
+    if (!HasCapture())
+        SetPressedItem(nullptr);
+}
+
+void BBLTopbar::PopupToolMenu(int tool_id, wxMenu& menu)
+{
+    SetToolSticky(tool_id, true);
+    popup_menu(*GetParent(), menu, wxPoint(GetToolRect(tool_id).GetLeft(), GetSize().GetHeight() - 2));
+    // make sure the button is "un-stuck"
+    SetToolSticky(tool_id, false);
+
+#ifdef __WXMSW__
+    // drop the click that closed the menu, otherwise clicking the button again reopens it
+    MSG msg;
+    const HWND hwnd = (HWND) GetHandle();
+    if (::PeekMessage(&msg, hwnd, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, PM_NOREMOVE) && msg.message != WM_LBUTTONUP &&
+        GetToolRect(tool_id).Contains((short) LOWORD(msg.lParam), (short) HIWORD(msg.lParam)))
+        ::PeekMessage(&msg, hwnd, msg.message, msg.message, PM_REMOVE);
+#endif
+}
+
 void BBLTopbar::OnFileToolItem(wxAuiToolBarEvent& evt)
 {
-    wxAuiToolBar* tb = static_cast<wxAuiToolBar*>(evt.GetEventObject());
-
-    tb->SetToolSticky(evt.GetId(), true);
-
-    if (!m_skip_popup_file_menu) {
-        auto rec = this->GetToolRect(ID_TOP_FILE_MENU);
-        GetParent()->PopupMenu(m_file_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
-    }
-    else {
-        m_skip_popup_file_menu = false;
-    }
-
-    // make sure the button is "un-stuck"
-    tb->SetToolSticky(evt.GetId(), false);
+    PopupToolMenu(evt.GetId(), *m_file_menu);
 }
 
 void BBLTopbar::OnDropdownToolItem(wxAuiToolBarEvent& evt)
 {
-    wxAuiToolBar* tb = static_cast<wxAuiToolBar*>(evt.GetEventObject());
-
-    tb->SetToolSticky(evt.GetId(), true);
-
-    if (!m_skip_popup_dropdown_menu) {
-        auto rec = this->GetToolRect(ID_TOP_DROPDOWN_MENU);
-        GetParent()->PopupMenu(&m_top_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
-    }
-    else {
-        m_skip_popup_dropdown_menu = false;
-    }
-
-    // make sure the button is "un-stuck"
-    tb->SetToolSticky(evt.GetId(), false);
+    PopupToolMenu(evt.GetId(), m_top_menu);
 }
 
 void BBLTopbar::OnCalibToolItem(wxAuiToolBarEvent &evt)
 {
-    wxAuiToolBar *tb = static_cast<wxAuiToolBar *>(evt.GetEventObject());
-
-    tb->SetToolSticky(evt.GetId(), true);
-
-    if (!m_skip_popup_calib_menu) {
-        auto rec = this->GetToolRect(ID_CALIB);
-        GetParent()->PopupMenu(&m_calib_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
-    } else {
-        m_skip_popup_calib_menu = false;
-    }
-
-    // make sure the button is "un-stuck"
-    tb->SetToolSticky(evt.GetId(), false);
+    PopupToolMenu(evt.GetId(), m_calib_menu);
 }
 
 void BBLTopbar::OnMouseLeftDown(wxMouseEvent& event)
@@ -725,6 +704,10 @@ void BBLTopbar::OnMouseLeftDown(wxMouseEvent& event)
 #else
         CaptureMouse();
 #endif
+    }
+    else {
+        ProcessToolClick(event);
+        return;
     }
 
     event.Skip();
@@ -778,15 +761,11 @@ void BBLTopbar::OnMouseCaptureLost(wxMouseCaptureLostEvent& event)
 {
 }
 
-void BBLTopbar::OnMenuClose(wxMenuEvent& event)
+void BBLTopbar::sys_color_changed()
 {
-    wxAuiToolBarItem* item = this->FindToolByCurrentPosition();
-    if (item == m_file_menu_item) {
-        m_skip_popup_file_menu = true;
-    }
-    else if (item == m_dropdown_menu_item) {
-        m_skip_popup_dropdown_menu = true;
-    }
+    wxSysColourChangedEvent evt;
+    evt.SetEventObject(this);
+    ProcessWindowEvent(evt);
 }
 
 wxAuiToolBarItem* BBLTopbar::FindToolByCurrentPosition()

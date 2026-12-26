@@ -40,10 +40,12 @@ class PrinterWebViewHandler;
 
 class PrinterWebView : public wxPanel, public LazyInstance<PrinterWebView> {
 public:
-    PrinterWebView(wxWindow *parent);
+    PrinterWebView(wxWindow *parent, bool agent_view = false);
     virtual ~PrinterWebView();
 
     void load_url(wxString& url, wxString apikey = "");
+    void load_agent_url(const wxString& url);
+    void clear_agent_page();
     void UpdateState();
     void OnClose(wxCloseEvent& evt);
     void OnError(wxWebViewEvent& evt);
@@ -51,6 +53,8 @@ public:
     void OnNewWindow(wxWebViewEvent& evt);
     void OnScriptMessage(wxWebViewEvent& evt);
     void reload();
+    // Keeps the page's current zoom in the app config, to apply to the pages loaded later.
+    void save_zoom();
     void update_mode();
 
     bool Show(bool show = true) override;
@@ -59,6 +63,8 @@ private:
     friend class PrinterWebViewHandler;
 
     void SendAPIKey();
+    // Moves the zoom one level up (step > 0) or down (step < 0), or back to 100% (step 0).
+    void step_zoom(int step);
     void create_browser();
     void reset_browser();
 
@@ -75,6 +81,9 @@ private:
     bool m_url_loaded{false};
     std::unique_ptr<PrinterWebViewHandler> m_handler;
     bool m_reset_on_show{false};
+    bool m_agent_view{false};
+    bool m_agent_loading{false};
+    bool m_agent_attempted{false};
 
     // DECLARE_EVENT_TABLE()
 };

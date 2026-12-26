@@ -5,7 +5,11 @@
 #include "OrcaCloudServiceAgent.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
+#include <future>
 #include "GUI_App.hpp"
+#ifdef __APPLE__
+#include "MacUpdater.hpp"
+#endif
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
 #include "DeviceCore/DevConfigUtil.h"
@@ -41,6 +45,8 @@
 #include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/filesystem/exception.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/log/detail/native_typeof.hpp>
 #include <cstdint>
 #include <iomanip>
@@ -73,7 +79,12 @@
 #include <miniz.h>
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/OpenGLManager.hpp"
+#include "slic3r/GUI/Operations/PluginOps.hpp"
+#include "slic3r/GUI/Operations/PreferenceOps.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include <optional>
 #include "slic3r/GUI/UserNotification.hpp"
 #include <map>
@@ -85,6 +96,7 @@
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <string>
 #include <vector>
+#include <initializer_list>
 #include <sstream>
 #include <wx/dcclient.h>
 #include <wx/chartype.h>
@@ -116,6 +128,12 @@
 #include <wx/localedefs.h>
 #include <wx/eventfilter.h>
 #include <wx/toplevel.h>
+#include <wx/window.h>
+#include <wx/process.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 // Localization headers: include libslic3r version first so everything in this file
 // uses the slic3r/GUI version (the macros will take precedence over the functions).
@@ -130,7 +148,9 @@
 #include <algorithm>
 #include <iterator>
 #include <exception>
+#include <cstddef>
 #include <cstdlib>
+#include <cwchar>
 #include <mutex>
 #include <regex>
 #include <system_error>
@@ -193,6 +213,8 @@
 #include "3DScene.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
+#include "AgentActivityPanel.hpp"
+#include "RunScriptPanel.hpp"
 #include "GLCanvas3D.hpp"
 #include "EncodedFilament.hpp"
 #include "GeneratedConfig.hpp"
@@ -204,6 +226,8 @@
 #include "../Utils/Process.hpp"
 #include "../Utils/wxInspectorPlugins/Registration.hpp"
 #include "../Utils/Http.hpp"
+#include "../Utils/CrealityHostDiscovery.hpp"
+#include "../Utils/CrealityPrint.hpp"
 #include "../Utils/InstanceID.hpp"
 #include "../Utils/UndoRedo.hpp"
 #include "slic3r/Config/Snapshot.hpp"
@@ -230,6 +254,7 @@
 #include "BitmapCache.hpp"
 #include "Notebook.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/SplashScreen.hpp"
 #include "Widgets/ProgressDialog.hpp"
 
 //BBS: DailyTip and UserGuide Dialog
@@ -254,6 +279,14 @@
 #include "slic3r/GUI/ConfigWizardTypes.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/HttpServer.hpp"
+#include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/Mcp/LaunchRun.hpp"
+#include "slic3r/GUI/Mcp/McpEndpoint.hpp"
+#include "slic3r/GUI/Mcp/McpOptions.hpp"
+#include "slic3r/GUI/Mcp/McpPluginCaller.hpp"
+#include "slic3r/GUI/Mcp/PythonScriptsDialog.hpp"
+#include "slic3r/GUI/NativeCommands.hpp"
+#include "slic3r/plugin/PluginOperations.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/ParamsDialog.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
@@ -262,6 +295,7 @@
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
+#include "slic3r/plugin/host/PluginPrinterAssets.hpp"
 #include "slic3r/plugin/host/PluginResourceTextures.hpp"
 #include <wx/defs.h>
 #include "slic3r/GUI/Widgets/WebView.hpp"
@@ -296,6 +330,8 @@ typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
 
 #endif
 #include <nlohmann/json.hpp>
+#include "libslic3r/UpdateChannel.hpp"
+#include "libslic3r/UpdateHandoff.hpp"
 #ifdef _WIN32
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <direct.h>
@@ -312,6 +348,10 @@ typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
 
 #ifdef __WXGTK__
 #include "LinuxDisplayBackend.hpp"
+#endif
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include <locale.h>
 #endif
 
 // Needed for forcing menu icons back under gtk2 and gtk3
@@ -334,6 +374,21 @@ namespace Slic3r {
 namespace GUI {
 
 class MainFrame;
+
+namespace {
+// Copies the updater helper into its cache; defined with the updater below. Declared
+// here so on_init can start it on a worker thread.
+std::string extract_updater_helper();
+std::string extract_updater_helper_from(const fs::path& exe_dir, const fs::path& helper_dir);
+
+// The updater's paths depend on where the app is installed: the helper writes into
+// <cache>/downloads/<install id>. Set them before anything reads them.
+void set_updater_paths()
+{
+    set_updater_cache_dir(update_cache_dir());
+    set_updater_install_root(app_install_root());
+}
+} // namespace
 
 // The OrcaCloud agent behind the shared NetworkAgent, or null when networking/OrcaCloud is not
 // available (e.g. stealth mode or the network plugin still loading).
@@ -444,150 +499,53 @@ bool is_associate_files(std::wstring extend)
 }
 #endif
 
-class SplashScreen : public wxSplashScreen
+// The splash art, at the size the window uses.
+static wxBitmap splash_logo(const char* key, const wxSize& size)
 {
-public:
-    SplashScreen(wxPoint pos = wxDefaultPosition)
-        // No wxSPLASH_TIMEOUT — the splash is closed explicitly once MainFrame
-        // is shown. The previous 1500 ms auto-timeout closed the splash long
-        // before init finished, leaving the user staring at a frozen blank
-        // screen during the slow load_presets / new MainFrame phases.
-        : wxSplashScreen(wxBitmap(FromDIP(wxSize(480,480),nullptr)), wxSPLASH_CENTRE_ON_SCREEN, 0, nullptr, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-#ifdef __APPLE__
-            wxBORDER_NONE | wxFRAME_NO_TASKBAR | wxSTAY_ON_TOP
-#else
-            wxBORDER_NONE | wxFRAME_NO_TASKBAR
-#endif // !__APPLE__
-        )
-    {
-		// Some desktop environments ignore splash screen typed window properties
-		// when running the app through Wayland,resulting in the titlebar being shown 
-		// on the splash screen. The code below creates a client-side window decoration
-		// when running on Wayland and then removes that decoration. This ensures every 
-		// environment correctly targets and removes the titlebar for this screen.
-		#if defined(__WXGTK__)
-	        if (Slic3r::GUI::is_running_on_wayland()) {
-	            GtkWidget *empty = gtk_fixed_new();
-	            gtk_widget_set_size_request(empty, 0, 0);
-	            gtk_window_set_titlebar(GTK_WINDOW(GetHandle()), empty);
-	            gtk_window_set_decorated(GTK_WINDOW(GetHandle()), false);
-	        }
-		#endif
-		
-        this->SetPosition(pos);
-        this->CenterOnScreen();
+    BitmapCache     bmp_cache;
+    const wxBitmap* logo = bmp_cache.load_svg(key, size.GetWidth(), size.GetHeight());
+    return logo != nullptr ? *logo : wxBitmap();
+}
 
-        scale_font(m_font_version, 1.65f); // only scale this one since it hasnt a preloaded font like Label::Body_24;
+// The variant the application's own theme needs. The updater's window picks its variant from
+// the system theme instead, which is why both are written out below.
+static const char* splash_logo_key()
+{
+    const bool dark_mode = StateColor::darkModeColorFor(wxColour("#6B6A6A")) != wxColour("#6B6A6A");
+    return dark_mode ? "splash_logo_dark" : "splash_logo";
+}
 
-        m_bg_color = StateColor::darkModeColorFor(wxColour("#FFFFFF"));
-        m_fg_color = StateColor::darkModeColorFor(wxColour("#6B6A6A"));
-        m_progress_bg_color = StateColor::darkModeColorFor(wxColour("#DFDFDF"));
-        m_progress_fg_color = StateColor::darkModeColorFor(wxColour("#009688"));
-        m_progress_h = FromDIP(6);
-        bool dark_mode = m_fg_color != wxColour("#6B6A6A");
-        wxSize sz  = m_window->GetClientSize();
-        BitmapCache bmp_cache;
-        m_logo_bmp = *bmp_cache.load_svg(dark_mode ? "splash_logo_dark" : "splash_logo", sz.GetWidth(), sz.GetHeight());
-
-        m_window->Bind(wxEVT_PAINT, &SplashScreen::OnPaint, this);
-        m_window->Refresh();
-        m_window->Update();
-    }
-
-    void OnPaint(wxPaintEvent& evt)
-    {
-        wxPaintDC dc(m_window);
-        wxSize c_sz = m_window->GetClientSize();
-
-        dc.SetBackground(wxBrush(m_bg_color));
-        dc.Clear();
-        if (m_logo_bmp.IsOk())
-            dc.DrawBitmap(m_logo_bmp, 0, 0, true);
-
-        wxRect rc = wxRect(0, 0, c_sz.GetWidth(), 0);
-        dc.SetTextForeground(m_fg_color);
-
-        dc.SetFont(m_font_version);
-        rc.y      = c_sz.GetHeight() * 0.72;
-        rc.height = dc.GetTextExtent(m_text_version).GetHeight();
-        dc.DrawLabel(m_text_version, rc, wxALIGN_CENTER);
-
-        dc.SetFont(m_font_action);
-        rc.y      = c_sz.GetHeight() * 0.85;
-        rc.height = dc.GetTextExtent(m_text_action).GetHeight();
-        dc.DrawLabel(m_text_action, rc, wxALIGN_CENTER);
-
-        const wxRect progress_rc(0, c_sz.GetHeight() - m_progress_h, c_sz.GetWidth(), m_progress_h);
-                
-        dc.SetPen(*wxTRANSPARENT_PEN);
-        dc.SetBrush(wxBrush(m_progress_bg_color));
-        dc.DrawRectangle(progress_rc);
-
-        const int fill_width = progress_rc.GetWidth() * m_progress * 0.01;
-        if (fill_width > 0) {
-            dc.SetBrush(wxBrush(m_progress_fg_color));
-            dc.DrawRectangle(0, progress_rc.GetTop(), fill_width, m_progress_h);
-        }
-    }
-
-    void SetText(const wxString& text, int progress)
-    {
-        int calc_progress = std::max(m_progress, std::clamp(progress, 0, 100));
-        if (m_text_action != text || m_progress != calc_progress){
-            m_text_action = text;
-            m_progress = calc_progress;
-            m_window->Refresh();
-            m_window->Update();
-#ifdef __WXOSX__
-        // without this code splash screen wouldn't be updated under OSX
-        wxYield();
-#endif
-        }
-    }
-
-    // Orca: keep the splash alive until it is explicitly destroyed.
-    // wxSplashScreen installs an application-wide event filter that calls
-    // Close() (which Destroy()s the window) on ANY key press or mouse-button
-    // down. Since startup keeps the splash up across the whole load_presets()
-    // and main-window-creation phase, a single stray click/keypress would
-    // destroy it while on_init_inner() still holds the pointer, causing an
-    // intermittent use-after-free crash. Override the filter to a no-op so the
-    // splash can only be removed via the explicit Destroy() once the main frame
-    // is shown.
-    int FilterEvent(wxEvent& /*event*/) override { return wxEventFilter::Event_Skip; }
-
-    void scale_font(wxFont& font, float scale)
-    {
+// Scales a font for the display the window is on: the generic scaling in Font.cpp uses
+// the primary display. Without this the version line is wrong on a second monitor.
+static void splash_scale_font(wxFont& font, float scale, const wxWindow* window)
+{
 #ifdef __WXMSW__
-        // Workaround for the font scaling in respect to the current active display,
-        // not for the primary display, as it's implemented in Font.cpp
-        // See https://github.com/wxWidgets/wxWidgets/blob/master/src/msw/font.cpp
-        // void wxNativeFontInfo::SetFractionalPointSize(float pointSizeNew)
-        wxNativeFontInfo nfi= *font.GetNativeFontInfo();
-        float pointSizeNew  = scale * font.GetPointSize();
-        nfi.lf.lfHeight     = nfi.GetLogFontHeightAtPPI(pointSizeNew, get_dpi_for_window(this));
-        nfi.pointSize       = pointSizeNew;
-        font = wxFont(nfi);
+    wxNativeFontInfo nfi = *font.GetNativeFontInfo();
+    const float      point_size_new = scale * font.GetPointSize();
+    nfi.lf.lfHeight                 = nfi.GetLogFontHeightAtPPI(point_size_new, get_dpi_for_window(window));
+    nfi.pointSize                   = point_size_new;
+    font                            = wxFont(nfi);
 #else
-        font.Scale(scale);
-#endif //__WXMSW__
+    (void) window;
+    font.Scale(scale);
+#endif
+}
+
+// The helper's window paints the startup splash, so it needs the same art, in both theme
+// variants: the helper follows the system theme, which need not be the application's. Written
+// beside the extracted helper, because a separate process cannot read the bitmap cache.
+static void write_updater_splash_logo()
+{
+    const wxSize logo_size = wxWindow::FromDIP(wxSize(480, 480), nullptr);
+    for (const char* key : { "splash_logo", "splash_logo_dark" }) {
+        const wxBitmap logo = splash_logo(key, logo_size);
+        if (!logo.IsOk())
+            continue;
+        const std::string path = (fs::path(updater_helper_dir()) / (std::string(key) + ".png")).string();
+        if (!logo.ConvertToImage().SaveFile(wxString::FromUTF8(path), wxBITMAP_TYPE_PNG))
+            BOOST_LOG_TRIVIAL(warning) << "Could not write the updater's splash art to " << path;
     }
-
-private:
-    wxBitmap m_logo_bmp;
-    wxColour m_fg_color;
-    wxColour m_bg_color;
-    wxColour m_progress_bg_color;
-    wxColour m_progress_fg_color;
-
-    wxString m_text_version = GUI_App::format_display_version();
-    wxString m_text_action  = _L("Loading configuration") + dots;
-    int      m_progress     = 0;
-    int      m_progress_h   = 6;
-
-    wxFont m_font_version = Label::Body_16;
-    wxFont m_font_action  = Label::Body_16;
-};
+}
 
 #ifdef __linux__
 static void migrate_flatpak_legacy_datadir(const boost::filesystem::path &data_dir_path)
@@ -1123,6 +1081,24 @@ void GUI_App::post_init()
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " sync_user_preset: false";
     }
 
+    // Restore a backup and consume this install's installed record before anything else: the
+    // G-code viewer never runs the block below, so it would otherwise never finish an
+    // interrupted install.
+    CallAfter([this] {
+        this->finish_pending_update();
+
+        // An automatic update shows no dialog when it fails; the helper leaves a message here.
+        // The notification is translated, the helper's English detail goes to the log.
+        std::string failure;
+        if (this->plater_ != nullptr && read_update_failure(failure)) {
+            BOOST_LOG_TRIVIAL(warning) << "The background update failed: " << failure;
+            this->plater_->get_notification_manager()->push_notification(
+                NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                _u8L("The update could not be downloaded."));
+            remove_update_failure();
+        }
+    });
+
     // The extra CallAfter() is needed because of Mac, where this is the only way
     // to popup a modal dialog on start without screwing combo boxes.
     // This is ugly but I honestly found no better way to do it.
@@ -1137,9 +1113,11 @@ void GUI_App::post_init()
                 std::string network_ver = Slic3r::NetworkAgent::get_version();
                 bool        sys_preset  = app_config->get("sync_system_preset") == "true";
                 this->preset_updater->sync(http_url, language, network_ver, sys_preset ? preset_bundle : nullptr);
-            }
 
-            this->check_new_version_sf();
+                // The check starts a background download of the new build, so it stays offline
+                // in stealth mode with the rest. Help > Check for Updates still works.
+                this->check_new_version_sf();
+            }
             if (!cw_showed)
                 this->check_legacy_user_filament_presets(false);
             const auto cloud_provider = get_printer_cloud_provider();
@@ -1199,9 +1177,11 @@ void GUI_App::post_init()
     std::string log_addr = data_dir();
     if (!log_addr.empty()) {
         auto log_folder = boost::filesystem::path(log_addr) / "log";
-        if (boost::filesystem::exists(log_folder)) {
+        boost::system::error_code log_folder_ec;
+        if (boost::filesystem::is_directory(log_folder, log_folder_ec)) {
            std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
+           // An empty range when the folder cannot be listed.
+           for (auto& it : boost::filesystem::directory_iterator(log_folder, log_folder_ec)) {
                auto temp_path = it.path();
                try {
                    if (it.status().type() == boost::filesystem::regular_file) {
@@ -1232,6 +1212,9 @@ void GUI_App::post_init()
     if (m_startup_cloud_report)
         std::exchange(m_startup_cloud_report, nullptr)();
 
+    if (m_automation)
+        m_automation->mark_ready();
+
     BOOST_LOG_TRIVIAL(info) << "finished post_init";
 //BBS: remove the single instance currently
 #ifdef _WIN32
@@ -1240,7 +1223,6 @@ void GUI_App::post_init()
 #endif //WIN32
 }
 
-wxDEFINE_EVENT(EVT_ENTER_FORCE_UPGRADE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SHOW_NO_NEW_VERSION, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SHOW_DIALOG, wxCommandEvent);
 wxDEFINE_EVENT(EVT_CONNECT_LAN_MODE_PRINT, wxCommandEvent);
@@ -1914,6 +1896,26 @@ namespace {
     constexpr int POLL_INTERVAL_MS            = 50;   // Polling interval for state checks
     constexpr int MAX_YIELD_ITERATIONS        = 20;   // Maximum wxYield calls per drain cycle
 
+    // Page the update dialog opens for the Flatpak build.
+    constexpr const char* flathub_app_url = "https://flathub.org/apps/com.orcaslicer.OrcaSlicer";
+
+    // Where an installation that cannot update in place gets the release: the Microsoft Store
+    // for the MSIX package, Flathub for the Flatpak, and the asset itself for a download-only
+    // install. An install without a verifiable asset falls back to the release page rather
+    // than pointing at a URL the helper would refuse.
+    void open_update_page(const UpdateCandidate& candidate)
+    {
+        const InstallFlavour flavour = current_install_flavour();
+        if (is_running_in_msix())
+            open_ms_store_product_page();
+        else if (flavour == InstallFlavour::Flatpak)
+            wxLaunchDefaultBrowser(from_u8(flathub_app_url));
+        else if (is_download_only(flavour) && is_release_download_url(candidate.asset.url, candidate.asset.name))
+            wxLaunchDefaultBrowser(from_u8(candidate.asset.url));
+        else
+            wxLaunchDefaultBrowser(from_u8(candidate.release_url));
+    }
+
     // The Orca agent's health check reports into GUI_App from a worker thread, and the agent can
     // outlive GUI_App's use of it (the plugin service keeps a reference), so stop the check before
     // the agent is deleted or replaced. The cast is null when no Orca agent is attached.
@@ -2576,6 +2578,11 @@ GUI_App::~GUI_App()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": enter");
 
+    if (m_update_ready_timer != nullptr) {
+        delete m_update_ready_timer;
+        m_update_ready_timer = nullptr;
+    }
+
     if (m_agent)
         m_agent->set_printer_agent(nullptr);
     NetworkAgentFactory::clear_printer_agent_cache();
@@ -2751,8 +2758,11 @@ void GUI_App::init_app_config()
         const boost::filesystem::path data_dir_path(default_data_dir());
         migrate_flatpak_legacy_datadir(data_dir_path);
         set_data_dir(data_dir_path.string());
-        if (!boost::filesystem::exists(data_dir_path))
-            boost::filesystem::create_directory(data_dir_path);
+        boost::system::error_code data_dir_ec;
+        boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+        if (data_dir_ec)
+            throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                   data_dir_path.string(), data_dir_ec.message()));
 #else
         // Orca: check if data_dir folder exists in application folder use it if it exists
         // Note:wxStandardPaths::Get().GetExecutablePath() return following paths
@@ -2774,9 +2784,11 @@ void GUI_App::init_app_config()
             //BBS create folder if not exists
             boost::filesystem::path data_dir_path(data_dir);
             set_data_dir(data_dir);
-            if (!boost::filesystem::exists(data_dir_path)){
-                boost::filesystem::create_directory(data_dir_path);
-            }
+            boost::system::error_code data_dir_ec;
+            boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+            if (data_dir_ec)
+                throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                       data_dir_path.string(), data_dir_ec.message()));
         }
 #endif
 
@@ -2800,9 +2812,9 @@ void GUI_App::init_app_config()
     buf << get_current_pid() << ".log";
     std::string log_filename = buf.str();
 #if !BBL_RELEASE_TO_PUBLIC
-    set_log_path_and_level(log_filename, 5);
+    set_log_path_and_level(log_filename, command_line_logging_level(5));
 #else
-    set_log_path_and_level(log_filename, 3);
+    set_log_path_and_level(log_filename, command_line_logging_level(3));
 #endif
 
     BOOST_LOG_TRIVIAL(info) << boost::format("gui mode, Current OrcaSlicer Version %1% build %2%") % SoftFever_VERSION % build_commit_label;
@@ -2843,7 +2855,10 @@ void GUI_App::init_app_config()
     // MainFrame shortcut read the same value; an existing config (true or false) is left untouched.
     if (app_config->get("enable_speed_dial").empty())
         app_config->set_bool("enable_speed_dial", true);
-    set_logging_level(Slic3r::level_string_to_boost(app_config->get("log_severity_level")));
+    if (app_config->get("mcp_port").empty())
+        app_config->set("mcp_port", std::to_string(Mcp::kDefaultPort));
+    const unsigned int preference = Slic3r::level_string_to_boost(app_config->get("log_severity_level"));
+    set_logging_level(command_line_logging_level(preference));
 
 }
 
@@ -2881,7 +2896,7 @@ void GUI_App::on_start_subscribe_again(std::string dev_id)
             obj->subscribe_counter--;
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": dev_id=" << obj->get_dev_id();
         }
-    });
+    }, start_subscribe_timer->GetId());
     start_subscribe_timer->Start(5000, wxTIMER_ONE_SHOT);
 }
 
@@ -2923,8 +2938,12 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+    destroy_automation();
     stop_http_server();
     stop_sync_user_preset();
+    // Also stopped when the main window closes. Its threads read the app config, which ~GUI_App deletes before the updater.
+    if (preset_updater != nullptr)
+        preset_updater->stop();
     if (m_startup_cloud_plugin_fetch_thread.joinable())
         m_startup_cloud_plugin_fetch_thread.join();
 
@@ -2985,6 +3004,9 @@ void GUI_App::CleanUp()
     stop_orca_health_check(m_agent);
     if (m_startup_cloud_plugin_fetch_thread.joinable())
         m_startup_cloud_plugin_fetch_thread.join();
+    // Same reason: the automation runtime and the MCP endpoint start before the first startup dialog, so an
+    // initialization that failed after them never reaches OnExit().
+    destroy_automation();
     wxApp::CleanUp();
 }
 
@@ -3043,10 +3065,7 @@ void GUI_App::init_plugin_gui_wiring()
         if (app->is_closing())
             return;
 
-        app->CallAfter([app] {
-            if (!app->is_closing() && app->m_plugins_dlg)
-                app->m_plugins_dlg->update_plugin_dialog_ui();
-        });
+        app->CallAfter([app] { app->update_plugins_dialog(); });
     };
 
     // why: a newly loaded plugin only adds a selectable agent
@@ -3095,6 +3114,24 @@ void GUI_App::init_plugin_gui_wiring()
     };
 
     plugin_mgr.subscribe_on_unload_callback(PluginHostUi::close_windows_for_plugin);
+    Mcp::install_plugin_tool_caller();
+    // A plugin loaded again may make tool calls again.
+    plugin_mgr.subscribe_on_load_callback([](const std::string& plugin_key) {
+        if (wxTheApp != nullptr)
+            wxGetApp().CallAfter([plugin_key] {
+                if (Mcp::AutomationRuntime* runtime = wxGetApp().automation_if_started())
+                    runtime->plugin_loaded(plugin_key);
+            });
+    });
+    plugin_mgr.subscribe_on_unload_callback([](const std::string& plugin_key) {
+        PluginOperations::instance().remove_plugin(plugin_key);
+        // What the plugin's tool calls left behind (rules, a recording, a held press) ends with it.
+        if (wxTheApp != nullptr)
+            wxGetApp().CallAfter([plugin_key] {
+                if (Mcp::AutomationRuntime* runtime = wxGetApp().automation_if_started())
+                    runtime->end_plugin_scope(plugin_key);
+            });
+    });
     plugin_mgr.subscribe_on_load_callback([refresh_plugins_dialog](const std::string&) { refresh_plugins_dialog(); });
     plugin_mgr.subscribe_on_unload_callback([refresh_plugins_dialog](const std::string&) { refresh_plugins_dialog(); });
     plugin_mgr.subscribe_on_load_callback(NetworkAgentFactory::register_python_plugin);
@@ -3157,37 +3194,58 @@ void GUI_App::init_plugin_gui_wiring()
     plugin_mgr.subscribe_on_unload_callback([refresh_missing_plugin_notifications](const std::string&) { refresh_missing_plugin_notifications(); });
     plugin_mgr.subscribe_on_capability_unload_callback(
         [refresh_missing_plugin_notifications](const PluginCapabilityId&) { refresh_missing_plugin_notifications(); });
-    plugin_mgr.subscribe_on_load_callback([](const std::string& plugin_key) {
+    // A printer asset pack came or went: redraw the bed, which may refer to it. Callbacks can fire on worker
+    // threads, so the redraw runs on the UI thread.
+    auto refresh_bed_for_asset_packs = [](bool packs_changed) {
+        if (!packs_changed || wxTheApp == nullptr || wxGetApp().is_closing())
+            return;
+        wxGetApp().CallAfter([]() {
+            if (wxGetApp().is_closing() || wxGetApp().plater() == nullptr)
+                return;
+            wxGetApp().plater()->set_bed_shape();
+            // A texture-only change does not mark the canvas dirty, so ask for a frame.
+            if (GLCanvas3D* canvas = wxGetApp().plater()->get_current_canvas3D())
+                canvas->request_extra_frame();
+        });
+    };
+    plugin_mgr.subscribe_on_load_callback([refresh_bed_for_asset_packs](const std::string& plugin_key) {
         if (wxTheApp == nullptr || wxGetApp().is_closing())
             return;
         PluginResourceTextures::instance().on_plugin_register(plugin_key);
         Slic3r::GUI::bump_texture_library_generation();
+        refresh_bed_for_asset_packs(PluginPrinterAssets::instance().on_plugin_register(plugin_key));
     });
-    plugin_mgr.subscribe_on_unload_callback([](const std::string& plugin_key) {
+    plugin_mgr.subscribe_on_unload_callback([refresh_bed_for_asset_packs](const std::string& plugin_key) {
         if (wxTheApp == nullptr || wxGetApp().is_closing())
             return;
         PluginResourceTextures::instance().on_plugin_deregister(plugin_key);
         Slic3r::GUI::bump_texture_library_generation();
+        refresh_bed_for_asset_packs(PluginPrinterAssets::instance().on_plugin_deregister(plugin_key));
     });
-    plugin_mgr.subscribe_on_capability_load_callback([](const PluginCapabilityId& capability) {
-        if (capability.type != PluginCapabilityType::ResourceTexture)
-            return;
+    plugin_mgr.subscribe_on_capability_load_callback([refresh_bed_for_asset_packs](const PluginCapabilityId& capability) {
         if (wxTheApp == nullptr || wxGetApp().is_closing())
             return;
-        PluginResourceTextures::instance().on_cap_register(capability);
-        Slic3r::GUI::bump_texture_library_generation();
+        if (capability.type == PluginCapabilityType::ResourceTexture) {
+            PluginResourceTextures::instance().on_cap_register(capability);
+            Slic3r::GUI::bump_texture_library_generation();
+        } else if (capability.type == PluginCapabilityType::ResourcePrinterAsset) {
+            refresh_bed_for_asset_packs(PluginPrinterAssets::instance().on_cap_register(capability));
+        }
     });
-    plugin_mgr.subscribe_on_capability_unload_callback([](const PluginCapabilityId& capability) {
-        if (capability.type != PluginCapabilityType::ResourceTexture)
-            return;
+    plugin_mgr.subscribe_on_capability_unload_callback([refresh_bed_for_asset_packs](const PluginCapabilityId& capability) {
         if (wxTheApp == nullptr || wxGetApp().is_closing())
             return;
-        PluginResourceTextures::instance().on_cap_deregister(capability);
-        Slic3r::GUI::bump_texture_library_generation();
+        if (capability.type == PluginCapabilityType::ResourceTexture) {
+            PluginResourceTextures::instance().on_cap_deregister(capability);
+            Slic3r::GUI::bump_texture_library_generation();
+        } else if (capability.type == PluginCapabilityType::ResourcePrinterAsset) {
+            refresh_bed_for_asset_packs(PluginPrinterAssets::instance().on_cap_deregister(capability));
+        }
     });
     // Packs already loaded before this wiring, or in tests where no callback fires.
     PluginResourceTextures::instance().initial_sweep();
     Slic3r::GUI::bump_texture_library_generation();
+    PluginPrinterAssets::instance().initial_sweep();
 }
 
 bool GUI_App::on_init_inner()
@@ -3198,6 +3256,7 @@ bool GUI_App::on_init_inner()
     // Override wxWidgets' kAEGetURL handler so orcaslicer:// deep links keep
     // working after the wxWidgets 3.3.2 upgrade on macOS (#13119).
     register_mac_deep_link_handler();
+    pause_window_animations_while_screens_sleep();
 #endif
 #if BBL_RELEASE_TO_PUBLIC
     wxLog::SetLogLevel(wxLOG_Message);
@@ -3225,6 +3284,30 @@ bool GUI_App::on_init_inner()
     // TODO: Find workaround for GTK4
 #if defined(__WXGTK20__) || defined(__WXGTK3__)
     g_object_set (gtk_settings_get_default (), "gtk-menu-images", TRUE, NULL);
+#endif
+
+#ifdef __WXGTK3__
+    // ORCA: wx sends no DPI change when the text scaling changes (GNOME "Large Text", text scaling factor, Xft.dpi),
+    // so text is drawn with the new font resolution while every size stays measured with the old one and gets clipped.
+    // Rescale every window as on a DPI change, after GTK has updated the widgets' Pango contexts.
+    g_signal_connect(gtk_settings_get_default(), "notify::gtk-xft-dpi", G_CALLBACK(+[](GObject*, GParamSpec*, gpointer) {
+        wxGetApp().CallAfter([] {
+            if (wxGetApp().is_closing())
+                return;
+            auto rescale = [](auto* win) {
+                win->enable_force_rescale();
+                win->WXNotifyDPIChange(win->scale_factor(), win->scale_factor());
+            };
+            for (wxWindow* win : wxTopLevelWindows) {
+                if (win->IsBeingDeleted())
+                    continue;
+                if (auto* frame = dynamic_cast<DPIFrame*>(win))
+                    rescale(frame);
+                else if (auto* dialog = dynamic_cast<DPIDialog*>(win))
+                    rescale(dialog);
+            }
+        });
+    }), nullptr);
 #endif
 
 #if defined(__WXGTK20__) || defined(__WXGTK3__)
@@ -3271,6 +3354,7 @@ bool GUI_App::on_init_inner()
     // Stop the Orca Cloud health check as OnExit() does, so no request is in flight while exit() tears down.
     wxGetApp().Bind(wxEVT_END_SESSION, [this](wxCloseEvent &e) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "received wxEVT_END_SESSION";
+        stop_automation();
         stop_sync_user_preset();
         stop_orca_health_check(m_agent);
         // Before the plugin manager and network module go away.
@@ -3335,6 +3419,26 @@ bool GUI_App::on_init_inner()
 //    wxSystemOptions::SetOption("msw.notebook.themed-background", 0);
 
 //     Slic3r::debugf "wxWidgets version %s, Wx version %s\n", wxVERSION_STRING, wxVERSION;
+    // The command catalog, before anything that runs or lists a command: the automation runtime below and the
+    // Speed Dial's action registry. Then the Python scripts setting's value in force, before the endpoint opens and
+    // the command line's run starts, so that app_state and the first script read it. Each value in force is the
+    // preference, or the command line's flag (--cad, --unrestricted-scripts). The CAD feature's is read here from the
+    // config and the launch parameters, since is_enable_cad_feature() is in a CAD build only.
+    const bool cad_in_force = app_config->get_bool("enable_cad_feature") || (init_params != nullptr && init_params->cad);
+    NativeCommands::build({is_editor() && cad_in_force, is_editor()});
+    Mcp::set_python_scripts_for_run(init_params != nullptr && init_params->unrestricted_scripts);
+    Mcp::apply_python_scripts_setting(*app_config);
+
+    // The MCP endpoint opens before the first startup dialog (the TLS prompt below, the setup wizard)
+    // so an agent can see and answer it; tools that need the main window report not-ready until
+    // post_init() has run. A --run alone starts the runtime without the endpoint.
+    if (init_params != nullptr) {
+        if (init_params->mcp.enable || app_config->get_bool("mcp_enabled"))
+            open_mcp_endpoint();
+        if (!init_params->mcp.run_file.empty())
+            if (Mcp::AutomationRuntime* runtime = automation())
+                Mcp::start_launch_run(*runtime, init_params->mcp);
+    }
     if (is_editor()) {
         std::string msg = Slic3r::Http::tls_global_init();
         std::string ssl_cert_store = app_config->get("tls_accepted_cert_store_location");
@@ -3448,7 +3552,20 @@ bool GUI_App::on_init_inner()
 
         BOOST_LOG_TRIVIAL(info) << "begin to show the splash screen...";
         //BBS use BBL splashScreen
-        scrn = new SplashScreen(splashscreen_pos);
+        const wxSize splash_size = wxWindow::FromDIP(wxSize(480, 480), nullptr);
+        SplashArt    art;
+        art.logo                        = splash_logo(splash_logo_key(), splash_size);
+        art.palette.background          = StateColor::darkModeColorFor(wxColour("#FFFFFF"));
+        art.palette.text                = StateColor::darkModeColorFor(wxColour("#6B6A6A"));
+        art.palette.progress_background = StateColor::darkModeColorFor(wxColour("#DFDFDF"));
+        art.palette.progress            = StateColor::darkModeColorFor(wxColour("#009688"));
+        art.version_text                = wxString::FromUTF8(GUI_App::format_display_version());
+        art.action_text                 = _L("Loading configuration") + dots;
+        art.version_font                = Label::Body_16;
+        art.action_font                 = Label::Body_16;
+        art.scaler                      = &splash_scale_font;
+        art.progress_h                  = 6;
+        scrn = new SplashScreen(splash_size, art, splashscreen_pos);
         wxYield();
         scrn->SetText(_L("Loading configuration") + dots, 5);
     }
@@ -3460,6 +3577,11 @@ bool GUI_App::on_init_inner()
     // supplied as argument to --datadir; in that case we should still run the wizard
     preset_bundle->setup_directories();
 
+    // The folder the user copies environment maps to, read by Ops::env_map_files(). The app runs without it.
+    boost::system::error_code env_maps_ec;
+    boost::filesystem::create_directory(boost::filesystem::path(data_dir()) / "env_maps", env_maps_ec);
+    if (env_maps_ec)
+        BOOST_LOG_TRIVIAL(warning) << "Unable to create the env_maps folder: " << env_maps_ec.message();
 
     if (m_init_app_config_from_older)
         copy_older_config();
@@ -3481,81 +3603,87 @@ bool GUI_App::on_init_inner()
 #endif // __WXMSW__
 
         preset_updater = new PresetUpdater();
-        Bind(EVT_SLIC3R_VERSION_ONLINE, [this](const wxCommandEvent& evt) {
-            if (this->plater_ != nullptr) {
-                // this->plater_->get_notification_manager()->push_notification(NotificationType::NewAppAvailable);
-                //BBS show msg box to download new version
-               /* wxString tips = wxString::Format(_L("Click to download new version in default browser: %s"), version_info.version_str);
-                DownloadDialog dialog(this->mainframe,
-                    tips,
-                    _L("New version of Orca Slicer"),
-                    false,
-                    wxCENTER | wxICON_INFORMATION);
-
-
-                dialog.SetExtendedMessage(extmsg);*/
-                std::string skip_version_str = this->app_config->get("app", "skip_version");
-                bool skip_this_version = false;
-                if (!skip_version_str.empty()) {
-                    BOOST_LOG_TRIVIAL(info) << "new version = " << version_info.version_str << ", skip version = " << skip_version_str;
-                    if (version_info.version_str <= skip_version_str) {
-                        skip_this_version = true;
-                    } else {
-                        app_config->set("skip_version", "");
-                        skip_this_version = false;
-                    }
-                }
-                if (!skip_this_version
-                    || evt.GetInt() != 0) {
-                    UpdateVersionDialog dialog(this->mainframe);
-                    wxString            extmsg = wxString::FromUTF8(version_info.description);
-                    dialog.update_version_info(extmsg, version_info.version_str);
-                    //dialog.update_version_info(version_info.description);
-                    if (evt.GetInt() != 0) {
-                        dialog.m_button_skip_version->Hide();
-                    }
-                    switch (dialog.ShowModal())
-                    {
-                    case wxID_YES:
-                        // Store builds get updates from the Microsoft Store, not the GitHub release page.
-                        if (is_running_in_msix())
-                            open_ms_store_product_page();
-                        else
-                            wxLaunchDefaultBrowser(version_info.url);
-                        break;
-                    case wxID_NO:
-                        break;
-                    default:
-                        ;
-                    }
-                }
-            }
+        // The updater's paths depend on where the app is installed: the helper writes into
+        // <cache>/downloads/<install id>. Set them before anything reads them, or the
+        // readiness check below looks in the shared directory and never finds the artifact
+        // a previous session downloaded.
+        set_updater_paths();
+#ifdef _WIN32
+        // The first extraction after an update copies the helper and the libraries it
+        // imports. None of that needs the UI thread, so do it while the window is coming
+        // up; the update paths take the result. Later starts find the copy in place.
+        try {
+            // The paths are captured: the cache directory globals are set again later
+            // on the UI thread, and the worker must not read them while that happens.
+            const std::string updater_exe   = app_exe_path();
+            const std::string updater_cache = updater_helper_dir();
+            m_updater_helper_future        = std::async(std::launch::async, [updater_exe, updater_cache] {
+                return extract_updater_helper_from(fs::path(updater_exe).parent_path(), fs::path(updater_cache));
             });
+        } catch (const std::exception& e) {
+            // The paths below extract it themselves; the background copy is only a head start.
+            BOOST_LOG_TRIVIAL(warning) << "Could not prepare the updater helper in the background: " << e.what();
+        }
+#endif
+        Bind(EVT_SLIC3R_VERSION_ONLINE, [this](const wxCommandEvent& evt) {
+            // The dialog is modal and owns the candidate it shows, but queued events still
+            // run in its nested loop: one queued before it opened must not clear it.
+            if (this->plater_ == nullptr || !m_update_candidate.available || m_update_dialog_open)
+                return;
 
-        Bind(EVT_ENTER_FORCE_UPGRADE, [this](const wxCommandEvent& evt) {
-                wxString      version_str = wxString::FromUTF8(this->app_config->get("upgrade", "version"));
-                wxString      description_text = wxString::FromUTF8(this->app_config->get("upgrade", "description"));
-                std::string   download_url = this->app_config->get("upgrade", "url");
-                wxString tips = wxString::Format(_L("Click to download new version in default browser: %s"), version_str);
-                DownloadDialog dialog(this->mainframe,
-                    tips,
-                    _L("OrcaSlicer needs an update"),
-                    false,
-                    wxCENTER | wxICON_INFORMATION);
-                dialog.SetExtendedMessage(description_text);
+            // Readiness needs the helper's verified marker, not just the artifact's name:
+            // fetch_artifact() renames before it verifies.
+            const bool in_app = can_install_in_app(m_update_candidate, current_install_flavour());
+            const bool ready  = in_app && download_is_verified(updater_download_dir(), m_update_candidate.asset.name,
+                                                               m_update_candidate.asset.digest,
+                                                               m_update_candidate.asset.size);
 
-                int result = dialog.ShowModal();
-                switch (result)
-                {
-                 case wxID_YES:
-                     wxLaunchDefaultBrowser(download_url);
-                     break;
-                 case wxID_NO:
-                     wxGetApp().mainframe->Close(true);
-                     break;
-                 default:
-                     wxGetApp().mainframe->Close(true);
+            UpdateRequest request;
+            request.available      = m_update_candidate.available;
+            request.skipped        = update_is_skipped(m_update_candidate, app_config->get("skip_version"));
+            request.user_initiated = evt.GetInt() != 0;
+            request.download_ready = ready;
+            request.downgrade      = m_update_candidate.is_downgrade;
+            request.same_version   = m_update_candidate.same_version;
+
+            switch (update_action(request)) {
+            case UpdateAction::None:
+                // Skip means "do not tell me about this build", so a cached artifact of a
+                // skipped candidate goes too. A manual check of a skipped version still reaches
+                // the dialog through Prefetch or NotifyReady.
+                BOOST_LOG_TRIVIAL(info) << "Update " << m_update_candidate.version_label << ": nothing to do";
+                if (request.skipped)
+                    drop_cached_update(m_update_candidate.asset.name);
+                clear_update_candidate();
+                return;
+            case UpdateAction::NotifyReady:
+                // A click deserves an immediate answer; the automatic check posts the
+                // persistent notification instead.
+                if (request.user_initiated)
+                    show_update_dialog();
+                else
+                    notify_update_ready();
+                return;
+            case UpdateAction::Prefetch:
+                // A click is answered at once: the dialog's install starts the helper, which
+                // downloads whatever is not cached yet.
+                if (request.user_initiated) {
+                    show_update_dialog();
+                    return;
                 }
+                // The automatic check never shows a dialog: it downloads quietly and the
+                // notification follows once the artifact is verified.
+                if (!in_app || !prefetch_update()) {
+                    // A flavour that cannot install in place, or a helper that could not even
+                    // start: offer the release through the dialog instead, or the user would
+                    // never hear of it and could not skip it.
+                    notify_update_ready(false);
+                    return;
+                }
+                BOOST_LOG_TRIVIAL(info) << "Update " << m_update_candidate.version_label << ": downloading in the background";
+                start_update_ready_timer();
+                return;
+            }
             });
 
         Bind(EVT_SHOW_NO_NEW_VERSION, [](const wxCommandEvent& evt) {
@@ -3620,10 +3748,8 @@ bool GUI_App::on_init_inner()
         wxYield();
     }
 
-    // Initialize plugins after network then register on_load callbacks so once the plugin loads finish, it gets registered automatically.
-    // initialize() also installs the libslic3r hooks (capability resolver,
-    // slicing-pipeline dispatcher) via plugin_hooks::install() -- no
-    // per-capability wiring belongs here.
+    // initialize() installs the libslic3r hooks (capability resolver, slicing-pipeline dispatcher)
+    // through plugin_hooks::install(), so per-capability wiring does not belong here.
     PluginManager& plugin_mgr = PluginManager::instance();
     plugin_mgr.initialize();
 
@@ -3640,13 +3766,6 @@ bool GUI_App::on_init_inner()
 
     // Subscribe to the plugin loader and enumerate current actions (UI thread, once).
     m_action_registry->init();
-
-    for (const std::string& plugin_key : plugin_mgr.get_enabled_plugin_keys()) {
-        if (!plugin_mgr.is_plugin_loaded(plugin_key)) {
-            plugin_mgr.load_plugin(plugin_key, false);
-            BOOST_LOG_TRIVIAL(info) << "Auto-loading plugin on startup: " << plugin_key;
-        }
-    }
 
     copy_network_if_available();
     on_init_network();
@@ -3801,6 +3920,15 @@ bool GUI_App::on_init_inner()
         plater_->get_partplate_list().set_filament_count(preset_bundle->filament_presets.size());
     }
 
+    // Plugin code runs on the load thread and may read the presets, so start the loads only once
+    // the presets are loaded and selected.
+    for (const std::string& plugin_key : plugin_mgr.get_enabled_plugin_keys()) {
+        if (!plugin_mgr.is_plugin_loaded(plugin_key)) {
+            plugin_mgr.load_plugin(plugin_key, false);
+            BOOST_LOG_TRIVIAL(info) << "Auto-loading plugin on startup: " << plugin_key;
+        }
+    }
+
     // BBS:
 #ifdef __WINDOWS__
     mainframe->topbar()->SaveNormalRect();
@@ -3844,6 +3972,9 @@ bool GUI_App::on_init_inner()
 
     Bind(wxEVT_IDLE, [this](wxIdleEvent& event)
     {
+        // The handlers bound before this one, such as the MCP inspector's, need the event too.
+        event.Skip();
+
         bool curr_studio_active = this->is_studio_active();
         if (m_studio_active != curr_studio_active) {
             if (curr_studio_active) {
@@ -4223,6 +4354,8 @@ bool GUI_App::on_init_network(bool try_backup)
         std::string country_code = app_config->get_country_code();
         m_agent->set_country_code(country_code);
         m_agent->start();
+        // Seed the flag for a restored session, so post_init() can queue its login event.
+        app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
         // Orca: disable Bambu telemetry up-front (before any login) so it never starts.
         check_track_enable();
     }
@@ -4336,6 +4469,9 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     }
 
     m_agent->set_printer_agent(agent);
+    // A hostless preset may have resolved to the outgoing agent's selected machine.
+    if (mainframe && app_config->get_bool("use_printer_agents"))
+        mainframe->load_printer_url();
     // Before mainframe is shown this runs from load_current_presets(), right after
     // printer refilled the filament combos; no printer is connected yet, so they would not change
     sidebar().update_all_preset_comboboxes(mainframe == nullptr || mainframe->IsShown());
@@ -4499,35 +4635,34 @@ void GUI_App::select_machine(const std::string& agent_id)
     // Generate dev_id from host and port
     std::string dev_id = MachineObject::dev_id_from_address(print_host, port);
 
-    // Check if already exists by dev_id
-    MachineObject* existing = m_device_manager->get_local_machine(dev_id);
-
-    // If not found by dev_id, search by full_addr
-    if (!existing) {
-        auto local_machines = m_device_manager->get_local_machinelist();
-        for (auto& [id, machine] : local_machines) {
-            if (machine && machine->get_dev_ip() == dev_id) {
-                existing = machine;
-                break;
-            }
-        }
-    }
+    // The entry saved for this print host, which may update dev_id to the entry's own
+    MachineObject* existing = m_device_manager->find_local_machine_for_host(agent_id, dev_id);
 
     // Orca: the print dialog blocks a printer whose type differs from the preset's model id, so the
     // type must be that id, not the model name. A model no vendor profile lists has no id; the
     // dialog accepts any printer then, and the name stays.
     const std::string model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
 
-    // If machine doesn't exist, create it first. The Orca agent never connects, so an entry saved
-    // under it holds no binding; re-insert it for the active agent, whose machine list can't see
-    // it otherwise. Entries bound by any other agent stay with that agent.
-    if (!existing || (existing->printer_agent_id == ORCA_PRINTER_AGENT_ID && agent_id != ORCA_PRINTER_AGENT_ID)) {
+    // LAN discovery recorded the firmware's own model code ("F012") for this host; keep it on
+    // the printer record so the agent can recognise the hardware family without matching names.
+    std::string model_code;
+    if (agent_id == CREALITYPRINT_PRINTER_AGENT_ID) {
+        const std::string host = Http::get_host_from_url(print_host);
+        if (!host.empty())
+            model_code = CrealityHostDiscovery::model_code_for_ip(host);
+        if (model_code.empty())
+            model_code = CrealityPrint::model_code_for(model_id.empty() ? preset.config.opt_string("printer_model") : model_id);
+    }
+
+    // If machine doesn't exist, create it first, or move it to the active agent
+    if (!existing || DeviceManager::local_machine_needs_rebind(*existing, agent_id)) {
         BBLocalMachine machine;
         machine.dev_id = dev_id;
         // We use dev_id as dev_ip to store the address (host:port)
         machine.dev_ip = dev_id;
         machine.dev_name = dev_id;
         machine.printer_type = model_id.empty() ? preset.config.opt_string("printer_model") : model_id;
+        machine.model_code   = model_code;
 
         existing = m_device_manager->insert_local_device(
             machine, "lan", "free", "", access_code);
@@ -4541,10 +4676,10 @@ void GUI_App::select_machine(const std::string& agent_id)
                (!existing->has_access_right() || existing->get_access_code() != access_code)) {
         existing->set_access_code(access_code);
     }
-    // Entries saved before held the model name; this printer's preset gives the id to repair them.
-    if (!model_id.empty() && existing->printer_agent_id == agent_id && existing->printer_type != model_id) {
-        existing->printer_type = model_id;
-        DeviceManager::update_local_machine(*existing, app_config);
+    m_device_manager->migrate_local_machine_model(*existing, agent_id, preset.config.opt_string("printer_model"), model_id);
+    if (!model_code.empty() && existing->model_code != model_code) {
+        existing->model_code = model_code;
+        m_device_manager->update_local_machine(*existing);
     }
     existing->local_use_ssl = boost::istarts_with(print_host, "https://");
     select_dev(dev_id);
@@ -5021,7 +5156,7 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "recreate_GUI enter";
     m_is_recreating_gui = true;
 
-    // The palette injects its translated strings once, at creation; drop the cached dialog so the
+    // The Speed Dial injects its translated strings once, at creation; drop the cached dialog so the
     // next open rebuilds it in the current locale (and can't outlive the old mainframe).
     if (m_speed_dial_dialog) {
         m_speed_dial_dialog->Destroy();
@@ -5082,6 +5217,24 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
     update_publish_status();
 
     m_is_recreating_gui = false;
+    if (m_automation)
+        m_automation->resume();
+    if (m_run_script_panel)
+        m_run_script_panel->main_window_rebuilt();
+    if (m_agent_activity_panel)
+        m_agent_activity_panel->main_window_rebuilt();
+
+    // The ready notification lived in the old frame's notification manager, and the new frame
+    // has none. An update still on offer is announced again, or the identity guard would keep
+    // it silent for the rest of the session after a language change.
+    if (m_update_candidate.available) {
+        set_updater_paths();
+        const bool verified = can_install_in_app(m_update_candidate, current_install_flavour()) &&
+                              download_is_verified(updater_download_dir(), m_update_candidate.asset.name,
+                                                   m_update_candidate.asset.digest, m_update_candidate.asset.size);
+        m_update_notified_identity.clear();
+        notify_update_ready(verified);
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "recreate_GUI exit";
 }
@@ -5154,7 +5307,7 @@ void GUI_App::ShowUserLogin(bool show, const std::string& provider)
         try {
             delete login_dlg;
             auto cloud_agent = m_agent->get_cloud_agent(provider);
-            login_dlg        = new ZUserLogin(cloud_agent);
+            login_dlg        = new ZUserLogin(cloud_agent, provider);
             login_dlg->ShowModal();
         } catch (std::exception &) {
             ;
@@ -5236,15 +5389,25 @@ void GUI_App::force_menu_update()
 #endif //_MSW_DARK_MODE
 #endif //__WINDOWS__
 
+#if defined(_MSW_DARK_MODE) && defined(__WINDOWS__)
+static BOOL CALLBACK retheme_tooltip_window(HWND hwnd, LPARAM)
+{
+    wchar_t class_name[32] = {};
+    if (GetClassNameW(hwnd, class_name, int(std::size(class_name))) != 0 &&
+        std::wcscmp(class_name, L"tooltips_class32") == 0)
+        NppDarkMode::SetDarkExplorerTheme(hwnd);
+    return TRUE;
+}
+#endif
+
 void GUI_App::force_colors_update()
 {
 #ifdef _MSW_DARK_MODE
 #ifdef __WINDOWS__
     NppDarkMode::SetDarkMode(dark_mode());
-#if wxVERSION_NUMBER < 3300
-    if (WXHWND wxHWND = wxToolTip::GetToolTipCtrl())
-        NppDarkMode::SetDarkExplorerTheme((HWND)wxHWND);
-#endif
+
+    // Retheme existing native tooltips after switching light/dark mode.
+    EnumThreadWindows(GetCurrentThreadId(), retheme_tooltip_window, 0);
     NppDarkMode::SetDarkTitleBar(mainframe->GetHWND());
 
 
@@ -5307,7 +5470,7 @@ void GUI_App::load_project(wxWindow *parent, wxString& input_file) const
     input_file.Clear();
     wxFileDialog dialog(parent ? parent : GetTopWindow(),
         _L("Choose one file (3MF):"),
-        app_config->get_last_dir(), "",
+        from_u8(app_config->get_last_dir()), "",
         file_wildcards(FT_PROJECT), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
     if (dialog.ShowModal() == wxID_OK)
@@ -5346,20 +5509,35 @@ void GUI_App::load_gcode(wxWindow* parent, wxString& input_file) const
     input_file.Clear();
     wxFileDialog dialog(parent ? parent : GetTopWindow(),
         _L("Choose one file (GCODE/3MF):"),
-        app_config->get_last_dir(), "",
+        from_u8(app_config->get_last_dir()), "",
         file_wildcards(FT_GCODE), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
     if (dialog.ShowModal() == wxID_OK)
         input_file = dialog.GetPath();
 }
 
-wxString GUI_App::transition_tridid(int trid_id) const
+wxString GUI_App::transition_tridid(int trid_id, const MachineObject* obj) const
 {
-    if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
-    {
-        assert(0);
-        return _L("Ext");
+    // On a direct-connected rack, rack AMS slot i and external spool 255 - i feed the hotend at position i.
+    // Label them by that position, counted from 1, as Bambu Studio does; other AMS units keep their labels.
+    const auto rack = obj ? obj->GetNozzleSystem()->GetNozzleRack() : nullptr;
+    if (rack && rack->IsDirectConnectedRack()) {
+        const int ext_pos = VIRTUAL_TRAY_MAIN_ID - trid_id;
+        if (ext_pos >= 0 && ext_pos < rack->GetTotalRackNozzleCount())
+            // TRN Label of the external spool that feeds the rack hotend with this number, e.g. "3-Ext".
+            return wxString::Format(_L("%d-Ext"), ext_pos + 1);
+
+        const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
+        const auto tray     = tray_map.find(trid_id);
+        if (tray != tray_map.end()) {
+            const DevAms* ams = obj->GetFilaSystem()->GetAmsById(std::to_string(tray->second.first));
+            if (ams && ams->IsRackConnected())
+                return wxString::Format("%d", tray->second.second + 1);
+        }
     }
+
+    if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
+        return _L("Ext");
 
     wxString maping_dict[] = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z" };
 
@@ -5471,6 +5649,7 @@ void GUI_App::request_user_logout(const std::string& provider/* = ORCA_CLOUD_PRO
 {
     if (m_agent && m_agent->is_user_login(provider)) {
         m_agent->user_logout(true, provider);
+        app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
 
         if (provider == get_printer_cloud_provider()) {
             m_agent->set_user_selected_machine("");
@@ -5565,7 +5744,8 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 });
                 return "";
             }
-            if (app_config->get_stealth_mode() && stealth_blocked_login_commands.count(command_str)) {
+            // The setting only: an unfinished wizard must not block sign-in.
+            if (app_config->get_stealth_mode_setting() && stealth_blocked_login_commands.count(command_str)) {
                 CallAfter([this, command_str] {
                     MessageDialog dlg(mainframe,
                         _L("You are currently in Stealth Mode. To log into the Cloud, you need to disable Stealth Mode first."),
@@ -6190,6 +6370,8 @@ void GUI_App::on_cloud_web_session_minted(const std::string& state, uint64_t gen
 void GUI_App::on_user_login_handle(wxCommandEvent &evt)
 {
     if (!m_agent) { return; }
+    // Must precede the stealth check below.
+    app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
     if (app_config->get_stealth_mode()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": stealth mode enabled, skipping cloud connection";
         return;
@@ -6289,108 +6471,6 @@ bool GUI_App::is_studio_active()
 void GUI_App::reset_to_active()
 {
     last_active_point = std::chrono::system_clock::now();
-}
-
-void GUI_App::check_update(bool show_tips, int by_user)
-{
-    if (version_info.version_str.empty()) return;
-    if (version_info.url.empty()) return;
-
-    auto curr_version = Semver::parse(SLIC3R_VERSION);
-    auto remote_version = Semver::parse(version_info.version_str);
-    if (curr_version && remote_version && (*remote_version > *curr_version)) {
-        if (version_info.force_upgrade) {
-            wxGetApp().app_config->set_bool("force_upgrade", version_info.force_upgrade);
-            wxGetApp().app_config->set("upgrade", "force_upgrade", true);
-            wxGetApp().app_config->set("upgrade", "description", version_info.description);
-            wxGetApp().app_config->set("upgrade", "version", version_info.version_str);
-            wxGetApp().app_config->set("upgrade", "url", version_info.url);
-            GUI::wxGetApp().enter_force_upgrade();
-        }
-        else {
-            GUI::wxGetApp().request_new_version(by_user);
-        }
-    } else {
-        wxGetApp().app_config->set("upgrade", "force_upgrade", false);
-        if (show_tips)
-            this->no_new_version();
-    }
-}
-
-void GUI_App::check_new_version(bool show_tips, int by_user)
-{
-    return; // orca: not used, see check_new_version_sf
-    std::string platform = "windows";
-
-#ifdef __WINDOWS__
-    platform = "windows";
-#endif
-#ifdef __APPLE__
-    platform = "macos";
-#endif
-#ifdef __LINUX__
-    platform = "linux";
-#endif
-    std::string query_params = (boost::format("?name=slicer&version=%1%&guide_version=%2%")
-        % VersionInfo::convert_full_version(SLIC3R_VERSION)
-        % VersionInfo::convert_full_version("0.0.0.1")
-        ).str();
-
-    std::string url = get_http_url(app_config->get_country_code()) + query_params;
-    Slic3r::Http http = Slic3r::Http::get(url);
-
-    http.header("accept", "application/json")
-        .timeout_connect(TIMEOUT_CONNECT)
-        .timeout_max(TIMEOUT_RESPONSE)
-        .on_complete([this, show_tips, by_user](std::string body, unsigned) {
-        try {
-            json j = json::parse(body);
-            if (j.contains("message")) {
-                if (j["message"].get<std::string>() == "success") {
-                    if (j.contains("software")) {
-                        if (j["software"].empty() && show_tips) {
-                            this->no_new_version();
-                        }
-                        else {
-                            if (j["software"].contains("url")
-                                && j["software"].contains("version")
-                                && j["software"].contains("description")) {
-                                version_info.url = j["software"]["url"].get<std::string>();
-                                version_info.version_str = j["software"]["version"].get<std::string>();
-                                version_info.description = j["software"]["description"].get<std::string>();
-                            }
-                            if (j["software"].contains("force_update")) {
-                                version_info.force_upgrade = j["software"]["force_update"].get<bool>();
-                            }
-                            CallAfter([this, show_tips, by_user](){
-                                this->check_update(show_tips, by_user);
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        catch (...) {
-            ;
-        }
-            })
-        .on_error([this](std::string body, std::string error, unsigned int status) {
-            handle_http_error(status, body);
-            BOOST_LOG_TRIVIAL(error) << "check new version error" << body;
-    }).perform();
-}
-
-//parse the string, if it doesn't contain a valid version string, return invalid version.
-Semver get_version(const std::string& str, const std::regex& regexp) {
-    std::smatch match;
-    if (std::regex_match(str, match, regexp)) {
-        std::string version_cleaned = match[0];
-        const boost::optional<Semver> version = Semver::parse(version_cleaned);
-        if (version.has_value()) {
-            return *version;
-        }
-    }
-    return Semver::invalid();
 }
 
 namespace
@@ -6624,10 +6704,19 @@ void maybe_attach_updater_signature(Http& http, const std::string& canonical_que
 
 } // namespace
 
-void GUI_App::check_new_version_sf(bool show_tips, int by_user)
+void GUI_App::check_new_version_sf(int by_user)
 {
+#ifdef __APPLE__
+    // Sparkle runs the check and the install on macOS. The automatic call only schedules
+    // its checks; Help > Check for Updates and a channel change check now.
+    if (by_user == 0)
+        MacUpdater::start();
+    else
+        MacUpdater::check_now();
+    return;
+#endif
+
     AppConfig* app_config = wxGetApp().app_config;
-    bool       check_stable_only = app_config->get_bool("check_stable_update_only");
     auto version_check_url = app_config->version_check_url();
 
     UpdaterQuery query{
@@ -6648,122 +6737,97 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
         version_check_url += query_string;
     }
 
+    // Read on the UI thread: the response is resolved on the Http worker thread.
+    const InstallFlavour flavour            = current_install_flavour();
+    const UpdateChannel  channel            = effective_update_channel(app_config->update_channel(), flavour);
+    const std::string    install_root       = app_install_root();
+    const std::string    installed_artifact = app_config->installed_artifact(install_root);
+    const std::string    installed_channel  = app_config->installed_channel(install_root);
+
     auto http = Http::get(version_check_url);
     maybe_attach_updater_signature(http, query_string, version_check_url);
 
     http.header("accept", "application/vnd.github.v3+json")
+        .tls_verify(true)
         .timeout_connect(5)
         .timeout_max(10)
-        .on_error([&](std::string body, std::string error, unsigned http_status) {
+        .on_error([this, by_user](std::string body, std::string error, unsigned http_status) {
           (void)body;
           BOOST_LOG_TRIVIAL(error) << format("Error getting: `%1%`: HTTP %2%, %3%", "check_new_version_sf", http_status,
                                              error);
+          if (by_user != 0)
+              report_update_check_failed();
         })
-        .on_complete([this, by_user, check_stable_only](std::string body, unsigned http_status) {
-          if (http_status != 200)
+        .on_complete([this, by_user, channel, installed_artifact, installed_channel, flavour](std::string body, unsigned http_status) {
+          // Both answers are applied on the UI thread. While the update dialog is modal it owns
+          // the candidate it shows, so a check that completes meanwhile is dropped rather than
+          // replacing or clearing that candidate under the user.
+          auto clear_candidate = [this, by_user, channel, flavour](const std::string& reason) {
+            if (m_update_dialog_open)
+                return;
+            // The channel may have changed while the request was in flight: a reply for
+            // the old one must not clear the candidate of the new one.
+            if (effective_update_channel(this->app_config->update_channel(), flavour) != channel)
+                return;
+            // The notification is gone, so the same candidate must be able to notify
+            // again once a later check resolves it.
+            clear_update_candidate();
+            if (by_user != 0) {
+                if (reason_is_up_to_date(reason))
+                    no_new_version();
+                else
+                    report_update_check_failed();
+            }
+          };
+          if (http_status != 200) {
+            // The request failed, which says nothing about the release on offer: keep the
+            // candidate, its notification and its poll rather than discard a verified update.
+            BOOST_LOG_TRIVIAL(warning) << "Update check answered HTTP " << http_status << "; keeping the current release";
+            if (http_status != 304 && by_user != 0)
+                report_update_check_failed();
             return;
+          }
           try {
             boost::trim(body);
-            if (body.empty()) {
+
+            const UpdateCandidate candidate = resolve_update(body, channel, installed_artifact, installed_channel,
+                                                             SoftFever_VERSION, flavour, platform_architecture());
+
+            if (candidate.reason == "unreadable") {
+                // The body was not a release list at all, such as a proxy's page or a truncated
+                // reply. That is a failed check, so the release on offer stays, and a manual
+                // check says so rather than claiming the running build is the newest.
+                BOOST_LOG_TRIVIAL(warning) << "Could not read the update response; keeping the current release";
                 if (by_user != 0)
-                    this->no_new_version();
+                    report_update_check_failed();
                 return;
             }
 
-            boost::property_tree::ptree root;
-            std::stringstream           json_stream(body);
-            boost::property_tree::read_json(json_stream, root);
+            if (!candidate.available) {
+                BOOST_LOG_TRIVIAL(info) << "No update offered: " << candidate.reason;
+                GUI::wxGetApp().CallAfter([clear_candidate, reason = candidate.reason] { clear_candidate(reason); });
+                return;
+            }
 
-            std::regex matcher("[0-9]+\\.[0-9]+(\\.[0-9]+)*(-[A-Za-z0-9]+)?(\\+[A-Za-z0-9]+)?");
-            Semver    current_version = get_version(SoftFever_VERSION, matcher);
-            Semver    best_pre(0, 0, 0);
-            Semver    best_release(0, 0, 0);
-            bool      best_pre_valid = false;
-            bool      best_release_valid = false;
-            std::string best_pre_url;
-            std::string best_release_url;
-            std::string best_release_content;
-            std::string best_pre_content;
-
-            auto consider_release = [&](const boost::property_tree::ptree& node) {
-                auto tag_opt = node.get_optional<std::string>("tag_name");
-                if (!tag_opt)
+            GUI::wxGetApp().CallAfter([this, by_user, candidate, flavour] {
+                if (m_update_dialog_open)
                     return;
-
-                std::string tag = *tag_opt;
-                if (!tag.empty() && tag.front() == 'v')
-                    tag.erase(0, 1);
-
-                Semver tag_version = get_version(tag, matcher);
-                if (!tag_version.valid())
+                // The channel may have changed while the request was in flight.
+                if (effective_update_channel(this->app_config->update_channel(), flavour) != candidate.channel) {
+                    m_update_candidate = UpdateCandidate();
                     return;
-
-                const bool is_prerelease = node.get_optional<bool>("prerelease").get_value_or(false);
-                const std::string html_url = node.get_optional<std::string>("html_url").get_value_or(std::string());
-                const std::string body_copy = node.get_optional<std::string>("body").get_value_or(std::string());
-
-                if (is_prerelease) {
-                    if (!best_pre_valid || best_pre < tag_version) {
-                        best_pre        = tag_version;
-                        best_pre_url    = html_url;
-                        best_pre_content = body_copy;
-                        best_pre_valid  = true;
-                    }
-                } else {
-                    if (!best_release_valid || best_release < tag_version) {
-                        best_release         = tag_version;
-                        best_release_url     = html_url;
-                        best_release_content = body_copy;
-                        best_release_valid   = true;
-                    }
                 }
-            };
-
-            if (root.get_optional<std::string>("tag_name")) {
-                consider_release(root);
-            } else {
-                for (const auto& child : root)
-                    consider_release(child.second);
-            }
-
-            if (!best_release_valid && !best_pre_valid) {
-                if (by_user != 0)
-                    this->no_new_version();
-                return;
-            }
-
-            if (best_pre_valid && best_release_valid && best_pre < best_release) {
-                best_pre        = best_release;
-                best_pre_url    = best_release_url;
-                best_pre_content = best_release_content;
-                best_pre_valid  = true;
-            }
-
-            const bool        prefer_release = check_stable_only || !best_pre_valid;
-            const Semver&     chosen_version = prefer_release ? best_release : best_pre;
-            const bool        chosen_valid   = prefer_release ? best_release_valid : best_pre_valid;
-
-            if (!chosen_valid) {
-                if (by_user != 0)
-                    this->no_new_version();
-                return;
-            }
-
-            if (current_version.valid() && chosen_version <= current_version) {
-                if (by_user != 0)
-                    this->no_new_version();
-                return;
-            }
-
-            version_info.url           = prefer_release ? best_release_url : best_pre_url;
-            version_info.version_str   = prefer_release ? best_release.to_string_sf() : best_pre.to_string_sf();
-            version_info.description   = prefer_release ? best_release_content : best_pre_content;
-            version_info.force_upgrade = false;
-
-            wxCommandEvent* evt = new wxCommandEvent(EVT_SLIC3R_VERSION_ONLINE);
-            evt->SetString((prefer_release ? best_release : best_pre).to_string());
-            GUI::wxGetApp().QueueEvent(evt);
-          } catch (...) {}
+                m_update_candidate = candidate;
+                wxCommandEvent* evt = new wxCommandEvent(EVT_SLIC3R_VERSION_ONLINE);
+                evt->SetString(from_u8(candidate.version_label));
+                evt->SetInt(by_user);
+                QueueEvent(evt);
+            });
+          } catch (...) {
+            BOOST_LOG_TRIVIAL(warning) << "Could not read the update response; keeping the current release";
+            if (by_user != 0)
+                report_update_check_failed();
+          }
         });
 
     http.perform();
@@ -6883,29 +6947,768 @@ bool GUI_App::process_network_msg(std::string dev_id, std::string msg)
     return false;
 }
 
-//BBS pop up a dialog and download files
-void GUI_App::request_new_version(int by_user)
+namespace {
+
+// Name of the updater helper as it ships with the application.
+#ifdef _WIN32
+constexpr const char* updater_helper_name = "OrcaSlicerUpdater.exe";
+#else
+constexpr const char* updater_helper_name = "OrcaSlicerUpdater";
+#endif
+
+// The two jobs a helper can be handed while the other one is still running. Each job has
+// its own handoff file, so a prefetch helper cannot consume the install job's file (and
+// leave the application closed with no helper to finish), or delete it before the
+// installed helper reads it.
+constexpr const char* updater_install_job  = "install";
+constexpr const char* updater_prefetch_job = "prefetch";
+
+// Where the helper ships, in lookup order relative to `exe_dir`: the updater folder
+// of a packaged install, then beside the executable (a development build). Only
+// Windows starts it: macOS hands the whole update to Sparkle.
+std::vector<fs::path> updater_helper_candidates(const fs::path& exe_dir)
 {
-    wxCommandEvent* evt = new wxCommandEvent(EVT_SLIC3R_VERSION_ONLINE);
-    evt->SetString(GUI::from_u8(version_info.version_str));
-    evt->SetInt(by_user);
-    GUI::wxGetApp().QueueEvent(evt);
+    return {exe_dir / "updater" / updater_helper_name, exe_dir / updater_helper_name};
 }
 
-void GUI_App::enter_force_upgrade()
+// The copy extract_updater_helper() left in the cache, if any. Preferred, because a prefetch
+// helper may still run from it and Windows cannot replace a running binary.
+std::string extracted_updater_helper(const fs::path& helper_dir)
 {
-    wxCommandEvent *evt = new wxCommandEvent(EVT_ENTER_FORCE_UPGRADE);
-    GUI::wxGetApp().QueueEvent(evt);
+    for (const fs::path& candidate : updater_helper_candidates(helper_dir)) {
+        boost::system::error_code ec;
+        if (fs::is_regular_file(candidate, ec))
+            return candidate.string();
+    }
+    return {};
 }
+
+// A short fingerprint of the helper, so a later start can tell that the copy in the cache
+// is the one it would write anyway.
+std::string helper_source_stamp(const fs::path& source)
+{
+    boost::system::error_code ec;
+    const auto              size = fs::file_size(source, ec);
+    if (ec)
+        return {};
+    const auto time = fs::last_write_time(source, ec);
+    if (ec)
+        return {};
+    return std::to_string(size) + "-" + std::to_string(static_cast<long long>(time));
+}
+
+std::string read_helper_stamp(const fs::path& path)
+{
+    boost::nowide::ifstream in(path.string());
+    if (!in)
+        return {};
+    std::string stamp;
+    std::getline(in, stamp);
+    return stamp;
+}
+
+void write_helper_stamp(const fs::path& path, const std::string& stamp)
+{
+    boost::nowide::ofstream out(path.string(), std::ios::trunc);
+    if (out)
+        out << stamp;
+}
+
+#ifdef _WIN32
+// Adds to `names` every DLL beside `exe_dir` that `binary` imports, directly or through
+// another of those DLLs. The images are mapped as data, so nothing runs and no dependency
+// is resolved; a DLL Windows owns is left to Windows. The helper shares this tree with the
+// whole application, and OrcaSlicer.dll alone is hundreds of megabytes it never loads.
+void collect_imported_dlls(const fs::path& binary, const fs::path& exe_dir, std::set<std::string>& names,
+                           std::set<std::string>& visited)
+{
+    std::string key = binary.filename().string();
+    boost::algorithm::to_lower(key);
+    if (!visited.insert(key).second)
+        return;
+
+    HMODULE module = ::LoadLibraryExW(binary.c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (module == nullptr)
+        return;
+    // Not `FreeModule`: winbase.h defines that as a macro for FreeLibrary.
+    struct FreeModuleHandle
+    {
+        HMODULE module;
+        ~FreeModuleHandle() { ::FreeLibrary(module); }
+    } free_module{ module };
+
+    // A handle from LOAD_LIBRARY_AS_IMAGE_RESOURCE is the image base with the low bits set
+    // (LDR_IS_IMAGEMAPPING) unless the module is loaded already, so the headers are read at
+    // the address those bits are cleared from. FreeLibrary takes the handle as it came.
+    const auto* base = reinterpret_cast<const char*>(reinterpret_cast<std::uintptr_t>(module) & ~std::uintptr_t(3));
+
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
+        return;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE)
+        return;
+
+    auto name_at = [base](DWORD rva) -> std::string { return rva == 0 ? std::string() : std::string(base + rva); };
+    std::vector<std::string> imported;
+    const auto&              import_dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (import_dir.VirtualAddress != 0 && import_dir.Size >= sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+        const auto* descriptor = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + import_dir.VirtualAddress);
+        for (; descriptor->Name != 0; ++descriptor)
+            imported.push_back(name_at(descriptor->Name));
+    }
+    const auto& delay_dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+    if (delay_dir.VirtualAddress != 0 && delay_dir.Size >= sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) {
+        const auto* descriptor = reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(base + delay_dir.VirtualAddress);
+        for (; descriptor->DllNameRVA != 0; ++descriptor)
+            // The descriptor is RVA-based in every image built here, as IatHook assumes.
+            imported.push_back(name_at(descriptor->DllNameRVA));
+    }
+
+    for (const std::string& name : imported) {
+        const fs::path beside = exe_dir / name;
+        boost::system::error_code ec;
+        if (!fs::is_regular_file(beside, ec))
+            continue;
+        names.insert(name);
+        collect_imported_dlls(beside, exe_dir, names, visited);
+    }
+}
+#endif
+
+// Copies the helper into the updater cache so it outlives the application, and returns the
+// path to launch. Empty when no helper was found or the copy failed.
+std::string extract_updater_helper_from(const fs::path& exe_dir, const fs::path& helper_dir)
+{
+    if (exe_dir.empty())
+        return {};
+
+    fs::path source;
+    for (const fs::path& candidate : updater_helper_candidates(exe_dir)) {
+        boost::system::error_code ec;
+        if (fs::exists(candidate, ec)) {
+            source = candidate;
+            break;
+        }
+    }
+    if (source.empty())
+        return {};
+
+    try {
+        fs::create_directories(helper_dir);
+
+        // A packaged install ships the helper in an `updater/` folder that also carries
+        // the libraries it needs, so the folder is copied, not just the binary.
+        const bool     ships_in_folder = source.parent_path().filename() == "updater";
+        const fs::path source_tree     = ships_in_folder ? source.parent_path() : source;
+        const fs::path target          = helper_dir / source_tree.filename();
+
+        fs::path binary = target;
+        if (ships_in_folder)
+            binary /= source.filename();
+#ifdef __APPLE__
+        if (target.extension() == ".app")
+            binary = target / "Contents/MacOS/OrcaSlicerUpdater";
+#endif
+
+        // The helper only changes when the application is updated. The stamp makes every
+        // later start reuse the copy instead of rewriting it, and the DLLs beside it,
+        // which happened on every start until a download was verified.
+        const fs::path    stamp_file = helper_dir / (target.filename().string() + ".source");
+        const std::string stamp      = helper_source_stamp(source);
+        if (!stamp.empty() && read_helper_stamp(stamp_file) == stamp && fs::is_regular_file(binary))
+            return binary.string();
+
+        if (fs::exists(target)) {
+            boost::system::error_code remove_ec;
+            fs::remove_all(target, remove_ec);
+            if (remove_ec) {
+                // Usually a prefetch helper still running from the copy, or a root-owned one an
+                // elevated install left behind. It is the same build with the same pins, so
+                // reuse it instead of reporting the updater as missing.
+                const std::string existing = extracted_updater_helper(helper_dir);
+                if (!existing.empty()) {
+                    BOOST_LOG_TRIVIAL(warning) << "Could not replace the updater helper at " << target.string() << ": "
+                                               << remove_ec.message() << "; using the copy already extracted at "
+                                               << existing;
+                    return existing;
+                }
+                BOOST_LOG_TRIVIAL(error) << "Could not replace the updater helper at " << target.string() << ": "
+                                         << remove_ec.message();
+                return {};
+            }
+        }
+        fs::copy(source_tree, target, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+
+        bool complete = true;
+#ifdef _WIN32
+        // The helper folder carries its own libraries, but wxWidgets lives beside the
+        // executable. Copy the DLLs it loads too, or the helper cannot start once the
+        // install tree is renamed. Nothing to do when the helper already sits beside the exe.
+        if (ships_in_folder) {
+            std::set<std::string> imported;
+            std::set<std::string> visited;
+            collect_imported_dlls(source, exe_dir, imported, visited);
+
+            std::vector<fs::path> libraries;
+            if (!imported.empty()) {
+                BOOST_LOG_TRIVIAL(info) << "The updater helper needs " << imported.size() << " of the libraries beside "
+                                        << exe_dir.string();
+                for (const std::string& name : imported)
+                    libraries.push_back(exe_dir / name);
+            } else {
+                // The import tables could not be read, or name nothing here: copy all of the
+                // DLLs, as before, rather than leave the helper without a library.
+                BOOST_LOG_TRIVIAL(warning) << "Found no library the updater helper imports beside " << exe_dir.string()
+                                           << "; copying every DLL there";
+                boost::system::error_code iter_ec;
+                for (fs::directory_iterator it(exe_dir, iter_ec), end; !iter_ec && it != end; it.increment(iter_ec)) {
+                    const fs::path file = it->path();
+                    if (file.extension() == ".dll")
+                        libraries.push_back(file);
+                }
+                if (iter_ec)
+                    BOOST_LOG_TRIVIAL(warning) << "Could not read " << exe_dir.string()
+                                               << " for the updater helper's libraries: " << iter_ec.message();
+            }
+
+            for (const fs::path& file : libraries) {
+                boost::system::error_code copy_ec;
+                fs::copy_file(file, target / file.filename(), fs::copy_options::overwrite_existing, copy_ec);
+                if (copy_ec) {
+                    complete = false;
+                    BOOST_LOG_TRIVIAL(warning) << "Could not copy " << file.string() << " next to the updater helper: "
+                                               << copy_ec.message();
+                }
+            }
+        }
+#endif
+
+        // Only a complete copy is stamped: a failed one is retried on the next start.
+        if (complete && !stamp.empty())
+            write_helper_stamp(stamp_file, stamp);
+
+#ifdef __APPLE__
+        if (target.extension() == ".app")
+            ; // the binary inside the bundle is runnable as it is
+        else
+            // A bare helper was copied as a file: keep it runnable.
+            fs::permissions(binary, fs::status(binary).permissions() | fs::perms::owner_exe);
+#else
+        fs::permissions(binary, fs::status(binary).permissions() | fs::perms::owner_exe);
+#endif
+        return binary.string();
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(error) << "Could not extract the updater helper: " << e.what();
+        return {};
+    }
+}
+
+// Extracts the helper from the running install into its cache.
+std::string extract_updater_helper()
+{
+    return extract_updater_helper_from(fs::path(app_exe_path()).parent_path(), fs::path(updater_helper_dir()));
+}
+
+// The helper extracted at startup, or extracted now when that copy failed or was
+// already taken. An exception from the background task must not reach the caller.
+std::string take_updater_helper(std::future<std::string>& future)
+{
+    std::string helper;
+    try {
+        if (future.valid())
+            helper = future.get();
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(warning) << "Could not take the prepared updater helper: " << e.what();
+    }
+    if (helper.empty())
+        helper = extract_updater_helper();
+    return helper;
+}
+
+// The handoff the prefetch and the install paths write. It names the tree the
+// application runs from, so a prefetch and the install that follows it agree on
+// where the build goes.
+UpdateHandoff make_update_handoff(const UpdateCandidate& candidate)
+{
+    UpdateHandoff handoff;
+    handoff.channel       = update_channel_key(candidate.channel);
+    handoff.version       = candidate.version;
+    handoff.version_label = candidate.version_label;
+    handoff.asset_name    = candidate.asset.name;
+    handoff.url           = candidate.asset.url;
+    handoff.digest        = candidate.asset.digest;
+    handoff.size          = candidate.asset.size;
+    handoff.flavour       = install_flavour_key(current_install_flavour());
+    handoff.install_root  = app_install_root();
+    // The tree did not move, so the new build starts from the copy this one runs from.
+    handoff.exe_path      = app_exe_path();
+    handoff.cache_dir     = update_cache_dir();
+    handoff.parent_pid    = get_current_pid();
+    handoff.log_path      = updater_log_path();
+    handoff.lock_path     = updater_lock_path();
+    // The helper's window shows the startup splash, so it follows the theme this window uses.
+    handoff.theme         = wxGetApp().dark_mode() ? "dark" : "light";
+    return handoff;
+}
+
+// Starts the helper with the handoff and the mode flags it was asked for, from the helper's
+// own folder: it outlives this process and must not keep the log folder as its working
+// directory. Returns its process id, 0 when wx could not start it.
+long launch_updater_helper(const std::string& helper, std::initializer_list<const wchar_t*> flags,
+                           const std::string& job)
+{
+    wxExecuteEnv exec_env;
+    exec_env.cwd = from_u8(updater_helper_dir());
+
+    const wxString              helper_path  = from_u8(helper);
+    const wxString              handoff_path = from_u8(updater_handoff_path(job));
+    std::vector<const wchar_t*> argv;
+    argv.push_back(helper_path.wc_str());
+    argv.push_back(L"--handoff");
+    argv.push_back(handoff_path.wc_str());
+    argv.insert(argv.end(), flags.begin(), flags.end());
+    argv.push_back(nullptr);
+
+    return wxExecute(argv.data(), wxEXEC_ASYNC, nullptr, &exec_env);
+}
+
+// A pid wx reports is not a helper that runs: a process that stops while it loads, from a
+// missing DLL or an antivirus block, has one too. Give it a moment, then ask again.
+bool helper_is_running(long pid)
+{
+    wxMilliSleep(500);
+    return wxProcess::Exists(static_cast<int>(pid));
+}
+
+// True when this process runs from `path`. Compared on disk, so a differently spelled path still matches.
+bool running_from(const std::string& path)
+{
+    boost::system::error_code ec;
+    if (path.empty() || !fs::exists(fs::path(path), ec))
+        return false;
+    const bool same = fs::equivalent(fs::path(app_install_root()), fs::path(path), ec);
+    return !ec && same;
+}
+
+// A recorded install needs neither the artifact nor its download directory any more: there
+// is nothing left to resume. The helper's log stays, as the trail of the run that succeeded.
+void clear_install_leftovers()
+{
+    // A prefetch helper from an earlier session can still be writing here: it holds the
+    // download lock, not the install lock the caller keeps. Leave the directory alone while
+    // it does; the next install settles it.
+    const std::string download_lock = updater_download_lock_path();
+    if (!acquire_install_lock(download_lock))
+        return;
+
+    boost::system::error_code ec;
+    const std::string dir = updater_download_dir();
+    // Everything but the lock file: deleting it while it is held would let a helper
+    // create and lock a second file under the same name.
+    for (fs::directory_iterator it(fs::path(dir), ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path() == fs::path(download_lock))
+            continue;
+        fs::remove_all(it->path(), ec);
+        if (ec)
+            break;
+    }
+    if (ec)
+        BOOST_LOG_TRIVIAL(warning) << "Could not delete the downloaded update at " << dir << ": "
+                                   << ec.message();
+    release_install_lock(download_lock);
+}
+
+// Releases a lock acquired by this scope unless the caller keeps it held past return.
+struct ScopedInstallLock
+{
+    std::string path;
+    ~ScopedInstallLock() { release(); }
+    bool acquire(const std::string& lock_path)
+    {
+        if (!acquire_install_lock(lock_path))
+            return false;
+        path = lock_path;
+        return true;
+    }
+    void release()
+    {
+        if (path.empty())
+            return;
+        release_install_lock(path);
+        path.clear();
+    }
+    void keep() { path.clear(); }
+};
+
+} // namespace
 
 void GUI_App::set_skip_version(bool skip)
 {
-    BOOST_LOG_TRIVIAL(info) << "set_skip_version, skip = " << skip << ", version = " <<version_info.version_str;
+    BOOST_LOG_TRIVIAL(info) << "set_skip_version, skip = " << skip << ", version = " << m_update_candidate.version_label;
+    // The cleanup below needs the asset name after the candidate is gone.
+    const std::string asset_name = m_update_candidate.asset.name;
+    std::string skip_version = app_config->get("skip_version");
     if (skip) {
-        app_config->set("skip_version", version_info.version_str);
-    }else {
-        app_config->set("skip_version", "");
+        update_skip_values(m_update_candidate, skip_version);
+        m_prefetching_artifact.clear();
+    } else {
+        skip_version.clear();
     }
+    app_config->set("skip_version", skip_version);
+
+    if (skip) {
+        clear_update_candidate();
+        // Skip means "do not tell me about this build", so the cached artifact goes too.
+        drop_cached_update(asset_name);
+    }
+}
+
+bool GUI_App::start_in_app_update()
+{
+    // Without an asset there is no URL or digest to hand off; the helper would refuse
+    // the job. The caller opens the Store or the release page instead.
+    if (!can_install_in_app(m_update_candidate, current_install_flavour())) {
+        BOOST_LOG_TRIVIAL(warning) << "Not starting an in-app update: no asset for this installation";
+        return false;
+    }
+
+    set_updater_paths();
+
+    // Refuse while this app has a local job: an install closes the app and would lose it.
+    if (this->plater_ != nullptr && (this->plater_->is_background_process_slicing() ||
+                                     this->plater_->is_export_gcode_scheduled())) {
+        MessageDialog dlg(this->mainframe,
+                          _L("Wait for the current job to finish before installing this update."),
+                          _L("Update in progress"), wxOK | wxICON_INFORMATION);
+        dlg.ShowModal();
+        return false;
+    }
+
+    ScopedInstallLock install_lock;
+    if (!install_lock.acquire(updater_lock_path())) {
+        MessageDialog dlg(this->mainframe, _L("An update is already in progress."), _L("Update in progress"),
+                          wxOK | wxICON_INFORMATION);
+        dlg.ShowModal();
+        return false;
+    }
+
+    // A prefetch helper may still be writing this build's .part: a second helper would resume
+    // it and the digest would fail. Its lock says so, and this one is held until the process
+    // exits, so no prefetch starts again during the close.
+    ScopedInstallLock download_lock;
+    if (!download_lock.acquire(updater_download_lock_path())) {
+        install_lock.release();
+        MessageDialog dlg(this->mainframe, _L("The update is still downloading. Try again in a moment."),
+                          _L("Update"), wxOK | wxICON_INFORMATION);
+        dlg.ShowModal();
+        return false;
+    }
+    auto release_locks = [&] {
+        download_lock.release();
+        install_lock.release();
+    };
+
+    const UpdateHandoff handoff = make_update_handoff(m_update_candidate);
+    // The helper refuses a URL that is not the named asset of an OrcaSlicer release, and it
+    // does so after this process has closed. Check the same rule here, while the dialog is open.
+    if (!is_release_download_url(handoff.url, handoff.asset_name)) {
+        release_locks();
+        MessageDialog dlg(this->mainframe, _L("Could not prepare the update."), _L("Update"), wxOK | wxICON_ERROR);
+        dlg.ShowModal();
+        return false;
+    }
+
+    // Extracted at startup on Windows, unless a previous update already took it.
+    const std::string helper = take_updater_helper(m_updater_helper_future);
+    if (helper.empty()) {
+        release_locks();
+        MessageDialog dlg(this->mainframe,
+                          _L("The updater is missing from this installation. Opening the release page instead."),
+                          _L("Update"), wxOK | wxICON_WARNING);
+        dlg.ShowModal();
+        wxLaunchDefaultBrowser(from_u8(m_update_candidate.release_url));
+        // The page has been offered in place of the install, so the dialog is answered.
+        return true;
+    }
+
+    // The helper's window is the startup splash, so it needs the same art. It is written
+    // here, beside the helper, because the helper cannot read the application's bitmap cache.
+    write_updater_splash_logo();
+
+    if (!write_handoff(handoff, updater_install_job)) {
+        release_locks();
+        MessageDialog dlg(this->mainframe, _L("Could not prepare the update."), _L("Update"), wxOK | wxICON_ERROR);
+        dlg.ShowModal();
+        return false;
+    }
+
+    // The helper starts first, and waits for this process to exit before it touches the tree:
+    // a helper that cannot start is reported by a window that is still there, and the candidate
+    // stays offered for a retry.
+    const long helper_pid = launch_updater_helper(helper, {}, updater_install_job);
+    if (helper_pid <= 0 || !helper_is_running(helper_pid)) {
+        if (helper_pid > 0)
+            wxProcess::Kill(static_cast<int>(helper_pid));
+        release_locks();
+        remove_handoff(updater_install_job);
+        MessageDialog dlg(this->mainframe, _L("Could not start the updater."), _L("Update"), wxOK | wxICON_ERROR);
+        dlg.ShowModal();
+        return false;
+    }
+
+    // Close the app before the helper installs: the running binary cannot be replaced.
+    // Close(false) keeps the normal prompts (save project, empty the print queue).
+    if (!mainframe || !mainframe->Close(false)) {
+        // The close was refused, so the helper must not wait for a process that stays up.
+        wxProcess::Kill(static_cast<int>(helper_pid));
+        release_locks();
+        remove_handoff(updater_install_job);
+        return false;
+    }
+    // Held until this process exits: the helper takes them over once it has.
+    install_lock.keep();
+    download_lock.keep();
+    return true;
+}
+
+bool GUI_App::prefetch_update()
+{
+    // Without an asset there is no URL or digest to hand off; the helper would refuse the job.
+    if (!can_install_in_app(m_update_candidate, current_install_flavour())) {
+        BOOST_LOG_TRIVIAL(info) << "Not prefetching the update: no asset for this installation";
+        return false;
+    }
+
+    set_updater_paths();
+
+    // A second check before the install finds the same artifact; it needs no second download.
+    const std::string artifact = m_update_candidate.identity();
+    if (artifact == m_prefetching_artifact) {
+        BOOST_LOG_TRIVIAL(info) << "The background download of " << m_update_candidate.asset.name << " was already started";
+        return true;
+    }
+    // It failed once this session: offer the release through the dialog instead of
+    // fetching the same bytes again on every check.
+    if (artifact == m_prefetch_failed_artifact) {
+        BOOST_LOG_TRIVIAL(info) << "The background download of " << m_update_candidate.asset.name
+                                << " failed earlier; not retrying it";
+        return false;
+    }
+
+    // Extracted at startup on Windows, unless a previous update already took it.
+    const std::string helper = take_updater_helper(m_updater_helper_future);
+    if (helper.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "Not prefetching the update: the updater helper is missing";
+        return false;
+    }
+
+    if (!write_handoff(make_update_handoff(m_update_candidate), updater_prefetch_job)) {
+        BOOST_LOG_TRIVIAL(warning) << "Not prefetching the update: could not write the handoff";
+        return false;
+    }
+
+    m_prefetching_artifact = artifact;
+    if (launch_updater_helper(helper, {L"--silent"}, updater_prefetch_job) <= 0) {
+        m_prefetching_artifact.clear();
+        remove_handoff(updater_prefetch_job);
+        BOOST_LOG_TRIVIAL(warning) << "Could not start the background download of " << m_update_candidate.asset.name;
+        return false;
+    }
+    BOOST_LOG_TRIVIAL(info) << "Started the background download of " << m_update_candidate.asset.name;
+    return true;
+}
+
+void GUI_App::show_update_dialog()
+{
+    // One dialog answers for one candidate. A check completing while it is open is dropped
+    // (see check_new_version_sf), so opening a second would only stack modals.
+    if (!m_update_candidate.available || m_update_dialog_open)
+        return;
+
+    // Stays set for the whole function, including the nested prompts a refused install can
+    // show, so no check can swap the candidate the user answered for.
+    m_update_dialog_open = true;
+    struct ClearDialogFlag
+    {
+        bool& open;
+        ~ClearDialogFlag() { open = false; }
+    } clear_dialog_flag{ m_update_dialog_open };
+
+    const bool install_in_app = can_install_in_app(m_update_candidate, current_install_flavour());
+
+    // Destroyed before the action runs: the in-app update closes the main frame, which
+    // would otherwise delete the dialog as a child and then again at scope exit.
+    int answer = wxID_CANCEL;
+    {
+        UpdateVersionDialog dialog(this->mainframe);
+        wxString channel_label;
+        switch (m_update_candidate.channel) {
+        case UpdateChannel::PreRelease: channel_label = _L("Pre-Release channel"); break;
+        case UpdateChannel::Stable:     channel_label = _L("Stable channel"); break;
+        }
+        dialog.set_channel_label(channel_label);
+        dialog.set_release_url(wxString::FromUTF8(m_update_candidate.release_url));
+        dialog.set_install_in_app(install_in_app);
+        dialog.set_downgrade(m_update_candidate.is_downgrade);
+        dialog.set_same_version(m_update_candidate.same_version);
+        dialog.update_version_info(wxString::FromUTF8(m_update_candidate.release_notes),
+                                   wxString::FromUTF8(m_update_candidate.version_label));
+        answer = dialog.ShowModal();
+    }
+
+    if (answer == wxID_YES) {
+        // Store builds get updates from the Microsoft Store and Flatpak builds from
+        // Flathub. Download-only installs open the asset itself.
+        if (install_in_app) {
+            // A refused install leaves the candidate, its notification and its poll in place:
+            // the release is still on offer, and the artifact may still finish downloading.
+            if (!start_in_app_update())
+                return;
+        } else {
+            open_update_page(m_update_candidate);
+        }
+    }
+    // The page, the helper or a dismissal answers for this candidate: nothing may remain
+    // armed for it. The notified identity is kept, so dismissing the dialog stays quiet
+    // for this session.
+    clear_update_candidate(/*keep_notified_identity=*/true);
+}
+
+void GUI_App::notify_update_ready(bool verified)
+{
+    if (m_update_notified_identity == m_update_candidate.identity())
+        return;
+    NotificationManager* notifications = notification_manager();
+    if (notifications == nullptr)
+        return;
+
+    // Warning is the only level that does not fade: Important disappears after 20 s.
+    // A flavour that cannot install in place is offered the same way: its dialog opens the
+    // Store, Flathub or the asset, and is the only place Skip this Version exists.
+    const bool        installable = verified && can_install_in_app(m_update_candidate, current_install_flavour());
+    const std::string text        = installable
+                                        ? format(_u8L("OrcaSlicer %1% is ready to install."), m_update_candidate.version_label)
+                                        : format(_u8L("OrcaSlicer %1% is available."), m_update_candidate.version_label);
+    notifications->push_notification(NotificationType::AppUpdateReady,
+                                     NotificationManager::NotificationLevel::WarningNotificationLevel,
+                                     text,
+                                     installable ? _u8L("Install update") : _u8L("View update"),
+                                     [](wxEvtHandler*) {
+                                         wxGetApp().CallAfter([] { wxGetApp().show_update_dialog(); });
+                                         return true;
+                                     });
+    m_update_notified_identity = m_update_candidate.identity();
+}
+
+void GUI_App::drop_cached_update(const std::string& asset_name)
+{
+    set_updater_paths();
+
+    const std::string dir = updater_download_dir();
+    if (dir.empty())
+        return;
+    boost::system::error_code ec;
+    if (!fs::is_directory(fs::path(dir), ec))
+        return;
+
+    // A prefetch helper started before a restart may still be writing the artifact, and an
+    // install helper may be using it. Both take their own lock; while either is held the
+    // file stays, and the next skipped check retries.
+    ScopedInstallLock install_lock;
+    if (!install_lock.acquire(updater_lock_path()))
+        return;
+    ScopedInstallLock download_lock;
+    if (!download_lock.acquire(updater_download_lock_path()))
+        return;
+    remove_download(dir, asset_name);
+}
+
+void GUI_App::clear_update_candidate(bool keep_notified_identity)
+{
+    m_update_candidate = UpdateCandidate();
+    if (!keep_notified_identity)
+        m_update_notified_identity.clear();
+    if (m_update_ready_timer)
+        m_update_ready_timer->Stop();
+    if (NotificationManager* notifications = notification_manager())
+        notifications->close_notification_of_type(NotificationType::AppUpdateReady);
+}
+
+void GUI_App::start_update_ready_timer()
+{
+    if (m_update_ready_timer == nullptr) {
+        m_update_ready_timer = new wxTimer(this, wxID_ANY);
+        // Bound on its own id: a wildcard handler would also take every other app timer.
+        Bind(wxEVT_TIMER, &GUI_App::on_update_ready_timer, this, m_update_ready_timer->GetId());
+    }
+    m_update_ready_timer->Start(15000);
+}
+
+void GUI_App::on_update_ready_timer(wxTimerEvent&)
+{
+    if (!m_update_candidate.available) {
+        m_update_ready_timer->Stop();
+        return;
+    }
+    // One stat per tick: the helper's verified marker only appears once it is done.
+    if (!download_is_verified(updater_download_dir(), m_update_candidate.asset.name, m_update_candidate.asset.digest,
+                              m_update_candidate.asset.size)) {
+        // A helper that failed writes a note and exits: stop polling for a marker that
+        // will not appear, drop the note, and offer the release through the dialog. A
+        // silent failure would otherwise repeat the same download on every check, and the
+        // user would only see a vague warning with no version and no Skip.
+        std::string failure;
+        if (read_update_failure(failure)) {
+            BOOST_LOG_TRIVIAL(warning) << "The background update failed: " << failure;
+            remove_update_failure();
+            m_prefetch_failed_artifact = m_update_candidate.identity();
+            m_prefetching_artifact.clear();
+            m_update_ready_timer->Stop();
+            notify_update_ready(false);
+        }
+        return;
+    }
+    m_prefetching_artifact.clear();
+    m_update_ready_timer->Stop();
+    notify_update_ready();
+}
+
+void GUI_App::finish_pending_update()
+{
+    set_updater_paths();
+    app_config->migrate_installed_artifact(app_install_root());
+
+    // The record is shared by every copy of the app in this cache. Only the copy it names
+    // acts on it; the others leave it in place.
+    InstallRecord record;
+    const bool    has_record = read_install_record(record) && !record.target.empty() && running_from(record.target);
+    if (has_record)
+        // Under the running root, not the recorded spelling: the two name the same install
+        // on disk but build different keys.
+        app_config->set_installed_build(app_install_root(), record.channel, record.digest);
+
+    // The lock also proves no helper is still running, so a pending record found
+    // here is a leftover of a run that stopped. The installer removes the old copy
+    // and writes the new one in place, so there is no backup to restore from the
+    // record: it is dropped.
+    const std::string lock_path = updater_lock_path();
+    if (!acquire_install_lock(lock_path)) {
+        BOOST_LOG_TRIVIAL(info) << "Update recovery deferred: an install is in progress";
+        return;
+    }
+
+    PendingInstall pending;
+    if (read_pending_install(pending)) {
+        BOOST_LOG_TRIVIAL(info) << "Dropping a leftover pending update record";
+        remove_pending_install();
+    }
+
+    if (has_record) {
+        remove_install_record();
+        clear_install_leftovers();
+    }
+    release_install_lock(lock_path);
 }
 
 void GUI_App::show_check_privacy_dlg(wxCommandEvent& evt)
@@ -7029,6 +7832,20 @@ void GUI_App::no_new_version()
 {
     wxCommandEvent* evt = new wxCommandEvent(EVT_SHOW_NO_NEW_VERSION);
     GUI::wxGetApp().QueueEvent(evt);
+}
+
+void GUI_App::report_update_check_failed()
+{
+    CallAfter([this] {
+        if (m_update_dialog_open)
+            return;
+        show_dialog(_L("Could not check for updates. Try again later."));
+    });
+}
+
+void GUI_App::no_update_checker()
+{
+    show_dialog(_L("This build has no update checker."));
 }
 
 std::string GUI_App::version_display = "";
@@ -7997,7 +8814,12 @@ void GUI_App::check_bundle_updates()
 bool GUI_App::unsubscribe_bundle(const std::string& id)
 {
     auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(m_agent->get_cloud_agent());
-    return orca_agent->unsubscribe_bundle(id);
+    if (!orca_agent->unsubscribe_bundle(id))
+        return false;
+    // The local copy is removed by the sync loop's next subscriptions fetch, which nothing else asks for while the
+    // Preset Bundle dialog is open.
+    request_subscriptions_fetch();
+    return true;
 }
 
 void GUI_App::start_sync_user_preset(bool with_progress_dlg)
@@ -8122,24 +8944,37 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
             std::unordered_set<std::string> bundles_synced;
 
             std::unordered_set<std::string> known_available_updates;
+            // Local to this thread, so a restarted sync (Sync Presets) fetches the subscribed bundles straight away.
+            OrcaCloudServiceAgent::SubscriptionFetchSchedule subscriptions_fetch;
 
             bool update_available = false;
-            // Sync once immediately, then every 60 seconds.
             while (!t.expired()) {
                 ++tick_tock;
-                // Sync once immediately, then every 60s, or right away when a force-push or a preset migration asked
-                // for it. The request is consumed on every tick, so one made before a scheduled pass is served by it
-                // instead of running a second pass straight after.
+                // Push user presets once immediately, then every 60s, or right away when a force-push or a preset
+                // migration asked for it. The request is consumed on every tick, so one made before a scheduled pass is
+                // served by it instead of running a second pass straight after.
                 const bool push_now = m_sync_user_presets_now.exchange(false, std::memory_order_acq_rel);
-                if (tick_tock % 120 == 0 || push_now) {
-                    tick_tock = 0;
+                const bool push_due = tick_tock % 120 == 0 || push_now;
+                // Fetch the subscribed bundles on their own schedule (see SubscriptionFetchSchedule). A request made
+                // while a fetch is running is kept for the next pass.
+                if (m_subscriptions_fetch_requested.exchange(false, std::memory_order_acq_rel))
+                    subscriptions_fetch.request();
+                const auto now = std::chrono::steady_clock::now();
+                // Only due when this pass can serve it: signed out or without a preset bundle the request stays
+                // pending and the loop sleeps instead of consuming it and spinning.
+                const bool fetch_due = m_agent && m_agent->is_user_login() && preset_bundle && orca_agent &&
+                                       subscriptions_fetch.due(now);
+                if (push_due || fetch_due) {
+                    if (push_due)
+                        tick_tock = 0;
                     if (m_agent) {
                         if (!m_agent->is_user_login()) {
                             continue;
                         }
-                        //sync preset
                         if (!preset_bundle) continue;
-
+                    }
+                    //sync preset
+                    if (m_agent && push_due) {
                         int total_count = 0;
                         sync_count = preset_bundle->prints.get_user_presets(preset_bundle, presets_to_sync);
 
@@ -8194,8 +9029,11 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                     }
 
                     // sync subscribed bundles, if orca
-                    if (orca_agent)
+                    if (fetch_due)
                     {
+                        // Recorded as the attempt starts, after the checks above: a skipped pass keeps the request,
+                        // and a failed fetch waits for the next slot instead of every half-second tick.
+                        subscriptions_fetch.note_attempt(std::chrono::steady_clock::now());
                         bundles_to_sync.clear();
                         bundles_synced.clear();
                         std::vector<std::string> not_found;
@@ -8470,6 +9308,118 @@ void GUI_App::stop_http_server()
     m_http_server->stop();
 }
 
+namespace {
+
+// What the MCP endpoint could not open for, as an error notification once the main window has a plater.
+void show_mcp_endpoint_error(const std::string& err)
+{
+    if (Plater* plater = wxGetApp().plater())
+        plater->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                               NotificationManager::NotificationLevel::ErrorNotificationLevel, err);
+}
+
+} // namespace
+
+Mcp::AutomationRuntime* GUI_App::automation()
+{
+    if (is_closing())
+        return nullptr;
+    // A runtime that has stopped is kept, and refuses to start again.
+    if (!m_automation)
+        m_automation.reset(new Mcp::AutomationRuntime());
+    std::string err;
+    if (!m_automation->start(err))
+        return nullptr;
+    if (m_post_initialized)
+        m_automation->mark_ready();
+    return m_automation.get();
+}
+
+Mcp::AutomationRuntime* GUI_App::automation_if_started() { return m_automation.get(); }
+
+Mcp::McpEndpoint* GUI_App::mcp_endpoint() { return m_mcp_endpoint.get(); }
+
+bool GUI_App::open_mcp_endpoint(std::string* error)
+{
+    std::string err;
+    bool        ok = false;
+    if (Mcp::AutomationRuntime* runtime = automation()) {
+        if (!m_mcp_endpoint)
+            // A retry that fails for another reason than the port being held is shown as a first open's failure is.
+            m_mcp_endpoint = std::make_unique<Mcp::McpEndpoint>(*runtime, show_mcp_endpoint_error);
+        // The command line's port, if any.
+        const int option_port = init_params != nullptr ? init_params->mcp.port : 0;
+        ok = m_mcp_endpoint->open(Mcp::endpoint_port(option_port, app_config != nullptr ? app_config->get("mcp_port") : std::string()),
+                                  err);
+        // Another window that shares the configuration folder serves agents: not an error, and the endpoint takes
+        // the port over when that window closes.
+        if (!ok && !m_mcp_endpoint->port_held_by_other_window())
+            show_mcp_endpoint_error(err);
+    } else
+        err = "OrcaSlicer is closing";
+    if (error != nullptr)
+        *error = err;
+    return ok;
+}
+
+void GUI_App::close_mcp_endpoint()
+{
+    if (m_mcp_endpoint)
+        m_mcp_endpoint->close();
+}
+
+bool GUI_App::restart_mcp_endpoint(std::string* error)
+{
+    if (init_params != nullptr)
+        init_params->mcp.port = 0;
+    // Serving, or waiting for the port another window holds: either goes to the new port.
+    if (!m_mcp_endpoint || !(m_mcp_endpoint->serving() || m_mcp_endpoint->port_held_by_other_window()))
+        return true;
+    m_mcp_endpoint->close();
+    return open_mcp_endpoint(error);
+}
+
+void GUI_App::stop_automation()
+{
+    if (m_mcp_endpoint)
+        m_mcp_endpoint->close();
+    if (m_automation)
+        m_automation->stop();
+}
+
+void GUI_App::destroy_automation()
+{
+    // The Run Script panel's session is a job of the runtime, and the Agent Activity pane listens to its log: they go first.
+    m_run_script_panel.reset();
+    m_agent_activity_panel.reset();
+    stop_automation();
+    // Outside any event loop, so nothing the waits hold up can be running. A request thread still inside the
+    // protocol reaches the runtime's core through it: then neither is freed.
+    if (m_mcp_endpoint && !m_mcp_endpoint->drain(std::chrono::seconds(10))) {
+        BOOST_LOG_TRIVIAL(error) << "MCP server: a request did not return; leaving the endpoint and the automation runtime in place";
+        (void) m_mcp_endpoint.release();
+        (void) m_automation.release();
+        return;
+    }
+    m_mcp_endpoint.reset();
+    // Its deleter waits for running calls, and leaves in place a runtime whose calls never return.
+    m_automation.reset();
+}
+
+RunScriptPanel& GUI_App::run_script_panel()
+{
+    if (!m_run_script_panel)
+        m_run_script_panel = std::make_unique<RunScriptPanel>();
+    return *m_run_script_panel;
+}
+
+AgentActivityPanel& GUI_App::agent_activity_panel()
+{
+    if (!m_agent_activity_panel)
+        m_agent_activity_panel = std::make_unique<AgentActivityPanel>();
+    return *m_agent_activity_panel;
+}
+
 #ifdef __linux__
 static const wxLanguageInfo* linux_get_existing_locale_language(const wxLanguageInfo* language,
                                                                 const wxLanguageInfo* system_language)
@@ -8696,6 +9646,7 @@ bool GUI_App::load_language(wxString language, bool initial)
         }
     }
 
+    bool use_environment_locale = false;
     // Generic fallback chain for all platforms
     if (locale_language_info == nullptr || !wxLocale::IsAvailable(locale_language_info->Language)) {
         auto try_locale = [](const wxLanguageInfo* candidate) -> const wxLanguageInfo* {
@@ -8712,6 +9663,15 @@ bool GUI_App::load_language(wxString language, bool initial)
                                         % fallback_locale_info->CanonicalName.ToUTF8().data() % requested_language_code.ToUTF8().data();
             locale_language_info = fallback_locale_info;
         }
+#if !defined(_WIN32) && !defined(__APPLE__)
+        // Uses the environment's locale last, since wxLocale::IsAvailable() can't report it (the AppImage forces LC_ALL=C).
+        else if (locale_t environment_locale = newlocale(LC_ALL_MASK, "", locale_t(0))) {
+            freelocale(environment_locale);
+            use_environment_locale = true;
+            BOOST_LOG_TRIVIAL(info) << boost::format("No locale for %1% or its fallbacks is installed. Using the environment locale instead.")
+                                        % requested_language_code.ToUTF8().data();
+        }
+#endif
     }
 
     if (initial) {
@@ -8748,9 +9708,10 @@ bool GUI_App::load_language(wxString language, bool initial)
         //}
     }
 
-	BOOST_LOG_TRIVIAL(trace) << boost::format("Switching wxLocales to %1%") % locale_language_info->CanonicalName.ToUTF8().data();
+    const std::string locale_name = use_environment_locale ? "the environment locale" : into_u8(locale_language_info->CanonicalName);
+	BOOST_LOG_TRIVIAL(trace) << boost::format("Switching wxLocales to %1%") % locale_name;
 
-    if (!wxLocale::IsAvailable(locale_language_info->Language)) {
+    if (!use_environment_locale && !wxLocale::IsAvailable(locale_language_info->Language)) {
     	// Loading the language dictionary failed.
 	    wxString message = wxString::Format(_L("Switching Orca Slicer to language %s failed."), requested_language_code);
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -8770,10 +9731,13 @@ bool GUI_App::load_language(wxString language, bool initial)
     //FIXME wxWidgets cause havoc if the current locale is deleted. We just forget it causing memory leaks for now.
     m_wxLocale.release();
     m_wxLocale = Slic3r::make_unique<wxLocale>();
-    m_wxLocale->Init(locale_language_info->Language);
+    // Defers the wxstd catalog until after SetLanguage() below, so it matches the dictionary's language.
+    if (!m_wxLocale->Init(use_environment_locale ? wxLANGUAGE_DEFAULT : locale_language_info->Language, wxLOCALE_DONT_LOAD_DEFAULT))
+        BOOST_LOG_TRIVIAL(error) << boost::format("Failed to set the locale to %1%") % locale_name;
     // Override language at the active wxTranslations class (which is stored in the active m_wxLocale)
     // to load possibly different dictionary, for example, load Czech dictionary for Slovak language.
     wxTranslations::Get()->SetLanguage(language_dict);
+    wxTranslations::Get()->AddStdCatalog();
     m_wxLocale->AddCatalog(SLIC3R_APP_KEY);
     m_active_language_code = requested_language_code;
     m_imgui->set_language(into_u8(requested_language_code));
@@ -8912,6 +9876,9 @@ void GUI_App::update_mode()
         mainframe->m_param_dialog->panel()->update_mode();
     if (PrinterWebView* view = PrinterWebView::if_built())
         view->update_mode();
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        if (PrinterWebView* view = monitor->web_view())
+            view->update_mode();
     if (WebViewPanel* home = WebViewPanel::if_built())
         home->update_mode();
 
@@ -8935,6 +9902,9 @@ void GUI_App::update_internal_development() {
         home->update_mode();
     if (PrinterWebView* view = PrinterWebView::if_built())
         view->update_mode();
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        if (PrinterWebView* view = monitor->web_view())
+            view->update_mode();
 }
 
 void GUI_App::show_ip_address_enter_dialog(wxString title)
@@ -9061,25 +10031,20 @@ void GUI_App::notify_plugin_permissions_changed(const std::string& plugin_key)
     m_plugins_dlg->refresh_permissions_if_visible();
 }
 
-void GUI_App::refresh_plugins()
+Ops::RefreshTicket GUI_App::refresh_plugins()
 {
-    // The metadata refresh blocks on disc discovery and a cloud round-trip, so run it on a worker
-    // and report completion through the notification manager -- the speed dial needs no dialog.
-    std::thread([]() {
-        wxString error;
-        bool unknown_error = false;
-        try {
-            refresh_plugin_metadata_blocking(/*fetch_cloud=*/true);
-        } catch (const std::exception& ex) {
-            error = from_u8(ex.what());
-        } catch (...) {
-            unknown_error = true; // translated in CallAfter: wx translation isn't safe off the UI thread
-        }
+    // The metadata refresh blocks on disc discovery and a cloud round-trip, so it runs off the UI thread, after
+    // the refreshes asked for before it, and the notification manager reports its end -- the speed dial needs no
+    // dialog.
+    return Ops::start_plugin_refresh([](const std::string& what, bool unknown_error) {
+        // An unknown failure's text is translated in CallAfter: wx translation isn't safe off the UI thread.
+        const wxString error = from_u8(what);
         if (!wxTheApp)
             return;
         wxTheApp->CallAfter([error, unknown_error]() {
             if (wxGetApp().is_closing())
                 return;
+            wxGetApp().update_plugins_dialog();
             Plater* plater = wxGetApp().plater();
             if (plater == nullptr)
                 return;
@@ -9094,31 +10059,13 @@ void GUI_App::refresh_plugins()
                     NotificationManager::NotificationLevel::ErrorNotificationLevel,
                     into_u8(wxString::Format(_L("Failed to refresh plugins: %s"), unknown_error ? _L("Unknown error") : error)));
         });
-    }).detach();
+    });
 }
 
-void GUI_App::install_local_plugin()
+void GUI_App::update_plugins_dialog()
 {
-    if (mainframe == nullptr)
-        return;
-
-    wxFileDialog dialog(mainframe, _L("Select plugin package"), wxEmptyString, wxEmptyString, _L("Plugin files (*.py;*.whl)|*.py;*.whl"),
-                        wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-    if (dialog.ShowModal() != wxID_OK)
-        return;
-
-    wxString message;
-    const bool ok = install_local_plugin_package(boost::filesystem::path(dialog.GetPath().ToUTF8().data()), mainframe, message);
-    if (message.IsEmpty())
-        return; // user cancelled the overwrite prompt
-
-    Plater* plater = this->plater();
-    if (plater == nullptr)
-        return;
-    plater->get_notification_manager()->push_notification(
-        NotificationType::CustomNotification,
-        ok ? NotificationManager::NotificationLevel::RegularNotificationLevel : NotificationManager::NotificationLevel::ErrorNotificationLevel,
-        into_u8(message));
+    if (!is_closing() && m_plugins_dlg != nullptr)
+        m_plugins_dlg->update_plugin_dialog_ui();
 }
 
 void GUI_App::open_terminal_dialog()
@@ -9187,25 +10134,44 @@ void GUI_App::open_preferences() { open_preferences(PreferencesTab::General); }
 void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_option)
 {
     // Render settings the canvas reads every frame; a change needs one redraw to show.
-    static constexpr const char* opengl_render_setting_keys[] = {
-        SETTING_OPENGL_FXAA_ENABLED, SETTING_OPENGL_FPS_CAP, SETTING_OPENGL_SHOW_FPS_OVERLAY, SETTING_OPENGL_SHOW_RENDER_TIMINGS,
-        SETTING_OPENGL_SCENE_CACHE, SETTING_OPENGL_SKIP_IDENTICAL_FRAMES, SETTING_OPENGL_REALISTIC_SHADOWS,
-        SETTING_OPENGL_REALISTIC_GLOSS, SETTING_OPENGL_OUTLINE_PERSISTENT, SETTING_OPENGL_OUTLINE_COLOR,
-        SETTING_OPENGL_SELECTION_OUTLINE_COLOR
-    };
+    const std::vector<std::string>& opengl_render_setting_keys = Ops::canvas_preferences();
     std::vector<std::string> previous_opengl_render_settings;
-    for (const char* key : opengl_render_setting_keys)
+    for (const std::string& key : opengl_render_setting_keys)
         previous_opengl_render_settings.emplace_back(app_config->get(key));
 
     bool need_recreate_gui = false;
+    bool update_channel_changed = false;
     std::string pending_language;
     {
         // the dialog needs to be destroyed before the call to recreate_GUI()
         // or sometimes the application crashes into wxDialogBase() destructor
         // so we put it into an inner scope
+        // Compare the channel actually in effect, not the stored string: an empty value and
+        // "stable" name the same channel, and picking Stable again must not drop a verified
+        // download or run a check.
+        const UpdateChannel channel_before =
+            effective_update_channel(app_config->update_channel(), current_install_flavour());
         PreferencesDialog dlg(mainframe);
         dlg.select_tab(tab, highlight_option);
         dlg.ShowModal();
+        // Checked once the dialog is closed: an update started while it is open would
+        // hand its result to a dialog that is still modal.
+        if (effective_update_channel(app_config->update_channel(), current_install_flavour()) != channel_before) {
+            // The skip names a version of the channel the user has left, so it does not carry
+            // over. Cleared here, where the net change is known: a channel toggled away and
+            // back inside the dialog leaves the skip in force.
+            app_config->set("skip_version", "");
+            // The candidate, its notification and its artifact belong to the channel the user
+            // has left. The deletion takes the download lock, so a prefetch still writing the
+            // old build is left alone and the file is swept on a later check.
+            const std::string old_asset = m_update_candidate.asset.name;
+            clear_update_candidate();
+            if (!old_asset.empty())
+                drop_cached_update(old_asset);
+            // Run once the dialog and any GUI rebuild are done, so the check's answer cannot
+            // open a modal dialog while the main frame is still being replaced.
+            update_channel_changed = true;
+        }
         need_recreate_gui = dlg.recreate_GUI();
         pending_language = dlg.pending_language();
         if (!need_recreate_gui) {
@@ -9254,12 +10220,22 @@ void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_
             return;
         }
         // Built-in Speed Dial command titles are copied from the catalog at init and don't follow a
-        // live locale switch; rebuild them in the new language before the GUI (and palette) rebuilds.
+        // live locale switch; rebuild them in the new language before the GUI and the Speed Dial rebuild.
         m_action_registry->relocalize_builtins();
     }
 
     if (need_recreate_gui)
         recreate_GUI(_L("Changing application language"));
+
+    // Deferred past the rebuild above: the check's answer opens a modal dialog, which must
+    // not land while recreate_GUI() is still swapping the main frame.
+    if (update_channel_changed) {
+#ifdef __APPLE__
+        // Sparkle reads the feed of the stored channel before each check.
+        MacUpdater::channel_changed();
+#endif
+        check_new_version_sf(1);
+    }
 }
 
 bool GUI_App::has_unsaved_preset_changes() const
@@ -9361,6 +10337,16 @@ void GUI_App::apply_keeped_preset_modifications()
     load_current_presets(false);
 }
 
+void GUI_App::discard_current_preset_changes()
+{
+    PrinterTechnology printer_technology = preset_bundle->printers.get_edited_preset().printer_technology();
+    for (const Tab* const tab : tabs_list) {
+        if (tab->supports_printer_technology(printer_technology) && tab->current_preset_is_dirty())
+            tab->m_presets->discard_current_changes();
+    }
+    load_current_presets(false);
+}
+
 // This is called when creating new project or load another project
 // OR close ConfigWizard
 // to ask the user what should we do with unsaved changes for presets.
@@ -9378,20 +10364,8 @@ bool GUI_App::check_and_keep_current_preset_changes(const wxString& caption, con
         if (!no_need_change && dlg.ShowModal() == wxID_CANCEL)
             return false;
 
-        auto reset_modifications = [this]() {
-            //if (is_called_from_configwizard)
-            //    return; // no need to discared changes. It will be done fromConfigWizard closing
-
-            PrinterTechnology printer_technology = preset_bundle->printers.get_edited_preset().printer_technology();
-            for (const Tab* const tab : tabs_list) {
-                if (tab->supports_printer_technology(printer_technology) && tab->current_preset_is_dirty())
-                    tab->m_presets->discard_current_changes();
-            }
-            load_current_presets(false);
-        };
-
         if (dlg.discard() || no_need_change)
-            reset_modifications();
+            discard_current_preset_changes();
         else  // save selected changes
         {
             //BBS: add project embedded preset relate logic
@@ -9410,7 +10384,7 @@ bool GUI_App::check_and_keep_current_preset_changes(const wxString& caption, con
                 //    text += "\n\n" + _L("All modifications will be discarded for new project.");
 
                 //MessageDialog(nullptr, text).ShowModal();
-                reset_modifications();
+                discard_current_preset_changes();
             }
             else if (dlg.transfer_changes() && (dlg.has_unselected_options() || is_called_from_configwizard)) {
                 // execute this part of code only if not all modifications are keeping to the new project
@@ -9501,24 +10475,12 @@ void GUI_App::load_current_presets(bool active_preset_combox/*= false*/, bool ch
 
     auto& edited_printer_preset = preset_bundle->printers.get_edited_preset();
     PrinterTechnology printer_technology = edited_printer_preset.printer_technology();
-    // ORCA: Sync filament count with the printer's nozzle count before loading presets for multi-tool printers.
-    // This ensures filament_presets vector is properly sized when combo boxes are created/updated.
-    if (printer_technology == ptFFF && !edited_printer_preset.config.opt_bool("single_extruder_multi_material")) {
-        auto* nozzle_diameter = edited_printer_preset.config.option<ConfigOptionFloats>("nozzle_diameter");
-        if (nozzle_diameter) {
-            // Mixed-color slots are virtual filaments kept at the tail of the list, so they have no
-            // nozzle of their own and the count has to allow for them. Only ever grow: this sizes
-            // the list so the combo boxes have something to bind to, and set_num_filaments() trims
-            // at the raw tail, so shrinking here would eat the mixes rather than the surplus
-            // physical slots. A list longer than the nozzle count is a state the app reaches
-            // legitimately - raising the extruder count and not saving the printer preset leaves
-            // exactly that on the next start - and losing the project's mixes to it is worse than
-            // carrying a filament the printer has no nozzle for until the count is next changed.
-            const size_t target = nozzle_diameter->values.size() + preset_bundle->num_mixed_filaments();
-            if (target > preset_bundle->filament_presets.size())
-                preset_bundle->set_num_filaments(target);
-        }
-    }
+    // ORCA: filament slots are independent of the printer's nozzle count. A printer may run fewer
+    // materials than it has extruders (an unused tool) or more (several materials feeding one
+    // path, e.g. an AMS behind a single nozzle), so do not grow the list to the nozzle count here.
+    // Only ensure the FFF combo boxes have one slot to bind to.
+    if (printer_technology == ptFFF)
+        preset_bundle->update_filament_count();
 	this->plater()->set_printer_technology(printer_technology);
     for (Tab *tab : tabs_list)
 		if (tab->supports_printer_technology(printer_technology)) {
@@ -9532,8 +10494,8 @@ void GUI_App::load_current_presets(bool active_preset_combox/*= false*/, bool ch
 			if (active_preset_combox)
 				tab->reactive_preset_combo_box();
 		}
-    // Preset loading can resize the filament list without an extruder-count change event.
-    // Refresh the controls even when the list already matches the printer's nozzle count.
+    // Preset loading can resize the filament list without an extruder-count change event, and the
+    // slot count is no longer tied to the nozzle count, so always refresh the controls.
     if (printer_technology == ptFFF)
         this->plater()->on_filament_count_change(preset_bundle->filament_presets.size());
 

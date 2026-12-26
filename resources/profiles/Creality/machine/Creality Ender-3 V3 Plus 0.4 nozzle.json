@@ -8,7 +8,7 @@
 	"printer_model": "Creality Ender-3 V3 Plus",
 	"gcode_flavor": "klipper",
 	"printer_structure": "i3",
-	"default_print_profile": "0.20mm Standard @Creality Ender3 V3 Plus",
+	"default_print_profile": "0.20mm Standard @Creality Ender-3 V3 Plus",
 	"nozzle_diameter": [
 		"0.4"
 	],

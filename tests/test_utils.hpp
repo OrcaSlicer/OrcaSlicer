@@ -204,6 +204,17 @@ private:
     boost::filesystem::path m_previous;
 };
 
+// Restores the log level, and clears any --debug level, on scope exit.
+struct ScopedLoggingLevel
+{
+    const unsigned int level = Slic3r::get_logging_level();
+    ~ScopedLoggingLevel()
+    {
+        Slic3r::set_command_line_logging_level(std::nullopt);
+        Slic3r::set_logging_level(level);
+    }
+};
+
 // Sets, or with std::nullopt unsets, an environment variable for the lifetime of the guard and
 // restores the previous value.
 class ScopedEnvVar
@@ -264,6 +275,21 @@ struct CommaNumericLocale
             freelocale(locale);
     }
 #endif
+};
+
+// Switches the process-wide numeric locale, which the GUI sets from its language, to one whose
+// decimal separator is a comma, when the system has one installed. Restores it when destroyed.
+struct ProcessCommaNumericLocale
+{
+    std::string previous { std::setlocale(LC_NUMERIC, nullptr) };
+    bool apply()
+    {
+        for (const char* name : { "de_DE.UTF-8", "de_DE.utf8", "de_DE", "de-DE", "German_Germany.1252" })
+            if (std::setlocale(LC_NUMERIC, name) != nullptr)
+                return true;
+        return false;
+    }
+    ~ProcessCommaNumericLocale() { std::setlocale(LC_NUMERIC, previous.c_str()); }
 };
 
 #endif // SLIC3R_TEST_UTILS

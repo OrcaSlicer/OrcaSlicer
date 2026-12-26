@@ -26,6 +26,8 @@
 #include <nlohmann/json.hpp>
 #include <boost/date_time/posix_time/ptime.hpp>
 #include <map>
+#include <wx/string.h>
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include "libslic3r/calib.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include <optional>
@@ -34,6 +36,7 @@
 #include <wx/image.h>
 #include <wx/scrolwin.h>
 #include <wx/simplebook.h>
+#include <wx/toplevel.h>
 #include <wx/sizer.h>
 #include <wx/gbsizer.h>
 #include <wx/string.h>
@@ -66,6 +69,7 @@
 #include "StagedBuild.hpp"
 
 class StepIndicator;
+class ComboBox;
 
 #define COMMAND_TIMEOUT         5
 
@@ -78,6 +82,10 @@ namespace GUI {
 // Previous definitions
 class MessageDialog;
 class wgtDeviceNozzleRack;
+class wgtDeviceRackFilament;
+
+// The names of a printer's cameras as the camera picker lists them, in the order given
+std::vector<wxString> camera_labels(const std::vector<CameraInfo>& cameras);
 
 enum CameraRecordingStatus {
     RECORDING_NONE,
@@ -282,6 +290,20 @@ protected:
 
 };
 
+// a small self-drawn badge, ported from Studio's wgtCircleItem
+class RackNozzleBadge : public wxPanel
+{
+public:
+    explicit RackNozzleBadge(wxWindow* parent);
+    void SetInfo(int number, const wxString& text);
+    void Rescale();
+
+private:
+    void     OnPaint(wxPaintEvent& evt);
+    int      m_number = -1;
+    wxString m_text;
+};
+
 class PrintingTaskPanel : public wxPanel
 {
 public:
@@ -316,6 +338,7 @@ private:
     wxStaticText*   m_staticText_progress_left;
     // Orca: show print end time
     wxStaticText * m_staticText_progress_end;
+    wxStaticText*  m_staticText_subtitle{ nullptr }; // subtitle under the design title
     wxStaticText*   m_staticText_layers;
     wxStaticText *  m_has_rated_prompt;
     wxStaticText *  m_request_failed_info;
@@ -362,6 +385,7 @@ public:
     void enable_pause_resume_button(bool enable, std::string type);
     void enable_abort_button(bool enable);
     void update_subtask_name(wxString name);
+    void update_task_subtitle(const wxString& subtitle);
     void update_stage_value(wxString stage, int val);
     void update_stage_value_with_machine(wxString stage, int val, MachineObject* obj = nullptr);
     void on_stage_clicked(wxMouseEvent& event);
@@ -370,7 +394,9 @@ public:
     void update_thermal_remaining_time(MachineObject* obj);
     void update_progress_percent(wxString percent, wxString icon);
     void update_left_time(wxString time);
-    void update_left_time(int mc_left_time);
+    void update_left_time(int mc_left_time, bool is_printing_finished = false);
+    // The estimated end time, or a status such as "Finished", under the progress bar.
+    void update_end_time(const wxString& text);
     void show_layers_num(bool show) { m_staticText_layers->Show(show); }
     void update_layers_num(bool show, wxString num = wxEmptyString);
     void show_priting_use_info(bool show, wxString time = wxEmptyString, wxString weight = wxEmptyString);
@@ -468,6 +494,7 @@ protected:
     wxStaticBitmap *m_bitmap_static_use_time;
     wxStaticBitmap *m_bitmap_static_use_weight;
     wxStaticBitmap* m_camera_switch_button;
+    ::ComboBox*     m_camera_selector{nullptr}; // the printer's cameras, shown only for a printer with several
 
 
     wxMediaCtrl3 *  m_media_ctrl;
@@ -491,11 +518,16 @@ protected:
     wxWebView *     m_custom_camera_view{nullptr};
     std::unique_ptr<WebMediaController> m_web_media_controller;
     bool            m_custom_camera_applied{false};
+    bool            m_custom_camera_live{false};   // the custom source is loaded, not about:blank
+    wxWindow*       m_device_page{nullptr};        // its wxEVT_SHOW reports the Device tab shown or hidden
+    wxTopLevelWindow* m_top_window{nullptr};       // its wxEVT_ICONIZE reports the window minimized or restored
 
     wxSimplebook*   m_extruder_book;
     std::vector<ExtruderImage *> m_extruderImage;
 
     SwitchBoard *   m_nozzle_btn_panel;
+    ::ComboBox*     m_generic_nozzle_selector{nullptr}; // in place of m_nozzle_btn_panel for the toolheads above
+    std::vector<int> m_generic_nozzle_ids;              // the toolhead of each of its items
 
     wxStaticText *  m_text_tasklist_caption;
 
@@ -509,9 +541,17 @@ protected:
     StaticBox*      m_fan_panel;
     StaticLine *    m_line_nozzle;
     TempInput*      m_tempCtrl_nozzle;
+    RackNozzleBadge* m_h3c_nozzle_badge{ nullptr }; // active hotend on a direct-connected rack
     int             m_temp_nozzle_timeout{ 0 };
     TempInput*      m_tempCtrl_nozzle_deputy;
     int             m_temp_nozzle_deputy_timeout{ 0 };
+    // Every toolhead of a printer agent other than Bambu's with several, shown instead of the nozzle controls
+    wxWindow*               m_temp_ctrl_parent{nullptr};
+    wxBoxSizer*             m_toolhead_temp_sizer{nullptr};
+    std::vector<TempInput*> m_toolhead_temp_ctrls;
+    std::vector<int>        m_toolhead_temp_timeouts;
+    int                     m_toolhead_temp_input{-1}; // the toolhead whose target temperature is being typed
+    wxWindowID              m_toolhead_temp_id{wxID_ANY};
     TempInput *     m_tempCtrl_bed;
     int             m_temp_bed_timeout {0};
     TempInput *     m_tempCtrl_chamber;
@@ -554,6 +594,11 @@ protected:
 
     AMSControl*     m_ams_control;
     StaticBox*      m_ams_control_box;
+    wgtDeviceRackFilament* m_h3c_fila_panel{ nullptr }; // native Filament view (H3C)
+    bool            m_h3c_direct_rack{ false };
+    wxPanel*        m_h3c_fila_btns{ nullptr };        // Load / Unload row under the Filament view
+    Button*         m_h3c_btn_load{ nullptr };
+    Button*         m_h3c_btn_unload{ nullptr };
     wxStaticBitmap *m_ams_extruder_img;
     wxStaticBitmap* m_bitmap_extruder_img;
 
@@ -649,6 +694,10 @@ public:
 private:
     void on_ams_rack_switch(wxCommandEvent& event);
     void show_custom_camera(const std::string& url);
+    void refresh_custom_camera_load();
+    void on_custom_camera_show_hide(wxShowEvent& event);
+    void on_custom_camera_iconize(wxIconizeEvent& event);
+    bool custom_camera_on_screen() const;
     void on_camera_switch_toggled(wxMouseEvent& event);
 };
 
@@ -755,6 +804,13 @@ protected:
     void on_ams_load(SimpleEvent &event);
     void update_load_with_temp();
     void on_ams_load_curr();
+    // the Filament view's picked position drives the same load / unload flow
+    void        h3c_run_with_selection(bool load);
+    void        h3c_update_fila_buttons();
+    void        h3c_compute_load_errors(const std::string& ams_id, const std::string& slot_id, wxString& load_error_info, wxString& unload_error_info);
+    std::string m_h3c_sel_ams;
+    std::string m_h3c_sel_can;
+    bool        m_h3c_use_sel{ false };
     void on_ams_load_vams(wxCommandEvent& event);
     void on_ams_switch(SimpleEvent &event);
     void on_ams_unload(SimpleEvent &event);
@@ -823,6 +879,20 @@ protected:
 
     /* camera */
     void update_camera_state(MachineObject* obj);
+    void update_camera_selector(MachineObject* obj, bool custom_source);
+    // Switches the Device tab to the printer's camera at `index`, keeping it playing if it was
+    void select_printer_camera(int index, bool remember);
+    std::string m_camera_restored_for; // the printer whose saved camera choice has been applied
+
+    /* toolheads of a printer agent other than Bambu's */
+    // Whether obj's toolheads are listed one by one, as no Bambu printer's are
+    static bool shows_toolhead_list(const MachineObject* obj);
+    // Returns whether the layout changed
+    bool update_toolhead_temps(MachineObject* obj);
+    void update_generic_nozzle_selector(MachineObject* obj);
+    void clear_toolhead_controls();
+    void on_set_toolhead_temp(int toolhead_id);
+    void on_generic_nozzle_selected(wxCommandEvent& event);
     bool show_vcamera = false;
 
     // partskip button
@@ -854,11 +924,11 @@ public:
     BBLSubTask *   last_subtask{nullptr};
     std::string    last_profile_id;
     std::string    last_task_id;
-    long           last_tray_exist_bits { -1 };
-    long           last_ams_exist_bits { -1 };
-    long           last_tray_is_bbl_bits{ -1 };
-    long           last_read_done_bits{ -1 };
-    long           last_reading_bits { -1 };
+    long long      last_tray_exist_bits { -1 };
+    long long      last_ams_exist_bits { -1 };
+    long long      last_tray_is_bbl_bits{ -1 };
+    long long      last_read_done_bits{ -1 };
+    long long      last_reading_bits { -1 };
     long           last_ams_version { -1 };
     std::optional<int> last_cali_version;
 

@@ -32,7 +32,7 @@ already a custom G-code placeholder that vendor change-filament G-code reads.
 
 Some speeds have no volumetric alternative and apply over the resolved speeds:
 
-- Small perimeter, small support perimeter, overhang and scarf joint speeds are
+- Small perimeter, small support perimeter, overhang, scarf joint and wave bridge speeds are
   modifiers. A percentage is taken of the resolved feature speed, which is the
   same as a percentage of its flow; an absolute value stays in mm/s.
 - Ironing extrudes a small fraction of a full line, so a flow target would give

@@ -3,7 +3,7 @@
 	"name": "Anycubic Kobra 2 Plus",
 	"machine_tech": "FFF",
 	"family": "Anycubic",
-	"model_id": "Anycubic Kobra 2 Plus",
+	"model_id": "anycubic-anycubic-kobra-2-plus",
 	"nozzle_diameter": "0.4",
 	"bed_model": "Anycubic Kobra 2 Plus_buildplate_model.stl",
 	"bed_texture": "Anycubic Kobra 2 Plus_buildplate_texture.svg",

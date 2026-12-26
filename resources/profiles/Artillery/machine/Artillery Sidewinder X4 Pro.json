@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Artillery Sidewinder X4 Pro",
-	"model_id": "Artillery-Sidewinder-X4-Pro",
+	"model_id": "artillery-artillery-sidewinder-x4-pro",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Artillery",

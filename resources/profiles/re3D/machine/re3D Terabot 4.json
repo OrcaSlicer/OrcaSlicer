@@ -2,7 +2,7 @@
 	"type": "machine_model",
 	"name": "re3D Terabot 4",
 	"instantiation": "false",
-	"model_id": "re3D Terabot 4",
+	"model_id": "re3d-re3d-terabot-4",
 	"nozzle_diameter": "0.4;0.8",
 	"machine_tech": "FFF",
 	"family": "re3D",

@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PEI @Namma ANA 300HT",
+  "inherits": "fdm_filament_pei",
+  "from": "system",
+  "setting_id": "Vfe3mLPGvkEXdRlI",
+  "filament_id": "OFmAk8pr",
+  "instantiation": "true",
+  "enable_pressure_advance": ["1"],
+  "pressure_advance": ["0.028"],
+  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+}

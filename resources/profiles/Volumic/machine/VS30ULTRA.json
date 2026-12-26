@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "VS30ULTRA",
-	"model_id": "V300B",
+	"model_id": "volumic-vs30ultra",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

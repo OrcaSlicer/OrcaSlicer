@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "CoLiDo DIY 4.0",
-	"model_id": "CoLiDo_DIY_4_0",
+	"model_id": "colido-colido-diy-4.0",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "CoLiDo",
