@@ -1,0 +1,43 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PETG @BBL H2C 0.4 nozzle",
+	"inherits": "Generic PETG @BBL H2C 0.4 nozzle",
+	"from": "system",
+	"setting_id": "PPS01_H2C",
+	"filament_id": "OFAC57mK",
+	"instantiation": "true",
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_max_volumetric_speed": [
+		"14",
+		"12",
+		"12"
+	],
+	"nozzle_temperature": [
+		"270",
+		"255",
+		"255"
+	],
+	"nozzle_temperature_initial_layer": [
+		"270",
+		"255",
+		"255"
+	],
+	"nozzle_temperature_range_high": [
+		"280",
+		"280",
+		"280"
+	],
+	"nozzle_temperature_range_low": [
+		"250",
+		"250",
+		"250"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2C 0.4 nozzle"
+	]
+}
