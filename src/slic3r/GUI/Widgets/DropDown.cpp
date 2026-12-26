@@ -556,7 +556,10 @@ int DropDown::selectedItem()
 
 void DropDown::messureSize()
 {
-    if (!need_sync) return;
+    const int parent_width = GetParent() ? GetParent()->GetSize().x : -1;
+    // The parent can be resized without the items changing, e.g. with the sidebar.
+    if (!need_sync && parent_width == measured_parent_width) return;
+    measured_parent_width = parent_width;
     textSize = wxSize();
     iconSize = wxSize();
     actionIconWidth = 0;
