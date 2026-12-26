@@ -294,6 +294,7 @@
 		"30"
 	],
 	"support_chamber_temp_control": "1",
+	"sync_auxiliary_fan_to_second_fan": "1",
 	"wipe": [
 		"1",
 		"1",
