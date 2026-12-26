@@ -28,6 +28,7 @@
 #include <wx/object.h>
 #include <wx/string.h>
 #include <wx/sizer.h>
+#include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include <wx/utils.h>
 #include <wx/window.h>

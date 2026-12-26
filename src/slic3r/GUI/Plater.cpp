@@ -24729,6 +24729,9 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
         plate_filament_maps.resize(filament_colors.size(), 1);
     if (plate_filament_volume_maps.size() != filament_colors.size())
         plate_filament_volume_maps.resize(filament_colors.size(), 0);
+    std::vector<int> plate_filament_nozzle_maps = curr_plate->get_filament_nozzle_maps();
+    if (plate_filament_nozzle_maps.empty())
+        plate_filament_nozzle_maps = project_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
 
     FilamentMapDialog filament_dlg(this,
         filament_colors,
@@ -24738,7 +24741,9 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
         curr_plate->get_extruders(true),
         plate_filament_map_mode,
         this->get_machine_sync_status(),
-        false
+        false,
+        false,
+        plate_filament_nozzle_maps
     );
 
     if (filament_dlg.ShowModal() == wxID_OK) {
@@ -24755,14 +24760,18 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
             curr_plate->set_filament_map_mode(new_map_mode);
         }
 
-        if (new_map_mode == fmmManual){
+        if (new_map_mode == fmmManual || new_map_mode == fmmNozzleManual) {
             curr_plate->set_filament_maps(new_filament_maps);
             curr_plate->set_filament_volume_maps(new_filament_volume_maps);
         }
+        const std::vector<int> new_filament_nozzle_maps = filament_dlg.get_filament_nozzle_maps();
+        if (new_map_mode == fmmNozzleManual)
+            curr_plate->set_filament_nozzle_maps(new_filament_nozzle_maps);
 
         bool need_invalidate = (old_map_mode != new_map_mode ||
                                 old_filament_maps != new_filament_maps ||
-                                old_filament_volume_maps != new_filament_volume_maps);
+                                old_filament_volume_maps != new_filament_volume_maps ||
+                                (new_map_mode == fmmNozzleManual && plate_filament_nozzle_maps != new_filament_nozzle_maps));
 
         if (need_invalidate) {
             if (need_slice) {
@@ -25475,6 +25484,8 @@ void Plater::update_filament_volume_map(int extruder_id, int volume_type)
     for (int idx = 0; idx < partplate_list.get_plate_count(); ++idx) {
         auto plate = partplate_list.get_plate(idx);
         if (!plate) continue;
+        // A map per rack hotend gives each filament its hotend's flow type, so a tool's flow type does not apply.
+        if (plate->get_real_filament_map_mode(wxGetApp().preset_bundle->project_config) == fmmNozzleManual) continue;
         auto filament_map        = plate->get_filament_maps();
         auto filament_volume_map = plate->get_filament_volume_maps();
         if (filament_map.empty() || filament_volume_map.empty()) continue;

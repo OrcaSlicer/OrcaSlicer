@@ -5742,6 +5742,13 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
 
 std::map<int, std::set<NozzleVolumeType>> Print::get_filament_unprintable_flow(const std::vector<unsigned int> &used_filaments) const
 {
+    return filament_unprintable_flow(m_ori_full_print_config, m_config.printer_extruder_variant.values, used_filaments);
+}
+
+std::map<int, std::set<NozzleVolumeType>> filament_unprintable_flow(const ConfigBase                &full_config,
+                                                                    const std::vector<std::string> &extruder_variant_list,
+                                                                    const std::vector<unsigned int> &used_filaments)
+{
     std::map<int, std::set<NozzleVolumeType>> ret;
     // Only printers declaring this dedicated path need its diameter constraint;
     // other printers may use 2.85 mm filament with an ordinary hotend.
@@ -5758,10 +5765,10 @@ std::map<int, std::set<NozzleVolumeType>> Print::get_filament_unprintable_flow(c
         return ret;
     std::vector<std::string> filament_variant_list = filament_variant_opt->values;
     std::vector<int> filament_self_index;
-    if (!m_ori_full_print_config.has("filament_self_index"))
+    if (!full_config.has("filament_self_index"))
         filament_self_index.resize(filament_variant_list.size(), 1);
     else
-        filament_self_index = m_ori_full_print_config.option<ConfigOptionInts>("filament_self_index")->values;
+        filament_self_index = full_config.option<ConfigOptionInts>("filament_self_index")->values;
     std::unordered_set<int> used_fils_set(used_filaments.begin(), used_filaments.end());
 
     std::unordered_map<int, std::set<NozzleVolumeType>> filament_variant_map;

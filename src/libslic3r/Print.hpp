@@ -1845,6 +1845,13 @@ Polygons compacted_wipe_tower_rings(const CompactedTowerZone &zone, bool any_bod
 // it ends up buried inside the mesh.
 Polygon compacted_wipe_tower_offender_outline(const Polygon &inst_hull, double body_clearance);
 
+// The nozzle flow types among the printer's extruder variants that each used filament (0-based) has no variant for, read
+// from a full config's filament_extruder_variant and filament_self_index. A filament that declares no variants is left
+// out.
+std::map<int, std::set<NozzleVolumeType>> filament_unprintable_flow(const ConfigBase                &full_config,
+                                                                    const std::vector<std::string> &extruder_variant_list,
+                                                                    const std::vector<unsigned int> &used_filaments);
+
 } /* slic3r_Print_hpp_ */
 
 #endif

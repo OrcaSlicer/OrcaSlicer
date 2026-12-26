@@ -398,6 +398,7 @@ static constexpr const char* IMEX_HEAD_FILAMENT_MAP_ATTR = "imex_head_filament_m
 static constexpr const char* FILAMENT_MAP_MODE_ATTR = "filament_map_mode";
 static constexpr const char* FILAMENT_MAP_ATTR = "filament_maps";
 static constexpr const char* FILAMENT_VOL_MAP_ATTR = "filament_volume_maps";
+static constexpr const char* FILAMENT_NOZZLE_MAP_ATTR = "filament_nozzle_maps";
 static constexpr const char* LIMIT_FILAMENT_MAP_ATTR = "limit_filament_maps";
 static constexpr const char* GCODE_FILE_ATTR = "gcode_file";
 static constexpr const char* THUMBNAIL_FILE_ATTR = "thumbnail_file";
@@ -4750,6 +4751,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             else if (key == FILAMENT_VOL_MAP_ATTR) {
                 if (m_curr_plater){
                     auto filament_volume_map = get_vector_from_string(value);
+                    // A per-hotend map holds each hotend's own flow type, so it keeps every concrete flow type, and only a
+                    // value that names none becomes Standard.
+                    const ConfigOption *map_mode   = m_curr_plater->config.option("filament_map_mode");
+                    const bool          per_hotend = map_mode != nullptr && map_mode->getInt() == fmmNozzleManual;
                     for (size_t idx = 0; idx < filament_volume_map.size(); ++idx) {
                         // Orca: retain the legacy import behaviour for existing types,
                         // but never downgrade TPU285 to an incompatible filament path.
@@ -4760,6 +4765,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     }
                     m_curr_plater->config.set_key_value("filament_volume_map", new ConfigOptionInts(filament_volume_map));
                 }
+            }
+            else if (key == FILAMENT_NOZZLE_MAP_ATTR) {
+                if (m_curr_plater)
+                    m_curr_plater->config.set_key_value("filament_nozzle_map", new ConfigOptionInts(get_vector_from_string(value)));
             }
             else if (key == GCODE_FILE_ATTR)
             {
@@ -8657,6 +8666,19 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                     for (int i = 0; i < volume_values.size(); ++i) {
                         stream << volume_values[i];
                         if (i != (volume_values.size() - 1))
+                            stream << " ";
+                    }
+                    stream << "\"/>\n";
+                }
+
+                // A per-hotend map names each filament's hotend; in the other modes the slicer writes this map.
+                ConfigOptionInts* filament_nozzle_maps_opt = plate_data->config.option<ConfigOptionInts>("filament_nozzle_map");
+                if (filament_map_mode_opt != nullptr && filament_map_mode_opt->getInt() == fmmNozzleManual && filament_nozzle_maps_opt != nullptr) {
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << FILAMENT_NOZZLE_MAP_ATTR << "\" " << VALUE_ATTR << "=\"";
+                    const std::vector<int>& nozzle_values = filament_nozzle_maps_opt->values;
+                    for (size_t i = 0; i < nozzle_values.size(); ++i) {
+                        stream << nozzle_values[i];
+                        if (i + 1 != nozzle_values.size())
                             stream << " ";
                     }
                     stream << "\"/>\n";

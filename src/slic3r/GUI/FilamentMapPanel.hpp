@@ -9,11 +9,13 @@
 #include <wx/event.h>
 #include <wx/panel.h>
 #include <map>
+#include <set>
 #include <optional>
 #include <vector>
 #include <string>
 #include <wx/timer.h>
 #include <wx/string.h>
+#include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 namespace Slic3r {
@@ -67,6 +69,46 @@ std::optional<NozzleShortage> manual_map_nozzle_shortage(const NozzleInventory& 
 // Fired by the manual panel's validation timer: the event int is 1 when the current manual
 // grouping is printable with the installed nozzles, 0 when some zone has no matching nozzle.
 wxDECLARE_EVENT(wxEVT_INVALID_MANUAL_MAP, wxCommandEvent);
+
+// The Custom page on a printer whose one tool takes hotends from a rack: a zone for each installed hotend. Each
+// filament's hotend is its index in the rack's nozzle list, as filament_nozzle_map stores it.
+class FilamentMapRackPanel : public wxPanel
+{
+public:
+    FilamentMapRackPanel(wxWindow                       *parent,
+                         const std::vector<std::string> &color,
+                         const std::vector<std::string> &type,
+                         const std::vector<int>         &filament_list,
+                         const std::vector<int>         &filament_nozzle_map,
+                         const std::vector<int>         &filament_volume_map,
+                         const RackHotends              &rack);
+
+    // Every filament prints on the one tool.
+    std::vector<int> GetFilamentMaps() const;
+    std::vector<int> GetFilamentNozzleMaps() const;
+    // The flow type of each filament's hotend.
+    std::vector<int> GetFilamentVolumeMaps() const;
+
+    bool Show(bool show = true) override;
+
+private:
+    // Whether a hotend is installed at this index of the nozzle list.
+    bool installed(int hotend) const;
+    // Whether the filament's preset has settings for the hotend's flow type, as slicing checks it.
+    bool prints_with(unsigned int filament, int hotend) const;
+    // Why the map cannot be sliced, empty when it can.
+    wxString MapError() const;
+    // Shows the map's error and tells the dialog, through wxEVT_INVALID_MANUAL_MAP, whether OK may close it.
+    void CheckMap();
+
+    RackHotends m_rack;
+    // The zone of each hotend in the rack, null for a position with no hotend.
+    std::vector<DragDropPanel *>              m_zones;
+    std::vector<int>                          m_filament_nozzle_map;
+    std::vector<int>                          m_filament_volume_map;
+    std::map<int, std::set<NozzleVolumeType>> m_unprintable_flow;
+    Label                                    *m_errors{nullptr};
+};
 
 class FilamentMapManualPanel : public wxPanel
 {
