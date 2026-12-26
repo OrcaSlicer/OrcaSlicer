@@ -8,6 +8,7 @@
 #include "../DeviceManager.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/AmsMappingPopup.hpp"
+#include <array>
 #include <string>
 #include <wx/anybutton.h>
 #include <wx/colour.h>
@@ -510,6 +511,7 @@ public:
     std::string  m_slot_id;
 
     int          m_can_index = 0;
+    bool         m_lite_top_row = true; // AMS Lite: in the top row of the grid, so its tube runs down to the road
     AMSModel     m_ams_model;
     AMSModelOriginType m_ext_type = { AMSModelOriginType::GENERIC_EXT };
 
@@ -811,7 +813,7 @@ public:
     void     UpdateInfo(AMSinfo info);
     void     create(wxWindow *parent);
     void     AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* sizer);
-    void     AddLiteCan(Caninfo caninfo, int canindex, wxGridSizer* sizer);
+    void     AddLiteCan(Caninfo caninfo, int canindex, bool top_row, wxGridSizer* sizer);
     void     SetDefSelectCan();
     void     SelectCan(std::string canid);
     void     PlayRridLoading(wxString canid);
@@ -873,6 +875,8 @@ private:
     AMSinfo         m_info;
     wxBoxSizer *    sizer_can = {nullptr};
     wxGridSizer*    sizer_can_extra = { nullptr };
+    // AMS Lite grid: can index at top-left, top-right, bottom-left, bottom-right
+    std::array<int, 4> m_lite_can_order{ { 0, 3, 1, 2 } };
     wxBoxSizer *    sizer_item = { nullptr };
     AMSExtImage*    m_ext_image = { nullptr };      //the ext image upon the ext ams
     AMSExtText* m_ext_text = { nullptr };       //the ext text upon the ext ams

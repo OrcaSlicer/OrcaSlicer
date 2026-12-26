@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -31,6 +32,7 @@
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/stream.hpp>
 #include <boost/asio/ssl/stream_base.hpp>
+#include <boost/beast/core/buffers_to_string.hpp>
 #include <boost/beast/core/error.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/core/stream_traits.hpp>
@@ -70,6 +72,7 @@
 #include "slic3r/Utils/CrealityPrint.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/SnapmakerPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "test_utils.hpp"
 
@@ -135,8 +138,30 @@ public:
     // Reads the entries of the lane_data database item.
     bool read_lanes(const nlohmann::json& entries)
     {
-        // The preset of a PLA lane that names none.
         PresetBundle bundle;
+        add_test_pla(bundle);
+        const bool has_lanes = parse_lane_data(lane_data(entries), &bundle.filaments, lanes, max_lane_index);
+        store_lane_extruders(lanes);
+        return has_lanes;
+    }
+    // Whether a lane_data answer, null for none, describes the printer's filament rather than the toolheads' own trays.
+    bool lanes_describe_filament(const nlohmann::json& answer)
+    {
+        PresetBundle bundle;
+        add_test_pla(bundle);
+        return lane_filament_trays(answer, &bundle.filaments, lanes, max_lane_index);
+    }
+    static nlohmann::json lane_data(const nlohmann::json& entries)
+    {
+        return {{"result", {{"namespace", "lane_data"}, {"key", nullptr}, {"value", entries}}}};
+    }
+    // The printer setting the sync writes for a printer with this many toolheads.
+    std::string lane_feeds(int toolhead_count) const { return lane_feeds_text(material_units(), toolhead_count); }
+
+private:
+    // The preset of a PLA lane that names none.
+    static void add_test_pla(PresetBundle& bundle)
+    {
         DynamicPrintConfig config = bundle.filaments.default_preset().config;
         config.set_key_value("filament_type", new ConfigOptionStrings({"PLA"}));
         Preset& pla       = bundle.filaments.load_preset("", "Test PLA", config, false);
@@ -144,14 +169,7 @@ public:
         pla.is_system     = true;
         pla.is_visible    = true;
         pla.is_compatible = true;
-
-        const bool has_lanes = parse_lane_data({{"result", {{"namespace", "lane_data"}, {"key", nullptr}, {"value", entries}}}}, &bundle.filaments,
-                                               lanes, max_lane_index);
-        store_lane_extruders(lanes);
-        return has_lanes;
     }
-    // The printer setting the sync writes for a printer with this many toolheads.
-    std::string lane_feeds(int toolhead_count) const { return lane_feeds_text(material_units(), toolhead_count); }
 };
 
 // A loaded lane as AFC writes it, without the fields the agent does not read.
@@ -299,6 +317,16 @@ public:
         return m_changed.wait_for(lock, 10s, [&] { return m_http_hung_up >= count; });
     }
 
+    // Waits for a message the agent sent over the websocket that contains `text`.
+    bool wait_for_ws_message(const std::string& text)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_changed.wait_for(lock, 10s, [&] {
+            return std::any_of(m_ws_messages.begin(), m_ws_messages.end(),
+                               [&](const std::string& message) { return message.find(text) != std::string::npos; });
+        });
+    }
+
     int close_frames()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -310,6 +338,46 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_disk_usage = std::move(disk_usage);
+    }
+
+    // The status the subscription answer reports.
+    void set_stream_status(nlohmann::json status)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_stream_status = std::move(status);
+    }
+
+    // The entries of the lane_data database item. Null, the default, answers 404, as a printer without AFC.
+    void set_lane_data(const nlohmann::json& entries)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_lane_data = entries;
+    }
+
+    // Leaves the lane_data requests unanswered until released.
+    void stall_lane_data()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_stall_lane_data = true;
+    }
+
+    // Answers the lane_data requests with a server error while set.
+    void fail_lane_data(bool fail)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_fail_lane_data = fail;
+    }
+
+    int lane_requests()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_lane_requests;
+    }
+
+    bool wait_for_lane_requests(int count)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_changed.wait_for(lock, 10s, [&] { return m_lane_requests >= count; });
     }
 
     // The answer to the status query made on connecting. Null, the default, leaves it unanswered.
@@ -451,10 +519,18 @@ private:
         for (int i = 0; i < requests && !ec; ++i) {
             beast::flat_buffer message;
             ws.read(message, ec);
+            if (!ec) {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_ws_messages.push_back(beast::buffers_to_string(message.data()));
+                m_changed.notify_all();
+            }
         }
         if (!ec && (m_behavior == Behavior::AnswersPings || m_behavior == Behavior::Chatters || m_behavior == Behavior::HangsUp)) {
-            const std::string status =
-                nlohmann::json{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"status", {{"print_stats", {{"state", "standby"}}}}}}}}.dump();
+            std::string status;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                status = nlohmann::json{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"status", m_stream_status}}}}.dump();
+            }
             ws.write(net::buffer(status), ec);
         }
         if (ec)
@@ -499,6 +575,21 @@ private:
             wait_for_release();
             return;
         }
+        if (request.target() == "/server/database/item?namespace=lane_data") {
+            bool stall = false;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                ++m_lane_requests;
+                stall = m_stall_lane_data;
+                m_changed.notify_all();
+            }
+            if (stall) {
+                wait_for_release();
+                beast::error_code ec;
+                beast::get_lowest_layer(stream).close(ec);
+                return;
+            }
+        }
         if (m_behavior == Behavior::StallsHttp) {
             wait_for_release();
             beast::error_code ec;
@@ -523,6 +614,14 @@ private:
             if (!m_initial_status.is_null()) {
                 response.result(http::status::ok);
                 response.body() = nlohmann::json{{"result", {{"status", m_initial_status}}}}.dump();
+            }
+        } else if (request.target() == "/server/database/item?namespace=lane_data") {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_fail_lane_data) {
+                response.result(http::status::internal_server_error);
+            } else if (!m_lane_data.is_null()) {
+                response.result(http::status::ok);
+                response.body() = LaneDataAgent::lane_data(m_lane_data).dump();
             }
         } else if (request.target() == "/info") {
             // CrealityPrint::upload probes /info before the transfer; a CFS-capable
@@ -592,6 +691,11 @@ private:
         });
         std::function<void()> read_next = [&] {
             ws.async_read(message, [&](beast::error_code ec, std::size_t) {
+                if (!ec) {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    m_ws_messages.push_back(beast::buffers_to_string(message.data()));
+                    m_changed.notify_all();
+                }
                 message.clear();
                 if (ec)
                     reading = false;
@@ -658,9 +762,15 @@ private:
     bool m_released     = false;
     nlohmann::json m_disk_usage = {{"total", 8e9}, {"used", 2e9}, {"free", 6e9}};
     nlohmann::json m_initial_status;
+    nlohmann::json m_stream_status = {{"print_stats", {{"state", "standby"}}}};
+    nlohmann::json m_lane_data;
+    bool m_stall_lane_data = false;
+    bool m_fail_lane_data  = false;
+    int m_lane_requests    = 0;
     std::string m_upload;
     std::string m_upload_reply = "{}";
     std::string m_script;
+    std::vector<std::string> m_ws_messages;
     std::string m_last_path;
     std::string m_last_auth;
     nlohmann::json m_print_start;
@@ -1806,6 +1916,221 @@ TEST_CASE("The Device tab switches the chamber LED with every channel, or the ch
     CHECK(printer.wait_for_script("SET_PIN PIN=caselight VALUE=1"));
     CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_PIN PIN=caselight VALUE=0"));
+}
+
+// Sends one JSON-RPC request over the status stream, the first time it is asked.
+class RequestAgent : public StreamAgent
+{
+public:
+    using StreamAgent::StreamAgent;
+
+protected:
+    std::vector<nlohmann::json> take_ws_requests() override
+    {
+        if (m_sent.exchange(true))
+            return {};
+        return {{{"method", "camera.start_monitor"}, {"params", {{"domain", "lan"}, {"interval", 0}}}}};
+    }
+
+private:
+    std::atomic<bool> m_sent{false};
+};
+
+TEST_CASE("The status stream sends an agent's requests to the printer", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    FakePrinter printer(Behavior::Chatters);
+    RequestAgent agent("");
+    agent.start_status_stream("printer", printer.base_url(), "");
+
+    // A JSON-RPC request; nlohmann::json writes the keys in order
+    CHECK(printer.wait_for_ws_message("\"jsonrpc\":\"2.0\",\"method\":\"camera.start_monitor\""));
+    printer.release();
+    agent.stop_status_stream();
+}
+
+TEST_CASE("The filament objects are read from the status stream once it reported them", "[MoonrakerPrinterAgent][Status]")
+{
+    const std::set<std::string> names = {"print_task_config", "filament_detect"};
+    const nlohmann::json        ptc   = {{"filament_type", {"PLA"}}};
+    // A printer without filament_detect needs only print_task_config
+    CHECK(MoonrakerPrinterAgent::pick_objects({{"print_task_config", ptc}}, {"print_task_config"}, names) ==
+          nlohmann::json{{"print_task_config", ptc}});
+    // Not reported yet: the caller asks the printer
+    CHECK(MoonrakerPrinterAgent::pick_objects({{"print_task_config", ptc}}, {"print_task_config", "filament_detect"}, names).is_null());
+    // The object list could not be read: what the subscription answer reported
+    CHECK(MoonrakerPrinterAgent::pick_objects({{"print_task_config", ptc}}, {}, names) == nlohmann::json{{"print_task_config", ptc}});
+    CHECK(MoonrakerPrinterAgent::pick_objects({{"print_stats", nlohmann::json::object()}}, {}, names).is_null());
+}
+
+// Reports the Snapmaker U1's filament objects, and counts its status stream connections.
+class FilamentAgent : public StreamAgent
+{
+public:
+    using StreamAgent::StreamAgent;
+    using MoonrakerPrinterAgent::cached_objects;
+    std::atomic<int> connections{0};
+
+    std::set<std::string> filament_objects() const override { return {"print_task_config", "filament_detect"}; }
+
+protected:
+    void on_status_stream_connected() override { ++connections; }
+};
+
+TEST_CASE("The status stream reads lane_data before the UI thread re-reads the trays", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    // The fake printer lists no objects, so the stream subscribes to its fallback objects
+    FakePrinter          printer(Behavior::AnswersPings);
+    const nlohmann::json ptc = {{"filament_exist", {true}}, {"filament_type", {"PLA"}}};
+    printer.set_stream_status({{"print_stats", {{"state", "standby"}}}, {"print_task_config", ptc}});
+    printer.set_lane_data({{"lane1", afc_lane("0", 0)}});
+
+    FilamentAgent agent("");
+    // What the printer had been asked when the UI task was queued, and from which thread
+    std::promise<std::pair<int, std::thread::id>> queued;
+    std::atomic<bool>                             first{true};
+    agent.set_queue_on_main_fn([&](std::function<void()>) {
+        if (first.exchange(false))
+            queued.set_value({printer.lane_requests(), std::this_thread::get_id()});
+    });
+    agent.start_status_stream("printer", printer.base_url(), "");
+
+    auto task = queued.get_future();
+    REQUIRE(task.wait_for(10s) == std::future_status::ready);
+    const auto [lane_requests, thread] = task.get();
+    CHECK(lane_requests == 1);
+    CHECK(thread != std::this_thread::get_id());
+    CHECK(printer.wait_for_ws_message("\"print_task_config\":null"));
+    CHECK(printer.wait_for_ws_message("\"filament_detect\":null"));
+    // The UI task reads the trays from the stream's copy, without the object list
+    CHECK(agent.cached_objects(agent.filament_objects()) == nlohmann::json{{"print_task_config", ptc}});
+
+    printer.release();
+    agent.stop_status_stream();
+}
+
+TEST_CASE("The status stream stops while it reads lane_data", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.set_stream_status({{"print_task_config", {{"filament_exist", {true}}}}});
+    printer.stall_lane_data();
+
+    FilamentAgent agent("");
+    agent.set_queue_on_main_fn([](std::function<void()>) {});
+    agent.start_status_stream("printer", printer.base_url(), "");
+    REQUIRE(printer.wait_for_lane_requests(1));
+
+    auto stopped = std::async(std::launch::async, [&] { agent.stop_status_stream(); });
+    CHECK(stopped.wait_for(3s) == std::future_status::ready);
+    printer.release();
+    stopped.wait();
+}
+
+TEST_CASE("The trays are left as they are until lane_data can be read", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    FakePrinter printer(Behavior::Chatters);
+    printer.set_stream_status({{"print_task_config", {{"filament_exist", {true}}}}});
+    printer.fail_lane_data(true);
+
+    FilamentAgent agent("");
+    agent.ws_timings.filament_retry = 50ms;
+    std::promise<void> queued;
+    std::atomic<int>   tasks{0};
+    agent.set_queue_on_main_fn([&](std::function<void()>) {
+        if (tasks++ == 0)
+            queued.set_value();
+    });
+    agent.start_status_stream("printer", printer.base_url(), "");
+
+    // The change is not lost: the read is tried again, and nothing reaches the UI thread meanwhile
+    REQUIRE(printer.wait_for_lane_requests(2));
+    CHECK(tasks.load() == 0);
+    // A printer without lane_data answers 404, which is an answer: the trays are re-read
+    printer.fail_lane_data(false);
+    CHECK(queued.get_future().wait_for(10s) == std::future_status::ready);
+
+    printer.release();
+    agent.stop_status_stream();
+}
+
+TEST_CASE("Lanes describe the printer's filament only while one holds filament", "[MoonrakerPrinterAgent][LaneData]")
+{
+    LaneDataAgent agent("");
+    // A U1 fed by AFC: its lanes, not the toolheads' own trays
+    CHECK(agent.lanes_describe_filament(LaneDataAgent::lane_data({{"lane1", afc_lane("0", 0)}, {"lane2", afc_lane("1", 1, "")}})));
+    CHECK(agent.lanes.size() == 2);
+    CHECK(agent.max_lane_index == 1);
+    // AFC with every lane empty, and the stock firmware without lane_data: the toolheads' own trays
+    CHECK_FALSE(agent.lanes_describe_filament(LaneDataAgent::lane_data({{"lane1", afc_lane("0", 0, "")}})));
+    CHECK_FALSE(agent.lanes_describe_filament(nullptr));
+}
+
+TEST_CASE("The status stream tells the agent of every connection", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    // The Snapmaker agent asks for the camera picture again on each, as after a printer restart or a switch to another U1
+    FakePrinter   printer(Behavior::HangsUp);
+    FilamentAgent agent("");
+    agent.ws_timings.reconnect_delay = 50ms;
+    agent.start_status_stream("printer", printer.base_url(), "");
+
+    CHECK(printer.wait_for_ready_connections(2));
+    CHECK(agent.connections.load() >= 2);
+    printer.release();
+    agent.stop_status_stream();
+}
+
+TEST_CASE("The Snapmaker agent keeps the stock camera picture current only while it is shown", "[SnapmakerPrinterAgent][Camera]")
+{
+    using clock = std::chrono::steady_clock;
+    const clock::time_point now = clock::now();
+    const clock::time_point never{};
+
+    // Shown just now and never asked: ask
+    CHECK(SnapmakerPrinterAgent::camera_request_due(now, now - 1s, never));
+    // Asked 20 s ago: not yet
+    CHECK_FALSE(SnapmakerPrinterAgent::camera_request_due(now, now - 1s, now - 20s));
+    // Asked 50 s ago: again, before the firmware stops renewing the picture
+    CHECK(SnapmakerPrinterAgent::camera_request_due(now, now - 1s, now - 50s));
+    // Not shown for a while: let it stop
+    CHECK_FALSE(SnapmakerPrinterAgent::camera_request_due(now, now - 30s, never));
+}
+
+TEST_CASE("The Snapmaker agent lists the Extended firmware's cameras, else the stock camera picture", "[SnapmakerPrinterAgent][Camera]")
+{
+    const std::string base = "http://192.0.2.10:7125";
+
+    // No webcam listed (stock firmware): the firmware's own camera picture
+    const std::string             stock_url = base + SnapmakerPrinterAgent::STOCK_CAMERA_PATH;
+    const std::vector<CameraInfo> stock     = SnapmakerPrinterAgent::with_stock_camera({}, stock_url);
+    REQUIRE(stock.size() == 1);
+    CHECK(stock[0].uid == SnapmakerPrinterAgent::STOCK_CAMERA_UID);
+    CHECK(stock[0].mode == CameraStreamMode::http_snapshot);
+    CHECK(stock[0].url == stock_url);
+
+    // USB cameras listed (Extended firmware): those, in their order, without the stock picture
+    const std::vector<CameraInfo> usb = {{"USB 1", "u1", CameraStreamMode::http, base + "/webcam/?action=stream", {}},
+                                         {"USB 2", "u2", CameraStreamMode::http, base + "/webcam2/?action=stream", {}}};
+    const std::vector<CameraInfo> listed = SnapmakerPrinterAgent::with_stock_camera(usb, stock_url);
+    REQUIRE(listed.size() == 2);
+    CHECK(listed[0].uid == "u1");
+    CHECK(listed[1].uid == "u2");
+}
+
+TEST_CASE("The Snapmaker agent switches the U1's cavity LED as the chamber light", "[SnapmakerPrinterAgent][Command]")
+{
+    CHECK(std::string(SnapmakerPrinterAgent::CHAMBER_LIGHT) == "led cavity_led");
+
+    FakePrinter  printer(Behavior::AnswersPings);
+    CommandAgent agent(printer, SnapmakerPrinterAgent::CHAMBER_LIGHT);
+    const nlohmann::json request = {{"system", {{"command", "ledctrl"}, {"led_node", "chamber_light"}, {"led_mode", "on"}}}};
+    CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_LED LED=cavity_led RED=1 GREEN=1 BLUE=1 WHITE=1"));
+
+    const nlohmann::json status = {{"led cavity_led", {{"color_data", {{0, 0, 0, 1}}}}}};
+    CHECK(MoonrakerPrinterAgent::build_print_payload(status, {}, true, SnapmakerPrinterAgent::CHAMBER_LIGHT)
+              .at("print")
+              .at("lights_report")
+              .at(0)
+              .at("mode") == "on");
 }
 
 TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",

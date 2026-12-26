@@ -1,5 +1,4 @@
 #include "SnapmakerPrinterAgent.hpp"
-#include "Http.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
@@ -7,6 +6,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 
 #include "nlohmann/json.hpp"
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 #include <vector>
 #include <string>
@@ -15,7 +15,9 @@
 #include <utility>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
+#include <functional>
 
 namespace Slic3r {
 
@@ -233,6 +235,54 @@ AgentInfo SnapmakerPrinterAgent::get_agent_info_static()
     return AgentInfo{SNAPMAKER_PRINTER_AGENT_ID, "Snapmaker", SNAPMAKER_AGENT_VERSION, "Snapmaker printer agent"};
 }
 
+std::vector<CameraInfo> SnapmakerPrinterAgent::fetch_cameras(const std::string&           base_url,
+                                                             const std::string&           api_key,
+                                                             const std::function<bool()>& cancelled) const
+{
+    return with_stock_camera(MoonrakerPrinterAgent::fetch_cameras(base_url, api_key, cancelled), join_url(base_url, STOCK_CAMERA_PATH));
+}
+
+std::vector<CameraInfo> SnapmakerPrinterAgent::with_stock_camera(std::vector<CameraInfo> listed, const std::string& stock_url)
+{
+    if (listed.empty()) {
+        listed.push_back({"Camera", STOCK_CAMERA_UID, CameraStreamMode::http_snapshot, stock_url, {}});
+    }
+    return listed;
+}
+
+std::string SnapmakerPrinterAgent::get_camera_url() const
+{
+    // The Device tab asks for the URL on every update while it shows the printer
+    m_camera_watched = std::chrono::steady_clock::now().time_since_epoch().count();
+    return MoonrakerPrinterAgent::get_camera_url();
+}
+
+bool SnapmakerPrinterAgent::camera_request_due(std::chrono::steady_clock::time_point now,
+                                               std::chrono::steady_clock::time_point last_watched,
+                                               std::chrono::steady_clock::time_point last_request)
+{
+    // The firmware stops renewing the picture about a minute after the last request
+    constexpr std::chrono::seconds watching{10};
+    constexpr std::chrono::seconds keepalive{50};
+    return now - last_watched <= watching && (last_request == std::chrono::steady_clock::time_point{} || now - last_request >= keepalive);
+}
+
+std::vector<nlohmann::json> SnapmakerPrinterAgent::take_ws_requests()
+{
+    if (get_camera_stream_mode() != CameraStreamMode::http_snapshot ||
+        !boost::algorithm::ends_with(MoonrakerPrinterAgent::get_camera_url(), STOCK_CAMERA_PATH)) {
+        return {};
+    }
+    const auto now     = std::chrono::steady_clock::now();
+    const auto watched = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(m_camera_watched.load()));
+    if (!camera_request_due(now, watched, m_camera_requested)) {
+        return {};
+    }
+    m_camera_requested = now;
+    // Registered for websocket clients only, not over HTTP
+    return {{{"method", "camera.start_monitor"}, {"params", {{"domain", "lan"}, {"interval", 0}}}}};
+}
+
 std::string SnapmakerPrinterAgent::combine_filament_type(const std::string& type, const std::string& sub_type)
 {
     const std::string base = trim_and_upper(type);
@@ -258,55 +308,54 @@ std::string SnapmakerPrinterAgent::combine_filament_type(const std::string& type
     return base;
 }
 
-bool SnapmakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
+bool SnapmakerPrinterAgent::fetch_filament_info(std::string /*dev_id*/, FilamentSyncMode /*sync_mode*/)
 {
     // A printer fed by AFC lists its lanes in lane_data. With no filament in them, the stock status below may still
     // know the spool of each toolhead.
-    if (fetch_lane_filament_info())
+    nlohmann::json lane_data;
+    fetch_lane_data(device_info.base_url, device_info.api_key, {}, lane_data);
+    if (apply_lane_filament_info(lane_data))
         return true;
 
-    std::string url = join_url(device_info.base_url, "/printer/objects/query?print_task_config&filament_detect");
-
-    std::string response_body;
-    bool        success = false;
-    std::string http_error;
-
-    auto http = Http::get(url);
-    if (!device_info.api_key.empty()) {
-        http.header("X-Api-Key", device_info.api_key);
+    // The status stream's copy once it has reported the trays, else the printer's answer
+    nlohmann::json status = cached_objects(filament_objects());
+    if (status.is_null()) {
+        nlohmann::json json;
+        std::string    error;
+        if (!get_json(join_url(device_info.base_url, "/printer/objects/query?print_task_config&filament_detect"), device_info.api_key, {},
+                      json, error)) {
+            BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: HTTP request failed: " << error;
+            return false;
+        }
+        if (!json.contains("result") || !json["result"].contains("status")) {
+            BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: Invalid JSON response";
+            return false;
+        }
+        status = std::move(json["result"]["status"]);
     }
-    http.timeout_connect(5)
-        .timeout_max(10)
-        .on_complete([&](std::string body, unsigned status) {
-            if (status == 200) {
-                response_body = body;
-                success       = true;
-            } else {
-                http_error = "HTTP error: " + std::to_string(status);
-            }
-        })
-        .on_error([&](std::string body, std::string err, unsigned status) {
-            http_error = err;
-            if (status > 0) {
-                http_error += " (HTTP " + std::to_string(status) + ")";
-            }
-        })
-        .perform_sync();
+    return apply_filament_status(status);
+}
 
-    if (!success) {
-        BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: HTTP request failed: " << http_error;
-        return false;
-    }
+void SnapmakerPrinterAgent::refresh_filament_info(const nlohmann::json& lane_data)
+{
+    if (apply_lane_filament_info(lane_data))
+        return;
+    // Called once the status stream reported the trays
+    if (const nlohmann::json status = cached_objects(filament_objects()); !status.is_null())
+        apply_filament_status(status);
+}
 
-    auto json = nlohmann::json::parse(response_body, nullptr, false, true);
-    if (json.is_discarded() || !json.contains("result") || !json["result"].contains("status")) {
-        BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: Invalid JSON response";
-        return false;
-    }
+void SnapmakerPrinterAgent::on_status_stream_connected()
+{
+    // A restarted printer, or another U1 on the same agent, has not been asked for the camera picture yet
+    m_camera_requested = {};
+}
 
+bool SnapmakerPrinterAgent::apply_filament_status(const nlohmann::json& status)
+{
     auto*                    bundle = GUI::wxGetApp().preset_bundle;
     std::vector<AmsTrayData> trays;
-    if (!parse_filament_status(json["result"]["status"], bundle ? &bundle->filaments : nullptr, trays))
+    if (!parse_filament_status(status, bundle ? &bundle->filaments : nullptr, trays))
         return false;
 
     build_ams_payload(1, static_cast<int>(trays.size()) - 1, trays);
