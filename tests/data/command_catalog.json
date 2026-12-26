@@ -5198,7 +5198,7 @@
       "type": "integer"
      },
      "remove": {
-      "description": "Codes to remove, by layer or z.",
+      "description": "Layers to remove every code from, by layer or z.",
       "items": {
        "additionalProperties": false,
        "properties": {
