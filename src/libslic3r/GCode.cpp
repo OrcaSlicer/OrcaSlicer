@@ -8924,13 +8924,14 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
-// Bambu Studio's mark, in ExtrusionPath::overhang_degree, for a fully overhanging wall that is not a straight line.
+// The mark in ExtrusionPath::overhang_degree for a fully overhanging wall that is not a straight line. Nothing else
+// sets overhang_degree, so any value other than its default of 0 works.
 static constexpr double FULLY_OVERHANGING_CURVE = 5.;
 
-// Marks the fully overhanging walls that overhang_totally_speed applies to, as Bambu Studio's detect_bridge_wall(): an
-// overhang that is not a straight line. Touching overhang walls are one overhang, as the seam and the start of an
-// Arachne loop cut an overhang in two, and either half can be straight. A loop that overhangs all the way round is
-// never straight.
+// Marks the fully overhanging walls that overhang_totally_speed applies to: an overhang that is not a straight line.
+// A straight one is the edge of a bridge, held at both ends like the bridge, so it keeps the bridge speed. Touching
+// overhang walls are one overhang, as the seam and the start of an Arachne loop cut an overhang in two, and either half
+// can be straight. A loop that overhangs all the way round is never straight.
 static void mark_fully_overhanging_curves(ExtrusionPaths &paths, bool closed)
 {
     const size_t count = paths.size();
@@ -10103,11 +10104,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         return ref_speed;
     };
 
-    // overhang_totally_speed, as Bambu Studio: a fully overhanging wall that is not a straight line prints at this
-    // speed instead of the bridge speed. A straight one is the edge of a bridge and keeps the bridge speed.
-    // 0 keeps the bridge speed for both. Like the other overhang speeds, it is at most their reference wall speed, and
-    // with Slow down for curled perimeters at most the 75-100% overhang speed, so these walls don't print faster than
-    // the overhang before them.
+    // overhang_totally_speed: a fully overhanging wall that is not a straight line prints at this speed instead of the
+    // bridge speed, because nothing holds it up and it curls at bridge speed (#16577). A straight one is the edge of a
+    // bridge and keeps the bridge speed. 0 leaves both at the speed they get without this setting. Like the other
+    // overhang speeds, it is at most their reference wall speed, and with Slow down for curled perimeters at most the
+    // 75-100% overhang speed, so these walls don't print faster than the overhang before them.
     bool use_overhang_totally_speed = false;
     if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE &&
         NOZZLE_CONFIG(enable_overhang_speed)) {
