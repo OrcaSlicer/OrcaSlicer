@@ -13,6 +13,8 @@
 #include <pybind11/pybind11.h>
 
 #include "slic3r/plugin/PythonPluginInterface.hpp"
+#include "slic3r/plugin/host/PluginHostUi.hpp"
+#include "slic3r/plugin/host/PluginPages.hpp"
 #include <string>
 #include <utility>
 
@@ -49,7 +51,12 @@ void PagesPluginCapability::RegisterBindings(pybind11::module_& module)
             [](PagesPluginCapability& capability, py::object data) {
                 capability.post_message(py_to_json(data).dump());
             },
-            py::arg("data"), "Send a JSON-compatible value to the page's window.orca.onMessage handlers.");
+            py::arg("data"), "Send a JSON-compatible value to the page's window.orca.onMessage handlers.")
+        .def_property_readonly("page_id", &PagesPluginCapability::page_id,
+                               "This page's tab id, \"plugin.<plugin_key>.<page name>\", for orca.host.ui.show_page().")
+        .def("show_page", &PagesPluginCapability::show_page,
+             "Bring this page's tab to the front: orca.host.ui.show_page(self.page_id). Returns at once and may be\n"
+             "called from any thread. Nothing happens while the page is disabled.");
 }
 
 void PagesPluginCapability::post_message(std::string message)
@@ -63,6 +70,10 @@ void PagesPluginCapability::post_message(std::string message)
     if (sender)
         sender(message);
 }
+
+std::string PagesPluginCapability::page_id() const { return PluginPages::page_tab_id(identity()).utf8_string(); }
+
+void PagesPluginCapability::show_page() { PluginHostUi::show_page(page_id()); }
 
 void PagesPluginCapability::set_message_sender(std::function<void(const std::string&)> sender)
 {

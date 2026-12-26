@@ -67,6 +67,11 @@ public:
     void relayout();
 
     void select_page(const PluginCapabilityId& id);
+    // Selects the plugin page whose tab id is `tab_id`; false when no such page is open.
+    bool select_page(const wxString& tab_id);
+
+    // The tab id of a plugin page, "plugin.<plugin_key>.<page name>".
+    static wxString page_tab_id(const PluginCapabilityId& id);
 
 private:
     std::shared_ptr<PagesPluginCapability> get_pages_cap(const PluginCapabilityId& id, bool is_enabled) const;
@@ -74,7 +79,6 @@ private:
     void remove_page(const PluginCapabilityId& id);
 
     void show_overflow_menu();
-    static wxString page_tab_id(const PluginCapabilityId& id);
 
     struct Page
     {
