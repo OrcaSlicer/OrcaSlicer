@@ -246,6 +246,15 @@ TEST_CASE("Run Script toggles from anywhere with Ctrl+Shift+T", "[Shortcuts]")
     CHECK(shortcut_section(Shortcut::ToggleRunScript) == ShortcutSection::Application);
 }
 
+TEST_CASE("Paste in Place binds Ctrl+Shift+V in Plater and ObjectList", "[Shortcuts]")
+{
+    const ShortcutInfo& info = shortcut_info(Shortcut::PasteInPlace);
+    CHECK(std::string(info.key) == "paste_in_place");
+    CHECK(info.contexts == (context_bit(ShortcutContext::Plater) | context_bit(ShortcutContext::ObjectList)));
+    CHECK(info.default_chord == KeyChord{'V', wxMOD_CONTROL | wxMOD_SHIFT});
+    CHECK(shortcut_section(Shortcut::PasteInPlace) == ShortcutSection::Editing);
+}
+
 TEST_CASE("Default bindings never collide inside a context", "[Shortcuts]")
 {
     ShortcutRegistry registry;

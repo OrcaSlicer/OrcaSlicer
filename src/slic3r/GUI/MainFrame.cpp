@@ -165,6 +165,7 @@
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/KeyChord.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
+#include "slic3r/GUI/Selection.hpp"
 #include "slic3r/GUI/Tabbook.hpp"
 #include "slic3r/GUI/Widgets/SideButton.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
@@ -3469,6 +3470,9 @@ void MainFrame::init_menubar_as_editor()
         append_shortcut_item(editMenu, Shortcut::Paste, true, _L("Paste"),
             _L("Paste clipboard"), [this](wxCommandEvent&) { if (!editor_clipboard('v')) m_plater->paste_from_clipboard(); },
             "menu_paste", nullptr, [this](){return focused_code_editor() != nullptr || m_plater->can_paste_from_clipboard(); }, this);
+        append_shortcut_item(editMenu, Shortcut::PasteInPlace, true, _L("Paste in Place"),
+            _L("Paste clipboard at original position"), [this](wxCommandEvent&) { m_plater->paste_from_clipboard(Selection::PasteObjectMode::InPlace); },
+            "menu_paste", nullptr, [this](){return m_plater->can_paste_from_clipboard(); }, this);
         // BBS Delete selected
         append_shortcut_item(editMenu, Shortcut::DeleteSelected, true, _L("Delete Selected"),
             _L("Deletes the current selection"),[this](wxCommandEvent&) { m_plater->remove_selected(); },
@@ -3578,6 +3582,18 @@ void MainFrame::init_menubar_as_editor()
                 if (!editor_clipboard('v'))
                     m_plater->paste_from_clipboard(); },
             "", nullptr, [this](){return focused_code_editor() != nullptr || m_plater->can_paste_from_clipboard(); }, this);
+        append_shortcut_item(editMenu, Shortcut::PasteInPlace, false, _L("Paste in Place"),
+            _L("Paste clipboard at original position"), [this, handle_key_event](wxCommandEvent&) {
+                wxKeyEvent e;
+                e.SetEventType(wxEVT_KEY_DOWN);
+                e.SetControlDown(true);
+                e.SetShiftDown(true);
+                e.m_keyCode = 'V';
+                if (handle_key_event(e)) {
+                    return;
+                }
+                m_plater->paste_from_clipboard(Selection::PasteObjectMode::InPlace); },
+            "", nullptr, [this](){return m_plater->can_paste_from_clipboard(); }, this);
 #if 0
         // BBS Delete selected
         append_shortcut_item(editMenu, Shortcut::DeleteSelected, true, _L("Delete Selected"),

@@ -2,6 +2,7 @@
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -9,6 +10,7 @@
 #include "libnest2d/common.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <boost/log/trivial.hpp>
 #include "libslic3r/BoundingBox.hpp"
 #include <cstddef>
@@ -36,6 +38,29 @@
 
 namespace Slic3r {
 namespace GUI {
+
+namespace {
+
+// Conservatively simplify high-vertex convex hulls so libnest2d NFP packing stays fast on
+// complex/curved meshes while guaranteeing the simplified polygon encloses the original.
+void simplify_convex_arrange_poly(ExPolygon &poly)
+{
+    constexpr size_t max_vertices = 32;
+    if (poly.contour.size() <= max_vertices)
+        return;
+
+    constexpr double tol_mm = 0.1;
+    const double tol = scaled<double>(tol_mm);
+    const Polygons simplified = poly.contour.simplify(tol);
+    if (simplified.empty() || simplified.front().size() >= poly.contour.size())
+        return;
+
+    const Polygons expanded = offset(simplified, float(tol), jtMiter);
+    if (!expanded.empty())
+        poly.contour = Geometry::convex_hull(expanded);
+}
+
+} // namespace
 
 //BBS: add partplate related logic
 void FillBedJob::prepare()
@@ -187,10 +212,15 @@ void FillBedJob::prepare()
                                         }) / sc;
 
     double fixed_area = unsel_area + m_selected.size() * poly_area;
-    double bed_area   = Polygon{m_bedpts}.area() / sc;
+    // Grow the bed by half the object spacing when estimating capacity because perimeter items
+    // do not need spacing outside the bed edges (matching Arrange's rectangular bed growth).
+    const Polygons grown_bed = params.min_obj_distance > 0
+        ? offset(Polygon{m_bedpts}, float(params.min_obj_distance) / 2.f, jtMiter)
+        : Polygons{Polygon{m_bedpts}};
+    const double bed_area = (grown_bed.empty() ? Polygon{m_bedpts}.area() : grown_bed.front().area()) / sc;
 
-    // This is the maximum number of items, the real number will always be close but less.
-    int needed_items = (bed_area - fixed_area) / poly_area;
+    // Upper bound on how many additional copies can fit on the plate.
+    const int needed_items = std::max(0, static_cast<int>(std::ceil((bed_area - fixed_area) / poly_area)));
 
     //int sel_id = m_plater->get_selection().get_instance_idx();
     // if the selection is not a single instance, choose the first as template
@@ -293,44 +323,69 @@ void FillBedJob::process(Ctl &ctl)
             occupied_boxes.emplace_back(unscale(bbox.min), unscale(bbox.max));
         }
 
-        // Fill the remaining space without disturbing instances which are
-        // already placed. Besides matching the meaning of "Fill bed", this
-        // also prevents candidates rejected by the grid from remaining under
-        // newly placed copies at their old positions.
-        const Vec3d plate_origin = partplate_list.get_curr_plate()->get_origin();
-        for (const ArrangePolygon &existing : m_selected) {
-            if (existing.priority == 0 || existing.bed_idx != 0)
-                continue;
+        // Account for Z rotation and any offset between the mesh origin and the polygon's bbox center
+        // so placed copies sit accurately inside each grid cell and never overhang plate edges.
+        const double template_rotation = m_selected.front().rotation;
+        Polygon rotated_contour        = m_selected.front().poly.contour;
+        rotated_contour.rotate(template_rotation);
+        const BoundingBox poly_bb = get_extents(rotated_contour);
+        const Vec2d object_size   = unscale(poly_bb.size());
+        const Vec2crd poly_center = poly_bb.center();
+        const double spacing      = 2.0 * unscaled<double>(std::max<coord_t>(0, m_selected.front().inflation));
+        const Vec2d bed_margin(std::max(0.f, params.bed_shrink_x), std::max(0.f, params.bed_shrink_y));
+        const bool has_conditional_exclusions = has_bed_exclusion_regions(m_unselected);
+        const std::vector<Vec2d> empty_cells =
+            Plater::get_empty_cells(object_size, spacing, occupied_boxes, !has_conditional_exclusions, bed_margin);
 
-            BoundingBox bbox = get_extents(existing.transformed_poly());
-            bbox.offset(std::max<coord_t>(0, existing.inflation));
-            BoundingBoxf local_box(unscale(bbox.min), unscale(bbox.max));
-            local_box.translate(Vec2d(-plate_origin.x(), -plate_origin.y()));
-            occupied_boxes.emplace_back(std::move(local_box));
+        // Rearrange existing instances of the selected object onto the grid too (matching the <= 100
+        // arranger path) so an off-grid existing instance does not block 3-4 neighboring grid cells.
+        const size_t existing_count = static_cast<size_t>(std::count_if(
+            m_selected.begin(), m_selected.end(), [](const ArrangePolygon &item) { return item.priority != 0; }));
+        const bool place_existing_on_grid = empty_cells.size() >= existing_count;
+
+        if (place_existing_on_grid && empty_cells.size() > m_selected.size() && !m_selected.empty() && m_selected.back().priority == 0) {
+            const ArrangePolygon template_copy = m_selected.back();
+            m_selected.resize(empty_cells.size(), template_copy);
         }
 
-        const Vec2f step = unscaled<float>(get_extents(m_selected.front().poly).size()) +
-                           Vec2f(m_selected.front().brim_width, m_selected.front().brim_width);
-        const bool has_conditional_exclusions = has_bed_exclusion_regions(m_unselected);
-        const std::vector<Vec2f> empty_cells =
-            Plater::get_empty_cells(step, occupied_boxes, !has_conditional_exclusions);
-
         size_t cell_index = 0;
-        for (ArrangePolygon &item : m_selected) {
-            if (item.priority != 0)
-                continue;
-
-            if (cell_index < empty_cells.size()) {
-                item.translation = scaled<coord_t>(empty_cells[cell_index++]);
-                item.bed_idx = 0;
-                // numbers the copy in its object name
-                item.itemid = static_cast<int>(cell_index);
-            } else {
-                item.bed_idx = arrangement::UNARRANGED;
+        if (place_existing_on_grid) {
+            for (ArrangePolygon &item : m_selected) {
+                if (item.priority == 0)
+                    continue;
+                item.rotation    = template_rotation;
+                item.translation = scaled<coord_t>(empty_cells[cell_index++]) - poly_center;
+                item.bed_idx     = 0;
+            }
+            for (ArrangePolygon &item : m_selected) {
+                if (item.priority != 0)
+                    continue;
+                if (cell_index < empty_cells.size()) {
+                    item.rotation    = template_rotation;
+                    item.translation = scaled<coord_t>(empty_cells[cell_index++]) - poly_center;
+                    item.bed_idx     = 0;
+                    // numbers the copy in its object name
+                    item.itemid = static_cast<int>(cell_index);
+                } else {
+                    item.bed_idx = arrangement::UNARRANGED;
+                }
+            }
+        } else {
+            for (ArrangePolygon &item : m_selected) {
+                if (item.priority == 0)
+                    item.bed_idx = arrangement::UNARRANGED;
             }
         }
 
     } else {
+        ExPolygon simplified_template = m_selected.front().poly;
+        simplify_convex_arrange_poly(simplified_template);
+        for (ArrangePolygon &item : m_selected) {
+            if (item.priority == 0)
+                item.poly = simplified_template;
+            else
+                simplify_convex_arrange_poly(item.poly);
+        }
         arrangement::arrange(m_selected, m_unselected, m_bedpts, params);
     }
 
@@ -397,6 +452,7 @@ void FillBedJob::finalize(bool canceled, std::exception_ptr &eptr)
             obj_list->update_printable_state(i, 0);
         }
 
+        bool scene_updated = false;
         if (m_instances && model_object->instances.size() > inst_cnt) {
             const size_t new_instance_count = model_object->instances.size() - inst_cnt;
             // Register the copies with the plate they land on, which is what plate lookups and
@@ -409,6 +465,7 @@ void FillBedJob::finalize(bool canceled, std::exception_ptr &eptr)
             // Match the normal add-instance flow: update the scene before the
             // object tree starts referring to the newly created instances.
             m_plater->update();
+            scene_updated = true;
             // A single-instance object has no instance children in the object
             // tree yet, so the first refresh must add the original as well.
             obj_list->increase_object_instances(
@@ -428,7 +485,8 @@ void FillBedJob::finalize(bool canceled, std::exception_ptr &eptr)
         // FillBedJob has already computed and validated the final positions.
         // The instance tree is synchronized above, so rerunning the general
         // arranger here would only risk discarding a valid fill result.
-        m_plater->update();
+        if (!scene_updated)
+            m_plater->update();
 
         {
             Slic3r::LifecycleEventContext ctx;

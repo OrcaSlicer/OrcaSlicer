@@ -916,7 +916,7 @@ public:
     void cut_selection_to_clipboard();
 
     void copy_selection_to_clipboard();
-    void paste_from_clipboard();
+    void paste_from_clipboard(Selection::PasteObjectMode mode = Selection::PasteObjectMode::Normal);
     //BBS: add clone logic
     void clone_selection();
     void center_selection();
@@ -935,9 +935,35 @@ public:
     void split_volume();
     void optimize_rotation();
     // find all empty cells on the plate and won't overlap with exclusion areas
-    static std::vector<Vec2f> get_empty_cells(const Vec2f step,
+    static std::vector<Vec2d> get_empty_cells(const Vec2d &object_size,
+                                              double spacing = 0.0,
                                               const std::vector<BoundingBoxf> &local_exclude_boxes = {},
-                                              bool include_plate_exclude_areas = true);
+                                              bool include_plate_exclude_areas = true,
+                                              const Vec2d &bed_margin = Vec2d::Zero());
+
+    enum class PlacementFallback { StartPoint, Diagonal };
+
+    struct PlacementRequest
+    {
+        Vec2d                             start_point        = Vec2d::Zero();
+        Vec2d                             object_size        = Vec2d::Zero();
+        PartPlate*                        target_plate       = nullptr;
+        size_t                            count              = 1;
+        bool                              allow_off_plate    = false;
+        PlacementFallback                 fallback           = PlacementFallback::StartPoint;
+        std::optional<Vec2d>              fallback_origin    = std::nullopt;
+        std::function<int()>              next_fallback_step = nullptr;
+        std::vector<const ModelInstance*> excluded_instances = {};
+        std::vector<BoundingBoxf>         footprints         = {};
+    };
+
+    // Compute `count` 2D placement center positions near start_point (on target_plate, or off-plate when
+    // target_plate is null and allow_off_plate is true), filling any remaining slots via req.fallback.
+    std::vector<Vec2d> compute_placement_positions(const PlacementRequest &req) const;
+    // Place an instance at the nearest empty cell on the current plate (falling back to plate center).
+    void place_instance_on_current_plate(ModelInstance *instance,
+                                         double z_offset,
+                                         const std::vector<const ModelInstance*> &excluded_instances = {});
 
     //BBS:
     void fill_color(int extruder_id);
