@@ -240,6 +240,8 @@ public:
     int   GetSlotCount() const;
     // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
     int   GetTrayId(int slot_id) const;
+    // The sidebar keeps four entries per ordinary AMS, but rack units can have more than four slots.
+    int   GetSidebarTrayId(int slot_id) const { return IsRackAms() ? GetTrayId(slot_id) : std::stoi(m_ams_id) * 4 + slot_id; }
     DevAmsTray* GetTray(const std::string& tray_id) const;
     const std::map<std::string, DevAmsTray*>& GetTrays() const { return m_trays; }
 
@@ -403,6 +405,7 @@ public:
     std::map<int, DevAmsSlotId> GetTrayIndexMap();
     // reverse of GetTrayIndexMap (as Bambu Studio): rack AMS slots give 28+slot / 37+slot; -1 when not found
     int GetTrayIdByAmsSlotId(int ams_id, int slot_id);
+    int GetCalibrationTrayId(int ams_id, int slot_id);
 
     // extruder
     int  GetExtruderIdByAmsId(const std::string& ams_id) const;

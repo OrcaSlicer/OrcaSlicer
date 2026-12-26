@@ -6301,7 +6301,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         int extruder = 0x10000; // Main (first) extruder at right
         for (auto & vt_tray : obj->vt_slot) {
             filament_ams_list.emplace(extruder + stoi(vt_tray.id), build_tray_config(vt_tray, "Ext",vt_tray.id, "0"));//254 or 255
-            if (!obj->GetNozzleSystem()->IsRackOnSoleExtruder())
+            if (obj->is_multi_extruders())
                 extruder = 0;
         }
     }
@@ -6325,10 +6325,9 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         for (auto tray : ams.second->GetTrays()) {
             int  slot_id = std::stoi(tray.first);
             // A four-slot stride overlaps adjacent rack units. Use their reported tray addresses.
-            const bool rack = ams.second->IsRackAms();
-            const int index = rack ? ams.second->GetTrayId(slot_id) : ams_id * 4 + slot_id;
-            const auto name = rack ? into_u8(ams.second->GetDisplayName()) + "-" + std::to_string(slot_id + 1)
-                                   : get_ams_name(ams_id, slot_id);
+            const int index = ams.second->GetSidebarTrayId(slot_id);
+            const auto name = ams.second->IsRackAms() ? into_u8(wxGetApp().transition_tridid(index, obj))
+                                                      : get_ams_name(ams_id, slot_id);
             filament_ams_list.emplace(extruder + index, build_tray_config(*tray.second, name, ams.first, tray.first));
         }
     }
