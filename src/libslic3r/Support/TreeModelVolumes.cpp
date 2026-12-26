@@ -12,10 +12,13 @@
 #include "TreeSupportCommon.hpp"
 #include "BeltFloorContext.hpp"
 
+#include "../BoundingBox.hpp"
 #include "../BuildVolume.hpp"
 #include "../ClipperUtils.hpp"
+#include "../Flow.hpp"
 #include "../Layer.hpp"
 #include "../Point.hpp"
+#include "../Polyline.hpp"
 #include "../Print.hpp"
 #include "../Utils.hpp"
 #include "../format.hpp"
@@ -49,6 +52,39 @@ using namespace std::literals;
 // or warning
 // had to use a define because the macro processing inside macro BOOST_LOG_TRIVIAL()
 #define error_level_not_in_cache debug
+
+NarrowIslands narrow_islands(const Layer &layer, float width)
+{
+    bool walls = true;
+    for (const LayerRegion *region : layer.regions()) {
+        // A layer holds every region of the object, whether it has any of it or not.
+        if (region->slices.empty())
+            continue;
+        width = std::max(width, float(region->flow(frExternalPerimeter).scaled_width()));
+        walls &= region->region().config().wall_loops.value > 0;
+    }
+    NarrowIslands out;
+    Polylines     paths;
+    for (const ExPolygon &island : layer.lslices) {
+        // An island narrower all over is about half its outline times the width large at most: one twice that is wider.
+        double outline = island.contour.length();
+        for (const Polygon &hole : island.holes)
+            outline += hole.length();
+        if (island.area() > double(width) * outline || ! offset_ex(island, -0.5f * width).empty())
+            continue;
+        if (walls && paths.empty())
+            for (const LayerRegion *region : layer.regions()) {
+                region->perimeters.collect_polylines(paths);
+                region->thin_fills.collect_polylines(paths);
+            }
+        const auto passes = [&island, box = get_extents(island)](const Polyline &path) {
+            return path.bounding_box().overlap(box) && ! intersection_pl(path, island).empty();
+        };
+        const bool printed = ! walls || std::any_of(paths.begin(), paths.end(), passes);
+        (printed ? out.printed : out.left_out).push_back(island);
+    }
+    return out;
+}
 
 //FIXME Machine border is currently ignored.
 static Polygons calculateMachineBorderCollision(Polygon machine_border)
@@ -141,8 +177,14 @@ TreeModelVolumes::TreeModelVolumes(
         outlines.assign(num_layers, Polygons{});
         tbb::parallel_for(tbb::blocked_range<size_t>(num_raft_layers, num_layers, std::min<size_t>(1, std::max<size_t>(16, num_layers / (8 * tbb::this_task_arena::max_concurrency())))),
             [&](const tbb::blocked_range<size_t> &range) {
-            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx)
-                outlines[layer_idx] = polygons_simplify(to_polygons(print_object.get_layer(layer_idx - num_raft_layers)->lslices), mesh_settings.resolution);
+            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+                const Layer &layer = *print_object.get_layer(layer_idx - num_raft_layers);
+                // The support keeps no gap from what does not print: it would keep out from under the first line of a
+                // sharp edge, and leave it bare.
+                const ExPolygons left_out = narrow_islands(layer).left_out;
+                outlines[layer_idx] = polygons_simplify(left_out.empty() ? to_polygons(layer.lslices) :
+                    diff(layer.lslices, left_out), mesh_settings.resolution);
+            }
         });
 
         // Belt floor: pre-compute belt surface polygon per-layer for clipping.
@@ -476,8 +518,12 @@ void TreeModelVolumes::calculateCollision(const coord_t radius, const LayerIndex
         [this](size_t i, size_t j) { return m_layer_outlines[i].second.size() < m_layer_outlines[j].second.size(); });
 
     // Layer range for which the collisions will be calculated.
+    // Another thread may have calculated past the requested layer since the cache miss of the caller.
+    const LayerIndex first_layer = m_collision_cache.getMaxCalculatedLayer(radius) + 1;
+    if (first_layer > max_layer_idx + 1)
+        return;
     LayerPolygonCache           data;
-    data.allocate(m_collision_cache.getMaxCalculatedLayer(radius) + 1, max_layer_idx + 1);
+    data.allocate(first_layer, max_layer_idx + 1);
 
     const bool                  calculate_placable = m_support_rests_on_model && radius == 0;
     LayerPolygonCache           data_placeable;
@@ -489,8 +535,8 @@ void TreeModelVolumes::calculateCollision(const coord_t radius, const LayerIndex
         if (const std::vector<Polygons> &outlines = m_layer_outlines[outline_idx].second; ! outlines.empty()) {
             const TreeSupportMeshGroupSettings  &settings = m_layer_outlines[outline_idx].first;
             const coord_t       layer_height              = settings.layer_height;
-            const int           z_distance_bottom_layers  = int(round(double(settings.support_bottom_distance) / double(layer_height)));
-            const int           z_distance_top_layers     = int(round(double(settings.support_top_distance) / double(layer_height)));
+            const int           z_distance_bottom_layers  = z_distance_in_layers(settings.support_bottom_distance, layer_height);
+            const int           z_distance_top_layers     = z_distance_in_layers(settings.support_top_distance, layer_height);
             const coord_t       xy_distance               = outline_idx == m_current_outline_idx ? m_current_min_xy_dist : 
                 // technically this causes collision for the normal xy_distance to be larger by m_current_min_xy_dist_delta for all 
                 // not currently processing meshes as this delta will be added at request time.
@@ -724,17 +770,14 @@ void TreeModelVolumes::calculateAvoidance(const std::vector<RadiusLayerPair> &ke
             // Limiting the offset step so that unioning the shrunk latest_avoidance with the current layer collisions
             // will not create gaps in the resulting avoidance region letting a tree support branch tunneling through an object wall.
             float move_step      = 1.9 * std::max(task.radius, m_current_min_xy_dist);
-            if (move_step < EPSILON) return;
-            int   move_steps     = round_up_divide<int>(max_move, move_step);
-            assert(move_steps > 0);
+            // Take at least one step: at a zero branch angle the avoidance does not shrink,
+            // but the collisions of the current layer still have to be added to it.
+            int   move_steps     = max_move > 0.f && move_step > 0.f ? std::max(1, round_up_divide<int>(max_move, move_step)) : 1;
             float last_move_step = max_move - (move_steps - 1) * move_step;
-            if (last_move_step < scaled<float>(0.05)) {
-                assert(move_steps > 1);
-                if (move_steps > 1) {
-                    // Avoid taking a very short last step, stretch the other steps a bit instead.
-                    move_step = max_move / (-- move_steps);
-                    last_move_step = move_step;
-                }
+            if (move_steps > 1 && last_move_step < scaled<float>(0.05)) {
+                // Avoid taking a very short last step, stretch the other steps a bit instead.
+                move_step = max_move / (-- move_steps);
+                last_move_step = move_step;
             }
             // minDist as the delta was already added, also avoidance for layer 0 will return the collision.
             Polygons    latest_avoidance   = getAvoidance(task.radius, task.start_layer - 1, task.type, task.to_model, true);
@@ -863,6 +906,8 @@ void TreeModelVolumes::calculateWallRestrictions(const std::vector<RadiusLayerPa
             const coord_t    radius             = keys[key_idx].first;
             const LayerIndex max_required_layer = keys[key_idx].second;
             const coord_t    min_layer_bottom   = std::max(1, m_wall_restrictions_cache.getMaxCalculatedLayer(radius));
+            if (max_required_layer < min_layer_bottom)
+                continue; // Already calculated, possibly by another thread.
             const size_t     buffer_size        = max_required_layer + 1 - min_layer_bottom;
             std::vector<Polygons> data(buffer_size, Polygons{});
             std::vector<Polygons> data_min;

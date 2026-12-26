@@ -553,6 +553,21 @@ public:
     void         clear_shared_object();
     void         copy_layers_from_shared_object();
     void         copy_layers_overhang_from_shared_object();
+    // The height of each place the Organic support warning counts, see organic_update_support_warning(). An object
+    // sharing the layers of another takes them over on every slice, see organic_update_shared_support_warning(), with
+    // its own heights or with those of the other object.
+    struct OrganicSupportHeights {
+        std::vector<coordf_t> heights;
+        // Of an object sharing the layers of another: that object, and the timestamp of its support step when found.
+        const PrintObject *shared { nullptr };
+        size_t             shared_support_timestamp { 0 };
+    };
+    const OrganicSupportHeights& organic_support_heights() const { return m_organic_support_heights; }
+    void         set_organic_support_heights(OrganicSupportHeights heights) { m_organic_support_heights = std::move(heights); }
+    // Whether the cleanup of the Organic support read the paths of the model, see remove_floating_support_crumbs().
+    void         set_organic_support_read_model(bool read) { m_organic_support_read_model = read; }
+    // Whether the Organic support asked the walls what they print of an island, see TreeSupport3D::narrow_islands().
+    void         set_organic_support_read_walls(bool read) { m_organic_support_read_walls = read; }
 
     // BBS: Boundingbox of the first layer
     BoundingBox                 firstLayerObjectBrimBoundingBox;
@@ -674,6 +689,14 @@ private:
     // BBS
     SupportNecessaryType is_support_necessary();
 
+    // Whether the support is an Organic one that may stand on the model.
+    bool organic_support_may_stand_on_model() const;
+    // Whether the support is to be generated again when other nozzles print the tops of the model. An Organic support
+    // stands on a top where its nozzle delivers material, which another nozzle changes only where some deliver it and
+    // others do not. While it is generated, it reads what the assignment is found from, which is then not to be
+    // written.
+    bool support_reads_top_nozzle() const;
+
     // XYZ in scaled coordinates
     Vec3crd									m_size;
     double                                  m_max_z;
@@ -729,6 +752,10 @@ private:
     ExtrusionEntityCollection               m_skirt;
 
     PrintObject*                            m_shared_object{ nullptr };
+    OrganicSupportHeights                   m_organic_support_heights;
+    // Until the support of this object is generated, and when it is loaded or shared, assumed read.
+    bool                                    m_organic_support_read_model { true };
+    bool                                    m_organic_support_read_walls { true };
 
     // Belt printer: global Z offset applied to this object's layers for shear positioning.
     double                                  m_belt_global_z_offset { 0.0 };
@@ -1406,6 +1433,13 @@ public:
     bool is_BBL_printer() const { return m_machine.is_bambu(); }
     const Machine& machine() const { return m_machine; }
     void set_machine(const Machine& machine) { m_machine = machine; }
+    // Whether the custom G-codes of the plate switch the tool by layer for objects printing with one, as apply() found
+    // them. The steps read this rather than the custom G-codes, which apply() replaces without stopping them unless the
+    // tool changes change.
+    bool has_custom_tool_overrides() const { return m_custom_tool_overrides; }
+    // Whether the plate prints with one filament, its supports, brims and tool changes included, as apply() found it.
+    // Like the tool overrides above, the support reads this rather than the custom G-codes.
+    bool prints_one_filament() const { return m_prints_one_filament; }
     WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
     // The printer's multi-material hardware, built by apply() from the config and the reported capabilities. A reader
     // keeps the pointer while it reads, because apply() swaps in a new topology when the hardware changes.
@@ -1609,6 +1643,8 @@ private:
     Vec3d                                   m_shrinkage_compensation { Vec3d::Ones() };
     
     Machine m_machine;
+    bool m_custom_tool_overrides = false;
+    bool m_prints_one_filament   = false;
 
     // Ordered collections of extrusion paths to build skirt loops and brim.
     ExtrusionEntityCollection               m_skirt;

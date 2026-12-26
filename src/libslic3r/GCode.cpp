@@ -155,6 +155,7 @@ using namespace std::literals::string_view_literals;
 #include "Extruder.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "FilamentMixer.hpp"
+#include "Support/OrganicToolpaths.hpp"
 #include "Format/STEP.hpp"
 #include "Model.hpp"
 #include "MultiNozzleUtils.hpp"
@@ -3140,6 +3141,8 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_processor.result().nozzle_group_result = m_print->get_layered_nozzle_group_result();
 
     m_processor.finalize(true);
+    if (m_organic_scarf_footing)
+        m_organic_scarf_footing->update_warnings();
     if (m_processor.get_result().exclusion_volume_path_conflict) {
         const int extruder_id = m_processor.get_result().exclusion_volume_conflict_extruder_id;
         std::string warning = extruder_id >= 0 ?
@@ -3512,6 +3515,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     PROFILE_FUNC();
 
     m_print = &print;
+    m_organic_scarf_footing = std::make_unique<OrganicScarfFooting>(print);
+    if (m_organic_scarf_footing->empty())
+        m_organic_scarf_footing.reset();
     m_timelapse_pos_picker.init(&print,m_writer.get_xy_offset().cast<coord_t>());
     {
         // Runs the costly per-layer snapshot picker only for a template that names its results.
@@ -3744,7 +3750,17 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             throw Slic3r::SlicingError(_(L("No object can be printed. It may be too small.")));
         // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
         // Use the extruder IDs collected from Regions.
-        this->set_extruders(print.extruders());
+        auto writer_filaments = print.extruders();
+        if (std::any_of(print.objects().begin(), print.objects().end(),
+                [](const PrintObject *object) { return organic_support_needs_final_check(*object); })) {
+            // Organic's resolved footing check requires the same physical components in the writer.
+            // A virtual slot in this inventory can otherwise alias a missing component in Release.
+            // TODO: a temporary limit to Organic. Any sequential print with a mixed filament can miss a component
+            // here, whatever its support; expand them for every support type once each is tested with it.
+            writer_filaments = expand_mixed_filaments(writer_filaments, print.config().filament_is_mixed.values,
+                print.config().filament_mixed_components.values);
+        }
+        this->set_extruders(writer_filaments);
 
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
     } else {
@@ -3803,6 +3819,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (initial_non_support_extruder_id == (unsigned int) -1)
         initial_non_support_extruder_id = initial_extruder_id;
 
+    m_organic_joined_flanges = organic_join_flanges(print_object_instances_ordering,
+        print.config().print_sequence == PrintSequence::ByObject,
+        [&tool_ordering](const PrintObject &object, ExtrusionRole role) {
+            if (tool_ordering.empty())
+                return -1;
+            WipingExtrusions &flushed = const_cast<LayerTools&>(tool_ordering.front()).wiping_extrusions();
+            return role == erSupportMaterial ? flushed.get_support_extruder_overrides(&object) :
+                flushed.get_support_interface_extruder_overrides(&object);
+        });
     print.throw_if_canceled();
 
     // Taken before the object loop, which reassigns initial_extruder_id when printing by object.
@@ -6895,6 +6920,14 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z
     return config;
 }
 
+// What an instance prints of the support fills of a layer of its object, see organic_join_flanges().
+static const ExtrusionEntityCollection& printed_support(const OrganicJoinedFlanges &joined,
+    const ExtrusionEntityCollection &fills, const PrintInstance &instance)
+{
+    const auto it = joined.find({ &fills, &instance });
+    return it == joined.end() ? fills : it->second;
+}
+
 // In sequential mode, process_layer is called once per each object and its copy,
 // therefore layers will contain a single entry and single_object_instance_idx will point to the copy of the object.
 // In non-sequential mode, process_layer is called per each print_z height with all object and support layers accumulated.
@@ -8078,13 +8111,16 @@ LayerResult GCode::process_layer(
                     ExtrusionRole support_extrusion_role = instance_to_print.object_by_extruder.support_extrusion_role;
                     bool is_overridden = support_extrusion_role == erSupportMaterialInterface ? support_intf_overridden : support_overridden;
                     if (is_overridden == (print_wipe_extrusions != 0)) {
+                        const ExtrusionEntityCollection &support = printed_support(m_organic_joined_flanges,
+                            *instance_to_print.object_by_extruder.support,
+                            instance_to_print.print_object.instances()[instance_to_print.instance_id]);
                         gcode += this->extrude_support(
                             // support_extrusion_role is erSupportMaterial, erSupportTransition, erSupportMaterialInterface or erMixed for all extrusion paths.
-                            *instance_to_print.object_by_extruder.support, support_extrusion_role);
+                            support, support_extrusion_role);
 
                         // Make sure ironing is the last
                         if (support_extrusion_role == erMixed || support_extrusion_role == erSupportMaterialInterface) {
-                            gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, erIroning);
+                            gcode += this->extrude_support(support, erIroning);
                         }
                     }
 
@@ -8487,10 +8523,13 @@ LayerResult GCode::process_layer(
                         m_need_change_layer_lift_z = true;
                     }
                     ExtrusionRole support_role = instance_to_print.object_by_extruder.support_extrusion_role;
-                    gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, support_role);
+                    const ExtrusionEntityCollection &support = printed_support(m_organic_joined_flanges,
+                        *instance_to_print.object_by_extruder.support,
+                        instance_to_print.print_object.instances()[instance_to_print.instance_id]);
+                    gcode += this->extrude_support(support, support_role);
                     // Make sure ironing is the last (Orca names this role erIroning, not erSupportIroning).
                     if (support_role == erMixed || support_role == erSupportMaterialInterface)
-                        gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, erIroning);
+                        gcode += this->extrude_support(support, erIroning);
                 }
 
                 // --- Shared instance footer (mirrors Orca's main instance loop) ---
@@ -10026,6 +10065,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // _mm3_per_mm already includes the filament flow ratio, so convert it with the bare cross-section
     // rather than e_per_mm3(), which would apply the ratio a second time.
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
+    // The object printed, not m_layer->object(): an object sharing the layers of another prints its own instances.
+    if (m_organic_scarf_footing && m_layer != nullptr && dynamic_cast<const SupportLayer*>(m_layer) == nullptr &&
+        m_last_obj_copy.first != nullptr)
+        m_organic_scarf_footing->record(*m_last_obj_copy.first, Point::new_scale(m_origin.x(), m_origin.y()), path,
+            m_nominal_z - m_config.z_offset.value, e_per_mm > 0. && !path.is_force_no_extrusion());
 
     // set speed
     if (speed == -1) {

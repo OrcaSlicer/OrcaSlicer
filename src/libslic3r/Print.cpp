@@ -72,6 +72,7 @@
 #include "MachineTopology.hpp"
 #include "ParallelForFirstError.hpp"
 #include "ShortestPath.hpp"
+#include "Support/OrganicToolpaths.hpp"
 #include "Thread.hpp"
 #include "Time.hpp"
 #include "GCode.hpp"
@@ -3964,8 +3965,11 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                     obj->set_done(posIroning);
                 if (obj->set_started(posContouring))
                     obj->set_done(posContouring);
-                if (obj->set_started(posSupportMaterial))
+                if (obj->set_started(posSupportMaterial)) {
+                    // Found while the step is started, as when generated: cancelled, the step runs again.
+                    organic_update_loaded_support_warning(*obj);
                     obj->set_done(posSupportMaterial);
+                }
                 if (obj->set_started(posDetectOverhangsForLift))
                     obj->set_done(posDetectOverhangsForLift);
             }
@@ -3985,6 +3989,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         if (need_slicing_objects.count(obj) == 0) {
             obj->copy_layers_from_shared_object();
             obj->copy_layers_overhang_from_shared_object();
+            organic_update_shared_support_warning(*obj);
         }
     }
 
@@ -4026,6 +4031,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         m_lane_layout_advice = Slic3r::lane_layout_advice(*this);
         this->set_done(psWipeTower);
+        // The Organic diagnostic below depends on the resolved plan, even if geometry stayed cached. Invalidated after
+        // set_done(), which expects the step it ends to be the active one.
+        if (std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return organic_support_needs_final_check(*object); }))
+            this->invalidate_step_from_worker(psSkirtBrim);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
     }
 
@@ -4039,6 +4048,18 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         this->validate_compacted_wipe_tower_clearance();
     }
 
+    // The plan the skirt and brim are made with. Their Organic diagnostic reads it once the paths are simplified, as
+    // the G-code prints them: fitting arcs moves them enough to change what stands on nothing, and a slicing that makes
+    // only the skirt and brim again finds them simplified. A slicing stopped before the diagnostic ran makes the skirt
+    // and brim again, and with them the diagnostic.
+    ToolOrdering                                                       tool_ordering;
+    std::vector<const PrintInstance*>                                  print_object_instances_ordering;
+    std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> layers_to_print;
+    bool                                                               organic_final_check = false;
+    ScopeGuard redo_skirt_brim([this, &organic_final_check] {
+        if (organic_final_check)
+            this->invalidate_step_from_worker(psSkirtBrim);
+    });
     if (this->set_started(psSkirtBrim)) {
         this->set_status(70, L("Generating skirt & brim"));
 
@@ -4054,12 +4075,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         for (PrintObject *object : m_objects)  object->m_skirt.clear();
 
         //BBS: get the objects' indices when GCodes are generated
-        ToolOrdering tool_ordering;
         unsigned int initial_extruder_id = (unsigned int)-1;
         bool         has_wipe_tower = false;
-        std::vector<const PrintInstance*> 					print_object_instances_ordering;
         std::vector<const PrintInstance*>::const_iterator 	print_object_instance_sequential_active;
-        std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> layers_to_print = GCode::collect_layers_to_print(*this);
+        layers_to_print = GCode::collect_layers_to_print(*this);
         std::vector<unsigned int> printExtruders;
         // Per-object first-layer mixed-slot resolutions for the by-object remap below
         // (BBS reads them from m_sequential_print_data->object_tool_ordering_map).
@@ -4304,6 +4323,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             }
         }
 
+        organic_final_check = std::any_of(m_objects.begin(), m_objects.end(),
+            [](const PrintObject *object) { return organic_support_needs_final_check(*object); });
         this->finalize_first_layer_convex_hull();
         this->set_done(psSkirtBrim);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psSkirtBrim, nullptr);
@@ -4332,6 +4353,61 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             if (obj->set_started(posSimplifySupportPath))
                 obj->set_done(posSimplifySupportPath);
         });
+    if (organic_final_check) {
+        // A sequential export rebuilds static plans after brims exist: even a mixed brim can change
+        // which component DRR selects. Reproduce that ordering only for the Organic diagnostic;
+        // changing paths here would in turn invalidate the layer indices used by the plan.
+        std::map<const PrintObject*, std::vector<coordf_t>> organic_support_heights;
+        if (m_config.print_sequence == PrintSequence::ByObject) {
+            ToolOrdering diagnostic_ordering;
+            const PrintObject *previous = nullptr;
+            unsigned int last = static_cast<unsigned int>(-1);
+            for (const PrintInstance *instance : print_object_instances_ordering) {
+                const PrintObject &object = *instance->print_object;
+                if (&object != previous || diagnostic_ordering.first_extruder() != last) {
+                    const auto cached = m_sequential_dynamic_orderings.find(&object);
+                    if (cached != m_sequential_dynamic_orderings.end())
+                        diagnostic_ordering = cached->second;
+                    else {
+                        diagnostic_ordering = ToolOrdering(object, last);
+                        diagnostic_ordering.sort_and_build_data(object, last);
+                    }
+                    if (diagnostic_ordering.first_extruder() == static_cast<unsigned int>(-1))
+                        continue;
+                    last = diagnostic_ordering.last_extruder();
+                }
+                if (organic_support_needs_final_check(object))
+                    organic_add_copy_heights(organic_support_heights[&object],
+                        floating_support_islands(object, organic_sliver_area(object), diagnostic_ordering));
+                previous = &object;
+            }
+        } else {
+            std::map<const Layer*, int> nozzle_layers;
+            for (const auto &merged : layers_to_print) {
+                const Layer *config_layer = nullptr;
+                for (const auto &entry : merged.second)
+                    if (entry.object_layer != nullptr) {
+                        config_layer = entry.object_layer;
+                        break;
+                    }
+                if (config_layer != nullptr)
+                    for (const auto &entry : merged.second)
+                        if (entry.object_layer != nullptr)
+                            nozzle_layers.emplace(entry.object_layer, int(config_layer->id()));
+            }
+            for (const PrintObject *object : m_objects)
+                if (organic_support_needs_final_check(*object))
+                    organic_support_heights[object] =
+                        floating_support_islands(*object, organic_sliver_area(*object), tool_ordering, nozzle_layers);
+        }
+        for (PrintObject *object : m_objects) {
+            this->throw_if_canceled();
+            const auto it = organic_support_heights.find(object);
+            if (it != organic_support_heights.end())
+                organic_update_support_warning(*object, std::move(it->second));
+        }
+        redo_skirt_brim.reset();
+    }
 
     // BBS
     bool has_adaptive_layer_height = false;

@@ -39404,6 +39404,58 @@ msgstr ""
 "Eğilmeyi önleyin\n"
 "ABS gibi bükülmeye yatkın malzemelere baskı yaparken, ısıtma yatağı sıcaklığının uygun şekilde arttırılmasının bükülme olasılığını azaltabileceğini biliyor muydunuz?"
 
+# AI Translated
+#. TRN %1% is the object name. A sentence listing the heights of these parts follows.
+#, boost-format
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "Görünüşe göre %1% nesnesinin Organik desteklerinde altında hiçbir şey olmadan yazdırılan kısımlar var."
+
+# AI Translated
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Doğrusal gibi içi dolu bir destek deseni bunların bazılarını destekleyebilir."
+
+# AI Translated
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the
+#. lowest heights in millimetres; %2% is the number of all such places, at these heights and higher up. It ends
+#. the message, with no full stop after it.
+#, boost-format
+msgid "The lowest of them start at Z (mm): %1%, ... (total places: %2%)"
+msgstr "En alttakiler şu Z yüksekliklerinde (mm) başlıyor: %1%, ... (toplam yer sayısı: %2%)"
+
+# AI Translated
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists all
+#. of their heights in millimetres. It ends the message, with no full stop after it.
+#, boost-format
+msgid "They start at Z (mm): %1%"
+msgstr "Şu Z yüksekliklerinde (mm) başlıyorlar: %1%"
+
+# AI Translated
+msgid "First Layer Diameter"
+msgstr "İlk katman çapı"
+
+# AI Translated
+#. TRN PrintSettings: "Organic supports" > "First Layer Diameter"
+msgid "The diameter every branch of organic supports tries to reach on the build plate. Branches widen towards it near the bed, which improves bed adhesion but takes more space on the bed. A tree widens towards it only until its base is as wide as the tree is tall. A value not larger than the branch diameter turns this widening off. For small models, 2 to 3 mm is recommended."
+msgstr "Organik desteklerin her dalının yatak üzerinde ulaşmaya çalıştığı çap. Dallar, yatağa yakın bölgede bu çapa doğru genişler; bu da yatağa yapışmayı iyileştirir ancak yatakta daha fazla yer kaplar. Bir destek ağacı, tabanının genişliği ağacın yüksekliğine eşit olana kadar bu çapa doğru genişler. Dal çapına eşit veya daha küçük bir değer bu genişlemeyi kapatır. Küçük modeller için 2 ila 3 mm önerilir."
+
+# AI Translated
+msgid "Trunk Diameter"
+msgstr "Gövde çapı"
+
+# AI Translated
+#. TRN PrintSettings: "Organic supports" > "Trunk Diameter"
+msgid "The diameter of the widest branches of organic supports, their bases on the build plate included. A thicker trunk is sturdier, a thinner trunk takes up less space on the bed. A value smaller than the branch diameter keeps every branch at the branch diameter. 0 means no limit."
+msgstr "Organik desteklerin en kalın dallarının çapı; yatak üzerindeki tabanları da buna dahildir. Daha kalın bir gövde daha sağlamdır, daha ince bir gövde ise yatakta daha az yer kaplar. Dal çapından küçük bir değer, tüm dalların dal çapında kalmasını sağlar. 0, sınır olmadığı anlamına gelir."
+
+# AI Translated
+msgid "Select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "Destek desen aralığını düzenlemek için Varsayılan veya Oyuk dışında bir destek deseni seçin."
+
+# AI Translated
+msgid "Add raft layers or select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "Destek desen aralığını düzenlemek için raft katmanları ekleyin ya da Varsayılan veya Oyuk dışında bir destek deseni seçin."
+
 #~ msgid "Show options when importing STEP file"
 #~ msgstr "STEP dosyasını içe aktarırken seçenekleri göster"
 

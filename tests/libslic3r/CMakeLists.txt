@@ -19,6 +19,7 @@ add_executable(${_TEST_NAME}_tests
     test_aabbindirect.cpp
     test_appconfig.cpp
     test_arachne_walls.cpp
+    test_arc_fitter.cpp
     test_arrange.cpp
     test_assemble_list.cpp
     test_bambu_networking.cpp
@@ -61,6 +62,7 @@ add_executable(${_TEST_NAME}_tests
     test_expolygon.cpp
     test_exclusion_volumes.cpp
     test_fill_corner_smoothing.cpp
+    test_tree_support.cpp
     test_filament_mixer.cpp
     test_lane_feeds.cpp
     test_lane_layout.cpp

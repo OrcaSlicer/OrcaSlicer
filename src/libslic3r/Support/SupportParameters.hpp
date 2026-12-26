@@ -107,6 +107,13 @@ struct SupportParameters {
             this->support_material_interface_flow.with_flow_ratio(bridge_flow_ratio) :
             Flow::bridging_flow(bridge_flow_ratio * this->support_material_interface_flow.nozzle_diameter(), this->support_material_interface_flow.nozzle_diameter());
         
+        const int base_filament      = object_config.support_filament.value;
+        const int interface_filament = object_config.support_interface_filament.value;
+        // The current filament may be any of the plate, not only of the object: the tool plan takes one of its choice.
+        this->own_interface_filament = base_filament != interface_filament &&
+            ((base_filament != 0 && interface_filament != 0) || ! object.print()->prints_one_filament() ||
+             ! is_tree_organic(object_config.support_type, object_config.support_style));
+
         this->can_merge_support_regions = object_config.support_filament.value == object_config.support_interface_filament.value;
         if (!this->can_merge_support_regions && (object_config.support_filament.value == 0 || object_config.support_interface_filament.value == 0)) {
             // One of the support extruders is of "don't care" type.
@@ -220,6 +227,11 @@ struct SupportParameters {
                 support_style = smsGrid;
             }
         }
+        // A hollow Organic base lays no lines of the base pattern and does not read its spacing: its tips under an
+        // overhang no roof covers lie along lines of Support Base, or of Rectilinear with walls around the trees.
+        organic_tip_fill_pattern = support_style == smsTreeOrganic &&
+                (object_config.support_base_pattern == smpDefault || object_config.support_base_pattern == smpNone) ?
+            (with_sheath ? ipRectilinear : ipSupportBase) : base_fill_pattern;
     }
     // Zero-gap interface flags for top / bottom contact.
     bool                    zero_gap_interface_top;
@@ -243,6 +255,11 @@ struct SupportParameters {
     bool                    has_base_interfaces() const { return this->num_top_base_interface_layers + this->num_bottom_base_interface_layers > 0; }
     size_t                  num_top_interface_layers_only() const { return this->num_top_interface_layers - this->num_top_base_interface_layers; }
     size_t                  num_bottom_interface_layers_only() const { return this->num_bottom_interface_layers - this->num_bottom_base_interface_layers; }
+    // The base interfaces print as dense as the top interfaces, or as the bottom ones where there are no top layers.
+    coordf_t                base_interface_density() const {
+        return this->num_top_interface_layers > 0 || this->num_bottom_interface_layers == 0 ?
+            this->top_interface_density : this->bottom_interface_density;
+    }
 
 	// Flow at the 1st print layer.
 	Flow 					first_layer_flow;
@@ -256,6 +273,9 @@ struct SupportParameters {
 	// Flow at raft interface & contact layers.
 	Flow    				raft_interface_flow;
     coordf_t support_extrusion_width;
+	// May the interfaces print with another filament than the base? With Organic, not where one of the two is the
+	// current filament and the plate has no other than that of the other.
+	bool 					own_interface_filament;
 	// Is merging of regions allowed? Could the interface & base support regions be printed with the same extruder?
 	bool 					can_merge_support_regions;
 
@@ -284,6 +304,9 @@ struct SupportParameters {
 
     // Pattern of the sparse infill including sparse raft layers.
     InfillPattern           base_fill_pattern;
+    // Pattern of the lines along which Organic tree tips lie under an overhang no roof covers, as far apart as the
+    // branch distance and the spacing of a support line together.
+    InfillPattern           organic_tip_fill_pattern;
     // Pattern of the top / bottom interface and contact layers.
     InfillPattern           interface_fill_pattern;
     // Pattern of the raft interface and contact layers.

@@ -38877,6 +38877,60 @@ msgstr ""
 "Saihestu okertzea\n"
 "Ba al zenekien ABS bezalako okertzeko joera duten materialak inprimatzean ohe beroaren tenperatura egoki igotzeak okertzeko probabilitatea murriztu dezakeela?"
 
+# AI Translated
+#. TRN %1% is the object name. A sentence listing the heights of these parts follows.
+#, boost-format
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "Badirudi %1% objektuaren euskarri organikoek azpian ezer gabe inprimatzen diren zatiak dituztela."
+
+# AI Translated
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Oinarri-patroi bete batek, hala nola Lerrozuzena, horietako batzuk eutsi ditzake."
+
+# AI Translated
+# Needs human review: Check the Basque phrasing for the lowest unsupported parts and the Z heights listed at the end.
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the
+#. lowest heights in millimetres; %2% is the number of all such places, at these heights and higher up. It ends
+#. the message, with no full stop after it.
+#, boost-format
+msgid "The lowest of them start at Z (mm): %1%, ... (total places: %2%)"
+msgstr "Beheneko zatiak Z (mm) balio hauetan hasten dira: %1%, ... (lekuak guztira: %2%)"
+
+# AI Translated
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists all
+#. of their heights in millimetres. It ends the message, with no full stop after it.
+#, boost-format
+msgid "They start at Z (mm): %1%"
+msgstr "Z (mm) balio hauetan hasten dira: %1%"
+
+# AI Translated
+msgid "First Layer Diameter"
+msgstr "Lehen geruzaren diametroa"
+
+# AI Translated
+# Needs human review: Check that the Basque description of widening toward the target diameter until base width equals tree height reads naturally.
+#. TRN PrintSettings: "Organic supports" > "First Layer Diameter"
+msgid "The diameter every branch of organic supports tries to reach on the build plate. Branches widen towards it near the bed, which improves bed adhesion but takes more space on the bed. A tree widens towards it only until its base is as wide as the tree is tall. A value not larger than the branch diameter turns this widening off. For small models, 2 to 3 mm is recommended."
+msgstr "Euskarri organikoen adar bakoitzak ohean lortu nahi duen diametroa. Ohetik gertu, adarrak zabaldu egiten dira diametro horretara hurbiltzeko; horrek ohearekiko itsaspena hobetzen du, baina leku gehiago hartzen du ohean. Zuhaitza diametro horretarantz zabaltzen da soilik bere oinarriaren zabalera zuhaitzaren altueraren berdina izan arte. Adar-diametroa baino handiagoa ez den balio batek zabaltze hori desaktibatzen du. Modelo txikietarako, 2 eta 3 mm arteko balioa gomendatzen da."
+
+# AI Translated
+msgid "Trunk Diameter"
+msgstr "Enborraren diametroa"
+
+# AI Translated
+#. TRN PrintSettings: "Organic supports" > "Trunk Diameter"
+msgid "The diameter of the widest branches of organic supports, their bases on the build plate included. A thicker trunk is sturdier, a thinner trunk takes up less space on the bed. A value smaller than the branch diameter keeps every branch at the branch diameter. 0 means no limit."
+msgstr "Euskarri organikoen adarrik lodienen diametroa, oheko oinarriak barne. Enbor lodiagoa sendoagoa da; meheagoak leku gutxiago hartzen du ohean. Adar-diametroa baino txikiagoa den balio batek adar guztiak adar-diametroan mantentzen ditu. 0 balioak mugarik ez dagoela adierazten du."
+
+# AI Translated
+msgid "Select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "Hautatu Lehenetsia edo Hutsa ez den oinarri-patroi bat oinarri-patroiaren tartea editatzeko."
+
+# AI Translated
+msgid "Add raft layers or select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "Gehitu baltsa-geruzak edo hautatu Lehenetsia edo Hutsa ez den oinarri-patroi bat oinarri-patroiaren tartea editatzeko."
+
 #~ msgid "Show options when importing STEP file"
 #~ msgstr "Erakutsi aukerak STEP fitxategia inportatzean"
 

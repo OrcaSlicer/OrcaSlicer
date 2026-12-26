@@ -24,6 +24,7 @@
 
 #include "TreeSupportCommon.hpp"
 
+#include "../ExPolygon.hpp"
 #include "../Point.hpp"
 #include "../Polygon.hpp"
 #include "libslic3r/libslic3r.h"
@@ -32,10 +33,21 @@ namespace Slic3r
 {
 
 class BuildVolume;
+class Layer;
 class PrintObject;
 
 namespace TreeSupport3D
 {
+
+// The islands of a layer narrower than a wall all over, or than width where that is more: those the walls of the layer
+// print something in, and those they leave out. Classic walls leave out the first slice or two of a sharp edge, thin
+// walls and Arachne print them. Without walls the infill prints what it can of an island, which counts as printed.
+struct NarrowIslands
+{
+    ExPolygons printed;
+    ExPolygons left_out;
+};
+NarrowIslands narrow_islands(const Layer &layer, float width = 0.f);
 
 static constexpr const double  SUPPORT_TREE_EXPONENTIAL_FACTOR = 1.5;
 #define SUPPORT_TREE_EXPONENTIAL_THRESHOLD  scaled<coord_t>(1. * SUPPORT_TREE_EXPONENTIAL_FACTOR)
@@ -145,6 +157,11 @@ public:
      * \return Polygons object
      */
     const Polygons& getWallRestriction(coord_t radius, LayerIndex layer_idx, bool min_xy_dist) const;
+    /*!
+     * \brief The support blockers by layer from the first, with the areas of the bed kept free of support, all of which
+     * the collision holds as it holds the model.
+     */
+    const std::vector<Polygons>& getSupportBlockers() const { return m_anti_overhang; }
     /*!
      * \brief Round \p radius upwards to either a multiple of m_radius_sample_resolution or a exponentially increasing value
      *

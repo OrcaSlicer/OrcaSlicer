@@ -39371,6 +39371,58 @@ msgstr ""
 "Venkite deformacijų (warping)\n"
 "Ar žinojote, kad spausdinant medžiagas, kurios yra linkusios trauktis ir riestis (pvz., ABS), tinkamas kaitinamojo pagrindo temperatūros padidinimas gali sumažinti deformacijų (warping) tikimybę?"
 
+# AI Translated
+#. TRN %1% is the object name. A sentence listing the heights of these parts follows.
+#, boost-format
+msgid "It seems the organic supports of object %1% have parts printed with nothing under them."
+msgstr "Atrodo, kad objekto %1% atramose, kurių tipas „Organinis (Organic)“, yra dalių, kurios spausdinamos be atramos iš apačios."
+
+# AI Translated
+#. TRN Follows the sentence about the parts of organic supports printed with nothing under them.
+msgid "A filled base pattern, such as Rectilinear, may support some of them."
+msgstr "Atramų pagrindo raštas su užpildu, pavyzdžiui, „Tiesiaeigis (Rectilinear)“, gali paremti kai kurias iš jų."
+
+# AI Translated
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists the
+#. lowest heights in millimetres; %2% is the number of all such places, at these heights and higher up. It ends
+#. the message, with no full stop after it.
+#, boost-format
+msgid "The lowest of them start at Z (mm): %1%, ... (total places: %2%)"
+msgstr "Žemiausios iš jų prasideda ties Z (mm): %1%, ... (iš viso vietų: %2%)"
+
+# AI Translated
+#. TRN Follows the sentences about the parts of organic supports printed with nothing under them. %1% lists all
+#. of their heights in millimetres. It ends the message, with no full stop after it.
+#, boost-format
+msgid "They start at Z (mm): %1%"
+msgstr "Jos prasideda ties Z (mm): %1%"
+
+# AI Translated
+msgid "First Layer Diameter"
+msgstr "Pirmojo sluoksnio skersmuo"
+
+# AI Translated
+#. TRN PrintSettings: "Organic supports" > "First Layer Diameter"
+msgid "The diameter every branch of organic supports tries to reach on the build plate. Branches widen towards it near the bed, which improves bed adhesion but takes more space on the bed. A tree widens towards it only until its base is as wide as the tree is tall. A value not larger than the branch diameter turns this widening off. For small models, 2 to 3 mm is recommended."
+msgstr "Skersmuo, kurį kiekviena organinių atramų šaka stengiasi pasiekti ant spausdinimo pagrindo. Šakos ties pagrindu storėja siekdamos šio skersmens; tai pagerina sukibimą su pagrindu, tačiau užima daugiau vietos ant jo. Medžio tipo atrama taip platėja tik tol, kol jos pagrindas tampa toks pat platus, kokia aukšta yra atrama. Reikšmė, ne didesnė už šakos skersmenį, išjungia šį platėjimą. Mažiems modeliams rekomenduojama 2–3 mm."
+
+# AI Translated
+msgid "Trunk Diameter"
+msgstr "Kamieno skersmuo"
+
+# AI Translated
+#. TRN PrintSettings: "Organic supports" > "Trunk Diameter"
+msgid "The diameter of the widest branches of organic supports, their bases on the build plate included. A thicker trunk is sturdier, a thinner trunk takes up less space on the bed. A value smaller than the branch diameter keeps every branch at the branch diameter. 0 means no limit."
+msgstr "Storiausių organinių atramų šakų skersmuo, įskaitant jų pagrindus ant spausdinimo pagrindo. Storesnis kamienas yra tvirtesnis, plonesnis užima mažiau vietos ant pagrindo. Jei reikšmė mažesnė už šakos skersmenį, visų šakų skersmuo išlieka lygus šakos skersmeniui. 0 reiškia, kad apribojimo nėra."
+
+# AI Translated
+msgid "Select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "Pasirinkite kitą atramų pagrindo raštą nei „Numatytasis“ ar „Tuščiaviduris“, kad galėtumėte keisti pagrindinio rašto tarpus."
+
+# AI Translated
+msgid "Add raft layers or select a base pattern other than Default or Hollow to edit base pattern spacing."
+msgstr "Pridėkite platformos sluoksnių arba pasirinkite kitą atramų pagrindo raštą nei „Numatytasis“ ar „Tuščiaviduris“, kad galėtumėte keisti pagrindinio rašto tarpus."
+
 #~ msgid "Show options when importing STEP file"
 #~ msgstr "Rodyti parinktis importuojant STEP failą"
 

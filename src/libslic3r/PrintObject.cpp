@@ -23,6 +23,7 @@
 #include "SLA/IndexedMesh.hpp"
 #include "Support/SupportMaterial.hpp"
 #include "Support/SupportCommon.hpp"
+#include "Support/OrganicToolpaths.hpp"
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
@@ -1029,9 +1030,14 @@ void PrintObject::generate_support_material(bool with_belt_brim)
         if ((this->has_support() && m_layers.size() > 1) || (this->has_raft() && !m_layers.empty())) {
             m_print->set_status(50, L("Generating support"));
 
+            // Set again once the supports read them, see TreeSupport::detect_overhangs().
+            m_organic_support_read_walls = false;
             this->_generate_support_material();
             m_print->throw_if_canceled();
         }
+        // No support stands on anything the paths of the model could change.
+        if (m_support_layers.empty())
+            m_organic_support_read_model = false;
         // Orca: the tree support collision/avoidance caches and support nodes are only used while this step runs
         // (detect_overhangs() rebuilds them from scratch), so don't keep them resident until the next slice.
         this->clear_tree_support_preview_cache();
@@ -1387,6 +1393,8 @@ void PrintObject::clear_support_layers()
     // invalidate-without-rerun would leave stale bands (and stale prologue Zs)
     // behind.  Unconditional: unlike support layers it is never shared.
     this->clear_belt_brim();
+    m_organic_support_read_model = true;
+    m_organic_support_read_walls = true;
 }
 
 // Belt brim ------------------------------------------------------------------
@@ -1482,6 +1490,21 @@ SupportLayer* PrintObject::add_support_layer(int id, int interface_id, coordf_t 
 SupportLayerPtrs::iterator PrintObject::insert_support_layer(SupportLayerPtrs::iterator pos, size_t id, size_t interface_id, coordf_t height, coordf_t print_z, coordf_t slice_z)
 {
     return m_support_layers.insert(pos, new SupportLayer(id, interface_id, this, height, print_z, slice_z));
+}
+
+// Whether a flow ratio reached or left zero, for any nozzle it has a value for.
+static bool flow_ratio_zero_changed(const ConfigOption *before, const ConfigOption *after)
+{
+    const auto zeros = [](const ConfigOption *option) {
+        std::vector<bool> result;
+        if (const auto *ratios = dynamic_cast<const ConfigOptionFloatsNullable *>(option))
+            for (const double ratio : ratios->values)
+                result.push_back(ratio == 0.);
+        else
+            result.push_back(option->getFloat() == 0.);
+        return result;
+    };
+    return zeros(before) != zeros(after);
 }
 
 // Called by Print::apply().
@@ -1678,6 +1701,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "tree_support_tip_diameter"
             || opt_key == "tree_support_branch_diameter"
             || opt_key == "tree_support_branch_diameter_organic"
+            || opt_key == "tree_support_initial_layer_diameter"
+            || opt_key == "tree_support_trunk_diameter"
             || opt_key == "tree_support_branch_diameter_angle"
             || opt_key == "tree_support_branch_angle"
             || opt_key == "tree_support_branch_angle_organic"
@@ -1723,10 +1748,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_expansion_margin"
             || opt_key == "bottom_surface_expansion_direction"
             || opt_key == "minimum_sparse_infill_area"
-            || opt_key == "sparse_infill_filament_id"
-            || opt_key == "internal_solid_filament_id"
-            || opt_key == "top_surface_filament_id"
-            || opt_key == "bottom_surface_filament_id"
             || opt_key == "sparse_infill_line_width"
             || opt_key == "skin_infill_line_width"
             || opt_key == "skeleton_infill_line_width"
@@ -1771,6 +1792,10 @@ bool PrintObject::invalidate_state_by_config_options(
             // Orca: regions differing in it no longer share a sparse infill fill.
             || opt_key == "sparse_infill_flow_ratio") {
             steps.emplace_back(posInfill);
+            // A sparse infill delivering nothing is no footing of Organic support, as with the other flow ratios below.
+            if (opt_key == "sparse_infill_flow_ratio" && this->organic_support_may_stand_on_model() &&
+                flow_ratio_zero_changed(old_config.option(opt_key), new_config.option(opt_key)))
+                steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
                    || opt_key == "adaptive_infill_interior_density"
@@ -1792,6 +1817,20 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "infill_lock_depth"
                    || opt_key == "skin_infill_depth") {
             steps.emplace_back(posPrepareInfill);
+        } else if (
+               opt_key == "sparse_infill_filament_id"
+            || opt_key == "internal_solid_filament_id"
+            || opt_key == "top_surface_filament_id"
+            || opt_key == "bottom_surface_filament_id") {
+            steps.emplace_back(posPrepareInfill);
+            // Support whose base or interface alone prints with the filament at hand merges the two only where the
+            // object prints with one filament, see SupportParameters::can_merge_support_regions. Support printed with
+            // it keeps off the collision volumes of every filament of the plate, see support_exclusion_filaments().
+            const bool base_at_hand      = m_config.support_filament.value == 0;
+            const bool interface_at_hand = m_config.support_interface_filament.value == 0;
+            if (this->has_support_material() && (base_at_hand != interface_at_hand ||
+                    ((base_at_hand || interface_at_hand) && has_bed_exclude_volumes(m_print->config()))))
+                steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "sparse_infill_density") {
             // One likely wants to reslice only when switching between zero infill to simulate boolean difference (subtracting volumes),
             // normal infill and 100% (solid) infill.
@@ -1926,6 +1965,27 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "range_spiral_starting_flow_ratio"
             || opt_key == "range_spiral_finishing_flow_ratio") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
+            // Organic footing excludes zero-flow model and support paths. Regenerate support as well
+            // as export, so cleanup restores/removes crumbs and refreshes warnings on a re-slice.
+            // A ratio counts only when it reaches or leaves zero, the shape of a seam slope only where the slope starts at zero.
+            const auto zero_changed = [&]() { return flow_ratio_zero_changed(old_config.option(opt_key), new_config.option(opt_key)); };
+            const auto slope_starts_at_zero = [](const ConfigOptionResolver &config) {
+                return config.option<ConfigOptionFloat>("scarf_joint_flow_ratio")->value == 0.;
+            };
+            const bool support_flow_changed = (opt_key == "support_flow_ratio" || opt_key == "support_interface_flow_ratio" ||
+                opt_key == "first_layer_flow_ratio") && zero_changed();
+            const bool model_flow_changed = !m_config.support_on_build_plate_only &&
+                (((opt_key == "top_solid_infill_flow_ratio" || opt_key == "bottom_solid_infill_flow_ratio" ||
+                   opt_key == "outer_wall_flow_ratio" || opt_key == "inner_wall_flow_ratio" || opt_key == "overhang_flow_ratio" ||
+                   opt_key == "sparse_infill_flow_ratio" || opt_key == "internal_solid_infill_flow_ratio" || opt_key == "gap_fill_flow_ratio" ||
+                   opt_key == "scarf_joint_flow_ratio") && zero_changed()) ||
+                 ((opt_key == "seam_slope_type" || opt_key == "seam_slope_conditional" ||
+                   opt_key == "scarf_angle_threshold" || opt_key == "scarf_overhang_threshold" || opt_key == "seam_slope_start_height" ||
+                   opt_key == "seam_slope_entire_loop" || opt_key == "seam_slope_min_length" || opt_key == "seam_slope_steps" ||
+                   opt_key == "seam_slope_inner_walls") && (slope_starts_at_zero(old_config) || slope_starts_at_zero(new_config))));
+            if ((support_flow_changed || model_flow_changed) && this->has_support_material() &&
+                is_tree_organic(m_config.support_type, m_config.support_style))
+                steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "brim_filament_id") {
             // The belt brim is built with the supports and takes its line width from the brim filament's nozzle.
             if (m_print->config().belt_printer.value)
@@ -1939,6 +1999,19 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "belt_purge_tower_object") {
             invalidated |= m_print->invalidate_step(psWipeTower);
             invalidated |= m_print->invalidate_step(psGCodeExport);
+            // Orca: an object the prime tower may flush into may print its tops from another nozzle. Organic support
+            // then stands on them where any nozzle delivers material, and checks its warning once the tool plan is
+            // known. Switching flushing generates the support again where that changes the tops it stands on, or where
+            // a generation not done yet may have read the old setting, and switching it off where flushing alone calls
+            // for that check, so that the support finds its warning anew. The object and region settings read here
+            // are still those the support was generated with, once it is.
+            const bool support_done = this->is_step_done_unguarded(posSupportMaterial);
+            if (opt_key == "flush_into_objects" && this->has_support_material() &&
+                ((this->organic_support_may_stand_on_model() &&
+                  (!support_done || organic_flushing_changes_top_footing(*this))) ||
+                 (support_done && !new_config.option(opt_key)->getBool() &&
+                  organic_support_final_check_ends_with_flushing(*this))))
+                steps.emplace_back(posSupportMaterial);
         } else {
             // for legacy, if we can't handle this option let's invalidate all steps
             this->invalidate_all_steps();
@@ -1952,16 +2025,39 @@ bool PrintObject::invalidate_state_by_config_options(
     return invalidated;
 }
 
+bool PrintObject::organic_support_may_stand_on_model() const
+{
+    return this->has_support_material() && ! m_config.support_on_build_plate_only &&
+        is_tree_organic(m_config.support_type, m_config.support_style);
+}
+
+bool PrintObject::support_reads_top_nozzle() const
+{
+    return this->organic_support_may_stand_on_model() &&
+        (! this->is_step_done_unguarded(posSupportMaterial) || organic_top_flow_depends_on_nozzle(*this));
+}
+
 bool PrintObject::supports_depend_on_walls() const
 {
     const bool leaves_out_bridges = is_tree(m_config.support_type.value) ? m_config.max_bridge_length.value > 0. :
                                                                            m_config.bridge_no_support.value;
-    return this->has_support() && (leaves_out_bridges || m_config.thick_bridges.value);
+    return this->has_support() && (leaves_out_bridges || m_config.thick_bridges.value ||
+        (m_organic_support_read_walls && is_tree_organic(m_config.support_type, m_config.support_style)));
 }
 
 bool PrintObject::invalidate_step(PrintObjectStep step)
 {
 	bool invalidated = Inherited::invalidate_step(step);
+
+    // Organic cleanup and warnings use the model's printed footing. Regenerate support when that
+    // material changes; the other tree styles depend on the walls only, see supports_depend_on_walls(), and so does a
+    // cleanup that never read the footing, where all the support stood on support or the bed.
+    if ((step == posPerimeters || step == posPrepareInfill || step == posInfill || step == posIroning || step == posContouring) &&
+        m_organic_support_read_model && this->organic_support_may_stand_on_model()) {
+        // As invalidate_step(posSupportMaterial), which would also invalidate the slicing parameters, here unchanged.
+        invalidated |= this->invalidate_steps({ posSupportMaterial, posSimplifySupportPath, posDetectOverhangsForLift });
+        invalidated |= m_print->invalidate_steps({ psSkirtBrim });
+    }
 
     // propagate to dependent steps
     if (step == posPerimeters) {
