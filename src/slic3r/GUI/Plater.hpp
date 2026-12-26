@@ -489,8 +489,10 @@ public:
     // discard modified presets), keeping the modified presets, for a caller that has decided both.
     void calib_pa(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     //ORCA: Add pattern parameter to calib_flowrate
+    //ORCA: Optional outer brim with auto-spacing (for warp-prone filaments like ASA)
     void calib_flowrate(bool is_linear, int pass, InfillPattern pattern = ipArchimedeanChords, int filament_id = 0, int extruder_id = 0,
-                        Ops::Prompts prompts = Ops::Prompts::Ask);
+                        Ops::Prompts prompts = Ops::Prompts::Ask,
+                        bool brim_enabled = false, double brim_width = 3.0, double brim_extra_gap = 2.0);
     // True from calib_flowrate() until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
     void calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
