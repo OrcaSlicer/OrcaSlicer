@@ -465,6 +465,13 @@ public:
     // Makes the painted modifiers follow the transformation and the mesh of their hosts. Returns true if any of them changed.
     bool                    sync_painted_modifiers();
     bool                    has_painted_modifiers() const;
+    // Replaces the painted modifiers by those of src, for an object made of the parts of src, as on cutting it: each goes
+    // on the parts here made from its part that take its paint. made_from tells whether a part here was made from a part
+    // of src: going by the paint alone would also put a painted modifier on the parts next to its own.
+    // trafo and the transformation of a volume of src bring its mesh into the coordinates the parts here were made in:
+    // the mesh of a part stands there off by its init shift, as for ModelVolume::restore_painting().
+    void                    restore_painted_modifiers(const ModelObject &src, const Transform3d &trafo,
+                                                      const std::function<bool(const ModelVolume &part, const ModelVolume &src_part)> &made_from);
     void                    delete_volume(size_t idx);
     void                    clear_volumes();
     void                    sort_volumes(bool full_sort);

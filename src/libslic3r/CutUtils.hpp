@@ -6,6 +6,7 @@
 #include "Model.hpp"
 
 #include <optional>
+#include <functional>
 #include <vector>
 
 namespace Slic3r {
@@ -29,7 +30,9 @@ class Cut {
 
     void post_process(ModelObject* object, ModelObjectPtrs& objects, bool keep, bool place_on_cut, bool flip);
     void post_process(ModelObject* upper_object, ModelObject* lower_object, ModelObjectPtrs& objects);
-    void finalize(const ModelObjectPtrs& objects, const std::vector<std::optional<TriangleSelector::SavedPainting>>& saved_paintings);
+    // src is the object that was cut. made_from tells whether a part of the objects was made from a part of src.
+    void finalize(const ModelObjectPtrs& objects, const std::vector<std::optional<TriangleSelector::SavedPainting>>& saved_paintings,
+                  const ModelObject& src, const std::function<bool(const ModelVolume& part, const ModelVolume& src_part)>& made_from);
 
 public:
 

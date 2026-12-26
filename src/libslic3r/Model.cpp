@@ -1626,9 +1626,12 @@ bool ModelObject::sync_painted_modifiers()
             // The old mesh is the host's mesh at the last sync, so with the same triangle list (as after a texture displacement
             // smooth, which only moves vertices) every face is still the same face and keeps its paint. Remapping it
             // geometrically would lose paint where vertices moved.
-            if (! v->painted_modifier_facets.empty() && its_old.indices != its_new.indices)
-                v->painted_modifier_facets.set_data(TriangleSelector::remap_painting(its_old, v->painted_modifier_facets.get_data(), its_new,
-                                                                                     v->get_matrix().inverse() * host->get_matrix(), {}));
+            if (! v->painted_modifier_facets.empty() && its_old.indices != its_new.indices) {
+                // A host mirrored against the part it replaces, as the result of a mesh boolean may be, shows the old mesh inside out.
+                const Transform3d host_to_modifier = v->get_matrix().inverse() * host->get_matrix();
+                v->painted_modifier_facets.set_data(TriangleSelector::remap_painting(its_old, v->painted_modifier_facets.get_data(), its_new, host_to_modifier,
+                                                                                     {}, host_to_modifier.linear().determinant() < 0.));
+            }
             v->m_mesh        = host->m_mesh;
             v->m_convex_hull = host->m_convex_hull;
             changed          = true;
@@ -1644,6 +1647,42 @@ bool ModelObject::sync_painted_modifiers()
 bool ModelObject::has_painted_modifiers() const
 {
     return std::any_of(this->volumes.cbegin(), this->volumes.cend(), [](const ModelVolume *mv) { return mv->is_painted_modifier(); });
+}
+
+void ModelObject::restore_painted_modifiers(const ModelObject &src, const Transform3d &trafo,
+                                            const std::function<bool(const ModelVolume &part, const ModelVolume &src_part)> &made_from)
+{
+    for (auto it = this->volumes.begin(); it != this->volumes.end();)
+        if ((*it)->is_painted_modifier()) {
+            delete *it;
+            it = this->volumes.erase(it);
+        } else
+            ++ it;
+    std::vector<ModelVolume*> parts;
+    for (ModelVolume *v : this->volumes)
+        if (v->is_model_part() && ! v->is_cut_connector())
+            parts.push_back(v);
+
+    for (const ModelVolume *src_volume : src.volumes) {
+        const ModelVolume *src_part = src_volume->is_painted_modifier() ? src.painted_modifier_host(*src_volume) : nullptr;
+        std::optional<TriangleSelector::SavedPainting> painting = src_part != nullptr ? src_volume->save_painting() : std::nullopt;
+        if (! painting)
+            continue;
+        painting->transform(trafo * src_volume->get_matrix());
+        for (ModelVolume *part : parts) {
+            if (! made_from(*part, *src_part))
+                continue;
+            auto paint = TriangleSelector::remap_painting(painting->mesh.its, painting->painted_modifier, part->mesh().its,
+                                                          Geometry::translation_transform(part->mesh().get_init_shift()), {}, painting->inside_out);
+            if (paint.triangles_to_split.empty())
+                continue;
+            ModelVolume *v = this->add_painted_modifier(*part);
+            v->name = src_volume->name;
+            v->config.assign_config(src_volume->config);
+            v->painted_modifier_depth = src_volume->painted_modifier_depth;
+            v->painted_modifier_facets.set_data(std::move(paint));
+        }
+    }
 }
 
 void ModelObject::delete_volume(size_t idx)
@@ -2448,7 +2487,9 @@ void ModelVolume::restore_painting(const std::optional<TriangleSelector::SavedPa
     remap_one(saved->seam,      seam_facets);
     remap_one(saved->mmu,       mmu_segmentation_facets);
     remap_one(saved->fuzzy,     fuzzy_skin_facets);
-    remap_one(saved->painted_modifier, painted_modifier_facets);
+    // Only a painted modifier holds this paint: a part is not to take that of a painted modifier saved with it, as on a cut.
+    if (is_painted_modifier())
+        remap_one(saved->painted_modifier, painted_modifier_facets);
 }
 
 static void invalidate_translations(ModelObject* object, const ModelInstance* src_instance)

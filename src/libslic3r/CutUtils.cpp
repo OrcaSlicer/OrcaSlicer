@@ -17,6 +17,8 @@
 #include <vector>
 #include <utility>
 #include <cstddef>
+#include <functional>
+#include <map>
 #include <optional>
 #include <math.h>
 #include <cmath>
@@ -280,7 +282,8 @@ void Cut::post_process(ModelObject* upper, ModelObject* lower, ModelObjectPtrs& 
 }
 
 
-void Cut::finalize(const ModelObjectPtrs& objects, const std::vector<std::optional<TriangleSelector::SavedPainting>>& saved_paintings)
+void Cut::finalize(const ModelObjectPtrs& objects, const std::vector<std::optional<TriangleSelector::SavedPainting>>& saved_paintings,
+                   const ModelObject& src, const std::function<bool(const ModelVolume& part, const ModelVolume& src_part)>& made_from)
 {
     // Paint volumes
     for (const auto& saved_painting : saved_paintings) {
@@ -294,6 +297,12 @@ void Cut::finalize(const ModelObjectPtrs& objects, const std::vector<std::option
             }
         }
     }
+
+    // A painted modifier is not cut: put those of the object on the cut parts of their parts that take their paint,
+    // with or without KeepPaint, as on splitting an object. In the coordinates process_volume_cut() cuts in.
+    const Transform3d instance_matrix = src.instances[m_instance]->get_transformation().get_matrix_no_offset();
+    for (ModelObject* object : objects)
+        object->restore_painted_modifiers(src, instance_matrix, made_from);
 
     //clear model from temporary objects
     m_model.clear_objects();
@@ -331,7 +340,13 @@ const ModelObjectPtrs& Cut::perform_with_plane()
     const Transform3d       inverse_cut_matrix = cut_transformation.get_rotation_matrix().inverse() * translation_transform(-1. * cut_transformation.get_offset());
 
     std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings;
+    // The part each cut part is cut from.
+    std::map<const ModelVolume*, const ModelVolume*> cut_from;
     for (ModelVolume* volume : mo->volumes) {
+        // Left as it is for finalize(), which puts it on the cut parts.
+        if (volume->is_painted_modifier())
+            continue;
+
         // Save painting data before reset_extra_facets() discards it.
         if (m_attributes.has(ModelObjectCutAttribute::KeepPaint)) {
             saved_paintings.emplace_back(volume->save_painting());
@@ -349,8 +364,15 @@ const ModelObjectPtrs& Cut::perform_with_plane()
             else
                 process_connector_cut(volume, instance_matrix, m_cut_matrix, m_attributes, upper, lower, dowels);
         }
-        else if (!volume->mesh().empty())
+        else if (!volume->mesh().empty()) {
+            const size_t upper_count = upper ? upper->volumes.size() : 0;
+            const size_t lower_count = lower ? lower->volumes.size() : 0;
             process_solid_part_cut(volume, instance_matrix, m_cut_matrix, m_attributes, upper, lower);
+            for (size_t i = upper_count; upper && i < upper->volumes.size(); ++i)
+                cut_from[upper->volumes[i]] = volume;
+            for (size_t i = lower_count; lower && i < lower->volumes.size(); ++i)
+                cut_from[lower->volumes[i]] = volume;
+        }
     }
 
     // Post-process cut parts
@@ -396,7 +418,10 @@ const ModelObjectPtrs& Cut::perform_with_plane()
         }
     }
 
-    finalize(cut_object_ptrs, saved_paintings);
+    finalize(cut_object_ptrs, saved_paintings, *mo, [&cut_from](const ModelVolume& part, const ModelVolume& src_part) {
+        const auto it = cut_from.find(&part);
+        return it != cut_from.end() && it->second == &src_part;
+    });
 
     BOOST_LOG_TRIVIAL(trace) << "ModelObject::cut - end";
 
@@ -516,6 +541,11 @@ static void merge_solid_parts_inside_object(ModelObjectPtrs& objects)
     }
 }
 
+// Whether merge_solid_parts_inside_object() merged the cut parts of src_part into part: it merges by this identity.
+static bool merged_from(const ModelVolume& part, const ModelVolume& src_part)
+{
+    return part_group_key(part) == part_group_key(src_part);
+}
 
 const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count)
 {
@@ -574,7 +604,7 @@ const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, st
         merge_solid_parts_inside_object(cut_object_ptrs);
 
         // replace initial objects in model with cut object 
-        finalize(cut_object_ptrs, saved_paintings);
+        finalize(cut_object_ptrs, saved_paintings, *src_object, merged_from);
     }
     else if (volumes.size() > cut_parts_cnt) {
         // Means that object is cut with connectors
@@ -605,7 +635,7 @@ const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, st
         merge_solid_parts_inside_object(cut_object_ptrs);
 
         // replace initial objects in model with cut object
-        finalize(cut_object_ptrs, saved_paintings);
+        finalize(cut_object_ptrs, saved_paintings, *src_object, merged_from);
 
         // Add Dowel-connectors as separate objects to model
         if (cut_connectors_obj.size() >= 3)
@@ -819,7 +849,7 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
         merge_solid_parts_inside_object(cut_object_ptrs);
     }
 
-    finalize(cut_object_ptrs, saved_paintings);
+    finalize(cut_object_ptrs, saved_paintings, *cut_mo, merged_from);
 
     return m_model.objects;
 }
