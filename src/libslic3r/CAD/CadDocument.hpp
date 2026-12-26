@@ -16,6 +16,8 @@
 #include <cereal/types/string.hpp>
 #include <cstdint>
 #include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <cereal/types/map.hpp>
@@ -49,8 +51,9 @@ enum class BooleanMode    { New, Add, Cut, Intersect };
 enum class ExtrudeEnd { Blind, Symmetric, TwoSided, ThroughAll, UpToFace, UpToVertex };
 
 // Serialize a TopoDS_Shape to/from a BRep string (declared before CadFeature so its
-// inline cereal save()/load() can resolve these non-dependent calls).
-std::string brep_to_string(const TopoDS_Shape& s);
+// inline cereal save()/load() can resolve these non-dependent calls). for_key=true leaves out what a tessellation changes
+// in the shape (face meshes, TShape flags): the replay-cache key must not change when the viewport or the plate meshes a body.
+std::string brep_to_string(const TopoDS_Shape& s, bool for_key = false);
 TopoDS_Shape brep_from_string(const std::string& d);
 
 struct CadFeature {
@@ -96,6 +99,22 @@ struct CadFeature {
     // other body. TopoDS_Shape is a cheap handle, so copying it through recompute/checkpoint
     // snapshots is cheap. Saved with the recipe as a BRep string (see save()/load()).
     TopoDS_Shape imported_solid;
+
+    // Why: the for_key BRep text of an imported solid takes ~30 ms to write and a recompute asks for it
+    // several times while the solid is unchanged. Not serialised, not in any field list; copies share the string.
+    struct KeyMemo { TopoDS_Shape shape; std::shared_ptr<const std::string> text; };
+    mutable KeyMemo m_key_memo;
+
+    const std::string& imported_key_text() const
+    {
+        const char* off = std::getenv("ORCA_CAD_KEY_MEMO");
+        if (!m_key_memo.text || (off != nullptr && std::strcmp(off, "0") == 0)
+            || !m_key_memo.shape.IsEqual(imported_solid)) {
+            m_key_memo.shape = imported_solid;
+            m_key_memo.text = std::make_shared<const std::string>(brep_to_string(imported_solid, true));
+        }
+        return *m_key_memo.text;
+    }
 
     // Non-destructive placement transform for imported_regions (Text/SVG),
     // applied at display + extrude time as
@@ -643,7 +662,7 @@ struct CadFeature {
 };
 
 // Serialize a TopoDS_Shape to/from a BRep string for cereal persistence.
-std::string brep_to_string(const TopoDS_Shape& s);
+std::string brep_to_string(const TopoDS_Shape& s, bool for_key);
 TopoDS_Shape brep_from_string(const std::string& d);
 
 // One independent solid in a multi-body document.

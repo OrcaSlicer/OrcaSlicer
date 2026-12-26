@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include <utility>
+#include <cstdlib>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/CAD/CadFeatureFields.hpp"
 
@@ -218,11 +219,21 @@ uint64_t fnv_chain(uint64_t h, const void* data, size_t n)
     return h;
 }
 
+// An Import feature's bytes hold its solid, which shares its faces with the built body: every tessellation of that body
+// (viewport, plate commit on save, at another deflection) attached new face meshes to it and so changed the key of the
+// Import and of every feature after it, and the next edit replayed the whole document. Keys leave the meshes (and the
+// flags meshing clears) out. ORCA_CAD_STABLE_CACHE_KEY=0 puts them back (the old keys).
+bool stable_cache_key()
+{
+    const char* e = std::getenv("ORCA_CAD_STABLE_CACHE_KEY");
+    return !(e && std::string(e) == "0");
+}
+
 // A feature's own bytes, under which m_seen_by_feature records what it saw.
 uint64_t feature_key(const CadFeature& f)
 {
     std::ostringstream o;
-    { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f); }
+    { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f, stable_cache_key()); }
     const std::string s = o.str();
     return fnv_chain(1469598103934665603ull, s.data(), s.size());
 }
