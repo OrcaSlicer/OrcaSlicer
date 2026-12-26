@@ -2058,9 +2058,12 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
     }
     else if (slots_num == 4)
     {
-        ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
-        SetMinSize(wxSize(FromDIP(230), FromDIP(82)));
-        SetMaxSize(wxSize(FromDIP(230), FromDIP(82)));
+        // Units with more than 4 slots (AMS-3P: 7) get a wider, hand-drawn frame (see doRender).
+        if (slots_num <= 4)
+            ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
+        const int width = slots_num > 4 ? slots_num * 54 + 20 : 230;
+        SetMinSize(wxSize(FromDIP(width), FromDIP(82)));
+        SetMaxSize(wxSize(FromDIP(width), FromDIP(82)));
     }
     else
     {

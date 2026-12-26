@@ -334,7 +334,8 @@ void FillGyroid::_fill_surface_single(
     coord_t     distance = coord_t(scale_(this->spacing) / density_adjusted);
 
     // Anchor the pattern to our grid module; the 10-line shift keeps its established phase.
-    const coord_t shift  = coord_t(10 * scale_(this->spacing));
+    // Rack printers anchor it to the grid module itself, which is the phase Bambu Studio prints.
+    const coord_t shift  = params.gyroid_grid_origin ? 0 : coord_t(10 * scale_(this->spacing));
     const Point   origin = align_to_grid(bb.min, Point(2*M_PI*distance, 2*M_PI*distance)) - Point(shift, shift);
 
     // Keep the pattern ends and the multiline copies outside the contour.

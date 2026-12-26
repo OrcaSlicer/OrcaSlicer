@@ -168,6 +168,14 @@ public:
         // executing the gcode finish_layer_tcr.
         bool is_finish_first = false;
 
+        // Set by the multi-diameter tower only (Bambu Studio's side scrape): the tool change scrapes the nozzle
+        // along the tower side wall and its G-code carries the [wipe_tower_deretract_gcode],
+        // [wipe_tower_scrape_z_top] and [wipe_tower_scrape_z_low] placeholders.
+        bool  side_scrape = false;
+        float side_scrape_z_low = 0.f;                 // lowest scrape Z in the planned layer frame
+        float side_scrape_depth = 0.f;                 // requested descent below the tower top
+        float side_scrape_min_height_above_base = 0.f; // keep this far above the tower's first layer
+
         bool               is_contact = false;
         // True when this tool change emitted a diagonal side scrape, so GCode::append_tcr moves the
         // E deretract to after the scrape (via the [wipe_tower_deretract_gcode] placeholder). For the
@@ -434,6 +442,7 @@ public:
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
         float               max_e_speed = std::numeric_limits<float>::max();
+        std::vector<float>  wipe_speed_factors;
         std::vector<float>  ramming_speed;
         float               nozzle_diameter;
         // Per-filament tower widths. The shared tower grid follows the smallest nozzle, while a larger
@@ -806,6 +815,7 @@ private:
     NozzleChangeResult m_nozzle_change_result;
     bool               m_has_tpu_filament{false};
     bool               m_is_multi_extruder{false};
+    bool               m_handle_hotend_as_extruder{false};
     bool               m_use_gap_wall{false};
     bool               m_use_rib_wall{false};
     float              m_rib_length=0.f;
@@ -1068,6 +1078,10 @@ private:
 // tower keeps following the object even though the option is on. Tower planning, G-code emission and
 // the clearance validator all ask this single question, so none of them can compact on its own.
 bool wipe_tower_sparse_layers_skipped(const PrintConfig &config);
+
+// How far outside the tower wall the side scrape of the rack printers' prime tower takes the nozzle: one scrape length
+// outside the line that sits the wall gap outside the wall. Zero without a side scrape.
+double prime_tower_side_scrape_margin(const PrintConfig &config);
 
 // A planned layer prints no tower at all when its only toolchange keeps the same filament.
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);

@@ -157,6 +157,10 @@ namespace Slic3r
                 {
                     tray_index = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id;
                 }
+                else if (ams_type == DevAmsType::ZMULTI_B)
+                {
+                    tray_index = AMS_3P_TRAY_INDEX_OFFSET + tray_id;
+                }
                 else if (ams_type == DevAms::N3S)
                 {
                     tray_index = ams_id + tray_id;

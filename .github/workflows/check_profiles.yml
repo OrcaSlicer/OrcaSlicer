@@ -110,6 +110,7 @@ jobs:
       # Validate all system profiles.
       - name: validate system profiles
         id: validate_system
+        if: ${{ steps.engine_changes.outputs.changed != 'true' }}
         continue-on-error: true
         run: |
           set +e
@@ -157,6 +158,7 @@ jobs:
       # check runs tree-wide.
       - name: validate filament subtype check
         id: validate_filament_subtypes
+        if: ${{ steps.engine_changes.outputs.changed != 'true' }}
         continue-on-error: true
         run: |
           set +e
@@ -165,6 +167,7 @@ jobs:
 
       - name: validate custom presets
         id: validate_custom
+        if: ${{ steps.engine_changes.outputs.changed != 'true' }}
         continue-on-error: true
         working-directory: ${{ github.workspace }}
         run: |

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include "libslic3r/CommonDefs.hpp"
 #include <nlohmann/json.hpp>
 

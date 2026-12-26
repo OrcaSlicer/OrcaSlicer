@@ -269,6 +269,10 @@ private:
 class ToolOrdering
 {
 public:
+    // Multi-diameter mode: gives a tower layer no object prints on the filament of its tower extrusions, so that
+    // the G-code export emits them. One entry per tower layer, -1 where the tower prints nothing.
+    void seed_tower_layers(const std::vector<int> &filaments);
+
     enum FilamentChangeMode {
         SingleExt,
         MultiExtBest,

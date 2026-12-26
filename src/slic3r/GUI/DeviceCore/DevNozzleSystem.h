@@ -46,13 +46,17 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        float           m_diameter = 0.0f;// unknown until reported by the printer
 
    public:
-       // flow/volume conversions (Standard / High Flow / TPU High Flow / E3D High Flow)
+       // flow/volume conversions (Standard / High Flow / TPU High Flow / TPU285 / E3D High Flow)
        static NozzleFlowType       ToNozzleFlowType(const NozzleVolumeType& type);
        static NozzleVolumeType     ToNozzleVolumeType(const NozzleFlowType& type);
 
        static wxString             GetNozzleFlowTypeStr(NozzleFlowType type);
        static std::string          GetNozzleFlowTypeString(NozzleFlowType type);// untranslated literal ("High Flow"/"Standard"/"TPU High Flow"/"E3D High Flow") — the filament blacklist JSON matches these raw strings, so it must NOT use the translated GetNozzleFlowTypeStr (would break non-English locales)
-       static std::string          ToNozzleFlowString(const NozzleFlowType& type);// untranslated "Standard"/"High Flow"/"TPU High Flow"/"E3D High Flow" ("" for none) — the raw literal serialized into the get_auto_nozzle_mapping payload
+       static std::string          ToNozzleFlowString(const NozzleFlowType& type);
+       // The filament's "nozzle_v" in a V0 get_auto_nozzle_mapping request. As before, everything but High Flow
+       // goes as "Standard", except a TPU285 filament, which asks for the TPU285 hotend under the same name the
+       // request's nozzle_info gives that hotend.
+       static std::string          ToV0FilamentNozzleVolumeString(const NozzleVolumeType& type);// untranslated "Standard"/"High Flow"/"TPU High Flow"/"E3D High Flow" ("" for none) — the raw literal serialized into the get_auto_nozzle_mapping payload
        static wxString             GetNozzleTypeStr(NozzleType type);
 
        // Orca: what kind of tool sits in this position, from the first letter of the reported type
@@ -131,6 +135,12 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        int  GetSwitchCount() const { return m_nozzle_switch_count; }
        void SetStatus(int stat) { m_stat = stat; }
 
+       // P3C (Bambu Studio 2.9.2): the hotend's rack address, whether docked or on the toolhead, the AMS slot
+       // feeding it now ("snow"), and the AMS units bound to it ("bind_ams"). Other printers don't send them.
+       std::optional<int>          GetAddrId() const { return m_addr_id; }
+       std::optional<DevAmsSlotId> GetSlotNowId() const { return m_slot_now; }
+       const std::vector<int>&     GetBindAms() const { return m_bind_ams; }
+
    private:
        int  GetTotalExtruderCount() const;
 
@@ -138,6 +148,10 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        bool m_on_rack = false;
        bool m_is_exist = true; // the hotend's bit in the "exist" mask; true when the printer sends no mask
        ToolKind m_tool_kind = ToolKind::Hotend;
+
+       std::optional<int>          m_addr_id;
+       std::optional<DevAmsSlotId> m_slot_now;
+       std::vector<int>            m_bind_ams;
 
        int   m_stat = 0;
        float m_wear = 0.0f;

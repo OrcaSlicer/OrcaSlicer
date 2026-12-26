@@ -219,6 +219,8 @@ set(lisbslic3r_sources
     TextureToColor/TextureToColor.cpp
     TextureToColor/ColorUtils.hpp
     TextureToColor/ColorUtils.cpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
     Flow.cpp
     Flow.hpp
     FlushVolCalc.cpp
@@ -328,6 +330,8 @@ set(lisbslic3r_sources
     GCode/WipeTower.cpp
     GCode/WipeTower.hpp
     GCode/WipeTowerEstimate.cpp
+    GCode/WipeTowerMultiDiameter.cpp
+    GCode/WipeTowerMultiDiameter.hpp
     GCode/WipeTowerEstimate.hpp
     GCodeWriter.cpp
     GCodeWriter.hpp
@@ -456,6 +460,8 @@ set(lisbslic3r_sources
     PrintBase.hpp
     MaterialType.cpp
     MaterialType.hpp
+    NozzleInventory.cpp
+    NozzleInventory.hpp
     PrintConfig.cpp
     PrintConfig.hpp
     PrintConfigCardinality.cpp

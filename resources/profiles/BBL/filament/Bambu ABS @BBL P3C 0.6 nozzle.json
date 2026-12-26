@@ -1,0 +1,205 @@
+{
+	"type": "filament",
+	"name": "Bambu ABS @BBL P3C 0.6 nozzle",
+	"inherits": "Bambu ABS @base",
+	"from": "system",
+	"setting_id": "GFSB00_47",
+	"instantiation": "true",
+	"include": [
+		"fdm_filament_template_p3c"
+	],
+	"activate_air_filtration": [
+		"1",
+		"1"
+	],
+	"additional_cooling_fan_speed": [
+		"0",
+		"0"
+	],
+	"chamber_temperature": [
+		"60"
+	],
+	"fan_max_speed": [
+		"60",
+		"60"
+	],
+	"fan_min_speed": [
+		"10",
+		"10"
+	],
+	"filament_change_length": [
+		"0"
+	],
+	"filament_deretraction_speed": [
+		"nil",
+		"nil"
+	],
+	"filament_dev_ams_drying_ams_limitations": [
+		"1",
+		"2",
+		"3"
+	],
+	"filament_dev_ams_drying_heat_distortion_temperature": [
+		"90",
+		"90",
+		"90",
+		"90"
+	],
+	"filament_dev_ams_drying_temperature": [
+		"65",
+		"80",
+		"65",
+		"75",
+		"80",
+		"80",
+		"75",
+		"75"
+	],
+	"filament_dev_ams_drying_time": [
+		"12",
+		"8.0",
+		"12",
+		"8.0",
+		"8.0",
+		"8.0",
+		"12",
+		"12"
+	],
+	"filament_dev_drying_softening_temperature": [
+		"80",
+		"80",
+		"95",
+		"95"
+	],
+	"filament_flow_ratio": [
+		"0.95",
+		"0.95"
+	],
+	"filament_flush_temp": [
+		"0",
+		"0"
+	],
+	"filament_flush_volumetric_speed": [
+		"0",
+		"0"
+	],
+	"filament_max_volumetric_speed": [
+		"25",
+		"35"
+	],
+	"filament_pre_cooling_temperature": [
+		"0",
+		"0"
+	],
+	"filament_pre_cooling_temperature_nc": [
+		"0",
+		"0"
+	],
+	"filament_preheat_temperature_delta": [
+		"10",
+		"10"
+	],
+	"filament_prime_volume": [
+		"30"
+	],
+	"filament_ramming_travel_time": [
+		"0",
+		"0"
+	],
+	"filament_ramming_volumetric_speed": [
+		"-1",
+		"-1"
+	],
+	"filament_retraction_distances_when_cut": [
+		"nil",
+		"nil"
+	],
+	"filament_retraction_length": [
+		"0.4",
+		"0.4"
+	],
+	"filament_retraction_speed": [
+		"nil",
+		"nil"
+	],
+	"filament_wipe": [
+		"1",
+		"1"
+	],
+	"filament_wipe_distance": [
+		"1",
+		"1"
+	],
+	"filament_z_hop": [
+		"nil",
+		"nil"
+	],
+	"filament_z_hop_types": [
+		"Spiral Lift",
+		"Spiral Lift"
+	],
+	"first_x_layer_fan_speed": [
+		"0"
+	],
+	"long_retractions_when_ec": [
+		"0",
+		"0"
+	],
+	"nozzle_temperature": [
+		"270",
+		"270"
+	],
+	"nozzle_temperature_initial_layer": [
+		"260",
+		"260"
+	],
+	"nozzle_temperature_range_high": [
+		"280",
+		"280"
+	],
+	"nozzle_temperature_range_low": [
+		"240",
+		"240"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"retraction_distances_when_ec": [
+		"10",
+		"10"
+	],
+	"slow_down_layer_time": [
+		"12"
+	],
+	"slow_down_min_speed": [
+		"20",
+		"20"
+	],
+	"temperature_vitrification": [
+		"75"
+	],
+	"volumetric_speed_coefficients": [
+		"0 0 0 0 0 0",
+		"0 0 0 0 0 0"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n"
+	],
+	"fins_extrude_safe_temp": [
+		"87"
+	],
+	"filament_retract_length_toolchange": [
+		"nil",
+		"nil"
+	],
+	"filament_retract_restart_extra_toolchange": [
+		"nil",
+		"nil"
+	],
+	"compatible_printers": [
+		"Bambu Lab P3C 0.6 nozzle"
+	]
+}

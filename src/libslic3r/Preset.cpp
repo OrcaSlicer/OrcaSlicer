@@ -953,6 +953,23 @@ bool is_compatible_with_parent_printer(const PresetWithVendorProfile& preset, co
 
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config)
 {
+    // Orca: TPU285 is a dedicated filament path, including for partial user variants.
+    // Restrict this extra gate to printers that actually declare the hotend.
+    if (preset.preset.type == Preset::TYPE_FILAMENT) {
+        const auto &printer = active_printer.preset.config;
+        const auto *variants = preset.preset.config.option<ConfigOptionStrings>("filament_extruder_variant");
+        const auto *nozzles = printer.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        const auto *vendor = preset.preset.config.option<ConfigOptionStrings>("filament_vendor");
+        const bool complete = preset.preset.is_system && vendor && !vendor->values.empty() && vendor->values.front() == "Bambu Lab";
+        const auto supported = get_extruder_supported_nozzle_volume_types(printer, 0);
+        if (variants && nozzles && supported.count(nvtTPU285)) {
+            const auto configured = get_configured_nozzle_volume_types(printer);
+            if (!configured.empty() && std::none_of(configured.begin(), configured.end(), [&](NozzleVolumeType type) {
+                    return is_nozzle_printable_for_filament(type, variants->values, complete);
+                }))
+                return false;
+        }
+    }
     // Orca: we allow cross vendor compatibility
 	// if (preset.vendor != nullptr && preset.vendor != active_printer.vendor)
 	// 	// The current profile has a vendor assigned and it is different from the active print's vendor.
@@ -1197,6 +1214,7 @@ bool Preset::has_cali_lines(PresetBundle* preset_bundle)
 }
 
 static std::vector<std::string> s_Preset_print_options{
+    "process_nozzle_diameter_mode",
     "layer_height",
     "initial_layer_print_height",
     "wall_loops",
@@ -1348,6 +1366,7 @@ static std::vector<std::string> s_Preset_print_options{
     "interface_shells",
     "line_width",
     "initial_layer_line_width",
+    "initial_layer_infill_line_width", "travel_short_distance_acceleration",
     "inner_wall_line_width",
     "outer_wall_line_width",
     "sparse_infill_line_width",
@@ -1374,6 +1393,9 @@ static std::vector<std::string> s_Preset_print_options{
     "prime_tower_skip_points",
     "prime_volume",
     "prime_tower_infill_gap",
+    "prime_tower_line_width",
+    "prime_tower_feedrate_factor",
+    "prime_tower_line_ironing",
     "prime_tower_flat_ironing",
     "prime_tower_acceleration", "prime_tower_feedrate_factor", "prime_tower_ironing_speed", "prime_tower_line_ironing",
     "prime_tower_line_width", "prime_tower_ramming_line_width", "prime_tower_side_scrape", "prime_tower_side_scrape_along_length",
@@ -1523,6 +1545,17 @@ static std::vector<std::string> s_Preset_print_options{
     "wipe_tower_cone_angle",
     "wipe_tower_extra_spacing",
     "wipe_tower_max_purge_speed",
+    "prime_tower_tail_speed_factor",
+    "prime_tower_tail_slowdown_volume",
+    "prime_tower_acceleration",
+    "prime_tower_side_scrape",
+    "prime_tower_side_scrape_face",
+    "prime_tower_side_scrape_length",
+    "prime_tower_side_scrape_height",
+    "prime_tower_side_scrape_speed",
+    "prime_tower_side_scrape_wall_gap",
+    "prime_tower_side_scrape_point_spacing",
+    "prime_tower_side_scrape_along_length",
     "wipe_tower_wall_type",
     "wipe_tower_extra_rib_length",
     "wipe_tower_rib_width",
@@ -1660,6 +1693,7 @@ static std::vector<std::string> s_Preset_machine_limits_options {
 };
 
 static std::vector<std::string> s_Preset_printer_options {
+    "printer_nozzle_diameter_mode",
     "printer_technology",
     "printable_area", "extruder_printable_area", "support_parallel_printheads", "parallel_printheads_count", "parallel_printheads_bed_exclude_areas", "bed_exclude_area","bed_custom_texture", "bed_custom_model", "printer_asset_plugins", "printer_plugins", "build_plate_tilt_x", "build_plate_tilt_y", "belt_printer", "belt_printer_infinite_y",
     "belt_slice_rotation", "belt_slice_rotation_angle",
@@ -3960,6 +3994,14 @@ const Preset *PresetCollection::get_preset_base(const Preset &child) const
     return inherits ? get_preset_base(*inherits) : nullptr;
 }
 
+bool PresetCollection::is_bbl_brand_filament(const Preset &preset) const
+{
+    const Preset *base = get_preset_base(preset);
+    if (!base || !base->is_system) return false;
+    const auto *vendor = base->config.option<ConfigOptionStrings>("filament_vendor");
+    return vendor && !vendor->values.empty() && vendor->values.front() == "Bambu Lab";
+}
+
 // Return vendor of the first parent profile, for which the vendor is defined, or null if such profile does not exist.
 PresetWithVendorProfile PresetCollection::get_preset_with_vendor_profile(const Preset &preset) const
 {
@@ -4339,7 +4381,7 @@ inline t_config_option_keys deep_diff(const ConfigBase &config_this, const Confi
 
 static constexpr const std::initializer_list<const char*> optional_keys { "compatible_prints", "compatible_printers" };
 //BBS: skip these keys for dirty check
-static std::set<std::string> skipped_in_dirty = {"printer_settings_id", "print_settings_id", "filament_settings_id"};
+static std::set<std::string> skipped_in_dirty = {"process_nozzle_diameter_mode", "printer_nozzle_diameter_mode", "printer_settings_id", "print_settings_id", "filament_settings_id"};
 
 bool PresetCollection::is_dirty(const Preset *edited, const Preset *reference)
 {

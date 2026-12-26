@@ -82,6 +82,8 @@ namespace Slic3r
             std::vector<std::vector<unsigned int>> layer_filaments;
             std::vector<FilamentGroupUtils::FilamentInfo> filament_info;
             std::vector<std::string> filament_ids;
+            // Empty outside multi-diameter mode; otherwise a hard constraint per filament.
+            std::vector<std::string> selected_nozzle_diameters;
             std::vector<std::set<int>> unprintable_filaments;
             std::map<int, std::set<NozzleVolumeType>> unprintable_volumes;
             // Multi nozzle diameter mode: per-filament chosen nozzle diameter ("" = any), from
@@ -102,6 +104,8 @@ namespace Slic3r
         struct MachineInfo {
             std::vector<int> max_group_size;
             std::vector<std::vector<FilamentGroupUtils::MachineFilamentInfo>> machine_filament_info;
+            // The filament the printer reports in each rack nozzle, by nozzle group id (Auto For Match on a rack).
+            std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> nozzle_loaded_filaments;
             std::vector<bool> prefer_non_model_filament;
             int master_extruder_id;
             // What the printer reports loaded at each rack hotend, with nozzle_id set to the hotend's group_id in
