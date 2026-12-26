@@ -499,3 +499,28 @@ TEST_CASE("Hybrid tree support first layer expansion stays on the bed", "[TreeSu
     REQUIRE(max_x > 55.);
     CHECK(max_x <= bed_max_x);
 }
+
+TEST_CASE("Tree support prunes branches with zero top gap and interface layers", "[TreeSupport][Regression]")
+{
+    const char *style = GENERATE("tree_slim", "tree_strong", "tree_hybrid");
+    const double top_gap = GENERATE(0.0, 0.2);
+    const int interface_layers = GENERATE(1, 2);
+    CAPTURE(style, top_gap, interface_layers);
+
+    Slic3r::Print print;
+    slice_with_tree_support(two_tier_mesh(), print, style, 30, 1, 0, {
+        { "printable_area",                 "-100x-100,100x-100,100x100,-100x100" },
+        { "support_top_z_distance",         top_gap },
+        { "support_bottom_z_distance",      0.0 },
+        { "support_interface_top_layers",   interface_layers },
+        { "support_interface_bottom_layers", 0 },
+        { "support_interface_spacing",      0.0 },
+    });
+
+    REQUIRE(support_points(print).size() > 1000);
+    bool has_interface = false;
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        for (const ExtrusionEntity *entity : layer->support_fills.flatten().entities)
+            has_interface |= entity->role() == erSupportMaterialInterface;
+    CHECK(has_interface);
+}

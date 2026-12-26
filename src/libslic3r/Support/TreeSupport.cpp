@@ -3509,7 +3509,10 @@ void TreeSupport::drop_nodes()
                     }
                     if (i_node->child) {
                         i_node->child->parent = i_node->parent;
-                        i_node->child->parents.erase(std::find(i_node->child->parents.begin(), i_node->child->parents.end(), i_node));
+                        auto& parents = i_node->child->parents;
+                        auto it = std::find(parents.begin(), parents.end(), i_node);
+                        if (it != parents.end())
+                            parents.erase(it);
                         append(i_node->child->parents, i_node->parents);
                     }
                     i_node->is_processed = true;  // mark to be deleted later
