@@ -120,12 +120,15 @@ the panel clears pending requests and selection as well as its viewport.
   browsing position and provides quick navigation through long files.
 - Wheel and scrollbar input affect only the text viewport, reading newly visible lines on
   demand. They do not change toolpath progress, the layer range or the camera. Extra frames for
-  browsing are requested only when the first visible source line changes. Wheel events consumed
-  by ImGui redraw the overlay using the existing scene cache when it is valid. Consumers that
-  change the scene request its redraw, including slider input and click navigation.
+  browsing are requested only when the first or last visible source line changes. Wheel events
+  consumed by ImGui redraw the overlay using the existing scene cache when it is valid.
+  Consumers that change the scene request its redraw, including slider input and click
+  navigation.
 - While the pointer hovers over the text window or an active row or scrollbar owns the mouse,
   its width can grow but cannot shrink. Otherwise it fits the visible text. This keeps the
   right-anchored window from shrinking away from the pointer during browsing.
+- The source text column is at least 34 digits of the active font wide, so short rows do not
+  make the window narrower than that.
 - Reuse the existing directional wheel steps and scroll by lines. Do not add smooth pixel
   scrolling or change scrolling behavior in other ImGui controls or preview sliders.
 - Retain the current truncation and ellipsis for lines longer than 55 characters in the panel.
@@ -148,6 +151,11 @@ the panel clears pending requests and selection as well as its viewport.
 
 - Manual wheel or scrollbar use leaves the text at an independent browsing position. Ordinary
   redraws and the pointer leaving the text window do not resume following.
+- When browsing moves the current toolpath line out of the displayed interval, one row at the
+  top or bottom, on the side where that line lies, shows it with an arrow pointing toward it.
+  This row takes the place of one visible source row and appears only when at least two rows
+  fit. Clicking it scrolls the text to center the current line. It does not select a line,
+  request navigation or resume following.
 - User interaction with the layer or move slider resumes following, including equivalent
   keyboard operations. The text is then displayed around the current toolpath line again.
 - Clicking text requests navigation while preserving the viewport and entering independent
@@ -351,6 +359,7 @@ Verification covers:
   navigation target and applicable lower bound by identity, never by a stale slider index.
 - Successive wheel scrolling, scrollbar dragging and row clicks; input isolation inside and
   outside the text panel; button press and release; and dragging beyond its bounds.
+- The current toolpath line's row while it lies outside the browsed interval, and clicking it.
 - Ordinary redraws and pointer departure do not resume following after manual browsing.
   User layer/move slider operations, including keyboard input, do resume following. Text clicks
   and their programmatic slider updates preserve the viewport.
