@@ -22,6 +22,7 @@
 #include "ConfigWizardTypes.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "slic3r/GUI/WebPreprintDialog.hpp"
 #include "libslic3r_version.h"
 #include "slic3r/GUI/UserNotification.hpp"
 #include "slic3r/GUI/GUI_Init.hpp"
@@ -68,6 +69,7 @@ class wxTimerEvent;
 class wxBookCtrlBase;
 class wxGLCanvas;
 class wxGLContext;
+class wxWebView;
 // BBS
 class Notebook;
 struct wxLanguageInfo;
@@ -1078,6 +1080,44 @@ private:
 
     // select or add MachineObject
     void            select_machine(const std::string& agent_id);
+
+    // ---- Snapmaker cloud web-dialog cluster (ported from fork) ----
+public:
+    // Minimal port of the fork's Fltviews web-view registry. Tracks live
+    // wxWebView instances and their URLs so views can be reloaded when a
+    // gateway endpoint changes. WebViewPanel and PrinterWebView maps are
+    // omitted until those dialogs are registered; add them then.
+    class Fltviews
+    {
+    private:
+        std::unordered_map<wxWebView*, wxString> webviews;
+
+    public:
+        void remove_view(wxWebView* view)
+        {
+            if (webviews.count(view))
+                webviews.erase(view);
+        }
+
+        void add_view(wxWebView* view, const wxString& url)
+        {
+            webviews[view] = url;
+        }
+    };
+
+    Fltviews&       fltviews() { return m_fltviews; }
+
+    void                        set_web_preprint_dialog(WebPreprintDialog* obj) { web_preprint_dialog = obj; }
+    wxDialog*                   get_web_preprint_dialog() { return web_preprint_dialog; }
+    wxDialog*                   get_web_device_dialog() { return web_device_dialog; }
+    // Public raw pointer: WebPreprintDialog nulls it directly before
+    // destroying a leftover device dialog (see its constructor).
+    wxDialog*                   web_device_dialog { nullptr };
+    bool                        is_gateway_url(const wxString& url) const;
+
+private:
+    Fltviews                    m_fltviews;
+    WebPreprintDialog*          web_preprint_dialog { nullptr };
 
     bool                    m_init_app_config_from_older { false };
     bool                    m_datadir_redefined { false };

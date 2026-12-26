@@ -249,4 +249,12 @@ void WebPreprintDialog::OnClose(wxCloseEvent& evt)
     }
 }
 
+// ---- Temporary shims for the four SSWCP statics this dialog calls. ----
+// They are no-ops until SSWCP.cpp is registered in CMakeLists.txt. When
+// that lands these definitions collide with the real ones and must be
+// deleted (the linker error will point here).
+void Slic3r::GUI::SSWCP::on_webview_delete(wxWebView* /*webview*/) {}
+void Slic3r::GUI::SSWCP::update_active_filename(const std::string& /*filename*/) {}
+void Slic3r::GUI::SSWCP::update_display_filename(const std::string& /*display_name*/) {}
+void Slic3r::GUI::SSWCP::handle_web_message(std::string /*message*/, wxWebView* /*webview*/) {}
 }} // namespace Slic3r::GUI

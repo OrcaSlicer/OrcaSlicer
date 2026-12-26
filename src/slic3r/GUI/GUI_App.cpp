@@ -11623,6 +11623,22 @@ wxString GUI_App::gateway_web_url(const wxString& page_key) const
     return {};
 }
 
+bool GUI_App::is_gateway_url(const wxString& url) const
+{
+    const std::string base_url = m_gateway_service ? m_gateway_service->base_url() : std::string{};
+    if (base_url.empty())
+        return false;
+    const std::string candidate = into_u8(url);
+    if (candidate.rfind(base_url, 0) != 0)
+        return false;
+    if (candidate.size() == base_url.size())
+        return true;
+    switch (candidate[base_url.size()]) {
+    case '/': case '?': case '#': return true;
+    default: return false;
+    }
+}
+
 void GUI_App::apply_gateway_account(const Gateway::AccountSnapshot& snapshot)
 {
     const bool login_changed = snapshot.is_login != m_gateway_account.is_login;

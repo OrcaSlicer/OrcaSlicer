@@ -250,6 +250,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/DockPanel.hpp
     GUI/WebPanel.cpp
     GUI/WebPanel.hpp
+    GUI/WebPreprintDialog.cpp
+    GUI/WebPreprintDialog.hpp
     GUI/Widgets/WebHosting.cpp
     GUI/Widgets/WebHosting.hpp
     GUI/Widgets/SplashScreen.cpp
@@ -1179,6 +1181,10 @@ target_include_directories(libslic3r_gui SYSTEM PRIVATE ${ASYNC_MQTT_INCLUDE_DIR
 target_link_libraries(libslic3r_gui paho-mqttpp3-static)
 target_include_directories(libslic3r_gui PRIVATE ${PAHO_MQTT_CPP_PATH}/include)
 target_include_directories(libslic3r_gui PRIVATE ${PAHO_MQTT_C_PATH}/src)
+
+# WebPreprintDialog includes app_common/SentryWrapper.hpp; the fork exposes
+# src/ as an include dir for that. Same resolution here.
+target_include_directories(libslic3r_gui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # MCP recordings encode their frames with libjpeg directly. libslic3r links it privately, and imported
 # targets are scoped to the directory that found them.
