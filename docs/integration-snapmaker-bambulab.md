@@ -91,13 +91,34 @@ Of the 134 modified-in-both files:
   painting, MmuSegmentation +787 ImU32 color blending): genuine feature gaps
   versus main but slicer polish, not machine functionality. Deferred; port
   when Snapmaker users actually need paint tools.
+
+### Phase 2 progress (Dec 26 evening)
+
+- Merge base discovered: the Snapmaker fork's parent commit IS upstream tag
+  `v2.4.3`, enabling true three-way merges via `git merge-file`. Fork history
+  is orphaned from main's (no shared ancestry), so the tag is the only anchor.
+- Clean auto-merged forks queued in `/tmp/opencode/merges/` pending a validated
+  batch apply: GLGizmosCommon cpp/hpp, Flatten cpp/hpp, Seam cpp/hpp, Cut.hpp,
+  WebView cpp/hpp. These carry fork features where main never diverged.
+- PainterBase.cpp / MmuSegmentation.cpp reverted to main state after build
+  errors revealed the fork cpp code depends on an extended API surface main
+  lacks (`FinishPaintingInteraction`, `m_last_mouse_click`,
+  `RectangleProjectionCursor`, `set_precision_factor`, mask-gesture members).
+  Porting those requires touching libslic3r headers; deliberate deferral.
+- The enum union keeps `LOCAL_SUBDIVISION` (fork) alongside main's own
+  `TEXTURE_DISPLACEMENT` / `PAINTED_MODIFIER`.
+- Model-station push: the "Enable Snapmaker Space" Preferences toggle now
+  exists and routes through `model_station_notify()` into the gateway push
+  worker. Config mirroring plus toggle UI complete; cloud-side push path
+  remains open.
 - **SSWCP cloud cluster** (WebPreprintDialog consumers, cloud login):
   deferred as a unit; shims currently satisfy the linker.
 
 ## Known open items
 
-- Model-station push code exists but the fork cloud push path itself is not
-  fully mirrored; config mirroring works.
+- Model-station: toggle UI and config mirroring complete; the fork cloud push
+  path itself (server-side behavior behind `enable_model_station`) is not
+  mirrored.
 - WebPreprintDialog registers and links but nothing constructs it yet; it
   activates with the SSWCP cluster.
 - End-to-end GUI proof requires clicking through vendor device tabs or a
