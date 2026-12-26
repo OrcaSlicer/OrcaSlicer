@@ -1619,6 +1619,8 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     "filament_extruder_variant",
     //SoftFever
     "enable_pressure_advance", "pressure_advance","adaptive_pressure_advance","adaptive_pressure_advance_model","adaptive_pressure_advance_overhangs", "adaptive_pressure_advance_bridges","chamber_temperature", "filament_shrink","filament_shrinkage_compensation_z", "support_material_interface_fan_speed","internal_bridge_fan_speed", "filament_notes" /*,"filament_seam_gap"*/,
+    // Orca / CN3D: Volumetric Temperature Compensation (per-filament flow->temp mapping)
+    "vtc_enabled", "vtc_flow_mode", "vtc_slope_k", "vtc_ref_flow", "vtc_flow_curve", "vtc_max_delta", "vtc_min_delta", "vtc_lookahead_s", "vtc_smoothing_s", "vtc_min_cmd_interval_s", "vtc_micro_adjust_interval_s",
     "ironing_fan_speed",
     // Filament ironing overrides
     "filament_ironing_flow", "filament_ironing_spacing", "filament_ironing_inset", "filament_ironing_speed",
@@ -1660,6 +1662,7 @@ static std::vector<std::string> s_Preset_machine_limits_options {
 };
 
 static std::vector<std::string> s_Preset_printer_options {
+    "vtc_heating_rate", "vtc_cooling_no_flow_rate", "vtc_cooling_flow_rate", "vtc_pid_overshoot", "vtc_settling_margin_s",
     "printer_technology",
     "printable_area", "extruder_printable_area", "support_parallel_printheads", "parallel_printheads_count", "parallel_printheads_bed_exclude_areas", "bed_exclude_area","bed_custom_texture", "bed_custom_model", "printer_asset_plugins", "printer_plugins", "build_plate_tilt_x", "build_plate_tilt_y", "belt_printer", "belt_printer_infinite_y",
     "belt_slice_rotation", "belt_slice_rotation_angle",
