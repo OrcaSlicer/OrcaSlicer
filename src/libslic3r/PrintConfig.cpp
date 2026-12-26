@@ -11928,6 +11928,7 @@ std::set<std::string> print_options_with_variant = {
     "default_acceleration",
     "bridge_acceleration",
     "travel_acceleration",
+    "travel_short_distance_acceleration",
     "initial_layer_travel_acceleration",
     "initial_layer_acceleration",
     "outer_wall_acceleration",
