@@ -345,6 +345,37 @@ TEST_CASE("IMEX mode placeholders are defined on an ordinary single-extruder pri
     CHECK(has_line(gcode, ";IMEX_MODE_GCODE:"));
 }
 
+TEST_CASE("Parallel printing heats the selected tool on a carriage with interchangeable hotends", "[ImexModeGcode][IMEX]")
+{
+    DynamicPrintConfig config = multifilament_config(7);
+    imex_7x4_printer(config);
+    all_regions_on_filament(config, 1);
+    config.set_deserialize_strict({
+        { "physical_extruder_map",           "0,1,2,3,4,5,6" },
+        { "imex_carriage_map",               "0,1,1,1,1,1,1" },
+        { "imex_parallel_mode",              "copy" },
+        { "imex_head_filament_map",          "1:7" },
+        { "imex_carriage_fans",              "fan0;fan1" },
+        { "machine_start_gcode",             ";USED:{num_printing_extruders} {if is_extruder_used[6]}T6{endif}" },
+        { "nozzle_temperature",              "240,241,242,243,244,245,246" },
+        { "enable_pressure_advance",         "1,1,1,1,1,1,1" },
+        { "pressure_advance",                "0.01,0.02,0.03,0.04,0.05,0.06,0.07" },
+    });
+
+    const std::string gcode = slice({ cube(20) }, config);
+    CHECK(has_line(gcode, ";USED:2 T6"));
+    CHECK(has_command_containing(gcode, "M104 S246 T6 ; set IMEX tool temperature"));
+    CHECK_FALSE(has_command_containing(gcode, "T1 ; set IMEX tool temperature"));
+    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.07 EXTRUDER=extruder6 ;"));
+    CHECK(has_command_containing(gcode, "SET_FAN_SPEED FAN=fan1 SPEED="));
+
+    config.set_deserialize_strict("imex_parallel_mode", "primary");
+    all_regions_on_filament(config, 7);
+    const std::string single = slice({ cube(20) }, config);
+    CHECK(has_line(single, ";USED:1 T6"));
+    CHECK_FALSE(has_command_containing(single, "SET_FAN_SPEED FAN=fan1"));
+}
+
 // In a parallel mode no tool changes occur, so every active carriage has to be addressed
 // explicitly: once before the print for pressure advance, and again at the second layer for the
 // drop from the initial-layer temperature. Nothing else in the suite covers either emission, and

@@ -201,6 +201,28 @@ TEST_CASE("a copy secondary claims a zone but raises no collision strip", "[IMEX
     CHECK(l.margin_bands.empty());
 }
 
+TEST_CASE("Copy and mirror modes reserve different widths on a shared gantry", "[IMEXZones]")
+{
+    PrinterCfg p;
+    p.active_tools = "0:P,1:C";
+    p.clearance_x  = 42.0;
+    auto cfg = make_cfg(p);
+    std::optional<ImexLayoutKey> key;
+    REQUIRE(update_imex_layout_key(key, &cfg, kMode));
+    cfg.set_key_value("imex_copy_clearance_x", new ConfigOptionFloat(2.0));
+    CHECK(update_imex_layout_key(key, &cfg, kMode));
+
+    const BoundingBoxf bed{Vec2d(0, 0), Vec2d(360, 300)};
+    auto layout = compute_imex_zone_layout(cfg, kMode, "", bed);
+    REQUIRE(layout.collision_zones.size() == 1);
+    check_box_xy(layout.collision_zones.front(), 178, 0, 180, 300);
+
+    cfg.option<ConfigOptionStrings>("imex_mode_active_tools")->values.back() = "0:P,1:M";
+    layout = compute_imex_zone_layout(cfg, kMode, "", bed);
+    REQUIRE(layout.collision_zones.size() == 1);
+    check_box_xy(layout.collision_zones.front(), 138, 0, 180, 300);
+}
+
 TEST_CASE("the tool layout decides which corner the primary zone occupies", "[IMEXZones]")
 {
     // imex_tool_layout names the bed corner T0 sits in. With all four tools of a 2x2 IQEX

@@ -2380,7 +2380,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             // differently. An unresolved mode, and a mode the tools array is too short to
             // cover, both yield an empty roster and no primary.
             const ImexRouting routing = imex_resolve_routing(m_config, parallel_mode, used_slots_1b,
-                                                             m_config.physical_extruder_map);
+                                                             imex_carriages(m_config));
 
             // A mixed filament is blended at the nozzle by its component toolheads, and a
             // parallel mode is already using those toolheads to print copies or mirrors, so
@@ -2417,7 +2417,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     routing.active_tools,
                     m_config.imex_tools_per_gantry.value,
                     used_filaments_0b,
-                    m_config.physical_extruder_map);
+                    imex_carriages(m_config));
                 if (!reason.empty())
                     return { reason };
             }
@@ -2477,6 +2477,24 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 // and switches to Prepare -- directly enabling the first suggested remedy.
                 err.object = m_objects.front();
                 return err;
+            }
+
+            // An interchangeable tool on a parallel carriage has its own
+            // nozzle, but follows the primary's exact extrusion path.
+            const auto& carriages = m_config.imex_carriage_map;
+            if (!carriages.values.empty() && routing.primary_logical >= 0) {
+                if (carriages.size() != m_config.nozzle_diameter.size())
+                    return { L("The carriage map must contain one entry per nozzle.") };
+                const auto overrides = parse_imex_head_filament_map(m_objects.front()->config().imex_head_filament_map.value);
+                for (const auto& [head, role] : routing.tools) {
+                    if (role != ImexRole::Copy && role != ImexRole::Mirror)
+                        continue;
+                    const int slot = resolve_filament_for_head(overrides, carriages, head);
+                    if (slot < 0 || carriages.values[slot] != head)
+                        return { L("Choose a tool mounted on the selected parallel carriage.") };
+                    if (m_config.nozzle_diameter.values[slot] != m_config.nozzle_diameter.values[routing.primary_logical])
+                        return { L("Copy and mirror printing require matching nozzle diameters on the selected carriages.") };
+                }
             }
         }
     }

@@ -8175,6 +8175,26 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("imex_carriage_map", coInts);
+    def->label = L("Carriage for each tool");
+    def->tooltip = L("Zero-based carriage index for each independently heated tool. Leave empty to use the physical extruder map.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInts());
+
+    def = this->add("imex_carriage_fans", coStrings);
+    def->label = L("Carriage cooling fans");
+    def->tooltip = L("Klipper part cooling fan names in carriage order. Leave empty for firmware-managed cooling.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionStrings());
+
+    def = this->add("imex_copy_clearance_x", coFloat);
+    def->label = L("Copy mode clearance in X");
+    def->tooltip = L("Width to leave unused on the primary side of a copy zone boundary along the X axis.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.0));
+
     // Firmware-managed zones: slice the primary zone's contents at bed origin (0,0)
     // so a center-origin printer firmware can apply its own copy/mirror offsets to
     // each toolhead. The slicer's zone overlay, placement check, and mode signaling
@@ -14850,6 +14870,10 @@ OtherSlicingStatesConfigDef::OtherSlicingStatesConfigDef()
     def->label = L("Is extruder used?");
     def->tooltip = L("Vector of booleans stating whether a given extruder is used in the print.");
 
+    def = this->add("num_printing_extruders", coInt);
+    def->label = L("Number of printing extruders");
+    def->tooltip = L("Number of slots marked in is_extruder_used, including secondary carriages in parallel modes.");
+
     def = this->add("num_extruders", coInt);
     def->label   = L("Number of extruders");
     def->tooltip = L("Total number of extruders, regardless of whether they are used in the current print.");
@@ -14902,10 +14926,6 @@ PrintStatisticsConfigDef::PrintStatisticsConfigDef()
     def = this->add("normal_print_time", coString);
     def->label = L("Print time (normal mode)");
     def->tooltip = L("Estimated print time when printed in normal mode (i.e. not in silent mode). Same as print_time.");
-
-    //def = this->add("num_printing_extruders", coInt);
-    //def->label = L("Number of printing extruders");
-    //def->tooltip = L("Number of extruders used during the print.");
 
     def = this->add("print_time", coString);
     def->label = L("Print time (normal mode)");

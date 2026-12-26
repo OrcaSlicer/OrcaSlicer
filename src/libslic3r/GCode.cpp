@@ -3475,6 +3475,14 @@ static BambuBedType to_bambu_bed_type(BedType type)
     return bambu_bed_type;
 }
 
+// On conventional IDEX printers a plate override selects a material for
+// the declared head. Only a separate carriage map also selects its heater.
+static int imex_parallel_heater(const PrintConfig& config, int head, int slot)
+{
+    return config.imex_carriage_map.values.empty() ? head :
+        imex_physical_heater_for(true, config.physical_extruder_map, slot);
+}
+
 // Orca IMEX: Returns the PHYSICAL tool indices the active IMEX mode drives, or an EMPTY
 // vector in primary mode -- a single tool, so there are no parallel carriages to list.
 // The mode's Primary head IS included in parallel modes; callers handle it themselves.
@@ -3505,6 +3513,45 @@ static std::vector<int> get_imex_active_tools(const Print& print)
     for (const auto& [phys, role] : parse_imex_active_tools(find_imex_mode(print.config(), active_mode).active_tools))
         active_tools.push_back(phys);
     return active_tools;
+}
+
+static std::string carriage_fan_command(const PrintConfig& config, size_t carriage, unsigned int speed)
+{
+    const auto& fans = config.imex_carriage_fans.values;
+    if (carriage >= fans.size() || fans[carriage].empty() || fans[carriage].find_first_of(" \t\r\n;") != std::string::npos)
+        return {};
+    if (speed > 0)
+        speed = std::max(speed, static_cast<unsigned int>(std::max(0, config.part_cooling_fan_min_pwm.value)));
+    return "SET_FAN_SPEED FAN=" + fans[carriage] + " SPEED=" + float_to_string_decimal_point(std::min(speed, 100u) / 100.0) + "\n";
+}
+
+std::string GCode::set_part_fan(unsigned int speed) const
+{
+    std::string gcode = GCodeWriter::set_fan(m_config.gcode_flavor, speed, std::max(0, m_config.part_cooling_fan_min_pwm.value));
+    if (!m_config.imex_carriage_fans.values.empty() && m_config.gcode_flavor == gcfKlipper && m_print) {
+        // M106 follows the primary. The firmware never selects the slaved carriages.
+        for (const auto& [head, role] : parse_imex_active_tools(find_imex_mode(m_config, m_imex_parallel_mode).active_tools))
+            if (role == ImexRole::Copy || role == ImexRole::Mirror)
+                gcode += carriage_fan_command(m_config, head, speed);
+    }
+    return gcode;
+}
+
+// Apply the base speed even if it did not change across the T command.
+std::string GCode::switch_carriage_fans(unsigned int speed, unsigned int tool) const
+{
+    const auto& fans = m_config.imex_carriage_fans.values;
+    if (fans.empty() || !m_config.is_imex.value || m_config.gcode_flavor != gcfKlipper || m_imex_parallel_mode != kImexPrimaryMode)
+        return {};
+    const auto& carriages = imex_carriages(m_config).values;
+    if (tool >= carriages.size() || size_t(carriages[tool]) >= fans.size())
+        return {};
+    const size_t active = carriages[tool];
+    std::string gcode;
+    for (size_t i = 0; i < fans.size(); ++i)
+        if (i != active)
+            gcode += carriage_fan_command(m_config, i, 0);
+    return gcode + carriage_fan_command(m_config, active, speed);
 }
 
 void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGeneratorCallback thumbnail_cb)
@@ -3989,7 +4036,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         && initial_extruder_id != (unsigned int)-1) {
         const auto plate_head_map = parse_imex_head_filament_map(
             print.objects().front()->config().imex_head_filament_map.value);
-        const ConfigOptionInts& pem = print.config().physical_extruder_map;
+        const ConfigOptionInts& pem = imex_carriages(print.config());
         // Bounds-checked, not get_at(): a clamp would suppress whichever head sits at pem[0].
         // A miss stays -1 and matches no head, so nothing is skipped -- see IMEXHelpers.hpp.
         const int primary_physical =
@@ -4010,6 +4057,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 is_extruder_used[logical] = true;
     }
 
+    this->placeholder_parser().set("num_printing_extruders", int(std::count(is_extruder_used.begin(), is_extruder_used.end(), 1)));
     this->placeholder_parser().set("is_extruder_used", new ConfigOptionBools(is_extruder_used));
 
     {
@@ -4510,7 +4558,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     // Disable fan.
     if (m_config.auxiliary_fan.value && print.config().close_fan_the_first_x_layers.get_at(initial_extruder_id)) {
-        file.write(m_writer.set_fan(0));
+        file.write(this->set_part_fan(0));
         //BBS: disable additional fan
         file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
     }
@@ -4667,7 +4715,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         // In parallel modes no tool changes occur, so every carriage must be addressed
         // explicitly here before printing starts.
         if (!m_imex_parallel_mode.empty() && m_imex_parallel_mode != kImexPrimaryMode
-            && !m_config.physical_extruder_map.values.empty()) {
+            && !imex_carriages(m_config).values.empty()) {
             // initial_physical: pem-translate the print's initial logical extruder so the
             // loop can skip the primary head (which emitted PA via the normal path).
             // Then pem-invert each active physical head back to its first routed filament
@@ -4675,10 +4723,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // Bounds-checked, not get_at() -- see the note on imex_pem_tool_for in
             // IMEXHelpers.hpp. A clamped initial_physical would skip whichever active head
             // equals pem[0], leaving it with no PA at all.
+            const auto& carriages = imex_carriages(m_config);
             const int initial_physical =
                 ((int) initial_extruder_id >= 0 &&
-                 (int) initial_extruder_id < (int) m_config.physical_extruder_map.values.size())
-                    ? m_config.physical_extruder_map.values[(int) initial_extruder_id]
+                 (int) initial_extruder_id < (int) carriages.values.size())
+                    ? carriages.values[(int) initial_extruder_id]
                     : -1;
             // enable_pressure_advance and pressure_advance are indexed by COLUMN, not by
             // filament slot. filament_diameter is one entry per slot and is never
@@ -4690,7 +4739,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 // set_extruder() above already emitted its PA with the pem tool qualifier.
                 if (tool_idx == initial_physical) continue;
                 const int logical = resolve_filament_for_head(
-                    m_imex_head_filament_map, m_config.physical_extruder_map, tool_idx);
+                    m_imex_head_filament_map, carriages, tool_idx);
                 // resolve_filament_for_head() answers in pem's index space -- one entry per
                 // NOZZLE -- while these two options are indexed per FILAMENT SLOT. The spaces
                 // diverge when the printer has more nozzles than the project has filaments, and
@@ -4701,7 +4750,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 if (!print.config().enable_pressure_advance.get_at(pa_fi)) continue;
                 file.write(m_writer.set_pressure_advance(
                     print.config().pressure_advance.get_at(pa_fi),
-                    tool_idx));
+                    imex_parallel_heater(m_config, tool_idx, logical)));
             }
         }
     }
@@ -4978,7 +5027,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         file.write(gcode);
     }
 
-    file.write(m_writer.set_fan(0));
+    file.write(this->set_part_fan(0));
     //BBS: make sure the additional fan is closed when end
     if(m_config.auxiliary_fan.value)
         file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
@@ -7275,22 +7324,23 @@ LayerResult GCode::process_layer(
             // Bounds-checked, not get_at() -- see IMEXHelpers.hpp. A clamp would hand the
             // "initial" branch below to whichever secondary sits on pem[0], giving it the wrong
             // filament's transition temperature and never its own.
+            const auto& carriages = imex_carriages(m_config);
             const int initial_physical =
                 ((int) first_extruder_id >= 0 &&
-                 (int) first_extruder_id < (int) m_config.physical_extruder_map.values.size())
-                    ? m_config.physical_extruder_map.values[(int) first_extruder_id]
+                 (int) first_extruder_id < (int) carriages.values.size())
+                    ? carriages.values[(int) first_extruder_id]
                     : -1;
             for (int tool_idx : get_imex_active_tools(print)) {
                 const int logical = (tool_idx == initial_physical)
                     ? (int)first_extruder_id
                     : resolve_filament_for_head(
-                          m_imex_head_filament_map, m_config.physical_extruder_map, tool_idx);
+                          m_imex_head_filament_map, carriages, tool_idx);
                 if (logical < 0 || logical >= num_filament_slots) continue;
                 // Variant-expanded printers column each filament; index as the `else` does.
                 int temperature = print.config().nozzle_temperature.get_at(get_filament_config_index(logical));
                 if (temperature > 0)
                     gcode += GCodeWriter::set_temperature(temperature, m_writer.config.gcode_flavor, false,
-                        tool_idx, "set IMEX tool temperature");
+                        imex_parallel_heater(m_config, tool_idx, logical), "set IMEX tool temperature");
             }
         } else {
             // Adjust nozzle temperatures as prescribed by the nozzle dependent
@@ -8737,6 +8787,9 @@ void GCode::append_full_config(const Print &print, std::string &str)
         // per-plate process keys round-trip through the 3MF's model_settings.config plate metadata
         // (bbs_3mf.cpp IMEX_PARALLEL_MODE_ATTR / IMEX_HEAD_FILAMENT_MAP_ATTR), not through this dump.
         "is_imex"sv,
+        "imex_carriage_map"sv,
+        "imex_copy_clearance_x"sv,
+        "imex_carriage_fans"sv,
         "imex_firmware_managed_zones"sv,
         "imex_gantry_count"sv,
         "imex_tools_per_gantry"sv,

@@ -108,6 +108,7 @@ struct ImexLayoutKey
         int    tool_layout      = -1;
         double clearance_x      = 0.0;
         double clearance_y      = 0.0;
+        double copy_clearance_x = 0.0;
         double carriage_margin  = 0.0;
         bool   firmware_managed = false;
 
@@ -119,7 +120,7 @@ struct ImexLayoutKey
             return std::tie(imex, gantry_count, tools_per_gantry, tool_layout, firmware_managed) ==
                        std::tie(rhs.imex, rhs.gantry_count, rhs.tools_per_gantry, rhs.tool_layout, rhs.firmware_managed) &&
                    same(clearance_x, rhs.clearance_x) && same(clearance_y, rhs.clearance_y) &&
-                   same(carriage_margin, rhs.carriage_margin);
+                   same(copy_clearance_x, rhs.copy_clearance_x) && same(carriage_margin, rhs.carriage_margin);
         }
     };
     Scalars s;

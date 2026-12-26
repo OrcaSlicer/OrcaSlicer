@@ -1998,6 +1998,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                manual_filament_change))
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers
     ((ConfigOptionBool,                is_imex))
+    ((ConfigOptionInts,                imex_carriage_map))
+    ((ConfigOptionStrings,             imex_carriage_fans))
+    ((ConfigOptionFloat,               imex_copy_clearance_x))
     ((ConfigOptionBool,                imex_firmware_managed_zones))
     ((ConfigOptionInt,                 imex_gantry_count))
     ((ConfigOptionInt,                 imex_tools_per_gantry))
@@ -3028,6 +3031,14 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+
+// A toolchanger can carry several independently heated tools on one carriage.
+// Legacy IDEX printers use the same numbering for heaters and carriages.
+inline const ConfigOptionInts& imex_carriages(const PrintConfig& config)
+{
+    return config.imex_carriage_map.values.size() == config.nozzle_diameter.size() ?
+        config.imex_carriage_map : config.physical_extruder_map;
+}
 
 // One entry of lane_feeds, with the toolhead the lane feeds and the position on it, both 1-based, and position 0 for an
 // entry that names none.

@@ -9915,6 +9915,9 @@ ConfigOptionInts effective_physical_extruder_map(const PresetBundle& pb)
     if (!explicit_pem || explicit_pem->values.size() < 2)
         explicit_pem = pb.printers.get_edited_preset().config.option<ConfigOptionInts>("physical_extruder_map");
     const auto* nozzles = pb.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto* carriages = pb.printers.get_edited_preset().config.option<ConfigOptionInts>("imex_carriage_map");
+    if (carriages && nozzles && carriages->values.size() == nozzles->values.size())
+        return *carriages;
     return effective_physical_extruder_map(explicit_pem, nozzles ? (int) nozzles->values.size() : 0);
 }
 
