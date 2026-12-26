@@ -2581,7 +2581,9 @@ void PrintConfigDef::init_fff_params()
                      "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n\n"
                      "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is "
                      "applied even if the overhanging perimeter is part of a bridge.\n"
-                     "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed.");
+                     "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–87% overhang speed will be applied, limited by the bridge speed. "
+                     "If the 100% overhang speed is set, a 100% overhanging perimeter that is not a straight line prints at that speed "
+                     "instead, limited to the 75–87% overhang speed.");
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
@@ -2682,9 +2684,9 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
     // TRN Overhang speed setting: the range of the wall line width that is unsupported.
-    def->label = L(u8"75–100%");
+    def->label = L(u8"75–87%");
     def->category = L("Speed");
-    def->full_label = L(u8"75–100%");
+    def->full_label = L(u8"75–87%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, "
                      "speed is linearly interpolated from the preceding control point to this value. "
@@ -2704,13 +2706,35 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
+    def = this->add("overhang_totally_speed", coFloatsOrPercents);
+    // TRN Overhang speed setting: the wall line has no overlap with the layer below.
+    def->label = L("100%");
+    def->category = L("Speed");
+    def->full_label = L("Fully overhanging wall speed");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Speed of overhang walls that have no overlap with the layer below. "
+                     "A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the "
+                     "external bridge speed. Needs Detect overhang walls and Slow down for overhangs. "
+                     "It is limited to the reference wall speed, and with Slow down for curled perimeters enabled, "
+                     "to the 75–87% speed. "
+                     "A value of 0 prints these walls at the external bridge speed, or with Slow down for curled "
+                     "perimeters enabled, at the 75–87% speed, limited by the bridge speed. "
+                     "Values in % are relative to the reference wall speed.");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
+
     def = this->add("bridge_speed", coFloats);
     def->label = L("External");
     def->category = L("Speed");
     def->tooltip = L("Speed of the externally visible bridge extrusions.\n\n"
                      "In addition, if Slow down for curled perimeters is disabled, "
                      "it will be the print speed of overhang walls that are supported by less than 13%, "
-                     "whether they are part of a bridge or an overhang.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
+                     "whether they are part of a bridge or an overhang. A fully overhanging wall that is not "
+                     "straight prints at the 100% overhang speed instead, if that is set.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
     def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
     def->min = 1;
     def->mode = comAdvanced;
@@ -11330,7 +11354,7 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         "z_hop_type", "z_lift_type", "bed_temperature_difference","long_retraction_when_cut",
         "retraction_distance_when_cut",
         "internal_bridge_support_thickness", "top_area_threshold", "reduce_wall_solid_infill","filament_load_time","filament_unload_time",
-        "smooth_coefficient", "overhang_totally_speed", "silent_mode",
+        "smooth_coefficient", "silent_mode",
         "overhang_speed_classic",
         "anisotropic_surfaces", // superseded by top_surface_fill_order / bottom_surface_fill_order
         // Belt printer keys retired before the first release: the global-mode and
@@ -11433,6 +11457,7 @@ std::set<std::string> print_options_with_variant = {
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    "overhang_totally_speed",
     "slowdown_for_curled_perimeters",
     "allow_overhang_speedup",
     "bridge_speed",

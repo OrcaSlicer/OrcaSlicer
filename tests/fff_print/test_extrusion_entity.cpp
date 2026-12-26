@@ -240,3 +240,20 @@ TEST_CASE("Scarf loop drops the micro segments the seam insertion leaves at both
         CHECK_THAT(unscale_(loop.paths.front().polyline.lines().back().length()), WithinAbs(0.3, 1e-3));
     }
 }
+
+TEST_CASE("Splitting a loop keeps the overhang mark of the path it splits", "[ExtrusionEntity]")
+{
+    // GCode marks fully overhanging walls in overhang_degree before the seam splits the loop at a point inside a path.
+    const coord_t o = 0, five = scaled<coord_t>(5.), ten = scaled<coord_t>(10.);
+    ExtrusionPath first(erOverhangPerimeter, 1.0, 1.0, 1.0);
+    first.polyline = Polyline3(Points3{ Point3(o, o, o), Point3(ten, o, o), Point3(ten, ten, o) });
+    first.overhang_degree = 5.;
+    ExtrusionPath second(erOverhangPerimeter, 1.0, 1.0, 1.0);
+    second.polyline = Polyline3(Points3{ Point3(ten, ten, o), Point3(o, ten, o), Point3(o, o, o) });
+    second.overhang_degree = 5.;
+    ExtrusionLoop loop(ExtrusionPaths{ first, second });
+    loop.split_at(Point(five, o), false);
+    REQUIRE(loop.paths.size() == 3);
+    for (const ExtrusionPath &path : loop.paths)
+        CHECK(path.overhang_degree == 5.);
+}
