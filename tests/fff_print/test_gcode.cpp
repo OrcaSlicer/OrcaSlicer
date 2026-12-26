@@ -14,6 +14,8 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
@@ -39,6 +41,7 @@
 #include <set>
 #include <map>
 #include <math.h>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -148,7 +151,9 @@ TEST_CASE("The pressure advance pattern defines its objects with the flavor's ow
 {
     const std::string flavor  = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"}});
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"},
+                                   {"machine_start_gcode", ";PRINT_AREA {first_layer_print_min[0]},{first_layer_print_min[1]} "
+                                                           "{first_layer_print_max[0]},{first_layer_print_max[1]}"}});
     Print print;
     Model model;
     const BoundingBoxf bed{config.option<ConfigOptionPoints>("printable_area")->values};
@@ -165,13 +170,26 @@ TEST_CASE("The pressure advance pattern defines its objects with the flavor's ow
     REQUIRE(end != std::string::npos);
     const std::string executable_block = gcode.substr(0, end);
 
-    size_t             klipper_defines = 0, named_objects = 0;
-    std::string        longest_m486;
-    std::istringstream lines(executable_block);
+    size_t                             klipper_defines = 0, named_objects = 0;
+    std::string                        longest_m486;
+    std::map<std::string, std::string> define_lines_by_name;
+    std::set<std::string>              started_names, ended_names;
+    std::istringstream                 lines(executable_block);
     for (std::string line; std::getline(lines, line);) {
-        if (line.rfind("EXCLUDE_OBJECT_DEFINE", 0) == 0)
+        // The start and stop markers write nothing after the name.
+        const auto rest_after = [&line](std::string_view prefix) -> std::optional<std::string> {
+            if (line.compare(0, prefix.size(), prefix) != 0)
+                return std::nullopt;
+            return line.substr(prefix.size());
+        };
+        if (const auto defined = rest_after("EXCLUDE_OBJECT_DEFINE NAME=")) {
+            define_lines_by_name.emplace(defined->substr(0, defined->find(' ')), line);
             ++klipper_defines;
-        else if (line.rfind("M486", 0) == 0) {
+        } else if (const auto started = rest_after("EXCLUDE_OBJECT_START NAME=")) {
+            started_names.insert(*started);
+        } else if (const auto ended = rest_after("EXCLUDE_OBJECT_END NAME=")) {
+            ended_names.insert(*ended);
+        } else if (line.rfind("M486", 0) == 0) {
             // The start and stop markers write only M486 S.
             if (line.find(" A") != std::string::npos)
                 ++named_objects;
@@ -192,12 +210,51 @@ TEST_CASE("The pressure advance pattern defines its objects with the flavor's ow
 
     CAPTURE(flavor);
     if (flavor == "klipper") {
-        CHECK(executable_block.find("EXCLUDE_OBJECT_DEFINE NAME=Orca-PA-Calibration-Test ") != std::string::npos);
-        CHECK(klipper_defines == 1);
-        for (const Label &label : labels) {
-            CAPTURE(label.name);
-            CHECK(executable_block.find("EXCLUDE_OBJECT_START NAME=" + label.name + "\n") != std::string::npos);
-            CHECK(executable_block.find("EXCLUDE_OBJECT_END NAME=" + label.name + "\n") != std::string::npos);
+        const auto join = [](const std::set<std::string> &names) {
+            std::string joined;
+            for (const std::string &name : names)
+                joined += (joined.empty() ? "" : ", ") + name;
+            return joined;
+        };
+        std::set<std::string> expected, defined_names;
+        for (const Label &label : labels)
+            expected.insert(label.name);
+        for (const auto &define : define_lines_by_name)
+            defined_names.insert(define.first);
+        // Klipper keys the definition, the start and the stop on one name, so a definition no marker
+        // uses cancels nothing.
+        CAPTURE(join(expected), join(defined_names), join(started_names), join(ended_names));
+        CHECK(defined_names == expected);
+        CHECK(started_names == expected);
+        CHECK(ended_names == expected);
+        // Catches a name defined twice, which Klipper lists twice and the set above collapses.
+        CHECK(klipper_defines == labels.size());
+        CHECK(executable_block.find("Orca-PA-Calibration-Test") == std::string::npos);
+        // Klipper registers an object from its start marker on its own, so a definition adds
+        // something only when it comes first and has an outline.
+        CHECK(executable_block.find("EXCLUDE_OBJECT_DEFINE") < executable_block.find("EXCLUDE_OBJECT_START"));
+        const auto bounds_after = [](const std::string &text, const std::string &key) {
+            BoundingBoxf bounds;
+            const size_t at = text.find(key);
+            if (at == std::string::npos)
+                return bounds;
+            const std::string points = text.substr(at, text.find('\n', at) - at);
+            const std::regex  point(R"((-?[\d.]+),(-?[\d.]+))");
+            for (std::sregex_iterator it(points.begin(), points.end(), point), last; it != last; ++it)
+                bounds.merge(Vec2d(std::stod((*it)[1]), std::stod((*it)[2])));
+            return bounds;
+        };
+        const BoundingBoxf print_area = bounds_after(executable_block, ";PRINT_AREA ");
+        REQUIRE(print_area.defined);
+        for (const auto &define : define_lines_by_name) {
+            const std::string &definition = define.second;
+            CAPTURE(definition);
+            CHECK(definition.find(" CENTER=") != std::string::npos);
+            // Adaptive bed mesh and purge macros read the outlines to find where the print is.
+            const BoundingBoxf outline = bounds_after(definition, " POLYGON=");
+            CHECK(outline.defined);
+            CHECK(outline.contains(print_area.min));
+            CHECK(outline.contains(print_area.max));
         }
         CHECK(executable_block.find("M486") == std::string::npos);
     } else {
@@ -1475,4 +1532,245 @@ TEST_CASE("First-layer bounds survive replay and assignment but not reset", "[GC
     CHECK_THAT(moved.first_layer_print_bbox->max.y(), Catch::Matchers::WithinAbs(expected.max.y(), 1e-9));
     moved.reset();
     CHECK_FALSE(moved.first_layer_print_bbox.has_value());
+}
+
+// The small support perimeter settings change the speed of supports, which belong to the object, so an object's own
+// values apply to its supports.
+TEST_CASE("An object's small support perimeter settings set the speed of its supports", "[GCode]")
+{
+    // A raft under a 20 mm cube is all support. The print leaves small support perimeters off. The object counts every
+    // support extrusion as small, since 2π × 1000 mm is far longer than any of them, and prints it at 7 mm/s instead of
+    // the 40 mm/s support speed. Cooling, the volumetric limit, volumetric speeds and support ironing would change the
+    // speed or the extrusions on their own, so they are off.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "raft_layers",                       3 },
+        { "layer_height",                      0.2 },
+        { "initial_layer_print_height",        0.2 },
+        { "support_speed",                     "40" },
+        { "support_interface_speed",           "40" },
+        { "small_support_perimeter_threshold", "0" },
+        { "small_support_perimeter_speed",     "20" },
+        { "slow_down_for_layer_cooling",       "0" },
+        { "slow_down_layers",                  0 },
+        { "filament_max_volumetric_speed",     "100" },
+        { "enable_volumetric_speeds",          0 },
+        { "support_ironing",                   0 },
+        { "skirt_loops",                       0 },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(20) }, config,
+        { { { "small_support_perimeter_threshold", "1000" }, { "small_support_perimeter_speed", "7" } } });
+
+    // The first layer prints at the first layer speeds, so the support extrusions above it are the ones to check.
+    std::vector<double> feed_rates;
+    bool support = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
+            support = comment.find("Support") != std::string_view::npos;
+        if (support && line.extruding(self) && line.dist_XY(self) > 0. && self.z() > 0.21)
+            feed_rates.push_back(line.new_F(self));
+    });
+
+    REQUIRE(! feed_rates.empty());
+    for (const double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
+}
+
+TEST_CASE("A hotend rack printer flushes only a hotend that held another filament", "[GCode][Rack]")
+{
+    // Two hotends give each filament one of its own, so a swap finds its filament already loaded. One hotend is
+    // shared by both filaments and has to be flushed at every change.
+    const int hotends = GENERATE(1, 2);
+    CAPTURE(hotends);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "enable_prime_tower", 0 },
+        { "extruder_max_nozzle_count", std::to_string(hotends) },
+        { "flush_volumes_matrix", "0,300,300,0" },
+        { "flush_multiplier", "1" },
+        { "change_filament_gcode", "; FLUSH {flush_length}\nM400\nT[next_filament_id]\nM400\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
+    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
+    std::istringstream gcode(Test::gcode(print));
+
+    std::vector<double> flushes;
+    for (std::string line; std::getline(gcode, line);)
+        if (line.rfind("; FLUSH ", 0) == 0)
+            flushes.push_back(std::stod(line.substr(8)));
+    REQUIRE(flushes.size() > 2);
+    // The first change loads an empty hotend, so it is left out in both cases.
+    for (size_t i = 1; i < flushes.size(); ++i) {
+        CAPTURE(i);
+        if (hotends == 2)
+            CHECK_THAT(flushes[i], Catch::Matchers::WithinAbs(0., 1e-6));
+        else
+            CHECK(flushes[i] > 1.);
+    }
+}
+
+TEST_CASE("A hotend rack printer prints a layer hotend by hotend", "[GCode][Rack]")
+{
+    // A manual nozzle map puts filaments 0 and 2 on one hotend and 1 and 3 on the other. The flush volumes are lowest
+    // between filaments of different hotends, so ordering a layer by the least flush alone goes back to a hotend it
+    // already put back on the rack.
+    DynamicPrintConfig config = Test::multifilament_config(4, {
+        { "enable_prime_tower", 0 },
+        { "extruder_max_nozzle_count", "2" },
+        { "extruder_nozzle_count", "2" },
+        { "extruder_nozzle_slot", "0,1" },
+        { "extruder_nozzle_diameter", "0.4,0.4" },
+        { "extruder_nozzle_volume_type", "Standard,Standard" },
+        { "filament_map_mode", "Nozzle Manual" },
+        { "filament_map", "1,1,1,1" },
+        { "filament_volume_map", "0,0,0,0" },
+        { "filament_nozzle_map", "0,1,0,1" },
+        { "flush_volumes_matrix", "0,10,500,10, 10,0,10,500, 500,10,0,10, 10,500,10,0" },
+        { "flush_multiplier", "1" },
+        { "layer_change_gcode", "; LAYER\n" },
+        { "change_filament_gcode", "; SWAP [next_nozzle_id] [next_filament_id]\nT[next_filament_id]\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{
+        {{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 3 }}, {{ "extruder", 4 }}};
+    Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
+    std::istringstream gcode(Test::gcode(print));
+    const auto group = print.get_layered_nozzle_group_result();
+    REQUIRE(group);
+    REQUIRE(group->are_filaments_same_nozzle(0, 2));
+    REQUIRE(group->are_filaments_same_nozzle(1, 3));
+    REQUIRE_FALSE(group->are_filaments_same_nozzle(0, 1));
+
+    // The hotend of each filament change, per layer.
+    std::vector<std::vector<int>> layers;
+    for (std::string line; std::getline(gcode, line);) {
+        if (line == "; LAYER")
+            layers.emplace_back();
+        else if (line.rfind("; SWAP ", 0) == 0 && !layers.empty())
+            layers.back().push_back(std::stoi(line.substr(7)));
+    }
+    REQUIRE(layers.size() > 4);
+    // The first layer's order is decided before this, for adhesion.
+    for (size_t layer = 1; layer < layers.size(); ++layer) {
+        CAPTURE(layer, layers[layer]);
+        // Each hotend is picked up once a layer: once the toolhead leaves a hotend, it doesn't come back to it.
+        std::vector<int> hotends = layers[layer];
+        hotends.erase(std::unique(hotends.begin(), hotends.end()), hotends.end());
+        std::vector<int> distinct = hotends;
+        std::sort(distinct.begin(), distinct.end());
+        CHECK(std::adjacent_find(distinct.begin(), distinct.end()) == distinct.end());
+    }
+}
+
+// The flush of each filament change, in order: "; FLUSH <filament> <length>" from the change G-code below.
+static std::vector<std::pair<int, double>> rack_flushes(Print &print)
+{
+    std::istringstream gcode(Test::gcode(print));
+    std::vector<std::pair<int, double>> flushes;
+    for (std::string line; std::getline(gcode, line);)
+        if (line.rfind("; FLUSH ", 0) == 0) {
+            std::istringstream fields(line.substr(8));
+            int filament = -1;
+            double length = 0.;
+            fields >> filament >> length;
+            flushes.emplace_back(filament, length);
+        }
+    return flushes;
+}
+
+static constexpr const char *rack_flush_gcode = "; FLUSH [next_filament_id] {flush_length}\nM400\nT[next_filament_id]\nM400\n";
+
+TEST_CASE("A hotend rack printer flushes from the filament the start G-code loaded", "[GCode][Rack]")
+{
+    // A manual nozzle map puts filaments 0 and 2 on one hotend and 1 on the other. Printed one object at a time, 0 is
+    // loaded by the start G-code, so the change from 1 to 2 flushes 0 out of that hotend.
+    DynamicPrintConfig config = Test::multifilament_config(3, {
+        { "enable_prime_tower", 0 },
+        { "print_sequence", "by object" },
+        { "extruder_max_nozzle_count", "2" },
+        { "extruder_nozzle_count", "2" },
+        { "extruder_nozzle_slot", "0,1" },
+        { "extruder_nozzle_diameter", "0.4,0.4" },
+        { "extruder_nozzle_volume_type", "Standard,Standard" },
+        { "filament_map_mode", "Nozzle Manual" },
+        { "filament_map", "1,1,1" },
+        { "filament_volume_map", "0,0,0" },
+        { "filament_nozzle_map", "0,1,0" },
+        { "flush_volumes_matrix", "0,500,100, 500,0,500, 100,500,0" },
+        { "flush_multiplier", "1" },
+        { "grab_length", "0" },
+        { "change_filament_gcode", rack_flush_gcode },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 3 }}};
+    Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
+    const auto flushes = rack_flushes(print);
+    REQUIRE(print.get_layered_nozzle_group_result());
+    REQUIRE(print.get_layered_nozzle_group_result()->are_filaments_same_nozzle(0, 2, 0));
+    REQUIRE(flushes.size() == 2);
+    const double area = M_PI / 4. * 1.75 * 1.75;
+    CHECK(flushes[0].first == 1);
+    CHECK_THAT(flushes[0].second, Catch::Matchers::WithinAbs(0., 1e-6));
+    CHECK(flushes[1].first == 2);
+    CHECK_THAT(flushes[1].second, Catch::Matchers::WithinRel(100. / area, 0.001));
+}
+
+TEST_CASE("A printer with a hotend rack on one of two toolheads flushes from the filament in the incoming hotend", "[GCode][Rack][H2C]")
+{
+    // As on the H2C: one hotend on the left toolhead for filaments 0 and 3, and a rack on the right one, where 1 and 2
+    // get a hotend each. With no prime tower the change G-code flushes. The objects print one at a time, with 1, 2,
+    // 0, 1 and 3.
+    DynamicPrintConfig config = Test::multifilament_config(4, {
+        { "enable_prime_tower", 0 },
+        { "print_sequence", "by object" },
+        { "nozzle_diameter", "0.4,0.4" },
+        { "extruder_max_nozzle_count", "1,6" },
+        { "printer_extruder_id", "1,2" },
+        { "printer_extruder_variant", "Direct Drive Standard,Direct Drive Standard" },
+        { "filament_map_mode", "Manual" },
+        { "filament_map", "1,2,2,1" },
+        { "flush_multiplier", "1" },
+        { "grab_length", "0,0" },
+        { "change_filament_gcode", rack_flush_gcode },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    Test::size_flush_to_nozzles(config);
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{
+        {{ "extruder", 2 }}, {{ "extruder", 3 }}, {{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 4 }}};
+    Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
+    const auto flushes = rack_flushes(print);
+    REQUIRE(print.topology()->has_nozzle_rack());
+    REQUIRE(print.get_layered_nozzle_group_result());
+    REQUIRE_FALSE(print.get_layered_nozzle_group_result()->are_filaments_same_nozzle(1, 2, 0));
+    REQUIRE(flushes.size() == 4);
+    const double area = M_PI / 4. * 1.75 * 1.75;
+    // A swap on the rack to the empty hotend of 2.
+    CHECK(flushes[0].first == 2);
+    CHECK_THAT(flushes[0].second, Catch::Matchers::WithinAbs(0., 1e-6));
+    // A change to the left toolhead, which holds nothing yet.
+    CHECK(flushes[1].first == 0);
+    CHECK_THAT(flushes[1].second, Catch::Matchers::WithinAbs(0., 1e-6));
+    // Back to the right toolhead, onto the hotend that still holds 1, not the one 2 was printed with.
+    CHECK(flushes[2].first == 1);
+    CHECK_THAT(flushes[2].second, Catch::Matchers::WithinAbs(0., 1e-6));
+    // Back to the left toolhead, whose hotend holds 0.
+    CHECK(flushes[3].first == 3);
+    CHECK_THAT(flushes[3].second, Catch::Matchers::WithinRel(280. / area, 0.001));
 }

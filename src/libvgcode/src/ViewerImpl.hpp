@@ -105,6 +105,13 @@ public:
     EViewType get_view_type() const { return m_settings.view_type; }
     void set_view_type(EViewType type);
 
+    bool is_overhang_percentage() const { return m_settings.overhang_percentage; }
+    void set_overhang_percentage(bool value);
+    bool is_overhang_logarithmic() const { return m_settings.overhang_logarithmic; }
+    void set_overhang_logarithmic(bool value);
+    bool hides_overhang_supports() const { return m_settings.hide_overhang_supports; }
+    void set_hide_overhang_supports(bool value);
+
     ETimeMode get_time_mode() const { return m_settings.time_mode; }
     void set_time_mode(ETimeMode mode);
 
@@ -177,6 +184,7 @@ public:
     void toggle_option_visibility(EOptionType type);
 
     bool is_extrusion_role_visible(EGCodeExtrusionRole role) const;
+    bool is_extrusion_role_drawn(EGCodeExtrusionRole role) const { return m_settings.role_drawn(role); }
     void toggle_extrusion_role_visibility(EGCodeExtrusionRole role);
 
     const Interval& get_view_full_range() const { return m_view_range.get_full(); }
@@ -365,6 +373,9 @@ private:
     std::optional<Settings> m_settings_used_for_ranges;
     ColorRange m_height_range;
     ColorRange m_width_range;
+    // Orca: Fixed ranges keep percentage and angular overhang colors comparable across models.
+    ColorRange m_overhang_percentage_range;
+    ColorRange m_overhang_degree_range;
     ColorRange m_speed_range;
     ColorRange m_actual_speed_range;
     ColorRange m_fan_speed_range;
@@ -377,7 +388,8 @@ private:
     ColorRange m_jerk_range;
     ColorRange m_volumetric_rate_range;
     ColorRange m_actual_volumetric_rate_range;
-    std::array<ColorRange, COLOR_RANGE_TYPES_COUNT> m_layer_time_range{
+    // Orca: Layer Time still has exactly two modes; the zero-safe logarithm is exclusive to Overhang.
+    std::array<ColorRange, 2> m_layer_time_range{
         ColorRange(EColorRangeType::Linear), ColorRange(EColorRangeType::Logarithmic)
     };
     PaletteWithAlpha m_tool_colors;

@@ -669,18 +669,6 @@ TEST_CASE("default_data_dir is the XDG config dir without a portable data_dir fo
 }
 #endif
 
-namespace {
-struct ScopedLoggingLevel
-{
-    const unsigned int level = get_logging_level();
-    ~ScopedLoggingLevel()
-    {
-        set_command_line_logging_level(std::nullopt);
-        set_logging_level(level);
-    }
-};
-} // namespace
-
 TEST_CASE("the command line log level outranks the fallback a caller passes", "[Utils]") {
     ScopedLoggingLevel restore;
 

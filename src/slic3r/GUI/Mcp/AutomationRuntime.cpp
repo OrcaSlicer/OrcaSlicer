@@ -454,6 +454,16 @@ void AutomationRuntime::release_run_presses(const std::string& job)
         });
 }
 
+void AutomationRuntime::end_natural_gesture(uint64_t id, bool completed)
+{
+    // Found again on the UI thread: the runtime may be gone by the time the closure runs.
+    if (m_dispatcher && !m_stopping)
+        m_dispatcher->post([id, completed] {
+            if (AutomationRuntime* runtime = wxGetApp().automation_if_started(); runtime != nullptr && runtime->m_inspector)
+                runtime->m_inspector->end_natural(id, completed);
+        });
+}
+
 void AutomationRuntime::cancel_operations_of(const std::string& job)
 {
     for (const std::string& op : m_jobs.running_operations())

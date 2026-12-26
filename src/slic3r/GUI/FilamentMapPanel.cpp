@@ -1,11 +1,14 @@
 #include "FilamentMapPanel.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "PartPlate.hpp"
 #include "Plater.hpp"
 #include "Widgets/MultiNozzleSync.hpp" // manuallySetNozzleCount producer for extruder_nozzle_stats
 #include <algorithm>
 #include <wx/colour.h>
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <map>
@@ -61,11 +64,39 @@ static bool printer_has_multi_nozzle_extruder()
     return has_multi_nozzle_extruder(max_nozzle_counts(*wxGetApp().preset_bundle));
 }
 
-bool has_multi_nozzle_extruder(const std::vector<int> &max_nozzle_counts)
+static bool groups_filaments_onto_nozzles(PresetBundle &preset_bundle)
 {
-    // Skip nil entries: a nullable-int nil is INT_MAX (> 1) and would otherwise falsely pass the gate.
-    return std::any_of(max_nozzle_counts.begin(), max_nozzle_counts.end(),
-                       [](int v) { return v > 1 && v != ConfigOptionIntsNullable::nil_value(); });
+    return Machine::from_bambu_flag(preset_bundle.is_bbl_vendor()).groups_filaments_onto_nozzles();
+}
+
+static bool takes_filament_mapping()
+{
+    Plater *plater = wxGetApp().plater();
+    return plater != nullptr && plater->get_partplate_list().get_current_fff_print().takes_filament_mapping();
+}
+
+bool selected_printer_assigns_tools()
+{
+    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    return preset_bundle != nullptr &&
+           filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, groups_filaments_onto_nozzles(*preset_bundle), takes_filament_mapping());
+}
+
+std::vector<LaneFeed> selected_printer_default_lane_feeds()
+{
+    PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
+    return default_lane_feeds(preset_bundle.printers.get_edited_preset().config, groups_filaments_onto_nozzles(preset_bundle), takes_filament_mapping());
+}
+
+bool selected_printer_groups_filaments()
+{
+    return selected_printer_assigns_tools() &&
+           configured_lane_feeds(wxGetApp().preset_bundle->printers.get_edited_preset().config).empty();
+}
+
+bool selected_printer_shows_filament_map()
+{
+    return selected_printer_groups_filaments() && wxGetApp().preset_bundle->get_printer_extruder_count() == 2;
 }
 
 NozzleInventory nozzle_inventory(const PresetBundle &preset_bundle)

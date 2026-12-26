@@ -16,20 +16,28 @@
 #include <catch2/catch_test_macros.hpp>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "libslic3r/ProjectTask.hpp"
+#include <optional>
+#include <string>
 #include <vector>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <catch2/catch_all.hpp>
 
+#include <wx/colour.h>
 #include <wx/timer.h>
 
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevMapping.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
+#include "slic3r/GUI/Widgets/AMSItem.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -85,6 +93,90 @@ TEST_CASE("An AMS unit is shown under the name its status gives it", "[DevFilaSy
     DevFilaSystemParser::ParseV1_0(unnamed, &obj, obj.GetFilaSystem().get(), false);
 
     CHECK(ams->GetDisplayName().ToStdString() == "AMS-1");
+}
+
+TEST_CASE("A filament level counts without an RFID tag only when the agent measured it", "[DevFilaSystem]")
+{
+    // A Bambu printer, or a plugin agent relaying its status, only knows the level of a spool whose
+    // RFID tag carries its weight. Another agent has to declare that it measured the spool.
+    const bool has_tag  = GENERATE(false, true);
+    const bool measured = GENERATE(false, true);
+    CAPTURE(has_tag, measured);
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    obj.printer_agent_id = "some_plugin_agent";
+
+    json status = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "1",
+            "tray_exist_bits": "1",
+            "ams": [ { "id": "0", "info": "0001", "tray": [
+                { "id": "0", "tray_color": "FA7C0CFF", "remain": 74 }
+            ] } ]
+        }
+    })");
+    json& slot = status["ams"]["ams"][0]["tray"][0];
+    slot["tag_uid"] = has_tag ? "5A2C1E8F00000000" : "0000000000000000";
+    if (measured)
+        slot["remain_measured"] = true;
+    DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
+
+    DevAmsTray* tray = obj.GetFilaSystem()->GetAmsTray("0", "0");
+    REQUIRE(tray != nullptr);
+    CHECK(tray->is_remain_known() == (has_tag || measured));
+
+    tray->m_fila_type = "PLA"; // parsing a type needs the running app
+
+    GUI::AMSinfo info;
+    REQUIRE(info.parse_ams_info(&obj, obj.GetFilaSystem()->GetAmsById("0"), true));
+    REQUIRE(info.cans.size() == 1);
+    CHECK(info.cans[0].material_remain == (has_tag || measured ? 74 : 100));
+
+    // The tray is reused across reports, so a later one without the flag withdraws it.
+    slot.erase("remain_measured");
+    DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
+    CHECK(tray->is_remain_known() == has_tag);
+}
+
+TEST_CASE("A unit sent as an AMS keeps each slot's reported level", "[DevFilaSystem]")
+{
+    // The Creality agent sends its CFS as info "0001" so the device page draws it as an AMS,
+    // whose view shows the level; the short form has to decode to the same model.
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    const json cfs = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "1",
+            "tray_exist_bits": "3",
+            "calibrate_remain_flag": true,
+            "ams": [ { "id": "0", "info": "0001", "humidity": "-1", "tray": [
+                { "id": "0", "tag_uid": "0000000000000000", "tray_type": "PLA", "tray_color": "FA7C0CFF", "remain": 74, "remain_measured": true },
+                { "id": "1", "tag_uid": "0000000000000000", "tray_type": "PLA", "tray_color": "000000FF" }
+            ] } ]
+        }
+    })");
+    DevFilaSystemParser::ParseV1_0(cfs, &obj, obj.GetFilaSystem().get(), false);
+
+    DevAms* ams = obj.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(ams != nullptr);
+    CHECK(ams->GetAmsType() == DevAms::AMS);
+    CHECK(obj.GetFilaSystem()->IsDetectRemainEnabled());
+
+    DevAmsTray* reported = obj.GetFilaSystem()->GetAmsTray("0", "0");
+    DevAmsTray* missing  = obj.GetFilaSystem()->GetAmsTray("0", "1");
+    REQUIRE(reported != nullptr);
+    REQUIRE(missing != nullptr);
+    CHECK(reported->remain == 74);
+    CHECK(reported->is_remain_known());
+    CHECK(missing->remain == -1);
+    CHECK_FALSE(missing->is_remain_known());
+
+    // With no humidity reading the unit must not draw a badge; the widget skips anything outside 1..5
+    GUI::AMSinfo info;
+    info.ams_type     = GUI::AMSModel::GENERIC_AMS;
+    info.ams_humidity = ams->GetHumidityLevel();
+    CHECK(info.get_humidity_display_idx() == -1);
+    info.ams_humidity = 3;
+    CHECK(info.get_humidity_display_idx() == 3);
 }
 
 TEST_CASE("Switch-bound AMS trays map to the left extruder", "[DevMapping]")
@@ -253,4 +345,219 @@ TEST_CASE("Switch-bound AMS with an invalid track is excluded from mapping", "[D
     REQUIRE_FALSE(obj_no_switch.GetFilaSwitch()->IsInstalled());
     DevFilaSystemParser::ParseV1_0(print_push, &obj_no_switch, obj_no_switch.GetFilaSystem().get(), false);
     REQUIRE(obj_no_switch.GetFilaSystem()->GetAmsList().count("0") == 0);
+}
+
+TEST_CASE("Tray colours decode with or without a leading hash", "[DevFilaSystem]")
+{
+    // The printer reports "RRGGBBAA"; the send dialog stores a picked slot's colour as "#RRGGBBAA".
+    const wxColour red(0xE0, 0x30, 0x20, 0xFF);
+    CHECK(DevAmsTray::decode_color("E03020FF") == red);
+    CHECK(DevAmsTray::decode_color("#E03020FF") == red);
+    CHECK(DevAmsTray::decode_color("#E03020") == wxColour(255, 255, 255, 255));
+    CHECK(DevAmsTray::decode_color("") == wxColour(255, 255, 255, 255));
+}
+
+TEST_CASE("The rack type reported in info2 decides a direct-connected rack", "[DevNozzleRack]")
+{
+    // On a direct-connected rack each AMS slot feeds its own hotend, so the send dialog hides the
+    // hotend picker and asks the printer for no nozzle mapping.
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    auto rack = obj.GetNozzleSystem()->GetNozzleRack();
+    CHECK_FALSE(rack->IsDirectConnectedRack()); // nothing reported yet
+
+    rack->ParseRackInfo({{"info2", 3}}); // type A (bits 1-4 = 1), calibration bit set
+    CHECK(rack->IsDirectConnectedRack());
+    rack->ParseRackInfo({{"stat", 0}}); // a report without info2 keeps the last type
+    CHECK(rack->IsDirectConnectedRack());
+
+    rack->ParseRackInfo({{"info2", 1}}); // type AB, the H2C-style rack
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+
+    rack->ParseRackInfo({{"info2", 3}});
+    rack->Reset();
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+}
+
+TEST_CASE("A direct-connected rack on the only extruder holds every filament", "[DevNozzleRack]")
+{
+    // The send dialog's rack checks then look for the rack's nozzles on Orca's logical extruder 0.
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder()); // no rack reported yet
+
+    obj.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 3}});
+    CHECK(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+
+    obj.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 1}}); // H2C-style rack
+    CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+}
+
+// Device reports from a printer with a direct-connected rack on one extruder (a P3C), cut down to the
+// keys the parsers read. "info2" 997 carries rack type 2 in bits 1-4; "hc" 31 marks the holders of
+// positions 0-4 connected; "exist" has one bit per hotend id.
+static const char* const k_rack_docked_report = R"({"device":{
+    "holder":{"info2":997,"pos":2,"stat":0},
+    "nozzle":{"exist":2031616,"hc":31,"src_id":255,"tar_id":255,"state":2097152,"info":[
+        {"addr_id":0,"color_m":"FFFFFFFF","diameter":0.4,"fila_id":"GFL99","id":16,"snow":8448,"stat":160,"type":"HS01","wear":0.0},
+        {"addr_id":1,"color_m":"000000FF","diameter":0.4,"fila_id":"GFL99","id":17,"snow":8449,"stat":160,"type":"HS01","wear":0.0},
+        {"addr_id":2,"color_m":"4D3324FF","diameter":0.4,"fila_id":"GFL99","id":18,"snow":8450,"stat":160,"type":"HS01","wear":0.0},
+        {"addr_id":3,"color_m":"56B7E6FF","diameter":0.4,"fila_id":"GFL99","id":19,"snow":8451,"stat":160,"type":"HS01","wear":0.0},
+        {"addr_id":4,"color_m":"000000FF","diameter":0.4,"fila_id":"GFG99","id":20,"snow":8452,"stat":160,"type":"HS01","wear":0.0}]},
+    "extruder":{"state":1,"info":[{"hnow":0,"id":0,"info":1547,"snow":8449,"spre":8449,"star":8449,"stat":393984,"temp":85}]}}})";
+
+// The same printer's AMS-3P, seven slots.
+static const char* const k_rack_ams_report = R"({"ams":{"ams_exist_bits":"4000","tray_exist_bits":"fe000000000","ams":[
+    {"id":"33","info":"140001007","tray":[{"id":"0"},{"id":"1"},{"id":"2"},{"id":"3"},{"id":"4"},{"id":"5"},{"id":"6"}]}]}})";
+
+// The keys the same printer changed after a cancelled print: the hotend of position 0 stays on the
+// toolhead, so it is listed as toolhead nozzle 0 (exist bit 0 instead of 16) and names the rack position
+// it came from (src_id/tar_id 16); its holder stays connected ("hc" unchanged).
+static json rack_cancelled_report()
+{
+    json report = json::parse(k_rack_docked_report);
+    json& nozzle = report["device"]["nozzle"];
+    nozzle["exist"]         = (1 << 0) | (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20);
+    nozzle["src_id"]        = 16;
+    nozzle["tar_id"]        = 16;
+    nozzle["info"][0]["id"] = 0;
+    return report;
+}
+
+static void parse_device_report(MachineObject& obj, const json& report)
+{
+    const json& device = report["device"];
+    DevNozzleSystemParser::ParseV2_0(device, obj.GetNozzleSystem());
+    ExtderSystemParser::ParseV2_0(device["extruder"], obj.GetExtderSystem());
+}
+
+TEST_CASE("A docked direct-connected rack on one extruder reports every hotend present", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    parse_device_report(obj, json::parse(k_rack_docked_report));
+
+    const auto rack = obj.GetNozzleSystem()->GetNozzleRack();
+    CHECK(rack->IsDirectConnectedRack());
+    CHECK(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+    CHECK(obj.GetNozzleSystem()->GetRackLogicExtruderId() == LOGIC_UNIQUE_EXTRUDER_ID);
+    CHECK(obj.GetNozzleSystem()->GetExtNozzles().empty());
+
+    const auto& rack_nozzles = rack->GetRackNozzles();
+    CHECK(rack_nozzles.size() == 5);
+    for (const auto& [id, nozzle] : rack_nozzles) {
+        CAPTURE(id);
+        CHECK(nozzle.IsExist());
+        CHECK_FALSE(nozzle.IsToolLostInHolder());
+    }
+}
+
+TEST_CASE("A hotend left on the toolhead after a cancelled print is not reported lost", "[DevNozzleRack][Regression]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    parse_device_report(obj, rack_cancelled_report());
+    const DevNozzleSystem* nozzle_sys = obj.GetNozzleSystem();
+
+    // The toolhead holds a hotend, so Send does not report that no hotend is available.
+    const auto& toolhead = nozzle_sys->GetExtNozzles();
+    REQUIRE(toolhead.count(0) == 1);
+    CHECK(toolhead.at(0).IsExist());
+    CHECK(toolhead.at(0).IsHotend());
+
+    // Its holder stays connected, but no rack entry is left without its hotend.
+    const auto& rack_nozzles = nozzle_sys->GetNozzleRack()->GetRackNozzles();
+    CHECK(rack_nozzles.size() == 4);
+    for (const auto& [id, nozzle] : rack_nozzles) {
+        CAPTURE(id);
+        CHECK_FALSE(nozzle.IsToolLostInHolder());
+    }
+
+    // The toolhead hotend is still found by the rack position it came from.
+    const auto at_position_0 = nozzle_sys->GetNozzleByAddrId(0);
+    REQUIRE(at_position_0.has_value());
+    CHECK(at_position_0->GetNozzleId() == 0);
+}
+
+TEST_CASE("A slot's hotend must itself match the sliced nozzle", "[DevNozzleRack]")
+{
+    // Position 0's hotend is on the toolhead, position 3 holds a 0.2 mm hotend, position 4's is pulled out
+    // (still listed, exist bit clear), and position 5 was never fitted.
+    json  report = rack_cancelled_report();
+    json& nozzle = report["device"]["nozzle"];
+    nozzle["info"][3]["diameter"] = 0.2;
+    nozzle["exist"]               = nozzle["exist"].get<int>() & ~(1 << 20);
+
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    parse_device_report(obj, report);
+    const DevNozzleSystem* nozzle_sys = obj.GetNozzleSystem();
+
+    CHECK(nozzle_sys->IsMatchingHotendAt(0, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK(nozzle_sys->IsMatchingHotendAt(1, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK_FALSE(nozzle_sys->IsMatchingHotendAt(3, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK(nozzle_sys->IsMatchingHotendAt(3, NozzleFlowType::S_FLOW, 0.2f));
+    CHECK_FALSE(nozzle_sys->IsMatchingHotendAt(4, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK_FALSE(nozzle_sys->IsMatchingHotendAt(5, NozzleFlowType::S_FLOW, 0.4f));
+}
+
+TEST_CASE("A rack AMS slot feeds the rack position with its number", "[DevNozzleRack]")
+{
+    // The P3C's AMS-3P reports extruder 0 in "info" (bits 8-11), not the H3C's 0xE.
+    const std::string info = GENERATE("140001007", "140001e07");
+    CAPTURE(info);
+
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    parse_device_report(obj, rack_cancelled_report()); // position 0's hotend is on the toolhead, 5 and 6 are empty
+    json status = json::parse(k_rack_ams_report);
+    status["ams"]["ams"][0]["info"] = info;
+    DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
+
+    // One external spool per position, as the printer reports them: 255 down to 249.
+    obj.vt_slot.clear();
+    for (int id = 255; id >= 249; --id)
+        obj.vt_slot.emplace_back(std::to_string(id));
+
+    const DevNozzleSystem* nozzle_sys = obj.GetNozzleSystem();
+    for (int position = 0; position < 7; ++position) {
+        CAPTURE(position);
+        const std::optional<int> hotend = position < 5 ? std::optional<int>(position) : std::nullopt;
+        for (const DevAmsSlotId& slot : {DevAmsSlotId{33, position}, DevAmsSlotId{255 - position, 0}}) {
+            CHECK(nozzle_sys->GetRackPositionByBindSlot(slot) == std::optional<int>(position));
+            CHECK(nozzle_sys->GetAddrIdByBindSlot(slot) == hotend);
+        }
+    }
+    CHECK_FALSE(nozzle_sys->GetRackPositionByBindSlot({33, 7}).has_value());
+}
+
+TEST_CASE("A direct-connected rack on a printer with two extruders does not hold every filament", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    json report = json::parse(k_rack_docked_report);
+    json& extruder = report["device"]["extruder"];
+    extruder["state"] = 2; // bits 0-3: two extruders
+    json second = extruder["info"][0];
+    second["id"] = 1;
+    extruder["info"].push_back(second);
+    parse_device_report(obj, report);
+
+    REQUIRE(obj.GetExtderSystem()->GetTotalExtderCount() == 2);
+    CHECK(obj.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+    CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+    CHECK(obj.GetNozzleSystem()->GetRackLogicExtruderId() == LOGIC_R_EXTRUDER_ID);
+}
+
+TEST_CASE("The slots of a rack AMS have tray ids of their own", "[DevFilaSystem]")
+{
+    // The send dialog labels a rack AMS tray by its slot: it looks the tray id up in the tray index map.
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    DevFilaSystemParser::ParseV1_0(json::parse(k_rack_ams_report), &obj, obj.GetFilaSystem().get(), false);
+
+    const DevAms* ams = obj.GetFilaSystem()->GetAmsById("33");
+    REQUIRE(ams != nullptr);
+    CHECK(ams->IsRackAms());
+
+    REQUIRE(ams->GetSlotCount() == 7);
+    const auto tray_map = obj.GetFilaSystem()->GetTrayIndexMap();
+    for (int slot = 0; slot < ams->GetSlotCount(); ++slot) {
+        CAPTURE(slot);
+        const auto tray = tray_map.find(ams->GetTrayId(slot));
+        REQUIRE(tray != tray_map.end());
+        CHECK(tray->second == DevAmsSlotId{33, slot});
+    }
 }

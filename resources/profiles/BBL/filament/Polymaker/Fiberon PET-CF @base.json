@@ -48,7 +48,8 @@
         "90"
     ],
     "filament_dev_ams_drying_ams_limitations": [
-        "1"
+        "1",
+        "2"
     ],
     "filament_dev_ams_drying_heat_distortion_temperature": [
         "165"

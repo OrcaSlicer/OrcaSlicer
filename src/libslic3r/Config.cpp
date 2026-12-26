@@ -875,6 +875,14 @@ ConfigSubstitutions ConfigBase::load_from_json(const std::string &file, ForwardC
     return std::move(substitutions_ctxt.substitutions);
 }
 
+// Hotend rack printers (H3C): lists sized by the printer that owns them. They are empty on every
+// other printer, and a project saves them as []. Reading [] back must keep them empty.
+static bool is_owner_sized_rack_option(const t_config_option_key &opt_key)
+{
+    return opt_key == "extruder_nozzle_diameter" || opt_key == "extruder_nozzle_slot" ||
+           opt_key == "ams_nozzle_idx" || opt_key == "filament_diameter_map";
+}
+
 int ConfigBase::load_from_json(const std::string &file, ConfigSubstitutionContext& substitution_context, bool load_inherits_to_config, std::map<std::string, std::string>& key_values, std::string& reason)
 {
     json j;
@@ -1048,6 +1056,15 @@ int ConfigBase::load_from_json(const std::string &file, ConfigSubstitutionContex
                             break;
                         default:
                             break;
+                        }
+                    }
+
+                    // Keep an empty owner-sized list empty. parse_str_arr turns [] into "", which a float
+                    // list deserializes as {0}.
+                    if (it.value().empty() && optdef != nullptr && is_owner_sized_rack_option(opt_key)) {
+                        if (auto *vec = dynamic_cast<ConfigOptionVectorBase*>(this->option(opt_key, true)); vec != nullptr) {
+                            vec->clear();
+                            continue;
                         }
                     }
 
