@@ -943,7 +943,8 @@ public:
 
     bool any_loaded_filament_is_stringing_prone() const;
 
-    /* job attr */
+    // Bits 4-7 of job_attr: above 1 for a job such as laser, which resumes only at the printer. Not the
+    // print's state, which gcode_state gives.
     int jobState_ = 0;
 
     /* key: sequence id, value: callback */

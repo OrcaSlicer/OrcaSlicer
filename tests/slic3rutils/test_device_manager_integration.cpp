@@ -1858,6 +1858,36 @@ TEST_CASE("Resume is refused where the job resumes only at the printer, and noth
     CHECK(p.agent->published_message.is_null());
 }
 
+TEST_CASE("Only job_attr marks a paused job as one to resume at the printer", "[DeviceManager][Printer]")
+{
+    using GUI::Ops::JobCommand;
+    ConnectedPrinter p("");
+    const auto report = [&p](const std::string& fields) {
+        REQUIRE(p.printer.parse_json("lan", R"({"print":{"command":"push_status",)" + fields + "}}") == 0);
+    };
+
+    // A paused print is no reason by itself. Bits 4-7 are 1 for a Bambu printer's ordinary print.
+    const std::string job_attr = GENERATE("", R"(,"job_attr":3)", R"(,"job_attr":17)");
+    INFO(job_attr);
+    report(R"("msg":0,"gcode_state":"PAUSE")" + job_attr);
+    CHECK(refusal_code(&p.printer, JobCommand::Resume) == "");
+    REQUIRE(GUI::Ops::send_job_command(&p.printer, JobCommand::Resume));
+    CHECK(p.agent->published_message.at("print").at("command") == "resume");
+
+    // A laser job is refused, also after a diff that leaves job_attr out.
+    p.agent->published_message = nullptr;
+    report(R"("msg":0,"gcode_state":"PAUSE","job_attr":32)");
+    CHECK(refusal_code(&p.printer, JobCommand::Resume) == "resume_at_printer");
+    report(R"("msg":1,"layer_num":4)");
+    CHECK(refusal_code(&p.printer, JobCommand::Resume) == "resume_at_printer");
+    CHECK_FALSE(GUI::Ops::send_job_command(&p.printer, JobCommand::Resume));
+    CHECK(p.agent->published_message.is_null());
+
+    // The next job's snapshot ends it.
+    report(R"("msg":0,"gcode_state":"PAUSE")" + job_attr);
+    CHECK(refusal_code(&p.printer, JobCommand::Resume) == "");
+}
+
 TEST_CASE("Pause, resume and stop publish the printer's command", "[DeviceManager][Printer]")
 {
     using GUI::Ops::JobCommand;

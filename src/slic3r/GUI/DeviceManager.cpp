@@ -3855,8 +3855,7 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
     GUI::wxGetApp().push_notification(obj, wxString::FromUTF8(failure_text));
 }
 
-// Canonical OPCP status fields outside the main print registry (stg_cd, gcode_line_number and
-// flat gcode_state).
+// Canonical OPCP status fields outside the main print registry (stg_cd and gcode_line_number).
 void MachineObject::parse_status_additional(const json& jj)
 {
     if (!jj.is_object())
@@ -3865,10 +3864,6 @@ void MachineObject::parse_status_additional(const json& jj)
         stage_remaining_seconds = it->get<int>();
     if (const auto it = jj.find("gcode_line_number"); it != jj.end() && it->is_number_integer())
         mc_print_line_number = it->get<int>();
-    if (const auto state_it = jj.find("gcode_state"); state_it != jj.end() && state_it->is_string()) {
-        if (const auto state = DevStatus::JobStateFromGcodeState(state_it->get<std::string>()))
-            jobState_ = static_cast<int>(*state);
-    }
 }
 
 // Canonical named fields of the status device object: settings readbacks, power, upgrade kit,
@@ -5383,6 +5378,9 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
     // The pressure-advance table version: a canonical integer at the top level of the print
     // object. Absent (or malformed) means the printer keeps no table.
     cali_version = opcp_int(jj, "cali_version").value_or(-1);
+
+    // Absent means an ordinary job, which may be resumed from here.
+    jobState_ = get_flag_bits(opcp_int(jj, "job_attr").value_or(0), 4, 4);
 
     // The selected presets follow the printer only in the running app.
     if (wxTheApp != nullptr) {
