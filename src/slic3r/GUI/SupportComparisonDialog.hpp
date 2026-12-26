@@ -45,7 +45,6 @@ private:
     void run();
     void show_started(size_t row);
     void show_result(size_t row, const SupportVariantResult &result);
-    void show_progress(double done);
     void show_finished();
     void highlight(Row &row);
     void stop();
