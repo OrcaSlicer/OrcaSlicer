@@ -265,11 +265,23 @@ class OrcaMcp:
 
 # ---- launching ------------------------------------------------------------------------------
 
+def _bundle_binary(path):
+    """On macOS, resolves an OrcaSlicer .app bundle directory to its executable."""
+    if sys.platform == "darwin" and path and os.path.isdir(path) and path.rstrip("/" + os.sep).endswith(".app"):
+        return os.path.join(path, "Contents", "MacOS", "OrcaSlicer")
+    return path
+
+
 def find_binary(explicit):
-    candidates = [explicit] if explicit else []
+    if explicit:
+        resolved = _bundle_binary(explicit)
+        if os.path.isfile(resolved):
+            return os.path.abspath(resolved)
+        sys.exit(f"orca-slicer not found: {explicit}")
     here = os.path.dirname(os.path.abspath(__file__))
     repo = os.path.dirname(os.path.dirname(here))
     exe = ".exe" if os.name == "nt" else ""
+    candidates = []
     if sys.platform == "darwin":
         # The CMake target's bundle, then the one build_release_macos.sh assembles; this machine's
         # architecture first.
@@ -279,10 +291,14 @@ def find_binary(explicit):
                 candidates.append(os.path.join(repo, tree, bundle, "Contents", "MacOS", "OrcaSlicer"))
     # build_win.bat names a clang-cl tree build-clang.
     candidates += [os.path.join(repo, tree, "src", "Release", "orca-slicer" + exe) for tree in ("build", "build-clang")]
-    candidates += [os.path.join(repo, "build", "package", "bin", "orca-slicer"),
-                   shutil.which("orca-slicer") or ""]
+    candidates += [os.path.join(repo, "build", "package", "bin", "orca-slicer")]
+    if sys.platform == "darwin":
+        # Fall back to standard macOS app installs when no local build exists, matching shutil.which() on Linux.
+        for app_dir in ("/Applications", os.path.expanduser("~/Applications")):
+            candidates.append(os.path.join(app_dir, "OrcaSlicer.app", "Contents", "MacOS", "OrcaSlicer"))
+    candidates.append(shutil.which("orca-slicer") or "")
     for c in candidates:
-        if c and os.path.exists(c):
+        if c and os.path.isfile(c):
             return os.path.abspath(c)
     sys.exit("orca-slicer not found; pass --bin")
 
@@ -325,6 +341,11 @@ def vendor_printer(vendor, model, nozzle, filament=None, profiles=PROFILES):
         with open(os.path.join(profiles, vendor + ".json"), encoding="utf-8") as f:
             index = json.load(f)
     except (OSError, ValueError) as e:
+        opc = os.path.join(profiles, vendor + ".opc")
+        if os.path.exists(opc):
+            sys.exit(f"profiles for {vendor!r} are packed in binary cache {opc} without {vendor}.json; "
+                     f"--printer needs a source checkout's resources/profiles (or launch without --printer and select "
+                     f"the printer through MCP)")
         sys.exit(f"no profiles for the vendor {vendor!r}: {e}")
     found = [m for m in index.get("machine_model_list", []) if m["name"] == model]
     if not found:
@@ -739,6 +760,7 @@ def wait_ready(client, timeout):
 
 
 def launch(args):
+    binary = find_binary(args.bin)
     token = os.environ.get("ORCA_MCP_TOKEN") or base64.b16encode(os.urandom(32)).decode().lower()
     datadir = os.path.abspath(args.datadir or tempfile.mkdtemp(prefix="orca-mcp-"))
     printer = DEFAULT_PRINTER._replace(filament=args.filament or DEFAULT_PRINTER.filament)
@@ -748,14 +770,14 @@ def launch(args):
     seeded = seed_datadir(datadir, printer)
 
     env = dict(os.environ, ORCA_MCP_TOKEN=token)
-    binary = find_binary(args.bin)
     server, display_env, server_pid = start_display(args, datadir)
     app_env(env, datadir, display_env)
     # The two flags hold for this run and never write the datadir's settings.
     flags = (["--cad"] if args.cad else []) + (["--unrestricted-scripts"] if args.unrestricted_scripts else [])
     cmd = [binary, "--datadir", datadir, "--mcp", "--mcp-port", str(args.port)] + flags + args.extra
-    log = open(os.path.join(datadir, "mcp-launch.log"), "w")
-    proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    log_path = os.path.join(datadir, "mcp-launch.log")
+    with open(log_path, "w") as log:
+        proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
     session = {"port": args.port, "token": token, "pid": proc.pid, "datadir": datadir,
                "display_server": server, "display_server_pid": server_pid, "display_env": display_env,
@@ -767,13 +789,13 @@ def launch(args):
 
     client = OrcaMcp(args.port, token)
     if not wait_ready(client, args.timeout):
-        sys.exit(f"OrcaSlicer did not become ready in {args.timeout} s; see {log.name}")
+        sys.exit(f"OrcaSlicer did not become ready in {args.timeout} s; see {log_path}")
     # A seeded datadir has a finished setup, so the Setup Wizard opens on it only when the printer's profiles are
     # missing: the app could not copy them, as on Windows below a path too long for them (MAX_PATH).
     if any(d.get("class", "").endswith("GuideFrame") for d in client.call("app_state").get("dialogs") or []):
         sys.exit(f"OrcaSlicer opened its Setup Wizard: the datadir's printer profiles are missing. On Windows a datadir "
                  f"path of more than about 150 characters keeps the app from copying them (this one has {len(datadir)}); "
-                 f"see {log.name}")
+                 f"see {log_path}")
     if seeded:
         record_baseline(client, datadir)
     url = f"http://127.0.0.1:{args.port}/mcp"
@@ -795,6 +817,20 @@ def session_client():
 STOP_TIMEOUT_S = 30  # how long the app has to end once stopped, before stop gives up (Windows) or kills it
 
 
+def _remove_stale_discovery(datadir, pid):
+    """Remove <datadir>/mcp/server.json left behind after SIGTERM when it still names `pid`."""
+    if not datadir or not pid:
+        return
+    path = os.path.join(datadir, "mcp", "server.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            info = json.load(f)
+        if info.get("pid") == pid:
+            os.remove(path)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
 def stop(_args):
     """Ends the session's app and returns once it has ended, so that the next launch on its datadir is the only app
     there."""
@@ -811,6 +847,7 @@ def stop(_args):
         stop_group(s["pid"], timeout=STOP_TIMEOUT_S)
         if s.get("display_server_pid"):
             stop_display(s.get("display_server"), s["display_server_pid"], s.get("display_env"))
+    _remove_stale_discovery(s.get("datadir"), s.get("pid"))
     os.remove(SESSION_FILE)
 
 

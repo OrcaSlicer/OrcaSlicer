@@ -40,8 +40,10 @@ unsaved, so a launch always starts on an empty project. On
 Windows, it gives the instance its own WebView2 profile in the datadir, apart from the one
 your own OrcaSlicer uses, and finds `build-clang\src\Release\orca-slicer.exe` as well; run the
 commands as `python tools/mcp/orca_mcp.py …`. On macOS, it finds the app bundle's binary under
-`build/arm64`, `build/x86_64`, `build/universal` or `build`: the bundle the CMake target builds in
-`src/Release`, or the one `build_release_macos.sh` assembles in `OrcaSlicer`. The app opens on the
+`build/arm64`, `build/x86_64`, `build/universal` or `build` (the bundle the CMake target builds in
+`src/Release`, or the one `build_release_macos.sh` assembles in `OrcaSlicer`), and falls back to
+`/Applications/OrcaSlicer.app` or `~/Applications/OrcaSlicer.app` when no local build exists;
+`--bin` also accepts a `.app` bundle path directly. The app opens on the
 desktop and takes focus while it starts, and needs no CA-bundle setting.
 
 On Linux, `--headless` and `--xvfb` keep the app off your desktop, on a private screen of
