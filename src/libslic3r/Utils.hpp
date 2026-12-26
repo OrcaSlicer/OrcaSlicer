@@ -102,6 +102,7 @@ extern void set_command_line_logging_level(std::optional<unsigned int> level);
 // The level from --debug, or fallback when no --debug was given.
 extern unsigned int command_line_logging_level(unsigned int fallback);
 extern void set_logging_file(const std::string &file);
+extern void set_error_file(const std::string& file);
 extern unsigned int level_string_to_boost(std::string level);
 extern std::string  get_string_logging_level(unsigned level);
 extern unsigned get_logging_level();
