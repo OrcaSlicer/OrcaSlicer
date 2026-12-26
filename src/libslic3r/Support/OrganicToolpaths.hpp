@@ -98,6 +98,10 @@ struct NearPolygons
     // The polygons whose boxes overlap any of the boxes. A hole lies inside its contour, so the contour of a hole near a
     // box is near it too.
     Polygons around(const std::vector<BoundingBox> &near) const;
+    // Whether the edges of the polygons wind round the point to the left more often than to the right. The signs of the
+    // areas do not tell: that of an outline cut at a box, see organic_outlines_into_box(), may differ from that of the
+    // whole outline.
+    bool hold(const Point &point) const;
     // Whether the part shares area with the polygons grown by grow.
     bool touch(const Polygons &part) const;
 };

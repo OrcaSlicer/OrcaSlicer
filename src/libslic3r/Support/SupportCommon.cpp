@@ -21,6 +21,7 @@
 #include <math.h>
 #include <initializer_list>
 #include <tbb/parallel_for.h>
+#include <tbb/partitioner.h>
 #include <utility>
 #include <vector>
 #include <unordered_map>
@@ -2462,7 +2463,8 @@ void generate_support_toolpaths(
                 //     support_layer.support_islands_bboxes.emplace_back(get_extents(expoly).inflated(SCALED_EPSILON));
             }
         } // for each support_layer_id
-    });
+    // Layer by layer: the layers that take long lie next to each other, and one thread would get them all.
+    }, tbb::simple_partitioner());
 
     // Now modulate the support layer height in parallel.
     tbb::parallel_for(tbb::blocked_range<size_t>(n_raft_layers, support_layers.size()),

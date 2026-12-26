@@ -38,6 +38,9 @@
 #include <clipper2/clipper.h>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_for_each.h>
+#include <tbb/parallel_invoke.h>
+#include <tbb/partitioner.h>
 
 #include <algorithm>
 #include <atomic>
@@ -665,6 +668,7 @@ static Polylines hanging_parts(const Polyline &axis, const double width, const P
 struct BeadPiece {
     Polyline axis;
     coord_t  width;
+    bool     held = false; // Whether all of it is known to be held, see AxesOutsideReach::left_by().
 };
 
 // A run outside what holds a bead of several paths, with the width of the path of each of its segments.
@@ -749,7 +753,7 @@ static std::vector<BeadRun> varying_bead_hanging_runs(const std::vector<BeadPiec
         Polylines   parts = seam && &piece == &paths.back() ?
             free_seam_parts(piece.axis.first_point(), piece.axis.last_point(), pieces.back().width, pieces.front().width,
                 reach(0, piece.axis, std::max(pieces.back().width, pieces.front().width))) :
-            diff_pl(Polylines{ piece.axis }, reach(piece.width, piece.axis, piece.width));
+            piece.held ? Polylines() : diff_pl(Polylines{ piece.axis }, reach(piece.width, piece.axis, piece.width));
         const Point in = piece.axis.first_point(), out = piece.axis.last_point();
         const auto  next = std::find_if(parts.begin(), parts.end(), [&](const Polyline &part) { return touches(part, in); });
         if (next != parts.end() && ! tail.axis.points.empty() && tail.axis.last_point() == in) {
@@ -884,6 +888,8 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         SupportLayer *layer { nullptr };
         std::vector<const SupportGeneratorLayer*> interfaces;
         std::vector<Load> loads;
+        // The loads the planes above it carry down to it.
+        std::vector<Load> carried;
         // Whether it holds a bottom interface, whose loads go down to the model through all of its paths under them, and
         // where, and whether it holds a roof as well.
         bool     bottom { false };
@@ -891,6 +897,83 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         bool     roof { false };
         // How many of the last paths of the layer are anchors laid on a roof of it, above the bed.
         size_t   roof_anchors { 0 };
+    };
+    // The loads of a plane, and what of them hangs over what it prints.
+    struct LoadCheck {
+        const Plane *plane { nullptr };
+        // The beads of the loads, what is printed, and the parts the beads make together.
+        Polygons     loaded;
+        NearPolygons printed;
+        ExPolygons   loads;
+        // What hangs of each of the loads touching nothing printed, then of each load, and the box what is printed in
+        // decides on it.
+        std::vector<Polygons>    hang;
+        std::vector<BoundingBox> hang_boxes;
+
+        // The runs of a load hanging over what is printed farther than a load spans between two lines of the pattern,
+        // see hanging_parts(): a wall touching a line at a crossing and running on past the outermost one in the air.
+        // A load over a bottom interface spans its lines, one over a roof alone the lines of the roof: a load over
+        // both, each of its runs the lines of the interface under it. The lines may lie as far apart under an anchor,
+        // whose runs start nearer to them.
+        Polylines hanging_runs(const Load &load, const Polygons &reach, const SupportParameters &support_params) const
+        {
+            const double nearer      = load.width - 2. * load.beside();
+            const double bottom_span = scale_(support_params.bottom_interface_spacing) + nearer;
+            const double roof_span   = scale_(support_params.top_interface_spacing) + nearer;
+            if (! plane->roof)
+                return hanging_parts(load.axis, load.width, reach, bottom_span);
+            if (! plane->bottom || intersection_pl(Polylines{ load.axis }, plane->bottom_area).empty())
+                return hanging_parts(load.axis, load.width, reach, roof_span);
+            Polylines runs = intersection_pl(hanging_parts(load.axis, load.width, reach, bottom_span),
+                plane->bottom_area);
+            append(runs, diff_pl(hanging_parts(load.axis, load.width, reach, roof_span), plane->bottom_area));
+            return runs;
+        }
+
+        // Finds what hangs, of all the loads or of those near a new anchor.
+        // Each load is checked against the footing near it only, grown by what its own width reaches: the beads along
+        // the middles of narrow bodies are each as wide as it fits, and growing the footing of the whole layer for each
+        // of the hundreds of widths on it took minutes. So did checking all the loads again after each of the hundreds
+        // of anchors a layer may take: an anchor changes nothing for the loads away from it, and those near it are
+        // checked against what is printed near them.
+        void check_loads(const SupportParameters &support_params, const std::optional<BoundingBox> &anchor = {})
+        {
+            const float         grow = float(scaled<double>(0.01));
+            const coord_t       far  = coord_t(DefaultMiterLimit * grow) + SCALED_EPSILON;
+            std::vector<size_t> checked;
+            BoundingBox         box;
+            for (size_t i = 0; i < hang.size(); ++ i)
+                if (! anchor || hang_boxes[i].overlap(anchor->inflated(far))) {
+                    checked.push_back(i);
+                    box.merge(hang_boxes[i]);
+                }
+            if (checked.empty())
+                return;
+            NearPolygons footing;
+            footing.append(offset(anchor ? organic_footing_near_box(printed, box.inflated(far), grow, jtMiter) :
+                printed.polygons, grow));
+            tbb::parallel_for(size_t(0), checked.size(), [&](const size_t k) {
+                throw_if_canceled(*plane->layer->object());
+                const size_t       i        = checked[k];
+                const BoundingBox &near_box = hang_boxes[i];
+                hang[i].clear();
+                if (i < loads.size()) {
+                    Polygons part = to_polygons(loads[i]);
+                    if (intersection(part, organic_outlines_into_box(footing.around({ near_box }), near_box)).empty())
+                        hang[i] = std::move(part);
+                    return;
+                }
+                const Load    &load  = plane->loads[i - loads.size()];
+                // Every path has a width above nought; a load without one, which no path gives, hangs nowhere.
+                if (load.width <= 0.)
+                    return;
+                const float    delta = float(load.beside());
+                const Polygons near  = organic_footing_near_box(footing, near_box, delta, jtRound);
+                const Polygons reach = offset(near, delta, jtRound, SCALED_EPSILON);
+                for (const Polyline &run : hanging_runs(load, reach, support_params))
+                    polygons_append(hang[i], organic_bead(run, load.width));
+            });
+        }
     };
     std::map<coord_t, Plane> planes;
     for (const SupportGeneratorLayer &interface : interfaces)
@@ -927,9 +1010,8 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         return intersection_pl(Polylines{ axis },
             organic_outlines_into_box(area, get_extents(axis).inflated(SCALED_EPSILON)));
     };
-    for (auto it = planes.rbegin(); it != planes.rend(); ++ it) {
-        Plane &plane = it->second;
-        throw_if_canceled(*plane.layer->object());
+    // Leaves out the loads of a plane that lie beside its interfaces, and finds what of the others hangs.
+    const auto prepare = [&](Plane &plane) -> LoadCheck {
         // Only the loads over the interfaces of the plane can be anchored on them: the rest stand on what the bodies
         // stand on. Most of a layer of bodies over a roof lies beside it, and so does the material near them.
         if (! plane.loads.empty()) {
@@ -950,7 +1032,7 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
             }), plane.loads.end());
         }
         if (plane.loads.empty())
-            continue;
+            return {};
         // Most loads stand on the paths printed beneath them, every point of their axis within reach of the axis of the
         // nearest, as check_loads() below finds it: such loads are only carried down.
         bool hanging = false;
@@ -981,16 +1063,16 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                 return false;
             });
         }
-        Polygons     loaded;
-        NearPolygons printed;
-        BoundingBox  around;
+        LoadCheck   check;
+        BoundingBox around;
+        check.plane = &plane;
         for (const Load &load : plane.loads) {
             if (hanging || plane.bottom)
-                polygons_append(loaded, organic_bead(load.axis, load.width));
+                polygons_append(check.loaded, organic_bead(load.axis, load.width));
             const BoundingBox extents = get_extents(load.axis);
             around.merge(BoundingBox(extents.min - Point(1, 1), extents.max + Point(1, 1)));
         }
-        loaded = union_(loaded);
+        check.loaded = union_(check.loaded);
         // Anchors and the runs they hold lie within a few widths of the loads, and a line spacing.
         around = around.inflated(scaled<coord_t>(2.) +
             scale_(std::max(support_params.bottom_interface_spacing, support_params.top_interface_spacing)));
@@ -1000,76 +1082,55 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                 if (hanging && get_extents(path.as_polyline()).overlap(around))
                     polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
             });
-            printed.append(union_(beads));
+            check.printed.append(union_(beads));
         }
-        const ExPolygons loads = hanging ? union_ex(loaded) : ExPolygons();
-        // The loads touching nothing printed, and the runs of the others hanging over it farther than a load spans between
-        // two lines of the pattern, see hanging_parts(): a wall touching a line at a crossing and running on past the
-        // outermost one in the air. A load over a bottom interface spans its lines, one over a roof alone the lines of
-        // the roof: a load over both, each of its runs the lines of the interface under it. The lines may lie as far
-        // apart under an anchor, whose runs start nearer to them.
-        const auto hanging_runs = [&](const Load &load, const Polygons &reach) {
-            const double nearer      = load.width - 2. * load.beside();
-            const double bottom_span = scale_(support_params.bottom_interface_spacing) + nearer;
-            const double roof_span   = scale_(support_params.top_interface_spacing) + nearer;
-            if (! plane.roof)
-                return hanging_parts(load.axis, load.width, reach, bottom_span);
-            if (! plane.bottom || intersection_pl(Polylines{ load.axis }, plane.bottom_area).empty())
-                return hanging_parts(load.axis, load.width, reach, roof_span);
-            Polylines runs = intersection_pl(hanging_parts(load.axis, load.width, reach, bottom_span), plane.bottom_area);
-            append(runs, diff_pl(hanging_parts(load.axis, load.width, reach, roof_span), plane.bottom_area));
-            return runs;
-        };
-        // What hangs of each of the loads touching nothing printed, then of each load, and the box what is printed in
-        // decides on it.
-        std::vector<Polygons>    hang(hanging ? loads.size() + plane.loads.size() : 0);
-        std::vector<BoundingBox> hang_boxes;
-        hang_boxes.reserve(hang.size());
-        for (size_t i = 0; i < hang.size(); ++ i)
-            hang_boxes.emplace_back(i < loads.size() ? get_extents(loads[i]).inflated(SCALED_EPSILON) :
-                get_extents(plane.loads[i - loads.size()].axis)
-                    .inflated(plane.loads[i - loads.size()].width + scaled<double>(0.1)));
-        // Each load is checked against the footing near it only, grown by what its own width reaches: the beads along
-        // the middles of narrow bodies are each as wide as it fits, and growing the footing of the whole layer for each
-        // of the hundreds of widths on it took minutes. So did checking all the loads again after each of the hundreds
-        // of anchors a layer may take: an anchor changes nothing for the loads away from it, and those near it are
-        // checked against what is printed near them.
-        const auto check_loads = [&](const std::optional<BoundingBox> &anchor = {}) {
-            const float         grow = float(scaled<double>(0.01));
-            const coord_t       far  = coord_t(DefaultMiterLimit * grow) + SCALED_EPSILON;
-            std::vector<size_t> checked;
-            BoundingBox         box;
-            for (size_t i = 0; i < hang.size(); ++ i)
-                if (! anchor || hang_boxes[i].overlap(anchor->inflated(far))) {
-                    checked.push_back(i);
-                    box.merge(hang_boxes[i]);
-                }
-            if (checked.empty())
-                return;
-            NearPolygons footing;
-            footing.append(offset(anchor ? organic_footing_near_box(printed, box.inflated(far), grow, jtMiter) :
-                printed.polygons, grow));
-            tbb::parallel_for(size_t(0), checked.size(), [&](const size_t k) {
-                throw_if_canceled(*plane.layer->object());
-                const size_t       i        = checked[k];
-                const BoundingBox &near_box = hang_boxes[i];
-                hang[i].clear();
-                if (i < loads.size()) {
-                    Polygons part = to_polygons(loads[i]);
-                    if (intersection(part, organic_outlines_into_box(footing.around({ near_box }), near_box)).empty())
-                        hang[i] = std::move(part);
-                    return;
-                }
-                const Load    &load  = plane.loads[i - loads.size()];
-                // Every path has a width above nought; a load without one, which no path gives, hangs nowhere.
-                if (load.width <= 0.)
-                    return;
-                const float    delta = float(load.beside());
-                const Polygons near  = organic_footing_near_box(footing, near_box, delta, jtRound);
-                const Polygons reach = offset(near, delta, jtRound, SCALED_EPSILON);
-                for (const Polyline &run : hanging_runs(load, reach))
-                    polygons_append(hang[i], organic_bead(run, load.width));
-            });
+        if (! hanging)
+            return check;
+        check.loads = union_ex(check.loaded);
+        check.hang.resize(check.loads.size() + plane.loads.size());
+        for (const ExPolygon &part : check.loads)
+            check.hang_boxes.emplace_back(get_extents(part).inflated(SCALED_EPSILON));
+        for (const Load &load : plane.loads)
+            check.hang_boxes.emplace_back(get_extents(load.axis).inflated(load.width + scaled<double>(0.1)));
+        check.check_loads(support_params);
+        return check;
+    };
+    // Going down, the anchors of a plane, and the lines of a bottom interface under its loads, become loads of the
+    // planes below. A plane they reach is prepared again, and what the others start from is found here side by side.
+    struct Prepared {
+        Plane            *plane;
+        std::vector<Load> loads;
+        LoadCheck         check;
+    };
+    std::vector<Prepared> prepared;
+    for (auto it = planes.rbegin(); it != planes.rend(); ++ it)
+        prepared.push_back({ &it->second, it->second.loads, {} });
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, prepared.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++ i) {
+            throw_if_canceled(*prepared[i].plane->layer->object());
+            prepared[i].check = prepare(*prepared[i].plane);
+        }
+    }, tbb::simple_partitioner());
+    auto next = prepared.begin();
+    for (auto it = planes.rbegin(); it != planes.rend(); ++ it) {
+        Plane &plane = it->second;
+        throw_if_canceled(*plane.layer->object());
+        Prepared start = std::move(*next ++);
+        if (! plane.carried.empty()) {
+            plane.loads = std::move(start.loads);
+            append(plane.loads, std::move(plane.carried));
+            start.check = prepare(plane);
+        }
+        if (plane.loads.empty())
+            continue;
+        LoadCheck                      &check      = start.check;
+        const Polygons                 &loaded     = check.loaded;
+        NearPolygons                   &printed    = check.printed;
+        const ExPolygons               &loads      = check.loads;
+        std::vector<Polygons>          &hang       = check.hang;
+        const std::vector<BoundingBox> &hang_boxes = check.hang_boxes;
+        const auto check_loads = [&check, &support_params](const std::optional<BoundingBox> &anchor = {}) {
+            check.check_loads(support_params, anchor);
         };
         const auto all_held = [&hang]() {
             return std::all_of(hang.begin(), hang.end(), [](const Polygons &part) { return part.empty(); });
@@ -1097,8 +1158,6 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
             apart.append(union_(joined));
             printed = std::move(apart);
         };
-        if (hanging)
-            check_loads();
         const size_t first_anchor = plane.layer->support_fills.entities.size();
         if (! all_held())
             for (const SupportGeneratorLayer *interface : plane.interfaces) {
@@ -1162,6 +1221,9 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                                 append(material, bead);
                                 anchors.emplace_back(std::move(axis));
                             }
+                        // No bead of the grid fits, and what hangs hangs as before.
+                        if (anchors.empty())
+                            continue;
                         NearPolygons          previous = std::exchange(printed, NearPolygons());
                         std::vector<Polygons> hung     = hang;
                         printed.append(union_(material));
@@ -1343,7 +1405,7 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                     const bool judged = anchor && plane.roof && ! on_belt;
                     for (Polyline &part : parts_inside(axis, reach->second)) {
                         const bool on_roof = judged && parts_inside(part, plane.bottom_area).empty();
-                        lower->second.loads.push_back({std::move(part), double(width), on_roof});
+                        lower->second.carried.push_back({std::move(part), double(width), on_roof});
                     }
                 }
         };
@@ -1484,21 +1546,35 @@ Polygons NearPolygons::around(const std::vector<BoundingBox> &near) const
     return out;
 }
 
+bool NearPolygons::hold(const Point &point) const
+{
+    int turns = 0;
+    for (size_t i = 0; i < polygons.size(); ++ i)
+        if (boxes[i].contains(point)) {
+            const Points &points = polygons[i].points;
+            for (size_t k = 0; k < points.size(); ++ k) {
+                const Point &from = points[k], &to = points[k + 1 == points.size() ? 0 : k + 1];
+                if ((from.y() <= point.y()) == (to.y() <= point.y()))
+                    continue;
+                // Of the edges passing right of the point, one going up turns round it to the left, one going down
+                // to the right.
+                const double side = cross2((to - from).cast<double>(), (point - from).cast<double>());
+                if (to.y() > from.y() ? side > 0. : side < 0.)
+                    turns += to.y() > from.y() ? 1 : -1;
+            }
+        }
+    return turns > 0;
+}
+
 // Whether any of a few points of each of the first outlines of the part lies in the polygons.
 static bool any_point_in(const Polygons &part, const NearPolygons &in)
 {
     constexpr size_t points_each = 4;
     size_t           left        = 32;
     for (const Polygon &outline : part)
-        for (size_t k = 0; k < points_each && k < outline.size() && left > 0; ++ k, -- left) {
-            const Point &point = outline.points[k * outline.size() / points_each];
-            int          turns = 0;
-            for (size_t i = 0; i < in.polygons.size(); ++ i)
-                if (in.boxes[i].contains(point) && in.polygons[i].contains(point))
-                    turns += in.polygons[i].is_counter_clockwise() ? 1 : -1;
-            if (turns > 0)
+        for (size_t k = 0; k < points_each && k < outline.size() && left > 0; ++ k, -- left)
+            if (in.hold(outline.points[k * outline.size() / points_each]))
                 return true;
-        }
     return false;
 }
 
@@ -1839,38 +1915,60 @@ void organic_mark_double_walls(const SupportGeneratorLayersPtr &base_layers, con
     const std::function<void()> &throw_on_cancel)
 {
     const coord_t width = support_params.support_material_flow.scaled_width();
-    // The beads of the second walls of the layer below.
-    Polygons                     second_below;
-    const SupportGeneratorLayer *below = nullptr;
-    for (SupportGeneratorLayer *layer : base_layers) {
-        if (throw_on_cancel)
-            throw_on_cancel();
-        layer->double_walls.clear();
-        const bool on_below = below != nullptr && std::abs(below->print_z - layer->bottom_z) < EPSILON;
-        // The first layer prints all of a body, so a second wall stands on the bed and on the first layer.
-        const bool on_solid = layer->bottom_z < EPSILON || (on_below && below->bottom_z < EPSILON);
-        Polygons   seconds;
-        // The regions whose outlines tree_supports_generate_paths() lays the first walls along, half a line inside the bodies.
-        for (const ExPolygon &region : closing_ex(layer->polygons, float(SCALED_EPSILON), float(SCALED_EPSILON + 0.5 * width))) {
-            // A second wall a line inside the first starts on a body large enough where it stands on the bed, on the
-            // first layer or on no body, as on the model, and goes on wherever its axis lies on a second wall below but
-            // for less than a line, however small the body gets, so as not to come and go with its area. One starting
-            // higher up would stand over the inside of a body of one wall and print in the air.
-            const Polygons second = offset(region, - float(width));
-            if (second.empty())
-                continue;
-            const bool   large  = region.area() > support_params.tree_branch_diameter_double_wall_area_scaled;
-            const bool   starts = on_solid || ! on_below ||
-                (large && intersection(to_polygons(region), ClipperUtils::clip_clipper_polygons_with_subject_bbox(
-                    below->polygons, get_extents(region))).empty());
-            if (starts ? large :
-                         total_length(diff_pl(to_polylines(second), second_below)) < double(width)) {
-                append(layer->double_walls, to_polygons(region));
-                append(seconds, diff(offset(second, 0.5f * float(width)), offset(second, -0.5f * float(width))));
+    // A region whose outline tree_supports_generate_paths() lays a first wall along, half a line inside the bodies.
+    struct Region {
+        Polygons polygons;
+        // The axis of its second wall, a line inside the first, and the beads of it.
+        Polygons second, beads;
+        // Large enough for a second wall to start on it, and where one may start.
+        bool     large, starts;
+    };
+    std::vector<std::vector<Region>> regions(base_layers.size());
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, base_layers.size(), 1),
+        [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++ i) {
+            if (throw_on_cancel)
+                throw_on_cancel();
+            const SupportGeneratorLayer *layer = base_layers[i];
+            const SupportGeneratorLayer *below = i > 0 ? base_layers[i - 1] : nullptr;
+            const bool on_below = below != nullptr && std::abs(below->print_z - layer->bottom_z) < EPSILON;
+            // The first layer prints all of a body, so a second wall stands on the bed and on the first layer.
+            const bool on_solid = layer->bottom_z < EPSILON || (on_below && below->bottom_z < EPSILON);
+            for (ExPolygon &region :
+                 closing_ex(layer->polygons, float(SCALED_EPSILON), float(SCALED_EPSILON + 0.5 * width))) {
+                Polygons second = offset(region, - float(width));
+                if (second.empty())
+                    continue;
+                // A second wall starts on a body large enough where it stands on the bed, on the first layer or on no
+                // body, as on the model. One starting higher up would stand over the inside of a body of one wall and
+                // print in the air.
+                const bool large  = region.area() > support_params.tree_branch_diameter_double_wall_area_scaled;
+                Polygons   shape  = to_polygons(std::move(region));
+                const bool starts = on_solid || ! on_below ||
+                    (large && intersection(shape, ClipperUtils::clip_clipper_polygons_with_subject_bbox(
+                        below->polygons, get_extents(shape))).empty());
+                Polygons   beads;
+                if (large || ! starts)
+                    beads = diff(offset(second, 0.5f * float(width)), offset(second, -0.5f * float(width)));
+                regions[i].push_back({ std::move(shape), std::move(second), std::move(beads), large, starts });
             }
         }
+    }, tbb::simple_partitioner());
+    // The beads of the second walls of the layer below. Going up, a second wall goes on wherever its axis lies on them
+    // but for less than a line, however small the body gets, so as not to come and go with its area.
+    Polygons second_below;
+    for (size_t i = 0; i < base_layers.size(); ++ i) {
+        SupportGeneratorLayer *layer = base_layers[i];
+        layer->double_walls.clear();
+        Polygons               seconds;
+        for (Region &region : regions[i])
+            if (region.starts ? region.large :
+                                total_length(diff_pl(to_polylines(region.second), second_below)) < double(width)) {
+                append(layer->double_walls, std::move(region.polygons));
+                append(seconds, std::move(region.beads));
+            }
+        regions[i]   = {};
         second_below = std::move(seconds);
-        below        = layer;
     }
 }
 
@@ -1978,12 +2076,16 @@ static Polygons support_material(const ExtrusionEntity &fills, const PrintObject
     // United in groups of beads printed one after another, mostly beside each other, in parallel, and then together:
     // the time of a union grows faster than its beads, and a large layer holds thousands.
     constexpr size_t      group_size = 32;
+    std::vector<Polygons> outlines(beads.size());
+    tbb::parallel_for(size_t(0), beads.size(), [&](const size_t i) {
+        outlines[i] = organic_bead(beads[i].first, beads[i].second);
+    });
     std::vector<Polygons> groups((beads.size() + group_size - 1) / group_size);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, groups.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t k = range.begin(); k < range.end(); ++ k) {
             Polygons group;
             for (size_t i = k * group_size; i < std::min(beads.size(), (k + 1) * group_size); ++ i)
-                append(group, organic_bead(beads[i].first, beads[i].second));
+                append(group, std::move(outlines[i]));
             groups[k] = union_(group);
         }
     });
@@ -2420,6 +2522,38 @@ public:
         const BoundingBox box = get_extents(axis);
         return std::any_of(m_boxes.begin(), m_boxes.end(), [&box](const BoundingBox &other) { return box.overlap(other); });
     }
+    // Whether the axis of a path width wide may leave its reach. The box of a wall round a body holds all that lies
+    // outside in it, so its segments tell: one away from all of that lies in the reach of the narrowest, and so in that
+    // of its own width, but where that is wider by no more than the points offset() drops from an outline, see
+    // ClipperOffsetShortestEdgeFactor, and rounding move it: there the whole box tells.
+    bool left_by(const Polyline &axis, const coord_t width) const
+    {
+        const BoundingBox        box = get_extents(axis);
+        std::vector<BoundingBox> close;
+        std::copy_if(m_boxes.begin(), m_boxes.end(), std::back_inserter(close),
+            [&box](const BoundingBox &other) { return box.overlap(other); });
+        if (close.empty())
+            return false;
+        if (width != m_narrowest && double(width - m_narrowest) <=
+                ClipperOffsetShortestEdgeFactor * double(width + m_narrowest) + 20. * SCALED_EPSILON)
+            return true;
+        for (size_t i = 0; i + 1 < axis.size(); ++ i) {
+            BoundingBox segment;
+            segment.merge(axis.points[i]);
+            segment.merge(axis.points[i + 1]);
+            if (std::any_of(close.begin(), close.end(),
+                    [&segment](const BoundingBox &other) { return segment.overlap(other); }))
+                return true;
+        }
+        return false;
+    }
+    // Marks the paths of a bead that do not leave their reach as held, and tells whether any does.
+    bool mark_held(std::vector<BeadPiece> &pieces) const
+    {
+        for (BeadPiece &piece : pieces)
+            piece.held = ! this->left_by(piece.axis, piece.width);
+        return std::any_of(pieces.begin(), pieces.end(), [](const BeadPiece &piece) { return ! piece.held; });
+    }
 
 private:
     Polylines                m_axes;
@@ -2489,6 +2623,28 @@ static Polygons model_footing(const PrintObject &object, const size_t i, ModelFo
     return union_(material);
 }
 
+// A bead with the axis its paths make together, see for_each_bead_pieces(), and the gap it bridges, see free_span().
+struct PiecedBead {
+    std::vector<BeadPiece> pieces;
+    Polyline               axis;
+    coord_t                gap;
+
+    bool uniform() const
+    {
+        return std::all_of(pieces.begin(), pieces.end(),
+            [this](const BeadPiece &piece) { return piece.width == pieces.front().width; });
+    }
+    // Orders beads by what they print and bridge, which the runs of them that hang depend on.
+    bool operator<(const PiecedBead &other) const
+    {
+        return gap != other.gap ? gap < other.gap :
+            std::lexicographical_compare(pieces.begin(), pieces.end(), other.pieces.begin(), other.pieces.end(),
+                [](const BeadPiece &a, const BeadPiece &b) {
+                    return a.width != b.width ? a.width < b.width : a.axis.points < b.axis.points;
+                });
+    }
+};
+
 // The footing of support layer i, see support_footing(), alone or with the model footing within reach below added, and
 // where a bead of each width stands on it, see bead_reach(). What lies below a layer does not change while the layer is
 // cleaned, so its checks share them, each found once and only once asked for: grown again for each check, the footing
@@ -2532,12 +2688,17 @@ public:
     // The polygons of the footing that may share area with what lies within box: those whose boxes overlap it, with the
     // contour of each hole among them.
     Polygons near(const bool with_model, const BoundingBox &box) { return near_polygons(with_model).around({ box }); }
+    // The runs that hang of the beads judged so far, see beads_hanging_runs(): the tongues of a layer and its warning
+    // look at mostly the same beads.
+    using HangingRuns = std::map<PiecedBead, std::vector<BeadRun>>;
+    HangingRuns &hanging(const bool with_model) { return footing(with_model).hanging; }
 
 private:
     struct Footing {
         Polygons                    polygons;
         std::map<coord_t, Polygons> reach;
         NearPolygons                near;
+        HangingRuns                 hanging;
     };
     Footing &footing(const bool with_model)
     {
@@ -2858,6 +3019,8 @@ Polygons organic_footing_near_box(const NearPolygons &footing, const BoundingBox
     // The sides of the box each point lies beyond, outline after outline.
     std::vector<int>    beyond;
     std::vector<size_t> firsts;
+    beyond.reserve(count_points(thinned));
+    firsts.reserve(thinned.size());
     const auto          add_sides = [&box, &beyond, &firsts](const Polygon &outline) {
         firsts.push_back(beyond.size());
         for (const Point &point : outline.points)
@@ -3026,50 +3189,49 @@ static Polygons bead_reach_near(const NearPolygons &footing, const coord_t width
         double(width));
 }
 
-// A bead with the axis its paths make together, see for_each_bead_pieces(), and the gap it bridges, see free_span().
-struct PiecedBead {
-    std::vector<BeadPiece> pieces;
-    Polyline               axis;
-    coord_t                gap;
-
-    bool uniform() const
-    {
-        return std::all_of(pieces.begin(), pieces.end(),
-            [this](const BeadPiece &piece) { return piece.width == pieces.front().width; });
-    }
-};
-
-// The runs that hang of each of the beads of a layer from first on, see bead_hanging_runs(), each bead checked on its
-// own, in parallel: one of a width against the reach of it, found first, and one of several widths against the footing
-// near it, read only.
+// The runs that hang of each of the beads of a layer from first on, see bead_hanging_runs(). Those not known yet are
+// checked each on its own, in parallel: one of a width against the reach of it, found first, and one of several widths
+// against the footing near it, read only.
 static std::vector<std::vector<BeadRun>> beads_hanging_runs(const PrintObject &object,
     const std::vector<PiecedBead> &beads, const size_t first, LayerFooting &footing, const bool with_model)
 {
+    LayerFooting::HangingRuns                          &known = footing.hanging(with_model);
+    std::vector<const std::vector<BeadRun> *>           found(beads.size(), nullptr);
+    std::vector<LayerFooting::HangingRuns::value_type*> missing;
+    for (size_t i = first; i < beads.size(); ++ i) {
+        const auto [it, inserted] = known.try_emplace(beads[i]);
+        found[i] = &it->second;
+        if (inserted)
+            missing.push_back(&*it);
+    }
     std::vector<coord_t> widths;
     const NearPolygons  *footing_near = nullptr;
-    for (size_t i = first; i < beads.size(); ++ i)
-        if (beads[i].uniform())
-            widths.emplace_back(beads[i].pieces.front().width);
+    for (const auto *entry : missing)
+        if (entry->first.uniform())
+            widths.emplace_back(entry->first.pieces.front().width);
         else if (footing_near == nullptr)
             footing_near = &footing.near_polygons(with_model);
     footing.find_reaches(with_model, widths);
-    std::vector<const Polygons *> reaches(beads.size(), nullptr);
-    for (size_t i = first; i < beads.size(); ++ i)
-        if (beads[i].uniform())
-            reaches[i] = &footing.reach(with_model, beads[i].pieces.front().width);
-    std::vector<std::vector<BeadRun>> hanging(beads.size());
-    tbb::parallel_for(tbb::blocked_range<size_t>(first, beads.size()), [&](const tbb::blocked_range<size_t> &range) {
+    std::vector<const Polygons *> reaches(missing.size(), nullptr);
+    for (size_t i = 0; i < missing.size(); ++ i)
+        if (missing[i]->first.uniform())
+            reaches[i] = &footing.reach(with_model, missing[i]->first.pieces.front().width);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, missing.size()), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t i = range.begin(); i < range.end(); ++ i) {
             // The beads of one layer may take more than a second.
             throw_if_canceled(object);
-            hanging[i] = bead_hanging_runs(beads[i].pieces, beads[i].axis,
+            const PiecedBead &bead = missing[i]->first;
+            missing[i]->second = bead_hanging_runs(bead.pieces, bead.axis,
                 [&reaches, i](coord_t) -> const Polygons & { return *reaches[i]; },
                 [footing_near](const coord_t width, const Polyline &path, const coord_t around) {
                     return bead_reach_near(*footing_near, width, path, around);
                 },
-                [&](const double width) { return free_span(object.config(), beads[i].gap, width); });
+                [&](const double width) { return free_span(object.config(), bead.gap, width); });
         }
     });
+    std::vector<std::vector<BeadRun>> hanging(beads.size());
+    for (size_t i = first; i < beads.size(); ++ i)
+        hanging[i] = *found[i];
     return hanging;
 }
 
@@ -3100,9 +3262,10 @@ static size_t hanging_runs(const PrintObject &object, const size_t i, const ExPo
                 return flat(path) && (path.role() == erSupportMaterialInterface) == roof;
             },
             [&](const std::vector<BeadPiece> &pieces, const Polyline &axis) {
-                if (outside.near(axis) && std::none_of(floating.begin(), floating.end(),
+                if (PiecedBead bead{ pieces, axis, gap };
+                    outside.mark_held(bead.pieces) && std::none_of(floating.begin(), floating.end(),
                         [&](const ExPolygon &island) { return island.contains(axis.first_point()); }))
-                    beads.push_back(PiecedBead{ pieces, axis, gap });
+                    beads.push_back(std::move(bead));
             });
     }
     std::vector<std::vector<BeadRun>> hanging = beads_hanging_runs(object, beads, 0, footing, false);
@@ -4542,6 +4705,7 @@ struct FlatBead {
     bool                    base    = true; // Whether all of it prints as base.
     bool                    dropped = false;
     double                  hangs   = 0.;   // How much of the axis of a stub lies over nothing.
+    size_t                  order   = std::numeric_limits<size_t>::max(); // Of a stub dropped, which it is judged in.
 
     // A stub is short enough for the wall over it to do without it.
     bool stub() const { return length <= 3. * double(width); }
@@ -4652,6 +4816,28 @@ static bool under_model(const PrintObject &object, const SupportLayer &layer, co
     return false;
 }
 
+// Runs task(k) for each k below before.size(), side by side, but each only after those that before[k] lists, which must
+// not wait for one another in a ring.
+template<typename Task> static void parallel_in_order(const std::vector<std::vector<size_t>> &before, const Task &task)
+{
+    std::vector<std::vector<size_t>> after(before.size());
+    std::vector<std::atomic<size_t>> waits(before.size());
+    std::vector<size_t>              ready;
+    for (size_t k = 0; k < before.size(); ++ k) {
+        waits[k] = before[k].size();
+        if (before[k].empty())
+            ready.push_back(k);
+        for (const size_t other : before[k])
+            after[other].push_back(k);
+    }
+    tbb::parallel_for_each(ready.begin(), ready.end(), [&](const size_t k, tbb::feeder<size_t> &feeder) {
+        task(k);
+        for (const size_t other : after[k])
+            if (waits[other].fetch_sub(1) == 1)
+                feeder.add(other);
+    });
+}
+
 // Where a corner of a hollow body comes out past the wall below, it is at first too narrow for the wall to go round
 // it, and prints as a stub beside the wall, a line or three long, most of it over nothing: a loose piece that the
 // wall going round the corner a few layers higher does without. So a stub of the base, no longer than three of its
@@ -4685,13 +4871,31 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
                 above[j].push_back(i);
             }
     }
-    // The material below a layer, with the stubs dropped, and the model where the support may stand on it, its footing
-    // found once a bead stands on nothing else: of the layer asked for last.
-    struct Below {
-        size_t                      layer = std::numeric_limits<size_t>::max();
-        NearPolygons                support;
-        std::optional<NearPolygons> model;
-    } under;
+    // What lies below a layer: the support, still with the stubs that were dropped, which footing_near() takes out, and
+    // the model, where the support may stand on it.
+    // Made by the first stub that asks for it, the model once a bead stands on nothing else, and kept while others may.
+    struct Under {
+        std::once_flag      support_made, model_made;
+        NearPolygons        support, model;
+        std::atomic<size_t> asked { 0 };
+    };
+    const auto support_under = [&](const size_t i, Under &lies) -> const NearPolygons & {
+        std::call_once(lies.support_made, [&]() {
+            for (const size_t j : below[i])
+                lies.support.append(covered[j]);
+        });
+        return lies.support;
+    };
+    const auto model_under = [&](const size_t i, Under &lies) -> const NearPolygons & {
+        std::call_once(lies.model_made, [&]() { lies.model.append(model_footing(object, i, model, nullptr)); });
+        return lies.model;
+    };
+    const auto done_with = [](Under &lies) {
+        if (lies.asked.fetch_sub(1) == 1) {
+            lies.support = {};
+            lies.model   = {};
+        }
+    };
     // Whether the model may hold a bead of layer i within box. Finding all of the footing of the model takes long, and
     // where its slices bound what it prints, see ModelFootprints::watched, there is none of it away from them.
     const double gap        = model_footing_gap(object);
@@ -4700,39 +4904,34 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
         return model.watched == nullptr || model_slices_near(object, Polygons{ box.polygon() },
             bottom - gap - EPSILON, bottom + EPSILON, model.near_margin);
     };
-    // What holds layer i near box, grown as LayerFooting grows it, without the stubs dropped below, but for kept.
-    const auto footing = [&](const size_t i, const BoundingBox &box, const bool with_model, const FlatBead *kept) {
-        if (under.layer != i) {
-            under       = Below{};
-            under.layer = i;
-            for (const size_t j : below[i])
-                under.support.append(covered[j]);
-        }
-        const auto cut  = [&box](const NearPolygons &from) {
-            return organic_footing_near_box(from, box, footing_reach(), DefaultJoinType);
+    const auto cut_near = [](const NearPolygons &from, const BoundingBox &box) {
+        return organic_footing_near_box(from, box, footing_reach(), DefaultJoinType);
+    };
+    // What holds layer i near box, grown as LayerFooting grows it: near, the support below cut there, without the stubs
+    // dropped, but for kept, and the model where it is given. For a stub being judged, those judged after it still
+    // count as dropped.
+    const auto footing_near = [&](const size_t i, const BoundingBox &box, Polygons near, const NearPolygons *model,
+                                  const FlatBead *kept, const FlatBead *judged) {
+        const auto left_out = [kept, judged](const FlatBead &bead) {
+            return &bead != kept && ((judged != nullptr && bead.order >= judged->order &&
+                bead.order != std::numeric_limits<size_t>::max()) || bead.dropped);
         };
-        Polygons   near = cut(under.support);
         Polygons   gone, held;
         for (const size_t j : below[i])
             for (const FlatBead &bead : beads[j])
-                if (bead.dropped && &bead != kept && bead.box.overlap(box))
+                if (bead.box.overlap(box) && left_out(bead))
                     append(gone, bead.material_near(box));
         if (! gone.empty()) {
             const BoundingBox where = get_extents(gone);
             for (const size_t j : below[i])
                 for (const FlatBead &bead : beads[j])
-                    if ((! bead.dropped || &bead == kept) && bead.box.overlap(where))
+                    if (bead.box.overlap(where) && ! left_out(bead))
                         append(held, bead.material_near(where));
             // Grown a little, or a rim of the stub is left where its outline is not rounded as that of the layer is.
             near = diff(near, diff(offset(gone, 10.f * float(SCALED_EPSILON)), held));
         }
-        if (with_model && (under.model || model_near(i, box))) {
-            if (! under.model) {
-                under.model.emplace();
-                under.model->append(model_footing(object, i, model, nullptr));
-            }
-            append(near, cut(*under.model));
-        }
+        if (model != nullptr)
+            append(near, cut_near(*model, box));
         return offset(near, footing_reach());
     };
     // The length of the runs of a bead near box that hang, see run_hangs().
@@ -4756,27 +4955,98 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
                 length += run.axis.length();
         return length;
     };
-    bool any = false;
-    for (size_t i = object.slicing_parameters().raft_layers(); i < layers.size(); ++ i) {
+    // Going up, the stubs of a layer near one another are judged together, as one may go for lying beside another that
+    // went, after those of the layers below that lie near them, and all others side by side.
+    struct Group {
+        size_t                 layer;
+        std::vector<FlatBead*> stubs;
+    };
+    std::vector<std::vector<Group>>  groups_of(layers.size());
+    // Of each bead of a layer, its group among those of the layer, if it is a stub to judge.
+    constexpr size_t                 none = std::numeric_limits<size_t>::max();
+    std::vector<std::vector<size_t>> group_of(layers.size());
+    const auto                       around_stub = [](const FlatBead &stub) {
+        return stub.box.inflated(coord_t(footing_reach()));
+    };
+    tbb::parallel_for(size_t(object.slicing_parameters().raft_layers()), std::max(layers.size(),
+        size_t(object.slicing_parameters().raft_layers())), [&](const size_t i) {
+        group_of[i].assign(beads[i].size(), none);
+        if (layers[i]->print_z - layers[i]->height < EPSILON)
+            return;
+        std::vector<size_t> open;
+        for (size_t k = 0; k < beads[i].size(); ++ k) {
+            if (! beads[i][k].base || ! beads[i][k].stub() || group_of[i][k] != none)
+                continue;
+            const size_t group = groups_of[i].size();
+            groups_of[i].push_back({ i, {} });
+            group_of[i][k] = group;
+            open.push_back(k);
+            while (! open.empty()) {
+                const BoundingBox around = around_stub(beads[i][open.back()]);
+                open.pop_back();
+                for (size_t other = k + 1; other < beads[i].size(); ++ other)
+                    if (group_of[i][other] == none && beads[i][other].base && beads[i][other].stub() &&
+                        beads[i][other].box.overlap(around)) {
+                        group_of[i][other] = group;
+                        open.push_back(other);
+                    }
+            }
+        }
+        // In the order the layer prints them.
+        for (size_t k = 0; k < beads[i].size(); ++ k)
+            if (group_of[i][k] != none)
+                groups_of[i][group_of[i][k]].stubs.push_back(&beads[i][k]);
+    });
+    std::vector<Group>  groups;
+    std::vector<size_t> first_group(layers.size());
+    std::vector<Under>  under(layers.size());
+    for (size_t i = 0; i < layers.size(); ++ i) {
+        first_group[i] = groups.size();
+        under[i].asked = groups_of[i].size();
+        std::move(groups_of[i].begin(), groups_of[i].end(), std::back_inserter(groups));
+    }
+    std::vector<std::vector<size_t>> before(groups.size());
+    tbb::parallel_for(size_t(0), groups.size(), [&](const size_t g) {
+        // The stubs below that footing_near() asks for: those within the box of one judged, and those beside them.
+        const auto each_below = [&](const BoundingBox &box, const auto &fn) {
+            for (const size_t j : below[groups[g].layer])
+                for (size_t k = 0; k < group_of[j].size(); ++ k)
+                    if (group_of[j][k] != none && beads[j][k].box.overlap(box))
+                        fn(beads[j][k], first_group[j] + group_of[j][k]);
+        };
+        for (const FlatBead *stub : groups[g].stubs) {
+            BoundingBox where = stub->box;
+            each_below(stub->box, [&where](const FlatBead &bead, size_t) { where.merge(bead.box); });
+            where.offset(SCALED_EPSILON);
+            each_below(where, [&](const FlatBead &, const size_t other) { before[g].push_back(other); });
+        }
+        sort_remove_duplicates(before[g]);
+    });
+    parallel_in_order(before, [&](const size_t g) {
         throw_if_canceled(object);
+        const size_t        i     = groups[g].layer;
         const SupportLayer &layer = *layers[i];
-        if (layer.print_z - layer.height < EPSILON)
-            continue;
+        // What holds the layer near box, with the model where it may hold a bead there.
+        const auto footing = [&](const BoundingBox &box, const bool with_model) {
+            return footing_near(i, box, cut_near(support_under(i, under[i]), box),
+                with_model && model_near(i, box) ? &model_under(i, under[i]) : nullptr, nullptr, nullptr);
+        };
         // Drops a loose stub. One beside other stubs only, which may go themselves, waits for them in stubs.
         std::vector<FlatBead*> stubs;
         const auto drop = [&](FlatBead &stub) {
             const Polygons    material = offset(union_(stub.material_near(stub.box)), footing_reach());
-            const BoundingBox around   = stub.box.inflated(coord_t(footing_reach()));
+            const BoundingBox around   = around_stub(stub);
             const auto        meets    = [&around, &material](const FlatBead &bead) {
                 return bead.box.overlap(around) && ! intersection(material, bead.material_near(around)).empty();
             };
-            if (std::none_of(beads[i].begin(), beads[i].end(),
-                    [&meets](const FlatBead &bead) { return (! bead.stub() || bead.dropped) && meets(bead); })) {
+            // The stubs away from this one are judged at the same time: whether one is dropped is not to be read.
+            if (std::none_of(beads[i].begin(), beads[i].end(), [&around, &meets](const FlatBead &bead) {
+                    return bead.box.overlap(around) && (! bead.stub() || bead.dropped) && meets(bead); })) {
                 stubs.push_back(&stub);
                 return false;
             }
             const auto hangs = [&](const bool with_model) {
-                stub.hangs = stub.over_nothing(stub.box, footing(i, stub.box, with_model, nullptr));
+                stub.hangs = stub.over_nothing(stub.box, footing(stub.box, with_model));
                 return 2. * stub.hangs > stub.length;
             };
             const bool loose = hangs(false);
@@ -4797,7 +5067,7 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
             // to lie on anything.
             Polylines bare, in_air;
             if (! stub.dot()) {
-                const Polygons held  = footing(i, stub.box, ! plate_only, nullptr);
+                const Polygons held  = footing(stub.box, ! plate_only);
                 const Polygons reach = bead_reach(held, double(stub.width));
                 for (const BeadPiece &piece : stub.pieces) {
                     append(bare, diff_pl(Polylines{ piece.axis }, held));
@@ -4818,83 +5088,163 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
             };
             if (held_at(stub.front()) && held_at(stub.back()))
                 return false;
-            return stub.dropped = any = true;
+            return stub.dropped = true;
         };
         bool gone = false;
-        for (FlatBead &bead : beads[i])
-            if (bead.base && bead.stub())
-                gone |= drop(bead);
+        for (FlatBead *stub : groups[g].stubs)
+            gone |= drop(*stub);
         while (std::exchange(gone, false))
             for (FlatBead *stub : std::exchange(stubs, {}))
                 gone |= drop(*stub);
-    }
-    if (! any)
+        done_with(under[i]);
+    });
+    // The stubs dropped, in the order they are judged in: going down, and along each layer. A stub is judged by the
+    // beads on the layers above it near it, and by the stubs beside it those stand on, all of them dropped but those
+    // judged before it to stay: it waits for the ones of these that lie near, and the others are judged side by side.
+    struct Judged {
+        FlatBead           *stub;
+        size_t              layer;
+        // Wide enough for a run that hangs without the stub to show as such, and for the whole of a stub over it.
+        BoundingBox         near;
+    };
+    std::vector<Judged>              judged;
+    std::vector<std::vector<size_t>> of_layer(layers.size());
+    // How many stubs are judged by what lies below a layer.
+    std::vector<size_t>              asked(layers.size(), 0);
+    for (size_t i = layers.size(); i -- > 0;)
+        for (FlatBead &stub : beads[i])
+            if (stub.dropped) {
+                stub.order = judged.size();
+                of_layer[i].push_back(judged.size());
+                judged.push_back({ &stub, i, stub.box.inflated(4 * stub.width) });
+                for (const size_t j : above[i])
+                    ++ asked[j];
+            }
+    if (judged.empty())
         return 0;
-    std::vector<size_t> dropped(layers.size(), 0);
-    for (size_t i = layers.size(); i -- > 0;) {
-        throw_if_canceled(object);
-        for (FlatBead &stub : beads[i]) {
-            if (! stub.dropped)
-                continue;
-            // Wide enough for a run that hangs without the stub to show as such, and for the whole of a stub over it.
-            const BoundingBox near  = stub.box.inflated(4 * stub.width);
-            const BoundingBox place = stub.box.inflated(2 * stub.width);
-            // The longest run of a bead over nothing at the place of the stub, a closed one going on across its seam.
-            const auto        longest = [&place](const FlatBead &bead, const Polygons &footing) {
-                double out = 0., across = 0.;
-                for (const PiecedBead &stretch : bead.near(place))
-                    for (const Polyline &run :
-                         diff_pl(intersection_pl(Polylines{ stretch.axis }, Polygons{ place.polygon() }), footing)) {
-                        out = std::max(out, run.length());
-                        for (const Point &end : { bead.front(), bead.back() })
-                            if (run.first_point() == end || run.last_point() == end) {
-                                across += run.length();
-                                break;
-                            }
-                    }
-                return bead.closed() ? std::max(out, across) : out;
-            };
-            const auto        needs = [&](const size_t j, const bool with_model, double &added) {
-                std::optional<Polygons> without, with;
-                for (const FlatBead &bead : beads[j]) {
-                    if (bead.dropped || ! bead.box.overlap(stub.box))
-                        continue;
-                    if (! without) {
-                        without = footing(j, near, with_model, nullptr);
-                        with    = footing(j, near, with_model, &stub);
-                    }
-                    if (bead.stub() && ! bead.stands(*without) && bead.stands(*with))
-                        return true;
-                    const double run = longest(bead, *without);
-                    // Held all over at the place of the stub, the bead does without it.
-                    if (run <= 0.)
-                        continue;
-                    if (run > 1.5 * double(stub.width) && run > longest(bead, *with) + scaled<double>(.01))
-                        return true;
-                    added += bead.over_nothing(stub.box, *without) - bead.over_nothing(stub.box, *with);
-                    if (added > stub.hangs + scaled<double>(.001))
-                        return true;
-                    // A bead is held as far as half its width beyond what lies below it, so one passing beside the
-                    // stub may lose its hold there while as much of it lies over nothing as with the stub. Asked for
-                    // last, as it takes the longest to find.
-                    if (const double length = hanging(bead, place, *without);
-                        length > 0. && length > hanging(bead, place, *with) + scaled<double>(.001))
-                        return true;
-                }
-                return false;
-            };
-            // The model below the layer above is asked for only where the support does not hold what lies on the stub.
-            const auto needed = [&](const bool with_model) {
-                double added = 0.;
-                return std::any_of(above[i].begin(), above[i].end(),
-                    [&](const size_t j) { return needs(j, with_model, added); });
-            };
-            if (needed(false) && (plate_only || needed(true)))
-                stub.dropped = false;
-            else
-                ++ dropped[i];
+    before.assign(judged.size(), {});
+    tbb::parallel_for(size_t(0), judged.size(), [&](const size_t k) {
+        const Judged &at = judged[k];
+        for (const size_t j : above[at.layer]) {
+            for (const size_t other : of_layer[j])
+                if (judged[other].stub->box.overlap(at.stub->box))
+                    before[k].push_back(other);
+            // Those the beads of layer j stand on there, and those beside them, see footing_near().
+            BoundingBox where = at.near;
+            for (const size_t l : below[j])
+                for (const size_t other : of_layer[l])
+                    if (judged[other].stub->box.overlap(at.near))
+                        where.merge(judged[other].stub->box);
+            where.offset(SCALED_EPSILON);
+            for (const size_t l : below[j])
+                for (const size_t other : of_layer[l])
+                    if (other < k && judged[other].stub->box.overlap(where))
+                        before[k].push_back(other);
         }
-    }
+        sort_remove_duplicates(before[k]);
+    });
+    std::vector<Under> unders(layers.size());
+    for (size_t i = 0; i < layers.size(); ++ i)
+        unders[i].asked = asked[i];
+    const auto stays = [&](const Judged &at) {
+        const size_t      i     = at.layer;
+        const FlatBead   &stub  = *at.stub;
+        const BoundingBox near  = at.near;
+        const BoundingBox place = stub.box.inflated(2 * stub.width);
+        // The longest run of a bead over nothing at the place of the stub, a closed one going on across its seam.
+        const auto        longest = [&place](const FlatBead &bead, const Polygons &footing) {
+            double out = 0., across = 0.;
+            for (const PiecedBead &stretch : bead.near(place))
+                for (const Polyline &run :
+                     diff_pl(intersection_pl(Polylines{ stretch.axis }, Polygons{ place.polygon() }), footing)) {
+                    out = std::max(out, run.length());
+                    for (const Point &end : { bead.front(), bead.back() })
+                        if (run.first_point() == end || run.last_point() == end) {
+                            across += run.length();
+                            break;
+                        }
+                }
+            return bead.closed() ? std::max(out, across) : out;
+        };
+        // Whether the axis of a bead comes there at all: the box of a wall round a body holds most stubs in it.
+        const auto        comes = [wide = place.inflated(SCALED_EPSILON)](const FlatBead &bead) {
+            return std::any_of(bead.pieces.begin(), bead.pieces.end(), [&wide](const BeadPiece &piece) {
+                for (size_t k = 0; k + 1 < piece.axis.size(); ++ k)
+                    if (Line segment(piece.axis.points[k], piece.axis.points[k + 1]); segment.clip_with_bbox(wide))
+                        return true;
+                return false;
+            });
+        };
+        // What of the support below each layer above lies near the stub, cut there once.
+        std::map<size_t, Polygons> support_near;
+        const auto        footing_below = [&](const size_t j, const bool with_model, const FlatBead *kept) {
+            Under &lies = unders[j];
+            auto [support, inserted] = support_near.try_emplace(j);
+            if (inserted)
+                support->second = cut_near(support_under(j, lies), near);
+            return footing_near(j, near, support->second,
+                with_model && model_near(j, near) ? &model_under(j, lies) : nullptr, kept, &stub);
+        };
+        const auto        needs = [&](const size_t j, const bool with_model, double &added) {
+            std::optional<Polygons> without, with_stub;
+            const auto with = [&]() -> const Polygons & {
+                if (! with_stub)
+                    with_stub = footing_below(j, with_model, &stub);
+                return *with_stub;
+            };
+            for (const FlatBead &bead : beads[j]) {
+                if (! bead.box.overlap(stub.box) || bead.dropped)
+                    continue;
+                if (! bead.stub() && ! comes(bead))
+                    continue;
+                if (! without)
+                    without = footing_below(j, with_model, nullptr);
+                if (bead.stub() && ! bead.stands(*without) && bead.stands(with()))
+                    return true;
+                const double run = longest(bead, *without);
+                // Held all over at the place of the stub, the bead does without it.
+                if (run <= 0.)
+                    continue;
+                if (run > 1.5 * double(stub.width) && run > longest(bead, with()) + scaled<double>(.01))
+                    return true;
+                added += bead.over_nothing(stub.box, *without) - bead.over_nothing(stub.box, with());
+                if (added > stub.hangs + scaled<double>(.001))
+                    return true;
+                // A bead is held as far as half its width beyond what lies below it, so one passing beside the
+                // stub may lose its hold there while as much of it lies over nothing as with the stub. Asked for
+                // last, as it takes the longest to find.
+                if (const double length = hanging(bead, place, *without);
+                    length > 0. && length > hanging(bead, place, with()) + scaled<double>(.001))
+                    return true;
+            }
+            return false;
+        };
+        // The model below the layer above is asked for only where the support does not hold what lies on the stub, and
+        // the model lies near the stub. A model farther away could hold only the far end of a run passing there, so the
+        // stub stays without asking for it.
+        const auto needed = [&](const bool with_model) {
+            double added = 0.;
+            return std::any_of(above[i].begin(), above[i].end(),
+                [&](const size_t j) { return needs(j, with_model, added); });
+        };
+        const auto model_may_hold = [&]() {
+            return std::any_of(above[i].begin(), above[i].end(),
+                [&](const size_t j) { return model_near(j, near); });
+        };
+        return needed(false) && (plate_only || ! model_may_hold() || needed(true));
+    };
+    parallel_in_order(before, [&](const size_t k) {
+        throw_if_canceled(object);
+        const Judged &at = judged[k];
+        if (stays(at))
+            at.stub->dropped = false;
+        for (const size_t j : above[at.layer])
+            done_with(unders[j]);
+    });
+    std::vector<size_t> dropped(layers.size(), 0);
+    for (const Judged &at : judged)
+        if (at.stub->dropped)
+            ++ dropped[at.layer];
     tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t i = range.begin(); i < range.end(); ++ i) {
             if (dropped[i] == 0)
@@ -5294,11 +5644,11 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                 outside.add(path.as_polyline(), scale_(path.width));
         });
         outside.clip(reach);
-        // The beads near what lies outside the reach.
+        // The beads that may leave the reach.
         std::vector<PiecedBead> near;
         for_each_bead_pieces(fills, base, [&](const std::vector<BeadPiece> &pieces, const Polyline &axis) {
-            if (outside.near(axis))
-                near.push_back(PiecedBead{ pieces, axis, base_span });
+            if (PiecedBead bead{ pieces, axis, base_span }; outside.mark_held(bead.pieces))
+                near.push_back(std::move(bead));
         });
         const std::vector<std::vector<BeadRun>> hanging = beads_hanging_runs(object, near, 0, footing, with_model);
         Polygons tongues;
@@ -5316,6 +5666,24 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                         append(tongues, to_polygons(tongue));
         }
         return tongues;
+    };
+    // The widths the tongues of a layer are most likely looked for by, see find_tongues(): that of the narrowest path
+    // of its base, and the commonest of the others.
+    const auto tongue_widths = [&config](const ExtrusionEntityCollection &fills) {
+        std::map<coord_t, size_t> paths;
+        for_each_extrusion_path(fills, [&](const ExtrusionPath &path) {
+            if (path.role() == erSupportMaterial && flat_support(config, path) && path.size() > 1)
+                ++ paths[coord_t(scale_(path.width))];
+        });
+        std::vector<coord_t> widths;
+        if (! paths.empty()) {
+            widths.push_back(paths.begin()->first);
+            paths.erase(paths.begin());
+        }
+        if (! paths.empty())
+            widths.push_back(std::max_element(paths.begin(), paths.end(),
+                [](const auto &a, const auto &b) { return a.second < b.second; })->first);
+        return widths;
     };
     // The gap the lines of a roof bridge, and whether they lie farther apart than the base bridges: those running round
     // between two others, a piece of the outline each, are then to go straight where they hang.
@@ -5362,6 +5730,27 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             settled[i] = std::move(heights);
         }
     });
+    // What the passes leave of a layer that its floating heights are found by. The passes of the layers above change
+    // neither it nor what it stands on, so the heights of several layers are found at a time, in parallel: until then
+    // each keeps the footing of its layer.
+    struct Cleaned {
+        size_t         layer;
+        LayerFooting   footing;
+        // The islands of the last pass, which drops none of them: those left on nothing for what they hold.
+        ExPolygons     kept;
+        GrazingIslands grazing;
+    };
+    std::vector<std::unique_ptr<Cleaned>> cleaned_layers;
+    const auto                            find_heights = [&]() {
+        tbb::parallel_for(size_t(0), cleaned_layers.size(), [&](const size_t k) {
+            Cleaned              &at = *cleaned_layers[k];
+            std::vector<coordf_t> found;
+            append_floating_heights(found, object, at.layer, std::move(at.kept), at.grazing.islands, at.footing,
+                base_span);
+            settled[at.layer] = std::move(found);
+        }, tbb::simple_partitioner());
+        cleaned_layers.clear();
+    };
     for (size_t i = 0; i < covered.size(); ++ i) {
         throw_if_canceled(object);
         const SupportLayer &layer = *object.support_layers()[i];
@@ -5370,16 +5759,18 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             // The pass of dots drops the collections it leaves empty, those already empty too.
             if (hollow_organic(config) && layer.bottom_z() >= EPSILON)
                 remove_extrusions_if(fills, [](const ExtrusionEntity &) { return false; });
-            if (floating != nullptr)
-                append(*floating, std::move(*settled[i]));
             continue;
         }
         // The passes below change this layer only, not what it stands on.
-        LayerFooting footing(object, covered, i, model, nullptr);
-        // The islands of the last pass, which drops none of them: those left on nothing for what they hold.
-        ExPolygons     kept;
-        GrazingIslands grazing{ sliver };
-        bool           changed;
+        std::unique_ptr<Cleaned> cleaned(
+            new Cleaned{ i, LayerFooting(object, covered, i, model, nullptr), {}, { sliver, {} } });
+        LayerFooting   &footing = cleaned->footing;
+        ExPolygons     &kept    = cleaned->kept;
+        GrazingIslands &grazing = cleaned->grazing;
+        const auto      material = [&]() {
+            return support_material(fills, &object, layer.id() == 0 && std::abs(layer.bottom_z()) < EPSILON);
+        };
+        bool            changed;
         // Whether the pass looks for dots and tongues: a dot or a tongue is one for its own axes and what lies below,
         // which a pass dropping whole extrusions leaves as they are, so after a pass that finds no tongue the next one
         // finds no dot and no tongue either, unless it drops crumbs: the tongues are looked for near the axes that
@@ -5394,9 +5785,17 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             throw_if_canceled(object);
             changed = false;
             kept.clear();
-            Polygons crumbs;
-            for (ExPolygon &island : floating_islands(object, covered, i, model, nullptr,
-                     floating != nullptr ? &grazing : nullptr))
+            Polygons   crumbs;
+            ExPolygons islands;
+            // A pass that looks for tongues needs the reach of the footing, which takes about as long to grow as the
+            // islands take to find. Later passes mostly find it grown.
+            tbb::parallel_invoke([&]() { islands = floating_islands(object, covered, i, model, nullptr,
+                                             floating != nullptr ? &grazing : nullptr); },
+                [&]() {
+                    if (cuts && trim_walls && layer.bottom_z() >= EPSILON)
+                        footing.find_reaches(false, tongue_widths(fills));
+                });
+            for (ExPolygon &island : islands)
                 if (no_use(i, island) || unused_appendage(i, island, {})) {
                     append(crumbs, to_polygons(std::move(island)));
                     ++removed;
@@ -5406,12 +5805,14 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             // beads leaves apart from them lies in none of them: dropping nothing, it would repeat the pass for ever.
             if (!crumbs.empty() && remove_extrusions_in(fills, crumbs)) {
                 changed = true;
-                covered[i] = support_material(fills, &object, layer.id() == 0 && std::abs(layer.bottom_z()) < EPSILON);
+                covered[i] = material();
                 changed_layers[i] = true;
                 cuts              = true;
             }
             const bool look = cuts;
             cuts            = config.support_on_build_plate_only;
+            // What the layer prints once its dots and the lines of its sparse roofs are done with.
+            std::optional<Polygons> left;
             if (look && hollow_organic(config) && layer.bottom_z() >= EPSILON) {
                 bool         model_added = config.support_on_build_plate_only;
                 bool         with_model  = false;
@@ -5441,7 +5842,13 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                     return true;
                 };
                 bool     with_model = false;
-                Polygons tongues    = find_tongues(fills, footing, with_model, cut);
+                Polygons tongues;
+                // Mostly a layer changed so far has no tongue, and what is left of it is its material.
+                tbb::parallel_invoke([&]() { tongues = find_tongues(fills, footing, with_model, cut); },
+                    [&]() {
+                        if (changed)
+                            left = material();
+                    });
                 // Where the support may stand on the model, a tongue over it stands on it: the model footing joins the support
                 // below once a tongue is found without it.
                 if (! tongues.empty() && ! config.support_on_build_plate_only) {
@@ -5449,6 +5856,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                     tongues    = find_tongues(fills, footing, with_model, cut);
                 }
                 if (!tongues.empty()) {
+                    left.reset();
                     cuts                  = true;
                     const Polygons region = union_(tongues);
                     // What stands on nothing once the tongues are cut off holds nothing above it: the islands of the
@@ -5486,16 +5894,25 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                 }
             }
             if (changed) {
-                covered[i] = support_material(fills, &object, layer.id() == 0 && std::abs(layer.bottom_z()) < EPSILON);
+                covered[i] = left ? std::move(*left) : material();
                 changed_layers[i] = true;
                 rooted_layers = std::min(rooted_layers, i);
             }
             // Clipping a tongue can disconnect tiny fill paths on the same layer.
         } while (changed);
-        // The layers above leave this one as it is now.
-        if (floating != nullptr)
-            append_floating_heights(*floating, object, i, std::move(kept), grazing.islands, footing, base_span);
+        if (floating != nullptr) {
+            cleaned_layers.emplace_back(std::move(cleaned));
+            if (cleaned_layers.size() == 16)
+                find_heights();
+        }
     }
+    find_heights();
+    throw_if_canceled(object);
+    if (floating != nullptr)
+        for (std::optional<std::vector<coordf_t>> &found : settled)
+            // A layer has none where the slicing of another object failed, which stops the loops in parallel here too.
+            if (found)
+                append(*floating, std::move(*found));
     // The paths of the model are read only into the footprints, see model_material().
     if (read_model != nullptr)
         *read_model = unbound ? ! model.layers.empty() : model.near_model.load();

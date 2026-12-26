@@ -3050,7 +3050,8 @@ TEST_CASE("Organic bodies under a roof widen as far in at most 128 steps at a te
                     Point::new_scale(x + 0.7 * std::cos(PI * k / 32.), y + 0.7 * std::sin(PI * k / 32.)));
             rounds.push_back(std::move(round));
         }
-    const auto widened = [&rounds](const double angle, size_t &checks) {
+    // The layers are prepared at once, each checking for cancelling.
+    const auto widened = [&rounds](const double angle, std::atomic<size_t> &checks) {
         std::vector<SupportGeneratorLayer> storage(num_layers);
         SupportGeneratorLayersPtr          bodies(num_layers + 1, nullptr);
         for (size_t i = 0; i < num_layers; ++ i) {
@@ -3070,13 +3071,13 @@ TEST_CASE("Organic bodies under a roof widen as far in at most 128 steps at a te
             out.emplace_back(std::move(layer.polygons));
         return out;
     };
-    size_t                      checks_wide = 0, checks_steep = 0;
+    std::atomic<size_t>         checks_wide = 0, checks_steep = 0;
     const std::vector<Polygons> wide        = widened(40., checks_wide);
     const std::vector<Polygons> steep       = widened(0.1, checks_steep);
     // The top bodies widen as far either way, but for the last step of the wide ones, of 0.17 mm, the steep ones in at
-    // most 128 steps, the roof, each step and each layer a flare is tried on checked for cancelling; going down, the
-    // steep ones are narrower by how far they lean, in stairs of 8 um: at most 3 um nine layers down, and all the way
-    // down by 45 um less a stair at most.
+    // most 128 steps, the roof, each step and each layer a flare is tried on, as it is prepared and going up, checked
+    // for cancelling; going down, the steep ones are narrower by how far they lean, in stairs of 8 um: at most 3 um nine
+    // layers down, and all the way down by 45 um less a stair at most.
     CHECK(diff(steep.back(), offset(wide.back(), scaled<float>(0.01))).empty());
     CHECK(diff(wide.back(), offset(steep.back(), scaled<float>(0.2 * std::tan(40. * PI / 180.) + 0.01))).empty());
     CHECK(diff(steep.back(), offset(steep[num_layers - 10], scaled<float>(0.005))).empty());
@@ -3084,10 +3085,10 @@ TEST_CASE("Organic bodies under a roof widen as far in at most 128 steps at a te
     const double stair = 2.5 * 0.42 / 128.;
     CHECK_FALSE(diff(steep.back(), offset(steep.front(), scaled<float>(double(num_layers - 1) * lean - stair - 0.002)))
                     .empty());
-    CHECK(checks_steep == 1 + 128 + num_layers);
+    CHECK(checks_steep == 1 + 128 + 2 * num_layers);
     // Leaning less a layer than a step the widening tells apart, they do not widen at all, as at nought: every layer
     // keeps its bodies as they are, and nothing is checked for cancelling.
-    size_t                      checks_still = 0;
+    std::atomic<size_t>         checks_still = 0;
     const std::vector<Polygons> still        = widened(0.01, checks_still);
     REQUIRE(still.size() == num_layers);
     CHECK(std::count_if(still.begin(), still.end(), [&rounds](const Polygons &layer) { return layer != rounds; }) == 0);
@@ -4708,7 +4709,7 @@ TEST_CASE("Organic passes over the bodies stop at the next layer when the slicin
     const std::vector<PassOver> passes{
         { "fill covered holes", num_layers,
             [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
-                organic_fill_covered_holes(bodies, none, width, true, cancel); } },
+                organic_fill_covered_holes(bodies, none, width, true, cancel); }, true },
         { "keep merged bodies whole", 3 * num_layers,
             [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
                 organic_keep_merged_bodies_whole(bodies, none, move, width, 0, cancel); } },

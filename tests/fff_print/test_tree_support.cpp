@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <initializer_list>
 #include <limits>
 #include <utility>
@@ -12525,6 +12526,71 @@ TEST_CASE("Organic trees inside hollow bodies hold nothing under a Spiral Inset 
     }
 }
 
+TEST_CASE("Organic outlines cut at a box hold the points they wind round", "[TreeSupport][Organic]")
+{
+    // An outline crossing itself, as the cut at a box leaves one, a small part wound to the left and a large one to the
+    // right: its area has the sign of the large part, and the small one is still held.
+    const Polygon crossing{ { Point::new_scale(0., 0.), Point::new_scale(2., 2.), Point::new_scale(0., 2.),
+        Point::new_scale(2., 0.), Point::new_scale(8., -8.), Point::new_scale(-8., -8.) } };
+    const Point   small = Point::new_scale(1., 1.5), large = Point::new_scale(0., -4.);
+    Polygon       round = make_circle_num_segments(scale_(20.), 16), hole = make_circle_num_segments(scale_(.2), 16);
+    hole.reverse();
+    hole.translate(small);
+    REQUIRE(crossing.area() < 0.);
+    NearPolygons alone, together;
+    alone.append({ crossing });
+    CHECK(alone.hold(small));
+    CHECK_FALSE(alone.hold(large));
+    CHECK_FALSE(alone.hold(Point::new_scale(30., 0.)));
+    together.append({ round, hole });
+    CHECK(together.hold(large));
+    CHECK_FALSE(together.hold(small));
+    CHECK_FALSE(NearPolygons{}.hold(small));
+}
+
+TEST_CASE("Organic trees grow in both legs of a hollow body round a plate", "[TreeSupport][Organic][Regression]")
+{
+    // A hollow body round the end of a thin plate, two legs along it joined at the far end, with a small solid part in
+    // the middle of each leg near its free end on the topmost layer. The outlines of the walls are cut near these, and
+    // by its area an outline cut so may wind the other way: what is hollow under them would count as filled, and
+    // nothing hold them.
+    const double length = GENERATE(46., 54., 62.);
+    CAPTURE(length);
+    DynamicPrintConfig settings = organic_tdd::config("default");
+    settings.set_deserialize_strict({{"nozzle_diameter", "0.4"}, {"line_width", .42},
+        {"initial_layer_line_width", .42}, {"outer_wall_line_width", .42}, {"inner_wall_line_width", .42},
+        {"support_line_width", .42}, {"layer_height", .2}, {"initial_layer_print_height", .2},
+        {"max_layer_height", .3}, {"tree_support_wall_count", 1}, {"tree_support_tip_diameter", .8}});
+    Model model;
+    Print print;
+    organic_far_model(print, model, settings);
+    PrintObject &object = *print.get_object(0);
+    const auto &sp = object.slicing_parameters();
+    const SupportParameters params(object);
+    const TreeSupport3D::TreeSupportSettings tree{TreeSupport3D::TreeSupportMeshGroupSettings{object}, sp};
+    // The sides away from the plate are uneven, as those of many branches grown together.
+    Polygons solid{ organic_rectangle(0., 0., 13.9, length + 6.) };
+    for (double y = 1.; y < length + 5.; y += 1.5)
+        for (const double x : { .2, 13.7 })
+            solid.push_back(make_circle_num_segments(scale_(1.), 32)), solid.back().translate(Point::new_scale(x, y));
+    const Polygons body  = diff(union_(solid), organic_rectangle(6., -5., 7.9, length));
+    const Polygons part  = union_(organic_rectangle(2.4, 2.4, 3.6, 3.6), organic_rectangle(10.3, 2.4, 11.5, 3.6));
+    SupportGeneratorLayerStorage storage;
+    SupportGeneratorLayersPtr    bases;
+    const size_t                 count = 14;
+    for (size_t i = 0; i < count; ++ i) {
+        bases.push_back(&TreeSupport3D::layer_allocate(storage, SupporLayerType::Base, sp, tree, i));
+        bases.back()->polygons = body;
+    }
+    bases.back()->solid_polygons = part;
+    const std::vector<Polygons> none(count);
+    TreeSupport3D::organic_grow_trees_inside_hollow_bodies(bases, none, none, tree,
+        scaled<coord_t>(.5 * (unscaled(organic_base_span(object)) + .42)), params.first_layer_flow.scaled_width(),
+        TreeSupport3D::organic_roof_angles(object, params));
+    for (const ExPolygon &solid_part : union_ex(part))
+        CHECK_FALSE(intersection(bases[count - 2]->inner_trees, to_polygons(solid_part)).empty());
+}
+
 TEST_CASE("Organic solid parts closed on themselves print as loops of paths", "[TreeSupport][Organic][Regression]")
 {
     // A ring 0.28 mm across, which Arachne prints as one bead going round as wide as the ring: its ends meet, and the
@@ -12663,8 +12729,8 @@ TEST_CASE("Support toolpaths stop at the next layer when the slicing is cancelle
         if (cancelled)
             CHECK(layer->support_islands.empty());
     }
-    // A hollow base marks its second walls before them, going up the layers.
-    size_t asked = 0;
+    // A hollow base marks its second walls before them, several layers at once, each asking whether to stop.
+    std::atomic<size_t> asked = 0;
     organic_mark_double_walls(bases, params, [&asked] { ++ asked; });
     CHECK(asked == bases.size());
 }
