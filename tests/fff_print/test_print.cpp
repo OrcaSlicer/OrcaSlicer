@@ -29,6 +29,9 @@
 
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Arrange.hpp"
+#include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/ShapeAwareArrange.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/BeltTransform.hpp"
@@ -813,6 +816,166 @@ TEST_CASE("Print::validate concatenates layered-clearance collisions into one wa
     REQUIRE(std::count_if(warnings.begin(), warnings.end(), is_layered) == 1);  // 3 objects, 2 collisions, 1 entry
     auto it = std::find_if(warnings.begin(), warnings.end(), is_layered);
     CHECK(it->string.find('\n') != std::string::npos);  // the collisions were concatenated
+}
+
+namespace {
+
+// A 30 x 30 x 10 mm L with 10 mm arms in one volume, so its convex hull fills the corner, its corner
+// at the object origin.
+ModelObject* add_l_object(Slic3r::Model& model, const Vec3d& offset, double rotation)
+{
+    indexed_triangle_set l   = its_make_cube(30., 10., 10.);
+    indexed_triangle_set arm = its_make_cube(10., 20., 10.);
+    its_translate(arm, Vec3f(0.f, 10.f, 0.f));
+    its_merge(l, arm);
+    ModelObject* object = model.add_object();
+    object->name        = "L";
+    // add_volume() centers the mesh on the volume origin.
+    object->add_volume(TriangleMesh(l))->set_offset(Vec3d(15., 15., 5.));
+    ModelInstance* inst = object->add_instance();
+    inst->set_offset(offset);
+    inst->set_rotation(Vec3d(0., 0., rotation));
+    return object;
+}
+
+// Two Ls interlocked `gap` mm apart: their convex hulls overlap, their outlines do not. `second_key`,
+// when given, is set to `second_value` on the second object.
+size_t layered_collisions(DynamicPrintConfig config, double gap, const char* second_key = nullptr, ConfigOption* second_value = nullptr)
+{
+    std::unique_ptr<ConfigOption> owned(second_value);
+    config.set_key_value("layer_change_gcode", new ConfigOptionString("G92 E0\n"));
+    Slic3r::Model model;
+    ModelObject*  first  = add_l_object(model, Vec3d(100., 100., 0.), 0.);
+    ModelObject*  second = add_l_object(model, Vec3d(140. + gap, 130., 0.), PI);
+    if (second_key)
+        second->config.set_key_value(second_key, owned.release());
+    for (ModelObject* mo : {first, second})
+        mo->ensure_on_bed();
+    Slic3r::Print print;
+    for (ModelObject* mo : model.objects)
+        print.auto_assign_extruders(mo);
+    print.apply(model, config);
+    std::vector<StringObjectException> warnings;
+    print.validate(&warnings);
+    return size_t(std::count_if(warnings.begin(), warnings.end(), [](const StringObjectException& w) {
+        return w.type == STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
+    }));
+}
+
+} // namespace
+
+TEST_CASE("Print::validate checks overlapping convex hulls by the true outlines", "[Print][validate]")
+{
+    const DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // Interlocked with a gap: the hulls meet, the outlines do not.
+    CHECK(layered_collisions(config, 2.) == 0);
+    // The outlines overlap.
+    CHECK(layered_collisions(config, -2.) == 1);
+    // Supports, enforced supports and rafts reach past the outline, so the hull check stands.
+    CHECK(layered_collisions(config, 2., "enable_support", new ConfigOptionBool(true)) == 1);
+    CHECK(layered_collisions(config, 2., "enforce_support_layers", new ConfigOptionInt(3)) == 1);
+    CHECK(layered_collisions(config, 2., "raft_layers", new ConfigOptionInt(2)) == 1);
+}
+
+TEST_CASE("Print::validate compares the outlines with the filament shrinkage compensation", "[Print][validate]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // Printed at 90%, the parts are sliced 1/0.9 as large: the 2 mm gap closes.
+    config.set_key_value("filament_shrink", new ConfigOptionPercents({90.}));
+    CHECK(layered_collisions(config, 2.) == 1);
+    CHECK(layered_collisions(config, 8.) == 0);
+}
+
+TEST_CASE("Print::validate finds parts that only meet once compensated for shrinkage", "[Print][validate]")
+{
+    // 20 mm squares 21 mm apart, center to center: 1 mm of gap in the model, at 90% sliced 22.2 mm wide.
+    for (const double shrink : {100., 90.}) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_key_value("layer_change_gcode", new ConfigOptionString("G92 E0\n"));
+        config.set_key_value("filament_shrink", new ConfigOptionPercents({shrink}));
+        Slic3r::Model model;
+        for (const double x : {100., 121.}) {
+            ModelObject* object = model.add_object();
+            object->name        = "square";
+            object->add_volume(TriangleMesh(its_make_cube(20., 20., 10.)));
+            object->add_instance()->set_offset(Vec3d(x, 100., 5.));
+            object->ensure_on_bed();
+        }
+        Slic3r::Print print;
+        for (ModelObject* mo : model.objects)
+            print.auto_assign_extruders(mo);
+        print.apply(model, config);
+        std::vector<StringObjectException> warnings;
+        print.validate(&warnings);
+        INFO(shrink);
+        CHECK(std::count_if(warnings.begin(), warnings.end(), [](const StringObjectException& w) {
+                  return w.type == STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
+              }) == (shrink < 100. ? 1 : 0));
+    }
+}
+
+TEST_CASE("Enforced supports and rafts mark an arrange item without changing its padding", "[Print][Arrange]")
+{
+    for (const char* key : {"", "enforce_support_layers", "raft_layers"}) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        if (*key != 0)
+            config.set_key_value(key, new ConfigOptionInt(2));
+        Slic3r::Model      model;
+        ModelObject* const object = add_l_object(model, Vec3d::Zero(), 0.);
+        INFO(key);
+        const arrangement::ArrangePolygon ap = get_instance_arrange_poly(object->instances.front(), config);
+        CHECK(ap.has_support == (*key != 0));
+        CHECK(ap.brim_width == 1.);
+        CHECK_FALSE(ap.has_tree_support);
+    }
+}
+
+TEST_CASE("Shape-aware arrangement passes Print::validate, supports included", "[Print][validate]")
+{
+    for (const char* key : {"", "enable_support", "raft_layers"}) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_key_value("layer_change_gcode", new ConfigOptionString("G92 E0\n"));
+        if (std::string(key) == "enable_support")
+            config.set_key_value(key, new ConfigOptionBool(true));
+        else if (std::string(key) == "raft_layers")
+            config.set_key_value(key, new ConfigOptionInt(2));
+        Slic3r::Model model;
+        for (int i = 0; i < 6; ++i)
+            add_l_object(model, Vec3d(20. * i, 0., 0.), 0.);
+        arrangement::ArrangePolygons items;
+        ModelInstancePtrs            instances;
+        for (ModelObject* mo : model.objects) {
+            arrangement::ArrangePolygon ap = get_instance_arrange_poly(mo->instances.front(), config);
+            ap.footprint = arrangement::build_footprint(*arrangement::capture_footprint_source(*mo->instances.front(), config));
+            ap.bed_idx   = 0;
+            items.push_back(std::move(ap));
+            instances.push_back(mo->instances.front());
+        }
+        arrangement::ArrangeParams params{scaled(2.)};
+        params.shape_aware     = true;
+        params.allow_rotations = true;
+        for (arrangement::ArrangePolygon& ap : items)
+            ap.inflation = params.min_obj_distance / 2;
+        const BoundingBox bed(Point(scaled(10.), scaled(10.)), Point(scaled(110.), scaled(110.)));
+        arrangement::arrange(items, {}, bed, params);
+        for (size_t i = 0; i < items.size(); ++i) {
+            INFO(key << " item " << i);
+            REQUIRE(items[i].bed_idx == 0);
+            instances[i]->apply_arrange_result(items[i].translation.cast<double>(), items[i].rotation);
+        }
+        for (ModelObject* mo : model.objects)
+            mo->ensure_on_bed();
+        Slic3r::Print print;
+        for (ModelObject* mo : model.objects)
+            print.auto_assign_extruders(mo);
+        print.apply(model, config);
+        std::vector<StringObjectException> warnings;
+        print.validate(&warnings);
+        INFO(key);
+        CHECK(std::count_if(warnings.begin(), warnings.end(), [](const StringObjectException& w) {
+                  return w.type == STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
+              }) == 0);
+    }
 }
 
 TEST_CASE("Print::validate tolerates a null warnings pointer", "[Print][validate]")

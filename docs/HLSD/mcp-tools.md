@@ -159,7 +159,7 @@ remembered plate type and the plates on the global type. It takes only the types
 | `object_fix` | Repair meshes, as Fix Model does, with no progress dialog | targets; `plate`; `all` |
 | `object_clone` | Copy objects as new objects, as the Clone dialog does | targets; `count`, `arrange` |
 | `object_reload_from_disk` | Load parts again from the files they came from | targets; `all` |
-| `object_arrange` | Arrange every unlocked plate, or one, or fill an object's plate with more of it | `plates`; `spacing`, `rotate`, `align_y`, `multi_material`; `fill_object`, `fill_with`: instances, copies |
+| `object_arrange` | Arrange every unlocked plate, or one, or fill an object's plate with more of it | `plates`; `spacing`, `rotate`, `align_y`, `multi_material`, `shape_aware`; `fill_object`, `fill_with`: instances, copies |
 | `object_paint` | Open a painting gizmo on an object's instance | `type`: supports, seam, color, fuzzy_skin; `object`, `instance` |
 | `object_measure` | Open the Measure gizmo on objects, or on the selection as it is | targets |
 | `object_simplify` | Open the Simplify gizmo on a part | `object`, `part` |
@@ -171,7 +171,12 @@ remembered plate type and the plates on the global type. It takes only the types
 
 `object_arrange` refuses a locked or an empty plate given by index. An arrange of every plate skips the locked plates
 and those that print in another sequence than the project, and a plate in another sequence arranged alone gets
-automatic spacing, which its `note` says. `object_set_height_ranges` refuses overlapping ranges, which the slicer would
+automatic spacing, which its `note` says. `shape_aware` turns on shape-aware arrangement, which nests objects by their
+true outlines, concave areas and holes included, instead of by their convex hulls, for arranging and for Fill bed. It
+is one setting for printing by layer and by object, kept in the Arrange options panel, but applies only to plates
+printed by layer on printers other than belt printers; asked for where it does not apply, it stays set and the `note`
+says the arrange goes by convex hulls. When no layout passes its exact check, nothing moves and the job's notification
+says so. `object_set_height_ranges` refuses overlapping ranges, which the slicer would
 trim without a word, and keeps a range above the object, which slicing cuts, as the object list keeps it.
 `object_set_variable_layer_height` needs what its toolbar item needs, an FFF printer and the object above the bed, and
 its refusal names what is missing.

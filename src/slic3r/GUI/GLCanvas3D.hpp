@@ -737,6 +737,9 @@ public:
         //BBS: add more arrangeSettings
         bool is_seq_print        = false;
         bool  align_to_y_axis    = false;
+        // Nest objects by their true outlines, concavities and holes included, instead of their convex
+        // hulls. Printing by layer only; one stored value for every mode.
+        bool  shape_aware        = false;
 
         // The Arrange options panel's rule between two of its options: Align to Y axis is off while auto
         // rotation is on. Returns whether that turned it off.
@@ -1007,6 +1010,9 @@ public:
 
     void load_arrange_settings();
     ArrangeSettings& get_arrange_settings();
+    // Shape-aware arrangement is one preference for printing by layer and by object alike: sets it
+    // in both, as the Arrange options panel, its Reset and the MCP arrange tool change it.
+    void set_shape_aware_arrangement(bool on);
     // Saves the current print mode's spacing, rotation and material rule to the app config under the
     // keys the Arrange options panel writes, for settings changed outside the panel.
     void store_arrange_settings();

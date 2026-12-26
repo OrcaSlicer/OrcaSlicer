@@ -731,10 +731,12 @@ void select_rows(ModelObject* object, ModelVolume* volume);
 // axis's factor. Throws ToolFailure for another length, no number, or a size that is not positive.
 Vec3d size_factors(const Vec3d& current, const nlohmann::json& size);
 
-// Applies object_arrange's spacing, rotate, align_y and multi_material to `settings` by the Arrange options
+// Applies object_arrange's spacing, rotate, align_y, multi_material and shape_aware to `settings` by the Arrange options
 // panel's rules: Align to Y axis stays off while rotation is on. Settings not given keep their values.
+// `by_object` is whether the plate the call arranges or fills prints by object, which may differ from the
+// settings' own sequence, and `belt` whether the printer is a belt printer: shape_aware applies to neither.
 // Returns why an asked-for value did not apply, or "".
-std::string apply_arrange_args(GLCanvas3D::ArrangeSettings& settings, const nlohmann::json& args);
+std::string apply_arrange_args(GLCanvas3D::ArrangeSettings& settings, const nlohmann::json& args, bool by_object, bool belt);
 // The settings as object_arrange replies with them and records them for replay.
 nlohmann::json arrange_settings_json(const GLCanvas3D::ArrangeSettings& settings);
 

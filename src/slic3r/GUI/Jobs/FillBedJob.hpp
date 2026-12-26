@@ -4,6 +4,7 @@
 #include "ArrangeJob.hpp"
 #include "slic3r/GUI/Jobs/Job.hpp"
 #include "libslic3r/Arrange.hpp"
+#include "libslic3r/IMEXArrange.hpp"
 #include "libslic3r/Point.hpp"
 #include <exception>
 
@@ -33,6 +34,23 @@ class FillBedJob : public Job
     Plater *m_plater;
 
     bool m_instances;
+
+    // Shape-aware fill: everything that stays on the plate, in plate-local coordinates, the copy to
+    // repeat, the plate's IDEX/IQEX zones, and the plate's origin (scaled) to put the copies back in
+    // world coordinates.
+    bool             m_shape_aware = false;
+    ArrangePolygons  m_fill_fixed;
+    ArrangePolygon   m_fill_template;
+    ImexArrangeInput m_imex;
+    Point            m_plate_origin{0, 0};
+
+    // The convex hull fill's speculative copies, made only when it runs.
+    ArrangePolygon m_copy_template;
+    int            m_needed_items = 0;
+    void           add_fill_copies();
+
+    // Fills the plate with shape-aware arrangement. Returns false to fill as before.
+    bool process_shape_aware(Ctl &ctl);
 
 public:
 
