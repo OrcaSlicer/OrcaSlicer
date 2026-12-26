@@ -4245,14 +4245,25 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         this->placeholder_parser().set("hold_chamber_temp_for_flat_print", new ConfigOptionBool(hold_chamber_temp_for_flat_print));
     }
 
+    // Filled in during post-processing, including the file header. Line counts wait until the file is finished.
     this->placeholder_parser().set_deferred("print_time_total_sec", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Total_Sec_Placeholder, m_writer.is_bbl_printers()));
     this->placeholder_parser().set_deferred("print_time_day", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Day_Placeholder, m_writer.is_bbl_printers()));
     this->placeholder_parser().set_deferred("print_time_hour", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Hour_Placeholder, m_writer.is_bbl_printers()));
     this->placeholder_parser().set_deferred("print_time_minute", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Minute_Placeholder, m_writer.is_bbl_printers()));
     this->placeholder_parser().set_deferred("print_time_sec", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Sec_Placeholder, m_writer.is_bbl_printers()));
     this->placeholder_parser().set_deferred("used_filament_length", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_Length_Placeholder, m_writer.is_bbl_printers()));
-    // The final print statistics are known only after the whole G-code is generated, so they are filled in during post-processing too.
-    // The running extruded_* totals are left alone; profiles use them as numbers.
+    this->placeholder_parser().set_deferred("used_filament_mm", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_Mm_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("used_filament_mm_per_filament", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_Mm_Per_Filament_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("used_filament_g_per_filament", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_G_Per_Filament_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("extruded_bbox_min_x", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Extruded_BBox_Min_X_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("extruded_bbox_min_y", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Extruded_BBox_Min_Y_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("extruded_bbox_min_z", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Extruded_BBox_Min_Z_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("extruded_bbox_max_x", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Extruded_BBox_Max_X_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("extruded_bbox_max_y", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Extruded_BBox_Max_Y_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("extruded_bbox_max_z", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Extruded_BBox_Max_Z_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("gcode_line_count", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::GCode_Line_Count_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("gcode_command_line_count", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::GCode_Command_Line_Count_Placeholder, m_writer.is_bbl_printers()));
+    // total_layer_count is already a number: the layer count is known before the file is written.
     this->placeholder_parser().set_deferred("used_filament", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_Length_Placeholder, m_writer.is_bbl_printers()));
     this->placeholder_parser().set_deferred("print_time", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Normal_Print_Time_Placeholder, m_writer.is_bbl_printers()));
     this->placeholder_parser().set_deferred("normal_print_time", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Normal_Print_Time_Placeholder, m_writer.is_bbl_printers()));
@@ -4362,8 +4373,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (!imex_active_mode_gcode.empty())
         imex_processed_gcode = this->placeholder_parser_process(
             "imex_mode_gcode", imex_active_mode_gcode, initial_extruder_id);
-    // Expand the file header only after the start-up placeholders and writer state are ready.
-    // Use the regular custom G-code path so invalid placeholders report the template name.
+    // After the deferred tags above are registered.
     if (!print.config().file_start_gcode.value.empty())
         file.writeln(this->placeholder_parser_process("file_start_gcode", print.config().file_start_gcode.value, initial_extruder_id));
 

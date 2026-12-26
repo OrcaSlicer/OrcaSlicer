@@ -769,6 +769,18 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             // Local percentages for the intervals of an unchanged G1 command.
             Overhang_Line,
             Overhang_Line_Apply,
+            // After the overhang tags so the indexes above do not move. Both tag arrays, same order.
+            Used_Filament_Mm_Placeholder,
+            Used_Filament_Mm_Per_Filament_Placeholder,
+            Used_Filament_G_Per_Filament_Placeholder,
+            GCode_Line_Count_Placeholder,
+            GCode_Command_Line_Count_Placeholder,
+            Extruded_BBox_Min_X_Placeholder,
+            Extruded_BBox_Min_Y_Placeholder,
+            Extruded_BBox_Min_Z_Placeholder,
+            Extruded_BBox_Max_X_Placeholder,
+            Extruded_BBox_Max_Y_Placeholder,
+            Extruded_BBox_Max_Z_Placeholder,
         };
 
         // Bound exported profiles and untrusted imported metadata independently of move length.
@@ -1540,6 +1552,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool  m_is_XL_printer = false;
         int m_highest_bed_temp;
         float m_extruded_last_z;
+        // Commanded nozzle bounds of extruding moves, in file coordinates. Skips custom start/end G-code.
+        BoundingBoxf3 m_extruded_bbox;
+        // Set when the file asks for a line count. substitute_final_line_counts() consumes it.
+        bool m_substitute_line_counts{false};
         float m_first_layer_height; // mm
         float m_zero_layer_height; // mm
         bool m_processing_start_custom_gcode;
@@ -1895,6 +1911,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Shift each move's gcode_id by the count of injector lines inserted before it. No-op when the
         // map is empty.
         void handle_offsets_of_second_process(const TimeProcessor::InsertedLinesMap& inserted_operation_lines);
+
+        // Replace the line-count tokens after every pass that can still insert lines.
+        void substitute_final_line_counts();
 
         //BBS: different path_type is only used for arc move
         void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
