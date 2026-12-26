@@ -5,6 +5,7 @@
 #include "Plater.hpp"
 #include "GUI_App.hpp"
 #include "MsgDialog.hpp"
+#include "FavoriteSettings.hpp"
 
 #include <slic3r/GUI/CustomHitTargets.hpp>
 #include <wx/gdicmn.h>
@@ -387,6 +388,10 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
 
     bool suppress_hyperlinks = false;
 
+    // A row that can be starred shows its star while the mouse is over any part of it.
+    for (CtrlLine& line : ctrl_lines)
+        line.is_hovered = line.is_visible && is_point_in_rect(pos, line.rect_line);
+
     for (CtrlLine& line : ctrl_lines) {
         // A line that is not drawn or draws no toggle must drop its hover flag: its box is not
         // repainted, so a stale one would keep the toggle looking hovered.
@@ -394,6 +399,12 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
                                    is_point_in_rect(pos, line.rect_row_toggle);
 
         if (!line.is_visible) continue;
+        if (focusedLine == nullptr && tooltip.IsEmpty() && is_point_in_rect(pos, line.rect_star)) {
+            line.is_focused = false;
+            tooltip = FavoriteSettings::is_favorite(line.og_line.get_options().front().opt.opt_key) ?
+                          _L("Remove from Favorites") : _L("Add to Favorites");
+            continue;
+        }
         line.is_focused = is_point_in_rect(pos, line.rect_label);
         // The first label or act-slot hit supplies the tooltip; keep walking only to settle every
         // line's hover and focus state in this same pass.
@@ -484,6 +495,13 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
 
     for (const CtrlLine& line : ctrl_lines) {
         if (!line.is_visible) continue;
+        if (is_point_in_rect(pos, line.rect_star) && opt_group->toggle_favorite) {
+            // Toggled after this event is handled: toggling rebuilds the Favorites page, and this
+            // control may be on it.
+            const std::string opt_key = line.og_line.get_options().front().opt.opt_key;
+            wxGetApp().CallAfter([toggle = opt_group->toggle_favorite, opt_key] { toggle(opt_key); });
+            return;
+        }
         if (line.launch_browser())
             return;
         if (RowToggle* toggle = line.row_toggle(); toggle != nullptr && is_point_in_rect(pos, line.rect_row_toggle)) {
@@ -540,6 +558,7 @@ void OG_CustomCtrl::OnLeaveWin(wxMouseEvent& event)
 {
     for (CtrlLine& line : ctrl_lines) {
         line.is_focused = false;
+        line.is_hovered = false;
         line.is_row_toggle_hover = false;
     }
 
@@ -674,6 +693,10 @@ void OG_CustomCtrl::msw_rescale()
     m_bmp_blinking_sz = create_scaled_bitmap("blank_16", this).GetSize();
     if (m_bmp_multi_extruder.bmp().IsOk())
         m_bmp_multi_extruder.msw_rescale();
+    if (m_bmp_star.bmp().IsOk())
+        m_bmp_star.msw_rescale();
+    if (m_bmp_star_outline.bmp().IsOk())
+        m_bmp_star_outline.msw_rescale();
     for (ScalableBitmap* bmp : { &m_bmp_check_on, &m_bmp_check_off, &m_bmp_check_on_focused, &m_bmp_check_off_focused,
                                  &m_bmp_check_on_disabled, &m_bmp_check_off_disabled })
         if (bmp->bmp().IsOk())
@@ -709,6 +732,10 @@ void OG_CustomCtrl::sys_color_changed()
 {
     if (m_bmp_multi_extruder.bmp().IsOk())
         m_bmp_multi_extruder.msw_rescale();
+    if (m_bmp_star.bmp().IsOk())
+        m_bmp_star.msw_rescale();
+    if (m_bmp_star_outline.bmp().IsOk())
+        m_bmp_star_outline.msw_rescale();
 }
 
 OG_CustomCtrl::CtrlLine::CtrlLine(  wxCoord         height,
@@ -898,6 +925,9 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
 
     const std::vector<Option>& option_set = og_line.get_options();
 
+    rect_line = wxRect(0, v_pos, ctrl->GetSize().GetWidth(), height);
+    rect_star = wxRect();
+
     // ORCA draw multi_extruder icon to spacing before field lines so labels keep aligned. The Tab
     // marks the rows by a '#' in the option id; a caller that keys every row by a column sets
     // Line::multi_extruder instead.
@@ -908,10 +938,26 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
     if (og_line.row_toggle)
         h_pos = draw_row_toggle(dc, wxPoint(h_pos, v_pos)).x;
 
+    // Favorite settings: the star of a row that can be starred is drawn in the row's left margin while the row
+    // is starred or hovered. It takes the margin from the per-extruder icon, which a row without a toggle draws there.
+    const bool can_star  = ctrl->opt_group->can_favorite && ctrl->opt_group->can_favorite(og_line);
+    const bool starred   = can_star && FavoriteSettings::is_favorite(option_set.front().opt.opt_key);
+    const bool draw_star = can_star && (starred || is_hovered);
+    if (draw_star) {
+        ScalableBitmap& star = starred ? ctrl->m_bmp_star : ctrl->m_bmp_star_outline;
+        if (!star.bmp().IsOk())
+            star = ScalableBitmap(ctrl, starred ? "score_star_light" : "score_star_outline", 16);
+        const wxSize  bmp_sz = get_bitmap_size(star.bmp());
+        const wxCoord icon_x = std::max(0, row_start - bmp_sz.GetWidth() - ctrl->m_h_gap);
+        const wxCoord icon_y = v_pos + lround((height - bmp_sz.GetHeight()) / 2);
+        dc.DrawBitmap(star.bmp(), icon_x, icon_y, true);
+        rect_star = wxRect(wxPoint(icon_x, icon_y), bmp_sz);
+    }
+
     // The per-extruder icon keeps the sidebar's position: in the row's left margin, left of the
     // label, so the label column does not shift. A row with a publish checkbox draws it after the
     // checkbox instead, and the label moves right past it.
-    if (is_multi_extruder) {
+    if (is_multi_extruder && (og_line.row_toggle || !draw_star)) {
         ctrl->init_multi_extruder_bitmap();
         const wxBitmap& bmp    = ctrl->m_bmp_multi_extruder.bmp();
         const wxSize    bmp_sz = get_bitmap_size(bmp); // Logical size. GetWidth() returns physical pixels on macOS retina which pushes icon outside of control
