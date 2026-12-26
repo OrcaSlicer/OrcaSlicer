@@ -1,6 +1,6 @@
 {
 	"name": "Snapmaker",
-	"version": "02.04.00.27",
+	"version": "02.04.00.29",
 	"force_update": "0",
 	"description": "Snapmaker configurations",
 	"machine_model_list": [
@@ -625,8 +625,20 @@
 	],
 	"filament_list": [
 		{
+			"name": "Generic PETG @U1 0.2 nozzle",
+			"sub_path": "filament/Generic PETG @U1 0.2 nozzle.json"
+		},
+		{
 			"name": "Generic PETG @U1 0.4 nozzle",
 			"sub_path": "filament/Generic PETG @U1 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic PETG @U1 0.6 nozzle",
+			"sub_path": "filament/Generic PETG @U1 0.6 nozzle.json"
+		},
+		{
+			"name": "Generic PETG @U1 0.8 nozzle",
+			"sub_path": "filament/Generic PETG @U1 0.8 nozzle.json"
 		},
 		{
 			"name": "PolyTerra PLA @0.2 nozzle",
@@ -661,8 +673,20 @@
 			"sub_path": "filament/fdm_filament_common.json"
 		},
 		{
+			"name": "Push Plastic PETG @U1 0.2 nozzle",
+			"sub_path": "filament/Push Plastic PETG @U1 0.2 nozzle.json"
+		},
+		{
 			"name": "Push Plastic PETG @U1 0.4 nozzle",
 			"sub_path": "filament/Push Plastic PETG @U1 0.4 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PETG @U1 0.6 nozzle",
+			"sub_path": "filament/Push Plastic PETG @U1 0.6 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PETG @U1 0.8 nozzle",
+			"sub_path": "filament/Push Plastic PETG @U1 0.8 nozzle.json"
 		},
 		{
 			"name": "PolyTerra Dual PLA @0.2 nozzle",
@@ -1935,18 +1959,6 @@
 		{
 			"name": "Snapmaker Breakaway Support For PLA @U1 0.8 nozzle",
 			"sub_path": "filament/Snapmaker Breakaway Support For PLA @U1 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @U1 0.2 nozzle",
-			"sub_path": "filament/Generic PETG @U1 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @U1 0.6 nozzle",
-			"sub_path": "filament/Generic PETG @U1 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @U1 0.8 nozzle",
-			"sub_path": "filament/Generic PETG @U1 0.8 nozzle.json"
 		},
 		{
 			"name": "Generic PETG HF @U1 0.2 nozzle",

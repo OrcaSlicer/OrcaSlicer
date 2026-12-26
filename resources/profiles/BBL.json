@@ -1,7 +1,7 @@
 {
 	"name": "Bambulab",
 	"url": "http://www.bambulab.com/Parameters/vendor/BBL.json",
-	"version": "02.08.00.18",
+	"version": "02.08.00.21",
 	"force_update": "0",
 	"description": "the initial version of BBL configurations",
 	"machine_model_list": [
@@ -8156,12 +8156,24 @@
 			"sub_path": "filament/Bambu PETG-CF @BBL A1M 0.4 nozzle.json"
 		},
 		{
+			"name": "Push Plastic PETG @BBL H2C",
+			"sub_path": "filament/Push Plastic PETG @BBL H2C.json"
+		},
+		{
+			"name": "Push Plastic PETG @BBL H2C 0.2 nozzle",
+			"sub_path": "filament/Push Plastic PETG @BBL H2C 0.2 nozzle.json"
+		},
+		{
 			"name": "Push Plastic PETG @BBL H2C 0.4 nozzle",
 			"sub_path": "filament/Push Plastic PETG @BBL H2C 0.4 nozzle.json"
 		},
 		{
 			"name": "Push Plastic PETG @BBL H2D",
 			"sub_path": "filament/Push Plastic PETG @BBL H2D.json"
+		},
+		{
+			"name": "Push Plastic PETG @BBL H2D 0.2 nozzle",
+			"sub_path": "filament/Push Plastic PETG @BBL H2D 0.2 nozzle.json"
 		},
 		{
 			"name": "PolyLite PETG @BBL A1M 0.2 nozzle",
