@@ -478,7 +478,7 @@ struct Point3Hash
     size_t operator()(const Vec3crd &pt) const noexcept { return size_t(((89 * 31 + int64_t(pt.x())) * 31 + pt.y()) * 31 + pt.z()); }
 };
 
-// The trees of the layer below an object layer, and the signed distances from the layer's perimeter and bridge
+// The trees of the layer below an object layer, and the signed distances from the layer's perimeter
 // vertices to that layer's outline, computed for ExtrusionQualityEstimator ahead of the G-code generator.
 struct PrecomputedOverhangLayer
 {
@@ -528,7 +528,7 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
         return out;
     const Boundaries &lower = *out.lower_boundaries;
     auto add_path = [&out, &lower](const ExtrusionPath &path) {
-        if (!is_bridge(path.role()) && !is_perimeter(path.role()))
+        if (!is_perimeter(path.role()))
             return;
         for (const Point3 &point : path.polyline.points)
             if (auto [it, inserted] = out.distances.try_emplace(point, 0.); inserted) {
@@ -537,10 +537,8 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
                 it->second = distance;
             }
     };
-    for (const LayerRegion *region : layer.regions()) {
+    for (const LayerRegion *region : layer.regions())
         for_each_extrusion_path(region->perimeters, add_path);
-        for_each_extrusion_path(region->fills, add_path);
-    }
     return out;
 }
 
