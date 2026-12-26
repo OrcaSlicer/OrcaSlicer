@@ -2863,6 +2863,35 @@ TEST_CASE("AKD walls take the place of small solid infill areas", "[Perimeters]"
     CHECK((infill_area() < 0.1) == akd);
 }
 
+// The outer walls leave 2.1mm of the 2.9mm plate, for two inner walls a side of 0.525mm or three of 0.35mm.
+TEST_CASE("AKD prints wider walls or more of them", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.4 },
+        { "inner_wall_line_width", 0.4 },
+        { "wall_loops",            4 },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(40., 2.9, 2.) }, print, model, config);
+    print.process();
+    const auto wall_count = [&print] {
+        size_t count = 0;
+        for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+            count += region->perimeters.flatten().entities.size();
+        return count;
+    };
+    CHECK(wall_count() == 3);
+
+    config.set_deserialize_strict("akd_prefer_wider_walls", "0");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    print.process();
+    CHECK(wall_count() == 4);
+}
+
 // The innermost walls leave a strip for a 1mm wide line, more than 160% of the 0.4mm outer wall nozzle and less than 160% of the
 // 0.8mm inner wall nozzle. The filament of the innermost walls prints gap fill.
 TEST_CASE("AKD limits the gap fill width by the nozzle that prints it", "[Perimeters]")

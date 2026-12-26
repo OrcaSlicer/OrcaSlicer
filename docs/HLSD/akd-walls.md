@@ -5,13 +5,14 @@
 `wall_generator = akd` places walls like the classic generator, each one an offset of the area the previous wall
 left, and changes their width where a whole number of nominal walls does not fit. The walls then fill thin parts
 without overlapping, and without the gaps that the classic generator leaves to gap infill as many short
-extrusions. It has three settings, against the ten of Arachne:
+extrusions. It has four settings, against the ten of Arachne:
 
 | Setting | Meaning |
 |---|---|
 | `akd_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
 | `akd_max_line_width` | The widest line, as a percentage of the nozzle diameter |
 | `akd_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
+| `akd_prefer_wider_walls` | Whether fewer and wider inner walls fill a thin part, or as many as keep them closest to their line width |
 
 `AkdWalls.cpp` holds the geometry: `generate_akd_walls()` takes an outline and returns the walls, the area inside
 them and the gaps that are left. `PerimeterGenerator::process_arachne()` does the rest for both variable width
@@ -27,7 +28,9 @@ All widths are spacings: the share of the area that a line fills, which is narro
 Walls come in closed loops, so a thin part always holds the same number of walls on both sides. With a nominal
 spacing *s*, and *m* at the maximum width, a part of thickness *T* that has no room for all the walls at *s* gets
 *n* = ceil(*T* / 2*m*) walls on each side, and each is *T* / 2*n* wide. That is the fewest walls that fill it: a wider
-wall is better than one more loop.
+wall is better than one more loop. Without `akd_prefer_wider_walls`, one more wall is added as soon as that brings the width
+closer to *s*, if the walls then stay clear of the minimum. This concerns inner walls only, so it takes three walls to make
+a difference. The outer walls of a part with no room for others fill it in both cases.
 
 - **Inner walls give way first.** The outer wall stays nominal wherever two inner walls of the minimum width still fit
   between its two sides and two outer walls of the maximum width cannot fill the part. In slightly thinner parts it

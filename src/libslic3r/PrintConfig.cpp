@@ -10054,6 +10054,15 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
+    def = this->add("akd_prefer_wider_walls", coBool);
+    def->label = L("Prefer wider walls");
+    def->category = L("Quality");
+    def->tooltip = L("Where a part is too thin for all the inner walls, fill it with as few of them as the maximum line width allows. This prints fewer lines.\n\n"
+                     "If disabled, the number of inner walls that keeps them closest to their line width is used, which may add walls. "
+                     "It only makes a difference with three or more walls.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");
     def->category = L("Quality");

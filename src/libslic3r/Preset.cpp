@@ -1445,6 +1445,7 @@ static std::vector<std::string> s_Preset_print_options{
     "akd_min_line_width",
     "akd_max_line_width",
     "akd_max_gap_fill_width",
+    "akd_prefer_wider_walls",
     "wall_transition_length",
     "wall_transition_filter_deviation",
     "wall_transition_angle",

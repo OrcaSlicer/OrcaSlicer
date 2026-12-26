@@ -82,13 +82,24 @@ struct Sharing
     double max_pocket_area = 0.;
     // A shorter side with room for infill between thin parts is the view along another part, as at a bend or a junction.
     double view_length   = 0.;
+    // Whether to fill a thin part with as few walls as possible, or with the count whose width is closest to nominal.
+    bool   prefer_wider = true;
 
     // With a level for the line of gap fill between both.
     int  open_level() const { return loops + (line > 0. ? 2 : 1); }
     bool is_line(int level) const { return level > loops && level < open_level(); }
 
     // The thickness from which on the walls have a level.
-    double from(int level) const { return level == open_level() ? open_from : level > loops ? line_from : 2. * (level - 1) * width.max; }
+    double from(int level) const
+    {
+        if (level > loops)
+            return level == open_level() ? open_from : line_from;
+        const double filled = 2. * (level - 1) * width.max;
+        return prefer_wider ? filled : std::min(filled, std::max(4. * width.nominal * level * (level - 1) / (2. * level - 1.), least(level)));
+    }
+
+    // From this thickness on that many walls fit. Away from the minimum, where smoothing would leave a wall too narrow to stay.
+    double least(int level) const { return level == 1 ? 0. : 2. * level * std::min(1.15 * width.min, double(width.nominal)); }
 
     // From this thickness on there is room beside the walls whatever their width.
     double room_from() const { return std::max({ open_from, nominal_from, widen_to }); }
@@ -102,14 +113,16 @@ struct Sharing
             open_from = nominal_from = pocket_to;
     }
 
-    // The walls of each side at a thickness, or open_level(). The fewest that fill it, as wider walls are better than more.
+    // The walls of each side at a thickness, or open_level().
     int level(double thickness) const
     {
         if (thickness >= open_from)
             return open_level();
         if (line > 0. && thickness >= line_from)
             return loops + 1;
-        const int count = std::clamp(int(std::ceil(thickness / (2. * width.max) - EPSILON)), 1, loops);
+        int count = 1;
+        while (count < loops && thickness > from(count + 1) + SCALED_EPSILON)
+            ++count;
         return count > 1 && thickness < 2. * count * width.min ? count - 1 : count;
     }
 
@@ -117,8 +130,7 @@ struct Sharing
     {
         if (level > loops)
             return thickness >= from(level);
-        // Away from the minimum, where smoothing would leave a wall too narrow to stay.
-        return thickness <= 2. * level * width.max && (level == 1 || thickness >= 2. * level * std::min(1.15 * width.min, double(width.nominal)));
+        return thickness <= 2. * level * width.max && thickness >= least(level);
     }
 
     // Walls of the minimum width that overlap are removed by the caller.
@@ -1665,6 +1677,7 @@ AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
         const int    left  = int(params.wall_count + params.later_walls - depth);
         Sharing      sharing{ outer ? params.outer : params.inner, left, 0., 0. };
         const AkdWallsParams::Width &width = sharing.width;
+        sharing.prefer_wider = params.prefer_wider;
         if (outer && left > 1) {
             // The inner walls take up the difference wherever they fit.
             sharing.loops        = 1;

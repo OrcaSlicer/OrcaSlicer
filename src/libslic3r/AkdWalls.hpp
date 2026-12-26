@@ -34,6 +34,8 @@ struct AkdWallsParams
     coord_t max_gap = 0;
     // An area between the walls smaller than this gets solid infill. Wider walls close it instead, if they may get that wide.
     double  min_infill_area = 0.;
+    // Fills a thin part with as few walls as possible, or else with the count whose width is closest to nominal.
+    bool    prefer_wider = true;
 };
 
 struct AkdWalls
