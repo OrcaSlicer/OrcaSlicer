@@ -7,6 +7,7 @@
 
 #include "FillConcentric.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
@@ -273,9 +274,8 @@ std::vector<Arachne::VariableWidthLines> fit_walls(const ExPolygon &surface, con
 
 } // namespace
 
-std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, const PrintConfig &config, double layer_height, double density)
+std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, double nozzle, double layer_height, double density)
 {
-    const double nozzle = *std::min_element(config.nozzle_diameter.values.begin(), config.nozzle_diameter.values.end());
     // Fitted as if each line filled its share of the surface.
     std::vector<Arachne::VariableWidthLines> walls = fit_walls(surface, concentric_outline({surface}, spacing), coord_t(spacing / density), nozzle / density, layer_height);
     if (density != 1.)
@@ -423,7 +423,7 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
     // Orca: the loops of a bridge are fitted at any density, as gaps between them would be holes in it.
     const bool bridge = is_bridge(params.extrusion_role);
     if (bridge || (params.density > 0.9999f && !params.dont_adjust)) {
-        std::vector<Arachne::VariableWidthLines>   loops = concentric_walls(expolygon, min_spacing, *this->print_config, params.layer_height, bridge ? params.density : 1.);
+        std::vector<Arachne::VariableWidthLines>   loops = concentric_walls(expolygon, min_spacing, params.flow.nozzle_diameter(), params.layer_height, bridge ? params.density : 1.);
         std::vector<const Arachne::ExtrusionLine*> all_extrusions;
         for (Arachne::VariableWidthLines& loop : loops) {
             if (loop.empty())

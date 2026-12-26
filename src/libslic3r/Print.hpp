@@ -665,6 +665,8 @@ private:
     void clip_fill_surfaces();
     void discover_horizontal_shells();
     void combine_infill();
+    void compute_adaptive_merge_groups();
+    void combine_adaptive_infill();
     void _generate_support_material();
     FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
@@ -1139,6 +1141,8 @@ public:
     std::vector<unsigned int> object_extruders() const;
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
+    // Zero-based logical filaments contributing to the shared layer grid.
+    std::vector<unsigned int> layer_height_filaments() const;
     double              max_allowed_layer_height() const;
     bool                has_support_material() const;
     // Global spiral vase or any print region with per-height-range range_spiral_mode enabled.
@@ -1678,6 +1682,7 @@ private:
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
     bool                                    m_support_used {false};
+    double                                  m_range_layer_height_grid {0.};
     bool                                    m_precise_z_height_overridden {false};
     StatisticsByExtruderCount               m_statistics_by_extruder_count;
 
