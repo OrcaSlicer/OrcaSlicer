@@ -12159,6 +12159,43 @@ TEST_CASE("clear() drops what the replay kept, and the rigid log does not grow",
     CHECK(doc.feature_warnings.empty());
 }
 
+TEST_CASE("a paste follows the features its copies read, by identity", "[CadDocument][history]")
+{
+    CadDocument doc;
+    review_box(doc, 0, 20);     // rows 0, 1
+    review_box(doc, 100, 10);   // rows 2, 3
+    REQUIRE(doc.recompute());
+    const uint64_t sketch_uid = doc.features[2].uid;
+    const uint64_t box_uid    = doc.features[3].uid;
+    const auto     clip       = doc.copy_features({ 3 });
+
+    REQUIRE(doc.remove_feature(1));
+    REQUIRE(doc.remove_feature(0));   // the copied extrude's sketch moves from row 2 to row 0
+    const int copy = doc.paste_features(clip);
+    REQUIRE(copy == 2);
+    CHECK(doc.features[copy].sketch_ref == 0);
+    CHECK(doc.features[0].uid == sketch_uid);
+    REQUIRE(doc.recompute());
+    // the copy is a feature of its own: its body is placed apart from the original's
+    CHECK(doc.features[copy].uid != box_uid);
+    CHECK(doc.features[copy].uid != 0);
+}
+
+TEST_CASE("a paste is refused when a feature the copy reads is gone", "[CadDocument][history]")
+{
+    CadDocument doc;
+    review_box(doc, 0, 20);
+    REQUIRE(doc.recompute());
+    const auto clip = doc.copy_features({ 1 });
+    doc.clear();
+    review_box(doc, 100, 10);
+    REQUIRE(doc.recompute());
+    const size_t before = doc.features.size();
+    CHECK(doc.paste_features(clip) == -1);
+    CHECK(doc.features.size() == before);
+    CHECK_FALSE(doc.error.empty());
+}
+
 TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule of its kind", "[CadDocument]")
 {
     CadDocument doc;

@@ -90,6 +90,8 @@ std::pair<bool, std::string> GLShadersManager::init()
 
     // used to render objects in 3d editor
     valid &= append_shader("gouraud", { prefix + "gouraud.vs", prefix + "gouraud.fs" });
+    // the Design canvas: the same files with the Gooch output, so no other view's program changes
+    valid &= append_shader("gouraud_gooch", { prefix + "gouraud.vs", prefix + "gouraud.fs" }, { "DESIGN_GOOCH"sv });
     // used to render objects in 3d editor with phong shading
     valid &= append_shader("phong", { prefix + "phong.vs", prefix + "phong.fs" });
     // used to render objects as translucent, edge weighted surfaces in the X-Ray view

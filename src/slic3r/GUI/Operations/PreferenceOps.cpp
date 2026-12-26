@@ -439,6 +439,14 @@ std::vector<Preference> build_table()
                   "shown as open instead of being closed for you. Saved with each design; "
                   "applies to designs started after the change.")})
         .shown = cad_feature_on;
+    t.checkbox("design_attached_follow_move", L("Sketches and holes move with their object"),
+               {L("A sketch, hole or thread drawn on a face goes with that face when the object is moved or turned, not only when it "
+                  "grows or shrinks. Off: it keeps its place in the face's plane.")})
+        .shown = cad_feature_on;
+    t.choice("navigator_corner", L("3D navigator corner"),
+             {{"bottom_right", L("Bottom right")}, {"bottom_left", L("Bottom left")}},
+             {L("The corner of the Design tab's 3D view that holds the navigator cube and the round view buttons.")})
+        .shown = cad_feature_on;
 #endif
 
     //// BEHAVIOUR > Speed dial

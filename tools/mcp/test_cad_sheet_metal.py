@@ -375,7 +375,7 @@ def scenario_unfold(client, test):
     """The flat pattern of the flange part, and an unfold of a body that holds no bends."""
     origin = flange_part(client, test, "the unfolded part")
     undo_before = cad(client, "design_describe")["undo_depth"]
-    sheet(client, test, "the unfold of the flange part", "solid_sheet_unfold", undo_before)
+    sheet(client, test, "the unfold of the flange part", "solid_sheet_unfold", undo_before, silent=True)
     body(client, test, "the unfold of the flange part", origin, 18913.7167, 16009.2477,
          box=((0, -15.654867, 0), (100, 60, 2.5)))
 
@@ -383,7 +383,7 @@ def scenario_unfold(client, test):
     base(client, test, "the refused unfold's base", origin, 100, 60)
     before = state(client)
     test.refused("the unfold of a body with no bends is refused",
-                 lambda: cad(client, "solid_sheet_unfold"), words="the body has no bends")
+                 lambda: cad(client, "solid_sheet_unfold", silent=True), words="the body has no bends")
     unchanged(test, "the refused unfold", before, state(client))
 
 
@@ -391,7 +391,7 @@ def scenario_refold(client, test):
     """The fold back of an unfolded part, of a part with a cut made while flat, and a refold that names no unfold."""
     origin = flange_part(client, test, "the refold part")
     undo_before = cad(client, "design_describe")["undo_depth"]
-    sheet(client, test, "the unfold of the refold part", "solid_sheet_unfold", undo_before)
+    sheet(client, test, "the unfold of the refold part", "solid_sheet_unfold", undo_before, silent=True)
     unfold = feature_index(client, "SheetUnfold")
     undo_before = cad(client, "design_describe")["undo_depth"]
     sheet(client, test, f"the refold of unfold {unfold}", "solid_sheet_refold", undo_before, unfold=unfold)
@@ -405,7 +405,7 @@ def scenario_refold(client, test):
     sheet(client, test, "the cut part's two flanges of 20 in one call", "solid_sheet_flange", undo_before,
           edges=[edge(client, origin, 0, 2.5, 80), edge(client, origin, 50, 2.5, 80)], height=20)
     undo_before = cad(client, "design_describe")["undo_depth"]
-    sheet(client, test, "the cut part's unfold", "solid_sheet_unfold", undo_before)
+    sheet(client, test, "the cut part's unfold", "solid_sheet_unfold", undo_before, silent=True)
     unfold = feature_index(client, "SheetUnfold")
     cad(client, "solid_extrude", sketch=rectangle(client, "XY", (35, -12), (45, 10)),
         operation="cut", end="through_all")

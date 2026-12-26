@@ -182,5 +182,17 @@ void main()
         out_color = translucent_filament_color(color.rgb * intensity.x * shade, color.a,
                                                translucent_gloss ? vec3(intensity.y * shade) : ZERO, abs(normalize(eye_normal).z));
     else
+    {
+#ifdef DESIGN_GOOCH
+        // Design canvas (program "gouraud_gooch"): Gooch cool/warm shading, fixed view-space lights, no specular.
+        vec3 n = normalize(eye_normal);
+        float warm = (dot(normalize(vec3(-1.0, 1.0, 1.0)), n) + 1.0) * 0.5;
+        float cool = (dot(normalize(vec3( 1.0, 1.0, 1.0)), n) + 1.0) * 0.5;
+        vec3 kw = min(vec3(1.0, 0.9, 0.9) * 0.6 * color.rgb * warm, 1.0);
+        vec3 kc = min(vec3(0.9, 0.9, 1.0) * 0.4 * color.rgb * cool, 1.0);
+        out_color = vec4(min(kw + kc, 1.0), color.a);
+#else
         out_color = vec4((vec3(intensity.y) + color.rgb * intensity.x) * shade, color.a);
+#endif
+    }
 }

@@ -349,12 +349,17 @@ src/slic3r/GUI/PrinterWebViewHandler.cpp
 src/slic3r/GUI/AMSDryControl.cpp
 src/slic3r/GUI/AMSDryControl.hpp
 src/libslic3r/PresetBundle.cpp
+src/slic3r/GUI/CAD/CadmpegImport.cpp
 src/slic3r/GUI/CAD/DesignPanel.cpp
 src/slic3r/GUI/CAD/DesignSketchTool.cpp
 src/slic3r/GUI/CAD/SketchInlineEditor.cpp
 src/slic3r/GUI/CAD/DesignOffer.hpp
 src/slic3r/GUI/CAD/DesignTextDialog.cpp
+src/slic3r/GUI/CAD/DesignCanvas.cpp
+src/slic3r/GUI/CAD/DesignImGuiUi.cpp
 src/slic3r/GUI/CAD/DesignQuotes.cpp
+src/slic3r/GUI/CAD/DesignRibbonTable.hpp
+src/slic3r/GUI/CAD/DesignSidebarMirror.cpp
 src/slic3r/GUI/KeyChord.cpp
 src/slic3r/GUI/Shortcuts.cpp
 src/libslic3r/CAD/CadDocument.cpp

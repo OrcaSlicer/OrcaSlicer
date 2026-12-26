@@ -42,7 +42,7 @@ sketch_insert_svg, an art feature of one 100 mm2 region at the position, which s
 sketch as four lines. scale_artwork runs the Feature tree's Scale artwork on the art twice: Confirm keeps one undo
 step, Cancel none, as Edit on the row does.
 surface_revolve_flip selects a sketch's loop with design_select, opens the Surface Revolve card with
-surface_revolve {}, ticks its Flip and confirms: the feature keeps the Flip.
+surface_revolve {}, ticks its Flip and confirms: the sketch's one centerline is the axis, and the feature keeps the Flip.
 The refs rungs work on a block whose top edge is filleted and which is then shelled, renumbering its edges.
 feature_edit_refs re-points the Fillet with feature_edit's refs at an edge read with body_describe {before}: the Fillet
 rounds it, in one undo step that undo takes back, and ids read at a generation the edit rebuilt are refused (stale_ids).
@@ -772,6 +772,9 @@ def rung_surface_revolve_flip():
     gui.new_design()
     gui.cad("sketch_create", plane="XZ")
     gui.cad("sketch_draw", type="rectangle_2_point", p0=[10, 0], p1=[14, 20])
+    # The card's Confirm waits for an axis; the sketch's only centerline is taken as one.
+    gui.cad("sketch_draw", type="line", p0=[0, 0], p1=[0, 20], construction=True)
+    centerline = [e["index"] for e in gui.sketch()["entities"] if e["construction"]]
     sketch = gui.cad("sketch_finish")["sketch_index"]
     # Its menu item takes a picked loop, and the card revolves the sketch the loop is of.
     gui.cad("design_select", sketch=sketch, loop=0)
@@ -787,8 +790,10 @@ def rung_surface_revolve_flip():
     added = [f for f in gui.cad("design_describe")["features"] if f["type"] == "SurfaceRevolve"]
     if not gui.check("surface_revolve_flip: Confirm adds a Surface Revolve", len(added) == 1, added):
         return
-    params = gui.cad("feature_describe", feature=added[0]["index"])["params"]
-    gui.check("surface_revolve_flip: the feature keeps Flip", params.get("flip") is True, params)
+    card = gui.cad("feature_describe", feature=added[0]["index"])
+    gui.check("surface_revolve_flip: the feature keeps Flip", card["params"].get("flip") is True, card["params"])
+    gui.check("surface_revolve_flip: the centerline is the axis", [card["refs"].get("revolve_axis_entity")] == centerline,
+              [card["refs"], centerline])
 
 
 def view(**args):
@@ -1545,12 +1550,15 @@ def rung_confirm_refused_add():
     gui.click_mm(30, 0)
     gui.check("confirm_refused_add: a click on the sketch's loop lets go of the face", selection() == "sk_loop", selection())
     count, depth = features(), undo_depth()
-    gui.confirm()
-    gui.check("confirm_refused_add: the card's Confirm, refused by its add, takes no undo step and adds nothing",
-              undo_depth() == depth and features() == count, [depth, undo_depth(), count, features()])
+    try:   # with no face picked the card's Confirm is off, and a press on a disabled item is refused
+        gui.confirm()
+        refusal = ""
+    except orca_mcp.McpError as e:
+        refusal = str(e)
+    gui.check("confirm_refused_add: the card's Confirm, off with no face picked, is refused as disabled, with no undo step and nothing added",
+              "disabled" in refusal and undo_depth() == depth and features() == count, [refusal, depth, undo_depth(), count, features()])
     kept = card_open()
-    gui.check("confirm_refused_add: the Thicken card stays open, saying why",
-              kept and status_says("Pick a solid face to thicken first"), kept)
+    gui.check("confirm_refused_add: the Thicken card stays open", kept, kept)
     if kept:
         gui.cancel()
 

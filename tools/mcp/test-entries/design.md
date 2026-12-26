@@ -316,7 +316,7 @@ off when an `app_state` or screenshot probe raises, or when the build is seen ne
 
 That every example `tool_describe {tool}` documents for the Design commands, which `tool_list {group: "Design"}` lists,
 and for `undo` and `redo`, still runs as written. Two checks hold the part to its inputs: `tool_list {group: "Design"}`
-lists 103 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
+lists 104 commands, and at least one example of `solid_extrude` ran. Each example runs on a fresh empty design, with `from_call` arguments filled from earlier results.
 
 Its start: before each example, what `start()` closes is closed as between parts (`checks.close_open()`), and
 `design_new` discards the rest. Two examples send bodies to the plate with `design_commit_to_plate`, which places them on
@@ -548,6 +548,48 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 
 **Strength:** Strong: the binding is shown to drive geometry, by volume.
 
+## `test_cad_design_ui`
+`test_cad_design_ui.py` · Python
+
+**Tests:** the Design tab's Feature tree and cards as a person drives them: a row dragged onto another, a rename left with Esc, rows deleted together, the history bar dragged, and a card verb while another card edits a feature.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`; each scenario `project_new`, `design_new` and its own 10 x 10 sketches 30 apart. Drag, multi-selection and the history bar are the canvas tree's: the scenario switches it on from a row's menu ("Draw the tree on the canvas") and docks it back with "Dock".
+
+**Leaves:** nothing.
+
+**Decides by:** Exits 1 when any check fails.
+- drag: the second of two rows dragged onto the first: the names are swapped, `undo_depth` up 1.
+- rename: F2, a key, Esc: the field is closed, the name and `undo_depth` as before.
+- delete: two of three rows selected (Ctrl) and deleted from the right-click menu of one of them: the third remains, `undo_depth` up 1; one `undo` brings all three back.
+- history bar: dragged above the second row: `rollback_index` 0, `undo_depth` up 1; `undo`: -1.
+- verb: a sketch extruded 10, the Extrude row's Edit, Shift+K, Confirm: the features are Sketch, Extrude, Shell and the volume is smaller.
+
+**Not checked:** drag refused by a dependency; Esc in the command box.
+
+**Strength:** Strong: history and volume are read back from the design.
+
+## `test_cad_rollback`
+`test_cad_rollback.py` · Python
+
+**Tests:** `feature_rollback`, the history bar: features after it are not built, all stay listed, it is one undo step and it survives a save.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer, `reset_switches()`, `exact_numbers`, `project_new`, `design_new`; features 0 sketch (a 20 x 20 rectangle centred at sketch (0, 0) on XY), 1 extrude 10, 2 `solid_hole` of diameter 5, through, at the middle of the plate.
+
+**Leaves:** `rollback.3mf` in a temporary folder.
+
+**Decides by:** Exits 1 when any check fails. Volume ± 1e-3. `design_describe` reports the bar as `rollback_index`.
+- Fixture: volume 3803.6505 (4000 - pi 6.25 10), `rollback_index` -1.
+- `feature: 1`: reply rollback_index 1, changed true; volume 4000, `design_describe` lists 3 features, `undo_depth` up 1. Again `feature: 1`: changed false, `undo_depth` unchanged. `feature: 0`: no body, 3 features.
+- `undo` (history design) puts the bar back at 1 (volume 4000), another at -1 (3803.6505); `redo` twice goes to 1 and to 0. `feature: -1`: 3803.6505. `feature: 2`, the last feature: `rollback_index` -1.
+- file: `feature: 1`, save, `project_new`, open: volume 4000, 3 features, `rollback_index` 1; `feature: -1`: 3803.6505.
+- Refused with error code `invalid_argument`: `feature: 3` ("feature out of range"), `feature: -2` (refused by the schema's minimum, any words); volume, features and `undo_depth` as before.
+
+- rebuild fails: bar at 1, a 16 x 16 sketch cut 10 through the plate (the features are added at the bar), bar at 1 and `undo`: `feature: -1` is refused (`invalid_argument`, "hole removed no material"); bar, volume, `undo_depth` and `redo_depth` as before.
+
+**Not checked:** a rebuild that fails part way for another reason than a feature with nothing left to work on.
+
+**Strength:** Strong.
+
 ## `test_cad_edit_in_place`
 `test_cad_edit_in_place.py` · Python
 
@@ -710,7 +752,8 @@ named after the rung, runs `recover()` and goes on to the next rung.
   outline and a click on the line, rounded to a whole pixel, can land just outside the block. They require the
   exact edge or face id (`plane_face`, `plane_face_body`), the Hole's plane normal and origin to 1e-6 and
   `hole_x`/`hole_y` 0; clicks on a hidden body leave `selection` `none`.
-  surface_revolve_flip: the Flip toggle reads `checked` and the one SurfaceRevolve has `flip` true.
+  surface_revolve_flip: the Flip toggle reads `checked` and the one SurfaceRevolve has `flip` true and the sketch's
+  only centerline as its `revolve_axis_entity`.
 - design_view: the `design` block of `view_set`'s reply (section `on`/`z`/`keep` exactly, `z` at the body's
   middle to 1e-6, each of four switches true then false); refusal texts; the section stays off after refused
   calls; `sketch_normal` looks along the XZ normal (cosine ≥ 0.999).

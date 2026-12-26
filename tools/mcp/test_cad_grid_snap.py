@@ -56,7 +56,7 @@ def rung_refused():
     before = gui.cad("sketch_set_grid_snap", enabled=True, step=2)
     test = checks.Checks()
     for name, args, words in [
-            ("no enabled", {}, "needs 'enabled'"),
+            ("no enabled", {"silent": True}, "needs 'enabled'"),
             ("enabled given as text", {"enabled": "yes"}, "needs 'enabled'"),
             ("a step of 0", {"enabled": True, "step": 0}, "step"),
             ("a negative step", {"enabled": True, "step": -1}, "step")]:

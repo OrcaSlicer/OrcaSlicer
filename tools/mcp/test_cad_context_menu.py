@@ -1052,6 +1052,43 @@ DRIVEN = {
 }
 
 
+CONSTRAINT_VERBS = [   # the Constraints submenu of the Reference row: one item per constraint of the Constrain bar
+    "sketch_constrain_horizontal", "sketch_constrain_vertical", "sketch_constrain_parallel",
+    "sketch_constrain_perpendicular", "sketch_constrain_coincident", "sketch_constrain_equal_length",
+    "sketch_constrain_equal_radius", "sketch_constrain_collinear", "sketch_constrain_concentric",
+    "sketch_constrain_tangent", "sketch_constrain_midpoint", "sketch_constrain_symmetric",
+    "sketch_constrain_symmetric_about_y", "sketch_constrain_symmetric_about_x", "sketch_constrain_angle",
+    "sketch_constrain_radius", "sketch_constrain_diameter", "sketch_constrain_fix",
+    "sketch_constrain_distance_x", "sketch_constrain_distance_y", "sketch_show_dimension_names"]
+
+
+def rung_constraints():
+    """The Constraints submenu: every item runs from the right-click menu on a picked line.
+
+    The menu lists a constraint for every selection, and the app refuses the ones that selection cannot take, saying
+    why; so what is checked is that each item is in the menu and runs (the menu reports it ran), that the app is not
+    left in a dialog, and that the sketch still has its line. Which constraint each selection takes is
+    test_cad_sketching's relations rung."""
+    gui.enter_sketch("l")
+    x0, x1, y0, y1, cx, cy = safe_box()
+    W, H = x1 - x0, y1 - y0
+    line = draw_line_at(x0 + W * 0.2, cy, x0 + W * 0.5, cy + H * 0.1, 40)
+    gui.canvas_keys("Escape")
+    ids = {v["id"] for v in gui.verbs()}
+    listed = [v for v in CONSTRAINT_VERBS if v in ids]
+    gui.check("constraints: the table has all the constraint verbs", len(listed) == len(CONSTRAINT_VERBS),
+              f"not in the table: {[v for v in CONSTRAINT_VERBS if v not in ids]}")
+    for verb in listed:
+        o = gui.offer(*mid(line))
+        choose(o, *mid(line), verb)
+        gui.keep_as_drawn()
+        gui.canvas_keys("Escape")
+        DRIVEN.add(verb)
+    gui.check("constraints: the line is still there after every item ran", len(ents("line")) >= 1,
+              f"{len(ents('line'))} lines")
+    gui.cancel_and_clear()
+
+
 def rung_coverage():
     """O8: every sketch verb with no key is driven from the menu, checked against the table.
 
@@ -1074,7 +1111,7 @@ def rung_coverage():
 RUNGS = {"vocabulary": rung_vocabulary,
          "author": rung_author, "no_shortcut": rung_no_shortcut,
          "curves": rung_curves, "label": rung_label, "transforms": rung_transforms,
-         "art": rung_art, "coverage": rung_coverage}
+         "art": rung_art, "constraints": rung_constraints, "coverage": rung_coverage}
 
 
 def main():
