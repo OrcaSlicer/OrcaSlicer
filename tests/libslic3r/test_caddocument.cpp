@@ -12194,3 +12194,41 @@ TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule 
     CHECK(doc.repeats_of(h2) == std::vector<int>{h1});
     CHECK(doc.repeats_of(h3).empty());
 }
+
+// A sketch on a face has its normal pointing out of the body, so a cut has to start flipped or it removes nothing.
+TEST_CASE("A cut from a sketch on a face starts into the material", "[CadDocument]")
+{
+    CadDocument doc;
+    const int base = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 10, "Sketch");
+    doc.add_extrude(base, 20.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+    const double solid = doc.body_mass_properties(0).volume;
+
+    auto cut_on = [&](double z, double nz) {
+        SketchPlane pl = SketchPlane::XY();
+        pl.origin = Vec3d(0.0, 0.0, z);
+        pl.normal = Vec3d(0.0, 0.0, nz);
+        const int sk = doc.add_sketch(SketchShape::Rectangle, pl, 5, 5, 10, "Tool");
+        CadFeature c;
+        c.type = CadFeatureType::Extrude; c.sketch_ref = sk; c.distance = 2.0; c.mode = BooleanMode::Cut;
+        return c;
+    };
+
+    SECTION("on the top face: flipped, and it removes the pocket") {
+        CadFeature c = cut_on(20.0, 1.0);
+        TriangleMesh mesh; std::string err;
+        CHECK_FALSE(doc.preview(c, mesh, err)); // unflipped, it cuts air
+        c.flip = doc.default_cut_flip(c);
+        CHECK(c.flip);
+        const int e = doc.add_extrude(c.sketch_ref, c.distance, false, BooleanMode::Cut, "Cut");
+        doc.features[e].flip = c.flip;
+        REQUIRE(doc.recompute());
+        CHECK_THAT(doc.body_mass_properties(0).volume, Catch::Matchers::WithinRel(solid - 50.0, 1e-6));
+    }
+    SECTION("a plane that already points into the body is not flipped") {
+        CHECK_FALSE(doc.default_cut_flip(cut_on(20.0, -1.0)));
+    }
+    SECTION("a plane under the body cuts upwards as before") {
+        CHECK_FALSE(doc.default_cut_flip(cut_on(0.0, 1.0)));
+    }
+}
