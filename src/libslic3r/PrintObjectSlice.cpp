@@ -10,6 +10,8 @@
 #include <memory>
 #include <math.h>
 #include <cmath>
+#include <array>
+#include <cfloat>
 #include <iterator>
 #include <tbb/parallel_for.h>
 #include <vector>
@@ -23,6 +25,7 @@
 #include "Flow.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
+#include "TeardropHoles.hpp"
 #include "Model.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "ObjectID.hpp"
@@ -1458,6 +1461,7 @@ void PrintObject::slice_volumes()
     m_print->throw_if_canceled();
 
     this->apply_conical_overhang();
+    this->apply_teardrop_holes();
 
     // Painting splits its regions from the uncompensated slices, so XY size compensation is
     // dropped where painting applies.
@@ -1756,6 +1760,343 @@ void PrintObject::apply_conical_overhang() {
         }
         //layer->export_region_slices_to_svg_debug("layer_after_conical_overhang");
     }
+}
+
+// Orca: Teardrop holes. Carve a pointed roof above horizontal holes so their top prints without support and the bore
+// keeps its full shape.
+//
+// The holes are found in 3D (TeardropHoles.cpp): straight holes, whose walls all stand square to one axis and face
+// into the hole, in the object's parts, and the straight cutting volumes of its negative volumes. Round holes and
+// holes of other shapes (a slot, a D, an oval) alike. A hole gets a roof when it is at most the max diameter wide
+// across its axis, its top is closed (a groove, open along its side, only with teardrop_holes_grooves; a flat top only
+// with teardrop_holes_flat_tops) and its top is flatter than the angle allows (tilted less than 90° - angle).
+// Anything else is no straight hole and is left alone: windows, recesses, counterbores of vertical holes, fillets,
+// spherical cavities.
+//
+// Per hole, a prism along its axis bounds the carve: its cross-section closed upwards to a tip at the angle, along
+// the stretches of the axis where the part covers the top of the hole (not past a face, nor into a window it
+// crosses). Inside it, the roof is built bottom-up, a mirror of apply_conical_overhang(): the gap in the layer below,
+// shrunk by tan(angle) * layer height away from its material, is removed from the layer above. So the carve starts
+// where the hole closes faster than the angle allows and ends in the tip, at any tilt and for any facets.
+//
+//   layer i+1   ####\  /####    carve(i+1) = shrink(gap(i), dx) ∩ material(i+1) ∩ prism(i+1)
+//   layer i     ###\ ..  /###   dx         = tan(angle) * layer height
+//   layer i-1   ##(  ....  )##
+//
+// teardrop_holes_min_top_thickness of material is kept between the carve and any empty space on top of material (a
+// top surface, a step's floor, another hole), in every direction: the tip is cut flat there. Space beside a face the
+// hole leaves through does not count.
+void PrintObject::apply_teardrop_holes()
+{
+    if (m_layers.size() < 2)
+        return;
+    bool enabled_anywhere = false;
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id)
+        enabled_anywhere |= this->printing_region(region_id).config().teardrop_holes.value;
+    if (!enabled_anywhere)
+        return;
+    BOOST_LOG_TRIVIAL(info) << "Teardrop holes...";
+
+    const double angle        = std::clamp(m_config.teardrop_holes_angle.value, 1., 89.);
+    const double tan_angle    = std::tan(angle * PI / 180.);
+    const double sin_angle    = std::sin(angle * PI / 180.);
+    const double max_diameter = m_config.teardrop_holes_max_diameter.value;
+    const double min_top      = m_config.teardrop_holes_min_top_thickness.value;
+    const bool   grooves      = m_config.teardrop_holes_grooves.value;
+    const bool   flat_tops    = m_config.teardrop_holes_flat_tops.value;
+    const float  touch        = float(scale_(0.01)); // "touching" tolerance
+    const size_t num_layers   = m_layers.size();
+
+    //--- the straight holes that get a roof ---
+    // At most the max diameter wide across the axis ("up to and including", despite facets and rounding); with a flat
+    // top only with flat tops on. The roof's sides stand at phi from up, sin(phi) = sin(angle) / cos(tilt) for a hole
+    // tilted by `tilt`; from a tilt of 90° - angle its top is steep enough already.
+    struct Roof { StraightHole hole; double sin_phi; };
+    std::vector<Roof> roofs;
+    const Transform3d trafo = this->trafo_sliced();
+    for (const ModelVolume *volume : this->model_object()->volumes) {
+        if (!volume->is_model_part() && !volume->is_negative_volume())
+            continue;
+        for (StraightHole &hole : find_straight_holes(volume->mesh().its, trafo * volume->get_matrix(), volume->is_model_part(), max_diameter + 0.1)) {
+            const double cos_tilt = std::sqrt(std::max(0., 1. - sqr(hole.axis.z())));
+            if (hole.width() <= max_diameter + 0.05 && (flat_tops || !hole.flat_top) && sin_angle < cos_tilt)
+                roofs.push_back({std::move(hole), sin_angle / cos_tilt});
+        }
+    }
+    if (roofs.empty())
+        return;
+    m_print->throw_if_canceled();
+
+    // Slices before carving.
+    std::vector<ExPolygons> original(num_layers);
+    std::vector<float>      zs(num_layers);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [this, &original, &zs](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++i) {
+            original[i] = m_layers[i]->merged(0.f);
+            zs[i]       = float(m_layers[i]->slice_z);
+        }
+    });
+    double max_height = 0.;
+    for (const Layer *layer : m_layers)
+        max_height = std::max(max_height, layer->height);
+    // Whether a point lies in the part's material, in the layer sliced nearest to it.
+    auto in_material = [&](const Vec3d &p) {
+        const auto it = std::lower_bound(zs.begin(), zs.end(), float(p.z()));
+        size_t     i  = size_t(it - zs.begin());
+        if (i == num_layers || (i > 0 && p.z() - zs[i - 1] < zs[i] - p.z()))
+            --i;
+        if (std::abs(zs[i] - p.z()) > m_layers[i]->height)
+            return false;
+        const Point pt = Point::new_scale(p.x(), p.y());
+        return std::any_of(original[i].begin(), original[i].end(), [&pt](const ExPolygon &e) { return e.contains(pt); });
+    };
+    // Material of the regions that have the option off. The roof shrinks away from the material of the enabled regions
+    // only, so it ends in a vertical cut at a modifier that turns the option off, as at the part's faces.
+    bool some_disabled = false;
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id)
+        some_disabled |= !this->printing_region(region_id).config().teardrop_holes.value;
+    auto disabled_material = [some_disabled](const Layer *layer) {
+        ExPolygons out;
+        if (some_disabled)
+            for (const LayerRegion *layerm : layer->regions())
+                if (!layerm->region().config().teardrop_holes.value)
+                    append(out, to_expolygons(layerm->slices.surfaces));
+        return union_ex(out);
+    };
+    const double reach = this->model_object()->instance_bounding_box(0).size().norm() + 10.;
+    // How much of the hole's top the part encloses: the share of points just outside the upper half of its wall that
+    // lie in the part, at the best of the places along the hole; 90 % make a hole. A groove in a side face is open in
+    // its upper half; a hole cut open below (by the bed) still has its top. With grooves on, 40 % of the quarter around
+    // the top do: a groove in a face gets half a teardrop. A negative volume's cylinder is whole, also where it only
+    // cuts a groove, so this is measured on the part.
+    // Distance from the axis to the outline in a direction of the frame (convex outline round the axis).
+    auto to_outline = [](const StraightHole &hole, const Vec2d &dir) {
+        double best = 0.;
+        for (size_t k = 0; k < hole.outline.size(); ++k) {
+            const Vec2d &a = hole.outline[k], b = hole.outline[(k + 1) % hole.outline.size()] - a;
+            const double den = dir.x() * b.y() - dir.y() * b.x();
+            if (std::abs(den) < 1e-12)
+                continue;
+            const double t = (a.x() * b.y() - a.y() * b.x()) / den, u = (a.x() * dir.y() - a.y() * dir.x()) / den;
+            if (t > 0. && u >= -1e-9 && u <= 1. + 1e-9)
+                best = std::max(best, t);
+        }
+        return best;
+    };
+    roofs.erase(std::remove_if(roofs.begin(), roofs.end(), [&](const Roof &roof) {
+        const StraightHole &hole  = roof.hole;
+        const auto [up, side]     = teardrop_frame(hole.axis);
+        const double        range = grooves ? 0.25 * PI : 0.5 * PI;
+        double           best  = 0.;
+        // (places at most 0.5 mm apart, up to 40: a hole through two plates far apart is open in between)
+        const int places = std::clamp(int((hole.t1 - hole.t0) / 0.5), 5, 40);
+        for (int j = 1; j <= places; ++j) {
+            const Vec3d at     = hole.centre + (hole.t0 + (hole.t1 - hole.t0) * j / (places + 1.)) * hole.axis;
+            int         inside = 0;
+            for (int k = 0; k <= 36; ++k) {
+                const double a   = range * (2. * k / 36. - 1.);
+                const double out = to_outline(hole, Vec2d(std::sin(a), std::cos(a))) + max_height + 0.01;
+                inside += in_material(at + out * (std::cos(a) * up + std::sin(a) * side));
+            }
+            best = std::max(best, inside / 37.);
+        }
+        if (best < (grooves ? 0.4 : 0.9))
+            return true;
+        // A shallow blind hole is a dimple, like a groove (engraved lettering on a side face): closed at one end, shallower
+        // than half its width or 1 mm.
+        if (!grooves && hole.t1 - hole.t0 < std::max(0.5 * hole.width(), 1.)) {
+            const Vec3d mid = hole.centre + 0.5 * (hole.t0 + hole.t1) * hole.axis;
+            const double half = 0.5 * (hole.t1 - hole.t0) + max_height + 0.1;
+            if (in_material(mid - half * hole.axis) || in_material(mid + half * hole.axis))
+                return true;
+        }
+        return false;
+    }), roofs.end());
+    if (roofs.empty())
+        return;
+
+    //--- per hole: the prism, then the roof layer by layer ---
+    std::vector<std::vector<ExPolygons>> carves(roofs.size());
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, roofs.size()), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t r = range.begin(); r < range.end(); ++r) {
+            const StraightHole &hole = roofs[r].hole;
+            // the prism only bounds the carve, which removes no more than the overhang needs: a little room for the steps
+            // of the layers
+            const std::vector<Vec2d> roof_outline = teardrop_outline(hole, roofs[r].sin_phi, 0.25 * hole.width() / roofs[r].sin_phi + 0.3, 0.05);
+            // Where the part covers the top of the hole: per strip across the roof, the stretches of the axis where a
+            // line just above the hole's wall lies in the part. So the roof ends at the faces the hole leaves through,
+            // also where they are slanted to the axis, and where a window or recess crosses the hole. Each strip runs
+            // as far as the farther of its two edge lines, each end found to 0.01 mm.
+            const std::pair<Vec3d, Vec3d> frame_of_hole = teardrop_frame(hole.axis);
+            const Vec3d                   up = frame_of_hole.first, side = frame_of_hole.second;
+            // half a layer above the wall: the nearest slice is outside the hole there at any tilt
+            const double lift   = 0.5 * max_height + 0.01;
+            const double step   = 0.2;
+            double       left = 1e30, right = -1e30;
+            for (const Vec2d &p : hole.outline)
+                left = std::min(left, p.x()), right = std::max(right, p.x());
+            const int    strips  = std::clamp(int(std::ceil((right - left) / 0.25)), 4, 64);
+            auto         line_at = [&](double s, double above) { return Vec3d(hole.centre + s * side + (hole.top_at(s) + above) * up); };
+            // stretches inside the part along a line: [from, to] pairs
+            auto stretches = [&](const Vec3d &line) {
+                std::vector<std::pair<double, double>> out;
+                auto inside = [&](double t) { return in_material(line + t * hole.axis); };
+                auto edge   = [&](double a, double b) { // inside(a) != inside(b): the crossing between them
+                    const bool at_a = inside(a);
+                    while (std::abs(b - a) > 0.01) {
+                        const double m = 0.5 * (a + b);
+                        (inside(m) == at_a ? a : b) = m;
+                    }
+                    return 0.5 * (a + b);
+                };
+                bool   was = inside(hole.t0);
+                double from = hole.t0;
+                for (double t = hole.t0 + step;; t += step) {
+                    const double tt  = std::min(t, hole.t1);
+                    const bool   now = inside(tt);
+                    if (now != was) {
+                        const double e = edge(tt - step, tt);
+                        if (now)
+                            from = e;
+                        else
+                            out.emplace_back(from, e);
+                        was = now;
+                    }
+                    if (tt >= hole.t1)
+                        break;
+                }
+                if (was)
+                    out.emplace_back(from, hole.t1);
+                // across a short gap the hole runs on: a crossing hole or a narrow window, not past a face
+                for (size_t k = 1; k < out.size();)
+                    if (out[k].first - out[k - 1].second <= 1.5 * hole.width()) {
+                        out[k - 1].second = out[k].second;
+                        out.erase(out.begin() + k);
+                    } else
+                        ++k;
+                return out;
+            };
+            indexed_triangle_set prism;
+            for (int k = 0; k < strips; ++k) {
+                const double s0 = left + (right - left) * k / strips, s1 = left + (right - left) * (k + 1) / strips;
+                for (const double s : {s0, s1}) {
+                    // Each end where the face meets the wall: extrapolated from lines one and two lifts above it (a face
+                    // leaning back crosses them early, one leaning forward late).
+                    const auto higher = stretches(line_at(s, 2. * lift));
+                    for (auto [from, to] : stretches(line_at(s, lift))) {
+                        // each end from the stretch of the higher line nearest to it
+                        double near_from = 1e30, near_to = 1e30, f2 = from, t2 = to;
+                        for (const auto &[a, b] : higher)
+                            if (a < to && b > from) {
+                                if (std::abs(a - from) < near_from)
+                                    near_from = std::abs(a - from), f2 = a;
+                                if (std::abs(b - to) < near_to)
+                                    near_to = std::abs(b - to), t2 = b;
+                            }
+                        from = std::clamp(2. * from - f2, from - 2. * lift, from + 2. * lift);
+                        to   = std::clamp(2. * to - t2, to - 2. * lift, to + 2. * lift);
+                        its_merge(prism, extrude_outline(hole, roof_outline, from, to, k == 0 ? -1e9 : s0 - 0.01,
+                                                         k + 1 == strips ? 1e9 : s1 + 0.01)); // overlapping: no cracks
+                    }
+                }
+            }
+            if (prism.empty())
+                continue;
+            const std::vector<ExPolygons> allowed = slice_mesh_ex(prism, zs);
+            // the hole and its continuation along the axis: not empty space for the min top thickness
+            const std::vector<ExPolygons> own = slice_mesh_ex(extrude_outline(hole, teardrop_outline(hole, 1., 0., 0.05), -reach, reach), zs);
+
+            std::vector<ExPolygons> &carve = carves[r];
+            carve.assign(num_layers, ExPolygons());
+            ExPolygons carved_lower;
+            for (size_t i = 1; i < num_layers; ++i) {
+                if (allowed[i].empty() && carved_lower.empty())
+                    continue;
+                const Layer     *layer     = m_layers[i];
+                const ExPolygons gap_lower = union_ex(diff_ex(allowed[i - 1], original[i - 1]), carved_lower);
+                if (gap_lower.empty() || allowed[i].empty()) {
+                    carved_lower.clear();
+                    continue;
+                }
+                // shrink the gap below away from its material (the carve below is part of the gap). The opening drops the
+                // slivers, a few nm wide, left where the carve ends at the hole's wall: grown by dx they would close the roof.
+                const float      dx       = float(scale_(tan_angle * layer->height));
+                const ExPolygons material = opening_ex(diff_ex(diff_ex(original[i - 1], carved_lower), disabled_material(m_layers[i - 1])), touch);
+                ExPolygons       cand     = intersection_ex(diff_ex(gap_lower, offset_ex(material, dx)), intersection_ex(original[i], allowed[i]));
+                // min top thickness: away from other empty space, in every direction
+                if (!cand.empty() && min_top > 0.) {
+                    const ExPolygons before = cand;
+                    if (layer->print_z + min_top > m_layers.back()->print_z + EPSILON) {
+                        cand.clear();
+                    } else {
+                        BoundingBox zone = get_extents(cand);
+                        zone.offset(scale_(min_top + 0.1));
+                        const ExPolygons box{ExPolygon(zone.polygon())};
+                        size_t first = i;
+                        while (first > 0 && layer->slice_z - m_layers[first - 1]->slice_z < min_top)
+                            --first;
+                        for (size_t k = first; k < num_layers && !cand.empty(); ++k) {
+                            const double dz = std::abs(m_layers[k]->slice_z - layer->slice_z);
+                            if (k > i && dz >= min_top)
+                                break;
+                            // Empty space on top of material, wider than a step at the angle: a top surface, a step's
+                            // floor, the bottom of another hole. Not the space beside a face (above more space), nor
+                            // a face leaning back less than the angle (a side, not a top: the roof runs up to it).
+                            if (k == 0)
+                                continue;
+                            const ExPolygons solid    = union_ex(intersection_ex(original[k], box), intersection_ex(own[k], box));
+                            // (a face leaning back leaves a strip narrower than a step at the angle: opened away)
+                            const float      below_dx = float(scale_(tan_angle * m_layers[k]->height));
+                            const ExPolygons on_top   = opening_ex(diff_ex(intersection_ex(original[k - 1], box), solid), 0.5f * below_dx + touch);
+                            if (!on_top.empty())
+                                cand = diff_ex(cand, offset_ex(on_top, float(scale_(std::sqrt(sqr(min_top) - sqr(dz))))));
+                        }
+                        // Where the min top thickness cuts into the roof, it cuts the roof's whole width there: the tip
+                        // ends in a flat ceiling across the hole. A cut on one side only (beside a step) left the other
+                        // shoulder carved, and the layer above bridged over it.
+                        const Vec2d along(hole.axis.x(), hole.axis.y());
+                        if (const ExPolygons cut = opening_ex(diff_ex(before, cand), touch); !cut.empty() && along.norm() > 0.1) {
+                            const Vec2d a = along.normalized(), across(-a.y(), a.x());
+                            const double wide = scale_(reach);
+                            Polygons bands;
+                            for (const ExPolygon &piece : cut) {
+                                double lo = DBL_MAX, hi = -DBL_MAX;
+                                for (const Point &p : piece.contour.points)
+                                    lo = std::min(lo, a.dot(p.cast<double>())), hi = std::max(hi, a.dot(p.cast<double>()));
+                                Polygon band;
+                                for (const Vec2d c : std::array<Vec2d, 4>{Vec2d(lo * a - wide * across), Vec2d(hi * a - wide * across),
+                                                                          Vec2d(hi * a + wide * across), Vec2d(lo * a + wide * across)})
+                                    band.points.emplace_back(c.cast<coord_t>());
+                                bands.emplace_back(std::move(band));
+                            }
+                            cand = diff_ex(before, union_ex(bands));
+                        }
+                    }
+                }
+                if (!cand.empty())
+                    cand = opening_ex(diff_ex(cand, disabled_material(layer)), touch);
+                carve[i]     = cand;
+                carved_lower = std::move(cand);
+            }
+            m_print->throw_if_canceled();
+        }
+    });
+
+    //--- apply ---
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++i) {
+            ExPolygons carve;
+            for (const std::vector<ExPolygons> &c : carves)
+                if (!c.empty())
+                    append(carve, c[i]);
+            if (carve.empty())
+                continue;
+            carve = union_ex(carve);
+            for (LayerRegion *layerm : m_layers[i]->m_regions)
+                if (!layerm->slices.empty())
+                    layerm->slices.set(diff_ex(to_expolygons(layerm->slices.surfaces), carve, ApplySafetyOffset::Yes), stInternal);
+        }
+    });
 }
 
 //BBS: this function is used to offset contour and holes of expolygons seperately by different value

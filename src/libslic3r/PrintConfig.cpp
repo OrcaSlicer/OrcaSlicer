@@ -6984,6 +6984,62 @@ void PrintConfigDef::init_fff_params()
     def->min = 0.;
     def->set_default_value(new ConfigOptionFloat(0.));
 
+    def = this->add("teardrop_holes", coBool);
+    def->label = L("Teardrop holes");
+    def->category = L("Quality");
+    def->tooltip = L("Remove material above holes that run sideways through the part so that their top becomes a pointed roof "
+                     "(teardrop) that prints without support. The hole itself is kept, so it does not need to be drilled out after "
+                     "printing. Round holes and other straight holes, such as ovals, are changed where their top overhangs more "
+                     "than the maximum angle.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("teardrop_holes_angle", coFloat);
+    def->label = L("Teardrop holes - Maximum angle");
+    def->category = L("Quality");
+    def->tooltip = L("Overhang angle, measured from vertical, that the roof of a hole may have. The roof flanks are built at this "
+                     "angle. 45° gives the classic teardrop with a 90° tip.");
+    def->sidetext = u8"°";	// degrees, don't need translation
+    def->mode = comAdvanced;
+    def->min = 1.;
+    def->max = 89.;
+    def->set_default_value(new ConfigOptionFloat(45.));
+
+    def = this->add("teardrop_holes_max_diameter", coFloat);
+    def->label = L("Teardrop holes - Maximum hole diameter");
+    def->category = L("Quality");
+    def->tooltip = L("Only holes up to this width across their axis are changed. Larger openings are left to bridges or support.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->min = 0.5;
+    def->set_default_value(new ConfigOptionFloat(10.));
+
+    def = this->add("teardrop_holes_min_top_thickness", coFloat);
+    def->label = L("Teardrop holes - Minimum top thickness");
+    def->category = L("Quality");
+    def->tooltip = L("Material kept between the roof of a hole and a top surface, a step or another hole near it, in every "
+                     "direction. Where the full tip does not fit, it is cut flat.");
+    def->sidetext = L("mm");
+    def->mode = comAdvanced;
+    def->min = 0.;
+    def->set_default_value(new ConfigOptionFloat(1.));
+
+    def = this->add("teardrop_holes_flat_tops", coBool);
+    def->label = L("Teardrop holes - Include flat tops");
+    def->category = L("Quality");
+    def->tooltip = L("Also give a pointed roof to holes with a flat top, such as rectangular slots. When off, only holes with a "
+                     "curved or sloped top are changed.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("teardrop_holes_grooves", coBool);
+    def->label = L("Teardrop holes - Include grooves");
+    def->category = L("Quality");
+    def->tooltip = L("Also give a pointed roof to grooves: holes that are open to the side along their length, such as a "
+                     "half-round groove in a side face. When off, only holes closed at the top are changed.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("detect_overhang_wall", coBool);
     def->label = L("Detect overhang walls");
     def->category = L("Quality");

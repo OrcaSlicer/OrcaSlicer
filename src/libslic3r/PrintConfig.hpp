@@ -1544,6 +1544,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              wall_maximum_deviation))
     ((ConfigOptionFloat,              make_overhang_printable_angle))
     ((ConfigOptionFloat,              make_overhang_printable_hole_size))
+    ((ConfigOptionFloat,              teardrop_holes_angle))
+    ((ConfigOptionFloat,              teardrop_holes_max_diameter))
+    ((ConfigOptionFloat,              teardrop_holes_min_top_thickness))
+    ((ConfigOptionBool,               teardrop_holes_flat_tops))
+    ((ConfigOptionBool,               teardrop_holes_grooves))
     ((ConfigOptionFloat,              tree_support_branch_distance_organic))
     ((ConfigOptionPercent,            tree_support_top_rate))
     ((ConfigOptionFloat,              tree_support_branch_diameter_organic))
@@ -1773,6 +1778,7 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     // Orca
     ((ConfigOptionBool,                 make_overhang_printable))
+    ((ConfigOptionBool,                 teardrop_holes))
     ((ConfigOptionBool,                 extra_perimeters_on_overhangs))
     ((ConfigOptionBoolsNullable,        slowdown_for_curled_perimeters))
     ((ConfigOptionBool,                 hole_to_polyhole))

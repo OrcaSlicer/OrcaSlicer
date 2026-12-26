@@ -544,6 +544,8 @@ set(lisbslic3r_sources
     SurfaceMesh.hpp
     SVG.cpp
     SVG.hpp
+    TeardropHoles.cpp
+    TeardropHoles.hpp
     Technologies.hpp
     Tesselate.cpp
     Tesselate.hpp

@@ -2888,8 +2888,8 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         }
     }
 
-    if(opt_key == "make_overhang_printable"){
-        if(m_config->opt_bool("make_overhang_printable")){
+    if (opt_key == "make_overhang_printable" || opt_key == "teardrop_holes") {
+        if (m_config->opt_bool(opt_key)) {
             wxString msg_text = _(
                 L("Enabling this option will modify the model's shape. If your print requires precise dimensions or is part of an "
                   "assembly, it's important to double-check whether this change in geometry impacts the functionality of your print."));
@@ -2899,7 +2899,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             dialog.SetButtonLabel(wxID_NO, _L("Cancel"));
             if (dialog.ShowModal() == wxID_NO) {
                 DynamicPrintConfig new_conf = *m_config;
-                new_conf.set_key_value("make_overhang_printable", new ConfigOptionBool(false));
+                new_conf.set_key_value(opt_key, new ConfigOptionBool(false));
                 m_config_manipulation.apply(m_config, &new_conf);
                 wxGetApp().plater()->update();
             }
@@ -3615,6 +3615,12 @@ void TabPrint::build()
         optgroup->append_single_option_line("make_overhang_printable", "quality_settings_overhangs#make-overhang-printable");
         optgroup->append_single_option_line("make_overhang_printable_angle", "quality_settings_overhangs#maximum-angle");
         optgroup->append_single_option_line("make_overhang_printable_hole_size", "quality_settings_overhangs#hole-area");
+        optgroup->append_single_option_line("teardrop_holes", "quality_settings_overhangs#teardrop-holes");
+        optgroup->append_single_option_line("teardrop_holes_angle", "quality_settings_overhangs#teardrop-maximum-angle");
+        optgroup->append_single_option_line("teardrop_holes_max_diameter", "quality_settings_overhangs#teardrop-maximum-hole-diameter");
+        optgroup->append_single_option_line("teardrop_holes_min_top_thickness", "quality_settings_overhangs#teardrop-minimum-top-thickness");
+        optgroup->append_single_option_line("teardrop_holes_flat_tops", "quality_settings_overhangs#teardrop-flat-tops");
+        optgroup->append_single_option_line("teardrop_holes_grooves", "quality_settings_overhangs#teardrop-grooves");
         optgroup->append_single_option_line("extra_perimeters_on_overhangs", "quality_settings_overhangs#extra-perimeters-on-overhangs");
         optgroup->append_single_option_line("overhang_reverse", "quality_settings_overhangs#reverse-on-even");
         optgroup->append_single_option_line("overhang_reverse_internal_only", "quality_settings_overhangs#reverse-internal-only");

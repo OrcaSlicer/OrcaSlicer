@@ -754,6 +754,7 @@ private:
     // object id
     size_t               m_id{0};
     void apply_conical_overhang();
+    void apply_teardrop_holes();
 
  public:
     //BBS: When printing multi-material objects, this settings will make slicer to clip the overlapping object parts one by the other.
