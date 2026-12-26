@@ -877,20 +877,87 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         typedef std::vector<Component> ComponentsList;
 
+        // A 3MF typically has many unpainted triangles. Keep only the paint
+        // strings that are present, in the order the triangles are read.
+        class TrianglePaint
+        {
+        public:
+            void append(size_t triangle, const char* text)
+            {
+                if (text != nullptr && *text != '\0')
+                    m_entries.emplace_back(triangle, text);
+            }
+
+            void apply(FacetsAnnotation& facets, size_t first_triangle, size_t triangle_count) const
+            {
+                const auto find_triangle = [](const auto& entry, size_t triangle) {
+                    return entry.first < triangle;
+                };
+                const auto begin = std::lower_bound(m_entries.begin(), m_entries.end(), first_triangle, find_triangle);
+                const auto end = std::lower_bound(begin, m_entries.end(), first_triangle + triangle_count, find_triangle);
+                if (begin == end)
+                    return;
+                facets.reserve(end - begin);
+                for (auto entry = begin; entry != end; ++entry)
+                    facets.set_triangle_from_string(entry->first - first_triangle, entry->second);
+            }
+
+            void clear() { m_entries.clear(); }
+
+        private:
+            std::vector<std::pair<size_t, std::string>> m_entries;
+        };
+
         struct Geometry
         {
             std::vector<Vec3f> vertices;
             std::vector<Vec3i32> triangles;
-            std::vector<std::string> custom_supports;
-            std::vector<std::string> custom_seam;
-            std::vector<std::string> mmu_segmentation;
-            std::vector<std::string> fuzzy_skin;
+            TrianglePaint custom_supports;
+            TrianglePaint custom_seam;
+            TrianglePaint mmu_segmentation;
+            TrianglePaint fuzzy_skin;
             // One per texture displacement layer slot, indexed like `triangles` but stored only as far as the
             // slot's last painted triangle: empty when the slot has no paint, which is nearly every file.
             std::vector<std::string> texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
-            std::vector<std::string> painted_modifier;
+            TrianglePaint painted_modifier;
             // BBS
             std::vector<std::string> face_properties;
+
+            void append_triangle(const char** attributes, unsigned int num_attributes)
+            {
+                // Both writers emit unannotated triangles with exactly these three attributes.
+                if (attributes != nullptr && num_attributes == 6 &&
+                    ::strcmp(attributes[0], V1_ATTR) == 0 &&
+                    ::strcmp(attributes[2], V2_ATTR) == 0 &&
+                    ::strcmp(attributes[4], V3_ATTR) == 0) {
+                    const auto parse_index = [](const char* text) {
+                        int value = 0;
+                        boost::spirit::qi::parse(text, text + strlen(text), boost::spirit::qi::int_, value);
+                        return value;
+                    };
+                    triangles.emplace_back(parse_index(attributes[1]), parse_index(attributes[3]), parse_index(attributes[5]));
+                    face_properties.emplace_back();
+                    return;
+                }
+
+                triangles.emplace_back(
+                    bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
+                    bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),
+                    bbs_get_attribute_value_int(attributes, num_attributes, V3_ATTR));
+                const size_t triangle = triangles.size() - 1;
+                custom_supports.append(triangle, bbs_get_attribute_value_charptr(attributes, num_attributes, CUSTOM_SUPPORTS_ATTR));
+                custom_seam.append(triangle, bbs_get_attribute_value_charptr(attributes, num_attributes, CUSTOM_SEAM_ATTR));
+                mmu_segmentation.append(triangle, bbs_get_attribute_value_charptr(attributes, num_attributes, MMU_SEGMENTATION_ATTR));
+                fuzzy_skin.append(triangle, bbs_get_attribute_value_charptr(attributes, num_attributes, CUSTOM_FUZZY_SKIN_ATTR));
+                for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot)
+                    if (const char *paint = bbs_get_attribute_value_charptr(attributes, num_attributes, TEXTURE_DISPLACEMENT_ATTRS[slot])) {
+                        std::vector<std::string>& mask = texture_displacement[slot];
+                        mask.resize(triangles.size());
+                        mask.back() = paint;
+                    }
+                painted_modifier.append(triangle, bbs_get_attribute_value_charptr(attributes, num_attributes, PAINTED_MODIFIER_ATTR));
+                face_properties.push_back(bbs_get_attribute_value_string(attributes, num_attributes, FACE_PROPERTY_ATTR));
+            }
 
             bool empty() { return vertices.empty() || triangles.empty(); }
 
@@ -4067,26 +4134,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         // appends the triangle's vertices indices
         // missing values are set equal to ZERO
-        if (m_curr_object) {
-            m_curr_object->geometry.triangles.emplace_back(
-                bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
-                bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),
-                bbs_get_attribute_value_int(attributes, num_attributes, V3_ATTR));
-
-            m_curr_object->geometry.custom_supports.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SUPPORTS_ATTR));
-            m_curr_object->geometry.custom_seam.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SEAM_ATTR));
-            m_curr_object->geometry.mmu_segmentation.push_back(bbs_get_attribute_value_string(attributes, num_attributes, MMU_SEGMENTATION_ATTR));
-            m_curr_object->geometry.fuzzy_skin.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_FUZZY_SKIN_ATTR));
-            for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot)
-                if (const char *paint = bbs_get_attribute_value_charptr(attributes, num_attributes, TEXTURE_DISPLACEMENT_ATTRS[slot])) {
-                    std::vector<std::string> &mask = m_curr_object->geometry.texture_displacement[slot];
-                    mask.resize(m_curr_object->geometry.triangles.size());
-                    mask.back() = paint;
-                }
-            m_curr_object->geometry.painted_modifier.push_back(bbs_get_attribute_value_string(attributes, num_attributes, PAINTED_MODIFIER_ATTR));
-            // BBS
-            m_curr_object->geometry.face_properties.push_back(bbs_get_attribute_value_string(attributes, num_attributes, FACE_PROPERTY_ATTR));
-        }
+        if (m_curr_object)
+            m_curr_object->geometry.append_triangle(attributes, num_attributes);
         return true;
     }
 
@@ -5429,27 +5478,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             // recreate custom supports, seam and mmu segmentation from previously loaded attribute
             {
-                volume->supported_facets.reserve(triangles_count);
-                volume->seam_facets.reserve(triangles_count);
-                volume->mmu_segmentation_facets.reserve(triangles_count);
-                volume->fuzzy_skin_facets.reserve(triangles_count);
-                volume->painted_modifier_facets.reserve(triangles_count);
-                for (size_t i=0; i<triangles_count; ++i) {
-                    assert(i < sub_object->geometry.custom_supports.size());
-                    assert(i < sub_object->geometry.custom_seam.size());
-                    assert(i < sub_object->geometry.mmu_segmentation.size());
-                    assert(i < sub_object->geometry.fuzzy_skin.size());
-                    if (! sub_object->geometry.custom_supports[i].empty())
-                        volume->supported_facets.set_triangle_from_string(i, sub_object->geometry.custom_supports[i]);
-                    if (! sub_object->geometry.custom_seam[i].empty())
-                        volume->seam_facets.set_triangle_from_string(i, sub_object->geometry.custom_seam[i]);
-                    if (! sub_object->geometry.mmu_segmentation[i].empty())
-                        volume->mmu_segmentation_facets.set_triangle_from_string(i, sub_object->geometry.mmu_segmentation[i]);
-                    if (!sub_object->geometry.fuzzy_skin[i].empty())
-                        volume->fuzzy_skin_facets.set_triangle_from_string(i, sub_object->geometry.fuzzy_skin[i]);
-                    if (!sub_object->geometry.painted_modifier[i].empty())
-                        volume->painted_modifier_facets.set_triangle_from_string(i, sub_object->geometry.painted_modifier[i]);
-                }
+                sub_object->geometry.custom_supports.apply(volume->supported_facets, 0, triangles_count);
+                sub_object->geometry.custom_seam.apply(volume->seam_facets, 0, triangles_count);
+                sub_object->geometry.mmu_segmentation.apply(volume->mmu_segmentation_facets, 0, triangles_count);
+                sub_object->geometry.fuzzy_skin.apply(volume->fuzzy_skin_facets, 0, triangles_count);
+                sub_object->geometry.painted_modifier.apply(volume->painted_modifier_facets, 0, triangles_count);
                 volume->supported_facets.shrink_to_fit();
                 volume->seam_facets.shrink_to_fit();
                 volume->mmu_segmentation_facets.shrink_to_fit();
@@ -5656,21 +5689,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             volume->calculate_convex_hull();
 
             // recreate custom supports, seam and mmu segmentation from previously loaded attribute
-            volume->supported_facets.reserve(triangles_count);
-            volume->seam_facets.reserve(triangles_count);
-            volume->mmu_segmentation_facets.reserve(triangles_count);
-            for (size_t i=0; i<triangles_count; ++i) {
-                size_t index = volume_data.first_triangle_id + i;
-                assert(index < geometry.custom_supports.size());
-                assert(index < geometry.custom_seam.size());
-                assert(index < geometry.mmu_segmentation.size());
-                if (! geometry.custom_supports[index].empty())
-                    volume->supported_facets.set_triangle_from_string(i, geometry.custom_supports[index]);
-                if (! geometry.custom_seam[index].empty())
-                    volume->seam_facets.set_triangle_from_string(i, geometry.custom_seam[index]);
-                if (! geometry.mmu_segmentation[index].empty())
-                    volume->mmu_segmentation_facets.set_triangle_from_string(i, geometry.mmu_segmentation[index]);
-            }
+            geometry.custom_supports.apply(volume->supported_facets, volume_data.first_triangle_id, triangles_count);
+            geometry.custom_seam.apply(volume->seam_facets, volume_data.first_triangle_id, triangles_count);
+            geometry.mmu_segmentation.apply(volume->mmu_segmentation_facets, volume_data.first_triangle_id, triangles_count);
             volume->supported_facets.shrink_to_fit();
             volume->seam_facets.shrink_to_fit();
             volume->mmu_segmentation_facets.shrink_to_fit();
@@ -5990,26 +6011,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         // appends the triangle's vertices indices
         // missing values are set equal to ZERO
-        if (current_object) {
-            current_object->geometry.triangles.emplace_back(
-                bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
-                bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),
-                bbs_get_attribute_value_int(attributes, num_attributes, V3_ATTR));
-
-            current_object->geometry.custom_supports.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SUPPORTS_ATTR));
-            current_object->geometry.custom_seam.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SEAM_ATTR));
-            current_object->geometry.mmu_segmentation.push_back(bbs_get_attribute_value_string(attributes, num_attributes, MMU_SEGMENTATION_ATTR));
-            current_object->geometry.fuzzy_skin.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_FUZZY_SKIN_ATTR));
-            for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot)
-                if (const char *paint = bbs_get_attribute_value_charptr(attributes, num_attributes, TEXTURE_DISPLACEMENT_ATTRS[slot])) {
-                    std::vector<std::string> &mask = current_object->geometry.texture_displacement[slot];
-                    mask.resize(current_object->geometry.triangles.size());
-                    mask.back() = paint;
-                }
-            current_object->geometry.painted_modifier.push_back(bbs_get_attribute_value_string(attributes, num_attributes, PAINTED_MODIFIER_ATTR));
-            // BBS
-            current_object->geometry.face_properties.push_back(bbs_get_attribute_value_string(attributes, num_attributes, FACE_PROPERTY_ATTR));
-        }
+        if (current_object)
+            current_object->geometry.append_triangle(attributes, num_attributes);
         return true;
     }
 
