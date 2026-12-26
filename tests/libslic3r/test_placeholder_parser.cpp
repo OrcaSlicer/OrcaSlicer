@@ -220,6 +220,31 @@ SCENARIO("Placeholder parser variables", "[PlaceholderParser]") {
         REQUIRE(parser.process("{local mybool = enable_pressure_advance}{mybool = (false, false)}{mybool = enable_pressure_advance}{mybool[0]}", 0, &config, nullptr, nullptr) == "true");
     }
 
+    SECTION("join() preserves string elements and their order") {
+        REQUIRE(parser.process("{local values = (\"\", \"PLA\", \"PETG\", \"PLA\", \"\")}{join(values, \";\")}") == ";PLA;PETG;PLA;");
+        REQUIRE(parser.process("{local values = (\"a\", \"b\")}{join(values, \"\")}") == "ab");
+        REQUIRE(parser.process("{local values = (\"a\")}{join(values, \",\")}") == "a");
+        REQUIRE(parser.process("{local values = (0); values = ()}{join(values, \",\")}") == "");
+    }
+    SECTION("join() formats numeric and boolean elements like indexed placeholders") {
+        REQUIRE(parser.process("{local values = (0, 2, 5)}{join(values, \",\")}") == "0,2,5");
+        REQUIRE(parser.process("{local values = (1.25, 2.5)}{join(values, \"/\")}") == "1.25/2.5");
+        REQUIRE(parser.process("{local values = (true, false, true)}{join(values, \",\")}") == "true,false,true");
+    }
+    SECTION("join() reads configuration vectors and accepts a string expression") {
+        REQUIRE(parser.process("{join(nozzle_temperature, \",\" + \" \")}", 0, &config, nullptr, nullptr) == "357, 359, 363, 378");
+        REQUIRE(parser.process("{join(nozzle_temperature, \",\")}", 2, &config, nullptr, nullptr) == "357,359,363,378");
+    }
+    SECTION("join() rejects scalar and indexed arguments and non-string separators") {
+        REQUIRE_THROWS(parser.process("{local value = 2}{join(value, \",\")}"));
+        REQUIRE_THROWS(parser.process("{local values = (1, 2)}{join(values[0], \",\")}"));
+        REQUIRE_THROWS(parser.process("{local values = (1, 2)}{join(values, 3)}"));
+    }
+    SECTION("join() is skipped in inactive branches and preserves existing variable names") {
+        REQUIRE(parser.process("{if false}{join(missing, \",\")}{endif}done") == "done");
+        REQUIRE(parser.process("{local join = 3}{join}{local values = (1, 2)}{join(values, \",\")}") == "31,2");
+    }
+
     SECTION("size() of a non-empty vector returns the right size") { REQUIRE(parser.process("{local myint = (0, 1, 2, 3)}{size(myint)}", 0, nullptr, nullptr, nullptr) == "4"); }
     SECTION("size() of a an empty vector returns the right size") { REQUIRE(parser.process("{local myint = (0);myint=();size(myint)}", 0, nullptr, nullptr, nullptr) == "0"); }
     SECTION("empty() of a non-empty vector returns false") { REQUIRE(parser.process("{local myint = (0, 1, 2, 3)}{empty(myint)}", 0, nullptr, nullptr, nullptr) == "false"); }
