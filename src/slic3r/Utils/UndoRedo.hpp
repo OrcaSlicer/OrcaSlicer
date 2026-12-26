@@ -124,6 +124,8 @@ public:
 	~Stack();
 
 	void clear();
+	// Exchange the histories, for a project that is set aside and brought back later.
+	void swap(Stack &other) noexcept { std::swap(pimpl, other.pimpl); }
 	bool empty() const;
 
 	// Set maximum memory threshold. If the threshold is exceeded, least recently used snapshots are released.

@@ -940,6 +940,30 @@ public:
     //reset partplate to init states
     void reinit();
 
+    // The plates of a project with their slices, owned while the project is set aside.
+    struct PlateSet
+    {
+        std::vector<PartPlate*>              plates;
+        std::map<ObjectID, CustomGCode::Info> custom_gcodes;
+        std::map<int, PrintBase*>            prints;
+        std::map<int, GCodeResult*>          results;
+        std::set<std::pair<int, int>>        unprintable;
+        std::set<std::pair<int, int>>        unprintable_outside;
+        int                                  cols{1};
+        int                                  current{0};
+        int                                  print_index{0};
+
+        PlateSet() = default;
+        PlateSet(const PlateSet&) = delete;
+        PlateSet& operator=(const PlateSet&) = delete;
+        ~PlateSet();
+    };
+    // Hands the plates over and starts again with one empty plate.
+    std::unique_ptr<PlateSet> take_plates();
+    // Replaces the plates. Both leave the slicing process pointing at a deleted Print: call
+    // update_slice_context_to_current_plate() next.
+    void put_plates(PlateSet& set);
+
     //get the plate stride
     double plate_stride_x();
     double plate_stride_y();

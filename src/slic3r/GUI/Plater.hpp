@@ -1308,6 +1308,26 @@ public:
 
     bool is_loading_project() const { return m_loading_project; }
 
+    // The open projects. One is shown, the others are kept in memory with their slices and undo history.
+    struct ProjectTab
+    {
+        wxString name;
+        wxString printer;
+        bool     dirty{false};
+    };
+    std::vector<ProjectTab> project_tabs() const;
+    int                     active_project_tab() const;
+    // All of them return false, having told the user why, when the shown project cannot be left now.
+    bool                    select_project_tab(int index);
+    bool                    new_project_tab();
+    bool                    close_project_tab(int index);
+    // Changes the name shown and used for exports, not the project file. An empty name brings the file's back.
+    void                    rename_project_tab(int index, const wxString& name);
+    // Asks about the unsaved changes of every open project. False if the user cancelled.
+    bool                    confirm_close_all_projects(const std::function<bool(bool)>& second_check);
+    // Frees the projects that are not shown, without asking.
+    void                    discard_other_projects();
+
     void mark_plate_toolbar_image_dirty();
     bool is_plate_toolbar_image_dirty() const;
     void clear_plate_toolbar_image_dirty();

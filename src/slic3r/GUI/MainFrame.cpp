@@ -10,6 +10,7 @@
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/filehistory.h>
 #include "slic3r/GUI/BBLTopbar.hpp"
+#include "slic3r/GUI/ProjectTabBar.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include <boost/lexical_cast.hpp>
 #include <optional>
@@ -663,6 +664,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 #endif // __WINDOWS__
 
 
+    if (wxGetApp().is_editor()) {
+        m_project_tabs = new ProjectTabBar(this, m_plater);
+        sizer->Add(m_project_tabs, 0, wxEXPAND);
+    }
     sizer->Add(m_main_sizer, 1, wxEXPAND);
     SetSizerAndFit(sizer);
     // initialize layout from config
@@ -731,8 +736,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         }
 
         // BBS: close save project
-        int result;
-        if (event.CanVeto() && ((result = m_plater->close_with_confirm(check)) == wxID_CANCEL)) {
+        if (event.CanVeto() && !m_plater->confirm_close_all_projects(check)) {
             event.Veto();
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< "cancelled by close_with_confirm selection";
             return;
@@ -769,6 +773,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // shutdown() ends an open name editor, which then reads its row; reset() deletes the rows.
         if (ObjectList* obj_list = wxGetApp().obj_list())
             obj_list->cancel_item_editing();
+        m_plater->discard_other_projects();
         m_plater->reset();
         this->shutdown();
         // propagate event
@@ -1512,6 +1517,12 @@ void MainFrame::update_filament_tab_ui()
     wxGetApp().get_tab(Preset::Type::TYPE_FILAMENT)->reload_config();
     wxGetApp().get_tab(Preset::Type::TYPE_FILAMENT)->update_dirty();
     wxGetApp().get_tab(Preset::Type::TYPE_FILAMENT)->update_tab_ui();
+}
+
+void MainFrame::update_project_tabs()
+{
+    if (m_project_tabs != nullptr)
+        m_project_tabs->update();
 }
 
 void MainFrame::update_title()
@@ -2900,6 +2911,9 @@ void MainFrame::on_dpi_changed(const wxRect& suggested_rect)
     m_filament_group_btn->Rescale(); // ORCA
     m_print_option_btn->Rescale();
 
+    if (m_project_tabs != nullptr)
+        m_project_tabs->msw_rescale();
+
     // update Plater
     wxGetApp().plater()->msw_rescale();
 
@@ -2974,6 +2988,9 @@ void MainFrame::on_sys_color_changed()
     // BBS
     m_tabpanel->Rescale();
     m_param_panel->msw_rescale();
+
+    if (m_project_tabs != nullptr)
+        m_project_tabs->Refresh();
 
     // update Plater
     wxGetApp().plater()->sys_color_changed();

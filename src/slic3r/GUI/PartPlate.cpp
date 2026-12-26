@@ -8232,6 +8232,57 @@ void PartPlateList::update_logo_texture_filename(const std::string &texture_file
 
 /*slice related functions*/
 //update current slice context into backgroud slicing process
+PartPlateList::PlateSet::~PlateSet()
+{
+	// As in PartPlateList::clear(): a plate uses its print while it is deleted.
+	for (PartPlate* plate : plates)
+		delete plate;
+	for (auto& [index, print] : prints)
+		delete print;
+	for (auto& [index, result] : results)
+		delete result;
+}
+
+std::unique_ptr<PartPlateList::PlateSet> PartPlateList::take_plates()
+{
+	auto set = std::make_unique<PlateSet>();
+	set->plates.swap(m_plate_list);
+	set->custom_gcodes.swap(m_custom_gcodes_by_plate_id);
+	set->prints.swap(m_print_list);
+	set->results.swap(m_gcode_result_list);
+	set->unprintable.swap(unprintable_plate.obj_to_instance_set);
+	set->unprintable_outside.swap(unprintable_plate.instance_outside_set);
+	set->cols        = m_plate_cols;
+	set->current     = m_current_plate;
+	set->print_index = m_print_index;
+	reinit();
+	return set;
+}
+
+void PartPlateList::put_plates(PlateSet& set)
+{
+	assert(!set.plates.empty());
+	clear(true, true);
+	m_plate_list.swap(set.plates);
+	m_custom_gcodes_by_plate_id.swap(set.custom_gcodes);
+	m_print_list.swap(set.prints);
+	m_gcode_result_list.swap(set.results);
+	unprintable_plate.obj_to_instance_set.swap(set.unprintable);
+	unprintable_plate.instance_outside_set.swap(set.unprintable_outside);
+	m_plate_count   = int(m_plate_list.size());
+	m_plate_cols    = set.cols;
+	m_current_plate = set.current;
+	m_print_index   = set.print_index;
+	unprintable_plate.set_index(m_plate_count);
+	Vec3d unprintable_origin = compute_origin_for_unprintable();
+	unprintable_plate.set_pos_and_size(unprintable_origin, m_plate_width, m_plate_depth, m_plate_height, false);
+	calc_bounding_boxes();
+	if (m_plater != nullptr) {
+		Vec2d pos = compute_shape_position(m_current_plate, m_plate_cols);
+		m_plater->set_bed_position(pos);
+	}
+}
+
 void PartPlateList::update_slice_context_to_current_plate(BackgroundSlicingProcess& process)
 {
 	PartPlate* current_plate;

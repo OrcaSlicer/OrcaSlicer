@@ -6371,6 +6371,56 @@ std::optional<PresetBundle::Selection> PresetBundle::selection() const
     return selection;
 }
 
+PresetBundle::ProjectState PresetBundle::project_state() const
+{
+    auto capture = [](const PresetCollection &presets) {
+        ProjectState::Collection out;
+        out.selected = presets.get_selected_preset_name();
+        out.edited   = presets.get_edited_preset().config;
+        out.saved    = presets.m_saved_preset.config;
+        std::copy_if(presets.m_presets.begin(), presets.m_presets.end(), std::back_inserter(out.embedded),
+                     [](const Preset &preset) { return preset.is_project_embedded; });
+        return out;
+    };
+    return {capture(this->prints), capture(this->filaments), capture(this->printers),
+            this->filament_presets, this->project_config, this->extruder_ams_counts};
+}
+
+void PresetBundle::restore_project_state(const ProjectState &state)
+{
+    auto show = [](PresetCollection &presets, const std::string &name) {
+        // select_preset_by_name() passes over a hidden preset.
+        if (Preset *preset = presets.find_preset(name))
+            preset->is_visible = true;
+    };
+    auto restore = [&show](PresetCollection &presets, const ProjectState::Collection &saved) {
+        presets.reset_project_embedded_presets();
+        presets.lock();
+        presets.m_presets.insert(presets.m_presets.end(), saved.embedded.begin(), saved.embedded.end());
+        presets.sort_presets();
+        presets.unlock();
+        show(presets, saved.selected);
+        presets.select_preset_by_name(saved.selected, true);
+        // The preset may have been deleted or renamed meanwhile. Its settings do not belong to the one selected instead.
+        if (presets.get_selected_preset_name() == saved.selected) {
+            presets.m_saved_preset.config      = saved.saved;
+            presets.get_edited_preset().config = saved.edited;
+        }
+        presets.update_dirty();
+    };
+    restore(this->printers, state.printers);
+    restore(this->prints, state.prints);
+    restore(this->filaments, state.filaments);
+    for (const std::string &name : state.filament_presets)
+        show(this->filaments, name);
+    this->update_compatible(PresetSelectCompatibleType::Never);
+    this->update_multi_material_filament_presets();
+    // Last, as update_multi_material_filament_presets() resizes filament_presets and the flush data in project_config.
+    this->filament_presets    = state.filament_presets;
+    this->project_config      = state.project_config;
+    this->extruder_ams_counts = state.extruder_ams_counts;
+}
+
 void PresetBundle::restore_selection(const Selection &selection)
 {
     auto restore = [](PresetCollection &presets, const Selection::Collection &saved) {
