@@ -1972,6 +1972,13 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
         edge_t* poly_domain_start = *unprocessed_quad_starts.begin();
         edge_t* quad_start = poly_domain_start;
         bool new_domain_start = true;
+        bool domain_valid = true;
+        struct PendingCap
+        {
+            ExtrusionJunction from;
+            ExtrusionJunction to;
+        };
+        std::vector<PendingCap> pending_caps;
         do
         {
             edge_t* quad_end = quad_start;
@@ -2030,9 +2037,11 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
                     BOOST_LOG_TRIVIAL(warning) << "The edge we're about to connect is already connected!";
                 }
             }
-            assert(std::abs(int(from_junctions.size()) - int(to_junctions.size())) <= 1); // at transitions one end has more beads
-            if(std::abs(int(from_junctions.size()) - int(to_junctions.size())) > 1)
+            const int junction_delta = int(from_junctions.size()) - int(to_junctions.size());
+            assert(std::abs(junction_delta) <= 1); // at transitions one end has more beads
+            if(std::abs(junction_delta) > 1)
             {
+                domain_valid = false;
                 BOOST_LOG_TRIVIAL(warning) << "Can't create a transition when connecting two perimeters where the number of beads differs too much! " << from_junctions.size() << " vs. " << to_junctions.size();
             }
 
@@ -2044,6 +2053,7 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
                 assert(from.perimeter_index == to.perimeter_index);
                 if(from.perimeter_index != to.perimeter_index)
                 {
+                    domain_valid = false;
                     BOOST_LOG_TRIVIAL(warning) << "Connecting two perimeters with different indices! Perimeter " << from.perimeter_index << " and " << to.perimeter_index;
                 }
                 const bool from_is_odd =
@@ -2068,9 +2078,40 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
 
                 addToolpathSegment(from, to, is_odd_segment, new_domain_start, from_is_3way, to_is_3way);
             }
+
+            const bool from_marker_is_rib_front = junction_delta == 1 && !from_junctions.empty()
+                && from_junctions.front().w == 0;
+            const bool to_marker_is_rib_front = junction_delta == -1 && !to_junctions.empty()
+                && to_junctions.front().w == 0;
+            const auto endpoint_is_on_rib = [](node_t* endpoint, edge_t* rib, bool walk_next) {
+                for (edge_t* edge = rib; edge; edge = walk_next ? edge->next : edge->prev)
+                {
+                    if (edge->from == endpoint || edge->to == endpoint)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            if (from_marker_is_rib_front && endpoint_is_on_rib(quad_start->to, edge_to_peak, false))
+            {
+                pending_caps.push_back({from_junctions.front(), ExtrusionJunction(quad_start->to->p, 0, from_junctions.front().perimeter_index)});
+            }
+            else if (to_marker_is_rib_front && endpoint_is_on_rib(quad_end->from, edge_from_peak->twin, true))
+            {
+                pending_caps.push_back({ExtrusionJunction(quad_end->from->p, 0, to_junctions.front().perimeter_index), to_junctions.front()});
+            }
             new_domain_start = false;
         }
         while(quad_start = quad_start->getNextUnconnected(), quad_start != poly_domain_start);
+
+        if (domain_valid)
+        {
+            for (const PendingCap& cap : pending_caps)
+            {
+                addToolpathSegment(cap.from, cap.to, false, true, false, false);
+            }
+        }
     }
 }
 
