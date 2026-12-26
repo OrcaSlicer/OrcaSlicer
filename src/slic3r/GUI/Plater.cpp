@@ -24007,11 +24007,17 @@ void Plater::compare_supports()
     if (dialog.ShowModal() != wxID_OK || ! dialog.chosen())
         return;
 
-    take_snapshot(_u8L("Change supports"));
     const SupportVariant &chosen = *dialog.chosen();
+    std::vector<ModelObject *> changed;
     for (const size_t idx : object_idxs)
-        if (ModelObject *object = p->model.objects[idx]; follows_support_variant(object->config))
-            set_support_variant(object->config, chosen, whole_project);
+        if (ModelObject *object = p->model.objects[idx]; follows_support_variant(object->config) &&
+            (! whole_project || object->config.has("enable_support") || object->config.has("support_type") || object->config.has("support_style")))
+            changed.push_back(object);
+    // Undo covers the objects, not the process: without objects to change, a step would undo nothing.
+    if (! changed.empty())
+        take_snapshot(_u8L("Change supports"));
+    for (ModelObject *object : changed)
+        set_support_variant(object->config, chosen, whole_project);
     if (whole_project) {
         set_support_variant(wxGetApp().preset_bundle->prints.get_edited_preset().config, chosen);
         Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
