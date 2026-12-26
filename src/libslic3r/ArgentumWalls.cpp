@@ -1626,10 +1626,13 @@ void join_short_lines(VariableWidthLines &lines, const ArgentumWallsParams::Widt
         size_t       used = 2;
         for (const Place &place : places) {
             const auto it = joined.find(place.loop);
-            if (it != joined.end())
-                // No short piece of the loop between both lines.
-                if (const double apart = std::abs(it->second.front().second.at - place.at); std::min(apart, loop_lengths[place.loop] - apart) < max_line)
+            if (it != joined.end()) {
+                // Both lines and the loop between them become one line, which must not be short.
+                const auto  &[other, end] = it->second.front();
+                const double around = std::abs(end.at - place.at), apart = std::min(around, loop_lengths[place.loop] - around);
+                if (apart < width.nominal || apart + double(lines[line].getLength() + lines[other].getLength()) < max_line)
                     continue;
+            }
             const size_t count = it == joined.end() ? 0 : it->second.size();
             if (count < used || (count < 2 && count == used && place.distance < best->distance)) {
                 best = &place;
@@ -1642,6 +1645,9 @@ void join_short_lines(VariableWidthLines &lines, const ArgentumWallsParams::Widt
 
     for (auto &[loop, ends] : joined) {
         std::sort(ends.begin(), ends.end(), [](const auto &a, const auto &b) { return a.second.at < b.second.at; });
+        // Two lines go with the shorter way between them if it is short, as the foot of a letter does.
+        if (loop_lengths[loop] - (ends.back().second.at - ends.front().second.at) < max_line)
+            std::swap(ends.front(), ends.back());
         // A line up to its place on the loop.
         const auto line_to = [&lines](const std::pair<size_t, Place> &end) {
             std::vector<ExtrusionJunction> out = std::move(lines[end.first].junctions);

@@ -635,6 +635,29 @@ TEST_CASE("Argentum keeps the widths of a small loop that opens for a short line
     CHECK(open == 1);
 }
 
+// The stem of a letter with its serifs, which are closer together than the length of a short line.
+TEST_CASE("Argentum prints the foot of a letter as one line", "[ArgentumWalls]")
+{
+    // With a point, the loop of the stem starts between the serifs.
+    const double point = GENERATE(0., 0.08);
+    CAPTURE(point);
+    const Polygon letter = Polygon::new_scale(Pointfs{ { -1.05, 0. }, { -0.4, 0. }, { 0., -point }, { 0.4, 0. }, { 1.05, 0. }, { 1.05, 0.34 }, { 0.4, 0.34 }, { 0.4, 6. }, { -0.4, 6. }, { -0.4, 0.34 }, { -1.05, 0.34 } });
+    ArgentumWallsParams params = default_params();
+    params.wall_count  = 1;
+    params.later_walls = 2;
+    std::vector<double> lengths, spans;
+    for_each_wall(generate_argentum_walls({ ExPolygon(letter) }, params), [&](const Arachne::ExtrusionLine &line) {
+        CHECK(! line.is_closed);
+        lengths.emplace_back(unscaled(double(line.getLength())));
+        spans.emplace_back(unscaled((line.junctions.back().p - line.junctions.front().p).cast<double>().norm()));
+    });
+    REQUIRE(lengths.size() == 2);
+    const size_t foot = lengths[0] < lengths[1] ? 0 : 1;
+    CHECK(lengths[foot] > 1.5);
+    CHECK(spans[foot] > 1.5);
+    CHECK(lengths[1 - foot] > 10.);
+}
+
 // The pupil of a relief, 1.2mm wide with a concave side and a sharp corner across from it. Few points of that side see only the blunt end of the corner.
 TEST_CASE("Argentum gives a small part with a sharp corner across from its longest side one even loop", "[ArgentumWalls]")
 {
