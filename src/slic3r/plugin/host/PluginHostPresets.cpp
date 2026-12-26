@@ -109,9 +109,9 @@ struct SelectionCancelled : std::runtime_error
 //
 // Known limits of this implementation, kept explicit rather than hidden:
 //   * A requested preset_name is resolved by GUI::Ops::resolve_preset(), the rule every caller that
-//     selects a preset by name shares: the exact name a dropdown entry shows, its display label or
-//     its stored item alias (the internal preset name). A name two entries carry is rejected as
-//     ambiguous instead of being resolved by position. Process and printer resolve against the tab
+//     selects a preset by name shares: an entry's stored item alias (the internal preset name)
+//     first, else the display label it shows. A name that resolves to two different presets is
+//     rejected as ambiguous instead of being resolved by position. Process and printer resolve against the tab
 //     dropdown; a filament preset_name resolves against the requested slot's own sidebar selector,
 //     not the tab's, so its compatibility filter is the one that applies. A hidden compatible
 //     preset the name stands for is shown in the selectors first, where it stays until the app

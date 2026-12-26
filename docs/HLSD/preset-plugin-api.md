@@ -236,8 +236,10 @@ and compatibility may depend on the active context. Target resolution
 (`GUI::Ops::resolve_preset()`, the rule the `preset_select` command resolves by, which
 words its refusals) checks the tab
 dropdown's actual items before the selection flow, so a target the user cannot pick
-fails without raising that flow's unsaved-edit prompt; a name two entries carry is
-rejected as ambiguous. A hidden preset that suits the printer is shown in the
+fails without raising that flow's unsaved-edit prompt. An entry whose preset is named
+exactly so wins over entries that only show the name (a system preset's alias such as
+"Generic PLA"), so a user preset named like such an alias stays reachable; a name that
+still resolves to two different presets is rejected as ambiguous. A hidden preset that suits the printer is shown in the
 selectors first, as for the command, and a process or printer selection that leaves
 another preset edited is refused by `GUI::Ops::select_preset()`. A filament
 `preset_name` resolves against the requested slot's own sidebar selector rather than
