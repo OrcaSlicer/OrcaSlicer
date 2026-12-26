@@ -1542,25 +1542,21 @@ void MainFrame::update_title_colour_after_set_title()
 
 void MainFrame::show_option(bool show)
 {
-    if (m_filament_group_btn && update_filament_group_btn(show)) // ORCA
-        Layout();
-    if (!show) {
-        if (m_slice_btn->IsShown()) {
-            m_slice_btn->Hide();
-            m_print_btn->Hide();
-            m_slice_option_btn->Hide();
-            m_print_option_btn->Hide();
-            Layout();
-        }
-    } else {
-        if (!m_slice_btn->IsShown()) {
-            m_slice_btn->Show();
-            m_print_btn->Show();
-            m_slice_option_btn->Show();
-            m_print_option_btn->Show();
-            Layout();
-        }
+    const bool group_changed = m_filament_group_btn && update_filament_group_btn(show); // ORCA
+    const bool slice_changed = m_slice_btn->IsShown() != show;
+    if (!group_changed && !slice_changed)
+        return;
+
+    if (slice_changed) {
+        m_slice_btn->Show(show);
+        m_print_btn->Show(show);
+        m_slice_option_btn->Show(show);
+        m_print_option_btn->Show(show);
     }
+    Layout();
+    // ORCA: Slice/Print and the filament grouping button only take room on the tabs that show them, so
+    // plugin tabs can move in or out of the overflow. Not now: this runs while the notebook is switching pages.
+    CallAfter([this] { fit_tab_labels(); });
 }
 
 void MainFrame::set_undo_redo_enabled(bool undo, bool redo)
@@ -1594,6 +1590,25 @@ void MainFrame::init_tabpanel() {
 #endif
     m_tabpanel->Hide();
     m_settings_dialog.set_tabpanel(m_tabpanel);
+
+    // ORCA: Cmd/Ctrl + drag moves a tab; the order is kept in the app config.
+    {
+        std::vector<wxString> order;
+        const auto ids = nlohmann::json::parse(wxGetApp().app_config->get(SETTING_TAB_ORDER), nullptr, false);
+        if (ids.is_array())
+            for (const auto& id : ids)
+                if (id.is_string())
+                    order.push_back(from_u8(id.get<std::string>()));
+        m_tabpanel->SetPageOrder(std::move(order));
+    }
+    m_tabpanel->GetBtnsListCtrl()->EnableReorder(true);
+    m_tabpanel->Bind(wxCUSTOMEVT_NOTEBOOK_PAGES_REORDERED, [this](wxCommandEvent&) {
+        nlohmann::json ids = nlohmann::json::array();
+        for (const wxString& id : m_tabpanel->GetPageOrder())
+            ids.push_back(into_u8(id));
+        wxGetApp().app_config->set(SETTING_TAB_ORDER, ids.dump());
+        m_plugin_pages->relayout(); // the plugin overflow follows the new order
+    });
 
 #ifdef __WXMSW__
     m_tabpanel->Bind(wxEVT_BOOKCTRL_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
@@ -1890,12 +1905,16 @@ void MainFrame::fit_tab_labels()
     if (!m_tabpanel || !m_slice_option_btn || !m_filament_group_btn || !m_recording) // ignore layout change while the side tools are not built
         return;
 
+    // The filament grouping button shows for printers that use filament grouping (this runs on printer change).
+    // First, so the plugin tab overflow below measures the side tools with it shown or hidden.
+    update_filament_group_btn(m_slice_btn->IsShown());
+
+    // The bar width decides how many plugin tabs fit before the rest go behind the overflow button.
+    m_plugin_pages->relayout();
+
     auto* ctrl  = m_tabpanel->GetBtnsListCtrl();
     auto* sizer = ctrl->GetBtnsSizer();
     int   count = sizer->GetItemCount();
-
-    // The filament grouping button shows for printers that use filament grouping (this runs on printer change).
-    update_filament_group_btn(m_slice_btn->IsShown());
 
     // Restore all
     for (size_t i = 1; i < count; ++i)
