@@ -147,8 +147,8 @@ struct Sample
     // Where the circle that measures the thickness touches the facing side.
     Point  facing;
     int    level     = 0;
-    // Whether there is more room beside it than at a bend or a junction of thin parts.
-    bool   roomy     = false;
+    // There is more room beside it than at a bend or a junction of parts this thick.
+    double room_over = 0.;
     // Whether the level is that of the facing side.
     bool   agreed    = false;
     double width     = 0.;
@@ -336,14 +336,20 @@ bool measure_pockets(std::vector<Samples> &all, const Sharing &sharing, const Ex
 // Marks the samples beside real room, where the walls have nothing to close.
 void find_rooms(std::vector<Samples> &all, const Sharing &sharing, const ExPolygon &area)
 {
-    const double     radius  = 0.5 * min_room * sharing.room_from();
-    const ExPolygons middles = offset_ex(area, -float(radius));
-    if (middles.empty())
-        return;
-    const AABBTreeLines::LinesDistancer<Line> lines(to_lines(middles));
-    for (Samples &samples : all)
-        for (Sample &sample : samples)
-            sample.roomy = lines.distance_from_lines<false>(sample.point) < radius + 0.1 * sharing.width.nominal;
+    // What all the walls can close, and what the outer ones can without inner walls or a line of gap fill.
+    for (const double thickness : { sharing.room_from(), sharing.open_from }) {
+        const double     radius  = 0.5 * min_room * thickness;
+        const ExPolygons middles = offset_ex(area, -float(radius));
+        if (! middles.empty()) {
+            const AABBTreeLines::LinesDistancer<Line> lines(to_lines(middles));
+            for (Samples &samples : all)
+                for (Sample &sample : samples)
+                    if (sample.room_over == 0. && lines.distance_from_lines<false>(sample.point) < radius + 0.1 * sharing.width.nominal)
+                        sample.room_over = thickness;
+        }
+        if (sharing.open_from == sharing.room_from() || sharing.line > 0.)
+            return;
+    }
 }
 
 // Keeps the walls of thin parts wide past a junction or around a bend, where they see along another part.
@@ -358,9 +364,10 @@ void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines:
     for (size_t i = 0; i < n; ++i) {
         if (! thin(i) || thin(i + 1) || ! wide(i))
             continue;
-        double longest = 0., length = 0., facing = 0.;
-        size_t count   = 1;
-        for (; count < n && longest < sharing.view_length && facing < sharing.width.nominal && ! thin(i + count) && ! samples[(i + count) % n].roomy; ++count) {
+        double       longest = 0., length = 0., facing = 0.;
+        size_t       count   = 1;
+        const double closed  = samples[i].thickness < sharing.open_from ? sharing.open_from : sharing.room_from();
+        for (; count < n && longest < sharing.view_length && facing < sharing.width.nominal && ! thin(i + count) && samples[(i + count) % n].room_over < closed; ++count) {
             const size_t at = (i + count) % n;
             length += step_length(samples, (at + n - 1) % n);
             longest = std::max(longest, length);
@@ -464,7 +471,7 @@ std::vector<Stretch> find_stretches(const Samples &samples)
         ++stretches.back().count;
         stretches.back().length += step_length(samples, i);
         stretches.back().agreed |= samples[i].agreed;
-        stretches.back().roomy  |= samples[i].roomy;
+        stretches.back().roomy  |= samples[i].room_over > 0.;
     }
     return stretches;
 }
@@ -548,6 +555,29 @@ void agree_across(std::vector<Samples> &all, const Sharing &sharing, double min_
             sample->agreed = sharing.is_line(level);
         }
     }
+}
+
+// Gives the samples without a thickness beside real room one, if they are next to a thin part, or its walls would stay wide up to the corner.
+void leave_thin_parts(Samples &samples, const Sharing &sharing)
+{
+    const size_t        n = samples.size();
+    std::vector<size_t> found;
+    for (size_t i = 0; i < n; ++i) {
+        const Sample &sample = samples[i];
+        if (sample.thickness != unknown || sample.room_over == 0. || sample.level != sharing.open_level() || sample.normal == Vec2d::Zero())
+            continue;
+        for (const size_t step : { size_t(1), n - 1 }) {
+            size_t at = (i + step) % n;
+            while (at != i && samples[at].thickness == unknown)
+                at = (at + step) % n;
+            if (samples[at].level <= sharing.loops) {
+                found.push_back(i);
+                break;
+            }
+        }
+    }
+    for (const size_t i : found)
+        samples[i].thickness = min_room * samples[i].room_over;
 }
 
 // Which of the samples between two is the sharpest corner, 0 if none is sharp.
@@ -890,6 +920,8 @@ public:
             for (Sample &sample : samples) {
                 if (sample.thickness != unknown)
                     level = sharing.level(sample.thickness);
+                else if (sample.room_over > 0.)
+                    level = sharing.open_level();
                 sample.level = level;
             }
             hold_levels(samples, sharing);
@@ -899,6 +931,9 @@ public:
         // That may leave short stretches again.
         for (Samples &samples : all)
             while (merge_short_stretch(samples, sharing, 8. * nominal));
+
+        for (Samples &samples : all)
+            leave_thin_parts(samples, sharing);
 
         std::vector<ThinEnd> thin_ends;
         for (Samples &samples : all) {

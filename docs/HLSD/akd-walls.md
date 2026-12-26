@@ -141,6 +141,8 @@ calm:
   corners that need small loops of narrow walls. The room is real where a circle fits that is a quarter wider than what the
   walls can close. That is the largest circle in a T junction of parts that the walls just close. The space above a hole in a block is
   an example: the walls widen in the neck between the hole and the edge, and are nominal in the corners on both sides of it.
+  Where outer walls alone fill the neck, room for inner walls is enough to make them nominal. Next to a corner no thickness is
+  known, so such a circle also tells where the walls of the neck give way to those of the room.
 - Where the wall count changes at a corner, the width does too, for the same reason as below. Tapered around the corner,
   the wall would leave the next one too little room to go on.
 - So does the width of walls with the same count where a thin part meets a thicker one at a corner. Tapered, the wall of

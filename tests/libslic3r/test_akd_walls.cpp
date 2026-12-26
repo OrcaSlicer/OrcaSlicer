@@ -1263,3 +1263,29 @@ TEST_CASE("AKD walls beside a hole widen only where that closes the space", "[Ak
     CHECK(wide < 5.8);
     CHECK(open_area(walls, part) < 0.1);
 }
+
+TEST_CASE("AKD outer walls beside a hole are nominal in the corners with room for inner walls", "[AkdWalls]")
+{
+    // Only the outer walls fit above the hole.
+    auto [top, side] = GENERATE(table<double, double>({ { 1.6, 1.4 }, { 1.7, 1.4 }, { 1.7, 1.6 } }));
+    CAPTURE(top, side);
+    const double     radius = 1.6, half = radius + side;
+    const ExPolygons part   = diff_ex(Polygons{ box(-half, -4.6, half, radius + top) }, Polygons{ circle(Vec2d(0., 0.), radius, 64) });
+    const AkdWalls   walls  = generate_akd_walls(part, wide_nozzle_params());
+
+    double neck = 0., corners = 0.;
+    for (const Arachne::ExtrusionLine &line : walls.walls[0])
+        for (size_t i = 1; i < line.junctions.size(); ++i) {
+            const Vec2d  at    = unscaled(line.junctions[i].p);
+            const double width = unscaled(double(std::min(line.junctions[i - 1].w, line.junctions[i].w)));
+            if (at.y() < radius)
+                continue;
+            if (std::abs(at.x()) < 0.5)
+                neck = std::max(neck, width);
+            else if (std::abs(at.x()) > half - 0.6)
+                corners = std::max(corners, width);
+        }
+    CHECK(neck > 0.8);
+    CHECK_THAT(corners, WithinAbs(0.556, 0.01));
+    CHECK(open_area(walls, part) < 0.4);
+}
