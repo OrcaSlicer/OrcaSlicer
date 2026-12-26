@@ -30,8 +30,8 @@ STEP = 12.5
 FILAMENT_ADD = "orca_command:filament_add:orca"
 FILAMENT_DELETE = "orca_command:filament_delete:orca"
 # The plate types the Klipper printer offers with support_multi_bed_types on.
-PLATE_TYPES = ["Cool Plate", "Engineering Plate", "High Temp Plate", "Textured PEI Plate", "Textured Cool Plate",
-               "Supertack Plate"]
+PLATE_TYPES = ["Supertack Plate", "Cool Plate", "Textured Cool Plate", "Engineering Plate", "High Temp Plate",
+               "Textured PEI Plate"]
 # A plate's settings as plate_list gives them.
 PLATE_KEYS = ["curr_bed_type", "print_sequence", "spiral_mode", "first_layer_print_sequence",
               "other_layers_print_sequence", "overrides"]

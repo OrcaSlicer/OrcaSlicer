@@ -112,6 +112,27 @@ TEST_CASE("get_extruder_supported_nozzle_volume_types reads the extruder's varia
     }
 }
 
+TEST_CASE("A hotend rack counts as a multi nozzle extruder for the sliced file", "[Config]")
+{
+    DynamicPrintConfig rack;
+    rack.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    CHECK(has_multi_nozzle_extruder(rack));
+
+    DynamicPrintConfig two_extruders;
+    two_extruders.set_deserialize_strict("extruder_max_nozzle_count", "1,6");
+    CHECK(has_multi_nozzle_extruder(two_extruders));
+
+    DynamicPrintConfig single;
+    single.set_deserialize_strict("extruder_max_nozzle_count", "1");
+    CHECK_FALSE(has_multi_nozzle_extruder(single));
+
+    DynamicPrintConfig unset_entry;
+    unset_entry.set_deserialize_strict("extruder_max_nozzle_count", "nil");
+    CHECK_FALSE(has_multi_nozzle_extruder(unset_entry));
+
+    CHECK_FALSE(has_multi_nozzle_extruder(DynamicPrintConfig()));
+}
+
 TEST_CASE("TPU285 is nozzle volume type 4, BambuStudio's value for the H3C's 2.85mm TPU hotend", "[Config]")
 {
     REQUIRE(int(nvtTPU285) == 4);

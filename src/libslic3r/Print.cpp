@@ -30,6 +30,7 @@
 #include <ostream>
 #include "ExPolygon.hpp"
 #include "Layer.hpp"
+#include "LaneLayout.hpp"
 #include "FilamentGroup.hpp"
 #include <memory>
 #include "FilamentGroupUtils.hpp"
@@ -279,7 +280,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "gcode_remap_z",
         // Machine-frame transform (derived from belt tilt; only affects G-code output).
         "belt_frame_tilt_decouple", "belt_frame_tilt_angle",
-        // Only inflates the GUI bed volume, like printable_area.
+        // Only opens an edge of the bed containment checks, which include the G-code bed check, like printable_area.
         "belt_printer_infinite_y",
         //BBS
         "additional_cooling_fan_speed",
@@ -408,6 +409,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "gcode_label_objects", 
         "exclude_object",
         "exclude_object_tolerance",
+        "gcode_overhangs",
         "support_material_interface_fan_speed",
         "internal_bridge_fan_speed", // ORCA: Add support for separate internal bridge fan speed control
         "ironing_fan_speed",
@@ -560,6 +562,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "prime_tower_brim_width"
             || opt_key == "wipe_tower_type"
             || opt_key == "prime_tower_skip_points"
+            || opt_key == "prime_tower_line_width"
+            || opt_key == "prime_tower_feedrate_factor"
+            || opt_key == "prime_tower_line_ironing"
+            || opt_key == "filament_prime_tower_speed_factor_curve"
             || opt_key == "prime_tower_flat_ironing"
             || opt_key == "enable_tower_interface_features"
             || opt_key == "first_layer_print_sequence"
@@ -568,10 +574,12 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "toolchange_ordering"
             || opt_key == "toolchange_cyclic_order"
             || opt_key == "toolchange_cyclic_first_layer"
+            || opt_key == "toolchange_cyclic_reduce_purge"
             || opt_key == "extruder_ams_count"
             || opt_key == "extruder_nozzle_stats"
             || opt_key == "filament_map_mode"
             || opt_key == "filament_map"
+            || opt_key == "lane_feeds"
             || opt_key == "filament_nozzle_map"
             || opt_key == "filament_volume_map"
             || opt_key == "filament_adhesiveness_category"
@@ -1820,8 +1828,12 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         tower_polys_estimated = offset(base, float(scale_(brim_width)));
     }
     // Object proximity stays a body-only warning: brim near-misses would newly warn on
-    // many setups that print fine.
-    if (!intersection(convex_hulls_other, convex_hulls_temp).empty()) {
+    // many setups that print fine. The side scrape takes the nozzle outside the tower wall, so the
+    // body grows by that margin here.
+    const double side_scrape_margin = prime_tower_side_scrape_margin(config);
+    const Polygons tower_polys_scraped = side_scrape_margin > 0. ? offset(convex_hulls_temp, float(scale_(side_scrape_margin))) :
+                                                                   convex_hulls_temp;
+    if (!intersection(convex_hulls_other, tower_polys_scraped).empty()) {
         if (warning) {
             warning->string += L("Prime tower is too close to others, and collisions may be caused.\n");
         }
@@ -2237,15 +2249,27 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
-    // Orca: on a printer that addresses a filament slot as a physical tool, a used slot past the
-    // configured tool count can emit a tool the machine does not have. Warn without blocking.
-    // Printers whose filament_map assigns the extruders, and single-extruder multi-material printers,
-    // map several filaments onto a nozzle.
-    const size_t tool_count = nozzles;
-    if (!this->filament_map_assigns_tools() && !m_config.single_extruder_multi_material.value) {
-        // extruders includes the wipe tower. Add plate tool changes that match ToolOrdering's mode,
-        // sequence and index conditions, then expand mixed slots. Layers do not exist yet here, so
-        // a change stored above the final printed layer can still be included.
+    // A lane_feeds list that does not parse gives the topology no unit, so it is an error.
+    const std::string &lane_feeds_text = m_config.lane_feeds.value;
+    if (reads_lane_feeds(m_config, m_reported_capabilities ? &*m_reported_capabilities : nullptr) &&
+        lane_feeds_text.find_first_not_of(" \t\r\n") != std::string::npos) {
+        if (parse_lane_feed_list(lane_feeds_text, this->topology()->tool_positions()).empty()) {
+            StringObjectException err;
+            // TRN %1% is the number of toolheads and %2% is the largest number of entries. 1:2 is an example of a toolhead
+            // and a position on it, not a placeholder.
+            err.string  = Slic3r::format(L("\"Toolhead each lane feeds\" must be a comma-separated list with one entry per lane. "
+                                           "Each entry is a toolhead number from 1 to %1%. An entry for a toolhead that holds several nozzles can add a colon "
+                                           "and a position on that toolhead, such as 1:2. The number of entries cannot be more than %2%."),
+                                         nozzles, MAXIMUM_EXTRUDER_NUMBER);
+            err.opt_key = "lane_feeds";
+            return err;
+        }
+    }
+
+    // extruders includes the wipe tower. Add plate tool changes that match ToolOrdering's mode,
+    // sequence and index conditions, then expand mixed slots. Layers do not exist yet here, so
+    // a change stored above the final printed layer can still be included.
+    auto used_filaments = [this, &extruders]() {
         std::vector<unsigned int> used = extruders;
         const unsigned int         num_filaments = unsigned(m_config.filament_diameter.size());
         const CustomGCode::Info    custom_gcodes = m_model.get_curr_plate_custom_gcodes();
@@ -2262,10 +2286,36 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 used.push_back(unsigned(item.extruder - 1));
             }
         }
-        used = expand_mixed_filaments(used, m_config.filament_is_mixed.values, m_config.filament_mixed_components.values);
+        return expand_mixed_filaments(used, m_config.filament_is_mixed.values, m_config.filament_mixed_components.values);
+    };
 
+    // Toolhead (1-based) of each filament, when the printer lists the toolhead each lane feeds.
+    const std::vector<int> filament_toolheads = configured_lane_feeds(m_config);
+    const size_t           tool_count         = nozzles;
+    if (!filament_toolheads.empty()) {
+        std::vector<int> used_filaments_per_toolhead(tool_count, 0);
+        for (unsigned int slot : used_filaments()) {
+            if (slot >= filament_toolheads.size()) {
+                StringObjectException err;
+                // TRN %1% is the filament number as shown in the filament list, starting from 1.
+                err.string  = Slic3r::format(L("Filament %1% has no toolhead in \"Toolhead each lane feeds\"."), slot + 1);
+                err.opt_key = "lane_feeds";
+                return err;
+            }
+            ++used_filaments_per_toolhead[filament_toolheads[slot] - 1];
+        }
+        if (this->has_wipe_tower() &&
+            std::any_of(used_filaments_per_toolhead.begin(), used_filaments_per_toolhead.end(), [](int count) { return count > 1; }))
+            warn(L("The prime tower does not use the flushing volumes when a toolhead changes filament. "
+                   "It only primes, so the filament change itself has to purge the previous filament."),
+                 "lane_feeds");
+    } else if (!this->filament_map_assigns_tools() && !m_config.single_extruder_multi_material.value) {
+        // Orca: on a printer that addresses a filament slot as a physical tool, a used slot past the
+        // configured tool count can emit a tool the machine does not have. Warn without blocking.
+        // Printers whose filament_map assigns the extruders, and single-extruder multi-material printers,
+        // map several filaments onto a nozzle.
         std::vector<unsigned int> missing;
-        for (unsigned int slot : used)
+        for (unsigned int slot : used_filaments())
             if (slot >= tool_count)
                 missing.push_back(slot + 1);
         std::sort(missing.begin(), missing.end());
@@ -3287,6 +3337,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (!motion_warning.string.empty())
             add_warning(motion_warning);
     }
+    for (const PrintObject *object : m_objects)
+        for (size_t region_id = 0; region_id < object->num_printing_regions(); ++ region_id) {
+            const PrintRegionConfig &config = object->printing_region(region_id).config();
+            if (config.counterbore_hole_bridging == chbBridges && (config.bridge_pattern == ipContourConcentric || config.bridge_pattern == ipSpiralInset)) {
+                warn(L("Partially bridged counterbore holes do not print well with the Contour Concentric and Spiral Inset external bridge patterns in most cases: "
+                       "the loops run along the open side of each strip and leave small gaps. Auto, Rectilinear or One-way Rectilinear suit them better."),
+                     "bridge_pattern", object);
+                break;
+            }
+        }
     if (!this->has_same_shrinkage_compensations())
         warn(L("Filament shrinkage will not be used because filament shrinkage for the used filaments does not match."));
     return {};
@@ -3946,6 +4006,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
         m_wipe_tower_data.clear();
         m_tool_ordering.clear();
+        m_lane_layout_advice.reset();
         // Orca: _make_wipe_tower() sets it up only for a tower it generates, so none is left from an earlier
         // slicing of the plate, nor uninitialized when the plate turns out to change no filament.
         m_fake_wipe_tower = FakeWipeTower();
@@ -3963,6 +4024,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 throw Slic3r::SlicingError(L("The print is empty. The model is not printable with current print settings."));
 
         }
+        m_lane_layout_advice = Slic3r::lane_layout_advice(*this);
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
     }
@@ -5270,11 +5332,16 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
     // grouping may only move it to a tool with a nozzle of that diameter.
     const std::shared_ptr<const MachineTopology> topology = this->topology();
     const bool assigns_tools  = this->filament_map_assigns_tools();
-    const bool keeps_diameter = assigns_tools && !topology->nozzles.empty();
-    auto tool_has_diameter = [&topology](int tool, double diameter) {
-        return std::any_of(topology->nozzles.begin(), topology->nozzles.end(), [tool, diameter](const MachineTopology::Nozzle &nozzle) {
-            return nozzle.tool == tool && is_approx(nozzle.diameter, diameter);
-        });
+    const bool keeps_diameter = assigns_tools;
+    auto tool_has_diameter = [&](int tool, double diameter) {
+        bool listed = false;
+        for (const MachineTopology::Nozzle &nozzle : topology->nozzles)
+            if (nozzle.tool == tool && nozzle.installed) {
+                if (is_approx(nozzle.diameter, diameter))
+                    return true;
+                listed = true;
+            }
+        return !listed && is_approx(m_config.nozzle_diameter.get_at(tool), diameter);
     };
 
     // The tools the objects' positions bar each filament from, which the grouping adds to these limits.
@@ -5429,6 +5496,9 @@ void Print::set_nozzle_group_result(std::shared_ptr<MultiNozzleUtils::NozzleGrou
 {
     m_nozzle_group_result         = std::move(result);
     m_layered_nozzle_group_result = std::dynamic_pointer_cast<MultiNozzleUtils::LayeredNozzleGroupResult>(m_nozzle_group_result);
+    // H3C: every rack hotend is its own extruder for flushing and the prime tower.
+    if (m_layered_nozzle_group_result)
+        m_layered_nozzle_group_result->set_handle_nozzle_as_extruder(m_config.handle_hotend_as_extruder.value);
     ++m_config_index_generation;
 }
 
@@ -5696,6 +5766,10 @@ void Print::_make_wipe_tower()
                                                   ? float(m_default_region_config.first_layer_flow_ratio)
                                                   : 1.f);
         wipe_tower.set_has_tpu_filament(this->has_tpu_filament());
+        // The tower's first layer needs a foundation only when something else prints on the first layer.
+        wipe_tower.set_foundation_required(!m_wipe_tower_data.tool_ordering.empty() &&
+                                           (m_wipe_tower_data.tool_ordering.front().has_object ||
+                                            m_wipe_tower_data.tool_ordering.front().has_support));
         // Per-layer filament->nozzle grouping. sort_and_build_data() above publishes it on the Print
         // for by-layer prints; by-object prints publish only later (psSkirtBrim), so fall back to the
         // ToolOrdering's own copy there. set_extruder() below dereferences it, so it must be set first.
@@ -5725,7 +5799,7 @@ void Print::_make_wipe_tower()
         wipe_tower.set_shared_print_bed(this->get_extruder_shared_printable_polygon());
         // Set the extruder & material properties at the wipe tower object.
         for (size_t i = 0; i < number_of_extruders; ++i)
-            wipe_tower.set_extruder(i, m_config);
+            wipe_tower.set_extruder(i, m_config, i);
 
         // BBS: remove priming logic
         // m_wipe_tower_data.priming = Slic3r::make_unique<std::vector<WipeTower::ToolChangeResult>>(
@@ -6224,6 +6298,9 @@ void Print::reload_gcode_moves(GCodeProcessorResult* result) const
     std::lock_guard<std::mutex> lock(result->result_mutex);
     result->moves      = std::move(reloaded.moves);
     result->lines_ends = std::move(reloaded.lines_ends);
+    // The moves' profile ids index the edited file's line profiles, and the script may have removed the metadata.
+    result->overhang_line_profiles = std::move(reloaded.overhang_line_profiles);
+    result->has_overhang_metadata  = reloaded.has_overhang_metadata;
 }
 
 int Print::object_skirt_loops(const Polygon *hull) const
@@ -6479,6 +6556,7 @@ const std::string PrintStatistics::TotalFilamentUsedWipeTowerValueMask = "; tota
 //extrusions
 #define JSON_EXTRUSION_ENTITY_TYPE             "entity_type"
 #define JSON_EXTRUSION_NO_SORT                 "no_sort"
+#define JSON_EXTRUSION_PRINT_BEFORE_WALLS      "print_before_walls"
 #define JSON_EXTRUSION_PATHS                   "paths"
 #define JSON_EXTRUSION_ENTITIES                "entities"
 #define JSON_EXTRUSION_TYPE_PATH               "path"
@@ -6632,6 +6710,7 @@ static bool convert_extrusion_to_json(json& entity_json, json& entity_paths_json
     else {
         //recursive collections
         entity_json[JSON_EXTRUSION_NO_SORT] = collection->no_sort;
+        entity_json[JSON_EXTRUSION_PRINT_BEFORE_WALLS] = collection->print_before_walls;
         for (const ExtrusionEntity* recursive_extrusion_entity : collection->entities) {
             json recursive_entity_json, recursive_entity_paths_json = json::array();
             bool ret = convert_extrusion_to_json(recursive_entity_json, recursive_entity_paths_json, recursive_extrusion_entity);
@@ -6914,6 +6993,7 @@ static bool convert_extrusion_from_json(const json& entity_json, ExtrusionEntity
             return false;
         }
         collection->no_sort = entity_json[JSON_EXTRUSION_NO_SORT];
+        collection->print_before_walls = entity_json.value(JSON_EXTRUSION_PRINT_BEFORE_WALLS, false);
         int entities_count = entity_json[JSON_EXTRUSION_ENTITIES].size();
         for (int entity_index = 0; entity_index < entities_count; entity_index++)
         {

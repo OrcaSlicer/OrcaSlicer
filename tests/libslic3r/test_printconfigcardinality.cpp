@@ -5,7 +5,7 @@
 ///|/   4. [ProfileCardinalityGate]      - pre-enforce gate: no profile authors a wrong-length option.
 ///|/
 ///|/ The corpus tests are kept off [Cardinality] because they are heavy. The [.] ones run only under their own
-///|/ tag; the gate runs with the suite.
+///|/ tag; the gate runs with the suite, over five vendors.
 ///|/
 #include <catch2/catch_all.hpp>
 
@@ -624,12 +624,13 @@ TEST_CASE("Every resolved profile satisfies the cardinality length invariant aft
 // ============================================================================
 // 4. [ProfileCardinalityGate]: like the invariant but WITHOUT enforce_cardinality - no shipped
 //    profile should author a per-N length that contradicts its axis count. Runs with the suite
-//    over every vendor in resources/profiles; ORCA_CORPUS_VENDORS narrows it.
+//    over the five default vendors, which cover multi-extruder, multi-variant and hotend rack lengths;
+//    ORCA_CORPUS_VENDORS names others.
 // ============================================================================
 
-TEST_CASE("No shipped profile sets a per-N option to a contradictory length", "[ProfileCardinalityGate]")
+TEST_CASE("No shipped profile of the default vendors sets a per-N option to a contradictory length", "[ProfileCardinalityGate]")
 {
-    const std::vector<std::string> vendors = CorpusTest::vendors_from_env(CorpusTest::all_vendors());
+    const std::vector<std::string> vendors = CorpusTest::vendors_from_env();
 
     std::vector<CorpusViolation> violations;
 

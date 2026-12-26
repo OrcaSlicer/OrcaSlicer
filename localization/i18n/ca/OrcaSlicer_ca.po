@@ -6538,6 +6538,10 @@ msgstr "Alçada de capa"
 msgid "Line Width"
 msgstr "Amplada de la línia"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Voladís"
+
 msgid "Actual Speed"
 msgstr "Velocitat Real"
 
@@ -16981,8 +16985,16 @@ msgstr ""
 "\n"
 "A més, si l'opció \"Alentir la velocitat per a perímetres corbats\" està desactivada, aquesta serà la velocitat d'impressió per a les parets de voladís que estan suportades per menys del 13%, ja sigui que formin part d'un pont o d'un voladís."
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "Velocitat dels ponts interns. Si el valor s'expressa com un percentatge, es calcularà en funció de la velocitat del pont (bridge_speed). El valor per defecte és del 150%."
+# AI Translated
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Velocitat dels ponts interns. Si el valor s'expressa com un percentatge, es calcularà en funció de la velocitat del pont (bridge_speed).\n"
+"\n"
+"La velocitat resultant està limitada per la \"Velocitat volumètrica màxima\" del filament."
 
 msgid "This is the distance from the model to the outermost brim line."
 msgstr "Distància del model a la línia de la Vora d'Adherència més exterior"
@@ -17570,16 +17582,22 @@ msgid "Small support perimeters"
 msgstr "Petits perímetres de suport"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Igual que \"Petits perímetres\", però per als suports. Aquest ajustament separat afectarà la velocitat del suport en àrees <= `small_support_perimeter_threshold`. Si s'expressa com a percentatge (per exemple: 80%), es calcularà sobre l'ajustament anterior de velocitat de suport o d'interfície de suport."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Igual que \"Petits perímetres\", però per als suports. Aquest ajustament separat s'aplica a les extrusions de suport i d'interfície de suport que el \"Llindar de petits perímetres de suport\" considera petites, de manera que amb aquest llindar a 0, el valor predeterminat, no té cap efecte. Si s'expressa com a percentatge (per exemple: 80%), es calcularà sobre l'ajustament anterior de velocitat de suport o d'interfície de suport.\n"
+"\n"
+"La velocitat resultant està limitada per la \"Velocitat volumètrica màxima\" del filament."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Llindar de petits perímetres de suport"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Estableix el llindar per a la longitud dels petits perímetres de suport. El llindar per defecte és 0 mm."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Defineix quines línies de suport es consideren petites. Una línia o un bucle de suport s'imprimeix a la velocitat \"Petits perímetres de suport\" si no és més llarg que la circumferència d'un cercle d'aquest radi (2π × aquest valor). Per exemple, 1 mm inclou línies de fins a 6,28 mm de llargada. Poseu 0 per desactivar-ho."
 
 msgid "Walls printing order"
 msgstr "Ordre d'impressió de perímetres"
@@ -19903,18 +19921,16 @@ msgstr "mm³/s²"
 msgid "Smoothing segment length"
 msgstr "Longitud del segment de suavitzat"
 
+# AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "Un valor més baix produeix transicions de velocitat d'extrusió més suaus. Tanmateix, això dóna com a resultat un fitxer G-code significativament més gran i més instruccions per processar la impressora.\n"
 "\n"
-"El valor predeterminat de 3 funciona bé en la majoria dels casos. Si la impressora està tartamudeig, augmenta aquest valor per reduir el nombre d'ajustaments fets.\n"
-"\n"
-"Valors permesos: 0,5-5"
+"El valor de 3 funciona bé en la majoria dels casos. Si la impressora està tartamudeig, augmenta aquest valor per reduir el nombre d'ajustaments fets."
 
 msgid "Apply only on external features"
 msgstr "Aplicar només a funcions externes"
@@ -20453,10 +20469,10 @@ msgstr "Espai entre costures"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "Per reduir la visibilitat de la costura en una extrusió de bucle tancat, el bucle s'interromp i s'escurça en una quantitat especificada.\n"
-"Aquesta quantitat es pot especificar en mil·límetres o en percentatge del diàmetre del broquet. El valor predeterminat d'aquest paràmetre és del 10%."
+"Aquesta quantitat es pot especificar en mil·límetres o en percentatge del diàmetre del broquet."
 
 msgid "Scarf joint seam (beta)"
 msgstr "Unió en Bisell de costura( beta )"
@@ -20475,17 +20491,19 @@ msgstr "Llindar d'angle condicional"
 
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "Aquesta opció estableix l'angle llindar per aplicar una Unió en Bisell condicional.\n"
-"Si l'angle màxim dins del bucle perimetral supera aquest valor (que indica l'absència de cantonades afilades), s'utilitzarà una Unió en Bisell. El valor per defecte és de 155°."
+"Si l'angle màxim dins del bucle perimetral supera aquest valor (que indica l'absència de cantonades afilades), s'utilitzarà una Unió en Bisell."
 
 msgid "Conditional overhang threshold"
 msgstr "Llindar d'angle condicional"
 
+# AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "Aquesta opció determina el llindar de voladís per a l'aplicació de costures d'Unió en Bisell. Si la porció no suportada del perímetre és inferior a aquest llindar, s'aplicaran costures de juntes d'Unió en Bisell. El llindar per defecte s'estableix en 40% de l'amplada del perímetre extern. A causa de consideracions de rendiment, s'estima el grau de voladís."
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "Aquesta opció determina el llindar de voladís per a l'aplicació de costures d'Unió en Bisell. Si la porció no suportada del perímetre és inferior a aquest llindar, s'aplicaran costures de juntes d'Unió en Bisell. El llindar és un percentatge de l'amplada del perímetre extern. A causa de consideracions de rendiment, s'estima el grau de voladís."
 
 msgid "Scarf joint speed"
 msgstr "Velocitat d'Unió en Bisell"
@@ -20493,11 +20511,11 @@ msgstr "Velocitat d'Unió en Bisell"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "Aquesta opció estableix la velocitat d'impressió de les Unions en Bisell. Es recomana imprimir Unions en Bisell a velocitat lenta (menys de 100 mm / s). També és recomanable habilitar el \"suavitzat de la velocitat d'extrusió\" si la velocitat establerta varia significativament de la velocitat dels perímetres exteriors o interiors.\n"
 "\n"
-"Si la velocitat especificada aquí és superior a la velocitat dels perímetres exteriors o interiors, la impressora predeterminarà la més lenta de les dues velocitats. Quan s'especifica com a percentatge (per exemple, 80%), la velocitat es calcula en funció de la velocitat del perímetre exterior o interior respectiva. El valor per defecte s'estableix al 100%."
+"Si la velocitat especificada aquí és superior a la velocitat dels perímetres exteriors o interiors, la impressora predeterminarà la més lenta de les dues velocitats. Quan s'especifica com a percentatge (per exemple, 80%), la velocitat es calcula en funció de la velocitat del perímetre exterior o interior respectiva."
 
 msgid "Scarf joint flow ratio"
 msgstr "Relació de flux de l'Unió en Bisell"
@@ -20510,10 +20528,10 @@ msgstr "Alçada d'inici de l'Unió en Bisell"
 
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "Alçada d'inici de l'Unió en Bisell.\n"
-"Aquesta quantitat es pot especificar en mil·límetres o en percentatge de l'alçada actual de la capa. El valor per defecte d'aquest paràmetre és 0."
+"Aquesta quantitat es pot especificar en mil·límetres o en percentatge de l'alçada actual de la capa."
 
 msgid "Scarf around entire wall"
 msgstr "Unió en Bisell al voltant de tota la paret"
@@ -20604,8 +20622,8 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Velocitat de neteja"
 
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "La velocitat de neteja està determinada per l'ajustament de velocitat especificada en aquesta configuració. Si el valor s'expressa en percentatge ( per exemple, 80% ), es calcularà en funció de la configuració de velocitat de desplaçament anterior. El valor predeterminat d'aquest paràmetre és del 80%"
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "La velocitat de neteja està determinada per l'ajustament de velocitat especificada en aquesta configuració. Si el valor s'expressa en percentatge ( per exemple, 80% ), es calcularà en funció de la configuració de velocitat de desplaçament anterior."
 
 msgid "Skirt distance"
 msgstr "Distància de la faldilla"
@@ -21189,8 +21207,8 @@ msgstr "Amplada de línia de suport. Si s'expressa en %, es calcularà sobre el 
 msgid "Loop pattern interface"
 msgstr "La interfície usa patró de bucle"
 
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "Cobrir la capa de contacte superior dels suports amb bucles. Desactivat per defecte."
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "Cobrir la capa de contacte superior dels suports amb bucles."
 
 # AI Translated
 msgid "Support/raft interface"
@@ -21553,8 +21571,8 @@ msgstr "L'angle del diàmetre de les branques a mesura que es fan més gruixudes
 msgid "Support wall loops"
 msgstr "Parets al voltant del suport"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Aquesta configuració especifica el recompte de parets de suport en el rang de [0,2]. 0 significa automàtic."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Aquesta configuració especifica el recompte de parets de suport. 0 significa automàtic."
 
 msgid "Tree support with infill"
 msgstr "Suport en arbre amb farciment"
@@ -22081,14 +22099,15 @@ msgid "Minimum wall length"
 msgstr "Longitud mínima del perímetre"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "Ajusteu aquest valor per evitar que s'imprimeixin parets curtes i no tancades, cosa que podria augmentar el temps d'impressió. El valor és un múltiple de l'amplada de la paret. Els valors més alts eliminen més parets i més llargues.\n"
 "\n"
-"NOTA: Les superfícies inferior i superior no es veuran afectades per aquest valor per evitar espais visuals a l'exterior del model. Ajusteu \"Llindar d'un sol perímetre\" a la configuració de \"Parets i superfícies\" següent per ajustar la sensibilitat del que es considera una superfície superior. \"Llindar d'un sol perímetre\" només és visible si aquest valor està per sobre del valor predeterminat de 0,5 o si les superfícies superiors d'una sola paret estan habilitades."
+"NOTA: Les superfícies inferior i superior no es veuran afectades per aquest valor per evitar espais visuals a l'exterior del model. Ajusteu \"Llindar d'un sol perímetre\" a la configuració de \"Parets i superfícies\" següent per ajustar la sensibilitat del que es considera una superfície superior. \"Llindar d'un sol perímetre\" només és visible si aquest valor està per sobre de 0,5 o si les superfícies superiors d'una sola paret estan habilitades."
 
 # AI Translated
 msgid "Maximum wall resolution"
@@ -39694,3 +39713,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "ha fallat la importació de l'SVG: no s'han pogut analitzar les dades SVG importades."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Metadades dels voladissos"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Escriu al G-code les dades dels voladissos només dels perímetres, els farciments sòlids superior i inferior i els ponts externs. Això activa la vista «Voladís» a la previsualització. Les ordres de la impressora no canvien, però el laminat pot trigar més i el G-code pot ocupar més espai."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Voladís: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Voladís: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Voladís: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Voladís (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Voladís (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Només els perímetres, els farciments sòlids superior i inferior i els ponts externs tenen dades de voladís."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Mostra com a percentatge"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Mostra en escala logarítmica"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Amaga els suports"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Encès: la proporció de l'amplada de cada línia que no té material a sota. Els perímetres que sobresurten més d'una amplada completa mostren la proporció màxima.\n"
+"Apagat: un angle. Els perímetres exteriors mostren l'angle de la seva cara i els interiors, el de la seva pròpia vora exterior. Els farciments sòlids superior i inferior i els ponts externs mostren un angle equivalent, que passa a 90° quan no tenen cap suport."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Distribueix els colors entre els valors petits perquè els voladissos lleus destaquin, mentre que els més pronunciats comparteixen els darrers colors."

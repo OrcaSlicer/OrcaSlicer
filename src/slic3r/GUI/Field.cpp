@@ -11,6 +11,7 @@
 #include "GUI_Utils.hpp"
 
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/AppConfig.hpp"
 
 #include <algorithm>
 #include <boost/algorithm/string/erase.hpp>
@@ -1862,6 +1863,7 @@ void Choice::set_value(const boost::any& value, bool change_event)
             if (m_opt_id == "top_surface_pattern" || m_opt_id == "bottom_surface_pattern" ||
                 m_opt_id == "internal_solid_infill_pattern" || m_opt_id == "sparse_infill_pattern" ||
                 m_opt_id == "support_base_pattern" || m_opt_id == "support_interface_pattern" ||
+                m_opt_id == "bridge_pattern" || m_opt_id == "cantilever_bridge_pattern" ||
                 m_opt_id == "ironing_pattern" || m_opt_id == "support_ironing_pattern" ||
                 m_opt_id == "support_style" || m_opt_id == "curr_bed_type" || m_opt_id == "wipe_tower_wall_type")
 		{
@@ -1965,6 +1967,7 @@ boost::any& Choice::get_value()
         else if (   m_opt_id == "top_surface_pattern" || m_opt_id == "bottom_surface_pattern" ||
                     m_opt_id == "internal_solid_infill_pattern" || m_opt_id == "sparse_infill_pattern" ||
                     m_opt_id == "support_base_pattern" || m_opt_id == "support_interface_pattern" ||
+                    m_opt_id == "bridge_pattern" || m_opt_id == "cantilever_bridge_pattern" ||
                     m_opt_id == "ironing_pattern" || m_opt_id == "support_ironing_pattern" ||
                     m_opt_id == "support_style" || m_opt_id == "curr_bed_type" || m_opt_id == "wipe_tower_wall_type")
         {
@@ -2091,6 +2094,114 @@ void Choice::msw_rescale()
 #endif
 }
 
+void StarredChoice::BUILD()
+{
+    Choice::BUILD();
+    m_star_filled = ScalableBitmap(window, "score_star_light", 16);
+    m_star_empty  = ScalableBitmap(window, "score_star_outline", 16);
+    m_rows        = m_opt.enum_values; // as Choice lists them
+    update_rows(true);
+    set_value(boost::any(m_opt.default_value->getInt()));
+
+    window->Bind(EVT_DROPDOWN_ITEM_ACTION, [this](wxCommandEvent& e) {
+        AppConfig*               app_config = wxGetApp().app_config;
+        std::vector<std::string> favorites  = app_config->get_favorite_sparse_infill_patterns();
+        const std::string&       pattern    = m_rows[e.GetInt()];
+        if (const auto it = std::find(favorites.begin(), favorites.end(), pattern); it != favorites.end())
+            favorites.erase(it);
+        else
+            favorites.push_back(pattern);
+        app_config->set_favorite_sparse_infill_patterns(favorites);
+        app_config->save();
+        update_stars();
+    }, window->GetId());
+
+    // The favorites are listed just before the list opens, so no row moves under the cursor when a star is clicked.
+    // These handlers run ahead of ComboBox's own, which then measure and show the list. The id lets free_window() unbind them.
+    auto update_before_opening = [this]() {
+        if (!dynamic_cast<choice_ctrl*>(window)->is_drop_down())
+            update_rows();
+    };
+    window->Bind(wxEVT_LEFT_DOWN, [update_before_opening](wxMouseEvent& e) { update_before_opening(); e.Skip(); }, window->GetId());
+    window->Bind(wxEVT_LEFT_DCLICK, [update_before_opening](wxMouseEvent& e) { update_before_opening(); e.Skip(); }, window->GetId());
+    window->Bind(wxEVT_KEY_DOWN, [update_before_opening](wxKeyEvent& e) {
+        if (e.GetKeyCode() == WXK_RETURN || e.GetKeyCode() == WXK_SPACE) // the keys that open the list
+            update_before_opening();
+        e.Skip();
+    }, window->GetId());
+}
+
+void StarredChoice::update_rows(bool force)
+{
+    const std::vector<std::string> favorites = wxGetApp().app_config->get_favorite_sparse_infill_patterns();
+    std::vector<std::string>       rows;
+    for (const std::string& pattern : m_opt.enum_values)
+        if (std::find(favorites.begin(), favorites.end(), pattern) != favorites.end())
+            rows.push_back(pattern);
+    if (!rows.empty()) {
+        rows.insert(rows.begin(), std::string());
+        rows.emplace_back();
+    }
+    rows.insert(rows.end(), m_opt.enum_values.begin(), m_opt.enum_values.end());
+    if (rows == m_rows && !force)
+        return;
+
+    auto*                         cb     = dynamic_cast<choice_ctrl*>(window);
+    const boost::any              value  = cb->GetSelection() < 0 ? boost::any() : get_value();
+    const boost::filesystem::path images = boost::filesystem::path(Slic3r::resources_dir()) / "images";
+    m_rows = std::move(rows);
+    cb->Clear();
+    for (const std::string& pattern : m_rows) {
+        if (pattern.empty()) {
+            cb->Append(cb->GetCount() == 0 ? _L("Favorites") : _L("Patterns"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM | DD_ITEM_STYLE_DISABLED);
+            continue;
+        }
+        const size_t      i    = std::find(m_opt.enum_values.begin(), m_opt.enum_values.end(), pattern) - m_opt.enum_values.begin();
+        const std::string icon = "param_" + pattern;
+        cb->Append(_(m_opt.enum_labels[i]), boost::filesystem::exists(images / (icon + ".svg")) ? ScalableBitmap(cb, icon, 24).bmp() : wxNullBitmap);
+    }
+    update_stars();
+    set_value(value);
+}
+
+void StarredChoice::update_stars()
+{
+    auto*                          cb        = dynamic_cast<choice_ctrl*>(window);
+    const std::vector<std::string> favorites = wxGetApp().app_config->get_favorite_sparse_infill_patterns();
+    for (size_t i = 0; i < m_rows.size(); ++i)
+        if (!m_rows[i].empty()) {
+            const bool favorite = std::find(favorites.begin(), favorites.end(), m_rows[i]) != favorites.end();
+            cb->SetItemActionBitmap(i, (favorite ? m_star_filled : m_star_empty).bmp());
+        }
+}
+
+void StarredChoice::set_value(const boost::any& value, bool change_event)
+{
+    if (value.empty()) { // BBS: null value
+        Choice::set_value(value, change_event);
+        return;
+    }
+    auto*              cb      = dynamic_cast<choice_ctrl*>(window);
+    const std::string& pattern = ConfigOptionEnum<InfillPattern>::get_enum_names()[boost::any_cast<int>(value)];
+    // A favorite has two rows. The checked one stays, so the arrow keys can go past the favorites.
+    if (const int row = cb->GetSelection(); row < 0 || m_rows[row] != pattern)
+        cb->SetSelection(int(std::find(m_rows.begin(), m_rows.end(), pattern) - m_rows.begin()));
+}
+
+boost::any& StarredChoice::get_value()
+{
+    if (const int row = dynamic_cast<choice_ctrl*>(window)->GetSelection(); row >= 0 && !m_rows[row].empty())
+        m_value = int(m_opt.enum_keys_map->at(m_rows[row]));
+    return m_value;
+}
+
+void StarredChoice::msw_rescale()
+{
+    Choice::msw_rescale();
+    m_star_filled.msw_rescale();
+    m_star_empty.msw_rescale();
+    update_rows(true);
+}
 
 // PrinterAgentChoice
 

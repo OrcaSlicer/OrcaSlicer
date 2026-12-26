@@ -139,6 +139,7 @@ endif()
 # Create a slic3r executable
 # Process manifests for various platforms.
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/msw/OrcaSlicer.rc.in ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicer.rc @ONLY)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/msw/OrcaSlicerUpdater.rc.in ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicerUpdater.rc @ONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/msw/OrcaSlicer.manifest.in ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicer.manifest @ONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/osx/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
 if (WIN32)
@@ -230,6 +231,61 @@ if (WIN32)
         WIN32_EXECUTABLE "$<NOT:$<CONFIG:RelWithDebInfo>>"
     )
     target_link_libraries(OrcaSlicer_app_gui PRIVATE boost_headeronly)
+endif ()
+
+# The updater helper: a tiny separate GUI binary that outlives the application,
+# downloads and verifies the new build and hands it to the per-platform install.
+# Deliberately built from its own sources only, so it never pulls the Plater or
+# the main application's GUI headers.
+if (SLIC3R_GUI AND WIN32)
+    set(UPDATER_HELPER_SOURCES
+        slic3r/UpdateHelper/main.cpp
+        slic3r/UpdateHelper/UpdateHelperFrame.cpp
+        slic3r/UpdateHelper/UpdateHelperFrame.hpp
+        slic3r/UpdateHelper/HttpDownloader.cpp
+        slic3r/UpdateHelper/HttpDownloader.hpp
+        slic3r/UpdateHelper/InstallApply.cpp
+        slic3r/UpdateHelper/InstallApply.hpp
+        slic3r/UpdateHelper/InstallDecision.hpp
+        slic3r/UpdateHelper/InstallPlatform.hpp
+        slic3r/UpdateHelper/apply_windows.cpp
+        # The helper's window is the application's startup splash, compiled from the same
+        # file: the widget holds no dependency on libslic3r_gui, so both targets can build it.
+        slic3r/GUI/Widgets/SplashScreen.cpp
+        slic3r/GUI/Widgets/SplashScreen.hpp
+    )
+
+    add_executable(OrcaSlicerUpdater WIN32 ${UPDATER_HELPER_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/OrcaSlicerUpdater.rc)
+
+    target_include_directories(OrcaSlicerUpdater PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    if (wxWidgets_INCLUDE_DIRS)
+        target_include_directories(OrcaSlicerUpdater PRIVATE ${wxWidgets_INCLUDE_DIRS})
+    endif ()
+    # Mirror libslic3r_gui: wxWidgets' own build flags must match the static
+    # widget libraries we link, or wx's assertion helpers go missing.
+    target_compile_definitions(OrcaSlicerUpdater PRIVATE ${wxWidgets_DEFINITIONS}
+        $<$<CONFIG:Debug>:${wxWidgets_DEFINITIONS_DEBUG}>)
+    if (SLIC3R_STATIC)
+        target_compile_definitions(OrcaSlicerUpdater PRIVATE -DwxDEBUG_LEVEL=0)
+    endif ()
+
+    # The publisher the downloaded artifact must be signed by: the Authenticode signer's
+    # display name. Empty disables the check with a warning, which is what a local build
+    # wants; version.inc refuses to configure with ORCA_RELEASE_BUILD=ON and an empty
+    # pin, so a build that ships installers always carries one.
+    target_compile_definitions(OrcaSlicerUpdater PRIVATE
+        "ORCA_UPDATER_PUBLISHER=\"${ORCA_UPDATER_PUBLISHER}\"")
+
+    target_link_libraries(OrcaSlicerUpdater libslic3r boost_headeronly cereal::cereal ${wxWidgets_LIBRARIES} libcurl OpenSSL::SSL OpenSSL::Crypto)
+    # libcurl's peer.c calls if_nametoindex, which lives in iphlpapi.
+    target_link_libraries(OrcaSlicerUpdater iphlpapi)
+    if (TARGET Threads::Threads)
+        target_link_libraries(OrcaSlicerUpdater Threads::Threads)
+    endif ()
+
+    # `just build` builds only OrcaSlicer, and the update flow is useless without
+    # the helper next to it.
+    add_dependencies(OrcaSlicer OrcaSlicerUpdater)
 endif ()
 
 # Link the resources dir to where Slic3r GUI expects it
@@ -351,6 +407,38 @@ else ()
         set(MACOSX_BUNDLE_ICON_FILE Icon.icns)
         set(MACOSX_BUNDLE_BUNDLE_NAME "OrcaSlicer")
         set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${SoftFever_VERSION})
+        # Sparkle orders updates by CFBundleVersion alone, so the version has to come
+        # before the time: a patch of an older release, built later, must not outrank a
+        # newer one. rank = major*10000 + minor*100 + patch (2.6.0 -> 20600), then a slot
+        # that puts the final release of a version above every prerelease of it
+        # (a later-built rc must not be offered to a user on the final), then the
+        # timestamp to the minute. rank * 10^13 is 2.06e17 for 2.6.0, inside the
+        # 64-bit integer Sparkle reads; the limits are a major up to 92 and a patch
+        # below 100. Two builds of one version order by time unless they land in the
+        # same minute. The build timestamp is already required of a release, e.g.
+        # 2026-11-30T12:34:56Z -> 202611301234.
+        if (ORCA_BUILD_TIMESTAMP)
+            string(REGEX REPLACE "[^0-9]" "" _orca_timestamp "${ORCA_BUILD_TIMESTAMP}")
+            string(LENGTH "${_orca_timestamp}" _orca_timestamp_len)
+            if ("${_orca_timestamp_len}" GREATER 12)
+                string(SUBSTRING "${_orca_timestamp}" 0 12 _orca_timestamp)
+            endif ()
+            math(EXPR _orca_version_rank
+                "${ORCA_VERSION_MAJOR} * 10000 + ${ORCA_VERSION_MINOR} * 100 + ${ORCA_VERSION_PATCH}")
+            # A suffix (-dev, -rc1, -beta, -alpha) makes it a prerelease.
+            if ("${SoftFever_VERSION}" MATCHES "-")
+                set(_orca_release_slot 0)
+            else ()
+                set(_orca_release_slot 1000000000000)
+            endif ()
+            math(EXPR _orca_bundle_version
+                "${_orca_version_rank} * 10000000000000 + ${_orca_release_slot} + ${_orca_timestamp}")
+            set(MACOSX_BUNDLE_BUNDLE_VERSION "${_orca_bundle_version}")
+        else ()
+            # A developer build has nothing to order by, and an empty CFBundleVersion is
+            # not a value LaunchServices or Sparkle will read.
+            set(MACOSX_BUNDLE_BUNDLE_VERSION "0")
+        endif ()
         set(MACOSX_BUNDLE_COPYRIGHT "Copyright(C) 2022-2024 Li Jiang All Rights Reserved")
         if (XCODE)
             # Xcode's CodeSign phase fails on the bundled Python runtime's dotted
@@ -379,6 +467,21 @@ else ()
             COMMENT "Copying bundled uv into the build tree"
             VERBATIM)
     endif()
+    if (CMAKE_MACOSX_BUNDLE)
+        # Sparkle is linked by libslic3r_gui and loaded through the rpath
+        # @executable_path/../Frameworks, so the framework has to sit inside the bundle.
+        # build_release_macos.sh copies it too; this keeps a plain "cmake --build" tree
+        # launchable. ditto, not copy_directory: the framework is a versioned bundle
+        # whose symlinks and signature must survive the copy.
+        orca_find_sparkle_framework()
+        if (ORCA_SPARKLE_FRAMEWORK)
+            add_custom_command(TARGET OrcaSlicer POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:OrcaSlicer>/Frameworks"
+                COMMAND ditto "${ORCA_SPARKLE_FRAMEWORK}" "$<TARGET_BUNDLE_CONTENT_DIR:OrcaSlicer>/Frameworks/Sparkle.framework"
+                COMMENT "Copying Sparkle.framework into the app bundle"
+                VERBATIM)
+        endif ()
+    endif ()
 endif ()
 
 # Slic3r binary install target. Default build type is release in case no CMAKE_BUILD_TYPE is provided.
@@ -396,6 +499,11 @@ message(STATUS "libslic3r-CMAKE_BUILD_TYPE: ${build_type}")
 message(STATUS "CMAKE_CURRENT_BINARY_DIR: ${CMAKE_CURRENT_BINARY_DIR}")
 if (WIN32)
     install(TARGETS OrcaSlicer RUNTIME DESTINATION ".")
+    # The runtime looks for the updater at <exe dir>/updater and copies that whole
+    # folder, so the helper travels with the libraries it needs.
+    if (TARGET OrcaSlicerUpdater)
+        install(TARGETS OrcaSlicerUpdater RUNTIME DESTINATION "updater")
+    endif ()
     if (MSVC)
         install(TARGETS OrcaSlicer_app_gui RUNTIME DESTINATION ".")
     endif ()

@@ -149,27 +149,6 @@ std::string user_presets_lock_path(bool read_only)
     return read_only || data_dir().empty() ? std::string() : (fs::path(data_dir()) / (PRESET_USER_DIR ".lock")).string();
 }
 
-// Removes a preset file the scan could not load, and its .info, under the lock.
-// The scan passes read_only when it could not take the lock, since the file may
-// then be another instance's fresh write that it merely raced.
-static void remove_preset_files(const std::string &preset_file, bool read_only)
-{
-    if (read_only)
-        return;
-    InstanceLock instance_lock(user_presets_lock_path());
-    // A symlink whose target is missing stays, since the target may come back; one
-    // that cannot even be followed is removed like any other unreadable file.
-    auto remove = [](const fs::path &file) {
-        boost::system::error_code ec;
-        if (fs::status(file, ec).type() != fs::file_not_found)
-            fs::remove(file, ec);
-    };
-    fs::path file_path(preset_file);
-    remove(file_path);
-    file_path.replace_extension(".info");
-    remove(file_path);
-}
-
 std::string get_preset_bare_name(const std::string &canonical_name)
 {
     const auto pos = canonical_name.find_last_of('/');
@@ -1256,6 +1235,7 @@ static std::vector<std::string> s_Preset_print_options{
     "staggered_inner_seams",
     "wall_sequence",
     "is_infill_first",
+    "first_layer_infill_first",
     "sparse_infill_density",
     "fill_multiline",
     "sparse_infill_strategy",
@@ -1322,7 +1302,7 @@ static std::vector<std::string> s_Preset_print_options{
     "max_volumetric_extrusion_rate_slope", "max_volumetric_extrusion_rate_slope_segment_length","extrusion_rate_smoothing_external_perimeter_only",
     "inner_wall_speed", "outer_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
     "top_surface_speed", "support_speed", "support_object_xy_distance", "support_object_first_layer_gap", "support_interface_speed",
-    "bridge_speed", "internal_bridge_speed", "gap_infill_speed", "travel_speed", "travel_speed_z", "initial_layer_speed",
+    "bridge_speed", "internal_bridge_speed", "wave_bridge_speed", "gap_infill_speed", "travel_speed", "travel_speed_z", "initial_layer_speed",
     "outer_wall_acceleration", "initial_layer_acceleration", "top_surface_acceleration", "default_acceleration", "skirt_type", "skirt_loops", "skirt_speed","min_skirt_length", "skirt_distance", "skirt_start_angle", "skirt_height","single_loop_draft_shield", "draft_shield",
     "brim_width", "leading_brim_length", "extra_brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "brim_ears_max_angle", "brim_ears_detection_length", "brim_ears_outer_only", "enable_support", "support_type", "support_threshold_angle", "support_threshold_overlap","enforce_support_layers",
     "raft_layers", "raft_first_layer_density", "raft_first_layer_expansion", "raft_contact_distance", "raft_expansion",
@@ -1513,6 +1493,10 @@ static std::vector<std::string> s_Preset_print_options{
     "retract_after_outer_wall",
     "bridge_density",
     "internal_bridge_density",
+    "bridge_pattern",
+    "cantilever_bridge_pattern", "thick_wave_bridges",
+    "bridge_fill_order",
+    "bridge_global_fill",
     "precise_outer_wall",
     "bridge_acceleration",
     "sparse_infill_acceleration",
@@ -1527,6 +1511,7 @@ static std::vector<std::string> s_Preset_print_options{
     "initial_layer_travel_jerk",
     "exclude_object",
     "exclude_object_tolerance",
+    "gcode_overhangs",
     "slow_down_layers",
     "infill_anchor",
     "infill_anchor_max",
@@ -1550,6 +1535,7 @@ static std::vector<std::string> s_Preset_print_options{
     "toolchange_ordering",
     "toolchange_cyclic_order",
     "toolchange_cyclic_first_layer",
+    "toolchange_cyclic_reduce_purge",
     "wipe_tower_rotation_angle",
     "tree_support_branch_distance_organic",
     "tree_support_branch_diameter_organic",
@@ -1684,13 +1670,13 @@ static std::vector<std::string> s_Preset_printer_options {
     "bed_exclude_volumes", "bed_exclude_volume_mode", "extruder_bed_exclude_volumes",
     "gcode_flavor", "gcode_skip_config_block",
     "fan_kickstart", "part_cooling_fan_min_pwm", "fan_speedup_time", "fan_speedup_overhangs",
-    "single_extruder_multi_material", "manual_filament_change", "file_start_gcode", "machine_start_gcode", "machine_end_gcode", "before_layer_change_gcode", "printing_by_object_gcode", "layer_change_gcode", "time_lapse_gcode", "wrapping_detection_gcode", "change_filament_gcode", "change_extrusion_role_gcode",
+    "single_extruder_multi_material", "lane_feeds", "manual_filament_change", "file_start_gcode", "machine_start_gcode", "machine_end_gcode", "before_layer_change_gcode", "printing_by_object_gcode", "layer_change_gcode", "time_lapse_gcode", "wrapping_detection_gcode", "change_filament_gcode", "change_extrusion_role_gcode",
     "printer_model", "printer_variant", "printer_extruder_id", "printer_extruder_variant", "extruder_variant_list", "default_nozzle_volume_type",
     "printable_height", "extruder_printable_height", "extruder_clearance_radius", "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod", "extruder_clearance_dist_to_rod",
     "nozzle_height", "master_extruder_id",
     "default_print_profile", "inherits",
     "scan_first_layer", "enable_power_loss_recovery", "wrapping_detection_layers", "wrapping_exclude_area", "machine_load_filament_time", "machine_unload_filament_time", "machine_tool_change_time", "time_cost", "machine_pause_gcode", "template_custom_gcode",
-    "nozzle_type", "nozzle_hrc","auxiliary_fan", "fan_direction", "nozzle_volume","upward_compatible_machine", "z_hop_types", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","support_cooling_filter","cooling_filter_enabled","printer_structure","farthest_point_timelapse",
+    "nozzle_type", "nozzle_hrc","auxiliary_fan", "sync_auxiliary_fan_to_second_fan", "fan_direction", "nozzle_volume","upward_compatible_machine", "z_hop_types", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","support_cooling_filter","cooling_filter_enabled","printer_structure","farthest_point_timelapse",
     "best_object_pos", "head_wrap_detect_zone",
     "host_type", "print_host", "printhost_apikey", "flashforge_serial_number", "bbl_use_printhost", "printer_agent",
     "print_host_webui",
@@ -1956,7 +1942,6 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
         if (! config_substitutions.empty())
             out.substitutions.push_back({ preset.name, m_type, PresetConfigSubstitutions::Source::UserFile, preset.file, std::move(config_substitutions) });
         if (!reason.empty()) {
-            out.discard_file = true;
             out.errors.push_back((boost::format("parse config %1% failed") % preset.file).str());
             return out;
         }
@@ -2042,16 +2027,14 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
 
         preset.loaded = true;
         out.complete = true;
+        out.install = true;
     } catch (const std::ifstream::failure &err) {
-        out.discard_file = true;
         out.errors.push_back((boost::format("The user-config cannot be loaded: %1%. Reason: %2%") % preset.file % err.what()).str());
         //throw Slic3r::RuntimeError(std::string("The selected preset cannot be loaded: ") + preset.file + "\n\tReason: " + err.what());
     } catch (const std::runtime_error &err) {
-        out.discard_file = true;
         out.errors.push_back((boost::format("Failed loading the user-config file: %1%. Reason: %2%") % preset.file % err.what()).str());
         //throw Slic3r::RuntimeError(std::string("Failed loading the preset file: ") + preset.file + "\n\tReason: " + err.what());
     }
-    out.install = true;
     return out;
 }
 
@@ -2068,8 +2051,6 @@ void PresetCollection::commit_user_preset(UserPresetLoad &&loaded, std::deque<Pr
         ++m_errors;
         BOOST_LOG_TRIVIAL(error) << error;
     }
-    if (loaded.discard_file)
-        remove_preset_files(loaded.preset.file, read_only);
     if (!loaded.install)
         return;
 
@@ -2197,7 +2178,7 @@ void PresetCollection::load_presets(
                 const size_t i = pending[k];
                 // Resolve read the files without the lock, so another instance may have saved
                 // over them since. A file that changed is resolved again under the lock before
-                // commit removes or rewrites it, which also keeps its .json and .info from two
+                // commit rewrites it, which also keeps its .json and .info from two
                 // different saves apart. Without the lock nothing is checked, so commit leaves
                 // the files alone.
                 const std::string lock_path = user_presets_lock_path(read_only);
@@ -2206,7 +2187,7 @@ void PresetCollection::load_presets(
                     const PresetFilesOnDisk   on_disk = PresetFilesOnDisk::read(files[i].path);
                     boost::system::error_code ec;
                     // The link itself, and a stat error counts as present, so a file that is
-                    // there but cannot be read is still counted and removed by commit.
+                    // there but cannot be read is still reported by commit.
                     if (! on_disk.json && fs::symlink_status(files[i].path, ec).type() == fs::file_not_found)
                         return; // removed by another instance since it was read
                     if (! (on_disk == loaded.on_disk)) {
@@ -2226,8 +2207,6 @@ void PresetCollection::load_presets(
                     return;
                 }
                 const bool leave_files = read_only || (! lock_path.empty() && ! instance_lock.locked());
-                // Committing can remove an unreadable preset's file, and a filesystem error
-                // there is reported without stopping the rest of the directory.
                 try {
                     this->commit_user_preset(std::move(loaded), presets_loaded, substitutions, preset_loaded_fn, leave_files);
                 } catch (const std::runtime_error &err) {
@@ -2242,7 +2221,6 @@ void PresetCollection::load_presets(
         if (deferred.size() == pending.size()) {
             for (UserPresetLoad &orphan : deferred_loads) {
                 try {
-                    // Its files stay: a missing parent never sets discard_file.
                     this->commit_user_preset(std::move(orphan), presets_loaded, substitutions, preset_loaded_fn, true);
                 } catch (const std::runtime_error &err) {
                     errors_cummulative += err.what();

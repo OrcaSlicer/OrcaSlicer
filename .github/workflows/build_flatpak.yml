@@ -226,10 +226,11 @@ jobs:
         # At runtime the tests read tests/ (TEST_DATA_DIR), scripts/, and under
         # resources/ the shipped profiles (PROFILES_DIR), the printers/ maps,
         # the handy models (a slicing test loads one), the icon SVGs (NativeCommands
-        # icon names are checked against them), and the MCP server's page agent (web/mcp).
+        # icon names are checked against them), the environment maps (the preferences list
+        # them), and the MCP server's page agent (web/mcp).
         find "$d" -mindepth 1 -maxdepth 1 -type d \
           ! -name tests ! -name build_flatpak ! -name scripts ! -name resources -exec rm -rf {} +
-        find "$d/resources" -mindepth 1 -maxdepth 1 ! -name profiles ! -name printers ! -name handy_models ! -name images ! -name web -exec rm -rf {} +
+        find "$d/resources" -mindepth 1 -maxdepth 1 ! -name profiles ! -name printers ! -name handy_models ! -name images ! -name env_maps ! -name web -exec rm -rf {} +
         find "$d/resources/web" -mindepth 1 -maxdepth 1 ! -name mcp -exec rm -rf {} +
         # Only the SVGs are read; the png/ico/icns/gif assets are ~35MB of dead weight.
         find "$d/resources/images" -mindepth 1 -maxdepth 1 ! -name '*.svg' -exec rm -rf {} + 2>/dev/null || true

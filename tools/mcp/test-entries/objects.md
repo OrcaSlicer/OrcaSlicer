@@ -212,7 +212,7 @@ project file keeps of a plate's settings is checked in what the project keeps.
 
 | # | Step | Settings after | Also checked |
 |---|---|---|---|
-| 1 | `plate_set_settings {plate: 1, values: {curr_bed_type: "Textured PEI Plate", print_sequence: "by object"}}` | plate 1: `Textured PEI Plate`, `by object`, overrides `[curr_bed_type, print_sequence]` | `plate_get_settings {plate: 1}` gives the same two values, `meta.offered` of `curr_bed_type` is `Cool Plate`, `Engineering Plate`, `High Temp Plate`, `Textured PEI Plate`, `Textured Cool Plate` and `Supertack Plate`, every plate type, and `spiral_mode` is `null` with effective `false` |
+| 1 | `plate_set_settings {plate: 1, values: {curr_bed_type: "Textured PEI Plate", print_sequence: "by object"}}` | plate 1: `Textured PEI Plate`, `by object`, overrides `[curr_bed_type, print_sequence]` | `plate_get_settings {plate: 1}` gives the same two values, `meta.offered` of `curr_bed_type` is `Supertack Plate`, `Cool Plate`, `Textured Cool Plate`, `Engineering Plate`, `High Temp Plate` and `Textured PEI Plate`, every plate type in the sidebar's order, and `spiral_mode` is `null` with effective `false` |
 | 2 | `undo` | both plates the project's | |
 | 3 | `redo` | as after 1 | |
 | 4 | `plate_set_settings {plate: 1, values: {print_sequence: null}}` | plate 1: `Textured PEI Plate`, overrides `[curr_bed_type]` | the reply's effective `print_sequence` is `by layer` |
