@@ -15,6 +15,7 @@
 // This supplies GCodeViewer to the test executable instead of its object in libslic3r_gui.
 #include "slic3r/GUI/GCodeViewer.cpp"
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
