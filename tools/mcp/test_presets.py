@@ -818,7 +818,7 @@ class PresetsTest:
     def switching(self):
         s = "switching"
         self.scenario_start(s)
-        prompt = [{"title": PROMPT, "buttons": ["Transfer", "Discard", "Save"]}]
+        prompt = [{"title": PROMPT, "buttons": ["Transfer", "Save", "Discard"]}]
         std_edit = {"process": {"name": STD, "keys": ["wall_loops"]}}
         opt_edit = {"process": {"name": OPT, "keys": ["wall_loops"]}}
 
@@ -842,7 +842,7 @@ class PresetsTest:
         self.row(8)
         self.row(9)
         reply, shown, _ = self.row(10)
-        self.t.equal(f"{s} 10: the dialog that held it", shown, [{"title": PROMPT, "buttons": ["Discard", "Save"]}])
+        self.t.equal(f"{s} 10: the dialog that held it", shown, [{"title": PROMPT, "buttons": ["Save", "Discard"]}])
         self.t.equal(f"{s} 10: the job's reply's discarded", reply.get("discarded"),
                      {"printer": {"name": KLIPPER, "keys": ["printer_notes"]}})
         self.row(11)
@@ -852,7 +852,7 @@ class PresetsTest:
         reply, _, _ = self.row(13)
         self.t.equal(f"{s} 13: the reply's discarded", reply.get("discarded"), std_edit)
         _, shown, _ = self.row(14)
-        self.t.equal(f"{s} 14: the dialog that held it", [d["buttons"] for d in shown], [["Transfer", "Discard", "Save"]])
+        self.t.equal(f"{s} 14: the dialog that held it", [d["buttons"] for d in shown], [["Transfer", "Save", "Discard"]])
         reply, _, _ = self.row(15)
         self.t.equal(f"{s} 15: closing the prompt does not stop the switch", reply.get("selected"), KLIPPER_08)
         self.row(16)
@@ -884,7 +884,7 @@ class PresetsTest:
     def plugin_api(self):
         s = "the plugin API"
         self.scenario_start(s)
-        prompt = [{"title": PROMPT, "buttons": ["Transfer", "Discard", "Save"]}]
+        prompt = [{"title": PROMPT, "buttons": ["Transfer", "Save", "Discard"]}]
 
         def commit(result):
             return result.get("target_name"), result.get("selection_changed"), result.get("raised")
