@@ -1,0 +1,18 @@
+{
+    "id": "bambu_smooth_pei",
+    "name": "Bambu Smooth PEI Plate",
+    "vendor": "Bambu Lab",
+    "instantiation": true,
+    "base_bed_type": "High Temp Plate",
+    "z_offset_mm": 0.0,
+    "notes": "Base Smooth PEI / High Temp Plate profile.",
+    "materials": {
+        "PLA": { "initial_c": 55, "bed_c": 55 },
+        "TPU": { "initial_c": 35, "bed_c": 35 },
+        "PETG": { "initial_c": 70, "bed_c": 70 },
+        "ABS": { "initial_c": 95, "bed_c": 95 },
+        "ASA": { "initial_c": 100, "bed_c": 100 },
+        "PA": { "initial_c": 100, "bed_c": 100 },
+        "PC": { "initial_c": 100, "bed_c": 100 }
+    }
+}
