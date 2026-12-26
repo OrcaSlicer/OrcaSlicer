@@ -154,7 +154,10 @@ private:
     // runs first and the page sees window.wx at load time (guide §3).
     void schedule_cloud_load(const wxString& url);
     // Clears the pane's stored web data (its cookie-backed session) on an explicit sign-out.
+    // Does nothing while the pane's native view is not ready.
     void clear_cloud_storage();
+    // True once the pane's native view exists, so its stored data can be cleared.
+    bool cloud_view_ready() const;
     // Re-applies the content sizer's proportions and min sizes for the cloud state.
     void apply_cloud_layout(bool cloud_on);
 
@@ -174,6 +177,10 @@ private:
     wxString m_cloud_signout_url;
     wxString m_cloud_after_signout_url;
     bool     m_cloud_pending_signout{false};
+    // Retries a pending sign-out clear until the pane's native view is ready, then loads
+    // m_cloud_deferred_url (empty: only the sign-out page).
+    wxTimer  m_cloud_ready_timer;
+    wxString m_cloud_deferred_url;
     wxButton *  m_button_stop;
     wxTextCtrl *m_url;
 #if !BBL_RELEASE_TO_PUBLIC
