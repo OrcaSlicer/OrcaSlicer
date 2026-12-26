@@ -1083,6 +1083,44 @@ TEST_CASE("A printer's default bed type comes from that printer and not the sele
     CHECK(acme->get_default_bed_type(&bundle) == btPEI);
 }
 
+TEST_CASE("A printer uses its model's default bed type unless its preset names one", "[Preset][Bundle][Regression]")
+{
+    const auto [model_value, model_bed_type] = GENERATE(table<std::string, BedType>({
+        {R"("Textured PEI Plate")", btPTE},
+        {"4", btPTE},
+        {"null", btPEI},
+    }));
+    CAPTURE(model_value);
+
+    ScopedTemporaryDir dir;
+    const fs::path     machine = dir.path() / "Acme" / "machine";
+    fs::create_directories(machine);
+    std::ofstream((dir.path() / "Acme.json").string())
+        << R"({"version":"1.0.0","name":"Acme",)"
+        << R"("machine_model_list":[{"name":"Acme One","sub_path":"machine/model.json"}],"machine_list":[)"
+        << R"({"name":"Acme One 0.4 nozzle","sub_path":"machine/0.4.json"},)"
+        << R"({"name":"Acme One 0.6 nozzle","sub_path":"machine/0.6.json"}]})";
+    std::ofstream((machine / "model.json").string())
+        << R"({"type":"machine_model","name":"Acme One","nozzle_diameter":"0.4;0.6","default_bed_type":)" << model_value << "}";
+    std::ofstream((machine / "0.4.json").string())
+        << R"({"type":"machine","name":"Acme One 0.4 nozzle","from":"system","instantiation":"true",)"
+        << R"("printer_model":"Acme One","printer_variant":"0.4"})";
+    std::ofstream((machine / "0.6.json").string())
+        << R"({"type":"machine","name":"Acme One 0.6 nozzle","from":"system","instantiation":"true",)"
+        << R"("printer_model":"Acme One","printer_variant":"0.6","default_bed_type":"Engineering Plate"})";
+
+    PresetBundle bundle;
+    REQUIRE_NOTHROW(bundle.load_vendor_configs_from_json(dir.path().string(), "Acme", PresetBundle::LoadSystem,
+                                                         ForwardCompatibilitySubstitutionRule::EnableSilent));
+
+    Preset *model_default  = bundle.printers.find_preset("Acme One 0.4 nozzle");
+    Preset *preset_default = bundle.printers.find_preset("Acme One 0.6 nozzle");
+    REQUIRE(model_default != nullptr);
+    REQUIRE(preset_default != nullptr);
+    CHECK(model_default->get_default_bed_type(&bundle) == model_bed_type);
+    CHECK(preset_default->get_default_bed_type(&bundle) == btEP);
+}
+
 TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundle]")
 {
     PresetBundle bundle;

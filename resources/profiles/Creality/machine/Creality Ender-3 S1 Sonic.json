@@ -3,7 +3,6 @@
 	"name": "Creality Ender-3 S1 Sonic",
 	"nozzle_diameter": "0.4",
 	"bed_model": "creality_ender3s1_buildplate_model.stl",
-	"default_bed_type": "Cool Plate",
 	"bed_texture": "creality_ender3s1_buildplate_texture.svg",
 	"family": "Creality",
 	"hotend_model": "",

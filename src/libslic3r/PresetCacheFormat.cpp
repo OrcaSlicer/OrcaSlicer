@@ -8,6 +8,8 @@
 #include <cereal/cereal.hpp>
 #include <ios>
 #include <exception>
+#include <istream>
+#include <map>
 #include <boost/filesystem/operations.hpp>
 #include <memory>
 #include <sstream>
@@ -523,6 +525,14 @@ bool VendorCacheFile::save(const std::string& path, const std::string& vendor_na
             save_entries(ar, data.filament_entries, dict);
             save_entries(ar, data.machine_entries, dict);
             ar(data.parse_errors);
+            // Older builds stop reading here, so what follows needs no CACHE_VERSION bump.
+            std::map<std::string, std::string> default_bed_types;
+            if (auto vendor = data.vendors.find(vendor_name); vendor != data.vendors.end())
+                for (const VendorProfile::PrinterModel& model : vendor->second.models)
+                    if (! model.default_bed_type.empty())
+                        default_bed_types.emplace(model.id, model.default_bed_type);
+            if (! default_bed_types.empty())
+                ar(default_bed_types);
         }
         return write_cache_blob(path, body.str());
     } catch (const std::exception& e) {
@@ -551,7 +561,7 @@ static bool read_cache_up_to_presets(const std::string& path, const std::string&
         CacheDictionary dict;
         dict.load(ar);
         ar(vendors);
-        read_rest(ar, dict);
+        read_rest(ar, dict, body);
         if (vendors.find(expected_vendor_name) == vendors.end())
             throw std::runtime_error("vendor cache does not carry its own vendor profile");
         return true;
@@ -566,11 +576,20 @@ bool VendorCacheFile::load(const std::string& path, const std::string& expected_
                            const Semver& expected_vendor_version, VendorCacheData& data)
 {
     return read_cache_up_to_presets(path, expected_vendor_name, expected_vendor_version, data.vendors,
-        [&data](cereal::BinaryInputArchive& ar, const CacheDictionary& dict) {
+        [&data, &expected_vendor_name](cereal::BinaryInputArchive& ar, const CacheDictionary& dict, std::istream& body) {
             load_entries(ar, data.process_entries, dict);
             load_entries(ar, data.filament_entries, dict);
             load_entries(ar, data.machine_entries, dict);
             ar(data.parse_errors);
+            // A cache from an older build, or whose models name no default bed type, ends here.
+            if (body.peek() == std::istream::traits_type::eof())
+                return;
+            std::map<std::string, std::string> default_bed_types;
+            ar(default_bed_types);
+            if (auto vendor = data.vendors.find(expected_vendor_name); vendor != data.vendors.end())
+                for (VendorProfile::PrinterModel& model : vendor->second.models)
+                    if (auto it = default_bed_types.find(model.id); it != default_bed_types.end())
+                        model.default_bed_type = it->second;
         });
 }
 
@@ -580,7 +599,7 @@ bool VendorCacheFile::load_vendor_profile(const std::string& path, const std::st
 {
     VendorMap vendors;
     if (! read_cache_up_to_presets(path, expected_vendor_name, expected_vendor_version, vendors,
-                                   [](cereal::BinaryInputArchive&, const CacheDictionary&) {}))
+                                   [](cereal::BinaryInputArchive&, const CacheDictionary&, std::istream&) {}))
         return false;
     vendor = std::move(vendors.find(expected_vendor_name)->second);
     return true;

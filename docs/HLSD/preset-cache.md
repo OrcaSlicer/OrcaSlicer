@@ -72,7 +72,8 @@ tries to interpret it.
 The payload opens with the stamps that decide whether the cache may be used at all —
 format version, vendor name, vendor version — then a dictionary, and then the vendor's
 data: its vendor profile, three lists of preset entries (process, filament, machine),
-and the count of errors the original parse hit.
+the count of errors the original parse hit, and the default bed types of its printer
+models, if they name any.
 
 Each entry is one preset **in source form**: what its JSON sub-file states and nothing
 that resolving it derives — the preset's own config diff, the name of the preset it
@@ -414,6 +415,12 @@ enumerates only `*.json` will find no vendors at all in a packaged build.
   the `CachedPreset` field list — written and read by `visit_entry` in
   `PresetCacheFormat.cpp`, one list for the save, the load and the name peek alike — or
   the cache's own layout or stamps, requires bumping `CACHE_VERSION` by hand.
+- **Appending data at the end of the payload** needs no bump, as the models' default bed
+  types show: a build that does not know the data stops reading before it, and one that
+  does accepts a cache that ends early. Prefer this for a new field. Profile updates for
+  release branches are built with main's `generate_system_cache`, so after a bump the
+  released versions cannot read them. Bump the version of each vendor that uses the
+  field, or its installed cache stays without it.
 - **Adding a kind of reference between presets**, as `inherits` and `include` are:
   parse the names into `CachedPreset` (a field change, so `CACHE_VERSION` is bumped),
   have `install_vendor_entries` end a run before an entry that names one already in it

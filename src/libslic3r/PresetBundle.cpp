@@ -8806,6 +8806,13 @@ void PresetBundle::parse_vendor_json(VendorRead& read)
                         ++m_errors;
                         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": invalid default_materials %1% for Vendor %1%") % default_materials_field % vendor_name;
                     }
+                } else if (boost::iequals(it.key(), BBL_JSON_KEY_DEFAULT_BED_TYPE)) {
+                    if (it.value().is_string())
+                        model.default_bed_type = it.value();
+                    else if (it.value().is_number_integer())
+                        model.default_bed_type = it.value().dump();
+                    else
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": ignoring invalid %1% in %2%") % it.key() % subfile;
                 } else if (boost::iequals(it.key(), BBL_JSON_KEY_NOT_SUPPORT_BED_TYPE)) {
                     // get machine list
                     std::string not_support_bed_type_field = it.value();
