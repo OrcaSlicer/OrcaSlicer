@@ -165,6 +165,19 @@ void update_arrange_items(ArrangePolygons& selected, ArrangePolygons& unselected
     update_unselected_items_inflation(unselected, print_cfg, params);
 }
 
+template<class S> Radians min_area_boundingbox_rotation(const S &sh)
+{
+    try {
+        return minAreaBoundingBox<S, TCompute<S>, boost::rational<LargeInt>>(sh)
+            .angleToX();
+    }
+    catch (const std::exception& e) {
+        // min_area_boundingbox_rotation may throw exception of dividing 0 if the object is already perfectly aligned to X
+        BOOST_LOG_TRIVIAL(error) << "arranging min_area_boundingbox_rotation fails, msg=" << e.what();
+        return 0.0;
+    }
+}
+
 // The size of an item as the nester packs it, inflated with square joins and then turned by `rotation`.
 static Point packed_size(const ArrangePolygon &ap, coord_t inflation, double rotation)
 {
@@ -261,17 +274,22 @@ void update_selected_items_inflation(ArrangePolygons& selected, const DynamicPri
     for (const ArrangePolygon &ap : selected) {
         double rotation = ap.rotation;
         Point  bare     = packed_size(ap, 0, rotation);
-        // An item the nester has to turn is measured at an angle it fits along the bed's axes, if there is one.
-        // Printing by object nothing is capped, so every item is measured as it lies.
-        if (params.allow_rotations && !params.is_seq_print && !fits(bare))
-            for (double turned : {0., PI / 2, ap.rotation + PI / 2}) {
-                const Point size = packed_size(ap, 0, turned);
-                if (fits(size)) {
-                    rotation = turned;
-                    bare     = size;
-                    break;
+        // With rotations allowed the nester starts from the smallest bounding box, however the item is turned now,
+        // so the item is measured there, or at another angle along the axes if it only fits the bed at that one.
+        if (params.allow_rotations) {
+            const double boxed = min_area_boundingbox_rotation(ap.poly);
+            rotation = boxed;
+            bare     = packed_size(ap, 0, rotation);
+            if (!fits(bare))
+                for (double turned : {boxed + PI / 2, 0., PI / 2}) {
+                    const Point size = packed_size(ap, 0, turned);
+                    if (fits(size)) {
+                        rotation = turned;
+                        bare     = size;
+                        break;
+                    }
                 }
-            }
+        }
         sizes.push_back({ap.inflation, rotation, bare, packed_size(ap, ap.inflation, rotation)});
     }
     // Caps every item to the bed grown by `grow` and returns the largest that can be placed, as packed.
@@ -1240,19 +1258,6 @@ template<class Bin> void remove_items_outside_bin(std::vector<Item> &items, cons
     }
 }
 
-template<class S> Radians min_area_boundingbox_rotation(const S &sh)
-{
-    try {
-        return minAreaBoundingBox<S, TCompute<S>, boost::rational<LargeInt>>(sh)
-            .angleToX();
-    }
-    catch (const std::exception& e) {
-        // min_area_boundingbox_rotation may throw exception of dividing 0 if the object is already perfectly aligned to X
-        BOOST_LOG_TRIVIAL(error) << "arranging min_area_boundingbox_rotation fails, msg=" << e.what();
-        return 0.0;
-    }
-}
-
 template<class S>
 Radians fit_into_box_rotation(const S &sh, const _Box<TPoint<S>> &box)
 {
@@ -1298,6 +1303,8 @@ void _arrange(
     // polygon nesting, a convex hull needs to be calculated.
     if (params.allow_rotations) {
         for (auto &itm : shapes) {
+            // Forget how the item is turned now, so arranging again gives the same result.
+            itm.rotation(0.);
             itm.rotation(min_area_boundingbox_rotation(itm.transformedShape()));
 
             // If the item is too big, try to find a rotation that makes it fit
