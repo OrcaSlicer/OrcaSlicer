@@ -474,6 +474,7 @@ class DiffPresetDialog : public DPIDialog, public LazyInstance<DiffPresetDialog>
 
     void update_bottom_info(wxString bottom_info = "");
     void update_tree();
+    void update_tree_column_width(bool has_toggle);
     void update_bundles_from_app();
     void update_controls_visibility(Preset::Type type = Preset::TYPE_INVALID);
     void update_compatibility(const std::string& preset_name, Preset::Type type, PresetBundle* preset_bundle);

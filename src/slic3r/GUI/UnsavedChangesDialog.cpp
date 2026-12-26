@@ -2054,9 +2054,7 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
 {
     SetBackgroundColour(*wxWHITE);
 
-    int border = 10;
-
-    wxStaticBoxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, this);
+    int border = FromDIP(10);
 
     wxFlexGridSizer* grid_sizer = new wxFlexGridSizer(2, 2, 1, 0);
     grid_sizer->SetFlexibleDirection(wxBOTH);
@@ -2066,8 +2064,9 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
 
     auto add_header = [grid_sizer, border, this](wxString label) {
         wxStaticText* text = new wxStaticText(this, wxID_ANY, label);
-        text->SetFont(this->GetFont().Bold());
-        grid_sizer->Add(text, 0, wxALL, border);
+        text->SetFont(Label::Head_14);
+        text->SetForegroundColour(wxColour("#363636"));
+        grid_sizer->Add(text, 0, wxLEFT | wxRIGHT | wxTOP, border);
     };
 
     add_header(old_value_header);
@@ -2096,14 +2095,15 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
 
     auto add_value = [grid_sizer, border, this](wxString label, const std::set<wxString>& diff_set) {
         wxTextCtrl* text = new wxTextCtrl(this, wxID_ANY, label, wxDefaultPosition, wxSize(400, 400), wxTE_MULTILINE | wxTE_READONLY | wxBORDER_DEFAULT | wxTE_RICH);
+        text->SetBackgroundColour(wxColour("#FEFFFF"));
         wxGetApp().UpdateDarkUI(text);
-        text->SetStyle(0, label.Len(), wxTextAttr(wxNullColour, wxNullColour, this->GetFont()));
+        text->SetStyle(0, label.Len(), wxTextAttr(wxNullColour, text->GetBackgroundColour(), Label::Body_12));
 
         for (const wxString& str : diff_set) {
             int pos = label.First(str);
             if (pos == wxNOT_FOUND)
                 continue;
-            text->SetStyle(pos, pos + (int)str.Len(), wxTextAttr(wxGetApp().get_label_clr_modified(), wxNullColour, this->GetFont().Bold()));
+            text->SetStyle(pos, pos + (int)str.Len(), wxTextAttr(wxGetApp().get_label_clr_modified(), text->GetBackgroundColour(), Label::Head_12));
         }
 
         grid_sizer->Add(text, 1, wxALL | wxEXPAND, border);
@@ -2111,14 +2111,12 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
     add_value(old_value, old_new_diff_set);
     add_value(new_value, new_old_diff_set);
 
-    sizer->Add(grid_sizer, 1, wxEXPAND);
-
     auto dlg_btns = new DialogButtons(this, {"OK"});
 
     wxBoxSizer* topSizer = new wxBoxSizer(wxVERTICAL);
 
-    topSizer->Add(sizer,   1, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, border);
-    topSizer->Add(dlg_btns , 0, wxEXPAND);
+    topSizer->Add(grid_sizer, 1, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, border);
+    topSizer->Add(dlg_btns  , 0, wxEXPAND | wxLEFT | wxBOTTOM | wxRIGHT, border);
 
     SetSizer(topSizer);
     topSizer->SetSizeHints(this);
@@ -2141,6 +2139,12 @@ static PresetCollection* get_preset_collection(Preset::Type type, PresetBundle* 
 //------------------------------------------
 //          DiffPresetDialog
 //------------------------------------------
+#define DIFF_DIALOG_COMBO_WIDTH 35
+#define DIFF_DIALOG_COLUMN_WIDTH_LABEL 34
+#define DIFF_DIALOG_COLUMN_WIDTH_VALUE 17
+#define DIFF_DIALOG_EQUAL_BTN_WIDTH FromDIP(26)
+#define DIFF_DIALOG_FRAME_MARGIN FromDIP(15)
+
 static std::string get_selection(PresetComboBox* preset_combo)
 {
     return into_u8(preset_combo->GetString(preset_combo->GetSelection()));
@@ -2159,8 +2163,10 @@ void DiffPresetDialog::create_presets_sizer()
         ScalableButton* equal_bmp = new ScalableButton(this, wxID_ANY, "equal");
 
         auto add_preset_combobox = [collection, sizer, new_type, this](PresetComboBox** cb_, PresetBundle* preset_bundle) {
-            *cb_ = new PresetComboBox(this, new_type, wxSize(em_unit() * 35, -1), preset_bundle);
+            *cb_ = new PresetComboBox(this, new_type, wxSize(-1, 3 * em_unit()), preset_bundle);
             PresetComboBox* cb = (*cb_);
+            cb->SetFont(Label::Body_14);
+            cb->SetMinSize(wxSize(DIFF_DIALOG_COMBO_WIDTH * em_unit(), 3 * em_unit()));
             cb->set_selection_changed_function([this, new_type, preset_bundle, cb](int selection) {
                 if (m_view_type == Preset::TYPE_INVALID) {
                     std::string preset_name = Preset::remove_suffix_modified(cb->GetString(selection).ToUTF8().data());
@@ -2171,13 +2177,13 @@ void DiffPresetDialog::create_presets_sizer()
             if (collection->get_selected_idx() != (size_t)-1)
                 cb->update(collection->get_selected_preset().name);
 
-            sizer->Add(cb, 1);
+            sizer->Add(cb, 1, wxEXPAND);
             cb->Show(new_type == Preset::TYPE_PRINTER);
         };
         add_preset_combobox(&presets_left, m_preset_bundle_left.get());
-        sizer->Add(equal_bmp, 0, wxRIGHT | wxLEFT | wxALIGN_CENTER_VERTICAL, 5);
+        sizer->Add(equal_bmp, 0, wxRIGHT | wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(5));
         add_preset_combobox(&presets_right, m_preset_bundle_right.get());
-        m_presets_sizer->Add(sizer, 1, wxTOP, 5);
+        m_presets_sizer->Add(sizer, 1, wxTOP | wxEXPAND, FromDIP(5));
         equal_bmp->Show(new_type == Preset::TYPE_PRINTER);
 
         m_preset_combos.push_back({ presets_left, equal_bmp, presets_right });
@@ -2210,22 +2216,22 @@ void DiffPresetDialog::create_show_all_presets_chb()
 
 void DiffPresetDialog::create_info_lines()
 {
-    const wxFont font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT).Bold();
-
     m_top_info_line = new wxStaticText(this, wxID_ANY, _L("Select presets to compare"));
-    m_top_info_line->SetFont(font);
+    m_top_info_line->SetForegroundColour(wxColour("#363636"));
+    m_top_info_line->SetFont(Label::Body_14);
 
     m_bottom_info_line = new wxStaticText(this, wxID_ANY, "");
-    m_bottom_info_line->SetFont(font);
+    m_bottom_info_line->SetForegroundColour(wxColour("#363636"));
+    m_bottom_info_line->SetFont(Label::Body_14);
 }
 
 void DiffPresetDialog::create_tree()
 {
-    m_tree = new DiffViewCtrl(this, wxSize(em_unit() * 65, em_unit() * 40));
+    m_tree = new DiffViewCtrl(this, wxSize(DIFF_DIALOG_COMBO_WIDTH * 2 * em_unit() + DIFF_DIALOG_EQUAL_BTN_WIDTH, em_unit() * 40));
     m_tree->AppendToggleColumn_(L"\u2714", DiffModel::colToggle, wxLinux ? 9 : 6);
-    m_tree->AppendBmpTextColumn("",                      DiffModel::colIconText, 35);
-    m_tree->AppendBmpTextColumn(_L("Left Preset Value"), DiffModel::colOldValue, 15);
-    m_tree->AppendBmpTextColumn(_L("Right Preset Value"),DiffModel::colNewValue, 15);
+    m_tree->AppendBmpTextColumn("",                      DiffModel::colIconText, DIFF_DIALOG_COLUMN_WIDTH_LABEL);
+    m_tree->AppendBmpTextColumn(_L("Left Preset Value"), DiffModel::colOldValue, DIFF_DIALOG_COLUMN_WIDTH_VALUE);
+    m_tree->AppendBmpTextColumn(_L("Right Preset Value"),DiffModel::colNewValue, DIFF_DIALOG_COLUMN_WIDTH_VALUE);
     m_tree->Hide();
     m_tree->GetColumn(DiffModel::colToggle)->SetHidden(true);
 }
@@ -2240,9 +2246,12 @@ void DiffPresetDialog::create_buttons()
     m_buttons   = new wxBoxSizer(wxHORIZONTAL);
 
     auto show_in_bottom_info = [this](const wxString& ext_line, wxEvent* e = nullptr) {
-        m_bottom_info_line->SetLabel(ext_line);
-        m_bottom_info_line->Show(true);
-        Layout();
+        // ORCA call layout only when necessary because wxEVT_UPDATE_UI fires continuously
+        if(!m_bottom_info_line->IsShown() || ext_line != m_bottom_info_line->GetLabel()){
+            m_bottom_info_line->SetLabel(ext_line);
+            m_bottom_info_line->Show(true);
+            Layout();
+        }
         if (e) e->Skip();
     };
 
@@ -2291,7 +2300,7 @@ void DiffPresetDialog::create_buttons()
         btn->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& e) { update_bottom_info(); Layout(); e.Skip(); });
     }
 
-    m_buttons->Add(dlg_btns, 1, wxEXPAND);
+    m_buttons->Add(dlg_btns, 1, wxEXPAND | wxRESERVE_SPACE_EVEN_IF_HIDDEN | wxALL, FromDIP(5));
 
     m_buttons->Show(false);
 }
@@ -2305,6 +2314,7 @@ void DiffPresetDialog::create_edit_sizer()
         bool use = m_use_for_transfer->GetValue();
         m_tree->GetColumn(DiffModel::colToggle)->SetHidden(!use);
         if (m_tree->IsShown()) {
+            update_tree_column_width(use);
             m_buttons->Show(use);
             Fit();
             Refresh();
@@ -2318,9 +2328,8 @@ void DiffPresetDialog::create_edit_sizer()
 
     // Create and fill edit sizer
     m_edit_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_edit_sizer->Add(m_use_for_transfer, 0, wxALIGN_CENTER_VERTICAL | wxALL, 10);
-    m_edit_sizer->AddSpacer(em_unit() * 10);
-    m_edit_sizer->Add(m_buttons, 1, wxLEFT, 5);
+    m_edit_sizer->Add(m_use_for_transfer, 0, wxALIGN_CENTER_VERTICAL | wxALL, DIFF_DIALOG_FRAME_MARGIN);
+    m_edit_sizer->Add(m_buttons, 1, wxLEFT, FromDIP(ButtonProps::ChoiceButtonGap()));
     m_edit_sizer->Show(false);
 }
 
@@ -2328,15 +2337,15 @@ void DiffPresetDialog::complete_dialog_creation()
 {
     wxBoxSizer* topSizer = new wxBoxSizer(wxVERTICAL);
 
-    int border = 10;
-    topSizer->Add(m_top_info_line,      0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, 2 * border);
-    topSizer->Add(m_presets_sizer,      0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, border);
-    topSizer->Add(m_show_all_presets,   0, wxEXPAND | wxALL, border);
-    topSizer->Add(m_tree,               1, wxEXPAND | wxALL, border);
-    topSizer->Add(m_bottom_info_line,   0, wxEXPAND | wxALL, 2 * border);
+    topSizer->Add(m_top_info_line,      0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, DIFF_DIALOG_FRAME_MARGIN);
+    topSizer->Add(m_presets_sizer,      0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, DIFF_DIALOG_FRAME_MARGIN);
+    topSizer->Add(m_show_all_presets,   0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, DIFF_DIALOG_FRAME_MARGIN);
+    topSizer->Add(m_tree,               1, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, DIFF_DIALOG_FRAME_MARGIN);
+    topSizer->Add(m_bottom_info_line,   0, wxEXPAND | wxLEFT | wxTOP | wxRIGHT, DIFF_DIALOG_FRAME_MARGIN);
     topSizer->Add(m_edit_sizer,         0, wxEXPAND);
 
-    this->SetMinSize(wxSize(80 * em_unit(), 30 * em_unit()));
+    int em = em_unit();
+    this->SetMinSize(wxSize(DIFF_DIALOG_COMBO_WIDTH * 2 * em + DIFF_DIALOG_FRAME_MARGIN * 2 + DIFF_DIALOG_EQUAL_BTN_WIDTH, 20 * em));
     this->SetSizer(topSizer);
     topSizer->SetSizeHints(this);
     wxGetApp().UpdateDlgDarkUI(this);
@@ -2583,12 +2592,21 @@ void DiffPresetDialog::update_tree()
     index.sort_options_by_label();
 }
 
+void DiffPresetDialog::update_tree_column_width(bool has_toggle)
+{
+    int toggle_width = (wxLinux ? 9 : 6) / 3;
+    int em = em_unit();
+
+    m_tree->GetColumn(DiffModel::colIconText)->SetWidth((DIFF_DIALOG_COLUMN_WIDTH_LABEL - (has_toggle ? toggle_width : 0)) * em);
+    m_tree->GetColumn(DiffModel::colOldValue)->SetWidth((DIFF_DIALOG_COLUMN_WIDTH_VALUE - (has_toggle ? toggle_width : 0)) * em);
+    m_tree->GetColumn(DiffModel::colNewValue)->SetWidth((DIFF_DIALOG_COLUMN_WIDTH_VALUE - (has_toggle ? toggle_width : 0)) * em);
+}
+
 void DiffPresetDialog::on_dpi_changed(const wxRect&)
 {
     int em = em_unit();
 
-    const wxSize& size = wxSize(80 * em, 30 * em);
-    SetMinSize(size);
+    this->SetMinSize(wxSize(DIFF_DIALOG_COMBO_WIDTH * 2 * em + DIFF_DIALOG_FRAME_MARGIN * 2 + DIFF_DIALOG_EQUAL_BTN_WIDTH, 20 * em));
 
     for (auto preset_combos : m_preset_combos) {
         preset_combos.presets_left->msw_rescale();
@@ -2597,6 +2615,11 @@ void DiffPresetDialog::on_dpi_changed(const wxRect&)
     }
 
     m_tree->Rescale(em);
+
+    update_tree_column_width(m_tree->GetColumn(DiffModel::colToggle)->IsShown());
+
+    m_show_all_presets->Rescale();
+    m_use_for_transfer->Rescale();
 
     Fit();
     Refresh();
