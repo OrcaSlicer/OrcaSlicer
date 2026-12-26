@@ -17,6 +17,8 @@
 #include <vector>
 #include <utility>
 #include <cstddef>
+#include <functional>
+#include <map>
 #include <optional>
 #include <math.h>
 #include <cmath>

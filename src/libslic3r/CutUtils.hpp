@@ -6,6 +6,7 @@
 #include "Model.hpp"
 
 #include <optional>
+#include <functional>
 #include <vector>
 
 namespace Slic3r {
