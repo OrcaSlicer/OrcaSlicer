@@ -499,3 +499,38 @@ TEST_CASE("Arachne generates no toolpaths from an unrepairable Voronoi diagram",
             junctions += line.size();
     CHECK(junctions == 0);
 }
+
+// The walls fill the webs between these holes, so the inner contours of neighbouring holes meet on the web's
+// centerline. Joining them there with opposite directions leaves a path that never closes, and the fill then
+// covers the holes and the walls around them.
+TEST_CASE("Arachne keeps the inner contour out of holes separated by filled webs", "[Arachne][Regression]") {
+    // The bug depends on the order the skeletal graph is walked in, so the outline is slightly irregular on purpose.
+    const Polygons holes{
+        Polygon::new_scale({{10.2, 10.65}, {10.15, 17.65}, {17.75, 17.75}, {17.7, 10.65}}),
+        Polygon::new_scale({{1.85, 10.15}, {1.8, 17.7}, {9.4, 17.7}, {9.45, 10.15}}),
+        Polygon::new_scale({{10.15, 1.85}, {10.1, 8.85}, {17.75, 8.85}, {17.7, 1.8}})};
+    Polygons outline{Polygon::new_scale({{19.55, 0.}, {19.55, 19.5}, {0., 19.55}, {0., 0.}})};
+    outline.insert(outline.end(), holes.begin(), holes.end());
+
+    // Two walls, 0.42 mm outer and 0.45 mm inner, at 0.2 mm layers with a 0.4 mm nozzle.
+    constexpr double nozzle_mm = 0.4, layer_height = 0.2;
+    WallToolPathsParams params;
+    params.min_bead_width                   = static_cast<float>(0.85 * nozzle_mm);
+    params.min_feature_size                 = static_cast<float>(0.25 * nozzle_mm);
+    params.wall_transition_length           = static_cast<float>(nozzle_mm);
+    params.wall_transition_angle            = 10.f;
+    params.wall_transition_filter_deviation = static_cast<float>(0.25 * nozzle_mm);
+    params.wall_distribution_count          = 1;
+
+    const coord_t outer_spacing = scaled<coord_t>(Flow::rounded_rectangle_extrusion_spacing(0.42f, static_cast<float>(layer_height)));
+    const coord_t inner_spacing = scaled<coord_t>(Flow::rounded_rectangle_extrusion_spacing(0.45f, static_cast<float>(layer_height)));
+    WallToolPaths wall_tool_paths(outline, outer_spacing, inner_spacing, 2, 0, layer_height, params);
+    const Polygons &inner_contour = wall_tool_paths.getInnerContour();
+
+    // The solid quarter of the plate still gets its fill.
+    CHECK(contains(inner_contour, Point::new_scale(5., 5.)));
+    for (const Polygon &hole : holes) {
+        CAPTURE(hole.centroid());
+        CHECK_FALSE(contains(inner_contour, hole.centroid()));
+    }
+}
