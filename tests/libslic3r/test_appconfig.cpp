@@ -391,6 +391,33 @@ TEST_CASE("peek_bool accepts the legacy spellings and tolerates a bad or missing
     CHECK_FALSE(AppConfig::peek_bool((tmp.path() / "missing").string(), "k"));
 }
 
+TEST_CASE("A printer's first bed selection survives a restart", "[AppConfig][Regression]")
+{
+    ScopedDataDir data_dir("bed-selection");
+    save_main_thread_id();
+    AppConfig config;
+    config.set_printer_setting("My printer", "curr_bed_type", "4");
+    config.save();
+
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.get_printer_setting("My printer", "curr_bed_type") == "4");
+}
+
+TEST_CASE("A nameless printer entry does not hide later settings", "[AppConfig][Regression]")
+{
+    ScopedDataDir data_dir("incomplete-printer");
+    std::ofstream(AppConfig::config_path(data_dir.dir.string(), AppConfig::EAppMode::Editor))
+        << R"({"orca_presets":[{"curr_bed_type":"3"},{"machine":null},{"machine":""},)"
+           R"({"machine":"My printer","curr_bed_type":"4"}],"presets":{"machine":"My printer"}})";
+
+    AppConfig config;
+    REQUIRE(config.load().empty());
+    CHECK_FALSE(config.has_printer_settings(""));
+    CHECK(config.get_printer_setting("My printer", "curr_bed_type") == "4");
+    CHECK(config.get("presets", "machine") == "My printer");
+}
+
 TEST_CASE("A configuration without the checksum line loads", "[AppConfig][Regression]")
 {
     ScopedDataDir data_dir("no-checksum");

@@ -13781,11 +13781,7 @@ void Plater::priv::on_select_bed_type(wxCommandEvent &evt)
                 // Rebuild the plate tab from the current selection; its cached plates may be gone after a reset.
                 wxGetApp().obj_list()->update_and_show_object_settings_item();
 
-                // update app_config
-                AppConfig* app_config = wxGetApp().app_config;
-                app_config->set("curr_bed_type", std::to_string(int(new_bed_type)));
-                app_config->set_printer_setting(wxGetApp().preset_bundle->printers.get_selected_preset_name(),
-                                                "curr_bed_type", std::to_string(int(new_bed_type)));
+                preset_bundle.export_bed_type(*wxGetApp().app_config, new_bed_type);
 
                 //update slice status
                 auto plate_list = partplate_list.get_plate_list();

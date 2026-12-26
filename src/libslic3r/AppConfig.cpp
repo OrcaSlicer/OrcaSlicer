@@ -986,7 +986,14 @@ std::string AppConfig::load(bool read_only)
                 }
             } else if (it.key() == "orca_presets") {
                 for (auto& j_model : it.value()) {
-                    auto& settings = m_printer_settings[j_model["machine"].get<std::string>()];
+                    // Older versions could save just the bed type while previewing G-code.
+                    const auto machine = j_model.find(PRESET_PRINTER_NAME);
+                    const auto *name = machine == j_model.end() ? nullptr : machine->get_ptr<const std::string *>();
+                    if (!name || name->empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << "Skipping printer settings without a machine name";
+                        continue;
+                    }
+                    auto& settings = m_printer_settings[*name];
                     settings.clear();
                     for (auto item = j_model.begin(); item != j_model.end(); ++item)
                         settings[item.key()] = item.value().is_string() ? item.value().get<std::string>() : item.value().dump();
@@ -1218,8 +1225,12 @@ void AppConfig::save()
     }
 
     // write machine settings
-    for (const auto& preset : m_printer_settings) {
-        j["orca_presets"].push_back(preset.second);
+    for (const auto& [printer, settings] : m_printer_settings) {
+        if (printer.empty())
+            continue;
+        // A bed change can be the first setting saved for this printer.
+        auto& entry = j["orca_presets"].emplace_back(settings);
+        entry[PRESET_PRINTER_NAME] = printer;
     }
     for (const auto& local_machine : m_local_machines) {
         json m_json;

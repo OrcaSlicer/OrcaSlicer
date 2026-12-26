@@ -4520,6 +4520,16 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": finished, preferred printer_model_id %1%")%preferred_selection.printer_model_id;
 }
 
+void PresetBundle::export_bed_type(AppConfig &config, BedType bed_type) const
+{
+    if (m_selection_export_blockers > 0)
+        return;
+
+    const std::string value = std::to_string(static_cast<int>(bed_type));
+    config.set("curr_bed_type", value);
+    config.set_printer_setting(printers.get_selected_preset_name(), "curr_bed_type", value);
+}
+
 // Export selections (current print, current filaments, current printer) into config.ini
 // BBS: change directories by design
 void PresetBundle::export_selections(AppConfig &config)

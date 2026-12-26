@@ -9904,6 +9904,32 @@ TEST_CASE("A selection is not taken while project presets are loaded", "[Preset]
     CHECK_FALSE(bundle.selection());
 }
 
+TEST_CASE("Previewing G-code keeps the user's bed selection", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir dir;
+    ScopedDataDir      data(dir.path());
+    PresetBundle       bundle;
+    AppConfig          config;
+    bundle.update_user_presets_directory(DEFAULT_USER_FOLDER_NAME);
+    bundle.printers.load_preset("", "My printer", bundle.printers.get_edited_preset().config);
+    const std::string saved_bed = std::to_string(static_cast<int>(btPTE));
+    bundle.export_bed_type(config, btPTE);
+
+    {
+        PresetBundle::SelectionExportBlocker blocker(bundle);
+        bundle.load_config_model("part.gcode", sender_config(1));
+        const std::string preview_printer = bundle.printers.get_selected_preset_name();
+        REQUIRE(preview_printer != "My printer");
+
+        // Refreshing the sidebar selects the preview printer's bed and sends a change event.
+        bundle.export_bed_type(config, btPEI);
+        CHECK_FALSE(config.has_printer_settings(preview_printer));
+    }
+
+    CHECK(config.get("curr_bed_type") == saved_bed);
+    CHECK(config.get_printer_setting("My printer", "curr_bed_type") == saved_bed);
+}
+
 TEST_CASE("Selections reach the app config only while no export blocker lives", "[Preset][Bundle]")
 {
     PresetBundle bundle;
