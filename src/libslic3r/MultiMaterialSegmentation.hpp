@@ -50,17 +50,20 @@ struct ModelVolumeFacetsInfo {
 struct SegmentationDepthParams {
     // Legacy absolute max width in mm (0 disables). Used only when depth_percent >= 100.
     float max_width          = 0.f;
-    // Alternating-layer interlocking depth in mm (0 disables).
+    // Legacy alternating-layer interlocking depth in mm (0 disables). Used only when depth_percent >= 100.
     float interlocking_depth = 0.f;
-    // Percentage of each island's maximum inscribed radius (0..100). 100 reaches the center.
+    // Percentage of local inscribed radius via 2D Voronoi MAT (0..100). 100 reaches the center.
     float depth_percent      = 100.f;
-    // Minimum number of wall lines across a painted side strip (normalized to an even integer >= 2).
+    // Minimum number of wall lines across a painted side strip (normalized to an even integer in [2, 100]).
     int   min_walls          = 2;
-    // Enable variable-slope dome Z-axis smoothing between adjacent layers.
+    // Enable shape-adaptive bidirectional Z-axis smoothing (capped at 32 layers).
     bool  smooth_transition  = true;
     // Explicit base filament override (0 = follow object's own filament; 1..N = 1-based filament slot).
     int   base_filament      = 0;
 };
+
+// Normalizes Paint minimum wall lines to an even integer in [2, 100].
+int normalize_min_paint_walls(int min_walls);
 
 // Returns segmentation based on painting in segmentation gizmos.
 std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject                                               &print_object,

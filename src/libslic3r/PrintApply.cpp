@@ -1321,7 +1321,7 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
         const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
         if (PrintObject::has_support_material(object_config))
             append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
-        if (append_painted_everywhere_extruders(object_config, *model_object, extruders))
+        if (append_painted_everywhere_extruders(object_config, *model_object, num_extruders, extruders))
             continue;
         std::vector<const ModelVolume*> modifiers;
         std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_region_modifier(); });

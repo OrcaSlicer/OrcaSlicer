@@ -1549,7 +1549,7 @@ bool PrintObject::invalidate_state_by_config_options(
             // Layer::is_perimeter_compatible() groups the walls of regions by these.
             || opt_key == "allow_overhang_speedup"
             || opt_key == "overhang_0_4_speed") {
-            if (opt_key == "inner_wall_line_width" && this->is_mm_painted() && m_config.mmu_segmented_region_depth_percent.value < 100.)
+            if ((opt_key == "inner_wall_line_width" || opt_key == "initial_layer_line_width") && this->is_mm_painted() && m_config.mmu_segmented_region_depth_percent.value < 100.)
                 steps.emplace_back(posSlice);
             steps.emplace_back(posPerimeters);
         } else if (
@@ -1848,6 +1848,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "enable_overhang_speed"
             || opt_key == "detect_thin_wall"
             || opt_key == "precise_outer_wall") {
+            if ((opt_key == "outer_wall_line_width" || opt_key == "outer_wall_filament_id") && this->is_mm_painted() && m_config.mmu_segmented_region_depth_percent.value < 100.)
+                steps.emplace_back(posSlice);
             steps.emplace_back(posPerimeters);
             steps.emplace_back(posSupportMaterial);
         } else if (opt_key == "bridge_flow" || opt_key == "internal_bridge_flow") {

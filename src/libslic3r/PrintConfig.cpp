@@ -6137,7 +6137,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("mmu_segmented_region_depth_percent", coPercent);
     def->label    = L("Paint depth");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip  = L("How deep side-surface color painting reaches into each island, measured as a percentage of the island's maximum inscribed radius. "
+    def->tooltip  = L("How deep side-surface color painting reaches into each island, measured as a percentage of local inscribed thickness via the 2D Voronoi medial axis. "
                       "Set to 100% to let color reach the center (default behavior). Values below 15% are recommended to save colored filament and keep more of the interior in the base filament; "
                       "for transparent or translucent prints, set directly to 0% to keep only the minimum paint wall lines.");
     def->sidetext = "%";
@@ -6151,8 +6151,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Paint minimum wall lines");
     // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("Minimum number of wall lines across the thickness of a painted side strip. "
-                      "Must be an even integer of at least 2 (each closed perimeter loop contributes 2 lines, so 2 equals 1 closed wall loop and 6 equals 3 closed wall loops). "
-                      "Protects painted regions from becoming too thin to print cleanly, even when paint depth is set to 0%.");
+                      "Normalized to an even integer between 2 and 100 (each closed perimeter loop contributes 2 lines, so 2 equals 1 closed wall loop and 6 equals 3 closed wall loops).");
     def->min      = 2;
     def->max      = 100;
     def->step     = 2;
@@ -6162,8 +6161,8 @@ void PrintConfigDef::init_fff_params()
 
     def           = this->add("mmu_segmented_region_smooth_transition", coBool);
     def->label    = L("Smooth paint depth transition");
-    def->tooltip  = L("Smoothly transitions the internal boundary between side-painted regions and the base-filament core across layers using a variable-slope dome profile. "
-                      "Prevents abrupt horizontal steps at color edges or geometry changes, and gradually tapers the core inside fully painted layers until it disappears to avoid extra filament changes.");
+    def->tooltip  = L("Smoothly transitions the internal boundary between painted regions and the base filament across layers using shape-adaptive dual curves (capped at 32 layers), "
+                      "independently per painted color while always preserving minimum wall thickness and top/bottom paint penetration layers.");
     def->category = L("Advanced");
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(true));
@@ -6172,9 +6171,8 @@ void PrintConfigDef::init_fff_params()
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
     def->label    = L("Paint base filament");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip  = L("Base filament used to fill the interior core when Paint depth is below 100%. "
-                      "\"Follow object\" uses each object's own filament; selecting a specific filament overrides the interior base color "
-                      "(useful when a painted model's default object filament is not the desired interior base).");
+    def->tooltip  = L("Filament used to fill the interior when Paint depth is below 100% (Follow object to use the object's own filament, or pick a specific filament slot). "
+                      "Useful when a painted model has a dark default filament and a light or translucent surface color.");
     def->category = L("Advanced");
     def->min      = 0;
     def->mode     = comSimple;
@@ -6182,8 +6180,9 @@ void PrintConfigDef::init_fff_params()
 
     def           = this->add("mmu_segmented_region_interlocking_depth", coFloat);
     def->label    = L("Interlocking depth of a segmented region");
+    // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("Interlocking depth of a segmented region. On every other layer, the segmented region "
-                    "is limited to this depth. It will be ignored if \"interlocking_beam\" is enabled. "
+                    "is limited to this depth. It is ignored when Paint depth is below 100% or if \"interlocking_beam\" is enabled. "
                     "Zero disables this feature.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation 
     def->min      = 0;

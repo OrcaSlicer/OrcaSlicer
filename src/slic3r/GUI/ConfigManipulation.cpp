@@ -9,6 +9,7 @@
 #include "libslic3r/MaterialType.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/MultiMaterialSegmentation.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/GCode/AdaptivePAProcessor.hpp"
 #include "Plater.hpp"
@@ -714,7 +715,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
 
     if (config->has("mmu_segmented_region_min_walls")) {
         const int min_walls = config->opt_int("mmu_segmented_region_min_walls");
-        const int fixed     = min_walls < 2 ? 2 : ((min_walls % 2 != 0) ? (min_walls + 1) : min_walls);
+        const int fixed     = normalize_min_paint_walls(min_walls);
         if (fixed != min_walls) {
             DynamicPrintConfig new_conf = *config;
             new_conf.set_key_value("mmu_segmented_region_min_walls", new ConfigOptionInt(fixed));
@@ -1433,7 +1434,11 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("mmu_segmented_region_min_walls", use_paint_depth_limit, -1, paint_depth_sub_reason);
     toggle_line("mmu_segmented_region_smooth_transition", use_paint_depth_limit, -1, paint_depth_sub_reason);
     toggle_line("mmu_segmented_region_base_filament", use_paint_depth_limit, -1, paint_depth_sub_reason);
-    toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit segmented region interlocking depth."));
+    toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking && !use_paint_depth_limit, -1,
+                use_beam_interlocking ?
+                    _L("Disable beam interlocking to edit segmented region interlocking depth.") :
+                    // xgettext:no-c-format, no-boost-format
+                    _L("Set paint depth to 100% to edit segmented region interlocking depth."));
     toggle_line("interlocking_beam_width", use_beam_interlocking, -1, beam_interlocking_reason);
     toggle_line("interlocking_orientation", use_beam_interlocking, -1, beam_interlocking_reason);
     toggle_line("interlocking_beam_layer_count", use_beam_interlocking, -1, beam_interlocking_reason);
