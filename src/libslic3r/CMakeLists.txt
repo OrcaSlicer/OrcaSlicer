@@ -703,6 +703,12 @@ add_library(libslic3r_cgal STATIC
 )
 target_include_directories(libslic3r_cgal PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
+# libslic3r links libslic3r_cgal, and MeshBoolean.cpp calls back into libslic3r (AABBMesh), so the
+# two archives depend on each other. Declaring the second edge lets CMake repeat them on the link
+# line; without it a target that pulls few enough members, such as OrcaSlicer_profile_validator,
+# reaches MeshBoolean.cpp.o after libslic3r has already been scanned and cannot resolve AABBMesh.
+target_link_libraries(libslic3r_cgal PRIVATE libslic3r)
+
 # Reset compile options of libslic3r_cgal. Despite it being linked privately, CGAL options
 # (-frounding-math) still propagate to dependent libs which is not desired.
 get_target_property(_cgal_tgt CGAL::CGAL ALIASED_TARGET)
