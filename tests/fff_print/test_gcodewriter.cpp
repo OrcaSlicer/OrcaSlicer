@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
@@ -53,6 +54,26 @@
 
 using namespace Slic3r;
 using namespace Slic3r::Test;
+
+TEST_CASE("G-code output stops at the first embedded NUL", "[GCodeWriter]")
+{
+    struct TestGCode : GCode { using GCode::GCodeOutputStream; };
+    GCodeProcessor processor;
+    FILE *file = std::tmpfile();
+    REQUIRE(file != nullptr);
+    TestGCode::GCodeOutputStream stream(file, processor);
+    stream.write(std::string());
+    stream.write(std::string("\0G1 X1\n", 7));
+    stream.write(std::string(";a\n\0G1 X2\n", 10));
+    stream.write(std::string(";b\n\0", 4));
+    stream.write(std::string(";c\n"));
+    stream.flush();
+    REQUIRE_FALSE(stream.is_error());
+    std::rewind(file);
+    char output[64];
+    const size_t count = std::fread(output, 1, sizeof(output), file);
+    REQUIRE(std::string(output, count) == ";a\n;b\n;c\n");
+}
 
 TEST_CASE("Belt machine coordinates retain a non-45-degree slicing angle", "[GCodeWriter][belt]")
 {
@@ -2244,4 +2265,38 @@ TEST_CASE("A lifted travel that ends lower descends only at its destination", "[
     writer.lazy_lift(LiftType::NormalLift);
     writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z));
     CHECK(count_g1(writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z), "", true)) == 1);
+}
+
+TEST_CASE("GCodeFormatter::emit_axis formats coordinates with fixed-point precision and stripped trailing zeros", "[GCodeWriter]")
+{
+    auto format_axis = [](char axis, double value, size_t digits) {
+        GCodeFormatter fmt(false);
+        fmt.emit_axis(axis, value, digits);
+        return fmt.string();
+    };
+
+    // Zero, negative zero, and tiny values that round to zero.
+    CHECK(format_axis('X', 0.0, 3) == " X0\n");
+    CHECK(format_axis('X', -0.0, 3) == " X0\n");
+    CHECK(format_axis('X', 0.0001, 3) == " X0\n");
+    CHECK(format_axis('X', -0.0001, 3) == " X0\n");
+
+    // Sub-unit values omit the leading zero, matching historical GCodeFormatter output.
+    CHECK(format_axis('E', 0.25, 5) == " E.25\n");
+    CHECK(format_axis('E', -0.25, 5) == " E-.25\n");
+    CHECK(format_axis('E', 0.00005, 5) == " E.00005\n");
+    CHECK(format_axis('E', -0.00005, 5) == " E-.00005\n");
+    CHECK(format_axis('E', 0.000005, 6) == " E.000005\n");
+    CHECK(format_axis('E', -0.000005, 6) == " E-.000005\n");
+
+    // Rounding carry across integer boundary and trailing-zero stripping.
+    CHECK(format_axis('X', 0.9996, 3) == " X1\n");
+    CHECK(format_axis('X', -0.9996, 3) == " X-1\n");
+    CHECK(format_axis('Y', 12.3000, 3) == " Y12.3\n");
+    CHECK(format_axis('Y', 12.0000, 3) == " Y12\n");
+    CHECK(format_axis('Z', -123.4567, 3) == " Z-123.457\n");
+    CHECK(format_axis('Z', -123.45678, 4) == " Z-123.4568\n");
+    CHECK(format_axis('F', 18000.4, 0) == " F18000\n");
+    CHECK(format_axis('F', 18000.6, 0) == " F18001\n");
+    CHECK(format_axis('X', 123456.789012345, 9) == " X123456.789012345\n");
 }
