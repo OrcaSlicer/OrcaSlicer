@@ -28,13 +28,6 @@ namespace GUI {
 NSTextField* mainframe_text_field = nil;
 bool is_in_full_screen_mode = false;
 
-bool mac_dark_mode()
-{
-    NSString *style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
-    return style && [style isEqualToString:@"Dark"];
-
-}
-
 double mac_max_scaling_factor()
 {
     double scaling = 1.;
