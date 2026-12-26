@@ -339,6 +339,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             // Of an object instance, its model object's name and its index among that object's instances.
             std::string name;
             int         instance{ -1 };
+            // Of an object instance, from the coordinates its first part was read in to the world, which the sums are in.
+            std::optional<Transform3d> source_to_world;
 
             Sum  total() const { return printed_up_to_layer.empty() ? Sum{} : printed_up_to_layer.back(); }
             void add(const Sum &sum, const BoundingBoxf3 &extent, const BoundingBoxf3 &belt_extent, size_t layer);

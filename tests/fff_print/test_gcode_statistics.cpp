@@ -9,6 +9,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include "test_helpers.hpp"
@@ -16,10 +17,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <math.h>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;
@@ -115,6 +119,56 @@ TEST_CASE("Copies sliced as objects of their own keep their number in the model 
     for (const nlohmann::json &object : objects)
         instances.insert(object["instance"].get<int>());
     CHECK(instances == std::set<int>{ 0, 1 });
+}
+
+TEST_CASE("An object instance's center of mass and inertia come in the world and in the frame its part was read in", "[GCodeStatistics]")
+{
+    // A solid 20 x 10 x 6 mm box lying 30 mm along X, 10 along Y and 5 up from the origin of its file, turned a quarter
+    // around Z on the bed.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 },
+                                    { "initial_layer_print_height", 0.2 },
+                                    { "skirt_loops", 0 },
+                                    { "brim_type", "no_brim" },
+                                    { "sparse_infill_density", "100%" } });
+    TriangleMesh box = make_cube(20., 10., 6.);
+    box.translate(30.f, 10.f, 5.f);
+    Print print;
+    Model model;
+    Test::init_print({ box }, print, model, config);
+    ModelObject *object = model.objects.front();
+    // As loading a file centers its objects.
+    object->center_around_origin();
+    object->instances.front()->set_offset(Vec3d(100., 100., 0.));
+    object->instances.front()->set_rotation(Vec3d(0., 0., 0.5 * M_PI));
+    object->ensure_on_bed();
+    print.apply(model, config);
+    GCodeProcessorResult result;
+    Test::gcode(print, &result);
+
+    const nlohmann::json objects = nlohmann::json::parse(gcode_statistics_json(result))["objects"];
+    REQUIRE(objects.size() == 1);
+    const nlohmann::json &world  = objects.front();
+    REQUIRE(world.contains("source_frame"));
+    const nlohmann::json &source = world["source_frame"];
+    const double          mass   = world["weight"].get<double>();
+    const auto inertia = [](const nlohmann::json &frame, int i, int j) { return frame["inertia"][i][j].get<double>(); };
+
+    // In the file the box spans 30..50, 10..20 and 5..11, the beads' center lines filling it evenly.
+    for (int i = 0; i < 3; ++i)
+        CHECK_THAT(source["center_of_mass"][i].get<double>(), Catch::Matchers::WithinAbs(Vec3d(40., 15., 8.)(i), 0.2));
+    // m (b² + c²) / 12 of a solid box, in g mm².
+    CHECK_THAT(inertia(source, 0, 0), Catch::Matchers::WithinRel(mass * (10. * 10. + 6. * 6.) / 12., 0.05));
+    CHECK_THAT(inertia(source, 1, 1), Catch::Matchers::WithinRel(mass * (20. * 20. + 6. * 6.) / 12., 0.05));
+    CHECK_THAT(inertia(source, 2, 2), Catch::Matchers::WithinRel(mass * (20. * 20. + 10. * 10.) / 12., 0.05));
+    for (const auto &[i, j] : { std::pair{ 0, 1 }, std::pair{ 0, 2 }, std::pair{ 1, 2 } }) {
+        CHECK(std::abs(inertia(source, i, j)) < 0.02 * inertia(source, 2, 2));
+        CHECK_THAT(inertia(source, i, j), Catch::Matchers::WithinAbs(inertia(source, j, i), 1e-6));
+    }
+    // Turned a quarter, the box's long side lies along the world's Y.
+    CHECK_THAT(inertia(world, 0, 0), Catch::Matchers::WithinRel(inertia(source, 1, 1), 1e-3));
+    CHECK_THAT(inertia(world, 1, 1), Catch::Matchers::WithinRel(inertia(source, 0, 0), 1e-3));
+    CHECK_THAT(inertia(world, 2, 2), Catch::Matchers::WithinRel(inertia(source, 2, 2), 1e-3));
 }
 
 TEST_CASE("The statistics file takes the G-code's name with the statistics extension", "[GCodeStatistics]")

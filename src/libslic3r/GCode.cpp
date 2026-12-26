@@ -2837,13 +2837,18 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
         Object &o = objects.emplace_back(Object{ object, int(object_masses.size()), count, bodies_total, {}, std::move(bodies), {}, {} });
         object_masses.resize(object_masses.size() + object->instances().size());
         const ModelInstancePtrs &model_instances = object->model_object()->instances;
+        const auto               first_part = std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume *v) { return v->is_model_part(); });
         for (size_t instance = 0; instance < object->instances().size(); ++instance) {
             GCodeProcessorResult::ObjectMass &mass = object_masses[o.first_instance + instance];
+            const ModelInstance              *model_instance = object->instances()[instance].model_instance;
             mass.assembly                          = assembly;
             mass.name                              = object->model_object()->name;
             // Copies of another rotation or scale slice as objects of their own, so number them in the model object.
-            mass.instance = int(std::find(model_instances.begin(), model_instances.end(), object->instances()[instance].model_instance) -
-                                model_instances.begin());
+            mass.instance = int(std::find(model_instances.begin(), model_instances.end(), model_instance) - model_instances.begin());
+            // The part's mesh was centered on loading by its source offset.
+            if (first_part != volumes.end())
+                mass.source_to_world = model_instance->get_matrix() * (*first_part)->get_matrix() *
+                                       Geometry::translation_transform(-(*first_part)->source.mesh_offset);
         }
         bodies_total += int(count * object->instances().size());
         // Without bodies only the instance matters, which any island box of an instance no other reaches proves. The
