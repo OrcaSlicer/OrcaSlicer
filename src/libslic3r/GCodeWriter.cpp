@@ -1162,7 +1162,7 @@ std::pair<double, double> GCodeWriter::planned_travel_z(const Vec3d &point, cons
     return { m_pos.z(), destination_z };
 }
 
-std::string GCodeWriter::travel_to_z(double z, const std::string &comment, bool force)
+std::string GCodeWriter::travel_to_z(double z, const std::string &comment, bool force, const std::string &cooling_marker)
 {
     /*  If target Z is lower than current Z but higher than nominal Z
         we don't perform the move but we only adjust the nominal Z by
@@ -1178,10 +1178,10 @@ std::string GCodeWriter::travel_to_z(double z, const std::string &comment, bool 
     /*  In all the other cases, we perform an actual Z move and cancel
         the lift. */
     m_lifted = 0;
-    return this->_travel_to_z(z, comment);
+    return this->_travel_to_z(z, comment, cooling_marker);
 }
 
-std::string GCodeWriter::_travel_to_z(double z, const std::string &comment)
+std::string GCodeWriter::_travel_to_z(double z, const std::string &comment, const std::string &cooling_marker)
 {
     m_pos(2) = z;
 
@@ -1203,6 +1203,7 @@ std::string GCodeWriter::_travel_to_z(double z, const std::string &comment)
     w.emit_f(speed * 60.0);
     //BBS
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
+    w.emit_string(cooling_marker);
     return w.string();
 }
 

@@ -104,6 +104,7 @@ struct CoolingLine
         // Belt printers: extrusions within the first-layer band above the belt.
         TYPE_BELT_BAND_START           = 1 << 21,
         TYPE_BELT_BAND_END             = 1 << 22,
+        TYPE_FORCE_Z                   = 1 << 23,
     };
 
     CoolingLine(unsigned int type, size_t  line_start, size_t  line_end) :
@@ -346,6 +347,61 @@ finished:
 	return new_feedrate;
 }
 
+// A firmware tool change may move Z without the slicer knowing. Use only moves that
+// actually survived cooling, and never search across a command that might move the head.
+static bool forced_z_already_emitted(std::string_view output, std::string_view move, std::string_view without_feedrate)
+{
+    if (output.empty() || output.back() != '\n')
+        return false;
+    move = move.substr(0, move.find_last_not_of(" \t\r\n") + 1);
+    const bool z_only = without_feedrate.substr(0, 4) == "G1 Z" &&
+                        without_feedrate.find_first_of(" \t", 4) == std::string_view::npos;
+    output.remove_suffix(1);
+    bool immediately_preceding = true;
+    while (!output.empty()) {
+        const size_t start = output.rfind('\n') + 1;
+        std::string_view previous = output.substr(start);
+        if (previous.substr(0, 20) == "; MANUAL_TOOL_CHANGE")
+            return false;
+        previous = previous.substr(0, previous.find_first_of(";\r"));
+        previous = previous.substr(0, previous.find_last_not_of(" \t") + 1);
+        if (immediately_preceding && (previous == move || previous == without_feedrate))
+            return true;
+        if (!z_only)
+            return false;
+        // A pure Z restore is redundant if this height was explicitly commanded
+        // earlier, followed only by XY/feedrate moves or comments.
+        if (!previous.empty()) {
+            if (previous.substr(0, 3) != "G1 " && previous.substr(0, 3) != "G0 ")
+                return false;
+            previous.remove_prefix(3);
+            std::string_view z_word;
+            while (!previous.empty()) {
+                const size_t word_start = previous.find_first_not_of(" \t");
+                if (word_start == std::string_view::npos)
+                    break;
+                previous.remove_prefix(word_start);
+                const size_t word_end = previous.find_first_of(" \t");
+                const std::string_view word = previous.substr(0, word_end);
+                if (word.size() < 2 || word.find_first_not_of("0123456789.-", 1) != std::string_view::npos)
+                    return false;
+                if (word.front() == 'Z')
+                    z_word = word;
+                else if (word.front() != 'X' && word.front() != 'Y' && word.front() != 'F')
+                    return false;
+                previous.remove_prefix(word.size());
+            }
+            if (!z_word.empty())
+                return z_word == without_feedrate.substr(3);
+        }
+        immediately_preceding = false;
+        if (start == 0)
+            break;
+        output = output.substr(0, start - 1);
+    }
+    return false;
+}
+
 static bool outer_wall_slowed_into_range(const PerExtruderAdjustments &adj, float min_speed, float max_speed)
 {
     return std::any_of(adj.lines.begin(), adj.lines.end(), [min_speed, max_speed](const CoolingLine &line) {
@@ -579,6 +635,8 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             }
             bool external_perimeter = boost::contains(sline, ";_EXTERNAL_PERIMETER");
             bool wipe               = boost::contains(sline, ";_WIPE");
+            if (boost::contains(sline, ";_FORCE_Z"))
+                line.type |= CoolingLine::TYPE_FORCE_Z;
             if (external_perimeter)
                 line.type |= CoolingLine::TYPE_EXTERNAL_PERIMETER;
             if (wipe)
@@ -1237,7 +1295,13 @@ std::string CoolingBuffer::apply_layer_cooldown(
             new_feedrate = line->slowdown ? int(floor(60. * line->feedrate + 0.5)) : atoi(fpos);
             if (new_feedrate == current_feedrate) {
                 // No need to change the F value.
-                if ((line->type & (CoolingLine::TYPE_ADJUSTABLE | CoolingLine::TYPE_EXTERNAL_PERIMETER | CoolingLine::TYPE_WIPE)) || line->length == 0.)
+                if (line->length == 0. && (line->type & CoolingLine::TYPE_FORCE_Z)) {
+                    if (forced_z_already_emitted(new_gcode, std::string_view(line_start, end - line_start),
+                                                 std::string_view(line_start, fpos - 2 - line_start)))
+                        end = line_end;
+                    else
+                        new_gcode.append(line_start, end - line_start);
+                } else if ((line->type & (CoolingLine::TYPE_ADJUSTABLE | CoolingLine::TYPE_EXTERNAL_PERIMETER | CoolingLine::TYPE_WIPE)) || line->length == 0.)
                     // Feedrate does not change and this line does not move the print head. Skip the complete G-code line including the G-code comment.
                     end = line_end;
                 else
@@ -1287,10 +1351,12 @@ std::string CoolingBuffer::apply_layer_cooldown(
             }
             // Process the rest of the line.
             if (end < line_end) {
-                if (line->type & (CoolingLine::TYPE_ADJUSTABLE | CoolingLine::TYPE_EXTERNAL_PERIMETER | CoolingLine::TYPE_WIPE)) {
+                if (line->type & (CoolingLine::TYPE_ADJUSTABLE | CoolingLine::TYPE_EXTERNAL_PERIMETER | CoolingLine::TYPE_WIPE | CoolingLine::TYPE_FORCE_Z)) {
                     // Process comments, remove ";_EXTRUDE_SET_SPEED", ";_EXTERNAL_PERIMETER", ";_WIPE"
                     std::string comment(end, line_end);
                     boost::replace_all(comment, ";_EXTRUDE_SET_SPEED", "");
+                    if (line->type & CoolingLine::TYPE_FORCE_Z)
+                        boost::replace_all(comment, ";_FORCE_Z", "");
                     if (line->type & CoolingLine::TYPE_EXTERNAL_PERIMETER)
                         boost::replace_all(comment, ";_EXTERNAL_PERIMETER", "");
                     if (line->type & CoolingLine::TYPE_WIPE)

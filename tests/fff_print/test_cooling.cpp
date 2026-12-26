@@ -15,6 +15,8 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode.hpp"
+#include "libslic3r/GCode/CoolingBuffer.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
@@ -48,6 +50,54 @@ TEST_CASE("Cooling consumes its internal speed markers", "[Cooling]")
 {
     const std::string gcode = slice({ cube(20) }, { { "layer_height", 0.2 } });
     CHECK(gcode.find(";_EXTRUDE_SET_SPEED") == std::string::npos);
+}
+
+TEST_CASE("Cooling removes only already emitted forced Z restores", "[Cooling][Regression]")
+{
+    PrintConfig config;
+    config.gcode_flavor.value = gcfKlipper;
+    config.slow_down_for_layer_cooling.values = {false};
+    GCode generator;
+    generator.apply_print_config(config);
+    generator.writer().set_extruders({0});
+    CoolingBuffer buffer(generator);
+
+    const auto [input, expected] = GENERATE(
+        std::make_pair("G1 Z4.2 F1200\nG1 Z4.2 F1200;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\n"),
+        std::make_pair("G1 X10 F1200\nG1 Z4.2 F1200\nG1 Z4.2 F1200;_FORCE_Z\n",
+                       "G1 X10 F1200\nG1 Z4.2\n"),
+        std::make_pair("G1 X10 Y20 Z4.2 F1200 ; restore\nG1 X10 Y20 Z4.2 F1200;_FORCE_Z\n",
+                       "G1 X10 Y20 Z4.2 F1200 ; restore\n"),
+        std::make_pair("G1 Z4.2 F1200\nT0\nG1 Z4.2 F1200;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nT0\nG1 Z4.2 F1200\n"),
+        std::make_pair("G1 Z4.2 F1200\nT0\nG1 Z4.2 F1200\nG1 Z4.2 F1200;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nT0\nG1 Z4.2 F1200\n"),
+        std::make_pair("G1 Z4.2 F1200\nT0\nG1 X10 Y20 F1200\nG1 Z4.2 F1200;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nT0\nG1 X10 Y20\nG1 Z4.2 F1200\n"),
+        std::make_pair("G1 Z4.2 F1200\nCUSTOM_TOOL_CHANGE\nG1 Z4.2 F1200;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nCUSTOM_TOOL_CHANGE\nG1 Z4.2 F1200\n"),
+        std::make_pair("G1 X10 Y20 F1200\nG1 Z4.2 F1200\nG1 X10 Y20 Z4.2 F1200;_FORCE_Z\n",
+                       "G1 X10 Y20 F1200\nG1 Z4.2\nG1 X10 Y20 Z4.2 F1200\n"),
+        std::make_pair("G1 Z4.2 F1200\nT0\nG1 Z4.2 F1500\n; tower approach\nG1  X10 Y20 F1800\nG1 Z4.2 F1800;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nT0\nG1 Z4.2 F1500\n; tower approach\nG1  X10 Y20 F1800\n"),
+        std::make_pair("G1 Z4.2 F1200\nG1 X10 Y20 F1800\nT0\nG1 X11 Y21 F1800\nG1 Z4.2 F1800;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nG1 X10 Y20 F1800\nT0\nG1 X11 Y21\nG1 Z4.2 F1800\n"),
+        std::make_pair("G1 Z4.2 F1200\nCUSTOM_TOOL_CHANGE\nG1 X10 Y20 F1800\nG1 Z4.2 F1800;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nCUSTOM_TOOL_CHANGE\nG1 X10 Y20 F1800\nG1 Z4.2 F1800\n"),
+        std::make_pair("G1 Z4.2 F1200\nM600\nG1 X10 Y20 F1800\nG1 Z4.2 F1800;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nM600\nG1 X10 Y20 F1800\nG1 Z4.2 F1800\n"),
+        std::make_pair("G1 Z4.2 F1200\nG92 Z4.2\nG1 X10 Y20 F1800\nG1 Z4.2 F1800;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nG92 Z4.2\nG1 X10 Y20 F1800\nG1 Z4.2 F1800\n"),
+        std::make_pair("G1 Z4.2 F1200\nG1 Z4.2 F1800;_FORCE_Z\n",
+                       "G1 Z4.2 F1200\nG1 Z4.2 F1800\n"));
+
+    CAPTURE(input);
+    const std::string gcode = buffer.process_layer(std::string(input), 0, true);
+    const size_t moves = gcode.find("G1 ");
+    REQUIRE(moves != std::string::npos);
+    CHECK(gcode.substr(moves) == expected);
+    CHECK(gcode.find(";_FORCE_Z") == std::string::npos);
 }
 
 // A raft prints support interface while the fan is held off, which ignores the interface fan.

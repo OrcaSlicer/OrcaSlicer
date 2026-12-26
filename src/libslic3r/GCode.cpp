@@ -1525,6 +1525,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             // We have informed the m_writer about the current extruder_id, we can ignore the generated G-code.
         }
 
+        // A firmware tool change may leave Z at the docking height, even with no custom G-code.
+        const bool force_restore_layer_z = !gcodegen.m_print->is_BBL_printer() && !toolchange_command.empty();
+        if (force_restore_layer_z)
+            gcodegen.writer().set_current_position_clear(false);
+
         // The change G-code may move the carriage even when the incoming
         // filament uses the same physical nozzle (the common AMS case).
         // Synchronize before planning the tower-entry travel so exclusion
@@ -1535,8 +1540,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // With no change G-code, the head is still over the part, or wherever the firmware's Tn left a
         // new extruder, so travel to the tower before the first wipe line. A joined layer needs the
         // travel even after the tower printed its wall first, to be over the start before it descends.
-        if (!tcr.priming && !need_travel_after_change_filament_gcode &&
-            (extruder_changes || (!is_nozzle_change && (!tcr.is_finish_first || joined_below_layer)))) {
+        // A bare Tn needs the normal tower approach, not the custom macro's skip-point detour.
+        if (!need_travel_after_change_filament_gcode && (force_restore_layer_z ||
+            (!tcr.priming && (extruder_changes || (!is_nozzle_change && (!tcr.is_finish_first || joined_below_layer)))))) {
             std::string start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, tool_change_start_pos + plate_origin_2d), erMixed, "Move to start pos");
             check_add_eol(start_pos_str);
             wipe_next_start_point_str = start_pos_str;
@@ -1584,6 +1590,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 gcodegen.set_last_pos(start_wipe_pos);
             }
         }
+
+        // Restore the tower's Z at the destination, even when the writer thinks it is already there.
+        if (force_restore_layer_z)
+            wipe_next_start_point_str += gcodegen.writer().travel_to_z(z, "Force restore layer Z", true, ";_FORCE_Z");
 
         // do unretract after setting current extruder_id
         // BBS pattern: the wipe tower shifts the toolchange start position outward for the
@@ -1659,7 +1669,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // Orca: the custom change_filament_gcode lifts to the object layer height and the unretract
         // de-hops back to it, so every tower extrusion emitted after it (purge moves, and the wall
         // when it prints after the toolchange) would float above the compacted tower. Descend first.
-        if (compacted_below_object) {
+        if (compacted_below_object && !force_restore_layer_z) {
             std::string z_descend = gcodegen.writer().travel_to_z(z, "Descend to compacted wipe tower z (no sparse layers)");
             check_add_eol(z_descend);
             start_filament_gcode_str += z_descend;
@@ -1898,7 +1908,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 }
             }
             if (gcodegen.config().enable_prime_tower) {
-                deretraction_str += gcodegen.writer().travel_to_z(z, "Force restore layer Z", true);
+                // Priming is written directly to the file, without CoolingBuffer.
+                deretraction_str += gcodegen.writer().travel_to_z(z, "Force restore layer Z", true,
+                    !tcr.priming && new_extruder_id >= 0 ? ";_FORCE_Z" : "");
                 Vec3d position{gcodegen.writer().get_position()};
                 position.z() = z;
                 gcodegen.writer().set_position(position);
@@ -9922,7 +9934,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         if (!slope_need_z_travel && (_last_pos_undefined || m_need_change_layer_lift_z)) {
             const std::string z_sync_comment = _last_pos_undefined ?
                 "ensure Z matches planned layer height" : ""; // no comment for normal layer-Z lift
-            gcode += this->writer().travel_to_z(m_nominal_z, z_sync_comment, true);
+            // The first tool selection is not a change from a previously active tool.
+            gcode += this->writer().travel_to_z(m_nominal_z, z_sync_comment, true,
+                _last_pos_undefined && m_toolchange_count > 1 ? ";_FORCE_Z" : "");
         }
         m_need_change_layer_lift_z = false;
     }
