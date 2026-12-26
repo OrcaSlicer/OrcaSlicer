@@ -710,6 +710,12 @@ struct CadUndoRun
 namespace WallPattern { struct Params; }
 // The pattern a WallPattern feature asks for, as the kernel reads it.
 WallPattern::Params wall_pattern_params(const CadFeature& f);
+// The four looks the card names, over the feature's style and bands: a plain look is one with both bands at 0.
+enum class WallLook : int { Sine = 0, SineBands = 1, Omega = 2, OmegaBands = 3 };
+WallLook wall_look(const CadFeature& f);
+// Puts `look` on the feature. `softer` picks the omega preset R1 over L3. A plain look drops the bands and their
+// expressions; a banded one that has none gets the default 3 mm bands.
+void set_wall_look(CadFeature& f, WallLook look, bool softer);
 
 class CadDocument {
 public:

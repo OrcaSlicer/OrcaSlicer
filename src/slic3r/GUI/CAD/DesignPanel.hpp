@@ -66,6 +66,7 @@ class DesignRowList;
 class DesignCanvas;
 class DesignPrintCheck;
 class DesignWallPatternCard;
+struct Camera;
 
 // What design_select selects in the model at rest (DesignPanel::mcp_select()), by the kind of click that would
 // select it: a body (its row of the Bodies list), a face, an edge set or a vertex of `body` (a click in the view;
@@ -376,7 +377,9 @@ private:
     void on_add_draft();
     void on_add_wall_pattern();
     void open_wall_pattern(int body, int face);   // the card, on a picked wall face (-1: the current pick)
-    void update_wall_pattern_info(const std::vector<std::string>& warnings);
+    void update_wall_pattern_info(const std::vector<std::string>& warnings, bool ok);
+    void reveal_wall_pattern();    // on a new card or look: the wall from above
+    void restore_wall_view();      // the view from before, unless the user has moved it since
     void on_add_boolean();
     void on_add_cut();              // commit a plane Cut (split-by-plane)
     void on_add_axis();
@@ -720,6 +723,9 @@ private:
     wxSizer*  m_box_draft{nullptr};
     wxSizer*  m_box_wall_pattern{nullptr};
     std::unique_ptr<DesignWallPatternCard> m_wall_pattern;
+    struct WallView;                          // the view from before the pattern was shown
+    std::shared_ptr<WallView> m_wall_view;
+    int                       m_wall_look_shown{-1};
     wxSizer*  m_box_boolean{nullptr};
     wxSizer*  m_box_cut{nullptr};
     wxSizer*  m_box_axis{nullptr};

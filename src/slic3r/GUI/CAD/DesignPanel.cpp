@@ -39,6 +39,8 @@
 #include "libslic3r/CAD/PrintCheck.hpp"
 #include "slic3r/GUI/CAD/DesignPrintCheck.hpp"
 #include "slic3r/GUI/CAD/DesignWallPattern.hpp"
+#include "slic3r/GUI/Camera.hpp"
+#include "libslic3r/TriangleMeshSlicer.hpp"
 #include "libslic3r/CAD/WallPattern.hpp"
 #include "libslic3r/CAD/GeometryEngine.hpp"
 #include "libslic3r/Point.hpp"
@@ -2506,8 +2508,6 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_box_wall_pattern->Add(card_header(m_cards, "design_wall_pattern", _L("Wall pattern"), m_hdr_wall_pattern), 0,
                             wxLEFT | wxRIGHT | wxTOP, 12);
     m_box_wall_pattern->Add(new wxStaticLine(m_cards), 0, wxEXPAND | wxALL, 8);
-    m_box_wall_pattern->Add(new wxStaticText(m_cards, wxID_ANY, _L("Pick a long face of a straight wall.")), 0,
-                            wxLEFT | wxRIGHT, 12);
     m_wall_pattern = std::make_unique<DesignWallPatternCard>(
         m_cards, m_box_wall_pattern,
         [](wxWindow* parent, double value, double lo, double hi, double step) {
@@ -3861,9 +3861,6 @@ DesignPanel::DesignPanel(wxWindow* parent)
             refresh_preview();
         }
         // Wall pattern card open: a face pick chooses the wall.
-        if (m_active == Tool::WallPattern) {
-            m_wall_pattern->set_face(m_sel_solid_face);
-        }
         // Draft card open: a face pick chooses the face to taper; update label + ghost live.
         if (m_active == Tool::Draft) {
             m_draft_face_label->SetLabel(m_sel_solid_face >= 0
@@ -7666,32 +7663,65 @@ void DesignPanel::open_wall_pattern(int body, int face)
         set_status(StatusKind::Warning, _L("Pick a long face of the wall"));
 }
 
-// The derived figures of the card's pattern and what of it is outside the tested range. The wall is measured on the
-// design as it stands before the pattern.
-void DesignPanel::update_wall_pattern_info(const std::vector<std::string>& warnings)
+// The view a pattern reads in: from above, on the preview cut at mid height. Only a new card or another look moves the
+// view, never a number.
+struct DesignPanel::WallView
+{
+    Camera camera, shown;
+};
+
+void DesignPanel::reveal_wall_pattern()
+{
+    if (!m_viewport || m_wall_look_shown == m_wall_pattern->look())
+        return;
+    m_wall_look_shown = m_wall_pattern->look();
+    Camera& camera = wxGetApp().plater()->get_camera();
+    if (!m_wall_view)
+        m_wall_view = std::make_shared<WallView>(WallView{camera, camera});
+    m_viewport->set_view("top");
+    m_wall_view->shown = camera;
+}
+
+void DesignPanel::restore_wall_view()
+{
+    m_wall_look_shown = -1;
+    if (!m_wall_view)
+        return;
+    const std::shared_ptr<WallView> was = std::move(m_wall_view);
+    m_wall_view.reset();
+    Camera& camera = wxGetApp().plater()->get_camera();
+    if (camera.get_view_matrix().isApprox(was->shown.get_view_matrix()) && std::abs(camera.get_zoom() - was->shown.get_zoom()) < 1e-6) {
+        camera = was->camera;
+        if (m_viewport)
+            m_viewport->Refresh();
+    }
+}
+
+// The wall and what the pattern comes to on it, the derived figures into the "auto" fields, and what is untested.
+// The wall is measured on the design as it stands before the pattern.
+void DesignPanel::update_wall_pattern_info(const std::vector<std::string>& warnings, bool ok)
 {
     CadDocument before = m_doc.history_before(m_edit_index >= 0 ? m_edit_index : int(m_doc.features.size()));
     if (m_edit_index >= 0)
         before.recompute();
     const CadFeature f    = build_candidate(Tool::WallPattern);
     const int        body = f.target_body < 0 ? int(before.bodies.size()) - 1 : f.target_body;
-    wxString         figures;
+    wxString         figures = _L("Click a long face of the wall.");
     wxString         outside;
     std::vector<std::string> all = warnings;
     if (body >= 0 && body < int(before.bodies.size()) && f.wp_face >= 0) {
+        figures = _L("That face cannot take the pattern.");
         try {
             const TopoDS_Face face = GeometryEngine::face_by_index(before.bodies[size_t(body)].shape, f.wp_face);
             if (!face.IsNull()) {
-                const WallPattern::Wall   wall = WallPattern::measure(before.bodies[size_t(body)].shape, face);
-                const WallPattern::Values v    = WallPattern::resolve(wall_pattern_params(f), wall.L, wall.W, wall.H);
-                figures = wxString::Format(_L("Wall %.1f x %.1f x %.1f mm"), wall.L, wall.W, wall.H) + "\n";
+                const WallPattern::Wall wall = WallPattern::measure(before.bodies[size_t(body)].shape, face);
+                figures = wxString::Format(_L("Wall %.1f x %.1f x %.1f mm, preview cut at mid height"), wall.L, wall.W, wall.H);
+                const WallPattern::Values v = WallPattern::resolve(wall_pattern_params(f), wall.L, wall.W, wall.H);
+                m_wall_pattern->set_computed(v);
                 if (f.wp_style == 0)
-                    figures += wxString::Format(_L("Amplitude %.2f mm, wavelength %.0f mm. Slice with 1 wall loop."), v.amplitude,
-                                                v.wavelength);
+                    figures += "\n" + _L("Slice it with 1 wall loop.");
                 else
-                    figures += wxString::Format(_L_PLURAL("%d void, depth %.2f mm, pitch %.2f mm", "%d voids, depth %.2f mm, pitch %.2f mm",
-                                                          unsigned(v.centres.size())),
-                                                int(v.centres.size()), v.depth, v.pitch);
+                    figures += "\n" + wxString::Format(_L_PLURAL("%d void", "%d voids", unsigned(v.centres.size())), int(v.centres.size()));
                 all.clear();
                 for (const std::string& w : v.warnings)
                     all.push_back("wall pattern: " + w);
@@ -7701,10 +7731,14 @@ void DesignPanel::update_wall_pattern_info(const std::vector<std::string>& warni
         } catch (const Standard_Failure&) {
         }
     }
-    for (const std::string& w : all)
-        outside += (outside.empty() ? "" : "\n") + wxString::FromUTF8(w);
+    for (const std::string& w : all) {
+        const std::string text = w.rfind("wall pattern: ", 0) == 0 ? w.substr(14) : w;
+        outside += (outside.empty() ? "" : "\n") + wxString::FromUTF8(text);
+    }
     m_wall_pattern->set_info(figures, outside);
-    if (!all.empty())
+    m_form->Layout();
+    m_form->FitInside();
+    if (ok && !all.empty())
         set_status(StatusKind::Warning, wxString::FromUTF8(all.front()) +
                                             (all.size() > 1 ? wxString::Format(" (+%d)", int(all.size()) - 1) : wxString()));
 }
@@ -12340,8 +12374,19 @@ void DesignPanel::refresh_preview()
     }
 
     if (ok) {
-        m_viewport->set_preview_mesh(mesh);
         const size_t n_tris = mesh.its.indices.size();
+        // A wall pattern is shown cut at mid height, capped: its section is what differs, and straight bands would hide it.
+        if (m_active == Tool::WallPattern && !mesh.its.indices.empty()) {
+            // Mid height of the patterned body, not of everything shown.
+            const int     body = cand.target_body < 0 ? int(m_disp_body_meshes.size()) - 1 : cand.target_body;
+            BoundingBoxf3 box  = mesh.bounding_box();
+            if (body >= 0 && body < int(m_disp_body_meshes.size()))
+                box = m_disp_body_meshes[size_t(body)].bounding_box();   // placed already
+            indexed_triangle_set lower;
+            cut_mesh(mesh.its, float((box.min.z() + box.max.z()) / 2.0), nullptr, &lower, true);
+            mesh = TriangleMesh(std::move(lower));
+        }
+        m_viewport->set_preview_mesh(mesh);
         set_status(StatusKind::Ok, wxString::Format(_L_PLURAL("Preview — %zu triangle", "Preview — %zu triangles", unsigned(n_tris)), n_tris));
     } else {
         m_viewport->clear_preview();
@@ -12351,8 +12396,11 @@ void DesignPanel::refresh_preview()
     // Confirm so the user sees the gate before clicking; the red status says why.
     m_candidate_ok = ok;
     update_confirm_button();
-    if (m_active == Tool::WallPattern && ok)
-        update_wall_pattern_info(candidate_warnings);
+    if (m_active == Tool::WallPattern) {
+        update_wall_pattern_info(candidate_warnings, ok);
+        if (ok)
+            reveal_wall_pattern();
+    }
     // Fillet/Chamfer/Draft/Hole: once the target edge/face yields a valid result, show ONLY the
     // preview (hide the base bodies) so the user sees the finished shape, not the old solid
     // doubled with the ghost. A hole's cut lies inside the old solid, so without this the body
@@ -12456,6 +12504,8 @@ void DesignPanel::push_polygon_params()
 
 void DesignPanel::open_tool(Tool t)
 {
+    if (t != Tool::WallPattern)
+        restore_wall_view();
     end_body_move(true);   // first: arm_transform_gizmo below takes over the same gizmo
     pick_shown();          // a card opened in place of one that edited a feature picks in the model shown
     m_active = t;
@@ -12710,8 +12760,10 @@ void DesignPanel::open_tool(Tool t)
         if (t == Tool::WallPattern) {
             if (m_edit_index < 0)
                 m_wall_pattern->load(CadFeature());   // a new card starts from the defaults
-            m_wall_pattern->set_face(m_sel_solid_face);
-            m_wall_pattern->set_info(wxString(), wxString());
+            // Showing the card's sizer showed every row again.
+            m_wall_pattern->refresh_rows();
+            m_wall_pattern->set_info(_L("Click a long face of the wall."), wxString());
+            m_wall_look_shown = -1;
         }
         if (t == Tool::Draft && m_draft_face_label)
             m_draft_face_label->SetLabel(have ? face_name : _L("(pick a side face)"));
@@ -12753,6 +12805,7 @@ void DesignPanel::open_tool(Tool t)
 
 void DesignPanel::close_tool()
 {
+    restore_wall_view();
     m_active = Tool::None;
     set_active_tool_btn(nullptr);   // clear the active-tool teal highlight
     // Single revert point for the Transform gizmo: Esc, switching tools, and Cancel all pass
@@ -13568,6 +13621,10 @@ void DesignPanel::on_set_expr()
     // rejected is gone before anything can display it. Carry it across the rollback.
     if (!ok) { const std::string why = m_doc.error; m_doc.undo(); m_doc.error = why; }
     after_tree_edit(ok);
+    if (m_active == Tool::WallPattern && m_edit_index >= 0 && m_edit_index < int(m_doc.features.size())) {
+        m_wall_pattern->refresh_bindings(m_doc.features[m_edit_index]);
+        refresh_preview();
+    }
     if (ok) m_expr_text->Clear();
 
     // Refresh the status line showing current bindings
@@ -13610,6 +13667,10 @@ void DesignPanel::on_clear_expr()
     // rejected is gone before anything can display it. Carry it across the rollback.
     if (!ok) { const std::string why = m_doc.error; m_doc.undo(); m_doc.error = why; }
     after_tree_edit(ok);
+    if (m_active == Tool::WallPattern && m_edit_index >= 0 && m_edit_index < int(m_doc.features.size())) {
+        m_wall_pattern->refresh_bindings(m_doc.features[m_edit_index]);
+        refresh_preview();
+    }
 
     if (m_edit_index >= 0 && m_edit_index < int(m_doc.features.size())) {
         const CadFeature& ef = m_doc.features[m_edit_index];

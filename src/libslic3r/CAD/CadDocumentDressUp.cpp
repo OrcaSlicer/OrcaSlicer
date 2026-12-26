@@ -179,6 +179,25 @@ WallPattern::Params wall_pattern_params(const CadFeature& f)
     return p;
 }
 
+WallLook wall_look(const CadFeature& f)
+{
+    const bool banded = f.wp_base_h > 0 || f.wp_top_h > 0 || f.expr.count("wp_base_h") != 0 || f.expr.count("wp_top_h") != 0;
+    return static_cast<WallLook>((f.wp_style == 0 ? 0 : 2) + (banded ? 1 : 0));
+}
+
+void set_wall_look(CadFeature& f, WallLook look, bool softer)
+{
+    const int i = static_cast<int>(look);
+    f.wp_style  = i < 2 ? 0 : softer ? 2 : 1;
+    if (i % 2 == 0) {
+        f.wp_base_h = f.wp_top_h = 0;
+        f.expr.erase("wp_base_h");
+        f.expr.erase("wp_top_h");
+    } else if (wall_look(f) != look && f.wp_base_h <= 0 && f.wp_top_h <= 0) {
+        f.wp_base_h = f.wp_top_h = 3;
+    }
+}
+
 void CadDocument::apply_wall_pattern(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const
 {
     if (!have_body) throw std::runtime_error(_u8L("wall pattern needs a body"));

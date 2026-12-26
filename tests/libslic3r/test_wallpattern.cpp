@@ -526,3 +526,59 @@ TEST_CASE("Wall pattern: thin walls of a larger part are not suggested, no patte
     const TopoDS_Shape part = BRepAlgoAPI_Fuse(thin, BRepPrimAPI_MakeBox(gp_Pnt(0, 3, 0), 120, 40, 3).Shape()).Shape();
     CHECK(WP::long_walls(part).empty());
 }
+
+TEST_CASE("Wall pattern feature: the card's four looks over style and bands", "[WallPattern][CadDocument]")
+{
+    CadFeature f; // a new feature: omega L3 with the default bands
+    CHECK(wall_look(f) == WallLook::OmegaBands);
+    set_wall_look(f, WallLook::Sine, false);
+    CHECK(f.wp_style == 0);
+    CHECK((f.wp_base_h == 0 && f.wp_top_h == 0));
+    CHECK(wall_look(f) == WallLook::Sine);
+    set_wall_look(f, WallLook::SineBands, false);
+    CHECK((f.wp_base_h == 3 && f.wp_top_h == 3));
+    CHECK(wall_look(f) == WallLook::SineBands);
+    f.wp_base_h = 5;
+    f.wp_top_h  = 0; // one band is still a banded look, and its values are kept
+    set_wall_look(f, WallLook::OmegaBands, true);
+    CHECK(f.wp_style == 2);
+    CHECK((f.wp_base_h == 5 && f.wp_top_h == 0));
+    f.expr["wp_base_h"] = "band";
+    f.expr["wp_pitch"]  = "p";
+    f.wp_base_h         = 0; // a variable that is 0 now: still banded
+    CHECK(wall_look(f) == WallLook::OmegaBands);
+    set_wall_look(f, WallLook::Omega, false);
+    CHECK(f.wp_style == 1);
+    CHECK(f.expr.count("wp_base_h") == 0);
+    CHECK(f.expr.count("wp_pitch") == 1);
+    CHECK(wall_look(f) == WallLook::Omega);
+}
+
+TEST_CASE("Wall pattern feature: each look gives the solid it names", "[WallPattern][CadDocument]")
+{
+    for (int look = 0; look < 4; ++look) {
+        CadDocument doc;
+        const int   sk = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 120, 10, 0, "S");
+        doc.add_extrude(sk, 40.0, false, BooleanMode::New, "E");
+        REQUIRE(doc.recompute());
+        int ordinal = 0;
+        const TopoDS_Face face = front(doc.bodies.at(0).shape);
+        for (TopExp_Explorer e(doc.bodies[0].shape, TopAbs_FACE); e.More() && !e.Current().IsSame(face); e.Next())
+            ++ordinal;
+        CadFeature f;
+        f.type        = CadFeatureType::WallPattern;
+        f.wp_face     = ordinal;
+        f.target_body = 0;
+        set_wall_look(f, static_cast<WallLook>(look), false);
+        doc.append_feature(f);
+        REQUIRE(doc.recompute());
+        const TopoDS_Shape &s = doc.bodies[0].shape;
+        // The bottom millimetre: straight and full where there is a band, patterned where there is none.
+        const TopoDS_Shape slice = BRepAlgoAPI_Common(s, BRepPrimAPI_MakeBox(gp_Pnt(-70, -30, 0), 140, 60, 1.0).Shape()).Shape();
+        const Box          b     = bounds(slice);
+        const bool straight_full = near_to(volume(slice), 1200, 0.5) && near_to(b.y1 - b.y0, 10, 1e-3);
+        INFO("look " << look << " slice volume " << volume(slice) << " width " << b.y1 - b.y0);
+        CHECK(solids(s) == 1);
+        CHECK(straight_full == (look % 2 == 1));
+    }
+}

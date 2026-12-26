@@ -14,48 +14,58 @@ class wxWindow;
 namespace Slic3r {
 
 struct CadFeature;
+namespace WallPattern { struct Values; }
 
 namespace GUI {
 
-// The controls of the Wall pattern card: the pattern and every dimension of it (a 0 means "derived from the wall").
-// Parameters only: the panel's action bar confirms or cancels.
+// The controls of the Wall pattern card. One of four looks is chosen and only its rows show; the fine-tuning rows
+// are folded under "Advanced". A dimension the kernel can derive has an "auto" tick: ticked, it shows the derived
+// figure greyed and the feature stores 0. Parameters only: the panel's action bar confirms or cancels.
 class DesignWallPatternCard
 {
 public:
     // Makes one of the panel's framed spin boxes; its parent is the frame that goes into the sizer.
     using SpinFactory = std::function<wxSpinCtrlDouble *(wxWindow *parent, double value, double min, double max, double step)>;
 
-    // Adds the controls to `into`; `changed` runs after any of them is changed by the user.
+    // Adds the controls to `into`; `changed` runs after any change by the user that changes the feature.
     DesignWallPatternCard(wxWindow *parent, wxSizer *into, const SpinFactory &spin, std::function<void()> changed);
 
-    void load(const CadFeature &f);         // the feature's wp_* values into the controls
-    void store(CadFeature &f) const;        // the controls into the feature's wp_* values (not wp_face, not target_body)
-    void set_face(int face);                // the picked wall face, -1 = none
-    void set_info(const wxString &values, const wxString &warnings);   // the derived figures and what is outside the tested range
+    void load(const CadFeature &f);   // the feature's wp_* values and expressions into the controls
+    void store(CadFeature &f) const;  // the controls into the feature (not wp_face, not target_body)
+    void refresh_rows();              // show the rows of the chosen look; call after the card's sizer is shown
+    void refresh_bindings(const CadFeature &f); // after an expression was set or cleared: only those rows change
+    int  look() const;                // the chosen WallLook
+    void set_computed(const WallPattern::Values &v);                  // into the fields that are on "auto"
+    void set_info(const wxString &summary, const wxString &warnings); // the wall and the pattern, and what is untested
 
 private:
-    wxWindow         *m_parent{nullptr};
-    wxChoice         *m_style{nullptr};
-    wxChoice         *m_first_side{nullptr};
-    wxCheckBox       *m_corner_start{nullptr};
-    wxCheckBox       *m_corner_end{nullptr};
-    wxSpinCtrlDouble *m_base_h{nullptr};
-    wxSpinCtrlDouble *m_top_h{nullptr};
-    wxSpinCtrlDouble *m_amplitude{nullptr};
-    wxSpinCtrlDouble *m_wavelength{nullptr};
-    wxSpinCtrlDouble *m_ramp{nullptr};
-    wxSpinCtrlDouble *m_rx{nullptr};
-    wxSpinCtrlDouble *m_ry{nullptr};
-    wxSpinCtrlDouble *m_mouth{nullptr};
-    wxSpinCtrlDouble *m_depth{nullptr};
-    wxSpinCtrlDouble *m_pitch{nullptr};
-    wxSpinCtrlDouble *m_post{nullptr};
-    wxSpinCtrlDouble *m_taper{nullptr};
-    wxSpinCtrlDouble *m_ear_r{nullptr};
-    wxSpinCtrlDouble *m_ear_h{nullptr};
-    wxStaticText     *m_face{nullptr};
-    wxStaticText     *m_values{nullptr};
-    wxStaticText     *m_warnings{nullptr};
+    // One caption and its control; `field` is the feature field an expression can drive, "" for none.
+    struct Row
+    {
+        wxStaticText     *caption{nullptr};
+        wxSpinCtrlDouble *spin{nullptr};
+        wxCheckBox       *autobox{nullptr}; // only where 0 means "derived from the wall"
+        wxWindow         *control{nullptr}; // the window shown where there is no spin
+        const char       *field{""};
+        wxString          text;             // the caption without its "(fx)" mark
+        bool              bound{false};     // an expression drives it: shown, not editable
+    };
+    void show_row(const Row &row, bool shown) const;
+    void enable_row(const Row &row) const;
+
+    wxWindow     *m_parent{nullptr};
+    wxStaticText *m_summary{nullptr};
+    wxStaticText *m_warnings{nullptr};
+    wxChoice     *m_look_choice{nullptr};
+    wxChoice     *m_softness{nullptr};
+    wxChoice     *m_first_side{nullptr};
+    wxCheckBox   *m_corner_start{nullptr};
+    wxCheckBox   *m_corner_end{nullptr};
+    wxCheckBox   *m_advanced{nullptr};
+    Row           m_softness_row, m_first_side_row;
+    Row           m_base_h, m_top_h, m_amplitude, m_wavelength, m_ramp;
+    Row           m_rx, m_ry, m_mouth, m_depth, m_pitch;
+    Row           m_post, m_taper, m_ear_r, m_ear_h;
 };
 
 } // namespace GUI
