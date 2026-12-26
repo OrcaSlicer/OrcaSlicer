@@ -100,7 +100,7 @@ void DropDown::Invalidate(bool clear)
     }
     assert(selection < (int) items.size());
     need_sync = true;
-    // The sub-list shows the same items, so its selection must not outlive them either.
+    // ORCA: the sub-list shares these items, so reset its selection with them
     if (subDropDown)
         subDropDown->Invalidate(clear);
 }
@@ -633,6 +633,7 @@ void DropDown::messureSize()
         }
     }
     szContent.y *= std::min((size_t) 15, std::max(count, (size_t) 1));
+    // ORCA: half row hints at more rows; count visible rows, as a group folds its items into one
     szContent.y += count > 15 ? rowSize.y / 2 : 0;
     wxWindow::SetSize(szContent);
 #ifdef __WXGTK__
