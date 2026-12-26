@@ -1,0 +1,12 @@
+{
+	"type": "machine_model",
+	"name": "Rigid3D Mucit2",
+	"model_id": "rigid3d-rigid3d-mucit2",
+	"nozzle_diameter": "0.4",
+	"machine_tech": "FFF",
+	"family": "Mucit",
+	"bed_model": "mucit2_bed.stl",
+	"bed_texture": "mucit2_bed.png",
+	"hotend_model": "",
+	"default_materials": "Generic PLA @Rigid3D;Generic PETG @Rigid3D;Generic ABS @Rigid3D;Rigid3D PLA @Rigid3D;Generic Nylon @Rigid3D;Generic FLEX @Rigid3D"
+}

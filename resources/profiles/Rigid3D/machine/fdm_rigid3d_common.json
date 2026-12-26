@@ -1,0 +1,134 @@
+{
+	"type": "machine",
+	"name": "fdm_rigid3d_common",
+	"inherits": "fdm_machine_common",
+	"from": "system",
+	"instantiation": "false",
+	"gcode_flavor": "marlin2",
+	"machine_max_acceleration_e": [
+		"1000",
+		"1000"
+	],
+	"machine_max_acceleration_extruding": [
+		"500",
+		"500"
+	],
+	"machine_max_acceleration_retracting": [
+		"1000",
+		"1000"
+	],
+	"machine_max_acceleration_travel": [
+		"1000",
+		"1000"
+	],
+	"machine_max_acceleration_x": [
+		"500",
+		"500"
+	],
+	"machine_max_acceleration_y": [
+		"500",
+		"500"
+	],
+	"machine_max_acceleration_z": [
+		"100",
+		"100"
+	],
+	"machine_max_speed_e": [
+		"25",
+		"25"
+	],
+	"machine_max_speed_x": [
+		"120",
+		"120"
+	],
+	"machine_max_speed_y": [
+		"120",
+		"120"
+	],
+	"machine_max_speed_z": [
+		"20",
+		"20"
+	],
+	"machine_max_jerk_e": [
+		"5",
+		"5"
+	],
+	"machine_max_jerk_x": [
+		"10",
+		"10"
+	],
+	"machine_max_jerk_y": [
+		"10",
+		"10"
+	],
+	"machine_max_jerk_z": [
+		"0.3",
+		"0.3"
+	],
+	"machine_min_extruding_rate": [
+		"0",
+		"0"
+	],
+	"machine_min_travel_rate": [
+		"0",
+		"0"
+	],
+	"max_layer_height": [
+		"0.32"
+	],
+	"min_layer_height": [
+		"0.05"
+	],
+	"nozzle_diameter": [
+		"0.4"
+	],
+	"printer_variant": "0.4",
+	"retraction_length": [
+		"1"
+	],
+	"retraction_speed": [
+		"25"
+	],
+	"deretraction_speed": [
+		"0"
+	],
+	"retraction_minimum_travel": [
+		"2"
+	],
+	"retract_before_wipe": [
+		"0%"
+	],
+	"retract_when_changing_layer": [
+		"0"
+	],
+	"retract_length_toolchange": [
+		"10"
+	],
+	"z_hop": [
+		"0"
+	],
+	"retract_lift_above": [
+		"0"
+	],
+	"retract_lift_below": [
+		"0"
+	],
+	"retract_restart_extra": [
+		"0"
+	],
+	"retract_restart_extra_toolchange": [
+		"0"
+	],
+	"use_firmware_retraction": "0",
+	"use_relative_e_distances": "0",
+	"wipe": [
+		"0"
+	],
+	"extruder_offset": [
+		"0x0"
+	],
+	"machine_pause_gcode": "M0",
+	"before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;[layer_z]\n\n",
+	"layer_change_gcode": ";AFTER_LAYER_CHANGE\n;[layer_z]\n\n",
+	"default_print_profile": "0.20mm Standard @Rigid3D"
+}

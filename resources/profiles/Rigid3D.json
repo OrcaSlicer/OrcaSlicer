@@ -1,0 +1,110 @@
+{
+	"name": "Rigid3D",
+	"version": "01.00.00.00",
+	"force_update": "0",
+	"description": "Rigid3D printer configurations",
+	"machine_model_list": [
+		{
+			"name": "Rigid3D Mucit",
+			"sub_path": "machine/Rigid3D Mucit.json"
+		},
+		{
+			"name": "Rigid3D Mucit2",
+			"sub_path": "machine/Rigid3D Mucit2.json"
+		},
+		{
+			"name": "Rigid3D Zero2",
+			"sub_path": "machine/Rigid3D Zero2.json"
+		},
+		{
+			"name": "Rigid3D Zero3",
+			"sub_path": "machine/Rigid3D Zero3.json"
+		}
+	],
+	"process_list": [
+		{
+			"name": "fdm_process_common",
+			"sub_path": "process/fdm_process_common.json"
+		},
+		{
+			"name": "fdm_process_rigid3d_common",
+			"sub_path": "process/fdm_process_rigid3d_common.json"
+		},
+		{
+			"name": "0.06mm Ultra @Rigid3D",
+			"sub_path": "process/0.06mm Ultra @Rigid3D.json"
+		},
+		{
+			"name": "0.12mm Super @Rigid3D",
+			"sub_path": "process/0.12mm Super @Rigid3D.json"
+		},
+		{
+			"name": "0.16mm Good @Rigid3D",
+			"sub_path": "process/0.16mm Good @Rigid3D.json"
+		},
+		{
+			"name": "0.20mm Standard @Rigid3D",
+			"sub_path": "process/0.20mm Standard @Rigid3D.json"
+		},
+		{
+			"name": "0.24mm Draft @Rigid3D",
+			"sub_path": "process/0.24mm Draft @Rigid3D.json"
+		},
+		{
+			"name": "0.28mm Low @Rigid3D",
+			"sub_path": "process/0.28mm Low @Rigid3D.json"
+		}
+	],
+	"filament_list": [
+		{
+			"name": "Generic ABS @Rigid3D",
+			"sub_path": "filament/Generic ABS @Rigid3D.json"
+		},
+		{
+			"name": "Generic FLEX @Rigid3D",
+			"sub_path": "filament/Generic FLEX @Rigid3D.json"
+		},
+		{
+			"name": "Generic Nylon @Rigid3D",
+			"sub_path": "filament/Generic Nylon @Rigid3D.json"
+		},
+		{
+			"name": "Generic PETG @Rigid3D",
+			"sub_path": "filament/Generic PETG @Rigid3D.json"
+		},
+		{
+			"name": "Generic PLA @Rigid3D",
+			"sub_path": "filament/Generic PLA @Rigid3D.json"
+		},
+		{
+			"name": "Rigid3D PLA @Rigid3D",
+			"sub_path": "filament/Rigid3D PLA @Rigid3D.json"
+		}
+	],
+	"machine_list": [
+		{
+			"name": "fdm_machine_common",
+			"sub_path": "machine/fdm_machine_common.json"
+		},
+		{
+			"name": "fdm_rigid3d_common",
+			"sub_path": "machine/fdm_rigid3d_common.json"
+		},
+		{
+			"name": "Rigid3D Mucit 0.4 nozzle",
+			"sub_path": "machine/Rigid3D Mucit 0.4 nozzle.json"
+		},
+		{
+			"name": "Rigid3D Mucit2 0.4 nozzle",
+			"sub_path": "machine/Rigid3D Mucit2 0.4 nozzle.json"
+		},
+		{
+			"name": "Rigid3D Zero2 0.4 nozzle",
+			"sub_path": "machine/Rigid3D Zero2 0.4 nozzle.json"
+		},
+		{
+			"name": "Rigid3D Zero3 0.4 nozzle",
+			"sub_path": "machine/Rigid3D Zero3 0.4 nozzle.json"
+		}
+	]
+}

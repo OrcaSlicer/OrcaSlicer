@@ -1,0 +1,12 @@
+{
+	"type": "machine_model",
+	"name": "Rigid3D Zero3",
+	"model_id": "rigid3d-rigid3d-zero3",
+	"nozzle_diameter": "0.4",
+	"machine_tech": "FFF",
+	"family": "Zero",
+	"bed_model": "zero_bed.stl",
+	"bed_texture": "zero3_bed.png",
+	"hotend_model": "",
+	"default_materials": "Generic PLA @Rigid3D;Generic PETG @Rigid3D;Generic ABS @Rigid3D;Rigid3D PLA @Rigid3D;Generic Nylon @Rigid3D;Generic FLEX @Rigid3D"
+}

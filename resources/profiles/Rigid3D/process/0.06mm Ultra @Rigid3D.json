@@ -1,0 +1,11 @@
+{
+	"type": "process",
+	"name": "0.06mm Ultra @Rigid3D",
+	"inherits": "fdm_process_rigid3d_common",
+	"from": "system",
+	"setting_id": "Xl25O4qwYcp8Fb7d",
+	"instantiation": "true",
+	"layer_height": "0.06",
+	"bottom_shell_layers": "10",
+	"top_shell_layers": "14"
+}
