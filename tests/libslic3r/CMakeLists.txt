@@ -34,6 +34,7 @@ add_executable(${_TEST_NAME}_tests
     test_config.cpp
     test_config_variant_expansion.cpp
     test_fuzzy_skin.cpp
+    test_filament_nozzle_values.cpp
     test_locales_utils.cpp
     test_logging.cpp
     test_drc.cpp

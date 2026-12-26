@@ -3,6 +3,7 @@
 #include "BoundingBox.hpp"
 #include "Config.hpp"
 #include "Extruder.hpp"
+#include "FilamentNozzleValues.hpp"
 #include "Flow.hpp"
 #include "GCodeWriter.hpp"
 #include "GCode/GCodeProcessor.hpp"
@@ -189,7 +190,7 @@ VfaSpeedFit fit_vfa_speed(const Calib_Params& params, const DynamicPrintConfig& 
         line_width = nozzle_diameter;
 
     VfaSpeedFit fit;
-    fit.max_vol_speed = extruder_value(filament.option<ConfigOptionFloats>("filament_max_volumetric_speed"), extruder_id, 0.0);
+    fit.max_vol_speed = nozzle_value(filament, "filament_max_volumetric_speed", size_t(extruder_id), nozzle_diameter);
     // The tower prints at half the nozzle diameter when scaled to the nozzle, else at the process's layer height.
     fit.default_lh = params.nozzle_based_resize ? nozzle_diameter / 2.0 : preset_lh;
     // The fastest outer wall the volumetric limit allows at a layer height.
@@ -236,9 +237,12 @@ float CalibPressureAdvance::find_optimal_PA_speed(const DynamicPrintConfig &conf
         const ConfigOptionDef *d = config.def() ? config.def()->get(key) : nullptr;
         return (d && d->default_value) ? d->get_default_value<ConfigOptionFloatsNullable>()->get_at(idx) : 0.0;
     };
-    double       filament_max_volumetric_speed = vector_at("filament_max_volumetric_speed", filament_idx);
     // todo multi_extruders:
     const float  nozzle_diameter               = vector_at("nozzle_diameter", extruder_id);
+    // A filament preset's config holds values per nozzle diameter; a print's holds one per filament.
+    double       filament_max_volumetric_speed = config.has("filament_max_volumetric_speed") ?
+                                                     nozzle_value(config, "filament_max_volumetric_speed", size_t(filament_idx), nozzle_diameter) :
+                                                     vector_at("filament_max_volumetric_speed", filament_idx);
     if (line_width <= 0.) line_width = Flow::auto_extrusion_width(frPerimeter, nozzle_diameter);
     Flow         pattern_line = Flow(line_width, layer_height, nozzle_diameter);
     auto         pa_speed     = std::min(std::max(general_suggested_min_speed, nullable_at("outer_wall_speed", extruder_id)),

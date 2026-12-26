@@ -38,6 +38,7 @@
 #include <cstdio>
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
+#include "libslic3r/FilamentNozzleValues.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Machine.hpp"
@@ -431,17 +432,19 @@ static void zero_pressure_advance_where_disabled(DynamicPrintConfig *filament_co
     auto adaptive_pa = filament_config->option<ConfigOptionBools>("adaptive_pressure_advance");
     if (!enable_pa || !pa || !adaptive_pa || pa->empty() || adaptive_pa->empty())
         return;
-    // All variant keys share the variant count; widen a short one rather than index past it.
-    if (pa->size() < enable_pa->size())
-        pa->resize(enable_pa->size());
-    if (adaptive_pa->size() < enable_pa->size())
-        adaptive_pa->resize(enable_pa->size());
+    // All variant keys share the variant count; widen a short one rather than index past it. Pressure advance and
+    // adaptive pressure advance hold a value per variant and nozzle diameter.
+    const size_t nozzles = nozzle_variant_count(*filament_config);
+    if (pa->size() < enable_pa->size() * nozzles)
+        pa->resize(enable_pa->size() * nozzles);
+    if (adaptive_pa->size() < enable_pa->size() * nozzles)
+        adaptive_pa->resize(enable_pa->size() * nozzles);
     for (size_t variant = 0; variant < enable_pa->size(); ++variant) {
         if (enable_pa->get_at(variant))
             continue;
         enable_pa->values[variant]   = true;
-        pa->values[variant]          = 0.0;
-        adaptive_pa->values[variant] = false;
+        std::fill(pa->values.begin() + variant * nozzles, pa->values.begin() + (variant + 1) * nozzles, 0.0);
+        std::fill(adaptive_pa->values.begin() + variant * nozzles, adaptive_pa->values.begin() + (variant + 1) * nozzles, false);
     }
 }
 
@@ -19226,7 +19229,8 @@ void Plater::Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts)
     filament_config->set_key_value("slow_down_min_speed", new ConfigOptionFloats { 0.0 });
     filament_config->set_key_value("slow_down_for_layer_cooling", new ConfigOptionBools{false});
     const double filament_max_volumetric_speed = filament_config->option<ConfigOptionFloats>("filament_max_volumetric_speed")->get_at(0);
-    filament_config->set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats{std::max(filament_max_volumetric_speed, 200.0)});
+    // Every variant and nozzle diameter of the filament gets the value.
+    set_config_values<double, ConfigOptionFloats>(filament_config, "filament_max_volumetric_speed", std::max(filament_max_volumetric_speed, 200.0));
     set_config_values<bool, ConfigOptionBools>(print_config, "enable_overhang_speed", false);
     print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));

@@ -15,6 +15,7 @@
 #include "format.hpp"
 
 #include "GCode/Thumbnails.hpp"
+#include "FilamentNozzleValues.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -177,19 +178,23 @@ std::vector<int> starting_filament_map(const PrintConfig& config)
     return map;
 }
 
+double chosen_nozzle_diameter(const std::vector<std::string>& filament_diameter_map, size_t filament_idx)
+{
+    // The map is only filled in the multi nozzle diameter mode; an empty or multi-valued ("0.4;0.6") entry means not chosen.
+    if (filament_idx >= filament_diameter_map.size())
+        return 0.;
+    const std::string &selected = filament_diameter_map[filament_idx];
+    if (selected.empty() || selected.find(';') != std::string::npos)
+        return 0.;
+    return std::max(0., string_to_double_decimal_point(selected));
+}
+
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools)
 {
-    // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins. The map is only filled
-    // in that mode; an empty or multi-valued ("0.4;0.6") entry means not chosen.
-    if (filament_id >= 1) {
-        const auto &selected = config.filament_diameter_map.values;
-        const size_t idx = size_t(filament_id - 1);
-        if (idx < selected.size() && !selected[idx].empty() && selected[idx].find(';') == std::string::npos) {
-            const double diameter = string_to_double_decimal_point(selected[idx]);
-            if (diameter > 0.)
-                return diameter;
-        }
-    }
+    // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins.
+    if (filament_id >= 1)
+        if (const double diameter = chosen_nozzle_diameter(config.filament_diameter_map.values, size_t(filament_id - 1)); diameter > 0.)
+            return diameter;
     int extruder = filament_id;
     if (assigns_tools && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
@@ -3968,7 +3973,7 @@ void PrintConfigDef::init_fff_params()
     def->max = 2;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 0.02 });
-    
+
     // Orca: Adaptive pressure advance option and calibration values
     def = this->add("adaptive_pressure_advance", coBools);
     def->label = L("Enable adaptive pressure advance (beta)");
@@ -7554,6 +7559,18 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = "Filament's extruder variant.";
     def->set_default_value(new ConfigOptionStrings { "Direct Drive Standard" });
     def->cli = ConfigOptionDef::nocli;
+
+    // Orca: the pressure advance settings and volumetric speed limits hold one value per extruder variant and nozzle diameter.
+    def = this->add("filament_nozzle_variant", coFloats);
+    def->label = L("Nozzle diameters");
+    def->tooltip = L("The nozzle diameters at which the pressure advance settings and the volumetric speed limits have their own "
+                     "values, for each extruder type. A nozzle diameter between two listed ones gets a value interpolated between "
+                     "them, one outside them the value of the nearest. Adaptive pressure advance and its measurements always come "
+                     "from the nearest one. 0 means that the values apply to every nozzle.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 0. });
 
     def = this->add("filament_self_index", coInts);
     // internal use only, don't need translation
@@ -11631,7 +11648,9 @@ std::set<std::string> filament_dev_options = {
     "filament_dev_chamber_drying_bed_temperature",
     "filament_dev_chamber_drying_time",
     "filament_dev_drying_softening_temperature",
-    "filament_dev_drying_cooling_temperature"
+    "filament_dev_drying_cooling_temperature",
+    // Orca: not a device option, but as variable in length: one value per nozzle diameter of the filament
+    "filament_nozzle_variant"
 };
 
 DynamicPrintConfig DynamicPrintConfig::full_print_config()
@@ -13602,9 +13621,16 @@ void DynamicPrintConfig::update_non_diff_values_to_base_config(DynamicPrintConfi
         variant_index = map_variant_indices(target_extruder_variants, target_extruder_ids, cur_extruder_variants, cur_extruder_ids);
     }
 
+    // Orca: both configs' values per nozzle diameter are read at one list of diameters before they are merged: this
+    // config's if it is one of its changed keys, or else the base's.
+    DynamicPrintConfig base_nozzle_values;
+    base_nozzle_values.apply_only(new_config, filament_nozzle_layout_keys(), true);
+    const std::vector<double> diameters = nozzle_variant_diameters(different_keys.count("filament_nozzle_variant") > 0 ? *this : new_config);
+    relayout_nozzle_values(*this, diameters);
+    relayout_nozzle_values(base_nozzle_values, diameters);
     for (auto& opt : keys) {
         ConfigOption *opt_src = this->option(opt);
-        const ConfigOption *opt_target = new_config.option(opt);
+        const ConfigOption *opt_target = base_nozzle_values.has(opt) ? base_nozzle_values.option(opt) : new_config.option(opt);
         if (opt_src && opt_target && (*opt_src != *opt_target)) {
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to inherit's value %3%")
                     %opt %(opt_src->serialize()) %(opt_target->serialize());
@@ -13631,14 +13657,13 @@ void DynamicPrintConfig::update_non_diff_values_to_base_config(DynamicPrintConfi
                         continue;
                     }
 
-                    int stride = 1;
-                    if (key_set2.find(opt) != key_set2.end())
-                        stride = 2;
+                    const bool limit_pairs = key_set2.find(opt) != key_set2.end();
+                    const int  stride      = limit_pairs ? 2 : is_filament_nozzle_value_key(opt) ? int(std::max<size_t>(1, diameters.size())) : 1;
 
                     const size_t restore_n     = variant_index.size();
                     const size_t expected_size = restore_n * size_t(stride);
 
-                    if (stride == 2) {
+                    if (limit_pairs) {
                         // Options in key_set2 are machine limits stored as (normal,silent) pairs per printer variant.
                         if (opt_src->type() != coFloats || opt_target->type() != coFloats)
                             throw ConfigurationError((boost::format("%1%: key '%2%' is expected to be ConfigOptionFloats for stride=2.") % __FUNCTION__ % opt).str());
@@ -13732,6 +13757,11 @@ void DynamicPrintConfig::update_diff_values_to_child_config(DynamicPrintConfig& 
         variant_index = map_variant_indices(cur_extruder_variants, cur_extruder_ids, target_extruder_variants, target_extruder_ids);
     }
 
+    // Orca: the parent's values per nozzle diameter are read at the child's diameters before they are merged.
+    if (new_config.has("filament_nozzle_variant"))
+        relayout_nozzle_values(*this, nozzle_variant_diameters(new_config));
+    const int nozzle_count = int(nozzle_variant_count(*this));
+
     const t_config_option_keys &keys = new_config.keys();
     for (auto& opt : keys) {
         if ((opt == extruder_id_name) || (opt == extruder_variant_name))
@@ -13749,7 +13779,7 @@ void DynamicPrintConfig::update_diff_values_to_child_config(DynamicPrintConfig& 
             else {
                 ConfigOptionVectorBase* opt_vec_src = static_cast<ConfigOptionVectorBase*>(opt_src);
                 const ConfigOptionVectorBase* opt_vec_dest = static_cast<const ConfigOptionVectorBase*>(opt_target);
-                int stride = 1;
+                int stride = is_filament_nozzle_value_key(opt) ? nozzle_count : 1;
                 if (key_set2.find(opt) != key_set2.end())
                     stride = 2;
                 // set_only_diff() requires the base vector length to equal variant_index.size()*stride, where

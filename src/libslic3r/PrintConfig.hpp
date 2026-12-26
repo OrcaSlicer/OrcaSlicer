@@ -2995,6 +2995,9 @@ int starting_extruder_for_filament(const PrintConfig& config, int filament_id);
 // filament_map with starting_extruder_for_filament() for each filament.
 std::vector<int> starting_filament_map(const PrintConfig& config);
 
+// The nozzle diameter chosen for a filament (0-based) in filament_diameter_map, the multi nozzle diameter mode's, or 0
+// where none is.
+double chosen_nozzle_diameter(const std::vector<std::string>& filament_diameter_map, size_t filament_idx);
 // The nozzle diameter of the extruder starting_filament_map() gives a filament (1-based) when assigns_tools
 // (Print::filament_map_assigns_tools()) is set, and of extruder n for filament n otherwise.
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools);

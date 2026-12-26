@@ -379,6 +379,9 @@ public:
     wxSizer *       m_variant_sizer   = nullptr;
     MultiSwitchButton *  m_extruder_switch = nullptr;
     MultiSwitchButton *  m_variant_combo   = nullptr;
+    // Orca: the filament tab's nozzle diameter row under the variant switch, built by TabFilament.
+    wxSizer *            m_nozzle_sizer    = nullptr;
+    MultiSwitchButton *  m_nozzle_switch   = nullptr;
     ScalableButton *m_extruder_sync   = nullptr;
 	wxPanel *       m_extruder_sync_box  = nullptr;
     // Orca: whether m_extruder_switch switches nozzle variants (it then offers sync between them).
@@ -542,6 +545,9 @@ public:
 	virtual void	init_options_list();
 	std::string	options_list_storage_key(const std::string& opt_key) const;
     virtual void    update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options) {}
+    // Orca: how many values a variant holds of an option, and which of them the tab shows: the filament tab's
+    // values per nozzle diameter.
+    virtual std::pair<int, int> variant_values(const std::string &opt_key) const { return {1, 0}; }
 	void			load_initial_data();
 	void			update_dirty();
 	//BBS update plater presets if update_plater_presets = true
@@ -845,8 +851,26 @@ private:
 	void 			update_volumetric_flow_preset_hints();
     // The variant index the variant switch shows, 0 without one.
     unsigned int    selected_variant_index() const;
+    // The index of an option's value for that variant and the selected nozzle diameter.
+    int             selected_value_index(const std::string &opt_key) const;
 
     std::map<std::string, ::CheckBox*> m_overrides_options;
+
+    // Orca: the settings with a value per nozzle diameter show and edit the one at m_selected_nozzle, one of the
+    // filament's m_nozzle_diameters; 0 while the filament has none.
+    ScalableButton*     m_nozzle_add {nullptr};
+    ScalableButton*     m_nozzle_remove {nullptr};
+    std::vector<double> m_nozzle_diameters;
+    double              m_selected_nozzle {0.};
+
+    void            setup_nozzle_value_lines(ConfigOptionsGroupShp optgroup);
+    double          printer_nozzle_diameter() const;
+    void            add_nozzle();
+    void            remove_nozzle();
+    void            on_nozzle_variant_changed();
+
+protected:
+    std::pair<int, int> variant_values(const std::string &opt_key) const override;
 
 public:
 	//BBS: GUI refactor
@@ -867,6 +891,11 @@ public:
 
     // The variant the variant switch shows, 0 without one.
     unsigned int active_variant_index() const override { return selected_variant_index(); }
+
+    void        create_nozzle_switch();
+    // Lists the filament's nozzle diameters and shows the row on the Filament page. The fields are pointed at the
+    // selected diameter's values when it or the list changes.
+    void        update_nozzle_switch();
 
     const std::string&	get_custom_gcode(const t_config_option_key& opt_key) override;
     void				set_custom_gcode(const t_config_option_key& opt_key, const std::string& value) override;
