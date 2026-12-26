@@ -478,8 +478,10 @@ std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id
     if (host.front() != '[' && host.find(':') != std::string::npos)
         host = "[" + host + "]";
 
-    return (device_info.use_ssl ? "https://" : "http://") + host +
-           (device_info.port.empty() ? "" : ":" + device_info.port);
+    // Moonraker's own port serves only its API, so the web interface is on the default port. Any
+    // other port is a proxy that serves the web interface too, like a Creality K2's 4408.
+    const bool web_port = !device_info.port.empty() && device_info.port != "7125";
+    return (device_info.use_ssl ? "https://" : "http://") + host + (web_port ? ":" + device_info.port : "");
 }
 
 int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)

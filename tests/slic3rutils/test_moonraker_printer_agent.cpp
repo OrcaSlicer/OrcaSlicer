@@ -900,21 +900,32 @@ TEST_CASE("A Moonraker printer's web address includes its configured port", "[Mo
     CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "http://192.168.1.23");
     CHECK(agent.get_printer_web_url("192.168.1.24:7125").empty());
 
-    agent.device_info.port = "7125";
-    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "http://192.168.1.23:7125");
+    agent.device_info.port = "4408";
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "http://192.168.1.23:4408");
 
     agent.device_info.dev_ip  = "printer.local";
     agent.device_info.use_ssl = true;
-    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://printer.local:7125");
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://printer.local:4408");
 
     // An IPv6 literal keeps its brackets, whether the connection stored them or not.
     agent.device_info.dev_ip = "fe80::1";
-    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://[fe80::1]:7125");
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://[fe80::1]:4408");
     agent.device_info.dev_ip = "[fe80::1]";
-    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://[fe80::1]:7125");
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://[fe80::1]:4408");
 
     REQUIRE(agent.disconnect_printer() == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.get_printer_web_url("192.168.1.23:7125").empty());
+}
+
+TEST_CASE("A printer connected on Moonraker's own port opens its web interface on the default port", "[MoonrakerPrinterAgent][WebUrl]")
+{
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id  = "192.168.1.23:7125";
+    agent.device_info.dev_ip  = GENERATE(as<std::string>{}, "192.168.1.23", "[fe80::1]");
+    agent.device_info.port    = "7125";
+    agent.device_info.use_ssl = false;
+
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "http://" + agent.device_info.dev_ip);
 }
 
 TEST_CASE("Stopping the status stream gives a silent printer no more than its timeouts", "[MoonrakerPrinterAgent][StatusStream]")

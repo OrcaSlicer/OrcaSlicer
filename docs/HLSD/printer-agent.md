@@ -110,7 +110,7 @@ with CSS. The default is the identity orientation. The minimum stream width chec
 uses the width the camera sends, before rotation, so a camera turned a quarter is not rejected.
 
 The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
-Moonraker returns the connected host and scheme, including the connection port when present.
+Moonraker returns the connected host and scheme, including the connection port when present. Moonraker's own port, 7125, serves only its API, so it is left out.
 
 ### `ICloudServiceAgent`
 
