@@ -2549,7 +2549,8 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
 }
 
 void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
-                            const Point &last_pos, float& overhang) const {
+                            const Point &last_pos, float& overhang,
+                            PlacedOuterWalls &placed_outer_walls) const {
   using namespace SeamPlacerImpl;
   const PrintObject *po = layer->object();
   // Must not be called with supprot layer.
@@ -2613,6 +2614,13 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
   Point seam_point = Point::new_scale(seam_position.x(), seam_position.y());
   overhang = layer_perimeters.points[seam_index].unsupported_dist;
 
+  const Perimeter *outer_wall = &layer_perimeters.points[closest_perimeter_point_index].perimeter;
+  const bool is_ccw = loop.is_counter_clockwise();
+  const auto placed_outer_wall = placed_outer_walls.find(outer_wall);
+  const bool follows_direction = placed_outer_wall != placed_outer_walls.end() && placed_outer_wall->second == is_ccw;
+  if (placed_outer_wall != placed_outer_walls.end() || is_outer_wall(loop))
+    placed_outer_walls[outer_wall] = is_ccw;
+
   if (loop.role() == ExtrusionRole::erPerimeter) { //Hopefully inner perimeter
     const SeamCandidate &perimeter_point = layer_perimeters.points[seam_index];
     ExtrusionLoop::ClosestPathPoint projected_point = loop.get_closest_path_and_point(seam_point, false);
@@ -2658,7 +2666,12 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
       //fix depth, it is sometimes strongly underestimated
       depth = std::max(loop.paths[projected_point.path_idx].width, depth);
       // Whole laps end where they started; dropping them keeps the walk below one lap. The walk measures in XY.
-      depth = std::fmod(depth, static_cast<float>(unscale<double>(loop.polygon().length())));
+      const float lap = static_cast<float>(unscale<double>(loop.polygon().length()));
+      depth = std::fmod(depth, lap);
+      // Each wall has to start ahead of the previous one, in the direction that one was printed. So walls printed
+      // before their outer wall, or right after a wall of the opposite direction, shift backwards.
+      if (!follows_direction)
+        depth = lap - depth;
 
       while (depth > 0.0f) {
         auto next_point = get_next_loop_point(projected_point);
