@@ -12,6 +12,9 @@
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/AdaptiveLayerMerge.hpp"
+#include "libslic3r/FilamentGroup.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -144,6 +147,18 @@ TEST_CASE("multi_nozzle_diameter_mode and the rack check read the config", "[Mul
     REQUIRE(is_single_ext_multi_nozzle(config));
     config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
     REQUIRE_FALSE(is_single_ext_multi_nozzle(config));
+}
+
+TEST_CASE("Adaptive layer band size follows the nozzle ratio inside the printable window", "[MultiNozzle]")
+{
+    CHECK(adaptive_layer_band_size(0.8, 0.2, 0.1) == 4);
+    CHECK(adaptive_layer_band_size(0.4, 0.2, 0.1) == 2);
+    CHECK(adaptive_layer_band_size(0.6, 0.2, 0.1) == 3);
+    CHECK(adaptive_layer_band_size(0.4, 0.4, 0.2) == 1);
+    // 4 x 0.2 = 0.8 is above what a 0.8 nozzle extrudes (0.56), so the band shrinks to 2.
+    CHECK(adaptive_layer_band_size(0.8, 0.2, 0.2) == 2);
+    CHECK(adaptive_layer_height_range(0.4).contains(0.28));
+    CHECK_FALSE(adaptive_layer_height_range(0.4).contains(0.3));
 }
 
 TEST_CASE("Layer grid anchors to 0.2 only in multi nozzle diameter mode", "[MultiNozzle]")
@@ -287,6 +302,65 @@ TEST_CASE("The nozzle list of a topology equals the per-type groups' list for ev
         CHECK(list[i].group_id == expected[i].group_id);
         CHECK(list[i].installed == expected[i].installed);
     }
+}
+
+TEST_CASE("A filament size stored with two decimals groups onto the hotend of that size", "[MultiNozzle]")
+{
+    // The filament list and the printer sync store "0.60"; the nozzle list holds "0.6".
+    const std::vector<std::string> keys = nozzle_diameter_keys_for_filaments({"0.40", "0.60", "", "0.4;0.6", "0.8"});
+    REQUIRE(keys.size() == 5);
+    CHECK(keys[0] == "0.4");
+    CHECK(keys[1] == "0.6");
+    CHECK(keys[2].empty());
+    CHECK(keys[3] == "0.4;0.6");
+    CHECK(keys[4] == "0.8");
+
+    // H3C rack as synced from the printer: slot 0 a 0.4 Standard, slot 1 a 0.6 High Flow. Filament 2 (the body)
+    // is set to 0.6 and prints first, filament 1 (a band on top) to 0.4.
+    PrintConfig config;
+    config.handle_hotend_as_extruder.value    = true;
+    config.nozzle_diameter.values             = {0.4};
+    config.extruder_max_nozzle_count.values   = {9};
+    config.extruder_nozzle_count.values       = {2};
+    config.extruder_nozzle_volume_type.values = {int(nvtStandard), int(nvtHighFlow)};
+    config.extruder_nozzle_diameter.values    = {0.4, 0.6};
+    config.extruder_nozzle_slot.values        = {0, 1};
+    config.filament_diameter_map.values       = {"0.40", "0.60"};
+
+    FilamentGroupContext ctx{};
+    ctx.nozzle_info.nozzle_list = build_nozzle_list(describe_topology(config, config));
+    REQUIRE(ctx.nozzle_info.nozzle_list.size() == 2);
+    REQUIRE(ctx.nozzle_info.nozzle_list[1].diameter == "0.6");
+    ctx.nozzle_info.extruder_nozzle_list = {{0, {0, 1}}};
+
+    ctx.machine_info.max_group_size            = {2};
+    ctx.machine_info.prefer_non_model_filament = {false};
+    ctx.machine_info.master_extruder_id        = 0;
+    ctx.machine_info.machine_filament_info.resize(1);
+
+    const std::vector<std::vector<float>> matrix = {{0.f, 200.f}, {200.f, 0.f}};
+    ctx.model_info.flush_matrix          = {matrix, matrix};
+    ctx.model_info.unprintable_filaments.resize(1);
+    ctx.model_info.layer_filaments       = {{1}, {1}, {0}};
+    ctx.model_info.filament_info         = {{FilamentGroupUtils::Color("#000000"), "PETG", false},
+                                            {FilamentGroupUtils::Color("#06402B"), "PETG", false}};
+    ctx.model_info.filament_ids          = {"GFG00", "GFG00"};
+    ctx.model_info.selected_nozzle_diameters = nozzle_diameter_keys_for_filaments(config.filament_diameter_map.values);
+
+    ctx.group_info.total_filament_num = 2;
+    ctx.group_info.max_gap_threshold  = 0.01;
+    ctx.group_info.mode               = FGMode::FlushMode;
+    ctx.group_info.strategy           = FGStrategy::BestCost;
+    ctx.group_info.filament_volume_map.assign(2, int(nvtHybrid));
+
+    ctx.speed_info.change_time_params  = {14.5f, 14.5f, 29.f, 29.f};
+    ctx.speed_info.ams_preload_enabled = {false};
+
+    FilamentGroup fg(ctx);
+    const std::vector<int> nozzles = fg.calc_filament_group();
+    REQUIRE(nozzles.size() == 2);
+    CHECK(nozzles[0] == 0); // the 0.4 filament on the 0.4 Standard hotend
+    CHECK(nozzles[1] == 1); // the 0.6 filament on the 0.6 High Flow hotend
 }
 
 TEST_CASE("A synced rack puts each hotend at the address the printer reports", "[MultiNozzle]")
