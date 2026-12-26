@@ -2,13 +2,20 @@
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
+#include <wx/colour.h>
 #include <wx/control.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcgraph.h>
+#include <wx/defs.h>
 #include <wx/event.h>
+#include <wx/gdicmn.h>
 #include <wx/menu.h>
+#include <wx/panel.h>
+#include <wx/pen.h>
 #include <wx/settings.h>
+#include <wx/string.h>
 #include <wx/textctrl.h>
 
 #include "libslic3r/AppConfig.hpp"
@@ -17,6 +24,7 @@
 #include "Plater.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/StateColor.hpp"
+#include "wxExtensions.hpp"
 
 namespace Slic3r { namespace GUI {
 
