@@ -127,6 +127,8 @@ set(lisbslic3r_sources
     CutUtils.cpp
     CutUtils.hpp
     DropOldestQueue.hpp
+    PathCut.cpp
+    PathCut.hpp
     EdgeGrid.cpp
     EdgeGrid.hpp
     ElephantFootCompensation.cpp
