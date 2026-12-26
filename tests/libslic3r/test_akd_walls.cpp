@@ -1232,3 +1232,34 @@ TEST_CASE("AKD loops end in the middle of an arm too thin for them", "[AkdWalls]
     CHECK(walls.walls.size() == 2);
     CHECK(open_area_with_lines(walls, part) < 0.47);
 }
+
+TEST_CASE("AKD walls beside a hole widen only where that closes the space", "[AkdWalls]")
+{
+    // The space above the hole is too thin for infill, that in the corners is not.
+    auto [top, side] = GENERATE(table<double, double>({ { 1.7, 1.4 }, { 1.8, 1.4 }, { 1.8, 1.6 }, { 1.9, 1.5 }, { 2., 1.5 } }));
+    CAPTURE(top, side);
+    const double     radius = 1.6, half = radius + side;
+    const ExPolygons part   = diff_ex(Polygons{ box(-half, -4.6, half, radius + top) }, Polygons{ circle(Vec2d(0., 0.), radius, 64) });
+    const AkdWalls   walls  = generate_akd_walls(part, default_params());
+
+    REQUIRE(walls.walls.size() == 2);
+    CHECK(walls.walls[1].size() == 2);
+    double neck = 0., corners = 0., wide = 0.;
+    for (const Arachne::ExtrusionLine &line : walls.walls[1])
+        for (size_t i = 1; i < line.junctions.size(); ++i) {
+            const Vec2d  from = unscaled(line.junctions[i - 1].p), to = unscaled(line.junctions[i].p);
+            const double width = unscaled(double(std::min(line.junctions[i - 1].w, line.junctions[i].w)));
+            if (to.y() < 0.)
+                continue;
+            if (std::abs(to.x()) < 0.5)
+                neck = std::max(neck, width);
+            else if (to.y() > radius && std::abs(to.x()) > radius)
+                corners = std::max(corners, width);
+            if (width > 0.45)
+                wide += (to - from).norm();
+        }
+    CHECK(neck > 0.45);
+    CHECK(corners < 0.43);
+    CHECK(wide < 5.8);
+    CHECK(open_area(walls, part) < 0.1);
+}

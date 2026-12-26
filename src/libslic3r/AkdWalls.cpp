@@ -50,6 +50,8 @@ constexpr double hold_margin = 1.02;
 constexpr double max_open_share = 0.05;
 // Walls close a pocket if wider ones fill at least this share of it.
 constexpr double min_closed_share = 0.5;
+// A circle this much wider than what the walls can close only fits beside real room. At a T junction it is a quarter wider at most.
+constexpr double min_room = 1.25;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 const coord_t    width_step = scaled<coord_t>(0.005);
 
@@ -145,6 +147,8 @@ struct Sample
     // Where the circle that measures the thickness touches the facing side.
     Point  facing;
     int    level     = 0;
+    // Whether there is more room beside it than at a bend or a junction of thin parts.
+    bool   roomy     = false;
     // Whether the level is that of the facing side.
     bool   agreed    = false;
     double width     = 0.;
@@ -329,6 +333,19 @@ bool measure_pockets(std::vector<Samples> &all, const Sharing &sharing, const Ex
     return found;
 }
 
+// Marks the samples beside real room, where the walls have nothing to close.
+void find_rooms(std::vector<Samples> &all, const Sharing &sharing, const ExPolygon &area)
+{
+    const double     radius  = 0.5 * min_room * sharing.room_from();
+    const ExPolygons middles = offset_ex(area, -float(radius));
+    if (middles.empty())
+        return;
+    const AABBTreeLines::LinesDistancer<Line> lines(to_lines(middles));
+    for (Samples &samples : all)
+        for (Sample &sample : samples)
+            sample.roomy = lines.distance_from_lines<false>(sample.point) < radius + 0.1 * sharing.width.nominal;
+}
+
 // Keeps the walls of thin parts wide past a junction or around a bend, where they see along another part.
 void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours)
 {
@@ -343,7 +360,7 @@ void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines:
             continue;
         double longest = 0., length = 0., facing = 0.;
         size_t count   = 1;
-        for (; count < n && longest < sharing.view_length && facing < sharing.width.nominal && ! thin(i + count); ++count) {
+        for (; count < n && longest < sharing.view_length && facing < sharing.width.nominal && ! thin(i + count) && ! samples[(i + count) % n].roomy; ++count) {
             const size_t at = (i + count) % n;
             length += step_length(samples, (at + n - 1) % n);
             longest = std::max(longest, length);
@@ -430,7 +447,7 @@ struct Stretch
 {
     size_t begin, count;
     double length;
-    bool   agreed;
+    bool   agreed, roomy;
 };
 
 std::vector<Stretch> find_stretches(const Samples &samples)
@@ -443,10 +460,11 @@ std::vector<Stretch> find_stretches(const Samples &samples)
     for (size_t k = 0; k < n; ++k) {
         const size_t i = (first + k) % n;
         if (k == 0 || samples[i].level != samples[(i + n - 1) % n].level)
-            stretches.push_back({i, 0, 0., false});
+            stretches.push_back({i, 0, 0., false, false});
         ++stretches.back().count;
         stretches.back().length += step_length(samples, i);
         stretches.back().agreed |= samples[i].agreed;
+        stretches.back().roomy  |= samples[i].roomy;
     }
     return stretches;
 }
@@ -459,9 +477,11 @@ bool merge_short_stretch(Samples &samples, const Sharing &sharing, double min_le
     if (stretches.size() < 2)
         return false;
     const auto is_open = [&samples, &sharing](const Stretch &stretch) { return samples[stretch.begin].level > sharing.loops; };
+    const auto stays   = [&samples, &sharing](const Stretch &stretch) {
+        return stretch.agreed || (stretch.roomy && samples[stretch.begin].level == sharing.open_level()); };
     std::vector<size_t> order;
     for (size_t s = 0; s < stretches.size(); ++s)
-        if (! stretches[s].agreed && stretches[s].length < (is_open(stretches[s]) ? std::min(min_length, 1.5 * sharing.open_from) : min_length))
+        if (! stays(stretches[s]) && stretches[s].length < (is_open(stretches[s]) ? std::min(min_length, 1.5 * sharing.open_from) : min_length))
             order.push_back(s);
     std::sort(order.begin(), order.end(), [&stretches](size_t a, size_t b) { return stretches[a].length < stretches[b].length; });
     for (const size_t s : order) {
@@ -838,6 +858,7 @@ public:
         }
         if (sharing.pocket_to > sharing.room_from() && measure_pockets(all, sharing, area, contours))
             sharing.close_pockets();
+        find_rooms(all, sharing, area);
         for (Samples &samples : all) {
             varies |= std::any_of(samples.begin(), samples.end(), [](const Sample &sample) { return sample.thickness != unknown && sample.thickness != open; });
             ignore_views(samples, sharing, contours);

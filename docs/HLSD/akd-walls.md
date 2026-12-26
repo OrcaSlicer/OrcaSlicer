@@ -126,7 +126,7 @@ calm:
 - A stretch shorter than eight spacings takes the wall count of the longer stretch beside it, if its walls stay
   within the limits. This avoids short extra loops.
 - A short stretch that seems to have room for infill is the view along another part of the outline, at a bend or a
-  T junction, and counts as a corner.
+  T junction, and counts as a corner. Real room for infill does not, however short the stretch is (below).
 - The wall count holds up to the end of a side whose last samples are up to 2% thicker than its walls fill. The circle
   there may touch the facing side near a corner and measure a little more, and the walls would give way too early.
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the
@@ -137,6 +137,10 @@ calm:
 - Opposite a junction, or outside a bend, a wall sees along the other part, which looks like room for infill. Between two
   thin parts such a side keeps their width, unless something faces it a little further on. Otherwise the wall would
   bend back to nominal there and open a strip for gap infill.
+- Neither rule applies beside real room, where a wider wall closes nothing: it would only take space from the infill, and leave
+  corners that need small loops of narrow walls. The room is real where a circle fits that is a quarter wider than what the
+  walls can close. That is the largest circle in a T junction of parts that the walls just close. The space above a hole in a block is
+  an example: the walls widen in the neck between the hole and the edge, and are nominal in the corners on both sides of it.
 - Where the wall count changes at a corner, the width does too, for the same reason as below. Tapered around the corner,
   the wall would leave the next one too little room to go on.
 - So does the width of walls with the same count where a thin part meets a thicker one at a corner. Tapered, the wall of
