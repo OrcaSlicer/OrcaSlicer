@@ -1169,6 +1169,8 @@ public:
     std::vector<unsigned int> object_extruders() const;
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
+    // Zero-based logical filaments contributing to the shared layer grid.
+    std::vector<unsigned int> layer_height_filaments() const;
     double              max_allowed_layer_height() const;
     // Multi nozzle diameter mode with filaments that need adaptive layer merging: more than one nozzle
     // diameter in use, or one coarser than the layer grid's anchor nozzle.
@@ -1716,6 +1718,7 @@ private:
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
     bool                                    m_support_used {false};
+    double                                  m_range_layer_height_grid {0.};
     bool                                    m_precise_z_height_overridden {false};
     // Multi-diameter mode: see single_diameter_layering_nozzle(). Resolved by apply().
     double                                  m_single_diameter_layering_nozzle {0.};

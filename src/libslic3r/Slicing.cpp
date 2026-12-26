@@ -1,8 +1,10 @@
+#include "FilamentMixer.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <vector>
 #include <utility>
 #include <math.h>
@@ -10,6 +12,7 @@
 #include "Point.hpp"
 #include "libslic3r.h"
 #include "Slicing.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "SlicingAdaptive.hpp"
 #include "PrintConfig.hpp"
 #include "Model.hpp"
@@ -69,6 +72,22 @@ coordf_t Slicing::max_layer_height_from_nozzle(const DynamicPrintConfig &print_c
     return std::max(min_layer_height, (max_layer_height == 0.) ? (0.75 * nozzle_dmr) : max_layer_height);
 }
 
+// min_layer_height, max_layer_height and nozzle_diameter are per physical extruder, while objects
+// and supports name logical filaments. When the user has assigned filaments to extruders by hand,
+// read the limits of the extruder the filament is mapped to. Automatic map modes decide the map
+// after slicing, so they keep the per-filament lookup. Returns the one-based index the helpers
+// above expect, or `unresolved` when the filament is not mapped.
+static int nozzle_index_for_filament(const PrintConfig &print_config, unsigned int filament_id, int unresolved)
+{
+    const FilamentMapMode mode = print_config.filament_map_mode.value;
+    if ((mode == fmmManual || mode == fmmNozzleManual) && filament_id < print_config.filament_map.size()) {
+        const int extruder = print_config.filament_map.get_at(filament_id);
+        if (extruder > 0 && size_t(extruder) <= print_config.nozzle_diameter.size())
+            return extruder;
+    }
+    return unresolved;
+}
+
 SlicingParameters SlicingParameters::create_from_config(
     const PrintConfig               &print_config,
     const PrintObjectConfig         &object_config,
@@ -122,7 +141,17 @@ SlicingParameters SlicingParameters::create_from_config(
     const bool zero_gap_interface_raft =
         raft_z_gap == 0.0 || zero_topZ_contact;
 
+    std::vector<unsigned int> used_filaments = print_filaments ? *print_filaments : object_extruders;
+    if (!print_filaments && (object_config.enable_support || object_config.raft_layers > 0 || object_config.enforce_support_layers > 0)) {
+        if (object_config.support_filament > 0)
+            used_filaments.push_back(object_config.support_filament.value - 1);
+        if (object_config.support_interface_filament > 0)
+            used_filaments.push_back(object_config.support_interface_filament.value - 1);
+    }
+    used_filaments = expand_mixed_filaments(used_filaments, print_config.filament_is_mixed.values,
+                                           print_config.filament_mixed_components.values);
     SlicingParameters params;
+    params.use_extruder_layer_heights = has_extruder_layer_heights(print_config, used_filaments);
 
     const int subdivision = print_config.multi_nozzle_diameter_mode.value ?
         std::max(1, int(print_config.nozzle_diameter.get_at(0) / 0.2 + 0.5)) : 1;
@@ -193,7 +222,7 @@ SlicingParameters SlicingParameters::create_from_config(
         params.gap_raft_object = 0.0;
     } else {
         params.gap_raft_object = raft_z_gap;
-        if (!print_config.independent_support_layer_height) {
+        if (!independent_support_layers(print_config, params)) {
             params.gap_raft_object =
                 std::round(params.gap_raft_object / params.layer_height + EPSILON)
                 * params.layer_height;
@@ -206,7 +235,7 @@ SlicingParameters SlicingParameters::create_from_config(
     } else {
         params.gap_object_support = support_bottom_z_gap;
 
-        if (!print_config.independent_support_layer_height) {
+        if (!independent_support_layers(print_config, params)) {
             params.gap_object_support =
                 std::round(params.gap_object_support / params.layer_height + EPSILON)
                 * params.layer_height;
@@ -219,7 +248,7 @@ SlicingParameters SlicingParameters::create_from_config(
     } else {
         params.gap_support_object = support_top_z_gap;
 
-        if (!print_config.independent_support_layer_height) {
+        if (!independent_support_layers(print_config, params)) {
             params.gap_support_object =
                 std::round(params.gap_support_object / params.layer_height + EPSILON)
                 * params.layer_height;

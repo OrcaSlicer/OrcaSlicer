@@ -47,11 +47,11 @@ void FillConcentricInternal::fill_surface_extrusion(const Surface* surface, cons
         double min_nozzle_diameter = print_config->multi_nozzle_diameter_mode.value && params.flow.nozzle_diameter() > 0.f ?
             params.flow.nozzle_diameter() : *std::min_element(print_config->nozzle_diameter.values.begin(), print_config->nozzle_diameter.values.end());
         Arachne::WallToolPathsParams input_params;
-        input_params.min_bead_width = 0.85 * min_nozzle_diameter;
-        input_params.min_feature_size = 0.25 * min_nozzle_diameter;
+        input_params.min_bead_width = 0.85 * nozzle_diameter;
+        input_params.min_feature_size = 0.25 * nozzle_diameter;
         input_params.wall_transition_length = 0.4;
         input_params.wall_transition_angle = 10;
-        input_params.wall_transition_filter_deviation = 0.25 * min_nozzle_diameter;
+        input_params.wall_transition_filter_deviation = 0.25 * nozzle_diameter;
         input_params.wall_distribution_count = 1;
 
         Arachne::WallToolPaths wallToolPaths(polygons, min_spacing, min_spacing, loops_count, 0, params.layer_height, input_params);

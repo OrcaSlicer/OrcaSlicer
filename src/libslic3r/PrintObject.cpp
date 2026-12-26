@@ -1,5 +1,7 @@
 #include "AdaptiveLayerMerge.hpp"
 #include "ExPolygon.hpp"
+#include "AdaptiveLayerMerge.hpp"
+#include "ExtrusionEntity.hpp"
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "AdaptiveLayerMerge.hpp"
@@ -561,6 +563,8 @@ void PrintObject::make_perimeters()
     m_typed_slices = false;
     anchor_bridges_in_neighbours(m_layers, [this]() { m_print->throw_if_canceled(); });
 
+    this->compute_adaptive_merge_groups();
+
     // compare each layer to the one below, and mark those slices needing
     // one additional inner perimeter, like the top of domed objects-
 
@@ -870,6 +874,8 @@ void PrintObject::prepare_infill()
     this->combine_infill();
     m_print->throw_if_canceled();
 
+    this->combine_adaptive_infill();
+    m_print->throw_if_canceled();
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         for (const Layer *layer : m_layers) {
@@ -1637,6 +1643,7 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posPerimeters);
         } else if (
                opt_key == "layer_height"
+            || opt_key == "extruder_layer_height"
             || opt_key == "mmu_segmented_region_max_width"
             || opt_key == "mmu_segmented_region_interlocking_depth"
             || opt_key == "raft_layers"
@@ -4723,6 +4730,8 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
     if (layer_range_config != nullptr) {
         // Not applicable to modifiers.
         assert(volume.is_model_part());
+        if (const auto *height = layer_range_config->option<ConfigOptionFloat>("layer_height"))
+            config.range_base_layer_height.value = height->value;
     	apply_to_print_region_config(config, *layer_range_config, feature_overrides, variant_index);
     }
     // Resolve feature defaults and clamp invalid extruders to index 1.
@@ -4971,7 +4980,9 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
 
     if (layer_height_profile.empty() || layer_height_profile[1] != slicing_parameters.first_object_layer_height) {
         //layer_height_profile = layer_height_profile_adaptive(slicing_parameters, model_object.layer_config_ranges, model_object.volumes);
-        layer_height_profile = layer_height_profile_from_ranges(slicing_parameters, model_object.layer_config_ranges);
+        layer_height_profile = slicing_parameters.use_extruder_layer_heights ?
+            layer_height_profile_from_ranges(slicing_parameters, {}) :
+            layer_height_profile_from_ranges(slicing_parameters, model_object.layer_config_ranges);
         // The layer height profile is already compressed.
         updated = true;
     }

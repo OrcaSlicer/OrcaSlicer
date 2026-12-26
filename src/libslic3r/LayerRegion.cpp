@@ -204,6 +204,13 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         g.lower_slices = &lower_slices;
     }
 
+    if (lower_slices_override != nullptr)
+        g.lower_slices = lower_slices_override;
+    if (upper_slices_override != nullptr)
+        g.upper_slices = upper_slices_override;
+    if (wall_layer_height > this->layer()->height + EPSILON)
+        g.overhang_flow = wall_flow(frPerimeter).with_flow_ratio(region_config.bridge_flow);
+
     if (this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode)
         g.process_arachne();
     else

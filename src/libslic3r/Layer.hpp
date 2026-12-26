@@ -1,6 +1,7 @@
 #ifndef slic3r_Layer_hpp_
 #define slic3r_Layer_hpp_
 
+#include "AdaptiveLayerMerge.hpp"
 #include "Polyline.hpp"
 #include "Polygon.hpp"
 #include "Line.hpp"
@@ -9,6 +10,7 @@
 #include "Flow.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "SurfaceCollection.hpp"
+#include "Surface.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include <utility>
@@ -64,6 +66,7 @@ public:
     // Only backed up for multi-region layers or layers with elephant foot compensation.
     //FIXME Review whether not to simplify the code by keeping the raw_slices all the time.
     ExPolygons                  raw_slices;
+    std::vector<AdaptiveMergePatch> adaptive_merge_patches;
 
     // BBS multi-diameter adaptive layer height (runtime only, recomputed every make_perimeters, never serialized).
     // Bands are a global grid per nozzle diameter, so a region holds at most one patch on a given layer.
@@ -427,6 +430,7 @@ protected:
         int        type;
         int interface_id = 0;
         bool interface_as_base = false;
+        coordf_t extrusion_height = 0.; // Zero inherits the support layer height.
         coordf_t   dist_to_top; // mm dist to top
         bool need_infill = false;
         bool need_extra_wall = false;
