@@ -169,8 +169,6 @@ public:
     ExPolygons  printable_slices(const ExPolygons &slices) const;
     // Diameter of the nozzle printing this region's walls; follows filament_diameter_map in multi-diameter mode.
     double      wall_nozzle_diameter() const;
-    // Same, but 0 while multi-diameter mode is off.
-    double      multi_diameter_wall_nozzle() const;
     // ORCA: whether this layer prints its outer walls first for the brim, see brim_puts_outer_walls_first().
     bool        outer_walls_first_for_brim() const;
 

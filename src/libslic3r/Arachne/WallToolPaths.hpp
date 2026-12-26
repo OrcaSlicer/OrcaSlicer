@@ -43,9 +43,7 @@ public:
     coord_t wall_maximum_deviation  = meshfix_maximum_deviation();
 };
 
-// wall_nozzle_diameter > 0 resolves the nozzle-relative percentages against that nozzle (multi-diameter mode,
-// where nozzle_diameter only carries the process preset's nozzle); 0 keeps the smallest configured nozzle.
-WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfig &print_object_config, const PrintConfig &print_config, double wall_nozzle_diameter = 0.);
+WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfig &print_object_config, double nozzle_diameter);
 
 class WallToolPaths
 {

@@ -63,6 +63,9 @@ DynamicPrintConfig nozzle_config(double unused, double outer, double inner)
 {
     auto config = multifilament_config(3);
     config.set_num_extruders(3);
+    // Compare paths at identical Z. Automatic mixed-diameter scheduling can group
+    // several layers into one band when the participating diameters differ.
+    config.option<ConfigOptionFloats>("extruder_layer_height")->values = {0.1, 0.1, 0.1};
     config.option<ConfigOptionFloats>("nozzle_diameter")->values = {unused, outer, inner};
     size_flush_to_nozzles(config);
     config.set_deserialize_strict({

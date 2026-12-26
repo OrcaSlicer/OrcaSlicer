@@ -44,12 +44,10 @@
 namespace Slic3r::Arachne
 {
 
-WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfig &print_object_config, const PrintConfig &print_config, double wall_nozzle_diameter)
+WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfig &print_object_config, double nozzle_diameter)
 {
     WallToolPathsParams input_params;
     {
-        const double nozzle_diameter = wall_nozzle_diameter > 0. ? wall_nozzle_diameter :
-            *std::min_element(print_config.nozzle_diameter.values.begin(), print_config.nozzle_diameter.values.end());
         if (const auto &min_feature_size_opt = print_object_config.min_feature_size)
             input_params.min_feature_size = min_feature_size_opt.value * 0.01 * nozzle_diameter;
 
