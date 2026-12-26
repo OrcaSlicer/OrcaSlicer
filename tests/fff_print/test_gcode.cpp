@@ -1579,7 +1579,7 @@ TEST_CASE("An object's small support perimeter settings set the speed of its sup
         CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
 }
 
-// The config for the overhang_totally_speed tests, with the bridge speed at 25 and the 75-100% overhang speed at 12.
+// The config for the overhang_totally_speed tests, with the bridge speed at 25 and the 75-87% overhang speed at 12.
 static DynamicPrintConfig overhang_totally_speed_config(const std::string &totally_speed, bool overhang_speed)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -1712,7 +1712,7 @@ TEST_CASE("A fully overhanging corner prints at overhang_totally_speed with a se
 
 TEST_CASE("overhang_totally_speed uses the reference wall speed of the other overhang speeds", "[GCode]")
 {
-    SECTION("With Slow down for curled perimeters, it is limited to the 75-100% speed") {
+    SECTION("With Slow down for curled perimeters, it is limited to the 75-87% speed") {
         const std::string totally_speed = GENERATE("7", "20");
         CAPTURE(totally_speed);
         DynamicPrintConfig config = overhang_totally_speed_config(totally_speed, true);

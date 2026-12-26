@@ -10108,14 +10108,14 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // bridge speed, because nothing holds it up and it curls at bridge speed (#16577). A straight one is the edge of a
     // bridge and keeps the bridge speed. 0 leaves both at the speed they get without this setting. Like the other
     // overhang speeds, it is at most their reference wall speed, and with Slow down for curled perimeters at most the
-    // 75-100% overhang speed, so these walls don't print faster than the overhang before them.
+    // 75-87% overhang speed, so these walls don't print faster than the overhang before them.
     bool use_overhang_totally_speed = false;
     if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE &&
         NOZZLE_CONFIG(enable_overhang_speed)) {
         const double ref_speed     = overhang_ref_speed();
         double       totally_speed = std::min(NOZZLE_CONFIG(overhang_totally_speed).get_abs_value(ref_speed), ref_speed);
         if (totally_speed > 0. && NOZZLE_CONFIG(slowdown_for_curled_perimeters)) {
-            // A 75-100% speed of 0 is the wall speed, as in the overhang slow down below.
+            // A 75-87% speed of 0 is the wall speed, as in the overhang slow down below.
             const double curled_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed);
             totally_speed             = std::min(totally_speed, curled_speed < 0.5 ? ref_speed : curled_speed);
         }
