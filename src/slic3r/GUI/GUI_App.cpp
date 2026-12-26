@@ -3469,9 +3469,11 @@ bool GUI_App::on_init_inner()
 #ifndef __WINDOWS__
     // The label colours and the dark mode flag were set above from the saved mode. When the system theme
     // differs from it, refresh them, or dialogs that map their colours stay in the old mode for this session.
+    // On Linux a light or dark scheme chosen in Preferences replaces the system's appearance, and is applied to the GTK
+    // theme first so that the appearance read here and the native controls match it.
     const bool saved_dark_mode = dark_mode();
-    wxSystemAppearance app = wxSystemSettings::GetAppearance();
-    GUI::wxGetApp().app_config->set("dark_color_mode", app.IsDark() ? "1" : "0");
+    apply_color_scheme();
+    GUI::wxGetApp().app_config->set("dark_color_mode", appearance_dark_mode() ? "1" : "0");
     GUI::wxGetApp().app_config->save();
     if (dark_mode() != saved_dark_mode) {
         init_label_colours();

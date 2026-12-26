@@ -189,6 +189,15 @@ std::vector<Preference> build_table()
     dark_mode.fallback    = "0"; // stored as 1 or 0
     dark_mode.own_row     = true;
 #endif
+#ifdef __linux__
+    // The scheme is applied to the GTK theme before the first window opens, so a change shows at the next start.
+    t.choice(SETTING_COLOR_SCHEME, L("Color mode"),
+             {{OPTION_COLOR_SCHEME_SYSTEM, L("System")}, {OPTION_COLOR_SCHEME_LIGHT, L("Light")}, {OPTION_COLOR_SCHEME_DARK, L("Dark")}},
+             {L("Show OrcaSlicer in light or dark mode, or follow the system's appearance."),
+              L("Choose Light or Dark where the system's dark mode is not detected, as in some Flatpak installs.")})
+        .note = L("(Requires restart)");
+    table.back().restart_needed = true;
+#endif
     t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
 #ifdef __linux__
     t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
