@@ -14394,6 +14394,15 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         is_finished = true;
     }
 
+    //BBS: set the current plater's slice result to valid
+    // A failed export or upload keeps a complete FFF slice valid, so Print and Export can be run again.
+    // Orca: before SlicingJobComplete, so its handlers see the result as valid
+    if (!this->background_process.empty()) {
+        const bool slice_valid = evt.success() ||
+                                 (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
+        this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
+    }
+
     {
         Slic3r::LifecycleEventContext ctx;
         if (const PrintBase* print = this->background_process.current_print()) {
@@ -14410,14 +14419,6 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
                                      (has_error ? Slic3r::LifecycleEvtCode::Error : Slic3r::LifecycleEvtCode::Ok);
         ctx.msg  = evt.cancelled() ? "cancelled" : (has_error ? lifecycle_error_msg : std::string());
         Slic3r::fire_lifecycle_event(Slic3r::LifecycleEvent::SlicingJobComplete, ctx);
-    }
-
-    //BBS: set the current plater's slice result to valid
-    // A failed export or upload keeps a complete FFF slice valid, so Print and Export can be run again.
-    if (!this->background_process.empty()) {
-        const bool slice_valid = evt.success() ||
-                                 (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
-        this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
     }
 
     //BBS: update the action button according to the current plate's status
