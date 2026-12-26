@@ -188,6 +188,22 @@ namespace Slic3r {
             }
         }
 
+        // SDCP error -4 only means "unknown error", but a printer that is not idle can reply with it to an upload.
+        bool is_unknown_sdcp_upload_error(const std::string& body)
+        {
+            try {
+                pt::ptree          root;
+                std::istringstream is(body);
+                pt::read_json(is, root);
+                for (const auto& message : root.get_child("messages"))
+                    if (message.second.get<std::string>("field") == "common_field" && message.second.get<std::string>("message") == "-4")
+                        return true;
+            } catch (const std::exception&) {
+                // Not an SDCP reply.
+            }
+            return false;
+        }
+
         // NOTE (merge): host parsing was moved into Http::get_host_from_url /
         // Http::get_host_header_value by the K2 discovery refactor on this branch, so the
         // former ElegooLink-local get_host_from_url/get_host_from_url_no_port helpers are gone.
@@ -770,7 +786,10 @@ namespace Slic3r {
             .on_error([&](std::string body, std::string error, unsigned status) {
                 BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error uploading file: %2%, HTTP %3%, body: `%4%`") % name % error % status %
                                                 body;
-                error_fn(format_error(body, error, status));
+                wxString message = format_error(body, error, status);
+                if (is_unknown_sdcp_upload_error(body))
+                    message = _L("The printer refused the file. Make sure that the printer is idle and that its screen shows no open prompt, then try again.") + "\n" + message;
+                error_fn(message);
             })
             .on_progress([&](Http::Progress progress, bool& cancel) {
                 // If upload is finished, do not call progress_fn
