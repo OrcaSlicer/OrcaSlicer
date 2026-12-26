@@ -638,6 +638,14 @@ bool GLGizmoPainterBase::is_mesh_point_clipped(const Vec3d& point, const Transfo
     return m_c->object_clipper()->get_clipping_plane()->is_point_clipped(transformed_point);
 }
 
+void GLGizmoPainterBase::DiscardPaintingPreviewsAndFlush()
+{
+    for (const std::unique_ptr<TriangleSelectorGUI>& triangleSelector : m_triangle_selectors) {
+        triangleSelector->seed_fill_unselect_all_triangles();
+        triangleSelector->request_update_render_data();
+    }
+}
+
 // Interpolate points between the previous and current mouse positions, which are then projected onto the object.
 // Returned projected mouse positions are grouped by mesh_idx. It may contain multiple std::vector<GLGizmoPainterBase::ProjectedMousePosition>
 // with the same mesh_idx, but all items in std::vector<GLGizmoPainterBase::ProjectedMousePosition> always have the same mesh_idx.

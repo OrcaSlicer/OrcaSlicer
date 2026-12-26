@@ -243,6 +243,16 @@ protected:
     // model part at a time - the texture-displacement gizmo previews every painted part of a multibody
     // object - and drawing those parts' selectors over it would bury the preview under a flat surface.
     void render_triangles(const Selection& selection, const std::vector<const ModelVolume*>& skip) const;
+    // Whether the triangle selector of this model part is drawn by render_triangles. A derived gizmo
+    // that replaces some volumes' draw with its own preview mesh overrides this to skip exactly those
+    // volumes; conditions must mirror the replacement draw or volumes vanish / get drawn twice.
+    virtual bool render_selector_for_volume(const ModelVolume* mv) const { return true; }
+    // Whether this model part takes part in the paint session. The hit test skips parts for which
+    // this returns false so a stroke can never land on hidden geometry.
+    virtual bool volume_is_paint_target(const ModelVolume* mv) const { return true; }
+    // Clears pointer previews and deferred cleanup state across all triangle selectors. Derived
+    // gizmos intercepting button-up call this before taking their own snapshot path.
+    void DiscardPaintingPreviewsAndFlush();
     void render_cursor();
     void render_cursor_circle();
     void render_cursor_sphere(const Transform3d& trafo) const;
@@ -383,6 +393,10 @@ private:
     Vec2d m_last_mouse_click = Vec2d::Zero();
 
     Button m_button_down = Button::None;
+    // Whether the current stroke changed any selector state; the stroke ends in a
+    // snapshot only when it did. Protected so derived gizmos can end strokes the
+    // same way as the base class.
+    bool m_strokeHasCommittedState = false;
     EState m_old_state = Off; // to be able to see that the gizmo has just been closed (see on_set_state)
 
     // Following cache holds result of a raycast query. The queries are asked

@@ -111,6 +111,43 @@ Of the 134 modified-in-both files:
   exists and routes through `model_station_notify()` into the gateway push
   worker. Config mirroring plus toggle UI complete; cloud-side push path
   remains open.
+
+### Phase 2 list corrected (Dec 26 late evening)
+
+Re-running the both-modified classification against v2.4.3 as base instead of
+current main collapsed the 134-file list dramatically:
+
+- **93 files are pure main evolution** since v2.4.3; the forks never touched
+  them. Dropped from Phase 2 entirely.
+- **All 30 Widgets entries are forwarding-shim artifacts**: the fork moved
+  widget implementations into its own `libslic3r_widgets` library and left
+  two-line `#include <widgets/X.hpp>` redirects under `src/slic3r/GUI/Widgets/`.
+  Content is identical to main's widgets. Not conflicts.
+- **The real Phase 2 set is 11 Gizmos files**, all changed by both sides.
+  Their fork-side deltas vs v2.4.3 are modest (+7/-5 Cut, +11/-1 Measure,
+  +40/-9 MeshBoolean, +66/-18 MmuSeg, +345/-0 PainterBase cpp, +50/-3
+  PainterBase hpp, +9/-1 Simplify, +11/-1 Manager).
+
+Findings per cluster:
+
+- **Cut/Simplify keep_painting**: main independently implemented
+  `KeepPaint` / `SavedPainting` in libslic3r after v2.4.3. Fork deltas are
+  superseded. Skip.
+- **Measure assemble-view clipping**: depends on fork-only
+  `AssembleViewDataPool`; main has no such member. Reverted; needs the whole
+  Assemble View subsystem ported first. Deferred.
+- **Manager LocalSubdivision wiring**: registering it pulls in a cross-layer
+  API surface main lacks (`get_facets_indices_by_state`, `enforcers_color`,
+  `blockers_color`, `ResetPaintingStroke`,
+  `DetachTriangleSelectorGlResources`, `SubdivisionFailure`, notification
+  manager signature change) spanning libslic3r and GUI. Unwound; deferred as
+  a unit. Icons (`toolbar_local_subdivision*.svg`) copied into
+  resources/images/ and ready.
+- **PainterBase/MmuSegmentation paint stack**: same extended-API story as
+  before. Deferred. Groundwork hooks added to PainterBase
+  (`render_selector_for_volume`, `volume_is_paint_target`,
+  `DiscardPaintingPreviewsAndFlush`, `m_strokeHasCommittedState`) so future
+  ports have landing spots.
 - **SSWCP cloud cluster** (WebPreprintDialog consumers, cloud login):
   deferred as a unit; shims currently satisfy the linker.
 
