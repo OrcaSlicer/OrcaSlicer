@@ -27,8 +27,8 @@ STAR = os.path.join(FIXTURES, "star.svg")
 HEIGHTMAP = os.path.join(FIXTURES, "heightmap.png")
 STANDARD = KLIPPER_STD
 FINE = "0.16mm Optimal @MyKlipper"
-FUZZY_WARNING = "Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!"
-BRIM_WARNING = 'Warning: The brim type is not set to "painted", the brim ears will not take effect!'
+FUZZY_WARNING = "Fuzzy skin is not enabled"
+BRIM_WARNING = 'Brim type is not "Painted"'
 
 # One line of widget_list's tree (format_snapshot in UiRefs.cpp): [ref] kind "label" = "value" (class) name=...
 # option=... in "window" [flags] @x,y wxh. Labels and values are not escaped, so the label is matched lazily and

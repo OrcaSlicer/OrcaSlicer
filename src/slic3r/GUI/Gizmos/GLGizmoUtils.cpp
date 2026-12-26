@@ -8,6 +8,7 @@
 #include <utility>
 #include <imgui.h>
 #include <algorithm>
+#include <string>
 #include <string_view>
 #include <cstddef>
 #include <wx/app.h>
@@ -44,6 +45,8 @@
 using namespace std::string_view_literals;
 
 namespace Slic3r::GUI::GLGizmoUtils {
+
+    static const ImVec4 WARN_COLOR{245.f/255.f, 155.f/255.f, 22.f/255.f, 1.f}; // #F59B16, the warning color of the notifications
 
     void render_tooltip_button(
         ImGuiWrapper* imgui_wrapper, const GLCanvas3D& canvas, const std::vector<std::pair<wxString, wxString>>& shortcuts, float x, float y)
@@ -129,6 +132,88 @@ namespace Slic3r::GUI::GLGizmoUtils {
         );
         dl->AddImage(textureID, ImVec2(p.x + btn_pad, p.y + btn_pad), ImVec2(p.x + btn_sz.x - btn_pad, p.y + btn_sz.y - btn_pad));
 
+        return clicked;
+    }
+
+    bool render_warning_row(const GLCanvas3D& canvas, float content_height)
+    {
+        const ImGuiStyle& style     = ImGui::GetStyle();
+        ImDrawList*       dl        = ImGui::GetWindowDrawList();
+        const float       icon_h    = ImGui::GetTextLineHeight();
+        const float       content_h = content_height > 0.f ? content_height : icon_h;
+        const float       row_h     = std::max(ImGui::GetFrameHeight(), content_h);
+        const ImVec2      p         = ImGui::GetCursorScreenPos();
+
+        const float  pad_y = style.ItemSpacing.y * 0.5f;
+        const float  x0    = ImGui::GetWindowPos().x + pad_y;
+        const ImVec2 band_min(x0, p.y - pad_y);
+        const ImVec2 band_max(x0 + ImGui::GetWindowWidth() - pad_y * 2.f, p.y + row_h + pad_y);
+
+        ImVec4 col = WARN_COLOR;
+        col.w      = 0.1f;
+
+        dl->PushClipRect(band_min, band_max, false);
+        dl->AddRectFilled(band_min, band_max, ImGui::GetColorU32(col), icon_h * 0.25f);
+        dl->PopClipRect();
+
+        // icon, centred in the row
+        const float icon_top = p.y + (row_h - icon_h) * 0.5f;
+        ImTextureID icon     = canvas.get_gizmos_manager().get_icon_texture_id(GLGizmosManager::MENU_ICON_NAME::IC_WARN_FOOTER);
+        if (icon != nullptr)
+            dl->AddImage(icon, ImVec2(p.x, icon_top), ImVec2(p.x + icon_h, icon_top + icon_h));
+
+        // centre single-line content
+        if (content_h < row_h)
+            ImGui::AlignTextToFramePadding();
+
+        ImGui::Dummy(ImVec2(icon_h, row_h));
+        ImGui::SameLine();
+
+        // clip = false: the band extends into the window padding
+        return ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(band_min, band_max, false);
+    }
+
+    void render_warning_text(const GLCanvas3D& canvas, const std::string& text, float wrap_width)
+    {
+        // the text starts after the icon
+        const float text_wrap = wrap_width > 0.f
+            ? std::max(1.f, wrap_width - ImGui::GetTextLineHeight() - ImGui::GetStyle().ItemSpacing.x)
+            : -1.f;
+
+        render_warning_row(canvas, ImGui::CalcTextSize(text.c_str(), nullptr, false, text_wrap).y);
+
+        if (text_wrap > 0.f)
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + text_wrap);
+        ImGui::TextUnformatted(text.c_str());
+        if (text_wrap > 0.f)
+            ImGui::PopTextWrapPos();
+    }
+
+    void render_warning_text(const GLCanvas3D& canvas, const wxString& text, float wrap_width)
+    {
+        render_warning_text(canvas, std::string(text.utf8_str().data()), wrap_width);
+    }
+
+    bool render_warning_action(const GLCanvas3D& canvas, const wxString& button_label, const wxString& text,
+                               const wxString& tooltip, const std::string& item_name)
+    {
+        ImGuiWrapper* imgui = wxGetApp().imgui();
+
+        if (render_warning_row(canvas) && !tooltip.empty())
+            imgui->tooltip(tooltip, ImGui::GetFontSize() * 20.0f);
+
+        ImVec4 col = WARN_COLOR;
+        col.w = 0.15f;
+        ImGui::PushStyleColor(ImGuiCol_Button, col);
+        col.w = 0.2f;
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, col);
+        const bool clicked = imgui->button(button_label);
+        ImGui::PopStyleColor(3);
+        imgui->record_named_item(item_name, "button");
+
+        ImGui::SameLine();
+        ImGuiWrapper::text(text);
         return clicked;
     }
 

@@ -487,6 +487,37 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         m_parent.reset_all_gizmos();
     }
 
+    // Done has closed the gizmo by now, and selection_info() is null from then on
+    const auto* sel_info = m_c->selection_info();
+    if (const ModelObject* mo = sel_info != nullptr ? sel_info->model_object() : nullptr) {
+        const DynamicPrintConfig& obj_cfg = mo->config.get();
+        const DynamicPrintConfig& glb_cfg = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+        const bool enable_support = obj_cfg.option("enable_support") ? obj_cfg.opt_bool("enable_support") : glb_cfg.opt_bool("enable_support");
+
+        if (!enable_support) {
+            const SupportType type   = obj_cfg.option("support_type") ? obj_cfg.opt_enum<SupportType>("support_type")
+                                                                      : glb_cfg.opt_enum<SupportType>("support_type");
+            // painted areas only: drop the automatic part
+            const SupportType manual = type == stNormalAuto ? stNormal : type == stTreeAuto ? stTree : type;
+
+            ImGui::Separator();
+
+            wxString tip = _L("Support is disabled, painted supports will not take effect!") + "\n" +
+                           _L("Enable support for this object");
+            if (manual != type)
+                tip += "\n" + _L("The support type of this object will be set to manual, so that only the painted areas are supported.");
+
+            if (GLGizmoUtils::render_warning_action(m_parent, _L("Enable"), _L("Support is not enabled"), tip, "Enable support"))
+            {
+                DynamicPrintConfig options;
+                options.set_key_value("enable_support", new ConfigOptionBool(true));
+                if (manual != type)
+                    options.set_key_value("support_type", new ConfigOptionEnum<SupportType>(manual));
+                wxGetApp().obj_list()->set_object_options_and_show(mo, options, "enable_support", _u8L("Enable support"), true);
+            }
+        }
+    }
+
     GizmoImguiEnd();
 
     // BBS

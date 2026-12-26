@@ -496,6 +496,11 @@ bool GLGizmosManager::init_icon_textures()
         icon_list.insert(std::make_pair((int) icon, texture_id));
     }
 
+    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/warning_banner.svg", 32, 32, texture_id))
+        icon_list.insert(std::make_pair((int) IC_WARN_FOOTER, texture_id));
+    else
+        return false;
+
     return true;
 }
 

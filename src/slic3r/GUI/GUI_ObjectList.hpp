@@ -606,6 +606,10 @@ public:
     // Marks the row of the object or part `ov_id` names, or with `range` the row of that height range of the object,
     // with the icon of its own settings, or takes the icon away when it has none.
     void object_config_options_changed(const ObjectVolumeID& ov_id, const t_layer_height_range* range = nullptr);
+    // Applies options to the object's config (deferred), shows its settings and highlights focus_key.
+    // merge_with_gizmo_actions: from a painting gizmo, to be part of its single undo step.
+    void set_object_options_and_show(const ModelObject* mo, const DynamicPrintConfig& options, const std::string& focus_key,
+                                     const std::string& snapshot_name, bool merge_with_gizmo_actions = false);
     void printable_state_changed(const std::vector<ModelObject*> model_objects);
     void printable_state_changed(const std::vector<ObjectVolumeID>& ov_ids);
 
