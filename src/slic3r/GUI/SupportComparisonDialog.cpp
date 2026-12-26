@@ -203,7 +203,7 @@ void SupportComparisonDialog::show_finished()
         const wxString name = variant_name(m_variants[*best]);
         m_status->SetLabel(m_variants[*best].enabled ?
             // TRN %1% is a support style, such as "Tree Slim".
-            format_wxstr(_L("Best: %1%. The quickest to print of those that hold about as much of the overhangs as any can."), name) :
+            format_wxstr(_L("Best: %1%. It holds about as much of the overhangs as any style can, and touches the model least of the quickest ones."), name) :
             format_wxstr(_L("Best: %1%. Supports would hold hardly any more of the overhangs."), name));
     } else
         m_status->SetLabel(" ");

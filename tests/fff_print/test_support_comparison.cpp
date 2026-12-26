@@ -193,7 +193,7 @@ TEST_CASE("Comparing supports reports its progress", "[SupportComparison]")
     }
 }
 
-TEST_CASE("The best support variant is the quickest that holds enough", "[SupportComparison]")
+TEST_CASE("The best support variant holds enough, prints quickly and touches the model least", "[SupportComparison]")
 {
     const std::vector<SupportVariant> variants = { { false, stNormalAuto, smsGrid }, { true, stNormalAuto, smsGrid }, { true, stNormalAuto, smsSnug },
                                                    { true, stTreeAuto, smsTreeSlim } };
@@ -210,6 +210,13 @@ TEST_CASE("The best support variant is the quickest that holds enough", "[Suppor
 
     CHECK(best_support_variant(variants, results) == 2);
     results[2].print_time = 200.; // as quick as the grid, with less filament
+    CHECK(best_support_variant(variants, results) == 2);
+    // About as quick, but touching the model less.
+    results[1].print_time   = 205.;
+    results[1].contact_area = 300.;
+    results[2].contact_area = 500.;
+    CHECK(best_support_variant(variants, results) == 1);
+    results[1].print_time = 210.; // too slow for that
     CHECK(best_support_variant(variants, results) == 2);
     results[2].error = "failed";
     CHECK(best_support_variant(variants, results) == 1);

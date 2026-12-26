@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <set>
+#include <tuple>
 #include <utility>
 
 #include <boost/filesystem.hpp>
@@ -162,11 +164,16 @@ std::optional<size_t> best_support_variant(const std::vector<SupportVariant> &va
     for (size_t i = 0; i < count; ++ i)
         if (results[i].error.empty())
             most_held = std::max(most_held, results[i].overhangs_held);
+    const auto holds_enough = [&results, most_held](size_t i) { return results[i].error.empty() && results[i].overhangs_held >= most_held - 0.05; };
+    double quickest = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < count; ++ i)
+        if (holds_enough(i))
+            quickest = std::min(quickest, results[i].print_time);
+    const auto rank = [&results](size_t i) { return std::make_tuple(results[i].contact_area, results[i].print_time, results[i].total_weight); };
     std::optional<size_t> best;
     for (size_t i = 0; i < count; ++ i)
-        if (results[i].error.empty() && results[i].overhangs_held >= most_held - 0.05)
-            if (! best || std::make_pair(results[i].print_time, results[i].total_weight) < std::make_pair(results[*best].print_time, results[*best].total_weight))
-                best = i;
+        if (holds_enough(i) && results[i].print_time <= 1.03 * quickest && (! best || rank(i) < rank(*best)))
+            best = i;
     return best;
 }
 

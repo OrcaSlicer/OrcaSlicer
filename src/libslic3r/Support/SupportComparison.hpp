@@ -63,8 +63,8 @@ double support_contact_area(const Print &print);
 // The print must have been processed.
 double support_overhangs_held(const Print &print);
 
-// The variant to recommend: the quickest of those that hold up nearly as much of the overhangs as any does, which can be
-// no supports. None if nothing could be sliced.
+// The variant to recommend. Of those that hold up nearly as much of the overhangs as any does, which can be no supports,
+// and print nearly as quickly as the quickest of them, the one that touches the model least. None if nothing could be sliced.
 std::optional<size_t> best_support_variant(const std::vector<SupportVariant> &variants, const std::vector<SupportVariantResult> &results);
 
 // Slices the plate of a print once with each variant, in a print of its own: the source isn't changed.
