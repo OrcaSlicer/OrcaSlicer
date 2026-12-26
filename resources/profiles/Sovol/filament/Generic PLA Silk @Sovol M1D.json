@@ -1,0 +1,93 @@
+{
+	"type": "filament",
+	"name": "Generic PLA Silk @Sovol M1D",
+	"inherits": "fdm_filament_pla_silk",
+	"from": "system",
+	"setting_id": "RgkHt3dc7ab6zB98",
+	"filament_id": "OFesA6rF",
+	"instantiation": "true",
+	"filament_flow_ratio": [
+		"0.98"
+	],
+	"enable_pressure_advance": [
+		"0"
+	],
+	"pressure_advance": [
+		"0.026"
+	],
+	"filament_max_volumetric_speed": [
+		"8"
+	],
+	"nozzle_temperature_initial_layer": [
+		"230"
+	],
+	"nozzle_temperature": [
+		"230"
+	],
+	"nozzle_temperature_range_low": [
+		"190"
+	],
+	"nozzle_temperature_range_high": [
+		"250"
+	],
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
+	"hot_plate_temp": [
+		"55"
+	],
+	"hot_plate_temp_initial_layer": [
+		"55"
+	],
+	"textured_plate_temp": [
+		"55"
+	],
+	"textured_plate_temp_initial_layer": [
+		"55"
+	],
+	"fan_min_speed": [
+		"70"
+	],
+	"fan_max_speed": [
+		"100"
+	],
+	"fan_cooling_layer_time": [
+		"60"
+	],
+	"full_fan_speed_layer": [
+		"3"
+	],
+	"slow_down_layer_time": [
+		"6"
+	],
+	"slow_down_min_speed": [
+		"10"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"overhang_fan_threshold": [
+		"50%"
+	],
+	"temperature_vitrification": [
+		"60"
+	],
+	"activate_air_filtration": [
+		"0"
+	],
+	"during_print_exhaust_fan_speed": [
+		"70"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"0"
+	],
+	"compatible_printers": [
+		"Sovol M1D 0.4 nozzle",
+		"Sovol M1D 0.2 nozzle",
+		"Sovol M1D 0.6 nozzle",
+		"Sovol M1D 0.8 nozzle"
+	]
+}

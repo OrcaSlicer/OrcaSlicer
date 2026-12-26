@@ -1,0 +1,27 @@
+{
+	"type": "filament",
+	"name": "Generic TPU 85A @Sovol M1D",
+	"inherits": "fdm_sovol_m1d_tpu",
+	"from": "system",
+	"setting_id": "V8V0WNYVetR7yWrv",
+	"filament_id": "OFulOdT2",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"2"
+	],
+	"filament_flow_ratio": [
+		"1.12"
+	],
+	"nozzle_temperature_initial_layer": [
+		"240"
+	],
+	"nozzle_temperature": [
+		"240"
+	],
+	"compatible_printers": [
+		"Sovol M1D 0.4 nozzle",
+		"Sovol M1D 0.2 nozzle",
+		"Sovol M1D 0.6 nozzle",
+		"Sovol M1D 0.8 nozzle"
+	]
+}
