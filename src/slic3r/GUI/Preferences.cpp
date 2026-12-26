@@ -2159,7 +2159,7 @@ void PreferencesDialog::create_items()
     /////////////////////////////////////
     g_sizer = add_tab(PreferencesTab::Control, _L("Control"));
 
-    //// CONTROL > Camera
+    //// CONTROL > Camera, Infill rotation template
     add_preference_rows(g_sizer, "control");
 
     //// CONTROL > Keyboard
