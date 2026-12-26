@@ -178,10 +178,13 @@ Findings per cluster:
 
 ## Known open items
 
-- Model-station: toggle UI and config mirroring complete; the fork cloud push
-  path itself (server-side behavior behind `enable_model_station`) is not
-  mirrored.
-- WebPreprintDialog registers and links but nothing constructs it yet; it
-  activates with the SSWCP cluster.
-- End-to-end GUI proof requires clicking through vendor device tabs or a
-  fake gateway state.
+- Model-station: **client side complete** — toggle UI, `model_station_notify()`,
+  async gateway push (`set_app_config`) byte-identical to the fork, plus config
+  sync-back from gateway snapshots. Server-side behavior behind the flag lives
+  in the external snapmaker_control CLI binary and its flutter_web bundle, which
+  we ship as-is.
+- WebPreprintDialog registers and links but nothing constructs it yet; the fork
+  constructs it from Plater.cpp cloud-order flows driven by the SSWCP cluster
+  (5,900+ lines, not ported). It activates when SSWCP lands.
+- End-to-end GUI proof requires clicking through vendor device tabs or a fake
+  gateway state.
