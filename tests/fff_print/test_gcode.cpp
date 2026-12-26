@@ -14,6 +14,8 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
@@ -1574,4 +1576,201 @@ TEST_CASE("An object's small support perimeter settings set the speed of its sup
     REQUIRE(! feed_rates.empty());
     for (const double feed_rate : feed_rates)
         CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
+}
+
+TEST_CASE("A hotend rack printer flushes only a hotend that held another filament", "[GCode][Rack]")
+{
+    // Two hotends give each filament one of its own, so a swap finds its filament already loaded. One hotend is
+    // shared by both filaments and has to be flushed at every change.
+    const int hotends = GENERATE(1, 2);
+    CAPTURE(hotends);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "enable_prime_tower", 0 },
+        { "extruder_max_nozzle_count", std::to_string(hotends) },
+        { "flush_volumes_matrix", "0,300,300,0" },
+        { "flush_multiplier", "1" },
+        { "change_filament_gcode", "; FLUSH {flush_length}\nM400\nT[next_filament_id]\nM400\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
+    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
+    std::istringstream gcode(Test::gcode(print));
+
+    std::vector<double> flushes;
+    for (std::string line; std::getline(gcode, line);)
+        if (line.rfind("; FLUSH ", 0) == 0)
+            flushes.push_back(std::stod(line.substr(8)));
+    REQUIRE(flushes.size() > 2);
+    // The first change loads an empty hotend, so it is left out in both cases.
+    for (size_t i = 1; i < flushes.size(); ++i) {
+        CAPTURE(i);
+        if (hotends == 2)
+            CHECK_THAT(flushes[i], Catch::Matchers::WithinAbs(0., 1e-6));
+        else
+            CHECK(flushes[i] > 1.);
+    }
+}
+
+TEST_CASE("A hotend rack printer prints a layer hotend by hotend", "[GCode][Rack]")
+{
+    // A manual nozzle map puts filaments 0 and 2 on one hotend and 1 and 3 on the other. The flush volumes are lowest
+    // between filaments of different hotends, so ordering a layer by the least flush alone goes back to a hotend it
+    // already put back on the rack.
+    DynamicPrintConfig config = Test::multifilament_config(4, {
+        { "enable_prime_tower", 0 },
+        { "extruder_max_nozzle_count", "2" },
+        { "extruder_nozzle_count", "2" },
+        { "extruder_nozzle_slot", "0,1" },
+        { "extruder_nozzle_diameter", "0.4,0.4" },
+        { "extruder_nozzle_volume_type", "Standard,Standard" },
+        { "filament_map_mode", "Nozzle Manual" },
+        { "filament_map", "1,1,1,1" },
+        { "filament_volume_map", "0,0,0,0" },
+        { "filament_nozzle_map", "0,1,0,1" },
+        { "flush_volumes_matrix", "0,10,500,10, 10,0,10,500, 500,10,0,10, 10,500,10,0" },
+        { "flush_multiplier", "1" },
+        { "layer_change_gcode", "; LAYER\n" },
+        { "change_filament_gcode", "; SWAP [next_nozzle_id] [next_filament_id]\nT[next_filament_id]\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{
+        {{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 3 }}, {{ "extruder", 4 }}};
+    Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
+    std::istringstream gcode(Test::gcode(print));
+    const auto group = print.get_layered_nozzle_group_result();
+    REQUIRE(group);
+    REQUIRE(group->are_filaments_same_nozzle(0, 2));
+    REQUIRE(group->are_filaments_same_nozzle(1, 3));
+    REQUIRE_FALSE(group->are_filaments_same_nozzle(0, 1));
+
+    // The hotend of each filament change, per layer.
+    std::vector<std::vector<int>> layers;
+    for (std::string line; std::getline(gcode, line);) {
+        if (line == "; LAYER")
+            layers.emplace_back();
+        else if (line.rfind("; SWAP ", 0) == 0 && !layers.empty())
+            layers.back().push_back(std::stoi(line.substr(7)));
+    }
+    REQUIRE(layers.size() > 4);
+    // The first layer's order is decided before this, for adhesion.
+    for (size_t layer = 1; layer < layers.size(); ++layer) {
+        CAPTURE(layer, layers[layer]);
+        // Each hotend is picked up once a layer: once the toolhead leaves a hotend, it doesn't come back to it.
+        std::vector<int> hotends = layers[layer];
+        hotends.erase(std::unique(hotends.begin(), hotends.end()), hotends.end());
+        std::vector<int> distinct = hotends;
+        std::sort(distinct.begin(), distinct.end());
+        CHECK(std::adjacent_find(distinct.begin(), distinct.end()) == distinct.end());
+    }
+}
+
+// The flush of each filament change, in order: "; FLUSH <filament> <length>" from the change G-code below.
+static std::vector<std::pair<int, double>> rack_flushes(Print &print)
+{
+    std::istringstream gcode(Test::gcode(print));
+    std::vector<std::pair<int, double>> flushes;
+    for (std::string line; std::getline(gcode, line);)
+        if (line.rfind("; FLUSH ", 0) == 0) {
+            std::istringstream fields(line.substr(8));
+            int filament = -1;
+            double length = 0.;
+            fields >> filament >> length;
+            flushes.emplace_back(filament, length);
+        }
+    return flushes;
+}
+
+static constexpr const char *rack_flush_gcode = "; FLUSH [next_filament_id] {flush_length}\nM400\nT[next_filament_id]\nM400\n";
+
+TEST_CASE("A hotend rack printer flushes from the filament the start G-code loaded", "[GCode][Rack]")
+{
+    // A manual nozzle map puts filaments 0 and 2 on one hotend and 1 on the other. Printed one object at a time, 0 is
+    // loaded by the start G-code, so the change from 1 to 2 flushes 0 out of that hotend.
+    DynamicPrintConfig config = Test::multifilament_config(3, {
+        { "enable_prime_tower", 0 },
+        { "print_sequence", "by object" },
+        { "extruder_max_nozzle_count", "2" },
+        { "extruder_nozzle_count", "2" },
+        { "extruder_nozzle_slot", "0,1" },
+        { "extruder_nozzle_diameter", "0.4,0.4" },
+        { "extruder_nozzle_volume_type", "Standard,Standard" },
+        { "filament_map_mode", "Nozzle Manual" },
+        { "filament_map", "1,1,1" },
+        { "filament_volume_map", "0,0,0" },
+        { "filament_nozzle_map", "0,1,0" },
+        { "flush_volumes_matrix", "0,500,100, 500,0,500, 100,500,0" },
+        { "flush_multiplier", "1" },
+        { "grab_length", "0" },
+        { "change_filament_gcode", rack_flush_gcode },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 3 }}};
+    Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
+    const auto flushes = rack_flushes(print);
+    REQUIRE(print.get_layered_nozzle_group_result());
+    REQUIRE(print.get_layered_nozzle_group_result()->are_filaments_same_nozzle(0, 2, 0));
+    REQUIRE(flushes.size() == 2);
+    const double area = M_PI / 4. * 1.75 * 1.75;
+    CHECK(flushes[0].first == 1);
+    CHECK_THAT(flushes[0].second, Catch::Matchers::WithinAbs(0., 1e-6));
+    CHECK(flushes[1].first == 2);
+    CHECK_THAT(flushes[1].second, Catch::Matchers::WithinRel(100. / area, 0.001));
+}
+
+TEST_CASE("A printer with a hotend rack on one of two toolheads flushes from the filament in the incoming hotend", "[GCode][Rack][H2C]")
+{
+    // As on the H2C: one hotend on the left toolhead for filaments 0 and 3, and a rack on the right one, where 1 and 2
+    // get a hotend each. With no prime tower the change G-code flushes. The objects print one at a time, with 1, 2,
+    // 0, 1 and 3.
+    DynamicPrintConfig config = Test::multifilament_config(4, {
+        { "enable_prime_tower", 0 },
+        { "print_sequence", "by object" },
+        { "nozzle_diameter", "0.4,0.4" },
+        { "extruder_max_nozzle_count", "1,6" },
+        { "printer_extruder_id", "1,2" },
+        { "printer_extruder_variant", "Direct Drive Standard,Direct Drive Standard" },
+        { "filament_map_mode", "Manual" },
+        { "filament_map", "1,2,2,1" },
+        { "flush_multiplier", "1" },
+        { "grab_length", "0,0" },
+        { "change_filament_gcode", rack_flush_gcode },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    Test::size_flush_to_nozzles(config);
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{
+        {{ "extruder", 2 }}, {{ "extruder", 3 }}, {{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 4 }}};
+    Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
+    const auto flushes = rack_flushes(print);
+    REQUIRE(print.topology()->has_nozzle_rack());
+    REQUIRE(print.get_layered_nozzle_group_result());
+    REQUIRE_FALSE(print.get_layered_nozzle_group_result()->are_filaments_same_nozzle(1, 2, 0));
+    REQUIRE(flushes.size() == 4);
+    const double area = M_PI / 4. * 1.75 * 1.75;
+    // A swap on the rack to the empty hotend of 2.
+    CHECK(flushes[0].first == 2);
+    CHECK_THAT(flushes[0].second, Catch::Matchers::WithinAbs(0., 1e-6));
+    // A change to the left toolhead, which holds nothing yet.
+    CHECK(flushes[1].first == 0);
+    CHECK_THAT(flushes[1].second, Catch::Matchers::WithinAbs(0., 1e-6));
+    // Back to the right toolhead, onto the hotend that still holds 1, not the one 2 was printed with.
+    CHECK(flushes[2].first == 1);
+    CHECK_THAT(flushes[2].second, Catch::Matchers::WithinAbs(0., 1e-6));
+    // Back to the left toolhead, whose hotend holds 0.
+    CHECK(flushes[3].first == 3);
+    CHECK_THAT(flushes[3].second, Catch::Matchers::WithinRel(280. / area, 0.001));
 }
