@@ -851,6 +851,36 @@ public:
         return perimeter ? std::max(0.1, double(width)) : std::max(0.05, 0.25 * width);
     }
 
+    // Whether the centerline of a wall's first `length` mm gets `widths` of its width or more outside the layer below
+    // (negative: still inside it); false without one. Sampled between the vertices as well, for an overhang under the
+    // middle of a straight wall.
+    bool reaches_outside_lower_layer(const ExtrusionPaths &paths, double length, double widths)
+    {
+        if (prev_layer_sources[current_object] == nullptr)
+            return false;
+        const Boundaries &lower = lower_outline();
+        double line_begin = 0.; // Positions along the wall.
+        double sample     = 0.;
+        for (const ExtrusionPath &path : paths) {
+            const double spacing = overhang_sample_spacing(path.width, true);
+            for (size_t i = 1; i < path.polyline.points.size() && line_begin <= length; ++i) {
+                Vec3d start = unscaled(path.polyline.points[i - 1]);
+                Vec3d end   = unscaled(path.polyline.points[i]);
+                start.z() = end.z() = 0.; // Measure in XY even on Z-contoured paths.
+                const double line_length = (end - start).norm();
+                if (line_length <= 0.)
+                    continue;
+                for (; sample <= std::min(length, line_begin + line_length); sample += spacing) {
+                    const Vec3d position = start + (end - start) * ((sample - line_begin) / line_length);
+                    if (lower.distance_from_lines<true>(position) >= widths * path.width)
+                        return true;
+                }
+                line_begin += line_length;
+            }
+        }
+        return false;
+    }
+
     // Sample equal-length preview cells without splitting the printer move.
     std::vector<float> estimate_overhang_line_percentages(const Vec3d &start, const Vec3d &end, float width,
                                                           size_t intervals, bool associate_current_contour,

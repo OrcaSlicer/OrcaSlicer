@@ -8,6 +8,7 @@
 #include "Flow.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "GCode/ToolOrdering.hpp"
+#include "GCode/SeamPlacer.hpp"
 #include "GCode/SpiralVase.hpp"
 #include "GCode/PressureEqualizer.hpp"
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
@@ -5262,6 +5263,17 @@ static bool prepares_overhang_estimator(const Layer &layer, bool overhang_fan)
     });
 }
 
+// Whether a conditional scarf seam on `layer` depends on how far the wall under it hangs.
+static bool has_scarf_overhang_threshold(const Layer &layer)
+{
+    const LayerRegionPtrs &regions = layer.regions();
+    return std::any_of(regions.begin(), regions.end(), [](const LayerRegion *region) {
+        const PrintRegionConfig &config = region->region().config();
+        return config.seam_slope_type.value != SeamScarfType::None && config.seam_slope_conditional.value &&
+            config.scarf_overhang_threshold.value > 0.;
+    });
+}
+
 // Orca: The line the nozzle follows along `path`. The chords kept for wiping can lie well inside the printed arc, so
 // follow the arc, with an error below half a rounding unit of the percentage tag.
 static Polyline printed_centerline(const ExtrusionPath &path, bool allow_arcs)
@@ -7348,7 +7360,8 @@ LayerResult GCode::process_layer(
     if (m_config.gcode_overhangs)
         m_infill_overhang_estimator.forget_infill_footprints();
     for (const auto &layer_to_print : layers) {
-        if (layer_to_print.object_layer && prepares_overhang_estimator(*layer_to_print.object_layer, overhang_fan))
+        if (layer_to_print.object_layer && (prepares_overhang_estimator(*layer_to_print.object_layer, overhang_fan) ||
+                                            has_scarf_overhang_threshold(*layer_to_print.object_layer)))
             m_extrusion_quality_estimator.prepare_for_new_layer(layer_to_print.original_object, layer_to_print.object_layer);
         if (m_config.gcode_overhangs && layer_to_print.object_layer != nullptr) {
             const PrecomputedOverhangLayer *precomputed =
@@ -8980,6 +8993,13 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         const auto _line_width = loop.role() == erExternalPerimeter ? m_config.outer_wall_line_width.get_abs_value(nozzle_diameter) :
                                                                       m_config.inner_wall_line_width.get_abs_value(nozzle_diameter);
         enable_seam_slope      = seam_overhang < m_config.scarf_overhang_threshold.value * 0.01f * _line_width;
+        if (enable_seam_slope) {
+            // The seam may stand on the layer below while the scarf runs on over an overhang.
+            const double scarf_length = m_config.seam_slope_entire_loop ? std::numeric_limits<double>::max() :
+                                                                          m_config.seam_slope_min_length.value;
+            enable_seam_slope = !m_extrusion_quality_estimator.reaches_outside_lower_layer(loop.paths, scarf_length,
+                m_config.scarf_overhang_threshold.value * 0.01 - SeamPlacer::unsupported_width_share);
+        }
     }
 
     // clip the path to avoid the extruder to get exactly on the first point of the loop;
