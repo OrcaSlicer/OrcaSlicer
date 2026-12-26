@@ -2213,6 +2213,11 @@ bool MainFrame::can_send_gcode() const
 {
     if (m_plater && !m_plater->model().objects.empty())
     {
+        // Snapmaker printers are reached through their own transport (gateway/MQTT),
+        // not print_host, so they never fail the host check. Ported from the fork.
+        if (wxGetApp().preset_bundle->is_snapmaker_vendor())
+            return true;
+
         auto cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
 
         const auto *print_host_opt = cfg.option<ConfigOptionString>("print_host");
@@ -4921,6 +4926,18 @@ void MainFrame::load_printer_url(wxString url, wxString apikey)
     evt->SetString(url);
     evt->SetAPIkey(apikey);
     wxQueueEvent(this, evt);
+}
+
+// Snapmaker integration: when the connection CLI's base URL changes, re-point the
+// printer web view at its fresh device_control page. Ported from the fork.
+void MainFrame::reload_gateway_pages()
+{
+    const auto gateway_service = wxGetApp().gateway_service();
+    if (!gateway_service)
+        return;
+    const wxString device_url = wxString::FromUTF8(gateway_service->web_url("device_control"));
+    if (!device_url.empty())
+        load_printer_url(device_url);
 }
 
 void MainFrame::load_printer_url()

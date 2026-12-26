@@ -3930,7 +3930,10 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
     auto p_mainframe = wxGetApp().mainframe;
     auto cfg = preset_bundle.printers.get_edited_preset().config;
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
-    const bool use_native_device_tab = preset_bundle.use_bbl_device_tab() || use_printer_agents;
+    // The native MonitorPanel speaks the BBL protocol, so printer agents must not
+    // force it on for non-BBL vendors (e.g. Snapmaker); those keep the web/print-host path.
+    const bool use_native_device_tab = preset_bundle.use_bbl_device_tab()
+                                       || (use_printer_agents && !preset_bundle.is_snapmaker_vendor());
 
     if (preset_bundle.use_bbl_network()) {
         //only show connection button for not-BBL printer
@@ -3965,9 +3968,23 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
             const auto host_type = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type")->value;
             if (cfg.has("printhost_apikey") && (host_type != htSimplyPrint))
                 apikey = cfg.opt_string("printhost_apikey");
-            print_btn_type = (preset_bundle.is_bbl_vendor() || wxGetApp().app_config->get_bool("use_printer_agents"))
+            // Same vendor gate as use_native_device_tab above: agents must not hand a
+            // Snapmaker printer the BBL-style plate print action.
+            print_btn_type = (preset_bundle.is_bbl_vendor()
+                              || (wxGetApp().app_config->get_bool("use_printer_agents")
+                                  && !preset_bundle.is_snapmaker_vendor()))
                                  ? MainFrame::PrintSelectType::ePrintPlate
                                  : MainFrame::PrintSelectType::eSendGcode;
+        }
+
+        // Snapmaker printers are served by their own connection gateway CLI, not a
+        // print host; route the device web view there when the gateway has health.
+        if (preset_bundle.is_snapmaker_vendor()) {
+            const wxString gw_url = wxGetApp().gateway_web_url("device_control");
+            if (!gw_url.empty()) {
+                url = gw_url;
+                apikey.clear();
+            }
         }
 
         if (use_printer_agents)
@@ -4361,7 +4378,7 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
         }
     }
     // ORCA: the order of the bed temperatures in the filament settings; the enum order is kept for saved configs
-    static const BedType bed_types_in_display_order[] = {btSuperTack, btPC, btPCT, btEP, btPEI, btPTE};
+    static const BedType bed_types_in_display_order[] = {btSuperTack, btPC, btPCT, btEP, btPEI, btPTE, btGESP};
     static_assert(std::size(bed_types_in_display_order) == btCount - 1);
     const ConfigOptionDef *bed_type_def = print_config_def.get("curr_bed_type");
     p->combo_printer_bed->Clear();

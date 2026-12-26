@@ -21,6 +21,7 @@
 #include "WebViewDialog.hpp"
 #include "slic3r/Utils/BBLCloudServiceAgent.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
+#include "slic3r/Utils/GatewayDevice.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "GUI_Init.hpp"
 #include "GUI_ObjectList.hpp"
@@ -3464,6 +3465,11 @@ bool GUI_App::on_init_inner()
 
     // If load_language() fails, the application closes.
     load_language(wxString(), true);
+    // Snapmaker device pages are served by the external connection CLI; start it
+    // early so health/pages exist by the time a printer is selected. Failure is
+    // non-fatal: the web view falls back to print_host / missing_connection.
+    if (!start_gateway_service())
+        BOOST_LOG_TRIVIAL(warning) << "failed to start connection gateway during application startup";
 #ifdef _MSW_DARK_MODE
 
 #ifndef __WINDOWS__
@@ -11530,6 +11536,419 @@ Vec3d build_plate_tilt_up_direction()
     if (tilt_x == 0. && tilt_y == 0.)
         return Vec3d::UnitZ();
     return Vec3d(std::tan(Geometry::deg2rad(tilt_y)), std::tan(Geometry::deg2rad(tilt_x)), 1.).normalized();
+}
+
+// ---------------------------------------------------------------------------
+// Snapmaker connection gateway (ported from the fork).
+// Spawns/manages the external snapmaker_control CLI, mirrors its device and
+// account state into the app, and exposes its page URLs to the rest of the UI.
+// ---------------------------------------------------------------------------
+
+bool GUI_App::start_gateway_service(bool restart)
+{
+    if (m_gateway_service && !restart)
+        return true;
+
+    if (restart)
+        stop_gateway_service();
+
+    try {
+        Gateway::GatewayService::Dependencies dependencies;
+        Gateway::ConnectionProcessManager::Config process_config;
+        process_config.executable = boost::filesystem::path{Slic3r::resources_dir()} /
+                                    Gateway::ConnectionProcessManager::cli_executable_name();
+        dependencies.process_manager = std::make_shared<Gateway::ConnectionProcessManager>(process_config);
+        dependencies.http      = std::make_shared<Gateway::LibcurlHttpTransport>();
+        dependencies.websocket = std::make_shared<Gateway::GatewayWebSocketTransport>();
+        dependencies.dispatcher = [this](std::function<void()> task) {
+            // A task may still be pending when shutdown starts; do not touch dying GUI windows.
+            CallAfter([this, task = std::move(task)]() mutable {
+                if (is_closing())
+                    return;
+                task();
+            });
+        };
+
+        m_gateway_service = std::make_shared<Gateway::GatewayService>(Gateway::GatewayService::Config{}, std::move(dependencies));
+        register_gateway_notifications();
+        if (preset_bundle != nullptr)
+            clear_gateway_machine_slots();
+        m_gateway_loaded_base_url.clear();
+
+        const std::string locale = gateway_locale();
+        BOOST_LOG_TRIVIAL(info) << "starting connection gateway with locale " << locale;
+        if (!m_gateway_service->start(locale)) {
+            m_gateway_service.reset();
+            return false;
+        }
+        BOOST_LOG_TRIVIAL(info) << "connection gateway startup requested";
+        return true;
+    } catch (const std::exception& exception) {
+        BOOST_LOG_TRIVIAL(error) << "failed to start connection gateway: " << exception.what();
+        m_gateway_service.reset();
+        return false;
+    }
+}
+
+void GUI_App::stop_gateway_service()
+{
+    ++m_gateway_account_refresh_generation;
+    for (std::thread& worker : m_gateway_account_refresh_workers)
+        if (worker.joinable())
+            worker.join();
+    m_gateway_account_refresh_workers.clear();
+
+    // Bump the generation first so queued model station pushes skip the PUT
+    // (the join below then only waits for at most one in-flight request).
+    ++m_model_station_push_generation;
+    for (std::thread& worker : m_model_station_push_workers)
+        if (worker.joinable())
+            worker.join();
+    m_model_station_push_workers.clear();
+
+    if (m_gateway_service)
+        m_gateway_service->stop();
+    m_gateway_service.reset();
+    clear_gateway_device();
+}
+
+wxString GUI_App::gateway_web_url(const wxString& page_key) const
+{
+    if (m_gateway_service) {
+        const std::string url = m_gateway_service->web_url(into_u8(page_key));
+        if (!url.empty())
+            return from_u8(url);
+    }
+    // No gateway health yet: callers keep their own fallback URL.
+    return {};
+}
+
+bool GUI_App::is_gateway_url(const wxString& url) const
+{
+    const std::string base_url = m_gateway_service ? m_gateway_service->base_url() : std::string{};
+    if (base_url.empty())
+        return false;
+    const std::string candidate = into_u8(url);
+    if (candidate.rfind(base_url, 0) != 0)
+        return false;
+    if (candidate.size() == base_url.size())
+        return true;
+    switch (candidate[base_url.size()]) {
+    case '/': case '?': case '#': return true;
+    default: return false;
+    }
+}
+
+void GUI_App::apply_gateway_account(const Gateway::AccountSnapshot& snapshot)
+{
+    const bool login_changed = snapshot.is_login != m_gateway_account.is_login;
+    m_gateway_account         = snapshot;
+    BOOST_LOG_TRIVIAL(info) << "[gateway][account] " << (login_changed ? "login state changed: " : "account updated: ")
+                            << (snapshot.is_login ? "online" : "offline") << ", userid=" << snapshot.userid
+                            << ", nickname_present=" << std::boolalpha << !snapshot.nickname.empty();
+}
+
+void GUI_App::refresh_gateway_account()
+{
+    if (!m_gateway_service)
+        return;
+
+    const auto gateway = m_gateway_service;
+    const std::uint64_t generation = ++m_gateway_account_refresh_generation;
+    m_gateway_account_refresh_workers.emplace_back([this, gateway, generation]() {
+        const Gateway::GatewayService::ApiResult result = gateway->get_account();
+        CallAfter([this, generation, result]() {
+            if (is_closing() || generation != m_gateway_account_refresh_generation.load())
+                return;
+            if (result.error) {
+                BOOST_LOG_TRIVIAL(warning) << "[gateway][account] GET /api/account/profile failed: " << result.error.message;
+                return;
+            }
+            Gateway::AccountSnapshot snapshot;
+            if (Gateway::GatewayAccount::parse(result.value, snapshot))
+                apply_gateway_account(snapshot);
+            else
+                BOOST_LOG_TRIVIAL(warning) << "[gateway][account] invalid /api/account/profile response";
+        });
+    });
+}
+
+std::string GUI_App::gateway_locale() const
+{
+    std::string locale = app_config != nullptr ? app_config->get("language") : std::string{};
+    if (locale.empty())
+        locale = into_u8(current_language_code_safe());
+
+    std::string region = app_config != nullptr ? app_config->get_country_code() : "US";
+    return Gateway::ConnectionProcessManager::gateway_locale(locale, region);
+}
+
+void GUI_App::query_gateway_current_device()
+{
+    if (!m_gateway_service)
+        return;
+
+    const std::uint64_t generation = m_gateway_device.generation;
+    m_gateway_service->request("query.device.current", nlohmann::json::object(),
+                               [this, generation](Gateway::GatewayError error, const nlohmann::json& result) {
+                                   if (generation != m_gateway_device.generation)
+                                       return;
+
+                                   if (error) {
+                                       BOOST_LOG_TRIVIAL(warning)
+                                           << "[gateway][device-status] failed to query current device: " << error.message;
+                                       m_gateway_device.connected = false;
+                                       sidebar().update_all_preset_comboboxes(false);
+                                       return;
+                                   }
+
+                                   const auto current_device = Gateway::parse_current_device(result);
+                                   if (!current_device.has_value() || !current_device->valid) {
+                                       BOOST_LOG_TRIVIAL(warning) << "[gateway][device-status] current device response is invalid";
+                                       m_gateway_device.connected = false;
+                                       return;
+                                   }
+                                   if (!current_device->connected || current_device->serial_number.empty()) {
+                                       clear_gateway_device();
+                                       return;
+                                   }
+
+                                   const bool device_changed = m_gateway_device.serial_number != current_device->serial_number;
+                                   if (device_changed) {
+                                       clear_gateway_device();
+                                       m_gateway_device.generation = generation + 1;
+                                   }
+                                   m_gateway_device.serial_number = current_device->serial_number;
+                                   m_gateway_device.connected     = true;
+                                   BOOST_LOG_TRIVIAL(info)
+                                       << "[gateway][device-status] current device applied, sn_present="
+                                       << !m_gateway_device.serial_number.empty();
+
+                                   sidebar().update_all_preset_comboboxes(false);
+                                   query_gateway_device_objects();
+
+                                   if (m_gateway_device.watched_serial_number == current_device->serial_number)
+                                       return;
+                                   const std::string serial_number        = current_device->serial_number;
+                                   m_gateway_device.watched_serial_number = serial_number;
+                                   m_gateway_service->watch_device(nlohmann::json{{"sn", serial_number}},
+                                                                   [serial_number](Gateway::GatewayError watch_error,
+                                                                       const nlohmann::json& /*watch_result*/) {
+                                                                       if (watch_error)
+                                                                           BOOST_LOG_TRIVIAL(warning)
+                                                                               << "[gateway][device-status] failed to watch device: " << watch_error.message;
+                                                                       else
+                                                                           BOOST_LOG_TRIVIAL(info)
+                                                                               << "[gateway][device-status] watch device succeeded";
+                                                                   });
+                               });
+}
+
+void GUI_App::query_gateway_device_objects()
+{
+    if (!m_gateway_service || !m_gateway_device.connected || m_gateway_device.serial_number.empty())
+        return;
+    if (m_gateway_device.objects_query_active) {
+        m_gateway_device.objects_refresh_pending = true;
+        return;
+    }
+
+    m_gateway_device.objects_query_active = true;
+    const std::uint64_t generation        = m_gateway_device.generation;
+    const std::string   serial_number     = m_gateway_device.serial_number;
+    m_gateway_service->request("query.device.objects", nlohmann::json::object(),
+                               [this, generation, serial_number](Gateway::GatewayError error, const nlohmann::json& result) {
+                                   if (generation != m_gateway_device.generation || serial_number != m_gateway_device.serial_number)
+                                       return;
+
+                                   m_gateway_device.objects_query_active    = false;
+                                   const bool refresh_again                 = m_gateway_device.objects_refresh_pending;
+                                   m_gateway_device.objects_refresh_pending = false;
+
+                                   if (error) {
+                                       BOOST_LOG_TRIVIAL(warning)
+                                           << "[gateway][device-status] failed to query device objects: " << error.message;
+                                       if (refresh_again)
+                                           query_gateway_device_objects();
+                                       return;
+                                   }
+
+                                   std::vector<ConnectMachineInfo> slots;
+                                   if (!Gateway::GatewayDevice::parse_machine_slots(result, slots)) {
+                                       BOOST_LOG_TRIVIAL(warning) << "[gateway][device-status] device objects cannot build machine slots";
+                                       if (refresh_again)
+                                           query_gateway_device_objects();
+                                       return;
+                                   }
+
+                                   // Apply machine slots to the preset bundle when they changed.
+                                   PresetBundle* bundle = preset_bundle;
+                                   if (bundle == nullptr) {
+                                       BOOST_LOG_TRIVIAL(error)
+                                           << "[gateway][device-status] cannot apply machine slots before preset bundle is ready";
+                                       return;
+                                   }
+                                   if (!Gateway::GatewayDevice::machine_slots_equal(bundle->m_connect_machine_info_list, slots)) {
+                                       apply_gateway_machine_slots(std::move(slots));
+                                       refresh_gateway_machine_slots_ui();
+                                   }
+                                   if (refresh_again)
+                                       query_gateway_device_objects();
+                               });
+}
+
+void GUI_App::apply_gateway_machine_slots(std::vector<ConnectMachineInfo> slots)
+{
+    if (preset_bundle == nullptr)
+        return;
+    preset_bundle->m_connect_machine_info_list = std::move(slots);
+}
+
+void GUI_App::clear_gateway_machine_slots()
+{
+    if (preset_bundle == nullptr)
+        return;
+    preset_bundle->m_connect_machine_info_list.clear();
+}
+
+void GUI_App::refresh_gateway_machine_slots_ui()
+{
+    if (is_closing())
+        return;
+    load_current_presets();
+    sidebar().update_all_preset_comboboxes(false);
+}
+
+void GUI_App::clear_gateway_device()
+{
+    const bool          had_slots  = preset_bundle != nullptr && !preset_bundle->m_connect_machine_info_list.empty();
+    const std::uint64_t generation = m_gateway_device.generation + 1;
+    m_gateway_device               = GatewayDeviceState{};
+    m_gateway_device.generation    = generation;
+    if (preset_bundle != nullptr)
+        clear_gateway_machine_slots();
+    if (had_slots)
+        refresh_gateway_machine_slots_ui();
+}
+
+void GUI_App::register_gateway_notifications()
+{
+    if (!m_gateway_service)
+        return;
+
+    m_gateway_service->set_notification_handler("notify.account.profile_changed", [this](const nlohmann::json& params) {
+        Gateway::AccountSnapshot snapshot;
+        if (!Gateway::GatewayAccount::parse(params, snapshot)) {
+            BOOST_LOG_TRIVIAL(warning) << "[gateway][account] ignored invalid notify.account.profile_changed frame";
+            return;
+        }
+        const bool has_identity = params.contains("is_login") || params.contains("isLogin") || params.contains("status") ||
+                                  params.contains("stauts") || params.contains("userid");
+        if (!has_identity) {
+            // Some CLI builds send only {reason}; without identity fields this
+            // is a change signal, not a logout. Re-read the authoritative profile.
+            refresh_gateway_account();
+            return;
+        }
+        apply_gateway_account(snapshot);
+    });
+
+    m_gateway_service->set_notification_handler("notify.device.connected",
+                                                [this](const nlohmann::json&) { query_gateway_current_device(); });
+    m_gateway_service->set_notification_handler("notify.device.current_changed",
+                                                [this](const nlohmann::json&) { query_gateway_current_device(); });
+    m_gateway_service->set_notification_handler("notify.device.object.changed", [this](const nlohmann::json& params) {
+        if (!m_gateway_device.connected || !Gateway::GatewayDevice::delta_affects_machine_slots(params))
+            return;
+        query_gateway_device_objects();
+    });
+    m_gateway_service->set_notification_handler("notify.device.disconnected", [this](const nlohmann::json& params) {
+        const std::string serial_number = Gateway::parse_device_sn(params);
+        if (serial_number.empty() || m_gateway_device.serial_number == serial_number)
+            clear_gateway_device();
+    });
+    // The CLI broadcasts config changes to every connected client. Mirror the
+    // switch into the in-memory config so this instance reads the fresh value
+    // without a restart.
+    m_gateway_service->set_notification_handler("notify.config.changed", [this](const nlohmann::json& params) {
+        const auto apply = [this](const nlohmann::json& scope) {
+            const auto flag = scope.find("enable_model_station");
+            if (flag == scope.end() || !flag->is_boolean())
+                return false;
+            app_config->set_bool("enable_model_station", flag->get<bool>());
+            return true;
+        };
+        if (apply(params))
+            return;
+        for (const char* container : {"data", "config"}) {
+            const auto nested = params.find(container);
+            if (nested != params.end() && nested->is_object() && apply(*nested))
+                return;
+        }
+    });
+
+    m_gateway_service->set_state_callback([this](Gateway::ConnectionState state, const Gateway::GatewayError& error) {
+        if (state == Gateway::ConnectionState::Disconnected) {
+            BOOST_LOG_TRIVIAL(warning) << "connection gateway disconnected: " << error.message;
+            m_gateway_loaded_base_url.clear();
+            clear_gateway_device();
+            return;
+        }
+        if (state != Gateway::ConnectionState::Connected)
+            return;
+
+        if (!m_gateway_service)
+            return;
+
+        refresh_gateway_account();
+        push_model_station_to_gateway();
+
+        const std::string base_url         = m_gateway_service->base_url();
+        BOOST_LOG_TRIVIAL(info) << "[gateway] connected, base_url=" << base_url;
+        const bool        endpoint_changed = m_gateway_loaded_base_url != base_url;
+        m_gateway_loaded_base_url          = base_url;
+        query_gateway_current_device();
+
+        if (endpoint_changed && mainframe != nullptr)
+            mainframe->reload_gateway_pages();
+    });
+}
+
+void GUI_App::push_model_station_to_gateway()
+{
+    push_model_station_to_gateway_async(app_config->get_bool("enable_model_station"));
+}
+
+void GUI_App::model_station_notify(const bool& enabled)
+{
+    push_model_station_to_gateway_async(enabled);
+}
+
+// Gateway HTTP must stay off the wx event thread: a connected-but-unresponsive
+// CLI would otherwise block the UI for the full HTTP timeout. Every worker carries
+// the generation of its request and re-checks it under the lock before the PUT:
+// only the newest request ever delivers a value. A failed newest push self-heals
+// on the next gateway reconnect, which re-pushes the current value. Workers are
+// joined in stop_gateway_service().
+void GUI_App::push_model_station_to_gateway_async(bool enabled)
+{
+    const std::shared_ptr<Gateway::GatewayService> gateway = m_gateway_service;
+    if (!gateway) {
+        BOOST_LOG_TRIVIAL(warning) << "model station switch change not delivered: connection gateway is not running";
+        return;
+    }
+
+    const std::uint64_t generation = ++m_model_station_push_generation;
+    m_model_station_push_workers.emplace_back([this, gateway, enabled, generation]() {
+        std::lock_guard<std::mutex> lock(m_model_station_push_mutex);
+        if (generation != m_model_station_push_generation.load())
+            return; // superseded by a newer toggle/reconnect push
+        const auto result = gateway->set_app_config("enable_model_station", enabled);
+        if (result.error)
+            BOOST_LOG_TRIVIAL(warning) << "model station switch push failed: " << result.error.message;
+        else
+            BOOST_LOG_TRIVIAL(info) << "model station switch pushed to connection gateway: " << (enabled ? "true" : "false");
+    });
 }
 
 } // GUI

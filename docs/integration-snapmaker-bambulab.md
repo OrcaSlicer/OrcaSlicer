@@ -1,0 +1,125 @@
+# Snapmaker + FULU/Bambu Integration Branch
+
+Branch: `integrate-snapmaker-bambulab`, based on OrcaSlicer `main`.
+
+This branch merges vendor-unique functionality from the official Snapmaker
+fork (`github.com/Snapmaker/OrcaSlicer`) and the FULU Foundation Bambu-based
+fork (`github.com/FULU-Foundation/OrcaSlicer-bambulab`) into upstream main,
+so one build serves all three ecosystems with correct per-vendor device UI.
+
+## Strategy
+
+Two phases by design:
+
+**Phase 1 (done):** import fork-unique source files only. Files that both
+main and a fork modified were reverted to main state so nothing regressed;
+they sit in triage for Phase 2.
+
+**Phase 2 (error-driven):** selectively patch the 134 modified-in-both files
+as real usage surfaces gaps. Triage lists live outside the repo
+(`/tmp/opencode/phase2_*.txt`).
+
+### Provider pattern for contract conflicts
+
+When a fork contract collides with main's, we abstract the interface and
+ship one provider per vendor rather than picking a side. Established
+examples on this branch:
+
+- Bed-type enum: fork-specific `enum_values_u1` / `enum_labels_u1` and
+  `enum_values_ex` / `enum_labels_ex` display lists added to
+  `ConfigOptionDef`, matched by value key at display time in
+  `PlateSettingsDialog::to_bed_type_name()`. U1 printers without
+  `support_multi_bed_types` get the u1 list; multi-bed printers get the ex
+  list; everyone else falls back to generic labels.
+- Mixed-filament UI family: guarded behind `ORCA_MIXED_FILAMENT_MANAGER`
+  because main's `PresetBundle` lacks `MixedFilamentManager`.
+- Vendor gating: `VendorType::Marlin_Snapmaker` plus `is_snapmaker_vendor()`
+  replaces string matching; BBL-native device tabs are gated off for
+  Snapmaker vendors and vice versa.
+
+## Build
+
+```bash
+./build_linux.sh -sL -- \
+  "-DCMAKE_EXE_LINKER_FLAGS=-flto -Wl,--start-group" \
+  "-DCMAKE_CXX_STANDARD_LIBRARIES=-Wl,--end-group"
+```
+
+The start/end-group split is required: `MeshBoolean.cpp.o` in
+`liblibslic3r_cgal.a` references AABBMesh symbols defined in
+`liblibslic3r.a`, and ld.bfd scans archives once left-to-right.
+
+Runtime requirements:
+
+- `resources/snapmaker_control_linux_x64`: external CLI binary (v1.10.7)
+  extracted from the Snapmaker AppImage. Started at app launch; health is
+  polled over websocket.
+- `resources/web/flutter_web/`: web root served by the CLI. Without it the
+  health endpoint reports "web_server missing".
+- Vendored Paho MQTT C/C++ clients under `src/mqtt/externals/`.
+
+## What is ported
+
+| Area | Mechanism |
+|---|---|
+| Vendor type + UI gating | `VendorType::Marlin_Snapmaker`, `is_snapmaker_vendor()` |
+| Gateway stack | CLI lifecycle, notifications, account mirroring, machine slots in PresetBundle |
+| Device tab routing | Snapmaker printers route to `gateway_web_url("device_control")`; BBL native tab gated off |
+| Color rules family | Registered with FilamentColor name-collision reconciliation |
+| Mixed filament UI | Macro-guarded family + machine-slot combobox consumers |
+| Bed-type labels | u1/ex display lists per vendor capability |
+| Model-station push | Async push serialized behind mutex, joined on gateway stop |
+| WebPreprintDialog | Registered with minimal Fltviews registry; SSWCP statics stubbed until the cloud cluster lands |
+| flutter_web bundle | Extracted from official AppImage as CLI web root |
+
+## Phase 2 triage verdict (Dec 2026)
+
+Of the 134 modified-in-both files:
+
+- **87 Snapmaker / 47 BambuLab** fork diffs.
+- **13 pure-deletion stale snapshots**: forks simply lack includes main
+  added later. Permanently skippable.
+- **Tier A (64 files, <=60 line churn)**: verified noise. All vendor-keyword
+  additions (`GetSuppotedFirmwares`, `ParseHMSItems`,
+  `check_filaments_in_blacklist`) already exist in main in evolved forms.
+- **AMS UI clusters**: main wins outright (main AMSControl.cpp is 1890 lines
+  vs fork's 1551/1654). Skip.
+- **PrinterFileSystem**: main rewrote the transport (-493 lines relative to
+  fork); its version supersedes the fork's error strings and BambuLib
+  plumbing. Skip.
+- **Snapmaker gizmo upgrades** (PainterBase +1754 Morton-code chunked color
+  painting, MmuSegmentation +787 ImU32 color blending): genuine feature gaps
+  versus main but slicer polish, not machine functionality. Deferred; port
+  when Snapmaker users actually need paint tools.
+
+### Phase 2 progress (Dec 26 evening)
+
+- Merge base discovered: the Snapmaker fork's parent commit IS upstream tag
+  `v2.4.3`, enabling true three-way merges via `git merge-file`. Fork history
+  is orphaned from main's (no shared ancestry), so the tag is the only anchor.
+- Clean auto-merged forks queued in `/tmp/opencode/merges/` pending a validated
+  batch apply: GLGizmosCommon cpp/hpp, Flatten cpp/hpp, Seam cpp/hpp, Cut.hpp,
+  WebView cpp/hpp. These carry fork features where main never diverged.
+- PainterBase.cpp / MmuSegmentation.cpp reverted to main state after build
+  errors revealed the fork cpp code depends on an extended API surface main
+  lacks (`FinishPaintingInteraction`, `m_last_mouse_click`,
+  `RectangleProjectionCursor`, `set_precision_factor`, mask-gesture members).
+  Porting those requires touching libslic3r headers; deliberate deferral.
+- The enum union keeps `LOCAL_SUBDIVISION` (fork) alongside main's own
+  `TEXTURE_DISPLACEMENT` / `PAINTED_MODIFIER`.
+- Model-station push: the "Enable Snapmaker Space" Preferences toggle now
+  exists and routes through `model_station_notify()` into the gateway push
+  worker. Config mirroring plus toggle UI complete; cloud-side push path
+  remains open.
+- **SSWCP cloud cluster** (WebPreprintDialog consumers, cloud login):
+  deferred as a unit; shims currently satisfy the linker.
+
+## Known open items
+
+- Model-station: toggle UI and config mirroring complete; the fork cloud push
+  path itself (server-side behavior behind `enable_model_station`) is not
+  mirrored.
+- WebPreprintDialog registers and links but nothing constructs it yet; it
+  activates with the SSWCP cluster.
+- End-to-end GUI proof requires clicking through vendor device tabs or a
+  fake gateway state.

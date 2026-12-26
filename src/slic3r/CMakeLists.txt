@@ -250,6 +250,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/DockPanel.hpp
     GUI/WebPanel.cpp
     GUI/WebPanel.hpp
+    GUI/WebPreprintDialog.cpp
+    GUI/WebPreprintDialog.hpp
     GUI/Widgets/WebHosting.cpp
     GUI/Widgets/WebHosting.hpp
     GUI/Widgets/SplashScreen.cpp
@@ -961,6 +963,40 @@ set(SLIC3R_GUI_SOURCES
     Utils/OrcaMqttConnection.hpp
     Utils/Obico.cpp
     Utils/Obico.hpp
+    Utils/GatewayAccount.cpp
+    Utils/GatewayAccount.hpp
+    Utils/SentryNoopFallback.cpp
+    GUI/FilamentColorUtils.cpp
+    GUI/FilamentColorUtils.hpp
+    GUI/ExtruderColorIcons.cpp
+    GUI/MixedFilamentBadge.cpp
+    GUI/MixedFilamentBadge.hpp
+    GUI/MixedColorMatchHelpers.cpp
+    GUI/MixedGradientSelector.cpp
+    GUI/MixedFilamentColorMapPanel.cpp
+    GUI/SupportFilamentDialogs.cpp
+    GUI/MixedFilamentManageWidgets.cpp
+    GUI/MixedFilamentBatchDialog.cpp
+    GUI/filamentsync/FilamentColorMapBox.cpp
+    GUI/filamentsync/FilamentColorMapBoxGroup.cpp
+    GUI/filamentsync/MachineFilamentPicker.cpp
+    GUI/MixedColorMatchPanel.cpp
+    GUI/MixedGradientStops.hpp
+    Utils/GatewayDevice.cpp
+    Utils/GatewayDevice.hpp
+    Utils/GatewayProtocol.cpp
+    Utils/GatewayProtocol.hpp
+    Utils/GatewayService.cpp
+    Utils/GatewayService.hpp
+    Utils/ConnectionProcessManager.cpp
+    Utils/ConnectionProcessManager.hpp
+    Utils/MoonRaker.cpp
+    Utils/MoonRaker.hpp
+    Utils/MoonrakerFilamentSources.hpp
+    Utils/MQTT.cpp
+    Utils/MQTT.hpp
+    Utils/OrcaMqttConnection.cpp
+    Utils/OrcaMqttConnection.hpp
     Utils/OctoPrint.cpp
     Utils/OctoPrint.hpp
     Utils/PresetUpdater.cpp
@@ -1113,7 +1149,7 @@ if (WIN32)
 else ()
     add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 endif ()
-target_include_directories(libslic3r_gui PRIVATE Utils ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(libslic3r_gui PRIVATE Utils ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 if (WIN32)
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/include)
@@ -1146,6 +1182,15 @@ endif()
 
 target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed)
 target_include_directories(libslic3r_gui SYSTEM PRIVATE ${ASYNC_MQTT_INCLUDE_DIR})
+
+# Snapmaker gateway stack: vendored Paho MQTT C++ client.
+target_link_libraries(libslic3r_gui paho-mqttpp3-static)
+target_include_directories(libslic3r_gui PRIVATE ${PAHO_MQTT_CPP_PATH}/include)
+target_include_directories(libslic3r_gui PRIVATE ${PAHO_MQTT_C_PATH}/src)
+
+# WebPreprintDialog includes app_common/SentryWrapper.hpp; the fork exposes
+# src/ as an include dir for that. Same resolution here.
+target_include_directories(libslic3r_gui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # MCP recordings encode their frames with libjpeg directly. libslic3r links it privately, and imported
 # targets are scoped to the directory that found them.

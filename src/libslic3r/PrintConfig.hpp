@@ -562,6 +562,10 @@ enum BedType {
     btPTE,
     btPCT,
     btSuperTack,
+    // Snapmaker integration: appended AFTER btSuperTack so existing serialized
+    // bed-type integers keep their meaning (the fork inserts GESP mid-enum;
+    // we append to preserve upstream stability).
+    btGESP,
     btCount
 };
 
@@ -677,6 +681,17 @@ enum NozzleVolumeType {
     nvtExtraHighFlow = 6, // Orca: physical variant with no BambuStudio or device counterpart; only profiles name it
     // Integer values are serialized as raw ints in 3mf plate metadata and device MQTT, so they MUST stay stable.
     nvtMaxNozzleVolumeType = nvtExtraHighFlow
+};
+
+// Snapmaker SSWCP compatibility: flow-mode string constants and the legacy
+// filament volume type enum used by the gateway protocol code. Values mirror
+// NozzleVolumeType (standard/high-flow) so the two can be compared safely.
+constexpr const char* FLOW_MODE_STANDARD  = "standard";
+constexpr const char* FLOW_MODE_HIGH_FLOW = "high_flow";
+
+enum FilamentVolumeType {
+    fvtStandard = 0,
+    fvtHighFlow = 1,
 };
 
 enum FilamentMapMode {

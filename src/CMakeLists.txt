@@ -11,6 +11,11 @@ add_subdirectory(dev-utils)
 
 find_package(libnoise REQUIRED)
 
+# Snapmaker integration: vendored Paho MQTT C++ client used by the gateway stack.
+add_subdirectory(mqtt)
+set(PAHO_MQTT_CPP_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt" CACHE PATH "Paho MQTT C++ path")
+set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CACHE PATH "Paho MQTT C path")
+
 add_subdirectory(libslic3r)
 
 if (SLIC3R_GUI)
@@ -132,7 +137,10 @@ if(ORCA_TOOLS)
     else()
         add_executable(OrcaSlicer_profile_validator dev-utils/OrcaSlicer_profile_validator.cpp)
     endif()
-    target_link_libraries(OrcaSlicer_profile_validator libslic3r boost_headeronly libcurl OpenSSL::SSL OpenSSL::Crypto)
+    # libslic3r_cgal first: MeshBoolean.cpp.o lives there and references
+    # AABBMesh symbols defined in libslic3r; ld.bfd scans archives once,
+    # left-to-right, so the referencing archive must come before the defining one.
+    target_link_libraries(OrcaSlicer_profile_validator libslic3r_cgal libslic3r boost_headeronly libcurl OpenSSL::SSL OpenSSL::Crypto)
     target_compile_definitions(OrcaSlicer_profile_validator PRIVATE -DBOOST_ALL_NO_LIB -DBOOST_USE_WINAPI_VERSION=0x602 -DBOOST_SYSTEM_USE_UTF8)
 endif()
 

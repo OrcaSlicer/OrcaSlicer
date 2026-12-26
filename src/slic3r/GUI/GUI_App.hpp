@@ -22,12 +22,15 @@
 #include "ConfigWizardTypes.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "slic3r/GUI/WebPreprintDialog.hpp"
 #include "libslic3r_version.h"
 #include "slic3r/GUI/UserNotification.hpp"
 #include "slic3r/GUI/GUI_Init.hpp"
 #include "slic3r/GUI/Mcp/AutomationRuntimePtr.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
+#include "slic3r/Utils/GatewayAccount.hpp"
+#include "slic3r/Utils/GatewayService.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/UpdateChannel.hpp"
 
@@ -66,6 +69,7 @@ class wxTimerEvent;
 class wxBookCtrlBase;
 class wxGLCanvas;
 class wxGLContext;
+class wxWebView;
 // BBS
 class Notebook;
 struct wxLanguageInfo;
@@ -341,6 +345,31 @@ private:
 
     //BBS
     std::atomic<bool> m_is_closing {false};
+
+    // Snapmaker connection gateway (external snapmaker_control CLI process).
+    mutable std::shared_ptr<Gateway::GatewayService> m_gateway_service;
+
+    // Gateway state mirrored from notify.* frames and API polls.
+    struct GatewayDeviceState {
+        bool          connected             = false;
+        std::string   serial_number;
+        std::string   watched_serial_number;
+        std::uint64_t generation            = 0;
+        bool          objects_query_active  = false;
+        bool          objects_refresh_pending = false;
+    };
+    mutable Gateway::AccountSnapshot       m_gateway_account {};
+    std::atomic<std::uint64_t>             m_gateway_account_refresh_generation {0};
+    std::vector<std::thread>               m_gateway_account_refresh_workers;
+    GatewayDeviceState                     m_gateway_device;
+    std::string                            m_gateway_loaded_base_url;
+
+    // Model-station switch mirror: every toggle/reconnect push carries a generation;
+    // workers re-check it under the mutex so only the newest value ever lands.
+    std::mutex                             m_model_station_push_mutex;
+    std::atomic<std::uint64_t>             m_model_station_push_generation {0};
+    std::vector<std::thread>               m_model_station_push_workers;
+
     Slic3r::DeviceManager* m_device_manager { nullptr };
     Slic3r::UserManager* m_user_manager { nullptr };
     Slic3r::TaskManager* m_task_manager { nullptr };
@@ -437,6 +466,29 @@ public:
     // their unsaved project, wait for their next launch.
     bool launched_for_run() const { return this->init_params != nullptr && !this->init_params->mcp.run_file.empty(); }
     inline bool     is_enable_multi_machine() { return this->app_config&& this->app_config->get("enable_multi_machine") == "true"; }
+
+    // Snapmaker connection gateway (ported from the fork). The CLI process
+    // (resources/snapmaker_control_linux_x64) serves device pages over HTTP;
+    // these expose its lifecycle and page URLs to the rest of the app.
+    bool            start_gateway_service(bool restart = false);
+    void            stop_gateway_service();
+    wxString        gateway_web_url(const wxString& page_key) const;
+    void            apply_gateway_account(const Gateway::AccountSnapshot& snapshot);
+    void            refresh_gateway_account();
+    std::string     gateway_locale() const;
+    void            query_gateway_current_device();
+    void            query_gateway_device_objects();
+    void            clear_gateway_device();
+    void            register_gateway_notifications();
+    void            apply_gateway_machine_slots(std::vector<ConnectMachineInfo> slots);
+    void            clear_gateway_machine_slots();
+    void            refresh_gateway_machine_slots_ui();
+    void            push_model_station_to_gateway();
+    void            push_model_station_to_gateway_async(bool enabled);
+    // Called by Preferences when the "Enable Snapmaker Space" toggle changes;
+    // forwards straight to the async gateway push.
+    void            model_station_notify(const bool& enabled);
+    std::shared_ptr<Gateway::GatewayService> gateway_service() const { return m_gateway_service; }
 #ifdef SLIC3R_CAD
     // the saved preference
     bool cad_feature_setting() const { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }
@@ -1031,6 +1083,44 @@ private:
 
     // select or add MachineObject
     void            select_machine(const std::string& agent_id);
+
+    // ---- Snapmaker cloud web-dialog cluster (ported from fork) ----
+public:
+    // Minimal port of the fork's Fltviews web-view registry. Tracks live
+    // wxWebView instances and their URLs so views can be reloaded when a
+    // gateway endpoint changes. WebViewPanel and PrinterWebView maps are
+    // omitted until those dialogs are registered; add them then.
+    class Fltviews
+    {
+    private:
+        std::unordered_map<wxWebView*, wxString> webviews;
+
+    public:
+        void remove_view(wxWebView* view)
+        {
+            if (webviews.count(view))
+                webviews.erase(view);
+        }
+
+        void add_view(wxWebView* view, const wxString& url)
+        {
+            webviews[view] = url;
+        }
+    };
+
+    Fltviews&       fltviews() { return m_fltviews; }
+
+    void                        set_web_preprint_dialog(WebPreprintDialog* obj) { web_preprint_dialog = obj; }
+    wxDialog*                   get_web_preprint_dialog() { return web_preprint_dialog; }
+    wxDialog*                   get_web_device_dialog() { return web_device_dialog; }
+    // Public raw pointer: WebPreprintDialog nulls it directly before
+    // destroying a leftover device dialog (see its constructor).
+    wxDialog*                   web_device_dialog { nullptr };
+    bool                        is_gateway_url(const wxString& url) const;
+
+private:
+    Fltviews                    m_fltviews;
+    WebPreprintDialog*          web_preprint_dialog { nullptr };
 
     bool                    m_init_app_config_from_older { false };
     bool                    m_datadir_redefined { false };
