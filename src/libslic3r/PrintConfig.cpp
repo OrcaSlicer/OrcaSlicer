@@ -1990,6 +1990,30 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back(L("Textured Cool Plate"));
     def->enum_labels.emplace_back(L("Cool Plate (SuperTack)"));
     def->enum_labels.emplace_back(L("GESP Plate"));
+    // Snapmaker integration: vendor-specific display lists for the bed-type combo.
+    // Matched by value key at display time (see PlateSettingsDialog); empty falls back above.
+    def->enum_values_u1.emplace_back("Textured PEI Plate");
+    def->enum_values_u1.emplace_back("High Temp Plate");
+    def->enum_values_u1.emplace_back("Graphic Effect Plate");
+    def->enum_values_u1.emplace_back("Supertack Plate");
+    def->enum_labels_u1.emplace_back(L("Textured PEI Plate"));
+    def->enum_labels_u1.emplace_back(L("Smooth PEI Plate"));
+    def->enum_labels_u1.emplace_back(L("Graphic Effect Plate (Carbon-Fiber)"));
+    def->enum_labels_u1.emplace_back(L("Cool Plate"));
+    def->enum_values_ex.emplace_back("Cool Plate");
+    def->enum_values_ex.emplace_back("Engineering Plate");
+    def->enum_values_ex.emplace_back("High Temp Plate");
+    def->enum_values_ex.emplace_back("Textured PEI Plate");
+    def->enum_values_ex.emplace_back("Textured Cool Plate");
+    def->enum_values_ex.emplace_back("Supertack Plate");
+    def->enum_values_ex.emplace_back("Graphic Effect Plate");
+    def->enum_labels_ex.emplace_back(L("Smooth Cool Plate"));
+    def->enum_labels_ex.emplace_back(L("Engineering Plate"));
+    def->enum_labels_ex.emplace_back(L("Smooth PEI Plate"));
+    def->enum_labels_ex.emplace_back(L("Textured PEI Plate"));
+    def->enum_labels_ex.emplace_back(L("Textured Cool Plate"));
+    def->enum_labels_ex.emplace_back(L("Cool Plate"));
+    def->enum_labels_ex.emplace_back(L("Graphic Effect Plate (Carbon-Fiber)"));
     def->set_default_value(new ConfigOptionEnum<BedType>(btPC));
 
     // Orca: allow profile maker to set default bed type in machine profile

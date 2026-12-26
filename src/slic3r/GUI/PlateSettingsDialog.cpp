@@ -10,6 +10,8 @@
 #include <wx/valtext.h>
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
+#include "GUI.hpp"
+#include <boost/algorithm/string/predicate.hpp>
 #include <algorithm>
 #include <cstdlib>
 #include <wx/textctrl.h>
@@ -631,6 +633,40 @@ wxString PlateSettingsDialog::to_bed_type_name(BedType bed_type) {
         return _L("Same as Global Plate Type");
     default: {
         const ConfigOptionDef *bed_type_def = print_config_def.get("curr_bed_type");
+
+        // Snapmaker integration (ported from the fork): U1 printers show vendor-specific
+        // labels; with support_multi_bed_types enabled they use the extended list.
+        bool is_snapmaker_u1 = false;
+        bool support_multi   = false;
+        {
+            const DynamicPrintConfig &cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+            if (const ConfigOptionString *model_opt = cfg.option<ConfigOptionString>("printer_model"))
+                is_snapmaker_u1 = boost::icontains(model_opt->value, "Snapmaker") && boost::icontains(model_opt->value, "U1");
+            support_multi = cfg.opt_bool("support_multi_bed_types");
+        }
+
+        auto match_label = [&](const std::vector<std::string>& vals, const std::vector<std::string>& labels) -> wxString {
+            const std::string key = bed_type_def->enum_values[size_t(bed_type) - 1];
+            for (size_t i = 0; i < vals.size() && i < labels.size(); ++i)
+                if (vals[i] == key)
+                    return _(labels[i]);
+            return {};
+        };
+
+        wxString lab;
+        if (is_snapmaker_u1 && !support_multi) {
+            lab = match_label(bed_type_def->enum_values_u1, bed_type_def->enum_labels_u1);
+            if (!lab.empty())
+                return lab;
+        } else if (is_snapmaker_u1 && support_multi) {
+            lab = match_label(bed_type_def->enum_values_ex, bed_type_def->enum_labels_ex);
+            if (!lab.empty())
+                return lab;
+        }
+
+        lab = match_label(bed_type_def->enum_values, bed_type_def->enum_labels);
+        if (!lab.empty())
+            return lab;
         return _(bed_type_def->enum_labels[size_t(bed_type) - 1]);
         }
     }
