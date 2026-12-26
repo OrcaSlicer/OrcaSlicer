@@ -1,6 +1,6 @@
 {
 	"name": "Geeetech",
-	"version": "02.04.00.03",
+	"version": "02.04.00.07",
 	"force_update": "0",
 	"description": "Geeetech configurations",
 	"machine_model_list": [
@@ -427,7 +427,32 @@
 			"sub_path": "process/0.44mm Draft @Geeetech Thunder 0.8 nozzle.json"
 		}
 	],
-	"filament_list": [],
+	"filament_list": [
+		{
+			"name": "Generic PETG @base",
+			"sub_path": "filament/Generic PETG @base.json"
+		},
+		{
+			"name": "Generic PLA @base",
+			"sub_path": "filament/Generic PLA @base.json"
+		},
+		{
+			"name": "Generic TPU @base",
+			"sub_path": "filament/Generic TPU @base.json"
+		},
+		{
+			"name": "Generic PETG @Geeetech",
+			"sub_path": "filament/Generic PETG @Geeetech.json"
+		},
+		{
+			"name": "Generic PLA @Geeetech",
+			"sub_path": "filament/Generic PLA @Geeetech.json"
+		},
+		{
+			"name": "Generic TPU @Geeetech",
+			"sub_path": "filament/Generic TPU @Geeetech.json"
+		}
+	],
 	"machine_list": [
 		{
 			"name": "fdm_machine_common",

@@ -8,5 +8,5 @@
 	"bed_model": "105x105.stl",
 	"bed_texture": "Geeetech_buildplate_texture.svg",
 	"hotend_model": "",
-	"default_materials": "Generic PLA @System;Generic PLA @System;Generic PETG @System;Generic TPU @System"
+	"default_materials": "Generic PLA @Geeetech;Generic PLA @Geeetech;Generic PETG @Geeetech;Generic TPU @Geeetech"
 }

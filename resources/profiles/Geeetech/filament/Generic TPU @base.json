@@ -1,0 +1,14 @@
+{
+	"type": "filament",
+	"name": "Generic TPU @base",
+	"inherits": "fdm_filament_tpu",
+	"from": "system",
+	"filament_id": "OFgbpcy9",
+	"instantiation": "false",
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_type": [
+		"TPU"
+	]
+}
