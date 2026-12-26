@@ -421,6 +421,37 @@ TEST_CASE("Each feature prints with its assigned filament (three filaments)", "[
     CHECK(tools_for_role(gcode, "infill")    == std::set<int>{ 1 }); // filament 2
 }
 
+TEST_CASE("M486 object cancellation leaves tool changes outside the object", "[MultiFilament][Regression]")
+{
+    const std::string gcode = slice({ cube(10) }, multifilament_config(2, {
+        { "gcode_flavor",              "marlin2" },
+        { "exclude_object",            "1" },
+        { "enable_prime_tower",        "0" },
+        { "sparse_infill_density",     "20%" },
+        { "sparse_infill_filament_id", "2" },
+        { "change_filament_gcode",     "T[next_extruder]\nG1 X77 F5000 ; station purge\n" },
+    }));
+
+    std::istringstream lines(gcode);
+    std::string line;
+    int object = -1;
+    size_t changes = 0;
+    bool printing = false;
+    while (std::getline(lines, line)) {
+        if (line.rfind("M486 S", 0) == 0)
+            object = std::stoi(line.substr(6));
+        if (object >= 0 && line.rfind("G1 X", 0) == 0 && line.find(" E") != std::string::npos)
+            printing = true;
+        if (printing && line.rfind("G1 X77 ", 0) == 0) {
+            CHECK(object == -1);
+            ++changes;
+            printing = false;
+        }
+    }
+    CHECK(changes > 1);
+    CHECK(printing);
+}
+
 // The override must survive tool ordering: object 1's walls print on their filament's
 // tool, object 0 stays on the first. If dropped, every wall prints on tool 0.
 TEST_CASE("Per-object wall filament override is honored", "[MultiFilament]")

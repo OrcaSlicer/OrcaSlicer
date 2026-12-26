@@ -11720,14 +11720,20 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     // BBS. Should be placed before retract.
     m_toolchange_count++;
 
-    // prepend retraction on the current extruder
-    std::string gcode = this->retract(true, false);
+    std::string gcode;
+    // M486 cancellation can skip G0/G1 moves while still executing dock commands.
+    // Close the old object before the retract and leave the next start label for travel_to().
+    const auto flavor = m_config.gcode_flavor.value;
+    const bool uses_m486 = !is_BBL_Printer() && (flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfRepRapFirmware);
+    if (uses_m486)
+        m_writer.add_object_end_labels(gcode);
+    gcode += this->retract(true, false);
 
     // Always reset the extrusion path, even if the tool change retract is set to zero.
     m_wipe.reset_path();
 
     // BBS: insert skip object label before change filament while by object
-    if (by_object)
+    if (by_object && !uses_m486)
         m_writer.add_object_change_labels(gcode);
 
     bool add_change_filament_624 = false;
