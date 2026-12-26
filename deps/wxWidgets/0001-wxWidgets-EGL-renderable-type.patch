@@ -1,0 +1,37 @@
+--- a/src/unix/glegl.cpp
++++ b/src/unix/glegl.cpp
+@@ -773,6 +773,34 @@
+         return nullptr;
+     }
+ 
++    // Make sure EGL_RENDERABLE_TYPE is specified: its default value is
++    // EGL_OPENGL_ES_BIT, which is only appropriate for OpenGL ES 1 contexts
++    // and, worse, some drivers (e.g. Mesa 26.2.8) don't set this bit for any
++    // configs at all, so we wouldn't find any matching configs without it.
++    // OrcaSlicer only creates desktop OpenGL (not ES) contexts, so use that.
++    //
++    // Backport of wxWidgets commit 8998f2fce4 ("Fix creating EGL-based
++    // wxGLCanvas with Mesa 26.2.x and later").
++    std::vector<EGLint> attrs;
++    bool hasRenderableType = false;
++    for ( int i = 0; attrsList[i] != EGL_NONE; i += 2 )
++    {
++        if ( attrsList[i] == EGL_RENDERABLE_TYPE )
++            hasRenderableType = true;
++
++        attrs.push_back(attrsList[i]);
++        attrs.push_back(attrsList[i + 1]);
++    }
++
++    if ( !hasRenderableType )
++    {
++        attrs.push_back(EGL_RENDERABLE_TYPE);
++        attrs.push_back(EGL_OPENGL_BIT);
++    }
++
++    attrs.push_back(EGL_NONE);
++    attrsList = attrs.data();
++
+     EGLDisplay dpy = GetDisplay();
+     if ( dpy == EGL_NO_DISPLAY ) {
+         wxFAIL_MSG("Unable to get EGL Display");
