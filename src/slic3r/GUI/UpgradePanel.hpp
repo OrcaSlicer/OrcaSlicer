@@ -294,6 +294,10 @@ private:
 //};
 //static UpgradeMode upgrade_mode;
 
+// Whether the Update page may show the selected printer's machine info for a MonitorStatus bitmask:
+// only while it is connected, so a printer that is connecting, offline or missing never shows another one's.
+bool upgrade_panel_should_show_machine_info(int status);
+
 class UpgradePanel : public wxPanel
 {
 protected:
@@ -307,7 +311,7 @@ protected:
     //hint of force upgrade or consistency upgrade
     DevFirmwareUpgradingState last_forced_hint_status = DevFirmwareUpgradingState::DC;
     DevFirmwareUpgradingState last_consistency_hint_status = DevFirmwareUpgradingState::DC;
-    int last_status;
+    int last_status{-1};
     bool m_show_forced_hint = true;
     bool m_show_consistency_hint = true;
     SecondaryCheckDialog* force_dlg{ nullptr };
