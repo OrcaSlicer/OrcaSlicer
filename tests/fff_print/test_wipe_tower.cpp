@@ -5,6 +5,7 @@
 #include <catch2/catch_all.hpp>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Exception.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
@@ -2474,4 +2475,253 @@ TEST_CASE("A Type 1 switch to another extruder with no change G-code travels bac
     REQUIRE(toolchanges > 0);
     INFO("first extruding move straight after a toolchange: " << first_bad);
     CHECK(wipes_from_dock == 0);
+}
+
+// A two-filament print of two 10 mm cubes on a generic machine under the given tower type, with the filament
+// its tower extrudes.
+struct TowerQuestionRun {
+    std::string gcode;
+    double      tower_filament = 0.;
+};
+
+static TowerQuestionRun slice_tower_question(const char *type, bool priming, bool purge_in_prime_tower, bool semm,
+                                             const char *prime_volume, const char *flush_matrix)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                        type },
+        { "wipe_tower_x",                           "120" },
+        { "wipe_tower_y",                           "120" },
+        { "single_extruder_multi_material_priming", priming ? "1" : "0" },
+        { "purge_in_prime_tower",                   purge_in_prime_tower ? "1" : "0" },
+        { "single_extruder_multi_material",         semm ? "1" : "0" },
+        { "prime_volume",                           prime_volume },
+        { "filament_prime_volume",                  std::string(prime_volume) + "," + prime_volume },
+        { "flush_volumes_matrix",                   flush_matrix } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    Print print;
+    Model model;
+    init_print({ cube(10), cube(10) }, print, model, config, &overrides);
+
+    TowerQuestionRun run;
+    run.gcode = Slic3r::Test::gcode(print);
+    bool        in_tower = false;
+    GCodeReader parser;
+    parser.apply_config(print.config());
+    parser.parse_buffer(run.gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
+            in_tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (in_tower && line.extruding(self))
+            run.tower_filament += line.dist_E(self);
+    });
+    return run;
+}
+
+// The start G-code line the slice printed.
+static std::string tower_question_line(const std::string &gcode)
+{
+    const size_t start = gcode.find("; QUESTIONS");
+    REQUIRE(start != std::string::npos);
+    return gcode.substr(start, gcode.find('\n', start) - start);
+}
+
+// Only a Type 2 tower writes its final purge after the last object: nothing but the end G-code follows the
+// last tool change.
+static bool prints_final_purge(const std::string &gcode)
+{
+    const size_t last_tool_change = gcode.rfind("; CP TOOLCHANGE END");
+    REQUIRE(last_tool_change != std::string::npos);
+    return gcode.substr(last_tool_change, gcode.find("; EXECUTABLE_BLOCK_END") - last_tool_change).find("; stop printing object") == std::string::npos;
+}
+
+// Whether a 40 mm object `y` mm up the bed is refused by "No sparse layers", on a rib tower turned half a
+// circle and so printed with its rib offset on the far side. The object only reaches the rod clearance band
+// of the tower, which stands at (150, 150), when its Y span touches the band. The two types add that offset
+// before and after the rotation, which moves the band's edge.
+static bool rib_clearance_refuses_object_at(const char *type, double y)
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",                1 },
+        { "printable_area",                    "0x0,200x0,200x200,0x200" },
+        { "wipe_tower_x",                      150 },
+        { "wipe_tower_y",                      150 },
+        { "prime_tower_width",                 20 },
+        { "layer_height",                      0.2 },
+        { "initial_layer_print_height",        0.2 },
+        { "skirt_loops",                       0 },
+        { "brim_type",                         "no_brim" },
+        { "layer_change_gcode",                "G92 E0\n" },
+        { "wipe_tower_no_sparse_layers",       1 },
+        { "extruder_clearance_height_to_lid",  100 },
+        { "extruder_clearance_height_to_rod",  20 } });
+    config.set_deserialize_strict({ { "wipe_tower_type", type }, { "wipe_tower_wall_type", "rib" }, { "wipe_tower_rotation_angle", "180" } });
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 40.));
+    object->add_instance()->set_offset(Vec3d(20., y, 0.));
+    object->ensure_on_bed();
+    // The filament changes only from 30 mm up, so the compacted tower is short when the object is tall.
+    DynamicPrintConfig range;
+    range.set_key_value("extruder", new ConfigOptionInt(2));
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    object->layer_config_ranges[{ 30., 40. }].assign_config(std::move(range));
+
+    Print print;
+    print.apply(model, config);
+    try {
+        print.process();
+    } catch (const Slic3r::SlicingError &e) {
+        CAPTURE(e.what());
+        REQUIRE_THAT(e.what(), Catch::Matchers::ContainsSubstring("No sparse layers"));
+        return true;
+    }
+    return false;
+}
+
+// The first-layer outline of the tower of two filaments under a 120 mm object, with the cone angle in
+// the config.
+static BoundingBox tower_outline_with_cone_angle(const char *type, const char *wall_type)
+{
+    DynamicPrintConfig config = tower_estimate_config(wall_type);
+    config.set_deserialize_strict({ { "wipe_tower_type", type }, { "wipe_tower_cone_angle", "30" },
+                                    { "wipe_tower_x", "120" }, { "wipe_tower_y", "120" } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    Print print;
+    Model model;
+    init_print({ make_cube(20., 20., 120.), cube(20) }, print, model, config, &overrides);
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.has_wipe_tower());
+    return BoundingBox(print.first_layer_wipe_tower_corners());
+}
+
+// The start G-code line and the G-code of a print whose first layer is on filament 1 alone and whose upper layers
+// change to filament 3, so the filament it starts on says whether the tower primes every filament.
+static std::string slice_start_filament(const char *type, bool priming)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle", 3);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                        type },
+        { "wipe_tower_x",                           "120" },
+        { "wipe_tower_y",                           "120" },
+        { "single_extruder_multi_material_priming", priming ? "1" : "0" },
+        { "machine_start_gcode", "; QUESTIONS initial={initial_extruder} priming={if has_single_extruder_multi_material_priming}1{else}0{endif}\n" } });
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance()->set_offset(Vec3d(50., 50., 0.));
+    object->ensure_on_bed();
+    DynamicPrintConfig range;
+    range.set_key_value("extruder", new ConfigOptionInt(3));
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    object->layer_config_ranges[{ 5., 10. }].assign_config(std::move(range));
+
+    Print print;
+    print.apply(model, config);
+    return Slic3r::Test::gcode(print);
+}
+
+// The filaments a print of three tall cubes changes to, in order, under a matrix of the flush volumes between
+// filaments and the same prime volume for every pair.
+static std::vector<int> slice_tool_order(const char *type, bool purge_in_prime_tower, bool semm, const char *flush_matrix)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle", 3);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                type },
+        { "wipe_tower_x",                   "120" },
+        { "wipe_tower_y",                   "120" },
+        { "purge_in_prime_tower",           purge_in_prime_tower ? "1" : "0" },
+        { "single_extruder_multi_material", semm ? "1" : "0" },
+        { "flush_volumes_matrix",           flush_matrix },
+        { "change_filament_gcode",          "; TOOL_ORDER {next_filament_id}\n" } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } }, { { "extruder", "3" } } };
+    Print print;
+    Model model;
+    init_print({ cube(10), cube(10), cube(10) }, print, model, config, &overrides);
+
+    std::vector<int> order;
+    std::istringstream lines(Slic3r::Test::gcode(print));
+    for (std::string line; std::getline(lines, line);)
+        if (line.rfind("; TOOL_ORDER ", 0) == 0)
+            order.push_back(std::stoi(line.substr(13)));
+    return order;
+}
+
+TEST_CASE("Each tower type answers the questions its callers ask", "[WipeTower]")
+{
+    SECTION("the start filament and the final purge") {
+        const std::string type  = GENERATE("type1", "type2");
+        const bool priming      = GENERATE(false, true);
+        const bool type2        = type == "type2";
+        CAPTURE(type, priming);
+
+        // The first layer prints filament 1 and the upper layers filament 3. A Type 2 tower primes every filament in
+        // an order that begins on filament 3 and ends on the first layer's filament 1: it starts on the end of
+        // that order when its priming towers are skipped, and on the beginning of it when it primes, and tells
+        // the start G-code which. A Type 1 tower primes nothing and starts on the first layer's filament.
+        const std::string gcode = slice_start_filament(type.c_str(), priming);
+        const std::string initial = type2 && priming ? "2" : "0";
+        CHECK(tower_question_line(gcode) == "; QUESTIONS initial=" + initial + " priming=" + (type2 && priming ? "1" : "0"));
+        CHECK(prints_final_purge(gcode) == type2);
+    }
+
+    SECTION("the purge volume") {
+        const std::string type  = GENERATE("type1", "type2");
+        const bool priming      = GENERATE(false, true);
+        const bool purge_in_tower = GENERATE(false, true);
+        const bool semm         = GENERATE(false, true);
+        const bool type2        = type == "type2";
+        CAPTURE(type, priming, purge_in_tower, semm);
+
+        // The tower purges the flush volumes of the matrix only on a Type 2 tower of a single-extruder
+        // multi-material print that purges in the tower, whose build rewrites them to the prime volume
+        // otherwise. A Type 1 tower never purges the matrix volume in the tower and always purges the prime volume,
+        // which it reads per filament.
+        const double purge          = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "100", "0,100,100,0").tower_filament;
+        const double matrix_changed = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "100", "0,400,400,0").tower_filament;
+        const double prime_changed  = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "400", "0,100,100,0").tower_filament;
+        REQUIRE(purge > 0.);
+        const auto same_purge = [purge](double filament) { return Catch::Matchers::WithinRel(purge, 1e-5).match(filament); };
+        const bool matrix_purge = type2 && purge_in_tower && semm;
+        CHECK(same_purge(matrix_changed) == ! matrix_purge);
+        CHECK(same_purge(prime_changed) == matrix_purge);
+    }
+
+    SECTION("the tool order follows the flush volumes") {
+        const std::string type  = GENERATE("type1", "type2");
+        const bool purge_in_tower = GENERATE(false, true);
+        const bool semm         = GENERATE(false, true);
+        CAPTURE(type, purge_in_tower, semm);
+
+        // The tool ordering picks the cheapest order of the filaments of a layer from the flush volumes of the
+        // matrix on a Type 1 tower and on any single-extruder multi-material print, whose firmware purges them
+        // when the tower does not, and sees the same prime volume for every pair otherwise. Matrices that make
+        // the ascending and the descending cycle of the three filaments cheap give different orders in the
+        // first case and the same order in the second.
+        const std::vector<int> ascending  = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,10,400,400,0,10,10,400,0");
+        const std::vector<int> descending = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,400,10,10,0,400,400,10,0");
+        REQUIRE(ascending.size() > 3);
+        CHECK((ascending != descending) == (type == "type1" || semm));
+    }
+
+    SECTION("the cone outline") {
+        const std::string type = GENERATE("type1", "type2");
+        CAPTURE(type);
+        const BoundingBox cone      = tower_outline_with_cone_angle(type.c_str(), "cone");
+        const BoundingBox rectangle = tower_outline_with_cone_angle(type.c_str(), "rectangle");
+        CHECK((cone.min.y() < rectangle.min.y()) == (type == "type2"));
+        CHECK((cone.max.y() > rectangle.max.y()) == (type == "type2"));
+    }
+
+    SECTION("the rib offset clearance") {
+        // The first Y at which the object is refused, within half a millimetre.
+        const auto [type, y, refused] = GENERATE(table<std::string, double, bool>({
+            { "type1", 66.0, false }, { "type1", 67.5, true },
+            { "type2", 65.0, false }, { "type2", 66.5, true } }));
+        CAPTURE(type, y);
+        CHECK(rib_clearance_refuses_object_at(type.c_str(), y) == refused);
+    }
 }

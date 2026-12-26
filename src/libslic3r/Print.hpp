@@ -72,6 +72,7 @@ class SupportLayer;
 class TreeSupportData;
 class TreeSupport;
 class ExtrusionLayers;
+class PurgeTower;
 namespace MultiNozzleUtils { class NozzleGroupResultBase; class LayeredNozzleGroupResult; }
 
 #define MAX_OUTER_NOZZLE_DIAMETER   4
@@ -1406,6 +1407,9 @@ public:
     bool is_BBL_printer() const { return m_machine.is_bambu(); }
     const Machine& machine() const { return m_machine; }
     void set_machine(const Machine& machine) { m_machine = machine; }
+    bool                has_tpu_filament() const;
+    // The tower design this print is built with.
+    const PurgeTower&   purge_tower() const;
     WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
     // The printer's multi-material hardware, built by apply() from the config and the reported capabilities. A reader
     // keeps the pointer while it reads, because apply() swaps in a new topology when the hardware changes.
@@ -1560,7 +1564,6 @@ private:
     //BBS
     static StringObjectException check_multi_filament_valid(const Print &print);
 
-    bool                has_tpu_filament() const;
     bool                invalidate_state_by_config_options(const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys);
 
     void                _make_skirt();
