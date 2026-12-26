@@ -60,6 +60,9 @@
 
 namespace Slic3r {
 
+// Line spacing factor used by PrintObject::gradual_infill(); 0 where the feature does not apply.
+double gradual_infill_spacing_factor(InfillPattern pattern, const std::string &rotate_template);
+
 class SlicingErrors;
 
 class GCode;
@@ -665,6 +668,7 @@ private:
     void clip_fill_surfaces();
     void discover_horizontal_shells();
     void combine_infill();
+    void gradual_infill();
     void _generate_support_material();
     FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;

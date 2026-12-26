@@ -7,6 +7,7 @@
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/MaterialType.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -845,6 +846,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         toggle_line(el, have_infill, -1, _L("This setting is hidden because sparse infill density is zero."));
 
     InfillPattern pattern = config->opt_enum<InfillPattern>("sparse_infill_pattern");
+
+    const bool have_gradual_infill = have_infill && config->option<ConfigOptionPercent>("sparse_infill_density")->value < 100 &&
+        gradual_infill_spacing_factor(pattern, config->opt_string("sparse_infill_rotate_template")) > 0.;
+    const wxString gradual_infill_reason = _L("Requires sparse infill between 0 and 100% in a pattern that keeps its lines when the density doubles.");
+    toggle_line("max_infill_bridge_length", have_gradual_infill, -1, gradual_infill_reason);
+    toggle_line("sparse_infill_top_offset", have_gradual_infill && config->opt_float("max_infill_bridge_length") > 0., -1, gradual_infill_reason);
 
     // Orca: the concentric patterns follow the surface outline instead of crossing it, so there is
     // nothing for an infill anchor to attach to. Hide the anchor settings for them.

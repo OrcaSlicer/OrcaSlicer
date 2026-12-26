@@ -4758,6 +4758,34 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionString());
 
 
+    def           = this->add("max_infill_bridge_length", coFloat);
+    def->label    = L("Max infill bridge length");
+    def->category = L("Strength");
+    def->tooltip  = L("Densify the sparse infill in the layers below top surfaces so that the top shell does not "
+                      "have to bridge more than about this distance. The density is raised in doubling steps, which "
+                      "keeps the lines the layer below already prints.\n\n"
+                      "Works with Rectilinear and Monotonic (without a rotation template), Grid, Triangles, Cubic "
+                      "and Gyroid. Set to 0 to disable.");
+    def->sidetext = L("mm");
+    def->min      = 0;
+    def->max      = 100;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def           = this->add("sparse_infill_top_offset", coInt);
+    def->label    = L("Densified layers below top");
+    def->category = L("Strength");
+    def->tooltip  = L("How many layers each density step of \"Max infill bridge length\" is held for. The layers "
+                      "directly below a top shell get the full density, and every further block of this many layers "
+                      "below halves it again until the configured sparse infill density is reached.\n\n"
+                      "Higher values give the added infill lines more layers to stack up and stiffen before the top "
+                      "shell is printed, at the cost of more material.");
+    def->sidetext = L("layers");
+    def->min      = 1;
+    def->max      = 50;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(2));
+
     // Infill multiline
     def             = this->add("fill_multiline", coInt);
     def->label      = L("Fill Multiline");

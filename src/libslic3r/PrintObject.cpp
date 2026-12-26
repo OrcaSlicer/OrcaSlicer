@@ -31,6 +31,7 @@
 #include "TriangleMeshSlicer.hpp"
 #include "Utils.hpp"
 #include "Fill/FillAdaptive.hpp"
+#include "Fill/FillGyroid.hpp"
 #include "Fill/Fill.hpp"
 #include "Fill/FillLightning.hpp"
 #include "Fill/AdaptiveInfillField.hpp"
@@ -813,6 +814,10 @@ void PrintObject::prepare_infill()
 
     // combine fill surfaces to honor the "infill every N layers" option
     this->combine_infill();
+    m_print->throw_if_canceled();
+
+    // Must run after combine_infill().
+    this->gradual_infill();
     m_print->throw_if_canceled();
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
@@ -1790,6 +1795,8 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skeleton_infill_density"
                    || opt_key == "skin_infill_density"
                    || opt_key == "infill_lock_depth"
+                   || opt_key == "max_infill_bridge_length"
+                   || opt_key == "sparse_infill_top_offset"
                    || opt_key == "skin_infill_depth") {
             steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "sparse_infill_density") {
@@ -5294,6 +5301,118 @@ void PrintObject::combine_infill()
                 }
             }
         }
+    }
+}
+
+// Orca: line spacing = extrusion_width * fill_multiline * factor / density.
+// 0 means unsupported: doubling the density must keep the lines the layer below already prints.
+double gradual_infill_spacing_factor(InfillPattern pattern, const std::string &rotate_template)
+{
+    switch (pattern) {
+    case ipRectilinear:
+    case ipMonotonic:
+    case ipMonotonicLine: return rotate_template.empty() ? 1. : 0.; // a template can stack every layer at one angle
+    case ipGrid:          return 2.;
+    case ipTriangles:
+    case ipCubic:         return 3.;
+    case ipGyroid:        return M_PI / FillGyroid::DensityAdjust; // two waves per 2*pi*spacing/DensityAdjust
+    default:              return 0.;
+    }
+}
+
+// Runs after combine_infill(), which would discard densities assigned earlier.
+void PrintObject::gradual_infill()
+{
+    BOOST_LOG_TRIVIAL(trace) << "gradual_infill()";
+
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+        const PrintRegion       &region = this->printing_region(region_id);
+        const PrintRegionConfig &config = region.config();
+        const double max_span = config.max_infill_bridge_length.value;
+        const double base     = 0.01 * config.sparse_infill_density.value;
+        if (max_span <= 0. || base <= 0. || base >= 1.)
+            continue;
+        const double factor = gradual_infill_spacing_factor(config.sparse_infill_pattern.value, config.sparse_infill_rotate_template.value);
+        if (factor <= 0.)
+            continue;
+
+        // Density at which line_spacing - width <= max_span.
+        const double width    = region.flow(*this, frInfill, m_config.layer_height, false).spacing();
+        const double required = width * std::max(1, config.fill_multiline.value) * factor / (max_span + width);
+        int steps = 0;
+        for (double d = base; d < required && d * 2. <= 1.; d *= 2.)
+            ++ steps;
+        if (steps == 0)
+            continue;
+        const size_t band = size_t(std::max(1, config.sparse_infill_top_offset.value));
+        // A band narrower than one lattice cell holds no line and only costs infill by splitting the surface.
+        const double densest    = std::min(1., base * std::exp2(double(steps)));
+        const float  min_width  = float(scale_(width * std::max(1, config.fill_multiline.value) * factor / densest));
+
+        // Solid surfaces the sparse infill has to carry.
+        std::vector<Polygons> shell(m_layers.size());
+        for (size_t i = 0; i < m_layers.size(); ++ i)
+            for (const Surface &surface : m_layers[i]->regions()[region_id]->fill_surfaces.surfaces)
+                if (surface.is_solid())
+                    polygons_append(shell[i], to_polygons(surface.expolygon));
+
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()),
+            [this, region_id, steps, band, base, min_width, &shell](const tbb::blocked_range<size_t> &range) {
+            for (size_t i = range.begin(); i < range.end(); ++ i) {
+                m_print->throw_if_canceled();
+                LayerRegion *layerm = m_layers[i]->regions()[region_id];
+                if (! layerm->fill_surfaces.has(stInternal))
+                    continue;
+
+                // Band m: nearest shell above is (m-1)*band to m*band layers up.
+                std::vector<std::pair<float, ExPolygons>> bands;
+                Polygons   accumulated;
+                ExPolygons previous;
+                for (int m = 1; m <= steps; ++ m) {
+                    for (size_t j = i + size_t(m - 1) * band + 1; j <= i + size_t(m) * band && j < shell.size(); ++ j)
+                        polygons_append(accumulated, shell[j]);
+                    ExPolygons current = union_ex(accumulated);
+                    ExPolygons ring    = diff_ex(current, previous);
+                    if (! ring.empty())
+                        bands.emplace_back(float(std::min(1., base * std::exp2(double(steps - m + 1)))), std::move(ring));
+                    previous = std::move(current);
+                }
+                if (bands.empty())
+                    continue;
+
+                Surfaces out;
+                out.reserve(layerm->fill_surfaces.surfaces.size() + bands.size());
+                bool densified = false;
+                for (const Surface &surface : layerm->fill_surfaces.surfaces) {
+                    if (surface.surface_type != stInternal) {
+                        out.push_back(surface);
+                        continue;
+                    }
+                    ExPolygons rest { surface.expolygon };
+                    for (const auto &band_area : bands) {
+                        if (rest.empty())
+                            break;
+                        ExPolygons hit = intersection_ex(rest, band_area.second);
+                        hit.erase(std::remove_if(hit.begin(), hit.end(),
+                                                 [min_width](const ExPolygon &e) { return offset_ex(e, - min_width).empty(); }),
+                                  hit.end());
+                        if (hit.empty())
+                            continue;
+                        rest = diff_ex(rest, hit);
+                        for (ExPolygon &expoly : hit) {
+                            Surface dense(surface, std::move(expoly));
+                            dense.density_override = band_area.first;
+                            out.push_back(std::move(dense));
+                        }
+                        densified = true;
+                    }
+                    for (ExPolygon &expoly : rest)
+                        out.push_back(Surface(surface, std::move(expoly)));
+                }
+                if (densified)
+                    layerm->fill_surfaces.surfaces = std::move(out);
+            }
+        });
     }
 }
 
