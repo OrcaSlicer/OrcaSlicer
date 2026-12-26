@@ -191,7 +191,11 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
         }
     }
     int extruder = filament_id;
-    if (assigns_tools && config.nozzle_diameter.size() > 1 &&
+    const bool explicit_layer_heights = std::any_of(config.extruder_layer_height.values.begin(), config.extruder_layer_height.values.end(),
+                                                    [](double height) { return height > 0.; });
+    const bool manual_layers = explicit_layer_heights &&
+        (config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual);
+    if ((assigns_tools || manual_layers) && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
         extruder = starting_extruder_for_filament(config, filament_id);
     return config.nozzle_diameter.get_at(extruder - 1);
@@ -1673,6 +1677,36 @@ void PrintConfigDef::init_common_params()
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(INITIAL_LAYER_HEIGHT));
+
+    def = this->add("extruder_layer_height", coFloats);
+    def->label = L("Extruder layer height");
+    def->category = L("Quality");
+    def->tooltip = L("Layer height for each physical extruder. Zero uses the normal layer height. Filaments use the height of their assigned extruder. The first layer uses the initial layer height.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats{0.});
+
+    def = this->add("range_extruder_layer_height", coFloats);
+    def->label = L("Extruder layer height override");
+    def->category = L("Quality");
+    def->tooltip = L("Layer height for this extruder inside the selected height range. Zero inherits the height otherwise used by this extruder.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsNullable{0.});
+
+    def = this->add("range_height_all_extruders", coBool);
+    def->label = L("Use range layer height for all extruders");
+    def->category = L("Quality");
+    def->tooltip = L("Use the layer height of this range for every extruder unless it has its own override in this range.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // Resolved from the scalar object setting when building a region for a height range.
+    def = this->add("range_base_layer_height", coFloat);
+    def->set_default_value(new ConfigOptionFloat(0.));
 
     def = this->add("printable_height", coFloat);
     def->label = L("Printable height");
@@ -7365,7 +7399,7 @@ void PrintConfigDef::init_fff_params()
     def->label = "Nozzle Volume Type";
     def->tooltip = "Nozzle volume type for extruders.";
     def->enum_keys_map = &ConfigOptionEnum<NozzleVolumeType>::get_enum_values();
-    // Listed in display order. A position is not the enum value (E3D High Flow is 5, after the reserved 4),
+    // Listed in display order. A position is not the enum value (TPU285 is 4 and E3D High Flow is 5),
     // so map a position to its NozzleVolumeType through enum_keys_map.
     def->enum_values.push_back(L("Standard"));
     def->enum_values.push_back(L("High Flow"));
@@ -7421,6 +7455,9 @@ void PrintConfigDef::init_fff_params()
 
     // Multi-nozzle: per-extruder physical nozzle inventory by volume type,
     // "<volume_type>#<count>" tokens joined by "|". Internal use only, no translation.
+    def = this->add("default_extruder_nozzle_stats", coStrings);
+    def->set_default_value(new ConfigOptionStrings{});
+
     def = this->add("extruder_nozzle_stats", coStrings);
     def->label = "Extruder nozzle stats";
     def->tooltip = "Physical nozzle counts per extruder, keyed by nozzle volume type.";
@@ -14864,6 +14901,7 @@ OtherSlicingStatesConfigDef::OtherSlicingStatesConfigDef()
     def->tooltip = L("Are the extra multi-material priming regions used in this print?");
 
     new_def("initial_no_support_extruder", coInt, L("Initial no support extruder"), L("Zero-based index of the first extruder used for printing without support. Same as initial_no_support_tool."));
+    new_def("initial_no_support_nozzle_id", coInt, L("Initial non-support nozzle"), L("Zero-based logical nozzle index used first for printing the object without support."));
     new_def("in_head_wrap_detect_zone", coBool, L("In head wrap detect zone"), L("Indicates if the first layer overlaps with the head wrap zone."));
     new_def("curr_bed_type", coString, L("Current bed type"), L("Name of the currently selected bed plate type (e.g. 'Textured PEI Plate', 'Smooth High Temp Plate')."));
     new_def("imex_mode", coString, L("IDEX/IQEX active mode"), L("Name of the active IDEX/IQEX parallel print mode for this plate (e.g. 'primary', 'mirror', 'copy'). Empty string if IDEX/IQEX is not enabled."));

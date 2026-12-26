@@ -364,6 +364,11 @@ void DevFilaSystem::CollectAmsColors(std::vector<wxColour>& ams_colors) const
 
 int DevFilaSystem::GetExtruderIdByAmsId(const std::string& ams_id) const
 {
+    if (GetOwner()->printer_type == "N10")
+        for (const auto &tray : GetOwner()->vt_slot)
+            if (tray.id == ams_id)
+                return MAIN_EXTRUDER_ID;
+
     auto it = amsList.find(ams_id);
     if (it != amsList.end())
     {
@@ -479,12 +484,12 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
         {
             if (jj["ams"].contains("ams_exist_bits"))
             {
-                DevJsonValParser::ParseLongLongVal(jj["ams"]["ams_exist_bits"], obj->ams_exist_bits, 16);
+                DevJsonValParser::ParseUInt64Val(jj["ams"]["ams_exist_bits"], obj->ams_exist_bits, 16);
             }
 
             if (jj["ams"].contains("tray_exist_bits"))
             {
-                DevJsonValParser::ParseLongLongVal(jj["ams"]["tray_exist_bits"], obj->tray_exist_bits, 16);
+                DevJsonValParser::ParseUInt64Val(jj["ams"]["tray_exist_bits"], obj->tray_exist_bits, 16);
             }
 
             if (jj["ams"].contains("cali_stat")) { system->m_ams_cali_stat = jj["ams"]["cali_stat"].get<int>(); }
@@ -502,15 +507,15 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
 
                 if (jj["ams"].contains("tray_read_done_bits"))
                 {
-                    DevJsonValParser::ParseLongLongVal(jj["ams"]["tray_read_done_bits"], obj->tray_read_done_bits, 16);
+                    DevJsonValParser::ParseUInt64Val(jj["ams"]["tray_read_done_bits"], obj->tray_read_done_bits, 16);
                 }
                 if (jj["ams"].contains("tray_reading_bits"))
                 {
-                    DevJsonValParser::ParseLongLongVal(jj["ams"]["tray_reading_bits"], obj->tray_reading_bits, 16);
+                    DevJsonValParser::ParseUInt64Val(jj["ams"]["tray_reading_bits"], obj->tray_reading_bits, 16);
                 }
                 if (jj["ams"].contains("tray_is_bbl_bits"))
                 {
-                    DevJsonValParser::ParseLongLongVal(jj["ams"]["tray_is_bbl_bits"], obj->tray_is_bbl_bits, 16);
+                    DevJsonValParser::ParseUInt64Val(jj["ams"]["tray_is_bbl_bits"], obj->tray_is_bbl_bits, 16);
                 }
                 if (jj["ams"].contains("version"))
                 {

@@ -47,6 +47,7 @@
 #include "slic3r/GUI/CalibrationWizardPage.hpp"
 #include "slic3r/GUI/SelectMachine.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevUtil.h"
 #include <cstdlib>
 #include "libslic3r/ProjectTask.hpp"
 #include "slic3r/GUI/GUI.hpp"
@@ -124,6 +125,8 @@
 #include "Monitor.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <wx/dcgraph.h>
+#include <cmath>  // H3C_P4
+#include <ctime>
 
 
 namespace Slic3r { namespace GUI {
@@ -888,6 +891,9 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     bSizer_finish_time->Add(m_printing_stage_panel, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
     bSizer_finish_time->Add(0, 0, 1, wxEXPAND, 0);
     bSizer_finish_time->Add(m_staticText_progress_end, 0, wxLEFT | wxEXPAND, 0);
+    m_finish_day = new H3CDayBox(penel_finish_time); // H3C_P4
+    m_finish_day->Hide();
+    bSizer_finish_time->Add(m_finish_day, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
     // penel_finish_time->SetMaxSize(wxSize(FromDIP(600), -1));
     penel_finish_time->SetSizer(bSizer_finish_time);
     penel_finish_time->Layout();
@@ -1264,6 +1270,17 @@ void PrintingTaskPanel::update_left_time(wxString time)
 // ---------------------------------------------------------------------------
 // helpers and badges ported from Bambu Studio's StatusPanel
 // ---------------------------------------------------------------------------
+static wxString s_h3c_flow_long_name(NozzleFlowType flow_type)
+{
+    switch (flow_type) {
+    case NozzleFlowType::S_FLOW: return _L("Standard");
+    case NozzleFlowType::H_FLOW: return _L("High Flow");
+    case NozzleFlowType::U_FLOW: return _L("Ultra High Flow");
+    case NozzleFlowType::E_FLOW: return "E3D High Flow";
+    default: return wxEmptyString;
+    }
+}
+
 // Studio StatusPanel::resolve_task_display_info(): a cloud design's title wins over the file name
 static void s_h3c_task_display(MachineObject* obj, wxString& title, wxString& subtitle)
 {
@@ -1289,6 +1306,48 @@ static void s_h3c_task_display(MachineObject* obj, wxString& title, wxString& su
     } else if (!model_task->title.empty()) {
         title = GUI::from_u8(model_task->title);
     }
+}
+
+H3CDayBox::H3CDayBox(wxWindow* parent) : wxPanel(parent)
+{
+    SetBackgroundStyle(wxBG_STYLE_PAINT);
+    SetFont(::Label::Body_12);
+    Bind(wxEVT_PAINT, &H3CDayBox::OnPaint, this);
+}
+
+void H3CDayBox::SetText(const wxString& text)
+{
+    if (m_text != text) {
+        m_text = text;
+        Rescale();
+    }
+}
+
+void H3CDayBox::Rescale()
+{
+    wxSize sz = GetTextExtent(m_text.empty() ? wxString("+0") : m_text);
+    sz.x += FromDIP(8);
+    sz.y += FromDIP(4);
+    SetMinSize(sz);
+    SetMaxSize(sz);
+    SetSize(sz);
+    Refresh();
+}
+
+void H3CDayBox::OnPaint(wxPaintEvent& WXUNUSED(evt))
+{
+    wxPaintDC pdc(this);
+    wxGCDC    dc(pdc);
+    const wxSize size = GetClientSize();
+    dc.SetBackground(wxBrush(GetParent() ? GetParent()->GetBackgroundColour() : *wxWHITE));
+    dc.Clear();
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(wxColour("#009688")));
+    dc.DrawRoundedRectangle(wxRect(wxPoint(0, 0), size), FromDIP(4));
+    dc.SetFont(GetFont());
+    dc.SetTextForeground(*wxWHITE);
+    const wxSize ts = dc.GetTextExtent(m_text);
+    dc.DrawText(m_text, (size.x - ts.x) / 2, (size.y - ts.y) / 2);
 }
 
 RackNozzleBadge::RackNozzleBadge(wxWindow* parent) : wxPanel(parent)
@@ -1384,6 +1443,12 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
             ;
         }
     }
+    wxString day_text;
+    const auto day_suffix = end_time.find(" +");
+    if (!is_printing_finished && m_finish_day && day_suffix != std::string::npos) {
+        day_text = wxString::FromUTF8(end_time.substr(day_suffix + 1));
+        end_time.resize(day_suffix);
+    }
     if (is_printing_finished)
         end_time_text = _L("Finished");
     else if (mc_left_time < 0)
@@ -1391,11 +1456,21 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
     else if (mc_left_time == 0)
         end_time_text = _L("Almost complete");
     else if (!end_time.empty())
-        end_time_text = wxString::Format("%s", end_time);
+        end_time_text = _L("Estimated finish time: ") + wxString::FromUTF8(end_time);
     else
         end_time_text = NA_STR;
 
     update_end_time(end_time_text);
+
+    // H3C_P4: Studio's "+N" day box when the print ends on a later calendar day
+    if (m_finish_day) {
+        if (m_finish_day->GetText() != day_text || m_finish_day->IsShown() != !day_text.empty()) {
+            m_finish_day->SetText(day_text);
+            m_finish_day->Show(!day_text.empty());
+            if (m_finish_day->GetParent()) { m_finish_day->GetParent()->Layout(); }
+            Layout();
+        }
+    }
 
 }
 
@@ -3569,10 +3644,8 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
                     wxString info;
                     if (const auto nozzle = h3c_sys->GetNozzleByAddrId(*addr)) {
                         if (nozzle->GetNozzleDiameter() > 0) { info = nozzle->GetNozzleDiameterStr(); }
-                        if (nozzle->GetNozzleFlowType() != NozzleFlowType::NONE_FLOWTYPE) {
-                            const wxString flow = DevNozzle::GetNozzleFlowTypeStr(nozzle->GetNozzleFlowType());
-                            info += (info.empty() ? wxString() : wxString(" / ")) + flow;
-                        }
+                        const wxString flow = s_h3c_flow_long_name(nozzle->GetNozzleFlowType());
+                        if (!flow.empty()) { info += (info.empty() ? wxString() : wxString(" / ")) + flow; }
                     }
                     m_h3c_nozzle_badge->SetInfo(*addr + 1, info);
                     show_badge = true;
@@ -4068,7 +4141,9 @@ void StatusPanel::update_ams(MachineObject *obj)
 
     AMSModel ams_mode = AMSModel::GENERIC_AMS;
     if ((obj->is_enable_np || obj->is_enable_ams_np) && obj->GetFilaSystem()->GetAmsList().size() > 0) {
-        ams_mode = AMSModel(obj->GetFilaSystem()->GetAmsList().begin()->second->GetAmsType());
+        const auto type = obj->GetFilaSystem()->GetAmsList().begin()->second->GetAmsType();
+        ams_mode = type == DevAmsType::ZMULTI_A || type == DevAmsType::ZMULTI_B
+                       ? AMSModel::GENERIC_AMS : AMSModel(type);
     } else if (obj->get_printer_ams_type() == "f1") {
         ams_mode = AMSModel::AMS_LITE; // STUDIO-14066
     }
@@ -4210,36 +4285,10 @@ void StatusPanel::update_ams(MachineObject *obj)
             for (auto tray_it = ams_it->second->GetTrays().begin(); tray_it != ams_it->second->GetTrays().end(); tray_it++) {
                 std::string tray_id     = tray_it->first;
                 int         tray_id_int = atoi(tray_id.c_str());
-                // new protocol
-                if (ams_id_int < 128) {
-                    if (ams_it->second->IsRackAms()) {
-                        // Rack AMS (H3C): reading bit 28+slot / 37+slot, as Bambu Studio DevAms::GetTrayId.
-                        const int bit = ams_it->second->GetTrayId(tray_id_int);
-                        if (bit >= 0 && bit < 64 && (obj->tray_reading_bits & (1LL << bit)) != 0) {
-                            m_ams_control->PlayRridLoading(ams_id, tray_id);
-                        } else {
-                            m_ams_control->StopRridLoading(ams_id, tray_id);
-                        }
-                    } else if (ams_it->second->IsAmsLiteMixed()) {
-                        // Mixed AMS-Lite (A2L / N9) RFID-reading bits occupy positions 24..27.
-                        if ((obj->tray_reading_bits & (1LL << (AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int))) != 0) {
-                            m_ams_control->PlayRridLoading(ams_id, tray_id);
-                        } else {
-                            m_ams_control->StopRridLoading(ams_id, tray_id);
-                        }
-                    } else if ((obj->tray_reading_bits & (1LL << (ams_id_int * 4 + tray_id_int))) != 0) {
-                        m_ams_control->PlayRridLoading(ams_id, tray_id);
-                    } else {
-                        m_ams_control->StopRridLoading(ams_id, tray_id);
-                    }
-                } else {
-                    long long check_flag = (1LL << (16 + ams_id_int - 128));
-                    if ((obj->tray_reading_bits & check_flag) != 0) {
-                        m_ams_control->PlayRridLoading(ams_id, tray_id);
-                    } else {
-                        m_ams_control->StopRridLoading(ams_id, tray_id);
-                    }
-                }
+                if (DevUtil::get_flag_bits(obj->tray_reading_bits, ams_it->second->GetTrayId(tray_id_int)))
+                    m_ams_control->PlayRridLoading(ams_id, tray_id);
+                else
+                    m_ams_control->StopRridLoading(ams_id, tray_id);
             }
         } catch (...) {}
     }
@@ -4554,7 +4603,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             m_project_task_panel->update_left_time(NA_STR);
             m_project_task_panel->update_end_time(NA_STR);
             m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
-            { wxString h3c_title, h3c_subtitle; s_h3c_task_display(obj, h3c_title, h3c_subtitle); m_project_task_panel->update_subtask_name(h3c_title); m_project_task_panel->update_task_subtitle(h3c_subtitle); }
+            { wxString h3c_title, h3c_subtitle; s_h3c_task_display(obj, h3c_title, h3c_subtitle); m_project_task_panel->update_subtask_name(h3c_title); m_project_task_panel->update_task_subtitle(h3c_subtitle); } // H3C_P4
 
 
             if (obj->get_modeltask() && obj->get_modeltask()->design_id > 0) {
@@ -4631,7 +4680,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             }
         }
 
-        { wxString h3c_title, h3c_subtitle; s_h3c_task_display(obj, h3c_title, h3c_subtitle); m_project_task_panel->update_subtask_name(h3c_title); m_project_task_panel->update_task_subtitle(h3c_subtitle); }
+        { wxString h3c_title, h3c_subtitle; s_h3c_task_display(obj, h3c_title, h3c_subtitle); m_project_task_panel->update_subtask_name(h3c_title); m_project_task_panel->update_task_subtitle(h3c_subtitle); } // H3C_P4
 
         if (obj->get_modeltask() && obj->get_modeltask()->design_id > 0) {
             m_project_task_panel->show_profile_info(true, wxString::FromUTF8(obj->get_modeltask()->profile_name));
@@ -5057,7 +5106,7 @@ void StatusPanel::on_ams_load_curr()
     if (obj) {
         std::string                            curr_ams_id = m_ams_control->GetCurentAms();
         std::string                            curr_can_id = m_ams_control->GetCurrentCan(curr_ams_id);
-        if (m_h3c_use_sel) { curr_ams_id = m_h3c_sel_ams; curr_can_id = m_h3c_sel_can; }
+        if (m_h3c_use_sel) { curr_ams_id = m_h3c_sel_ams; curr_can_id = m_h3c_sel_can; } // H3C_P5
 
         std::optional<int> extruder_id = std::nullopt;
         if (obj->GetFilaSwitch() && obj->GetFilaSwitch()->IsInstalled()) {
@@ -5219,7 +5268,7 @@ void StatusPanel::on_ams_unload(SimpleEvent &event)
     if (obj) {
         std::string curr_ams_id = m_ams_control->GetCurentAms();
         std::string curr_can_id = m_ams_control->GetCurrentCan(curr_ams_id);
-        if (m_h3c_use_sel) { curr_ams_id = m_h3c_sel_ams; curr_can_id = m_h3c_sel_can; }
+        if (m_h3c_use_sel) { curr_ams_id = m_h3c_sel_ams; curr_can_id = m_h3c_sel_can; } // H3C_P5
 
         if (obj->is_enable_np) {
             try {

@@ -66,6 +66,13 @@ static const std::set<std::string> custom_keys = {
     "start_end_points",
     "grab_length",
 
+    // Rack defaults describe physical nozzle slots, including inactive ones.
+    "default_extruder_nozzle_stats",
+
+    // Layer profiles keep optional overrides by physical tool, including inactive slots.
+    "extruder_layer_height",
+    "range_extruder_layer_height",
+
     // Flush / wiping volumes (matrices and multipliers, not one-per-N).
     "flush_volumes_matrix",
     "flush_volumes_vector",

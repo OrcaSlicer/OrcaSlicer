@@ -4498,8 +4498,7 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     }
 
     if (use_default_nozzle_volume_type) {
-        // One value per extruder; a rack whose slots default to different types (H3C) is Hybrid.
-        project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = get_default_nozzle_volume_types_per_extruder(current_printer.config);
+        reset_default_nozzle_volume_type();
     } else {
         // Orca: make sure `nozzle_volume_type` not shorter than the per-extruder defaults, otherwise we got array out of bound access
         // later in `Tab::switch_excluder`
@@ -5767,7 +5766,17 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
 void PresetBundle::reset_default_nozzle_volume_type()
 {
     Preset& current_printer = this->printers.get_edited_preset();
-    this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = get_default_nozzle_volume_types_per_extruder(current_printer.config);
+    auto &types = project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types = get_default_nozzle_volume_types_per_extruder(current_printer.config);
+    const auto *defaults = current_printer.config.option<ConfigOptionStrings>("default_extruder_nozzle_stats");
+    if (defaults && !defaults->values.empty()) {
+        // Seed the same rack for GUI and headless preset loading.
+        current_printer.config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = defaults->values;
+        const auto stats = get_extruder_nozzle_stats(defaults->values);
+        for (size_t eid = 0; eid < types.size() && eid < stats.size(); ++eid)
+            if (stats[eid].size() > 1)
+                types[eid] = nvtHybrid;
+    }
 }
 
 int PresetBundle::get_printer_extruder_count() const

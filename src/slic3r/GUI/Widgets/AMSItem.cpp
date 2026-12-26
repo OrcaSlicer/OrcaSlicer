@@ -2239,7 +2239,7 @@ void AMSRoadUpPart::doRender(wxDC& dc)
         auto x = x_start;
         auto width = FromDIP(63);
         auto height = FromDIP(21);
-        for (int i = 0; i < 4; i++){
+        for (size_t i = 0; i < m_amsinfo.cans.size(); ++i) {
             dc.DrawLine((x), (0), (x), (height));
             x += width;
         }
