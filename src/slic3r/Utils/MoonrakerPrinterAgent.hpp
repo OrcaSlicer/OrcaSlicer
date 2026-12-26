@@ -378,7 +378,7 @@ private:
 
     // Reads lane_data on the stream thread, then has the live agent re-read its filament info with it on the UI thread,
     // where the Device tab reads it
-    void refresh_filaments_on_main(const std::string& base_url, const std::string& api_key);
+    void refresh_filaments_on_main(const std::string& dev_id, const std::string& base_url, const std::string& api_key);
     bool filaments_changed = false; // a status update changed a filament object; stream thread only
     // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
     // job_estimated_time; false when its metadata could not be read

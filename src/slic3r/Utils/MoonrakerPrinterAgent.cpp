@@ -2209,7 +2209,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 follow_job_thumbnail(base_url, api_key);
                 if (filaments_changed) {
                     filaments_changed = false;
-                    refresh_filaments_on_main(base_url, api_key);
+                    refresh_filaments_on_main(dev_id, base_url, api_key);
                 }
                 for (nlohmann::json& request : take_ws_requests()) {
                     request["jsonrpc"]        = "2.0";
@@ -2626,7 +2626,7 @@ nlohmann::json MoonrakerPrinterAgent::cached_objects(const std::set<std::string>
     return pick_objects(status_cache, available_objects, names);
 }
 
-void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& base_url, const std::string& api_key)
+void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& dev_id, const std::string& base_url, const std::string& api_key)
 {
     QueueOnMainFn queue_fn;
     {
@@ -2643,11 +2643,12 @@ void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& base_ur
     }
     // Only compared, never used: this agent may be gone when the task runs
     const IPrinterAgent* self = this;
-    queue_fn([self, lane_data = std::move(lane_data)] {
+    queue_fn([self, dev_id, lane_data = std::move(lane_data)] {
         NetworkAgent* agent   = GUI::wxGetApp().getAgent();
         const auto    printer = agent ? agent->get_printer_agent() : nullptr;
         if (printer && printer.get() == self) {
-            if (auto* moonraker = dynamic_cast<MoonrakerPrinterAgent*>(printer.get())) {
+            // The agent may have connected to another printer since, which these lanes do not describe
+            if (auto* moonraker = dynamic_cast<MoonrakerPrinterAgent*>(printer.get()); moonraker && moonraker->device_info.dev_id == dev_id) {
                 moonraker->refresh_filament_info(lane_data);
             }
         }
