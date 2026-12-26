@@ -11919,6 +11919,11 @@ void GUI_App::push_model_station_to_gateway()
     push_model_station_to_gateway_async(app_config->get_bool("enable_model_station"));
 }
 
+void GUI_App::model_station_notify(const bool& enabled)
+{
+    push_model_station_to_gateway_async(enabled);
+}
+
 // Gateway HTTP must stay off the wx event thread: a connected-but-unresponsive
 // CLI would otherwise block the UI for the full HTTP timeout. Every worker carries
 // the generation of its request and re-checks it under the lock before the PUT:

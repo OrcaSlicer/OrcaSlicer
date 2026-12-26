@@ -485,6 +485,9 @@ public:
     void            refresh_gateway_machine_slots_ui();
     void            push_model_station_to_gateway();
     void            push_model_station_to_gateway_async(bool enabled);
+    // Called by Preferences when the "Enable Snapmaker Space" toggle changes;
+    // forwards straight to the async gateway push.
+    void            model_station_notify(const bool& enabled);
     std::shared_ptr<Gateway::GatewayService> gateway_service() const { return m_gateway_service; }
 #ifdef SLIC3R_CAD
     // the saved preference
