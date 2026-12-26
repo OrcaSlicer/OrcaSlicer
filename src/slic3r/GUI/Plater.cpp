@@ -15332,7 +15332,8 @@ ThumbnailsList Plater::priv::generate_thumbnails(const ThumbnailsParams& params,
     for (const Vec2d& size : params.sizes) {
         thumbnails.push_back(ThumbnailData());
         Point isize(size); // round to ints
-        generate_thumbnail(thumbnails.back(), isize.x(), isize.y(), params, camera_type);
+        generate_thumbnail(thumbnails.back(), isize.x(), isize.y(), params, camera_type,
+                           params.top_view ? Camera::ViewAngleType::Top_Plate : Camera::ViewAngleType::Iso);
         if (!thumbnails.back().is_valid())
             thumbnails.pop_back();
     }

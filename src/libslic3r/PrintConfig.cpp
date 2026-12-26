@@ -9946,7 +9946,8 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("thumbnails", coString);
     def->label = L("G-code thumbnails");
-    def->tooltip = L("Picture sizes to be stored into a .gcode and .sl1 / .sl1s files, in the following format: \"XxY, XxY, ...\"");
+    def->tooltip = L("Picture sizes to be stored into a .gcode and .sl1 / .sl1s files, in the following format: \"XxY, XxY, ...\". "
+                     "In G-code, add /top after the format, for example \"512x512/PNG/top\", to show the whole plate seen from above instead.");
     def->mode = comAdvanced;
     def->gui_type = ConfigOptionDef::GUIType::one_string;
     def->set_default_value(new ConfigOptionString("48x48/PNG,300x300/PNG"));
@@ -11377,10 +11378,9 @@ void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)
         }
 
         if (!thumbnails_list.empty()) {
-            const auto& extentions = ConfigOptionEnum<GCodeThumbnailsFormat>::get_enum_names();
             thumbnails_str.clear();
-            for (const auto& [ext, size] : thumbnails_list)
-                thumbnails_str += Slic3r::format("%1%x%2%/%3%, ", size.x(), size.y(), extentions[int(ext)]);
+            for (const auto& thumbnail : thumbnails_list)
+                thumbnails_str += GCodeThumbnails::to_config_string(thumbnail) + ", ";
             thumbnails_str.resize(thumbnails_str.length() - 2);
 
             config.set_key_value("thumbnails", new ConfigOptionString(thumbnails_str));

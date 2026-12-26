@@ -40,7 +40,20 @@ std::unique_ptr<CompressedImageBuffer> compress_thumbnail(const ThumbnailData &d
 std::string get_error_string(const ThumbnailErrors& errors);
 
 
-typedef std::vector<std::pair<GCodeThumbnailsFormat, Vec2d>> GCodeThumbnailDefinitionsList;
+// One entry of the "thumbnails" option, written as "XxY/EXT" or "XxY/EXT/top".
+struct ThumbnailDefinition
+{
+    GCodeThumbnailsFormat format;
+    Vec2d                 size;
+    // "/top": straight-down view of the whole plate, for screens that draw the objects to skip over the picture.
+    bool                  top_view{false};
+
+    bool operator==(const ThumbnailDefinition &rhs) const { return format == rhs.format && size == rhs.size && top_view == rhs.top_view; }
+};
+
+typedef std::vector<ThumbnailDefinition> GCodeThumbnailDefinitionsList;
+// The entry as it is stored in the config.
+std::string to_config_string(const ThumbnailDefinition &thumbnail);
 std::pair<GCodeThumbnailDefinitionsList, ThumbnailErrors> make_and_check_thumbnail_list(const std::string& thumbnails_string, const std::string_view def_ext = "PNG");
 std::pair<GCodeThumbnailDefinitionsList, ThumbnailErrors> make_and_check_thumbnail_list(const ConfigBase &config);
 
@@ -48,7 +61,7 @@ std::pair<GCodeThumbnailDefinitionsList, ThumbnailErrors> make_and_check_thumbna
 template<typename WriteToOutput, typename ThrowIfCanceledCallback>
 inline void export_thumbnails_to_file(ThumbnailsGeneratorCallback&                                thumbnail_cb,
                                       int                                                         plate_id,
-                                      const std::vector<std::pair<GCodeThumbnailsFormat, Vec2d>>& thumbnails_list,
+                                      const GCodeThumbnailDefinitionsList&                        thumbnails_list,
                                       WriteToOutput                                               output,
                                       ThrowIfCanceledCallback                                     throw_if_canceled)
 {
@@ -57,9 +70,9 @@ inline void export_thumbnails_to_file(ThumbnailsGeneratorCallback&              
         return;
     short i = 0;
     bool first_ColPic = true;
-    for (const auto& [format, size] : thumbnails_list) {
+    for (const auto& [format, size, top_view] : thumbnails_list) {
         static constexpr const size_t max_row_length = 78;
-        ThumbnailsList                thumbnails     = thumbnail_cb(ThumbnailsParams{{size}, true, true, true, true, plate_id});
+        ThumbnailsList                thumbnails     = thumbnail_cb(ThumbnailsParams{{size}, true, true, true, true, plate_id, true, top_view});
         for (const ThumbnailData &data : thumbnails) {
             if (data.is_valid()) {
                 auto compressed = compress_thumbnail(data, format);

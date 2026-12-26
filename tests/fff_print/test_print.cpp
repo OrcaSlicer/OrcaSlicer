@@ -50,6 +50,7 @@
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
 #include "libslic3r/Utils.hpp"
@@ -4530,4 +4531,25 @@ TEST_CASE("Changing overhang metadata invalidates only G-code export", "[Print][
     CHECK(print.is_step_done(psSkirtBrim));
     CHECK(print.objects().front()->is_step_done(posSlice));
     CHECK(print.objects().front()->is_step_done(posPerimeters));
+}
+
+TEST_CASE("Only G-code thumbnails marked /top are requested as a view from above", "[Print][Thumbnails]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "thumbnails", "230x110/PNG, 512x512/PNG/top" } });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    print.set_status_silent();
+    print.process();
+
+    std::vector<std::pair<int, bool>> requests;
+    ScopedTemporaryFile temp(".gcode");
+    print.export_gcode(temp.string(), nullptr, [&requests](const ThumbnailsParams &params) {
+        for (const Vec2d &size : params.sizes)
+            requests.emplace_back(int(size.x()), params.top_view);
+        return ThumbnailsList{};
+    });
+
+    CHECK(requests == std::vector<std::pair<int, bool>>{ { 230, false }, { 512, true } });
 }

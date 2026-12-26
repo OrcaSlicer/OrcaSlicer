@@ -13,6 +13,7 @@
 #include "libslic3r/PrintConfigConstants.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/GCode/Thumbnails.hpp"
 
 #include "test_utils.hpp"
 
@@ -2368,4 +2369,21 @@ TEST_CASE("resize_flush_volumes_matrix keeps the pairs and nozzles the old layou
         resize_flush_volumes_matrix(config, 2, 1);
         CHECK(matrix() == std::vector<double>{ 0, 123, 456, 0 });
     }
+}
+
+TEST_CASE("The /top suffix of a G-code thumbnail survives parsing and config normalisation", "[Config][Thumbnails]")
+{
+    const auto [thumbnails, errors] = GCodeThumbnails::make_and_check_thumbnail_list("230x110/PNG, 512x512/PNG/TOP, 64x64/PNG/plate, 32x32");
+    CHECK(errors == ThumbnailErrors());
+    REQUIRE(thumbnails.size() == 4);
+    CHECK_FALSE(thumbnails[0].top_view);
+    CHECK(thumbnails[1].top_view);
+    // Any other suffix is ignored, as before.
+    CHECK_FALSE(thumbnails[2].top_view);
+    CHECK_FALSE(thumbnails[3].top_view);
+
+    DynamicPrintConfig config;
+    config.set_key_value("thumbnails", new ConfigOptionString("230x110/PNG, 512x512/PNG/TOP, 64x64/PNG/plate"));
+    config.handle_legacy_composite();
+    CHECK(config.opt_string("thumbnails") == "230x110/PNG, 512x512/PNG/top, 64x64/PNG");
 }
