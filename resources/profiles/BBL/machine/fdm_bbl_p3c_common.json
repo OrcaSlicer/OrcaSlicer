@@ -23,6 +23,7 @@
 	"enable_long_retraction_when_cut": "2",
 	"enable_pre_heating": "0",
 	"fan_direction": "left",
+	"sync_auxiliary_fan_to_second_fan": "1",
 	"extruder_max_nozzle_count": [
 		"7"
 	],
