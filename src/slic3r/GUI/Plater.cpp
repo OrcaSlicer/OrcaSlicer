@@ -7983,9 +7983,9 @@ struct Plater::priv
         // Restart for G-code (or SLA zip) export or upload.
         UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT = 16,
     };
-    // returns bit mask of UpdateBackgroundProcessReturnState
     // The settings the selected plate is sliced with, its own ones applied by BackgroundSlicingProcess::apply().
     DynamicPrintConfig plate_print_config();
+    // returns bit mask of UpdateBackgroundProcessReturnState
     unsigned int update_background_process(bool force_validation = false, bool postpone_error_messages = false, bool switch_print = true);
     // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
     bool restart_background_process(unsigned int state);
