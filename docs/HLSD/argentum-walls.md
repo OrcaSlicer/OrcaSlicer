@@ -87,6 +87,12 @@ make a difference. The outer walls of a part with no room for others fill it in 
   point. An end wider at its base than two walls of the minimum width is no tip but a stub, which gets its line however
   short it is. The line starts one width from the corner of the centerline, as the round outer wall does not reach
   further. The gaps that inner walls leave in their corners are too thin for a line.
+- **Short lines beside a small loop.** Where a neck too thin for two walls joins a small body to the rest of the part, its
+  line is short and lies between two loops. It prints together with the loop beside it, which opens there. With a line on
+  both sides the loop becomes two walls: one runs out through both necks, the other closes the body. So the necks stay
+  filled without a travel move for each line. This goes for lines of up to three spacings, and up to two for each loop,
+  at least three spacings apart. A loop longer than fifty spacings, about 19 mm with a 0.4 mm nozzle, stays closed, as
+  its seam would move to the neck.
 - **Two nozzle sizes.** When the inner walls have a larger nozzle, there are thicknesses that the widest outer walls
   cannot fill and that have no room for inner walls yet. There the outer walls leave a strip as wide as one line of the
   inner nozzle, which prints it as gap infill. A narrower strip would stay open. Where that line would be short, as at a

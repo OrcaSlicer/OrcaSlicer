@@ -1566,6 +1566,124 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
     }
 }
 
+// Prints the short lines next to a small loop together with it, as each would need a travel move of its own. The loop opens where they are,
+// and becomes two walls with a line on both of its sides.
+void join_short_lines(VariableWidthLines &lines, const ArgentumWallsParams::Width &width)
+{
+    // Where a line goes on along a loop: after which junction, and how far along it.
+    struct Place
+    {
+        size_t            loop;
+        double            distance, at;
+        size_t            before;
+        ExtrusionJunction junction;
+        bool              from_back;
+    };
+    const double max_line = 3. * width.nominal, max_loop = 50. * width.nominal;
+    std::vector<double> loop_lengths(lines.size(), 0.);
+    for (size_t i = 0; i < lines.size(); ++i)
+        if (lines[i].is_closed)
+            if (const double length = double(lines[i].getLength()); length < max_loop)
+                loop_lengths[i] = length;
+    const auto nearest = [&lines](size_t loop, const Point &point, bool from_back) {
+        const std::vector<ExtrusionJunction> &junctions = lines[loop].junctions;
+        Place  out{ loop, std::numeric_limits<double>::max(), 0., 0, junctions.front(), from_back };
+        double at = 0.;
+        for (size_t i = 0; i + 1 < junctions.size(); ++i) {
+            const Vec2d  side   = (junctions[i + 1].p - junctions[i].p).cast<double>(), to = (point - junctions[i].p).cast<double>();
+            const double length = side.norm(), t = length > 0. ? std::clamp(to.dot(side) / (length * length), 0., 1.) : 0.;
+            if (const double distance = (to - side * t).norm(); distance < out.distance) {
+                out.distance   = distance;
+                out.at         = at + t * length;
+                out.before     = i;
+                out.junction.p = junctions[i].p + (side * t).cast<coord_t>();
+                out.junction.w = junctions[i].w + coord_t(t * double(junctions[i + 1].w - junctions[i].w));
+            }
+            at += length;
+        }
+        return out;
+    };
+
+    std::vector<std::pair<size_t, std::vector<Place>>> found;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].is_closed || double(lines[i].getLength()) > max_line)
+            continue;
+        std::vector<Place> places;
+        for (size_t loop = 0; loop < lines.size(); ++loop)
+            if (loop_lengths[loop] > 0.) {
+                const Place front = nearest(loop, lines[i].junctions.front().p, false), back = nearest(loop, lines[i].junctions.back().p, true);
+                if (const Place &place = back.distance < front.distance ? back : front; place.distance < width.nominal)
+                    places.push_back(place);
+            }
+        if (! places.empty())
+            found.emplace_back(i, std::move(places));
+    }
+    // A line between two loops leaves the place to those that have one loop only.
+    std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.second.size() < b.second.size(); });
+    std::map<size_t, std::vector<std::pair<size_t, Place>>> joined;
+    for (const auto &[line, places] : found) {
+        const Place *best = nullptr;
+        size_t       used = 2;
+        for (const Place &place : places) {
+            const auto it = joined.find(place.loop);
+            if (it != joined.end())
+                // No short piece of the loop between both lines.
+                if (const double apart = std::abs(it->second.front().second.at - place.at); std::min(apart, loop_lengths[place.loop] - apart) < max_line)
+                    continue;
+            const size_t count = it == joined.end() ? 0 : it->second.size();
+            if (count < used || (count < 2 && count == used && place.distance < best->distance)) {
+                best = &place;
+                used = count;
+            }
+        }
+        if (best != nullptr)
+            joined[best->loop].emplace_back(line, *best);
+    }
+
+    for (auto &[loop, ends] : joined) {
+        std::sort(ends.begin(), ends.end(), [](const auto &a, const auto &b) { return a.second.at < b.second.at; });
+        // A line up to its place on the loop.
+        const auto line_to = [&lines](const std::pair<size_t, Place> &end) {
+            std::vector<ExtrusionJunction> out = std::move(lines[end.first].junctions);
+            if (! end.second.from_back)
+                std::reverse(out.begin(), out.end());
+            // One that runs there and back has its plastic from the loop now.
+            if (out.front().p == out.back().p)
+                out.erase(out.begin() + 1, out.end());
+            for (ExtrusionJunction &junction : out)
+                junction.perimeter_index = end.second.junction.perimeter_index;
+            out.push_back(end.second.junction);
+            return out;
+        };
+        const std::vector<ExtrusionJunction> around = std::move(lines[loop].junctions);
+        const auto along = [&around](std::vector<ExtrusionJunction> &out, const Place &from, const Place &to) {
+            // The last junction is where the first is, but may have another width.
+            const size_t n = around.size() - 1, count = to.at > from.at ? to.before - from.before : to.before + n - from.before;
+            for (size_t k = from.before + 1; k <= from.before + count; ++k) {
+                if (k == n && around.back().w != around.front().w)
+                    out.push_back(around.back());
+                out.push_back(around[k % n]);
+            }
+            out.push_back(to.junction);
+        };
+        lines[loop].is_closed = false;
+        std::vector<ExtrusionJunction> &wall = lines[loop].junctions;
+        wall = line_to(ends.front());
+        along(wall, ends.front().second, ends.back().second);
+        if (ends.size() > 1) {
+            std::vector<ExtrusionJunction> last = line_to(ends.back());
+            wall.insert(wall.end(), last.rbegin() + 1, last.rend());
+            ExtrusionLine &other = lines[ends.back().first];
+            other.is_odd         = false;
+            other.junctions      = { ends.back().second.junction };
+            along(other.junctions, ends.back().second, ends.front().second);
+            separate_steps(other.junctions);
+        }
+        separate_steps(wall);
+    }
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.junctions.empty(); }), lines.end());
+}
+
 // What a closed wall leaves open at its corners sharper than a right angle, as its line is round there and the areas are not.
 void append_open_tips(const ExtrusionLine &wall, Polygons &out)
 {
@@ -1736,9 +1854,10 @@ ArgentumWalls generate_walls(const ExPolygons &outline, const ArgentumWallsParam
             }
         }
         ExPolygons gaps = diff_ex(areas, covered);
-        if (outer)
+        if (outer) {
             append_thin_walls(gaps, areas, covered, params, lines);
-        else
+            join_short_lines(lines, width);
+        } else
             append(out.gaps, std::move(gaps));
         // Walls that meet leave slivers between them.
         const float sliver = 0.05f * float(width.nominal);

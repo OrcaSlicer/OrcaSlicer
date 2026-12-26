@@ -570,6 +570,71 @@ TEST_CASE("Argentum outer walls stay nominal where a sharp tip gets wide enough 
     CHECK(checked < 4);
 }
 
+// Two blocks joined by a small body between two necks that have room for one line only.
+TEST_CASE("Argentum prints the short lines at the ends of a small loop together with it", "[ArgentumWalls]")
+{
+    const double neck  = GENERATE(0.8, 1.0);
+    const double block = 10.;
+    const bool   both  = GENERATE(true, false);
+    CAPTURE(neck, both);
+    Polygons shape = { box(-3., -0.6, 3., 0.6), box(-3. - neck, -0.17, 0., 0.17), box(-3. - neck - block, -5., -3. - neck, 5.) };
+    if (both)
+        append(shape, Polygons{ box(0., -0.17, 3. + neck, 0.17), box(3. + neck, -5., 3. + neck + block, 5.) });
+    const ExPolygons outline = union_ex(shape);
+    REQUIRE(outline.size() == 1);
+    ArgentumWallsParams params = default_params();
+    params.wall_count  = 1;
+    params.later_walls = 2;
+    const ArgentumWalls walls = generate_argentum_walls(outline, params);
+    size_t closed = 0, open = 0;
+    double min_x = 0., max_x = 0.;
+    for_each_wall(walls, [&](const Arachne::ExtrusionLine &line) {
+        if (line.is_closed) {
+            // The walls of the blocks are too long to open.
+            CHECK(unscaled(double(line.getLength())) > 30.);
+            ++closed;
+            return;
+        }
+        ++open;
+        CHECK(unscaled(double(line.getLength())) > 5.);
+        for (const Arachne::ExtrusionJunction &junction : line.junctions) {
+            min_x = std::min(min_x, unscaled(junction.p.x()));
+            max_x = std::max(max_x, unscaled(junction.p.x()));
+        }
+    });
+    CHECK(closed == (both ? 2 : 1));
+    CHECK(open == (both ? 2 : 1));
+    // The lines still reach through the necks.
+    CHECK(min_x < -3. - 0.5 * neck);
+    CHECK((max_x > 3. + 0.5 * neck) == both);
+}
+
+// A stem with wider walls than its foot, which a neck joins to a block.
+TEST_CASE("Argentum keeps the widths of a small loop that opens for a short line", "[ArgentumWalls]")
+{
+    const double foot = GENERATE(0.9, 1.);
+    CAPTURE(foot);
+    const ExPolygons outline = union_ex(Polygons{ box(-0.6, -0.1, 0.6, 6.), box(-1.5, -foot, 1.5, 0.), box(-2.4, -0.5 * foot - 0.17, 0., -0.5 * foot + 0.17), box(-12.4, -5., -2.4, 5.) });
+    REQUIRE(outline.size() == 1);
+    ArgentumWallsParams params = default_params();
+    params.wall_count  = 1;
+    params.later_walls = 2;
+    size_t open = 0;
+    for_each_wall(generate_argentum_walls(outline, params), [&](const Arachne::ExtrusionLine &line) {
+        if (line.is_closed)
+            return;
+        ++open;
+        CHECK(unscaled(double(line.getLength())) > 10.);
+        // The width changes at the corners only.
+        for (size_t i = 1; i < line.junctions.size(); ++i) {
+            const Arachne::ExtrusionJunction &a = line.junctions[i - 1], &b = line.junctions[i];
+            if (unscaled((b.p - a.p).cast<double>().norm()) > 1.)
+                CHECK(std::abs(unscaled(a.w) - unscaled(b.w)) < 0.01);
+        }
+    });
+    CHECK(open == 1);
+}
+
 // The pupil of a relief, 1.2mm wide with a concave side and a sharp corner across from it. Few points of that side see only the blunt end of the corner.
 TEST_CASE("Argentum gives a small part with a sharp corner across from its longest side one even loop", "[ArgentumWalls]")
 {
