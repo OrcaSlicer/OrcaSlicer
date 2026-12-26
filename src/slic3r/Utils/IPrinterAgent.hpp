@@ -2,6 +2,7 @@
 #define __I_PRINTER_AGENT_HPP__
 
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
 // why: these extend the BAMBU_NETWORK_* return space rather than opening a new one - the value
 // flows through the same int domain callers already compare against BAMBU_NETWORK_SUCCESS.
 // They live here and not in bambu_networking.hpp because that file is a vendor header replaced
@@ -109,6 +110,30 @@ enum class CameraStreamMode {
     http_snapshot // HTTP endpoint returning one image per request
 };
 
+// How a camera is mounted: its picture is turned clockwise by rotation degrees (0, 90, 180 or 270), then mirrored, as
+// Moonraker's webcam settings and the web frontends have it
+struct CameraOrientation {
+    int  rotation        = 0;
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+
+    bool is_identity() const { return rotation == 0 && !flip_horizontal && !flip_vertical; }
+    bool operator==(const CameraOrientation& other) const
+    {
+        return rotation == other.rotation && flip_horizontal == other.flip_horizontal && flip_vertical == other.flip_vertical;
+    }
+    bool operator!=(const CameraOrientation& other) const { return !(*this == other); }
+};
+
+// One of a printer's cameras, as an agent with several lists them
+struct CameraInfo {
+    std::string       name; // shown in the camera picker; empty for the picker to number it
+    std::string       uid;  // stable across connections, to remember the user's choice, and never shown
+    CameraStreamMode  mode = CameraStreamMode::none;
+    std::string       url;
+    CameraOrientation orientation;
+};
+
 /**
  * IPrinterAgent - Interface for printer operations.
  *
@@ -155,6 +180,11 @@ public:
     // publish funnel turns into a dialog.
     virtual int command_ams_refresh_rfid(std::string, int, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    /**
+     * Whether the printer can re-read one slot through command_ams_refresh_rfid(). The device page
+     * draws no refresh button on the slots of a printer that cannot.
+     */
+    virtual bool supports_ams_slot_refresh() const { return true; }
     virtual int command_ams_calibrate(std::string, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_ams_select_tray(std::string, std::string, int, bool)
@@ -523,6 +553,14 @@ public:
     virtual bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) { return false; }
 
     /**
+     * Get the printer's material units and the tool each of their lanes feeds, in OPCP's shape, as last reported.
+     * A lane whose tool the printer did not report has -1 in lane_feeds.
+     *
+     * @return Empty when the printer does not report them.
+     */
+    virtual std::vector<MachineTopology::MaterialUnit> material_units() const { return {}; }
+
+    /**
      * Translate one filament id across the printer boundary.
      *
      * Orca content-addresses every system filament; a printer, its AMS and its vendor cloud
@@ -537,6 +575,21 @@ public:
      * Only meaningful when get_camera_stream_mode() returns an HTTP, HTTPS, or RTSP mode.
      */
     virtual std::string get_camera_url() const { return {}; }
+
+    /**
+     * Get how the camera of get_camera_url() is mounted, so its picture is shown the right way up.
+     */
+    virtual CameraOrientation get_camera_orientation() const { return {}; }
+
+    /**
+     * Get every camera of the connected printer, for a printer with several. get_camera_stream_mode(), get_camera_url()
+     * and get_camera_orientation() describe the selected one. The default lists none, so no camera picker is shown.
+     */
+    virtual std::vector<CameraInfo> get_cameras() const { return {}; }
+    // The index in get_cameras() of the camera the other camera getters describe
+    virtual int get_selected_camera_index() const { return 0; }
+    // Selects the camera at index of get_cameras(); returns whether the selection changed
+    virtual bool select_camera(int /*index*/) { return false; }
 
     /**
      * Get the web interface URL of the printer with the given device id, for opening its own page.

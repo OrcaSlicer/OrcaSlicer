@@ -14,3 +14,10 @@ TEST_CASE("A machine built from the Bambu flag reports that family", "[Machine]"
     CHECK(Machine::from_bambu_flag(true) == Machine::from_bambu_flag(true));
     CHECK(Machine::from_bambu_flag(true) != Machine{});
 }
+
+TEST_CASE("Only a Bambu machine groups filaments onto its nozzles", "[Machine]")
+{
+    CHECK(Machine::from_bambu_flag(true).groups_filaments_onto_nozzles());
+    CHECK_FALSE(Machine::from_bambu_flag(false).groups_filaments_onto_nozzles());
+    CHECK_FALSE(Machine{}.groups_filaments_onto_nozzles());
+}

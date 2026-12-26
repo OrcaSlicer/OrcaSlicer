@@ -265,6 +265,8 @@ const std::map<std::string, ParameterClass>& classes_by_name()
         {"filament_slot", slots}, {"slot", slots}, {"filament", slots}, {"components", slots},
         {"merge_into", slots}, {"prime_volume_mode", slots},
         {"layer", layers}, {"layer_range", layers}, {"layer_z", layers},
+        // The moves slider's position, whose range app_state's preview gives.
+        {"moves", source({"app_state"})},
         // Presets, printer models and plugins.
         {"preset", presets}, {"printer", presets}, {"names", presets}, {"vendor", presets}, {"filament_type", presets},
         {"model", source({"printer_list_models"})}, {"nozzles", source({"printer_list_models"})},

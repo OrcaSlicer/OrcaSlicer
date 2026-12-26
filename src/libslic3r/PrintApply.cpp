@@ -9,6 +9,7 @@
 #include "Print.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
+#include "MachineTopology.hpp"
 #include "Slicing.hpp"
 #include "libslic3r.h"
 #include "PrintConfig.hpp"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
 #include <cassert>
@@ -1436,6 +1438,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             if (auto* map_opt = new_full_config.option<ConfigOptionInts>(key); map_opt && map_opt->values.size() > diameter_opt->values.size())
                 map_opt->values.resize(diameter_opt->values.size());
 
+    // A printer whose lanes each feed a fixed toolhead prints with that wiring as its plan.
+    apply_lane_feeds(new_full_config);
+
     // A value outside [1, nozzle count] means nozzle 1. Normalize it here so the slicing engine
     // (Extruder::extruder_id(), the machine envelope, the variant expansion and the snapshot below)
     // only sees in-range values. This works on this print's copy of the config; readers of the
@@ -1616,7 +1621,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
             if (old_filament_map.size() == new_filament_map.size())
             {
-                bool same_map = true;
+                // New lanes change the topology in this apply(), so the map must change with it.
+                bool same_map = print_diff_set.find("lane_feeds") == print_diff_set.end();
                 for (size_t index = 0; index < old_filament_map.size(); index++)
                 {
                     if ((old_filament_map[index] == new_filament_map[index])
@@ -1700,13 +1706,29 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Grab the lock for the Print / PrintObject milestones.
 	std::scoped_lock<std::mutex> lock(this->state_mutex());
 
-    // The device-owned AMS inventory and filament switcher state feed filament grouping, so a change
-    // to either invalidates the grouping steps.
-    bool device_state_changed = std::find(full_config_diff.begin(), full_config_diff.end(), "has_filament_switcher") != full_config_diff.end();
+    // The device-owned AMS inventory, the filaments loaded at each rack hotend, reported capabilities and the keys the
+    // static PrintConfig lacks feed filament grouping, so a change to any of them invalidates the grouping steps.
+    bool device_state_changed = false;
+    for (const char *key : {"has_filament_switcher", "default_nozzle_volume_type", "ams_nozzle_idx"})
+        device_state_changed |= std::find(full_config_diff.begin(), full_config_diff.end(), key) != full_config_diff.end();
     if (m_extruder_filament_info_pending) {
         device_state_changed |= FilamentGroupUtils::machine_filaments_changed(m_extruder_filament_info, m_pending_extruder_filament_info);
         m_extruder_filament_info = std::move(m_pending_extruder_filament_info);
         m_extruder_filament_info_pending = false;
+    }
+    if (m_nozzle_loaded_filament_info_pending) {
+        device_state_changed |= !(m_nozzle_loaded_filament_info == m_pending_nozzle_loaded_filament_info);
+        m_nozzle_loaded_filament_info         = std::move(m_pending_nozzle_loaded_filament_info);
+        m_nozzle_loaded_filament_info_pending = false;
+    }
+    if (m_reported_capabilities_pending) {
+        if (!(m_reported_capabilities == m_pending_reported_capabilities)) {
+            device_state_changed = true;
+            m_reported_capabilities = std::move(m_pending_reported_capabilities);
+            m_reports_capabilities  = m_reported_capabilities.has_value();
+            m_takes_filament_mapping = m_reported_capabilities && m_reported_capabilities->takes_filament_mapping;
+        }
+        m_reported_capabilities_pending = false;
     }
     if (device_state_changed) {
         // Both steps are attempted on purpose, and the status escalates only when one was actually
@@ -1767,6 +1789,21 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         m_config.apply_only(new_full_config, print_diff, true);
         m_config.apply(filament_overrides);
     }
+
+    // Slicing reads the hardware from the topology, so it is built from the config apply has just installed. A slice
+    // that nothing here invalidated may still be reading the old one, so a changed topology is swapped in whole.
+    auto topology = std::make_shared<const MachineTopology>(
+        describe_topology(m_config, m_full_print_config, m_reported_capabilities ? &*m_reported_capabilities : nullptr));
+    if (!(*topology == *this->topology()))
+        std::atomic_store(&m_topology, std::shared_ptr<const MachineTopology>(std::move(topology)));
+
+    // Whether filament_map assigns the tools decides which nozzle prints a filament, so an object that has started
+    // slicing is sliced again when that answer changes.
+    if (this->filament_map_assigns_tools() != m_map_assigns_tools_sliced.load())
+        for (PrintObject *object : m_objects)
+            // Reads the step states unguarded, since apply() holds the state mutex.
+            if (object->is_step_started_unguarded(posSlice) || object->is_step_done_unguarded(posSlice))
+                update_apply_status(object->invalidate_all_steps());
 
     ModelObjectStatusDB model_object_status_db;
 
@@ -2127,10 +2164,12 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
         }
 
-        // Belt printer: when any object's instances shifted, re-slice every object.
-        // The global Z offset follows each object's position along the belt, and the
+        const bool plate_shifted = m_applied_origin != m_origin;
+        m_applied_origin = m_origin;
+        // Belt printer: when any object's instances or the plate shifted, re-slice every object.
+        // The global Z offset follows each object's position on the plate, and the
         // belt brims are clipped against the other objects.
-        if (belt_instances_shifted && m_config.belt_printer.value) {
+        if ((belt_instances_shifted || plate_shifted) && m_config.belt_printer.value) {
             for (PrintObject *object : m_objects)
                 update_apply_status(object->invalidate_step(posSlice));
         }

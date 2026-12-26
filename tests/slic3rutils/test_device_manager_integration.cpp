@@ -666,6 +666,10 @@ TEST_CASE("The printer's status is read from the machine, publishes nothing and 
     CHECK(reply.dump().find("SERIAL-0123") == std::string::npos);
     CHECK(p.agent->published_message.is_null());
 
+    // A time left the printer does not know yet (-1 minute, shown as N/A) is null, not a negative time
+    p.printer.mc_left_time = -60;
+    CHECK(GUI::Mcp::printer_status_reply(GUI::Ops::printer_status(&p.printer)).at("remaining_seconds").is_null());
+
     // A model the tab names without a bundle.
     p.printer.printer_type = "orcasonar";
     CHECK(GUI::Ops::printer_model_name(p.printer, nullptr) == "OrcaSonar Printer");

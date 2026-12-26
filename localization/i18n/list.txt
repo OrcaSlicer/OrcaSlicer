@@ -256,6 +256,7 @@ src/slic3r/Utils/Process.cpp
 src/libslic3r/GCode.cpp
 src/libslic3r/GCodeWriter.cpp
 src/libslic3r/GCode/ToolOrdering.cpp
+src/libslic3r/FilamentGroup.cpp
 src/libslic3r/GCode/SeamPlacer.cpp
 src/libslic3r/GCode/GCodeStatistics.cpp
 src/libslic3r/ExtrusionEntity.cpp
@@ -415,6 +416,8 @@ src/slic3r/GUI/PrinterWebView.cpp
 src/slic3r/GUI/Project.cpp
 src/slic3r/GUI/PublishSettingsDialog.hpp
 src/slic3r/GUI/PurgeModeDialog.cpp
+src/slic3r/GUI/LaneFeedsDialog.cpp
+src/slic3r/GUI/LaneFeedsModel.cpp
 src/slic3r/GUI/TerminalDialog.cpp
 src/slic3r/GUI/TextureImportDialog.cpp
 src/slic3r/GUI/TextureLibrary.cpp

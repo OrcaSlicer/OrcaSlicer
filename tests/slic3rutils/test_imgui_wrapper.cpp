@@ -26,6 +26,7 @@
 #include "slic3r/GUI/KeyChord.hpp"
 #include "test_utils.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -522,6 +523,67 @@ TEST_CASE("a named toggle reports whether it is on", "[ImGuiWrapper]")
     REQUIRE(brush.size() == 1);
     CHECK((brush[0].flags & ImGuiItemStatusFlags_Checkable) != 0);
     CHECK(((brush[0].flags & ImGuiItemStatusFlags_Checked) != 0) == on);
+}
+
+TEST_CASE("an item drawn disabled is recorded as disabled", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    f.frame([&] {
+        ImGui::Button("Enabled");
+        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+        ImGui::Button("Disabled");
+        ImGui::Dummy(ImVec2(20.f, 20.f));
+        f.imgui.record_named_item("Handle", "slider", ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        ImGui::PopItemFlag();
+    });
+    REQUIRE(f.labelled("Enabled").has_value());
+    REQUIRE(f.labelled("Disabled").has_value());
+    CHECK_FALSE(f.labelled("Enabled")->disabled);
+    CHECK(f.labelled("Disabled")->disabled);
+    REQUIRE(f.named("Handle").size() == 1);
+    CHECK(f.named("Handle")[0].disabled);
+}
+
+TEST_CASE("a control drawn without an ImGui item reports the value it shows", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    f.frame([&] {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(200.f, 20.f));
+        f.imgui.record_named_item("Moves", "slider", at, ImVec2(at.x + 200.f, at.y + 20.f), -1, "57");
+    });
+    const auto moves = f.named("Moves");
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].kind == "slider");
+    CHECK(moves[0].value == "57");
+    CHECK_THAT(moves[0].w, Catch::Matchers::WithinAbs(200., 0.01));
+}
+
+TEST_CASE("a named popup's items and text carry its name", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    const auto draw = [&] {
+        ImGui::Button("Open");
+        if (!ImGui::IsPopupOpen("Menu"))
+            ImGui::OpenPopup("Menu");
+        if (ImGui::BeginPopup("Menu")) {
+            f.imgui.name_window("Canvas menu");
+            ImGui::Text("Shown");
+            ImGui::MenuItem("Axes");
+            ImGui::EndPopup();
+        }
+    };
+    // A popup opened in one frame appears in the next.
+    f.frame(draw);
+    f.frame(draw);
+    REQUIRE(f.labelled("Axes").has_value());
+    CHECK(f.labelled("Axes")->window_name == "Canvas menu");
+    REQUIRE(f.labelled("Open").has_value());
+    CHECK(f.labelled("Open")->window_name.empty());
+    const auto texts = f.texts();
+    const auto shown = std::find_if(texts.begin(), texts.end(), [](const auto& t) { return t.text == "Shown"; });
+    REQUIRE(shown != texts.end());
+    CHECK(shown->window_name == "Canvas menu");
 }
 
 TEST_CASE("naming records nothing while recording is off", "[ImGuiWrapper]")

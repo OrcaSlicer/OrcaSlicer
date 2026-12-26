@@ -4301,6 +4301,32 @@ void organic_draw_branches(
             }
         }
 
+    if (!move_bounds.empty() && config.raft_layers.empty()) {
+        // A roof tip on the build plate may have no upper node to form a mesh with.
+        Polygons first_layer_tips;
+        for (const SupportElement &element : move_bounds.front()) {
+            if (!element.parents.empty() || !element.state.to_buildplate ||
+                !element.state.supports_roof || !element.state.result_on_layer_is_set())
+                continue;
+            const coord_t radius = support_element_radius(config, element);
+            if (radius <= 0)
+                continue;
+            Polygon tip = make_circle_num_segments(radius, SUPPORT_TREE_CIRCLE_RESOLUTION);
+            tip.translate(element.state.result_on_layer);
+            first_layer_tips.emplace_back(std::move(tip));
+        }
+        if (!first_layer_tips.empty()) {
+            first_layer_tips = diff_clipped(union_(first_layer_tips), volumes.getCollision(0, 0, true), ApplySafetyOffset::No);
+            first_layer_tips = intersection(first_layer_tips, volumes.m_bed_area);
+            if (!first_layer_tips.empty()) {
+                if (slices.empty())
+                    slices.emplace_back();
+                append(slices.front().polygons, std::move(first_layer_tips));
+                ++slices.front().num_branches;
+            }
+        }
+    }
+
     tbb::parallel_for(tbb::blocked_range<size_t>(0, std::min(move_bounds.size(), slices.size()), 1),
         [&print_object, &config, &slices, &bottom_contacts, &top_contacts, &intermediate_layers, &layer_storage, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
