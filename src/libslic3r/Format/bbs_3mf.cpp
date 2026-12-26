@@ -238,10 +238,6 @@ const std::string BBS_MODEL_CONFIG_RELS_FILE = "Metadata/_rels/model_settings.co
 const std::string SLICE_INFO_CONFIG_FILE = "Metadata/slice_info.config";
 const std::string FILAMENT_SEQUENCE_FILE = "Metadata/filament_sequence.json";
 const std::string BBS_LAYER_HEIGHTS_PROFILE_FILE = "Metadata/layer_heights_profile.txt";
-const std::string ORCA_CAD_RECIPE_FILE = "Metadata/orca_cad.bin";
-// Read-only: the recipe entry's pre-rename name. A reader that knows only the new one drops the
-// feature tree of every project written before the move, without a word. Never written.
-const std::string LEGACY_CAD_RECIPE_FILE = "Metadata/SnapOrca_cad.bin";
 const std::string LAYER_CONFIG_RANGES_FILE = "Metadata/layer_config_ranges.xml";
 const std::string BRIM_EAR_POINTS_FILE = "Metadata/brim_ear_points.txt";
 /*const std::string SLA_SUPPORT_POINTS_FILE = "Metadata/Slic3r_PE_sla_support_points.txt";
@@ -253,6 +249,44 @@ const std::string PROJECT_EMBEDDED_SLICE_PRESETS_FILE = "Metadata/process_settin
 const std::string PROJECT_EMBEDDED_FILAMENT_PRESETS_FILE = "Metadata/filament_settings_";
 const std::string PROJECT_EMBEDDED_PRINTER_PRESETS_FILE = "Metadata/machine_settings_";
 const std::string CUT_INFORMATION_FILE = "Metadata/cut_information.xml";
+
+// The Design tab's entries, one for each blob of ModelDesignBlobs.
+struct DesignEntry
+{
+    const char* name;
+    // Read-only: the entry's pre-rename name, or null. A reader that knows only the new one drops the feature tree of every project
+    // written before the move, without a word. Never written.
+    const char* legacy_name;
+    std::string Slic3r::ModelDesignBlobs::*blob;
+    mz_uint64   max_size;       // the size the archive claims is checked against this before it is allocated
+    bool        in_sliced;      // written into a sliced file (.gcode.3mf, SkipModel)
+    bool        in_published;   // written into a published file (MinimalPublished), which is for sharing
+};
+const DesignEntry DESIGN_ENTRIES[] = {
+    {"Metadata/orca_cad.bin", "Metadata/SnapOrca_cad.bin", &Slic3r::ModelDesignBlobs::cad_recipe, mz_uint64(1) << 30, true, true},
+    {"Metadata/orca_cad_chat.json", nullptr, &Slic3r::ModelDesignBlobs::cad_chat, mz_uint64(2) << 20, false, false},
+};
+
+// True when `name` is one of them; its blob is then in `model`, unless it is empty or too large.
+static bool extract_design_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, const std::string& name,
+                                 Slic3r::ModelDesignBlobs& model)
+{
+    for (const DesignEntry& entry : DESIGN_ENTRIES) {
+        const bool legacy = entry.legacy_name != nullptr && boost::algorithm::iequals(name, entry.legacy_name);
+        if (!legacy && !boost::algorithm::iequals(name, entry.name))
+            continue;
+        std::string& blob = model.*entry.blob;
+        if (stat.m_uncomp_size > entry.max_size) {
+            BOOST_LOG_TRIVIAL(error) << "3MF: " << name << " of " << stat.m_uncomp_size << " bytes exceeds the limit; not loaded";
+        } else if (stat.m_uncomp_size > 0 && !(legacy && !blob.empty())) {   // the current name wins whichever is listed first
+            std::string buf((size_t) stat.m_uncomp_size, '\0');
+            if (mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, buf.data(), buf.size(), 0))
+                blob = std::move(buf);
+        }
+        return true;
+    }
+    return false;
+}
 
 const unsigned int AUXILIARY_STR_LEN = 12;
 const unsigned int METADATA_STR_LEN = 9;
@@ -2077,21 +2111,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     // extract slic3r print config file
                     _extract_project_config_from_archive(archive, stat, config, config_substitutions, model);
                 }
-                else if (boost::algorithm::iequals(name, ORCA_CAD_RECIPE_FILE)
-                      || boost::algorithm::iequals(name, LEGACY_CAD_RECIPE_FILE)) {
-                    // Restore the editable CAD recipe (optional; absent in non-CAD projects).
-                    // The current name wins over the legacy one whichever the archive lists
-                    // first, and the size the archive claims is capped before it is allocated.
-                    constexpr mz_uint64 kMaxCadRecipe = mz_uint64(1) << 30;   // 1 GiB
-                    const bool legacy = boost::algorithm::iequals(name, LEGACY_CAD_RECIPE_FILE);
-                    if (stat.m_uncomp_size > kMaxCadRecipe) {
-                        BOOST_LOG_TRIVIAL(error) << "3MF: CAD recipe of " << stat.m_uncomp_size
-                                                 << " bytes exceeds the limit; not loaded";
-                    } else if (stat.m_uncomp_size > 0 && !(legacy && !model.cad_recipe.empty())) {
-                        std::string buf((size_t)stat.m_uncomp_size, '\0');
-                        if (mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, buf.data(), buf.size(), 0))
-                            model.cad_recipe = std::move(buf);
-                    }
+                else if (extract_design_entry(archive, stat, name, model)) {
+                    // the Design tab's data, restored into the model
                 }
                 else if (boost::algorithm::iequals(name, CUT_INFORMATION_FILE)) {
                     // extract object cut info
@@ -6367,7 +6388,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool _add_mesh_to_object_stream(std::function<bool(std::string &, bool)> const &flush, ObjectData const &object_data) const;
         bool _add_build_to_model_stream(std::stringstream& stream, const BuildItemsList& build_items) const;
         bool _add_layer_height_profile_file_to_archive(mz_zip_archive& archive, Model& model);
-        bool _add_cad_recipe_file_to_archive(mz_zip_archive& archive, Model& model);
+        bool _add_design_files_to_archive(mz_zip_archive& archive, const Model& model);
         bool _add_layer_config_ranges_file_to_archive(mz_zip_archive& archive, Model& model);
         bool _add_brim_ear_points_file_to_archive(mz_zip_archive& archive, Model& model);
         bool _add_sla_support_points_file_to_archive(mz_zip_archive& archive, Model& model);
@@ -6778,7 +6799,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return false;
             }
 
-            if (!_add_cad_recipe_file_to_archive(archive, model)) {
+            if (!_add_design_files_to_archive(archive, model)) {
                 close_zip_writer(&archive);
                 return false;
             }
@@ -8074,15 +8095,16 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         return true;
     }
 
-    bool _BBS_3MF_Exporter::_add_cad_recipe_file_to_archive(mz_zip_archive& archive, Model& model)
+    bool _BBS_3MF_Exporter::_add_design_files_to_archive(mz_zip_archive& archive, const Model& model)
     {
-        if (model.cad_recipe.empty())
-            return true;
-        if (!mz_zip_writer_add_mem(&archive, ORCA_CAD_RECIPE_FILE.c_str(),
-                (const void*)model.cad_recipe.data(), model.cad_recipe.length(),
-                MZ_DEFAULT_COMPRESSION)) {
-            add_error("Unable to add CAD recipe file to archive");
-            return false;
+        for (const DesignEntry& entry : DESIGN_ENTRIES) {
+            const std::string& blob = model.*entry.blob;
+            if (blob.empty() || (m_skip_model && !entry.in_sliced) || (m_minimal_published && !entry.in_published))
+                continue;
+            if (!mz_zip_writer_add_mem(&archive, entry.name, (const void*) blob.data(), blob.length(), MZ_DEFAULT_COMPRESSION)) {
+                add_error(std::string("Unable to add ") + entry.name + " to archive");
+                return false;
+            }
         }
         return true;
     }

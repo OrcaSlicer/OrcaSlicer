@@ -159,7 +159,7 @@ Model& Model::assign_copy(const Model &rhs)
     this->md_value = rhs.md_value;
     this->texture_mesh = rhs.texture_mesh;
 
-    this->cad_recipe = rhs.cad_recipe;
+    this->ModelDesignBlobs::operator=(rhs);
 
     return *this;
 }
@@ -205,7 +205,7 @@ Model& Model::assign_copy(Model &&rhs)
     rhs.model_info.reset();
     this->profile_info = rhs.profile_info;
     rhs.profile_info.reset();
-    this->cad_recipe = std::move(rhs.cad_recipe);
+    this->ModelDesignBlobs::operator=(std::move(rhs));
     return *this;
 }
 

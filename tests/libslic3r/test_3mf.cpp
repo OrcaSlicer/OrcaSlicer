@@ -3141,6 +3141,105 @@ TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round
     }
 }
 
+static const std::string CAD_CHAT_ENTRY = "Metadata/orca_cad_chat.json";
+
+// Entry names of the archive at `path`, sorted.
+static std::vector<std::string> entry_names(const std::string& path)
+{
+    std::vector<std::string> names;
+    rewrite_3mf_entries(path, [&](std::string& name, std::string&) {
+        names.push_back(name);
+        return false;
+    });
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+static void store_cube_project(const std::string& path, const std::string& chat, const std::string& recipe,
+                               SaveStrategy strategy = SaveStrategy::Zip64 | SaveStrategy::Silence)
+{
+    Model        model;
+    ModelObject* object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    model.cad_chat   = chat;
+    model.cad_recipe = recipe;
+    store_project(model, path, strategy);
+}
+
+TEST_CASE("The Assistant chat round-trips through the 3MF beside the CAD recipe", "[3mf][CadChat]")
+{
+    const std::string   chat = "{\"version\":1,\"lines\":[{\"kind\":\"user\",\"text\":\"a \xc3\xa8 < b & c\"}]}";
+    ScopedTemporaryFile file(".3mf");
+    store_cube_project(file.string(), chat, make_cad_recipe());
+
+    ScopedTemporaryDir backup("orca_chat_load");
+    Model              loaded;
+    REQUIRE(load_project(file.string(), loaded, backup));
+    CHECK(loaded.cad_chat == chat);
+    CHECK(loaded.cad_recipe == make_cad_recipe());
+    CHECK(loaded.objects.size() == 1);
+
+    // Model copies carry it, and a second generation of save and load keeps it.
+    Model copy = loaded;
+    CHECK(copy.cad_chat == chat);
+    Model moved = std::move(copy);
+    CHECK(moved.cad_chat == chat);
+    ScopedTemporaryFile again(".3mf");
+    store_project(loaded, again.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    ScopedTemporaryDir backup_again("orca_chat_again");
+    Model              reloaded;
+    REQUIRE(load_project(again.string(), reloaded, backup_again));
+    CHECK(reloaded.cad_chat == chat);
+}
+
+TEST_CASE("A project without a chat has the same entries as before, and a sliced or published file never carries one", "[3mf][CadChat]")
+{
+    const std::string   chat     = "{\"version\":1,\"lines\":[]}";
+    const SaveStrategy  strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    ScopedTemporaryFile without(".3mf"), with(".3mf"), sliced(".gcode.3mf"), published(".3mf");
+    store_cube_project(without.string(), "", make_cad_recipe());
+    store_cube_project(with.string(), chat, make_cad_recipe());
+    store_cube_project(sliced.string(), chat, make_cad_recipe(), strategy | SaveStrategy::SkipModel);
+    store_cube_project(published.string(), chat, make_cad_recipe(), strategy | SaveStrategy::MinimalPublished);
+
+    std::vector<std::string> expected = entry_names(without.string());
+    CHECK(std::count(expected.begin(), expected.end(), CAD_CHAT_ENTRY) == 0);
+    expected.push_back(CAD_CHAT_ENTRY);
+    std::sort(expected.begin(), expected.end());
+    CHECK(entry_names(with.string()) == expected);
+
+    for (const std::string& path : {sliced.string(), published.string()}) {
+        INFO(path);
+        const std::vector<std::string> names = entry_names(path);
+        CHECK(std::count(names.begin(), names.end(), CAD_CHAT_ENTRY) == 0);
+        CHECK(std::count(names.begin(), names.end(), CAD_RECIPE_ENTRY) == 1);   // the recipe goes into both
+    }
+
+    ScopedTemporaryDir backup("orca_chat_none");
+    Model              loaded;
+    REQUIRE(load_project(without.string(), loaded, backup));
+    CHECK(loaded.cad_chat.empty());
+}
+
+TEST_CASE("An oversized or empty chat entry is not loaded, and the project still opens", "[3mf][CadChat]")
+{
+    const size_t        size = GENERATE(size_t(0), size_t(2) * 1024 * 1024 + 1);
+    ScopedTemporaryFile file(".3mf");
+    store_cube_project(file.string(), "placeholder", "");
+    REQUIRE(rewrite_3mf_entries(file.string(), [size](std::string& name, std::string& data) {
+        if (name != CAD_CHAT_ENTRY) return false;
+        data.assign(size, 'x');
+        return true;
+    }));
+
+    ScopedTemporaryDir backup("orca_chat_big");
+    Model              loaded;
+    REQUIRE(load_project(file.string(), loaded, backup));
+    CHECK(loaded.cad_chat.empty());
+    CHECK(loaded.objects.size() == 1);
+}
+
 TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[3mf][Machine]")
 {
     const auto stored_object_name = [](const Machine &machine) {

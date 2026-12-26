@@ -1005,6 +1005,22 @@ if (SLIC3R_CAD)
     list(APPEND SLIC3R_GUI_SOURCES
         GUI/CAD/DesignPanel.cpp
         GUI/CAD/DesignPanel.hpp
+        GUI/CAD/LlmAgent.cpp
+        GUI/CAD/LlmAgent.hpp
+        GUI/CAD/LlmApi.cpp
+        GUI/CAD/LlmApi.hpp
+        GUI/CAD/LlmChat.cpp
+        GUI/CAD/LlmChat.hpp
+        GUI/CAD/LlmCli.cpp
+        GUI/CAD/LlmCli.hpp
+        GUI/CAD/LlmMcp.cpp
+        GUI/CAD/LlmMcp.hpp
+        GUI/CAD/LlmRender.cpp
+        GUI/CAD/LlmRender.hpp
+        GUI/CAD/LlmPanel.cpp
+        GUI/CAD/LlmPanel.hpp
+        GUI/CAD/LlmPrompt.hpp
+        GUI/CAD/LlmTurn.hpp
         GUI/CAD/DesignQuotes.cpp
         GUI/CAD/DesignQuotes.hpp
         GUI/CAD/DesignRowList.cpp

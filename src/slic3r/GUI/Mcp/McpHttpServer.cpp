@@ -120,7 +120,7 @@ std::string error_json(const std::string& message)
 
 } // namespace
 
-HttpCheck validate_request(const HttpRequestView& r, uint16_t port, const std::string& token, std::size_t max_body)
+HttpCheck validate_request(const HttpRequestView& r, uint16_t port, const std::string& token, std::size_t max_body, const std::string& assistant_token)
 {
     const std::string path = r.target.substr(0, r.target.find('?'));
     if (path != "/mcp")
@@ -136,15 +136,24 @@ HttpCheck validate_request(const HttpRequestView& r, uint16_t port, const std::s
         return {403, "Origin not allowed"};
 
     const std::string auth = trim(r.authorization);
-    if (auth.size() < 7 || lower(auth.substr(0, 7)) != "bearer " || !constant_time_equal(trim(auth.substr(7)), token))
+    if (auth.size() < 7 || lower(auth.substr(0, 7)) != "bearer ")
         return {401, "Missing or invalid bearer token"};
+    const std::string given = trim(auth.substr(7));
+    // Both are compared whatever the first says. An empty assistant token is no token.
+    const bool is_install   = constant_time_equal(given, token);
+    const bool is_assistant = !assistant_token.empty() && constant_time_equal(given, assistant_token);
+    if (!is_install && !is_assistant)
+        return {401, "Missing or invalid bearer token"};
+    const std::string scope = is_install ? std::string() : std::string(kAssistantScope);
 
     const std::string type = lower(trim(r.content_type.substr(0, r.content_type.find(';'))));
     if (type != "application/json")
         return {415, "Content-Type must be application/json"};
     if (r.body_size > max_body)
         return {413, "Request body too large"};
-    return {};
+    HttpCheck ok;
+    ok.scope = scope;
+    return ok;
 }
 
 // ---- implementation ---------------------------------------------------------------------------
@@ -154,6 +163,7 @@ struct McpHttpServer::Impl : std::enable_shared_from_this<McpHttpServer::Impl>
     struct Session;
 
     std::string token;
+    std::string assistant_token;
     Handler     handler;
     HttpLimits  limits;
 
@@ -172,7 +182,7 @@ struct McpHttpServer::Impl : std::enable_shared_from_this<McpHttpServer::Impl>
     int                     active_requests    = 0;
     bool                    accepting_requests = true;
 
-    Impl(std::string t, Handler h, HttpLimits l) : token(std::move(t)), handler(std::move(h)), limits(l) {}
+    Impl(std::string t, Handler h, HttpLimits l, std::string a) : token(std::move(t)), assistant_token(std::move(a)), handler(std::move(h)), limits(l) {}
 
     // Runs `job` on a new detached thread that keeps this object alive until it returns.
     void run_request(std::function<void()> job)
@@ -245,7 +255,7 @@ struct McpHttpServer::Impl::Session : std::enable_shared_from_this<McpHttpServer
         view.authorization = std::string(req[http::field::authorization]);
         view.body_size     = req.body().size();
 
-        const HttpCheck check = validate_request(view, server->bound_port, server->token, server->limits.max_body);
+        const HttpCheck check = validate_request(view, server->bound_port, server->token, server->limits.max_body, server->assistant_token);
         if (check.status != 0) {
             reply(check.status, error_json(check.message), req.keep_alive());
             return;
@@ -256,6 +266,7 @@ struct McpHttpServer::Impl::Session : std::enable_shared_from_this<McpHttpServer
         post.protocol_version = std::string(req["MCP-Protocol-Version"]);
         post.method_header    = std::string(req["Mcp-Method"]);
         post.name_header      = std::string(req["Mcp-Name"]);
+        post.scope            = check.scope;
         const bool keep_alive = req.keep_alive();
 
         // A handler can block for a tool's whole reply budget; nothing may time the socket out
@@ -343,8 +354,8 @@ void McpHttpServer::Impl::do_accept()
     });
 }
 
-McpHttpServer::McpHttpServer(std::string token, Handler handler, HttpLimits limits)
-    : m_impl(std::make_shared<Impl>(std::move(token), std::move(handler), limits))
+McpHttpServer::McpHttpServer(std::string token, Handler handler, HttpLimits limits, std::string assistant_token)
+    : m_impl(std::make_shared<Impl>(std::move(token), std::move(handler), limits, std::move(assistant_token)))
 {}
 
 McpHttpServer::~McpHttpServer() { stop(); }

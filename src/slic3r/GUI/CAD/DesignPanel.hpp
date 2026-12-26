@@ -57,6 +57,8 @@ class Button;
 class wxPanel;
 class ScalableButton;
 
+namespace Slic3r { namespace GUI { class LlmPanel; } }
+
 namespace Slic3r { namespace GUI {
 
 class DesignTextDialog;
@@ -101,6 +103,7 @@ public:
     void shutdown();            // app close / language switch, from MainFrame: save the window layout
     void reset_window_layout(); // View > Reset Window Layout, with Prepare's
     void clear_document();      // New Project / Open Project: drop the document with the project
+    void open_project_chat(const std::string& json);   // New / Open Project: the Assistant shows the project's chat
     // Rebuild off the UI thread (progress dialog only if it turns out to be slow), so a feature
     // op on a heavy imported solid does not freeze the window. Returns m_doc.recompute()'s result.
     // Push the document's recipe into the Model so ANY save path persists it (vjk5).
@@ -552,6 +555,7 @@ private:
     // Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) from the viewport. With a tool/dialog open it
     // cancels that (Esc-like); otherwise it undoes/redoes the committed feature history.
     void       do_undo_redo(bool redo);
+    void       toggle_assistant();   // show/hide the assistant chat pane
 public:
     // Edit > Undo / Redo while this tab is shown: the same route and the same gate as the keys
     // and the toolbar buttons.
@@ -809,6 +813,7 @@ private:
     // move to the other side, float, be resized and be collapsed, and the layout is kept between
     // sessions.
     AuiMgr   m_aui;
+    LlmPanel* m_llm_panel = nullptr;   // the assistant chat, an AUI pane (docked or floating), hidden until its button is pressed
     wxString m_default_layout;
     bool     m_sidebar_collapsed{false};
     bool     m_laid_out{false};   // the tab has been shown, so the panel has its size

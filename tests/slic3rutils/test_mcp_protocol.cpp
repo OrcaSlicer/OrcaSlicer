@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "automation/automation_test_utils.hpp"
+#include "mcp_test_utils.hpp"
 
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
@@ -10,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <set>
 #include <string>
 #include <vector>
@@ -79,5 +81,23 @@ TEST_CASE("the catalog the stdio bridge lists without the app holds every tool f
     CHECK(server_info().version == SLIC3R_VERSION);
     CHECK_FALSE(server_info().instructions.empty());
     // Clients cut the instructions off after 4096 characters.
+    CHECK(server_info().instructions.size() <= 4096);
+}
+
+TEST_CASE("the Design commands' index in tool_list tells every client to edit a Design part, not recreate it", "[Mcp]")
+{
+    const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
+    const auto           tool_list = catalog.lookup("tool_list");
+    REQUIRE(tool_list != nullptr);
+    const std::string text = tool_list->description;
+    const size_t      at   = text.find("Changing a Design part");
+    REQUIRE(at != std::string::npos);
+    const std::string rule = text.substr(at, text.find("edge id.", at) + 8 - at);
+    CHECK(rule.find("do not recreate") != std::string::npos);
+    for (const char* name : {"feature_describe", "design_set_variable", "feature_edit", "feature_set_expression", "sketch_edit", "sketch_finish", "design_new", "feature_delete"})
+        CHECK(rule.find(name) != std::string::npos);
+    // The instructions keep upstream's lines, which clients cut off after 4096 characters.
+    CHECK(server_info().instructions.find("`replay_export`") != std::string::npos);
+    CHECK(server_info().instructions.find("`window_screenshot` returns") != std::string::npos);
     CHECK(server_info().instructions.size() <= 4096);
 }

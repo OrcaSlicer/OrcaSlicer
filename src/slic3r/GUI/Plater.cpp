@@ -10723,8 +10723,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             // project without a recipe clears whatever the previous one left behind; importing a
             // plain model into the open project leaves the current recipe alone.
             if (is_project_file) {
-                q->model().cad_recipe = model.cad_recipe;
-                loaded_cad_recipe     = !model.cad_recipe.empty();
+                static_cast<ModelDesignBlobs&>(q->model()) = model;
+                loaded_cad_recipe                          = !model.cad_recipe.empty();
+#ifdef SLIC3R_CAD
+                if (DesignPanel* design = DesignPanel::if_built())
+                    design->open_project_chat(model.cad_chat);
+#endif
             }
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", finished load_model_objects");
@@ -11593,7 +11597,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     model.clear_objects();
     // clear_objects() only drops the ModelObjects; the CAD recipe is Model-level state and would
     // otherwise be written into every project saved for the rest of the session.
-    model.cad_recipe.clear();
+    static_cast<ModelDesignBlobs&>(model) = {};
     assemble_view->get_canvas3d()->reset_explosion_ratio();
     update();
 
@@ -11611,8 +11615,10 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     // It runs only once the scene is rebuilt: clearing hands the keyboard to the Design canvas,
     // and when the app has no focus that activates the main window, whose 3D view repaints on
     // the spot. Before update() that repaint picks against the plates reinit() deleted.
-    if (DesignPanel* design = DesignPanel::if_built())
+    if (DesignPanel* design = DesignPanel::if_built()) {
+        design->open_project_chat({});   // first: it stops a turn and closes its group on this document
         design->clear_document();
+    }
 #endif
 
     project.reset();

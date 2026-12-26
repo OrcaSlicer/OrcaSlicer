@@ -1743,12 +1743,19 @@ public:
     }
 };
 
+// The Design tab's data of a project, each kept as one entry of the 3MF (DESIGN_ENTRIES in Format/bbs_3mf.cpp). Empty = none.
+struct ModelDesignBlobs
+{
+    std::string cad_recipe;   // opaque parametric CAD recipe (CadDocument::serialize_recipe())
+    std::string cad_chat;     // the Assistant's chat (JSON, see GUI/CAD/LlmChat.hpp)
+};
+
 // The print bed content.
 // Description of a triangular model with multiple materials, multiple instances with various affine transformations
 // and with multiple modifier meshes.
 // A model groups multiple objects, each object having possibly multiple instances,
 // all objects may share mutliple materials.
-class Model final : public ObjectBase
+class Model final : public ObjectBase, public ModelDesignBlobs
 {
 public:
     // Materials are owned by a model and referenced by objects through t_model_material_id.
@@ -1778,10 +1785,6 @@ public:
     std::string mk_version;
     std::vector<std::string> md_name;
     std::vector<std::string> md_value;
-
-    // Opaque parametric CAD recipe (CadDocument::serialize_recipe()), round-tripped through
-    // the 3MF as Metadata/orca_cad.bin. Empty for non-CAD projects.
-    std::string cad_recipe;
 
     void SetDesigner(std::string designer, std::string designer_user_id) {
         if (design_info == nullptr) {
