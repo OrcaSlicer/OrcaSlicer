@@ -520,6 +520,8 @@ set(lisbslic3r_sources
     Slicing.hpp
     SourceDateEpoch.cpp
     SourceDateEpoch.hpp
+    SpaceMouseCalibration.cpp
+    SpaceMouseCalibration.hpp
     Support/BeltFloorContext.cpp
     Support/BeltFloorContext.hpp
     Support/SupportCommon.cpp
