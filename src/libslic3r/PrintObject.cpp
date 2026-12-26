@@ -2082,6 +2082,93 @@ void PrintObject::detect_surfaces_type()
     bool interface_shells = ! spiral_mode && m_config.interface_shells.value;
     size_t num_layers     = spiral_mode ? std::min(size_t(this->printing_region(0).config().bottom_shell_layers), m_layers.size()) : m_layers.size();
 
+    // Narrow-feature filtering belongs to the physical top, before modifier
+    // ownership splits it. Opening each region separately also rounds its
+    // artificial borders, leaving cracks when the regions are joined again.
+    // Filter each physical component once per relevant wall-width radius,
+    // then distribute it to its owning regions.
+    std::vector<std::vector<ExPolygons>> region_tops;
+    if (!interface_shells && !spiral_mode && PrintObject::clip_multipart_objects &&
+        this->num_printing_regions() > 1 && m_layers.size() > 1) {
+        region_tops.resize(m_layers.size());
+        tbb::parallel_for(size_t(0), m_layers.size() - 1, [&](size_t layer_id) {
+            m_print->throw_if_canceled();
+            const Layer &layer = *m_layers[layer_id];
+            const Layer &upper = *m_layers[layer_id + 1];
+            if (any_spiral_mode && upper.any_spiral_vase_active())
+                return; // The transition layer is capped below, regardless of exposure.
+            const ExPolygons exposed = diff_ex_by_piece(layer.lslices, to_polygons(upper.lslices), ApplySafetyOffset::Yes);
+            if (exposed.empty())
+                return;
+            auto &top_by_region = region_tops[layer_id];
+            top_by_region.resize(layer.regions().size());
+
+            struct Owner {
+                size_t region_id;
+                float radius;
+                BoundingBox box;
+            };
+            std::vector<Owner> owners;
+            std::vector<AABBTreeIndirect::BoundingBoxWrapper> boxes;
+            for (size_t region_id = 0; region_id < layer.regions().size(); ++region_id) {
+                const LayerRegion *region = layer.regions()[region_id];
+                if (region->slices.empty() || region->region().config().counterbore_hole_bridging.value == chbFilled ||
+                    (any_spiral_mode && region->is_spiral_vase_active()))
+                    continue;
+                const float radius = region->flow(frExternalPerimeter).scaled_width() / 10.f;
+                for (const Surface &surface : region->slices.surfaces) {
+                    const BoundingBox box = get_extents(surface.expolygon);
+                    boxes.emplace_back(owners.size(), box);
+                    owners.push_back({region_id, radius, box});
+                }
+            }
+            using OwnerTree = AABBTreeIndirect::Tree<2, coord_t>;
+            OwnerTree tree;
+            tree.build_modify_input(boxes);
+            // Narrow the mask down the tree so each owner receives only local geometry.
+            // Final ownership is resolved once per region, even if it has many exposed components.
+            auto distribute = [&](auto &&self, const OwnerTree &targets, size_t node_id, const Polygons &mask) -> void {
+                const OwnerTree::Node &node = targets.node(node_id);
+                const BoundingBox box(node.bbox.min(), node.bbox.max());
+                const Polygons local = ClipperUtils::clip_clipper_polygons_with_subject_bbox(mask, box);
+                if (local.empty())
+                    return;
+                if (node.is_leaf())
+                    append(top_by_region[owners[node.idx].region_id], intersection_ex(local, Polygons{box.polygon()}));
+                else {
+                    self(self, targets, OwnerTree::left_child_idx(node_id), local);
+                    self(self, targets, OwnerTree::right_child_idx(node_id), local);
+                }
+            };
+            for (const ExPolygon &component : exposed) {
+                const BoundingBox box = get_extents(component);
+                const OwnerTree::BoundingBox query(box.min, box.max);
+                std::map<float, std::vector<AABBTreeIndirect::BoundingBoxWrapper>> by_radius;
+                AABBTreeIndirect::traverse(tree,
+                    AABBTreeIndirect::intersecting(query),
+                    [&](const OwnerTree::Node &node) {
+                        const Owner &owner = owners[node.idx];
+                        by_radius[owner.radius].emplace_back(node.idx, owner.box);
+                        return true;
+                    });
+                for (auto &[radius, candidates] : by_radius) {
+                    const ExPolygons physical{component};
+                    ExPolygons mask = intersection_ex(opening_ex(physical, radius), physical);
+                    if (candidates.size() == 1) {
+                        append(top_by_region[owners[candidates.front().idx()].region_id], std::move(mask));
+                    } else {
+                        OwnerTree targets;
+                        targets.build_modify_input(candidates);
+                        distribute(distribute, targets, 0, to_polygons(mask));
+                    }
+                }
+            }
+            for (size_t region_id = 0; region_id < top_by_region.size(); ++region_id)
+                if (!top_by_region[region_id].empty())
+                    top_by_region[region_id] = intersection_ex(top_by_region[region_id], to_expolygons(layer.regions()[region_id]->slices.surfaces));
+        });
+    }
+
     // The regions of a layer do not see each other here, and a layer cut through a fine relief takes far longer than the
     // others, so the regions run next to each other instead of one after another, each still over all layers.
     tbb::parallel_for(size_t(0), this->num_printing_regions(), [&](size_t region_id) {
@@ -2104,7 +2191,7 @@ void PrintObject::detect_surfaces_type()
             		((num_layers > 1) ? num_layers - 1 : num_layers) :
             		// In non-spiral vase mode, go over all layers.
             		m_layers.size()),
-            [this, region_id, interface_shells, &surfaces_new, spiral_mode, any_spiral_mode](const tbb::blocked_range<size_t>& range) {
+            [this, region_id, interface_shells, &surfaces_new, &region_tops, spiral_mode, any_spiral_mode](const tbb::blocked_range<size_t>& range) {
                 // If we have soluble support material, don't bridge. The overhang will be squished against a soluble layer separating
                 // the support from the print.
                 // BBS: the above logic only applys for normal(auto) support. Complete logic:
@@ -2163,10 +2250,15 @@ void PrintObject::detect_surfaces_type()
                     // of current layer and upper one)
                     Surfaces top;
                     if (upper_layer) {
-                        ExPolygons upper_slices = interface_shells ?
-                            diff_ex(layerm_slices_surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
-                            diff_ex_by_piece(layerm_slices_surfaces, to_polygons(upper_layer->lslices), ApplySafetyOffset::Yes);
-                        surfaces_append(top, opening_ex(upper_slices, offset), stTop);
+                        if (!region_tops.empty() && layerm->region().config().counterbore_hole_bridging.value != chbFilled) {
+                            if (!region_tops[idx_layer].empty())
+                                surfaces_append(top, std::move(region_tops[idx_layer][region_id]), stTop);
+                        } else {
+                            ExPolygons upper_slices = interface_shells ?
+                                diff_ex(layerm_slices_surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
+                                diff_ex_by_piece(layerm_slices_surfaces, to_polygons(upper_layer->lslices), ApplySafetyOffset::Yes);
+                            surfaces_append(top, opening_ex(upper_slices, offset), stTop);
+                        }
                     } else {
                         // if no upper layer, all surfaces of this one are solid
                         // we clone surfaces because we're going to clear the slices collection
@@ -2647,7 +2739,7 @@ void PrintObject::process_external_surfaces()
                         // lower layer
                     	(layer_idx == 0) ? nullptr : m_layers[layer_idx - 1],
                         // lower layer polygons with density > 0%
-                    	(layer_idx == 0 || surfaces_covered.empty() || surfaces_covered[layer_idx - 1].empty()) ? nullptr : &surfaces_covered[layer_idx - 1]);
+                        (layer_idx == 0 || surfaces_covered.empty() || surfaces_covered[layer_idx - 1].empty()) ? nullptr : &surfaces_covered[layer_idx - 1]);
                 }
             }
         );
