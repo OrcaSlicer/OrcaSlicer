@@ -458,7 +458,7 @@ std::string label_of(wxWindow* w)
     // a unit ("mm") or nothing.
     const std::string kind = kind_of(w);
     if (kind == "text" || kind == "spin" || kind == "combo" || kind == "choice" || kind == "slider" || kind == "toggle" ||
-        ((kind == "checkbox" || kind == "radio") && w->GetLabel().Trim().empty())) {
+        ((kind == "checkbox" || kind == "radio") && own_label(w).Trim().empty())) {
         if (const std::string key = option_key_of(w); !key.empty())
             if (std::string l = option_label(key); !l.empty())
                 return l;
@@ -467,8 +467,8 @@ std::string label_of(wxWindow* w)
     }
     // A text field with neither takes its hint less the closing dots, before a text control's GetLabel() (its text on
     // Windows) and its tooltip, after a TextInput's own label (a unit); a TextInput's inner field takes none.
-    const bool own_label = dynamic_cast<::TextInput*>(w) != nullptr && !w->GetLabel().Trim().empty();
-    if (kind == "text" && !own_label && dynamic_cast<::TextInput*>(w->GetParent()) == nullptr)
+    const bool text_input_has_own_label = dynamic_cast<::TextInput*>(w) != nullptr && !w->GetLabel().Trim().empty();
+    if (kind == "text" && !text_input_has_own_label && dynamic_cast<::TextInput*>(w->GetParent()) == nullptr)
         if (wxTextEntry* te = text_entry(w); te != nullptr && !te->GetHint().Trim().empty()) {
             wxString hint = te->GetHint().Trim(), bare;
             return into_u8(hint.EndsWith("...", &bare) || hint.EndsWith(wxString::FromUTF8("\xE2\x80\xA6"), &bare) ? bare : hint);
