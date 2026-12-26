@@ -418,6 +418,9 @@ public:
     // Snapmaker port: collect indices of the original (level-0) triangles whose subtree contains at
     // least one leaf triangle in the given state.
     std::vector<int>     get_facets_indices_by_state(EnforcerBlockerType state) const;
+    // Snapmaker port stubs: paint precision factor storage and stroke-state revision tracking.
+    void                 set_precision_factor(float factor);
+    uint64_t             GetStateRevision() const noexcept { return m_stateRevision; }
     // Get facets at a given state. Don't triangulate T-joints.
     indexed_triangle_set get_facets(EnforcerBlockerType state) const;
     // Get facets at a given state. Triangulate T-joints.
@@ -658,6 +661,12 @@ private:
 
     int m_free_triangles_head { -1 };
     int m_free_vertices_head { -1 };
+
+    // Snapmaker port stub: bumped whenever painting state is applied; GUI compares revisions to
+    // decide whether a stroke ends in a snapshot. TODO(port): fork increments this on every real
+    // paint mutation path, not just the brute-force stub below.
+    uint64_t m_stateRevision { 0 };
+    float    m_precision_factor { 1.f };
 
     friend class TriangleCursor;
 };

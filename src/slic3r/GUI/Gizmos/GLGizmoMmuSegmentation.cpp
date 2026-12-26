@@ -72,6 +72,8 @@ void GLGizmoMmuSegmentation::on_opening()
 
 void GLGizmoMmuSegmentation::on_shutdown()
 {
+    m_rectangle_mask_active = m_polygon_mask_active = false;
+    cancel_mask_gesture();
     m_parent.use_slope(false);
     m_parent.toggle_model_objects_visibility(true);
 }
@@ -412,7 +414,6 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     y = std::min(y, bottom_limit - approx_height);
     GizmoImguiSetNextWIndowPos(x, y, ImGuiCond_Always);
 
-    wchar_t old_tool = m_current_tool;
 
     // BBS
     ImGuiWrapper::push_toolbar_style(m_parent.get_scale());
@@ -567,9 +568,6 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     }
 
     ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
-
-    if (m_current_tool != old_tool)
-        this->tool_changed(old_tool, m_current_tool);
 
     if (m_current_tool == ImGui::CircleButtonIcon || m_current_tool == ImGui::SphereButtonIcon) {
         if (m_current_tool == ImGui::CircleButtonIcon)
@@ -788,6 +786,26 @@ void GLGizmoMmuSegmentation::update_from_model_object(bool first_update)
 
     // ORCA: Refresh cache when model changes
     this->update_used_filaments();
+}
+
+void GLGizmoMmuSegmentation::cancel_mask_gesture()
+{
+    m_rect_dragging = false;
+    m_polygon_points.clear();
+    m_polygon_dragged_vertex = -1;
+}
+
+void GLGizmoMmuSegmentation::select_paint_tool(wchar_t tool)
+{
+    if (tool == m_current_tool && !m_rectangle_mask_active && !m_polygon_mask_active)
+        return;
+    FinishPaintingInteraction();
+    const wchar_t previous  = m_current_tool;
+    m_current_tool          = tool;
+    m_rectangle_mask_active = m_polygon_mask_active = false;
+    cancel_mask_gesture();
+    if (previous != tool)
+        tool_changed(previous, tool);
 }
 
 void GLGizmoMmuSegmentation::tool_changed(wchar_t old_tool, wchar_t new_tool)

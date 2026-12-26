@@ -1738,6 +1738,13 @@ std::vector<int> TriangleSelector::get_facets_indices_by_state(EnforcerBlockerTy
     return out;
 }
 
+// Snapmaker port stubs: precision factor storage and brute-force seed-fill state application.
+void TriangleSelector::set_precision_factor(float factor)
+{
+    m_precision_factor = factor > 0.f ? factor : 1.f;
+}
+
+
 indexed_triangle_set TriangleSelector::get_facets(EnforcerBlockerType state) const
 {
     indexed_triangle_set out;
@@ -1759,6 +1766,7 @@ indexed_triangle_set TriangleSelector::get_facets(EnforcerBlockerType state) con
     return out;
 }
 
+// BBS
 // BBS
 void TriangleSelector::get_facets(std::vector<indexed_triangle_set>& facets_per_type) const
 {
@@ -2327,6 +2335,9 @@ void TriangleSelector::seed_fill_apply_on_triangles(EnforcerBlockerType new_stat
     for (Triangle &triangle : m_triangles)
         if (!triangle.is_split() && triangle.is_selected_by_seed_fill())
             triangle.set_state(new_state);
+
+    // Snapmaker port: bump the stroke-state revision so GUI stroke-finalization logic sees a change.
+    ++m_stateRevision;
 
     for (Triangle &triangle : m_triangles)
         if (triangle.is_split() && triangle.valid()) {

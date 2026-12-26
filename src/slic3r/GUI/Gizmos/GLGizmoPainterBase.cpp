@@ -22,6 +22,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleMeshSlicer.hpp"
 
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Point.hpp"
@@ -577,6 +578,106 @@ void GLGizmoPainterBase::render_cursor_height_range(const Transform3d& trafo) co
     shader->stop_using();
 }
 
+void GLGizmoPainterBase::render_cursor_rectangle()
+{
+    if (!m_rect_dragging)
+        return;
+
+    const Size  canvas_size = m_parent.get_canvas_size();
+    const float width       = float(canvas_size.get_width());
+    const float height      = float(canvas_size.get_height());
+    if (width <= 0.f || height <= 0.f)
+        return;
+
+    if (!m_rect_overlay.is_initialized() || !m_old_rect_start_corner.isApprox(m_rect_start_corner) ||
+        !m_old_rect_end_corner.isApprox(m_rect_end_corner)) {
+        m_old_rect_start_corner = m_rect_start_corner;
+        m_old_rect_end_corner   = m_rect_end_corner;
+        m_rect_overlay.reset();
+
+        const float left   = float(std::min(m_rect_start_corner.x(), m_rect_end_corner.x()));
+        const float right  = float(std::max(m_rect_start_corner.x(), m_rect_end_corner.x()));
+        const float top    = float(std::min(m_rect_start_corner.y(), m_rect_end_corner.y()));
+        const float bottom = float(std::max(m_rect_start_corner.y(), m_rect_end_corner.y()));
+        const auto  to_ndc = [width, height](float x, float y) { return Vec2f(2.f * x / width - 1.f, 1.f - 2.f * y / height); };
+
+        GLModel::Geometry geometry;
+        geometry.format = {GLModel::Geometry::EPrimitiveType::LineLoop, GLModel::Geometry::EVertexLayout::P2};
+        geometry.color  = {0.f, 1.f, 0.3f, 1.f};
+        geometry.reserve_vertices(4);
+        geometry.reserve_indices(4);
+        geometry.add_vertex(to_ndc(left, top));
+        geometry.add_vertex(to_ndc(right, top));
+        geometry.add_vertex(to_ndc(right, bottom));
+        geometry.add_vertex(to_ndc(left, bottom));
+        for (unsigned int i = 0; i < 4; ++i)
+            geometry.add_index(i);
+        m_rect_overlay.init_from(std::move(geometry));
+    }
+
+    GLShaderProgram* shader = wxGetApp().get_shader("flat");
+    if (shader == nullptr)
+        return;
+
+    glsafe(::glPushAttrib(GL_ENABLE_BIT));
+    glsafe(::glDisable(GL_DEPTH_TEST));
+    glsafe(::glEnable(GL_LINE_STIPPLE));
+    glsafe(::glLineStipple(4, 0xAAAA));
+    glsafe(::glLineWidth(1.5f));
+    shader->start_using();
+    shader->set_uniform("view_model_matrix", Transform3d::Identity());
+    shader->set_uniform("projection_matrix", Transform3d::Identity());
+    m_rect_overlay.render();
+    shader->stop_using();
+    glsafe(::glPopAttrib());
+}
+
+void GLGizmoPainterBase::render_cursor_polygon()
+{
+    if (m_polygon_points.empty())
+        return;
+
+    const Size  canvas_size = m_parent.get_canvas_size();
+    const float width       = float(canvas_size.get_width());
+    const float height      = float(canvas_size.get_height());
+    if (width <= 0.f || height <= 0.f)
+        return;
+
+    const auto to_ndc = [width, height](const Vec2d& point) {
+        return Vec2f(2.f * float(point.x()) / width - 1.f, 1.f - 2.f * float(point.y()) / height);
+    };
+
+    m_polygon_overlay.reset();
+    GLModel::Geometry geometry;
+    geometry.format = {GLModel::Geometry::EPrimitiveType::LineStrip, GLModel::Geometry::EVertexLayout::P2};
+    geometry.color  = {0.f, 1.f, 0.3f, 1.f};
+    geometry.reserve_vertices(m_polygon_points.size() + 1);
+    geometry.reserve_indices(m_polygon_points.size() + 1);
+    for (size_t i = 0; i < m_polygon_points.size(); ++i) {
+        geometry.add_vertex(to_ndc(m_polygon_points[i]));
+        geometry.add_index(unsigned(i));
+    }
+    geometry.add_vertex(to_ndc(m_parent.get_local_mouse_position()));
+    geometry.add_index(unsigned(m_polygon_points.size()));
+    m_polygon_overlay.init_from(std::move(geometry));
+
+    GLShaderProgram* shader = wxGetApp().get_shader("flat");
+    if (shader == nullptr)
+        return;
+
+    glsafe(::glPushAttrib(GL_ENABLE_BIT));
+    glsafe(::glDisable(GL_DEPTH_TEST));
+    glsafe(::glEnable(GL_LINE_STIPPLE));
+    glsafe(::glLineStipple(4, 0xAAAA));
+    glsafe(::glLineWidth(1.5f));
+    shader->start_using();
+    shader->set_uniform("view_model_matrix", Transform3d::Identity());
+    shader->set_uniform("projection_matrix", Transform3d::Identity());
+    m_polygon_overlay.render();
+    shader->stop_using();
+    glsafe(::glPopAttrib());
+}
+
 BoundingBoxf3 GLGizmoPainterBase::bounding_box() const
 {
     BoundingBoxf3 ret;
@@ -656,6 +757,44 @@ void GLGizmoPainterBase::ResetPaintingStroke()
     DiscardPaintingPreviewsAndFlush();
     m_strokeHasCommittedState = false;
     m_last_mouse_click = Vec2d::Zero();
+}
+
+// Snapmaker port: finalize an in-progress stroke as a snapshot when one is committed, otherwise fall
+// back to ResetPaintingStroke. Mirrors the fork's FinishPaintingInteraction/FinalizePaintingStroke pair.
+void GLGizmoPainterBase::FinishPaintingInteraction()
+{
+    if (m_finishingPaintingInteraction)
+        return;
+
+    if (m_button_down != Button::None) {
+        const wxString actionName = handle_snapshot_action_name(false, m_button_down);
+        FinalizePaintingStroke(actionName);
+        return;
+    }
+
+    ResetPaintingStroke();
+}
+
+void GLGizmoPainterBase::FinalizePaintingStroke(const wxString& actionName)
+{
+    if (m_button_down == Button::None || m_finishingPaintingInteraction)
+        return;
+
+    m_finishingPaintingInteraction = true;
+    m_rect_dragging                = false;
+    m_polygon_dragged_vertex       = -1;
+    DiscardPaintingPreviewsAndFlush();
+
+    if (m_strokeHasCommittedState) {
+        Plater::TakeSnapshot snapshot(wxGetApp().plater(), std::string(actionName.ToUTF8().data()), UndoRedo::SnapshotType::GizmoAction);
+        update_model_object();
+    }
+
+    m_button_down               = Button::None;
+    m_strokeHasCommittedState   = false;
+    m_last_mouse_click           = Vec2d::Zero();
+    _heightRangeLastBottomZ.reset();
+    m_finishingPaintingInteraction = false;
 }
 
 // Snapmaker port: detach GL resources held by patch selectors before the selector list is cleared.
@@ -919,6 +1058,83 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                 return true;
             }
         }
+    }
+
+    if (m_tool_type == ToolType::RECTANGLE) {
+        if (action == SLAGizmoEventType::RightDown) {
+            m_rect_dragging = false;
+            m_button_down   = Button::None;
+            m_parent.set_as_dirty();
+            return true;
+        }
+        if (action == SLAGizmoEventType::LeftDown) {
+            if (m_triangle_selectors.empty())
+                return false;
+            m_button_down       = Button::Left;
+            m_rect_start_corner = mouse_position;
+            m_rect_end_corner   = mouse_position;
+            m_rect_dragging     = true;
+            m_parent.set_as_dirty();
+            return true;
+        }
+        if (action == SLAGizmoEventType::Dragging && m_button_down == Button::Left) {
+            m_rect_end_corner = mouse_position;
+            m_parent.set_as_dirty();
+            return true;
+        }
+    }
+
+    if (m_tool_type == ToolType::POLYGON &&
+        (action == SLAGizmoEventType::LeftDown || action == SLAGizmoEventType::RightDown || action == SLAGizmoEventType::LeftUp ||
+         (action == SLAGizmoEventType::Dragging && m_button_down != Button::None))) {
+        if (m_triangle_selectors.empty())
+            return false;
+
+        if (action == SLAGizmoEventType::RightDown) {
+            m_polygon_points.clear();
+            m_polygon_dragged_vertex = -1;
+            m_button_down            = Button::None;
+            m_parent.set_as_dirty();
+            return true;
+        }
+
+        if (action == SLAGizmoEventType::LeftUp) {
+            m_polygon_dragged_vertex = -1;
+            m_button_down            = Button::None;
+            return true;
+        }
+
+        if (action == SLAGizmoEventType::Dragging) {
+            if (m_polygon_dragged_vertex >= 0 && m_polygon_dragged_vertex < int(m_polygon_points.size()))
+                m_polygon_points[m_polygon_dragged_vertex] = mouse_position;
+            m_parent.set_as_dirty();
+            return true;
+        }
+
+        m_button_down  = Button::Left;
+        int hit_vertex = -1;
+        for (int i = 0; i < int(m_polygon_points.size()); ++i) {
+            if ((m_polygon_points[i] - mouse_position).norm() <= double(PolygonCloseRadiusPx)) {
+                hit_vertex = i;
+                break;
+            }
+        }
+
+        if (hit_vertex == 0 && m_polygon_points.size() >= 3) {
+            const EnforcerBlockerType new_state   = shift_down ? EnforcerBlockerType::NONE : get_left_button_state_type();
+            const wxString            action_name = handle_snapshot_action_name(shift_down, Button::Left);
+            Plater::TakeSnapshot      snapshot(wxGetApp().plater(), std::string(action_name.ToUTF8().data()),
+                                               UndoRedo::SnapshotType::GizmoAction);
+            apply_polygon_mask(new_state);
+            update_model_object();
+            m_polygon_points.clear();
+        } else if (hit_vertex >= 0) {
+            m_polygon_dragged_vertex = hit_vertex;
+        } else {
+            m_polygon_points.push_back(mouse_position);
+        }
+        m_parent.set_as_dirty();
+        return true;
     }
 
     if (action == SLAGizmoEventType::LeftDown
@@ -1189,6 +1405,134 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
     return false;
 }
 
+void GLGizmoPainterBase::apply_rectangle_mask(EnforcerBlockerType new_state)
+{
+    if (m_triangle_selectors.empty())
+        return;
+
+    const Vec2f rect_min(float(std::min(m_rect_start_corner.x(), m_rect_end_corner.x())),
+                         float(std::min(m_rect_start_corner.y(), m_rect_end_corner.y())));
+    const Vec2f rect_max(float(std::max(m_rect_start_corner.x(), m_rect_end_corner.x())),
+                         float(std::max(m_rect_start_corner.y(), m_rect_end_corner.y())));
+    if (rect_max.x() - rect_min.x() < 2.f || rect_max.y() - rect_min.y() < 2.f)
+        return;
+
+    const Camera&        camera                   = wxGetApp().plater()->get_camera();
+    const Selection&     selection                = m_parent.get_selection();
+    const ModelObject*   model_object             = m_c->selection_info()->model_object();
+    const ModelInstance* model_instance           = model_object->instances[selection.get_instance_idx()];
+    const Transform3d    instance_trafo           = m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView ?
+                                                        model_instance->get_assemble_transformation().get_matrix() :
+                                                        model_instance->get_transformation().get_matrix();
+    const Transform3d    instance_trafo_no_offset = m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView ?
+                                                        model_instance->get_assemble_transformation().get_matrix_no_offset() :
+                                                        model_instance->get_transformation().get_matrix_no_offset();
+
+    std::vector<Transform3d> transformations;
+    std::vector<Transform3d> transformations_no_offset;
+    for (const ModelVolume* volume : model_object->volumes) {
+        if (!volume->is_model_part())
+            continue;
+        if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
+            Transform3d transformation = instance_trafo * volume->get_matrix();
+            transformation.translate(volume->get_transformation().get_offset() * (GLVolume::explosion_ratio - 1.0) +
+                                     model_instance->get_offset_to_assembly() * (GLVolume::explosion_ratio - 1.0));
+            transformations.emplace_back(std::move(transformation));
+        } else {
+            transformations.emplace_back(instance_trafo * volume->get_matrix());
+        }
+        transformations_no_offset.emplace_back(instance_trafo_no_offset * volume->get_matrix_no_offset());
+    }
+
+    const Matrix4d           view_projection = camera.get_projection_matrix().matrix() * camera.get_view_matrix().matrix();
+    const std::array<int, 4> viewport        = camera.get_viewport();
+    const Vec3d              camera_position = camera.get_position();
+    const Vec3d              camera_target   = camera_position + camera.get_dir_forward();
+
+    for (size_t mesh_idx = 0; mesh_idx < transformations.size(); ++mesh_idx) {
+        const Transform3d&                        transformation       = transformations[mesh_idx];
+        const Transform3d                         inverse              = transformation.inverse();
+        const Vec3f                               camera_position_mesh = (inverse * camera_position).cast<float>();
+        const Vec3f                               camera_target_mesh   = (inverse * camera_target).cast<float>();
+        const TriangleSelector::ClippingPlane&    clipping_plane       = get_clipping_plane_in_volume_coordinates(transformation);
+        std::unique_ptr<TriangleSelector::Cursor> cursor =
+            TriangleSelector::SinglePointCursor::cursor_factory(camera_target_mesh, camera_position_mesh, 1.f,
+                                                                TriangleSelector::CursorType::CIRCLE, transformation, clipping_plane);
+
+        TriangleSelectorGUI& selector = *m_triangle_selectors[mesh_idx];
+        selector.set_precision_factor(m_precision_factor);
+        const uint64_t state_revision = selector.GetStateRevision();
+        selector.select_patch(0, std::move(cursor), new_state, transformations_no_offset[mesh_idx], m_triangle_splitting_enabled,
+                              m_paint_on_overhangs_only ? m_highlight_by_angle_threshold_deg : 0.f);
+        m_strokeHasCommittedState |= selector.GetStateRevision() != state_revision;
+        selector.request_update_render_data(true);
+    }
+}
+
+void GLGizmoPainterBase::apply_polygon_mask(EnforcerBlockerType new_state)
+{
+    if (m_triangle_selectors.empty() || m_polygon_points.size() < 3)
+        return;
+
+    std::vector<Vec2f> polygon;
+    polygon.reserve(m_polygon_points.size());
+    for (const Vec2d& point : m_polygon_points)
+        polygon.emplace_back(float(point.x()), float(point.y()));
+
+    const Camera&        camera                   = wxGetApp().plater()->get_camera();
+    const Selection&     selection                = m_parent.get_selection();
+    const ModelObject*   model_object             = m_c->selection_info()->model_object();
+    const ModelInstance* model_instance           = model_object->instances[selection.get_instance_idx()];
+    const Transform3d    instance_trafo           = m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView ?
+                                                        model_instance->get_assemble_transformation().get_matrix() :
+                                                        model_instance->get_transformation().get_matrix();
+    const Transform3d    instance_trafo_no_offset = m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView ?
+                                                        model_instance->get_assemble_transformation().get_matrix_no_offset() :
+                                                        model_instance->get_transformation().get_matrix_no_offset();
+
+    std::vector<Transform3d> transformations;
+    std::vector<Transform3d> transformations_no_offset;
+    for (const ModelVolume* volume : model_object->volumes) {
+        if (!volume->is_model_part())
+            continue;
+        if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
+            Transform3d transformation = instance_trafo * volume->get_matrix();
+            transformation.translate(volume->get_transformation().get_offset() * (GLVolume::explosion_ratio - 1.0) +
+                                     model_instance->get_offset_to_assembly() * (GLVolume::explosion_ratio - 1.0));
+            transformations.emplace_back(std::move(transformation));
+        } else {
+            transformations.emplace_back(instance_trafo * volume->get_matrix());
+        }
+        transformations_no_offset.emplace_back(instance_trafo_no_offset * volume->get_matrix_no_offset());
+    }
+
+    const Matrix4d           view_projection = camera.get_projection_matrix().matrix() * camera.get_view_matrix().matrix();
+    const std::array<int, 4> viewport        = camera.get_viewport();
+    const Vec3d              camera_position = camera.get_position();
+    const Vec3d              camera_target   = camera_position + camera.get_dir_forward();
+
+    for (size_t mesh_idx = 0; mesh_idx < transformations.size(); ++mesh_idx) {
+        const Transform3d&                        transformation       = transformations[mesh_idx];
+        const Transform3d                         inverse              = transformation.inverse();
+        const Vec3f                               camera_position_mesh = (inverse * camera_position).cast<float>();
+        const Vec3f                               camera_target_mesh   = (inverse * camera_target).cast<float>();
+        const TriangleSelector::ClippingPlane&    clipping_plane       = get_clipping_plane_in_volume_coordinates(transformation);
+        std::unique_ptr<TriangleSelector::Cursor> cursor = TriangleSelector::SinglePointCursor::cursor_factory(
+                                                                                                                    camera_target_mesh,
+                                                                                                                    camera_position_mesh,
+                                                                                                                    1.f,
+                                                                                                                    TriangleSelector::CursorType::CIRCLE,
+                                                                                                                    transformation,
+                                                                                                                    clipping_plane);
+
+        m_triangle_selectors[mesh_idx]->set_precision_factor(m_precision_factor);
+        m_triangle_selectors[mesh_idx]->select_patch(0, std::move(cursor), new_state, transformations_no_offset[mesh_idx],
+                                                     m_triangle_splitting_enabled,
+                                                     m_paint_on_overhangs_only ? m_highlight_by_angle_threshold_deg : 0.f);
+        m_triangle_selectors[mesh_idx]->request_update_render_data(true);
+    }
+}
+
 bool GLGizmoPainterBase::on_mouse(const wxMouseEvent &mouse_event)
 {
     // wxCoord == int --> wx/types.h
@@ -1278,8 +1622,20 @@ void GLGizmoPainterBase::update_raycast_cache(const Vec2d& mouse_position,
     size_t closest_facet = 0;
     int closest_hit_mesh_id = -1;
 
+    // Model parts in the same order as trafo_matrices / the raycaster list, so the
+    // per-volume hit gate below indexes them by mesh_id.
+    const ModelObject* mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
+    std::vector<const ModelVolume*> parts;
+    if (mo != nullptr)
+        for (const ModelVolume* mv : mo->volumes)
+            if (mv->is_model_part())
+                parts.push_back(mv);
+
     // Cast a ray on all meshes, pick the closest hit and save it for the respective mesh
     for (int mesh_id = 0; mesh_id < int(trafo_matrices.size()); ++mesh_id) {
+
+        if (mesh_id < int(parts.size()) && ! volume_is_paint_target(parts[size_t(mesh_id)]))
+            continue; // this part is hidden for the session: the ray passes through it
 
         if (m_c->raycaster()->raycasters()[mesh_id]->unproject_on_mesh(
                    mouse_position,
