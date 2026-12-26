@@ -193,6 +193,7 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     g.solid_infill_flow     = wall_flow(frSolidInfill);
 
     // Cumulative sum of polygons over all the regions, less what the lower layer could not print.
+    // A merged band anchored at the object base stands on the bed, like layer 0.
     ExPolygons lower_slices;
     if (lower_slices_override != nullptr) {
         // Multi-diameter: a merged wall rests on the layer below its group bottom.

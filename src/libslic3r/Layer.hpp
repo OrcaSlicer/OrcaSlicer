@@ -10,6 +10,8 @@
 #include "AdaptiveLayerMerge.hpp"
 #include "SurfaceCollection.hpp"
 #include "ExtrusionEntityCollection.hpp"
+#include "AdaptiveLayerMerge.hpp"
+#include <utility>
 #include <vector>
 #include <cstddef>
 #include <algorithm>
@@ -24,6 +26,7 @@ namespace Slic3r {
 
 class ExPolygon;
 using ExPolygons = std::vector<ExPolygon>;
+namespace MultiDiameterTree { class TreeSupport; }
 class Layer;
 using LayerPtrs = std::vector<Layer*>;
 class LayerRegion;
@@ -78,6 +81,10 @@ public:
     SurfaceCollection           fill_surfaces;
     // BBS: Unspecified fill polygons, used for interecting when we don't want the infill/perimeter overlap
     ExPolygons                  fill_no_overlap_expolygons;
+
+    // Multi nozzle diameter adaptive layer height (runtime only, recomputed every make_perimeters, never
+    // serialized). Bands are a global grid per nozzle diameter, so a region holds at most one patch on a layer.
+    std::vector<AdaptiveMergePatch> adaptive_merge_patches;
 
     // collection of expolygons representing the bridged areas (thus not
     // needing support material)
@@ -200,6 +207,8 @@ public:
 
     // BBS
     ExPolygons              loverhangs;
+    // Overhang parts with their OverhangType bits, filled only by the multi nozzle diameter tree support.
+    std::vector<std::pair<ExPolygon, int>> loverhangs_with_type;
     BoundingBox             loverhangs_bbox;
     size_t                  region_count() const { return m_regions.size(); }
     const LayerRegion*      get_region(int idx) const { return m_regions[idx]; }
@@ -368,9 +377,25 @@ public:
     // for tree supports
     ExPolygons base_areas;
 
+    // Multi nozzle diameter: filament (1 based) this support layer's base was planned for while support_filament
+    // is 0. Set only on layers the merge plan made thicker than the object layers, because those can no longer be
+    // extruded by an arbitrary "don't care" filament. 0 keeps the default resolution in GCode::process_layer().
+    int                         planned_filament_id { 0 };
+    // Nozzle diameter of planned_filament_id, so the toolpath generator knows which nozzle extrudes this base.
+    double                      planned_nozzle_diameter { 0. };
+    // Contact/interface counterpart.
+    int                         planned_interface_filament_id { 0 };
+    double                      planned_interface_nozzle_diameter { 0. };
+    // Height of the merged base and of merged roof/contact areas. 0 means the layer height.
+    double                      base_slab_height { 0. };
+    double                      interface_slab_height { 0. };
 
     // Is there any valid extrusion assigned to this LayerRegion?
     virtual bool                has_extrusions() const { return ! support_fills.empty(); }
+    // No 'override' keyword: clang's -Winconsistent-missing-override would then demand it on every member.
+    virtual coordf_t            effective_print_height() const {
+        return std::max({Layer::effective_print_height(), coordf_t(base_slab_height), coordf_t(interface_slab_height)});
+    }
 
     // Zero based index of an interface layer, used for alternating direction of interface / contact layers.
     size_t                      interface_id() const { return m_interface_id; }
@@ -380,6 +405,7 @@ public:
 protected:
     friend class PrintObject;
     friend class TreeSupport;
+    friend class MultiDiameterTree::TreeSupport;
 
     // The constructor has been made public to be able to insert additional support layers for the skirt or a wipe tower
     // between the raft and the object first layer.
@@ -404,6 +430,9 @@ protected:
         coordf_t   dist_to_top; // mm dist to top
         bool need_infill = false;
         bool need_extra_wall = false;
+        // Multi nozzle diameter tree support only: cooling hint and widened wall width at a nozzle change (0 = layer default).
+        bool       need_cooling = false;
+        coordf_t   line_width   = 0.;
         AreaGroup(ExPolygon *a, int t, coordf_t d) : area(a), type(t), dist_to_top(d) {}
     };
     std::vector<AreaGroup>                    area_groups;

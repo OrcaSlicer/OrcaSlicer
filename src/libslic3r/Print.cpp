@@ -60,6 +60,7 @@
 #include "IMEXZones.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "Print.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
 #include "ClipperUtils.hpp"
@@ -932,6 +933,37 @@ unsigned int Print::num_object_instances() const
     for (const PrintObject *print_object : m_objects)
         instances += (unsigned int)print_object->instances().size();
     return instances;
+}
+
+bool Print::uses_multiple_nozzle_diameters() const
+{
+    if (!multi_nozzle_diameter_mode_enabled(m_full_print_config))
+        return false;
+
+    // Regions and object configs only: this is queried from inside the per-object slicing steps, which
+    // run in parallel, while Print::extruders() reaches into the model volumes' lazy caches.
+    std::vector<unsigned int> filaments;
+    for (const PrintRegion *region : m_print_regions)
+        region->collect_object_printing_extruders(*this, filaments);
+    for (const PrintObject *object : m_objects)
+        if (object->has_support_material()) {
+            // A "don't care" support filament prints with one of the filaments collected above.
+            if (object->config().support_filament > 0)
+                filaments.emplace_back((unsigned int) object->config().support_filament - 1);
+            if (object->config().support_interface_filament > 0)
+                filaments.emplace_back((unsigned int) object->config().support_interface_filament - 1);
+        }
+    sort_remove_duplicates(filaments);
+    if (has_multiple_used_nozzle_diameters(m_config, filaments))
+        return true;
+
+    // A plate using one coarse filament still needs bands when the grid is anchored to a smaller nozzle.
+    const double reference_nozzle = layer_grid_nozzle_diameter(m_full_print_config);
+    if (reference_nozzle <= EPSILON)
+        return false;
+    return std::any_of(filaments.begin(), filaments.end(), [&](unsigned int filament_id) {
+        return nozzle_diameter_for_filament(m_config, int(filament_id) + 1, false) > reference_nozzle + EPSILON;
+    });
 }
 
 double Print::max_allowed_layer_height() const
@@ -2463,6 +2495,22 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
+    // Mixed nozzle sizes: every size a filament asks for needs a hotend of that size in the rack.
+    if (multi_nozzle_diameter_mode_enabled(m_full_print_config)) {
+        const std::vector<double> missing = MultiNozzleUtils::missing_rack_nozzle_diameters(*this->topology(), m_config, extruders);
+        if (!missing.empty()) {
+            std::string sizes;
+            for (double d : missing)
+                sizes += (sizes.empty() ? "" : ", ") + float_to_string_decimal_point(d) + " mm";
+            StringObjectException err;
+            // TRN %1% is a list of nozzle sizes such as "0.6 mm, 0.8 mm".
+            err.string  = Slic3r::format(L("No hotend of this size is installed in the rack: %1%. Install one and sync the printer, or "
+                                           "choose another nozzle size for the filament."), sizes);
+            err.opt_key = "filament_diameter_map";
+            return err;
+        }
+    }
+
     // A flow ratio of 0 would extrude nothing, and a nil one would write NaN extrusion lengths.
     {
         const std::vector<double> &flow_ratios = m_config.filament_flow_ratio.values;
@@ -2963,10 +3011,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
         // Make sure all extruders use same diameter filament and have the same nozzle diameter
         // EPSILON comparison is used for nozzles and 10 % tolerance is used for filaments
-        double first_nozzle_diam = m_config.nozzle_diameter.get_at(extruders.front());
+        double first_nozzle_diam = nozzle_diameter_for_filament(m_config, int(extruders.front()) + 1, false);
         double first_filament_diam = m_config.filament_diameter.get_at(extruders.front());
         for (const auto& extruder_idx : extruders) {
-            double nozzle_diam = m_config.nozzle_diameter.get_at(extruder_idx);
+            double nozzle_diam = nozzle_diameter_for_filament(m_config, int(extruder_idx) + 1, false);
             double filament_diam = m_config.filament_diameter.get_at(extruder_idx);
             if (nozzle_diam - EPSILON > first_nozzle_diam || nozzle_diam + EPSILON < first_nozzle_diam
                 || std::abs((filament_diam - first_filament_diam) / first_filament_diam) > 0.1) {
@@ -3143,7 +3191,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     : object->config().support_filament-1;
                 first_layer_min_nozzle_diameter = (first_layer_extruder == size_t(-1)) ?
                     min_nozzle_diameter :
-                    m_config.nozzle_diameter.get_at(first_layer_extruder);
+                    nozzle_diameter_for_filament(m_config, int(first_layer_extruder) + 1, false);
             } else {
                 // if we don't have raft layers, any nozzle diameter is potentially used in first layer
                 first_layer_min_nozzle_diameter = min_nozzle_diameter;
@@ -3626,6 +3674,34 @@ Flow Print::brim_flow() const
 		(float)this->skirt_first_layer_height());
 }
 
+Flow Print::brim_flow(const PrintObject &object) const
+{
+    if (! this->uses_multiple_nozzle_diameters() || object.object_brim_filament <= 0 || object.object_brim_print_z < EPSILON)
+        return this->brim_flow();
+    ConfigOptionFloatOrPercent width = m_config.initial_layer_line_width;
+    if (width.value <= 0)
+        width = m_print_regions.front()->config().inner_wall_line_width;
+    if (width.value <= 0)
+        width = object.config().line_width;
+    const int    brim_filament = object.config().brim_filament_id.value > 0 ? object.config().brim_filament_id.value : object.object_brim_filament;
+    const float  nozzle        = float(nozzle_diameter_for_filament(m_config, brim_filament, this->filament_map_assigns_tools()));
+    // The brim lies on the bed, so a brim printed at a merged band top is as tall as that band. A band taller than
+    // the nozzle can print would end up with a negative spacing.
+    const float  height        = std::min(float(object.object_brim_print_z), float(adaptive_layer_height_range(nozzle).max_height));
+    return Flow::new_from_config_width(frPerimeter, Flow::width_for_nozzle(width, m_full_print_config), nozzle, height);
+}
+
+Flow Print::skirt_flow_for_filament(unsigned int filament_id) const
+{
+    if (! this->uses_multiple_nozzle_diameters() || filament_id == 0)
+        return this->skirt_flow();
+    ConfigOptionFloatOrPercent width = m_config.initial_layer_line_width;
+    if (width.value <= 0)
+        width = m_objects.empty() ? m_config.initial_layer_line_width : m_objects.front()->config().line_width;
+    return Flow::new_from_config_width(frPerimeter, Flow::width_for_nozzle(width, m_full_print_config),
+        float(nozzle_diameter_for_filament(m_config, int(filament_id), this->filament_map_assigns_tools())), float(this->skirt_first_layer_height()));
+}
+
 Flow Print::skirt_flow() const
 {
 
@@ -3814,6 +3890,10 @@ std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
     for (const PrintObject* object : print.objects()) {
         if (object->config().brim_filament_id.value > 0) {
             objectExtruderMap.insert(std::make_pair(object->id(), (unsigned int)object->config().brim_filament_id.value));
+        }
+        else if (print.uses_multiple_nozzle_diameters() && object->object_brim_filament > 0) {
+            // A coarse wall filament with the smallest id may print its bed band only above the first layer.
+            objectExtruderMap.insert(std::make_pair(object->id(), (unsigned int)object->object_brim_filament));
         }
         // BBS
         else if (object->object_first_layer_wall_extruders.empty()){
@@ -4731,7 +4811,11 @@ void Print::_make_skirt()
     // Generate loops inward to outward; callers reverse them before G-code export.
     // Loop while we have less skirts than required or any extruder hasn't reached the min length if any.
     // !!! Correct object_skirt_loops function as necessery if append_skirt_loops_for_hull is changed
-    auto append_skirt_loops_for_hull = [&](const Polygon& hull, ExtrusionEntityCollection& dst, bool collect_skirt_hull) {
+    auto append_skirt_loops_for_hull = [&](const Polygon& hull, ExtrusionEntityCollection& dst, bool collect_skirt_hull, const Flow *loop_flow_override = nullptr) {
+        // Multi nozzle diameter: a per-object skirt is laid out for the nozzle that prints it.
+        const Flow   &loop_flow    = loop_flow_override != nullptr ? *loop_flow_override : flow;
+        const float   spacing      = loop_flow.spacing();
+        const double  mm3_per_mm   = loop_flow.mm3_per_mm();
         float distance = float(scale_(m_config.skirt_distance.value - spacing/2.));
         std::vector<coordf_t> extruded_length(extruders.size(), 0.);
         for (size_t i = m_config.skirt_loops, extruder_idx = 0; i > 0; -- i) {
@@ -4754,7 +4838,7 @@ void Print::_make_skirt()
                 ExtrusionPath(
                     erSkirt,
                     (float)mm3_per_mm,         // this will be overridden at G-code export time
-                    flow.width(),
+                    loop_flow.width(),
 				    (float)initial_layer_print_height  // this will be overridden at G-code export time
                 )));
             eloop.paths.back().polyline = Polyline3(loop.split_at_first_point());
@@ -5057,8 +5141,39 @@ void Print::_make_skirt()
             // Orca: Group points already include the occupied outline, so don't
             // add skirt distance here again.
             ExtrusionEntityCollection group_skirt;
+            // Multi nozzle diameter: a per-object skirt is printed by its object's brim (first layer) filament; when
+            // every object of the group prints it with one nozzle size, the loops get that nozzle's width.
+            std::optional<Flow> group_skirt_flow;
+            if (generate_skirt && m_config.skirt_type == stPerObject && this->uses_multiple_nozzle_diameters()) {
+                double       group_nozzle   = 0.;
+                unsigned int group_filament = 0;
+                bool         uniform        = ! group.instances.empty();
+                for (const ObjectInstanceID &instance : group.instances) {
+                    const auto object_it = std::find_if(m_objects.begin(), m_objects.end(),
+                                                        [&instance](const PrintObject *o) { return o->id() == instance.object_id; });
+                    if (object_it == m_objects.end()) {
+                        uniform = false;
+                        break;
+                    }
+                    const PrintObject *object   = *object_it;
+                    unsigned int       filament = object->object_brim_filament > 0 ? (unsigned int) object->object_brim_filament : 0;
+                    if (filament == 0) {
+                        const std::vector<unsigned int> object_extruders = object->object_extruders();
+                        filament = object_extruders.empty() ? 0 : object_extruders.front() + 1;
+                    }
+                    const double nozzle = filament > 0 ? nozzle_diameter_for_filament(m_config, int(filament), this->filament_map_assigns_tools()) : 0.;
+                    if (nozzle < EPSILON || (group_filament != 0 && std::abs(nozzle - group_nozzle) > EPSILON)) {
+                        uniform = false;
+                        break;
+                    }
+                    group_nozzle   = nozzle;
+                    group_filament = filament;
+                }
+                if (uniform && group_filament != 0)
+                    group_skirt_flow = this->skirt_flow_for_filament(group_filament);
+            }
             if (generate_skirt)
-                append_skirt_loops_for_hull(Geometry::convex_hull(group.points), group_skirt, true);
+                append_skirt_loops_for_hull(Geometry::convex_hull(group.points), group_skirt, true, group_skirt_flow ? &*group_skirt_flow : nullptr);
             std::vector<SkirtBrimGroup::Brim> group_brims = make_brims_for_skirt_brim_group(group.instances);
             if (!group_skirt.empty()) {
                 group_skirt.reverse();

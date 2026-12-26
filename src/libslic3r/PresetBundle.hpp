@@ -704,6 +704,13 @@ public:
     // limited to a synced rack's sizes. Without such presets every size of the model is offered. Empty for a
     // mixed slot, whose size follows its components.
     std::vector<double>         filament_nozzle_size_options(size_t filament_idx) const;
+    // Switches each physical filament to its preset made for the nozzle size it prints with (the chosen size in
+    // the mode, the printer's own size otherwise), when the filament has one. Returns the changed slots.
+    // Ported from BambuStudio (set_filament_nozzle_diameter, sibling presets by filament_id).
+    std::vector<size_t>         apply_filament_nozzle_size_presets();
+    // Printer presets of this model made for the sizes chosen for the filaments; their filament presets count as
+    // compatible while the mode is on. Empty with the mode off.
+    std::vector<std::string>    multi_nozzle_extra_compatible_printers() const;
     // Mixed-color filament slots: virtual slots realized from 2-3 physical filaments.
     bool                        is_mixed_filament(size_t idx) const;
     std::vector<size_t>         physical_filament_config_indices() const;

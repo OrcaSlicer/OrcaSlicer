@@ -498,7 +498,9 @@ protected:
         const LayerTools &layer_tools,
         const Layer& layer,
         unsigned int extruder_id,
-        std::vector<coordf_t> &skirt_done);
+        std::vector<coordf_t> &skirt_done,
+        // Multi nozzle diameter: print_z and 0-based filament of the last skirt layer of this skirt.
+        std::pair<coordf_t, unsigned int> &multi_diameter_choice);
     std::string generate_object_skirt_group(const Print &print,
         const PrintObject &object,
         size_t instance_id,
@@ -1127,7 +1129,7 @@ protected:
         double h;
         if (this->belt_height_above_floor(point_slicing_mm, h))
             return this->belt_band_index(h);
-        return on_first_layer() ? 0 : layer_id();
+        return on_first_layer() ? 0 : int(this->preset_layer_index(size_t(std::max(0, layer_id()))));
     }
     // The effective layer index of a height above the belt.
     int belt_band_index(double height_mm) const {
@@ -1166,6 +1168,12 @@ protected:
         if (m_layer == nullptr)
             return -1;
         return m_layer->id();
+    }
+    // Layer index for layer-count settings (cooling, slow down layers). Multi nozzle diameter slicing cuts every
+    // preset layer into m_layer_grid_subdivision object layers, so a raw layer id would count each preset layer
+    // that many times and put the first printed layer at index 1.
+    size_t preset_layer_index(size_t layer_id) const {
+        return m_layer_grid_subdivision > 1 ? (layer_id + m_layer_grid_subdivision) / m_layer_grid_subdivision - 1 : layer_id;
     }
     // To control print speed of 1st object layer over raft interface.
     bool                                object_layer_over_raft() const { return m_object_layer_over_raft; }

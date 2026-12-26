@@ -555,7 +555,10 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
         std::vector<coordf_t> zs;
         zs.reserve(zs.size() + object.layers().size() + object.support_layers().size());
         for (auto layer : object.layers())
-            zs.emplace_back(layer->print_z);
+            // Multi nozzle diameter: a step swallowed by the bands above it prints nothing and gets no G-code
+            // layer (see GCode::collect_layers_to_print()), so the prime tower is not laid on it either.
+            if (!layer->is_adaptive_merged_out())
+                zs.emplace_back(layer->print_z);
         for (auto layer : object.support_layers())
             zs.emplace_back(layer->print_z);
         // Belt brim apron bands sit below the object's first layer and have no
@@ -604,7 +607,8 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
         for (auto object : print.objects()) {
             zs.reserve(zs.size() + object->layers().size() + object->support_layers().size());
             for (auto layer : object->layers())
-                zs.emplace_back(layer->print_z);
+                if (!layer->is_adaptive_merged_out())
+                    zs.emplace_back(layer->print_z);
             for (auto layer : object->support_layers())
                 zs.emplace_back(layer->print_z);
             // See the single-object ctor: belt brim apron bands need their own
@@ -1021,6 +1025,11 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         }
         unsigned int extruder_support   = object.config().support_filament.value;
         unsigned int extruder_interface = object.config().support_interface_filament.value;
+        // Multi nozzle diameter: a merged support slab can only be extruded by the filament it was planned for.
+        if (extruder_support == 0 && support_layer->planned_filament_id > 0)
+            extruder_support = (unsigned int) support_layer->planned_filament_id;
+        if (extruder_interface == 0 && support_layer->planned_interface_filament_id > 0)
+            extruder_interface = (unsigned int) support_layer->planned_interface_filament_id;
         if (has_support) {
             if (extruder_support > 0 || !has_interface || extruder_interface == 0 || layer_tools.has_object)
                 layer_tools.extruders.push_back(extruder_support);

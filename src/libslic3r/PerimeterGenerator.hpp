@@ -99,6 +99,9 @@ public:
     const PrintRegionConfig     *config;
     const PrintObjectConfig     *object_config;
     const PrintConfig           *print_config;
+    // Multi nozzle diameter: per-size wall count set by LayerRegion::make_perimeters(), -1 keeps wall_loops.
+    int                          wall_loops_override { -1 };
+    int                          wall_loops() const { return wall_loops_override >= 0 ? wall_loops_override : int(config->wall_loops.value); }
     // Outputs:
     ExtrusionEntityCollection   *loops;
     ExtrusionEntityCollection   *gap_fill;

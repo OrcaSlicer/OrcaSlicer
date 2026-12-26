@@ -4220,6 +4220,14 @@ size_t PresetCollection::update_compatible_internal(const PresetWithVendorProfil
         const PresetWithVendorProfile this_preset_with_vendor_profile = this->get_preset_with_vendor_profile(preset_edited);
         bool    was_compatible  = preset_edited.is_compatible;
         preset_edited.is_compatible = is_compatible_with_printer(this_preset_with_vendor_profile, active_printer, &config);
+        if (! preset_edited.is_compatible && ! m_extra_compatible_printers.empty()) {
+            // Multi nozzle diameter: a preset made for a sibling nozzle size the project prints with.
+            const auto *compatible_printers = preset_edited.config.option<ConfigOptionStrings>("compatible_printers");
+            preset_edited.is_compatible = compatible_printers != nullptr &&
+                std::any_of(compatible_printers->values.begin(), compatible_printers->values.end(), [this](const std::string &name) {
+                    return std::find(m_extra_compatible_printers.begin(), m_extra_compatible_printers.end(), name) != m_extra_compatible_printers.end();
+                });
+        }
         if (preset_edited.is_compatible)
             some_compatible++;
 	    if (active_print != nullptr)

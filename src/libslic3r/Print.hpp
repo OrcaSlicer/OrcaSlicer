@@ -402,7 +402,9 @@ public:
         float extrusion_width,
         PolysType* overhang_regions,
         float max_bridge_length = scale_(10),
-        bool break_bridge=false);
+        bool break_bridge=false,
+        // Multi nozzle diameter tree support: typed copy of overhang_regions, trimmed the same way.
+        std::vector<std::pair<ExPolygon, int>>* overhang_regions_with_type = nullptr);
 
     // Bounding box is used to align the object infill patterns, and to calculate attractor for the rear seam.
     // The bounding box may not be quite snug.
@@ -676,6 +678,9 @@ private:
     void clip_fill_surfaces();
     void discover_horizontal_shells();
     void combine_infill();
+    // Multi nozzle diameter adaptive layer height.
+    void compute_adaptive_merge_groups();
+    void combine_adaptive_infill();
     void _generate_support_material();
     FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
@@ -1165,6 +1170,9 @@ public:
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
     double              max_allowed_layer_height() const;
+    // Multi nozzle diameter mode with filaments that need adaptive layer merging: more than one nozzle
+    // diameter in use, or one coarser than the layer grid's anchor nozzle.
+    bool                uses_multiple_nozzle_diameters() const;
     bool                has_support_material() const;
     // Global spiral vase or any print region with per-height-range range_spiral_mode enabled.
     bool                has_spiral_mode() const;

@@ -1,4 +1,5 @@
 #include "SeamPlacer.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "SeamContour.hpp"
 
 #include "libslic3r/Point.hpp"
@@ -914,6 +915,7 @@ void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const
   size_t orig_angle_index = 0;
   perimeter.start_index = result.points.size();
   perimeter.flow_width = region != nullptr ? region->flow(FlowRole::frExternalPerimeter).width() : 0.0f;
+  perimeter.region_id = region != nullptr ? region->region().print_object_region_id() : -1;
 
   // Painted ranges bounded exactly by the paint contour crossing this layer; without them, points within
   // flow_width of paint are Enforced.
@@ -1814,6 +1816,30 @@ Vec3f place_on_loop(const std::vector<SeamCandidate> &points, size_t index, cons
 // Parallel process and extract each perimeter polygon of the given print object.
 // Gather SeamCandidates of each layer into vector and build KDtree over them
 // Store results in the SeamPlacer variables m_seam_per_object
+namespace SeamPlacerImpl {
+// Multi nozzle diameter: a band top layer extrudes its whole band in one pass, so the geometry supporting its walls is
+// the layer below the band bottom. The layer right below lies inside the band the wall itself covers and would hide
+// every overhang the band starts with. Returns the deepest band bottom over all band top patches, as
+// Layer::effective_print_height() reports the tallest band. Ported from BambuStudio.
+static std::optional<size_t> adaptive_merge_group_bottom(const Layer *layer)
+{
+  std::optional<size_t> bottom;
+  for (const LayerRegion *layerm : layer->regions())
+    for (const AdaptiveMergePatch &patch : layerm->adaptive_merge_patches)
+      if (patch.group_top && (!bottom.has_value() || patch.bottom_idx < *bottom))
+        bottom = patch.bottom_idx;
+  return bottom;
+}
+
+// The region owns material on this layer, but its walls are extruded on the band top layer instead, so this layer
+// carries no perimeter of its own for it.
+static bool adaptive_merge_walls_merged_out(const LayerRegion *layerm)
+{
+  return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                     [](const AdaptiveMergePatch &patch) { return !patch.group_top; });
+}
+} // namespace SeamPlacerImpl
+
 void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info,
                                         PreciseSeam::PreciseSeamWarnings* warnings) {
   using namespace SeamPlacerImpl;
@@ -1827,6 +1853,10 @@ void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerI
                         PrintObjectSeamData::LayerSeams &layer_seams = seam_data.layers[layer_idx];
                         const Layer *layer = po->get_layer(layer_idx);
                         auto unscaled_z = layer->slice_z;
+                        layer_seams.merged_out = layer->is_adaptive_merged_out();
+                        for (const LayerRegion *layerm : layer->regions())
+                          if (adaptive_merge_walls_merged_out(layerm))
+                            layer_seams.merged_out_region_ids.emplace_back(layerm->region().print_object_region_id());
                         std::vector<const LayerRegion*> regions;
                         std::vector<std::optional<bool>> boundary_types;
                         std::vector<const Polygon*> untextured;
@@ -1881,9 +1911,12 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
                       }
 
                       for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
+                        // Multi nozzle diameter: a region whose walls are merged out still occupies its area here, so
+                        // it counts for the embedding search, which otherwise runs only on the band tops of the
+                        // neighbouring region and alternates the seam of the finer nozzle across layers.
                         size_t regions_with_perimeter = 0;
                         for (const LayerRegion *region : po->layers()[layer_idx]->regions()) {
-                          if (region->perimeters.entities.size() > 0) {
+                          if (region->perimeters.entities.size() > 0 || adaptive_merge_walls_merged_out(region)) {
                             regions_with_perimeter++;
                           }
                         };
@@ -1891,15 +1924,40 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
                         std::unique_ptr<PerimeterDistancer> current_layer_distancer        = std::make_unique<PerimeterDistancer>(
                             to_unscaled_linesf(po->layers()[layer_idx]->lslices));
 
+                        // Multi nozzle diameter: points on a band top wall are as tall as the band and rest on the
+                        // layer below the band bottom; points outside the bands keep the layer right below. It only
+                        // biases the overhang score of a seam candidate, never the extruded geometry.
+                        const Layer *layer = po->layers()[layer_idx];
+                        ExPolygons   merged_areas;
+                        double       merged_height = layer->height;
+                        std::unique_ptr<PerimeterDistancer> merged_support_distancer;
+                        if (const std::optional<size_t> group_bottom = adaptive_merge_group_bottom(layer);
+                            group_bottom.has_value() && *group_bottom != layer_idx) {
+                          for (const LayerRegion *layerm : layer->regions())
+                            for (const AdaptiveMergePatch &patch : layerm->adaptive_merge_patches)
+                              if (patch.group_top)
+                                append(merged_areas, patch.area());
+                          merged_areas  = union_ex(merged_areas);
+                          merged_height = layer->effective_print_height();
+                          // A band starting on the first layer has nothing below it, same as layer 0 itself.
+                          if (*group_bottom > 0)
+                            merged_support_distancer = std::make_unique<PerimeterDistancer>(
+                                to_unscaled_linesf(po->layers()[*group_bottom - 1]->lslices));
+                        }
+
                         auto& layer_seams = layers[layer_idx];
                         for (SeamCandidate &perimeter_point : layer_seams.points) {
                           Vec2f point = Vec2f { perimeter_point.position.head<2>() };
-                          if (prev_layer_distancer.get() != nullptr) {
-                            const auto _dist = prev_layer_distancer->distance_from_lines<true>(point.cast<double>());
+                          const bool on_merged_wall = !merged_areas.empty() &&
+                              expolygons_contain(merged_areas, Point::new_scale(point.x(), point.y()));
+                          const PerimeterDistancer *lower_distancer = on_merged_wall ? merged_support_distancer.get() : prev_layer_distancer.get();
+                          const double              point_height    = on_merged_wall ? merged_height : layer->height;
+                          if (lower_distancer != nullptr) {
+                            const auto _dist = lower_distancer->distance_from_lines<true>(point.cast<double>());
                             perimeter_point.overhang = _dist
                                                        + 0.65f * perimeter_point.perimeter.flow_width
                                                        - tan(SeamPlacer::overhang_angle_threshold)
-                                                             * po->layers()[layer_idx]->height;
+                                                             * point_height;
                             perimeter_point.overhang =
                                 perimeter_point.overhang < 0.0f ? 0.0f : perimeter_point.overhang;
                             perimeter_point.unsupported_dist = _dist + 0.4f * perimeter_point.perimeter.flow_width;
@@ -1930,12 +1988,14 @@ std::optional<std::pair<size_t, size_t>> SeamPlacer::find_next_seam_in_layer(
     const size_t layer_idx, const float max_distance,
     const SeamPlacerImpl::SeamComparator &comparator,
     const SeamContour::Resolver *contours,
-    std::pair<size_t, size_t> previous) const {
+    std::pair<size_t, size_t> previous,
+    int region_id) const {
   using namespace SeamPlacerImpl;
   // Contours of the geometric continuation. Empty when there is no geometric match, which preserves the legacy radius
-  // search; occupancy never expands a known set.
+  // search; occupancy never expands a known set. The resolver links adjacent layers only, so a string stepping over
+  // layers swallowed by a merged band falls back to the radius search.
   std::vector<size_t> continuation;
-  if (contours) {
+  if (contours && (layer_idx == previous.first + 1 || layer_idx + 1 == previous.first)) {
     const Perimeter &source = layers[previous.first].points[previous.second].perimeter;
     const int direction = layer_idx > previous.first ? 1 : -1;
     continuation = contours->resolve(previous.first, source.contour_index,
@@ -1948,12 +2008,15 @@ std::optional<std::pair<size_t, size_t>> SeamPlacer::find_next_seam_in_layer(
   size_t best_nearby_point_index = none;
   size_t nearest_point_index = none;
   visit_nearby_points(*layers[layer_idx].points_tree, projected_position, max_distance,
-                      [&layers, &comparator, &projected_position, &continuation, layer_idx, &best_nearby_point_index,
+                      [&layers, &comparator, &projected_position, &continuation, layer_idx, region_id, &best_nearby_point_index,
                        &nearest_point_index](size_t nearby_point_index) {
     // Points off the continuation are skipped before the first point is taken, as they were removed before the scan.
     if (!continuation.empty() &&
         std::find(continuation.begin(), continuation.end(),
                   layers[layer_idx].points[nearby_point_index].perimeter.contour_index) == continuation.end())
+      return;
+    // Multi nozzle diameter: loops of other regions are not this string's continuation.
+    if (region_id >= 0 && layers[layer_idx].points[nearby_point_index].perimeter.region_id != region_id)
       return;
     if (best_nearby_point_index == none) {
       // The first point found starts both, as the first of the collected ones did.
@@ -2027,12 +2090,25 @@ std::vector<std::pair<size_t, size_t>> SeamPlacer::find_seam_string(const PrintO
     next_layer = layer_idx - 1;
   };
 
+  // Multi nozzle diameter: a layer swallowed by a band holds no wall of its own, so the string steps over it and
+  // follows the same region, otherwise it ends at the first such layer and consecutive band tops never align.
+  const bool multi_diameter = po->print()->uses_multiple_nozzle_diameters();
   while (next_layer >= 0) {
+    int region_id = -1;
+    if (multi_diameter) {
+      region_id = layers[prev_point_index.first].points[prev_point_index.second].perimeter.region_id;
+      while (next_layer >= 0 && next_layer < int(layers.size()) && layers[next_layer].swallowed_in_region(region_id))
+        next_layer += step;
+      if (next_layer < 0)
+        break;
+    }
     if (next_layer >= int(layers.size())) {
       reverse_lookup_direction();
       if (next_layer < 0) {
         break;
       }
+      if (multi_diameter)
+        continue;
     }
     float max_distance = SeamPlacer::seam_align_tolerable_dist_factor *
                          layers[start_seam.first].points[start_seam.second].perimeter.flow_width;
@@ -2042,7 +2118,8 @@ std::vector<std::pair<size_t, size_t>> SeamPlacer::find_seam_string(const PrintO
 
     std::optional<std::pair<size_t, size_t>> maybe_next_seam = find_next_seam_in_layer(layers, projected_position,
                                                                                        next_layer,
-                                                                                       max_distance, comparator, contours, prev_point_index);
+                                                                                       max_distance, comparator, contours, prev_point_index,
+                                                                                       region_id);
 
     if (maybe_next_seam.has_value()) {
       // For old macOS (pre 10.14), std::optional does not have .value() method, so the code is using operator*() instead.

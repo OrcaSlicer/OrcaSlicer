@@ -48,7 +48,7 @@ inline coordf_t max_layer_height_from_nozzle(const PrintConfig &print_config, in
 {
     coordf_t min_layer_height = min_layer_height_from_nozzle(print_config, idx_nozzle);
     coordf_t max_layer_height = print_config.max_layer_height.get_at(idx_nozzle - 1);
-    coordf_t nozzle_dmr       = print_config.nozzle_diameter.get_at(idx_nozzle - 1);
+    coordf_t nozzle_dmr       = nozzle_diameter_for_filament(print_config, idx_nozzle, false);
     return std::max(min_layer_height, (max_layer_height == 0.) ? (0.75 * nozzle_dmr) : max_layer_height);
 }
 
@@ -151,22 +151,22 @@ SlicingParameters SlicingParameters::create_from_config(
     if (object_config.enable_support.value || params.base_raft_layers > 0 || object_config.enforce_support_layers > 0) {
         // Has some form of support. Add the support layers to the minimum / maximum layer height limits.
         params.min_layer_height = std::max(
-            min_layer_height_from_nozzle(print_config, object_config.support_filament), 
-            min_layer_height_from_nozzle(print_config, object_config.support_interface_filament));
+            params.to_layer_height_limit(min_layer_height_from_nozzle(print_config, object_config.support_filament)), 
+            params.to_layer_height_limit(min_layer_height_from_nozzle(print_config, object_config.support_interface_filament)));
         params.max_layer_height = std::min(
-            max_layer_height_from_nozzle(print_config, object_config.support_filament), 
-            max_layer_height_from_nozzle(print_config, object_config.support_interface_filament));
+            params.to_layer_height_limit(max_layer_height_from_nozzle(print_config, object_config.support_filament)), 
+            params.to_layer_height_limit(max_layer_height_from_nozzle(print_config, object_config.support_interface_filament)));
         params.max_suport_layer_height = params.max_layer_height;
     }
 
     if (object_extruders.empty()) {
-        params.min_layer_height = std::max(params.min_layer_height, min_layer_height_from_nozzle(print_config, 0));
-        params.max_layer_height = std::min(params.max_layer_height, max_layer_height_from_nozzle(print_config, 0));
+        params.min_layer_height = std::max(params.min_layer_height, params.to_layer_height_limit(min_layer_height_from_nozzle(print_config, 0)));
+        params.max_layer_height = std::min(params.max_layer_height, params.to_layer_height_limit(max_layer_height_from_nozzle(print_config, 0)));
     } else {
         // Orca: object_extruders are 0-based, the extruder the limits are read from is 1-based like support_filament.
         for (unsigned int extruder_id : object_extruders) {
-            params.min_layer_height = std::max(params.min_layer_height, min_layer_height_from_nozzle(print_config, extruder_id + 1));
-            params.max_layer_height = std::min(params.max_layer_height, max_layer_height_from_nozzle(print_config, extruder_id + 1));
+            params.min_layer_height = std::max(params.min_layer_height, params.to_layer_height_limit(min_layer_height_from_nozzle(print_config, extruder_id + 1)));
+            params.max_layer_height = std::min(params.max_layer_height, params.to_layer_height_limit(max_layer_height_from_nozzle(print_config, extruder_id + 1)));
         }
     }
 
@@ -195,8 +195,8 @@ SlicingParameters SlicingParameters::create_from_config(
         params.gap_raft_object = raft_z_gap;
         if (!print_config.independent_support_layer_height) {
             params.gap_raft_object =
-                std::round(params.gap_raft_object / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_raft_object / params.layer_height + EPSILON)
+                * params.layer_height;
         }
     }
 
@@ -208,8 +208,8 @@ SlicingParameters SlicingParameters::create_from_config(
 
         if (!print_config.independent_support_layer_height) {
             params.gap_object_support =
-                std::round(params.gap_object_support / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_object_support / params.layer_height + EPSILON)
+                * params.layer_height;
         }
     }
 
@@ -221,8 +221,8 @@ SlicingParameters SlicingParameters::create_from_config(
 
         if (!print_config.independent_support_layer_height) {
             params.gap_support_object =
-                std::round(params.gap_support_object / object_config.layer_height + EPSILON)
-                * object_config.layer_height;
+                std::round(params.gap_support_object / params.layer_height + EPSILON)
+                * params.layer_height;
         }
     }
 
