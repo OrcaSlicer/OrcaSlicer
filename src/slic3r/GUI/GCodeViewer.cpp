@@ -1019,9 +1019,22 @@ static size_t utf8_offset(std::string_view str, size_t count)
     return pos - begin;
 }
 
+void GCodeViewer::SequentialView::GCodeWindow::on_navigation_succeeded(uint64_t current_line)
+{
+    const uint64_t first_line = std::exchange(m_click_first_line_with_top_pin, 0);
+    if (first_line != 0 && first_line == m_viewport.first_line() &&
+        current_line >= first_line && current_line <= m_viewport.last_line()) {
+        // Replace the top pin with its adjacent source row, keeping the clicked row at the
+        // same height. Use the original first line so the full-height EOF clamp cannot shift twice.
+        m_viewport.scroll_to(first_line - 1);
+    }
+}
+
 //BBS: GUI refactor: move to right
 void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float top, float bottom, float right, uint64_t curr_line_id)
 {
+    // A click can only be acknowledged by navigation after this overlay frame.
+    m_click_first_line_with_top_pin = 0;
     auto source_line = [this](uint64_t id) {
         // Orca: m_lines_ends indexes into a memory mapping, so it must be clamped to the mapping. If the
         // file was modified behind our back (an in-place post-processing script that shrank it), an
@@ -1176,7 +1189,7 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
     float row_top = ImGui::GetCursorScreenPos().y - half_spacing;
 
     // Split each interline gap at its midpoint. Register the hit box without advancing text layout.
-    auto render_row = [&, sticky_above = sticky_above](uint64_t id, const Line& line, bool last, bool sticky) {
+    auto render_row = [&, sticky_above = sticky_above, show_sticky = show_sticky](uint64_t id, const Line& line, bool last, bool sticky) {
         const std::string id_str = std::to_string(id);
         const float text_y = ImGui::GetCursorScreenPos().y;
         const float text_bottom = text_y + text_height;
@@ -1199,6 +1212,7 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
             } else {
                 m_selected_line_id = id;
                 m_requested_line = id;
+                m_click_first_line_with_top_pin = show_sticky && sticky_above ? start_id : 0;
                 m_viewport.scroll_to(start_id);
             }
             imgui.set_requires_extra_frame();
@@ -3238,6 +3252,7 @@ bool GCodeViewer::navigate_to_gcode_line(uint64_t line_id)
     m_sequential_view.m_show_marker = true;
     m_layers_slider->set_as_dirty(false);
     m_moves_slider->set_as_dirty(false);
+    m_sequential_view.gcode_window.on_navigation_succeeded(m_viewer.get_current_vertex().gcode_id);
     return true;
 }
 

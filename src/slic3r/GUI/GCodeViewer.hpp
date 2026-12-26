@@ -144,6 +144,7 @@ public:
 
         class GCodeWindow
         {
+            friend class GCodeViewer;
             friend struct GCodeTextViewTestAccess;
 
             // Source lines are one-based. Browsing is independent of the preview's current line.
@@ -182,12 +183,15 @@ public:
             uint64_t m_selected_line_id{0};
             uint64_t m_load_revision{0};
             std::optional<uint64_t> m_requested_line;
+            uint64_t m_click_first_line_with_top_pin{0};
             std::string m_filename;
             boost::iostreams::mapped_file_source m_file;
             // map for accessing data in file by line number
             std::vector<size_t> m_lines_ends;
             // current visible lines
             std::vector<Line> m_lines;
+
+            void on_navigation_succeeded(uint64_t current_line);
 
         public:
             float m_scale = 1.0f;
@@ -199,6 +203,7 @@ public:
                 m_cached_first_line = 0;
                 m_selected_line_id = 0;
                 m_requested_line.reset();
+                m_click_first_line_with_top_pin = 0;
                 ++m_load_revision;
             }
             void reset() {

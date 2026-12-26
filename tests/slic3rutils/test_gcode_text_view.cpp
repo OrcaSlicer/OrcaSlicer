@@ -54,6 +54,8 @@ struct GCodeTextViewTestAccess
     {
         return {window.m_viewport.first_line(), window.m_viewport.last_line()};
     }
+    static void scroll_to(Window& window, uint64_t first_line) { window.m_viewport.scroll_to(first_line); }
+    static void confirm_navigation(Window& window, uint64_t current_line) { window.on_navigation_succeeded(current_line); }
     static uint64_t selected_line_id(const Window& window) { return window.m_selected_line_id; }
 };
 
@@ -324,6 +326,53 @@ TEST_CASE("G-code row clicks emit one source request without moving the viewport
     f.window.resume_following();
     f.frame(80);
     CHECK(GCodeTextViewTestAccess::visible_lines(f.window).first > before.first);
+}
+
+TEST_CASE("G-code row clicks preserve the row position when navigation removes the top pin", "[GCodeTextView][GCodeTextWidget]")
+{
+    TextFrames f;
+    const auto [initial_first, initial_last] = GCodeTextViewTestAccess::visible_lines(f.window);
+    const auto count = initial_last - initial_first + 1;
+    enum class Scenario { TopPin, EndOfFile, BottomPin, FallbackOutside, NavigationFails };
+    const auto scenario = GENERATE(Scenario::TopPin, Scenario::EndOfFile, Scenario::BottomPin,
+        Scenario::FallbackOutside, Scenario::NavigationFails);
+    CAPTURE(scenario);
+    const bool at_end = scenario == Scenario::EndOfFile;
+    const bool bottom_pin = scenario == Scenario::BottomPin;
+    const bool resolves_outside = scenario == Scenario::FallbackOutside;
+    const bool navigation_fails = scenario == Scenario::NavigationFails;
+    const auto current = bottom_pin ? uint64_t(100) : uint64_t(1);
+    const auto first = at_end ? f.line_ends.size() - (count - 1) + 1 : initial_first;
+    const auto row = f.row_point(3);
+    const auto clicked_line = first + (bottom_pin ? 3 : 2);
+
+    // Render once with the pin so scrolling can reach the reduced viewport's EOF.
+    GCodeTextViewTestAccess::scroll_to(f.window, initial_first);
+    f.frame(current);
+    GCodeTextViewTestAccess::scroll_to(f.window, first);
+    f.frame(current);
+    REQUIRE(GCodeTextViewTestAccess::visible_lines(f.window).first == first);
+
+    auto click = [&](uint64_t move) {
+        ImGui::GetIO().MousePos = row;
+        ImGui::GetIO().MouseDown[0] = true;
+        f.frame(move);
+        ImGui::GetIO().MouseDown[0] = false;
+        f.frame(move);
+        return f.window.take_requested_line();
+    };
+
+    REQUIRE(click(current) == clicked_line);
+    const uint64_t resolved = (resolves_outside || navigation_fails) ? current : clicked_line;
+    if (!navigation_fails)
+        GCodeTextViewTestAccess::confirm_navigation(f.window, resolved);
+    f.frame(resolved);
+    const bool compensates = !bottom_pin && !resolves_outside && !navigation_fails;
+    const auto [first_after, last_after] = GCodeTextViewTestAccess::visible_lines(f.window);
+    CHECK(first_after == first - compensates);
+    if (at_end)
+        CHECK(last_after == 100);
+    CHECK(click(resolved) == clicked_line);
 }
 
 TEST_CASE("G-code clicks cover both halves of the row gap across the text pane", "[GCodeTextView][GCodeTextWidget]")

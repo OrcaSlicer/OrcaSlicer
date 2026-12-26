@@ -160,7 +160,9 @@ the panel clears pending requests and selection as well as its viewport.
   keyboard operations. The text is then displayed around the current toolpath line again.
 - Clicking text requests navigation while preserving the viewport and entering independent
   browsing. Do not recenter the clicked line; this allows successive clicks without moving the
-  text. Following resumes when the user operates a slider.
+  text. If successful navigation places the current toolpath line in the visible rows and
+  removes the top fixed row, the preceding source row fills its slot so the clicked row
+  stays under the pointer. Following resumes when the user operates a slider.
 - Programmatic slider updates caused by a text click are not user slider interactions. They
   must not accidentally resume following or recenter the text.
 - Do not add following/browsing status text or a button to resume following.
