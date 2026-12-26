@@ -232,7 +232,7 @@ TEST_CASE("A report carries the job in OPCP's names", "[MoonrakerOpcp]")
     state.has_storage = false;
     state.thumbnail_url.clear();
     CHECK(report(state)["sdcard"] == false);
-    CHECK_FALSE(report(state).contains("thumbnail_url"));
+    CHECK(report(state)["thumbnail_url"] == "");
 
     const char* levelling = GENERATE("bed_mesh", "probe");
     state.available.insert(levelling);
@@ -242,6 +242,29 @@ TEST_CASE("A report carries the job in OPCP's names", "[MoonrakerOpcp]")
 
     state.objects["virtual_sdcard"]["progress"] = 0.01;
     CHECK(report(state)["print_remain_time"] == 0);
+}
+
+TEST_CASE("A report uses the file's estimated print time and marks measured filament levels", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.objects["print_stats"]    = {{"state", "printing"}, {"print_duration", 414.0}, {"filename", "a.gcode"}};
+    state.objects["virtual_sdcard"] = {{"progress", 0.017}};
+    state.objects["display_status"] = {{"progress", 0.017}};
+    state.estimated_time            = 1871.0;
+    CHECK(status(state)["print"]["print_remain_time"] == 30);
+
+    AmsTrayData tray;
+    tray.slot_index   = 0;
+    tray.extruder_id  = 0;
+    tray.has_filament = true;
+    tray.tray_type    = "PLA";
+    tray.tray_color   = "#FF0000";
+    tray.remain       = 74;
+    state.slots       = units_of_four(1, 3, {tray}, {"Box"}, "Box");
+    const json print  = status(state)["print"];
+    CHECK(print["ams"]["calibrate_remain_flag"] == true);
+    CHECK(print["ams"]["ams"][0]["tray"][0]["remain"] == 74);
+    CHECK(print["ams"]["ams"][0]["tray"][0]["remain_measured"] == true);
 }
 
 TEST_CASE("The states of a job", "[MoonrakerOpcp]")

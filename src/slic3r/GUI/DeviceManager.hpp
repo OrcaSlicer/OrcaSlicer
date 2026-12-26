@@ -1135,6 +1135,8 @@ public:
     int check_resume_condition();
     bool printer_supports_command(const char* command) const;
     bool printer_supports_feature(const char* feature) const;
+    // Max filament color count for the send gate; returns 0 when there is no explicit upper bound.
+    int get_max_filament_color_count() const;
     bool printer_uses_filament_mapping() const;
     // Whether the slot dialog offers the entries of the printer's pressure-advance table and sends the
     // one picked for a slot: while the printer keeps a table (cali_version, OPCP 05 print.extrusion_cali_sel).

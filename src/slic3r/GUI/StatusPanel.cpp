@@ -4305,10 +4305,6 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
             if (extder_system->GetTotalExtderSize() > 0)
                 image->update(get_extder_shown_state(extder_system->HasFilamentInExt(0)));
         }
-    } else if (m_nozzle_num <= 0) {
-        // No extruder reported yet: the book's first page is empty
-        m_nozzle_btn_panel->Hide();
-        m_extruder_book->SetSelection(0);
     } else {
         m_nozzle_btn_panel->Hide();
         m_extruder_book->SetSelection(1);

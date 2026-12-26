@@ -163,6 +163,44 @@ TEST_CASE("AMS tray placeholder state follows the latest status", "[DevFilaSyste
     CHECK_FALSE(tray->is_slot_placeholder);
 }
 
+TEST_CASE("A filament level counts without an RFID tag only when the agent measured it", "[DevFilaSystem]")
+{
+    const bool has_tag  = GENERATE(false, true);
+    const bool measured = GENERATE(false, true);
+    CAPTURE(has_tag, measured);
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    json status = json::parse(R"({
+        "ams": {
+            "ams": [ { "id": "0", "tray": [
+                { "id": "0", "tag_uid": "0000000000000000", "tray_type": "PLA", "tray_info_idx": "GFL99",
+                  "tray_color": "FA7C0CFF", "nozzle_temp_min": "190", "nozzle_temp_max": "230", "remain": 74 }
+            ] } ]
+        }
+    })");
+    json& slot = status["ams"]["ams"][0]["tray"][0];
+    slot["tag_uid"] = has_tag ? "5A2C1E8F00000000" : "0000000000000000";
+    if (measured)
+        slot["remain_measured"] = true;
+    DevFilaSystemParser::ParseOpcp(status, &obj, obj.GetFilaSystem().get(), false);
+
+    DevAmsTray* tray = obj.GetFilaSystem()->GetAmsTray("0", "0");
+    REQUIRE(tray != nullptr);
+    CHECK(tray->is_remain_known() == (has_tag || measured));
+
+    tray->m_fila_type = "PLA"; // parsing a type needs the running app
+
+    GUI::AMSinfo info;
+    REQUIRE(info.parse_ams_info(&obj, obj.GetFilaSystem()->GetAmsById("0"), true));
+    REQUIRE(info.cans.size() == 1);
+    CHECK(info.cans[0].material_remain == (has_tag || measured ? 74 : 100));
+
+    // The tray is reused across reports, so a later one without the flag withdraws it.
+    slot.erase("remain_measured");
+    DevFilaSystemParser::ParseOpcp(status, &obj, obj.GetFilaSystem().get(), false);
+    CHECK(tray->is_remain_known() == has_tag);
+}
+
 TEST_CASE("OPCP filament slots preserve every tool and unit binding", "[DevFilaSystem]")
 {
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");

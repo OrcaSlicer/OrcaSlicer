@@ -469,7 +469,8 @@ private:
     friend struct MoonrakerPrinterAgentTestAccess;
 
     int handle_request(const std::string& dev_id, const std::string& json_str);
-    bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key);
+    bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key,
+                             uint64_t generation);
 
     // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true
     bool get_json(const ConnectionSettings&    connection,
@@ -538,7 +539,6 @@ private:
     void run_status_stream(std::string dev_id, ConnectionSettings connection, StatusStreamTimings timings);
     void handle_ws_message(std::string dev_id, std::string payload, ConnectionSettings connection);
     void send_heartbeat_if_due(const std::string& dev_id, std::chrono::milliseconds interval);
-    void refresh_thumbnail_url(const ConnectionSettings& connection);
     // Re-reads whether the gcodes root has free space, and returns whether the answer changed
     bool refresh_storage(const ConnectionSettings& connection);
     // Klipper went away, most often to restart. So a printer whose state is known is reported as while Klipper starts, and
@@ -612,12 +612,14 @@ private:
     // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
     // job_estimated_time; false when its metadata could not be read
     std::future<bool>  job_thumbnail_task;    // the read of job_thumbnail_pending, waited for when the stream ends
-    std::string        job_thumbnail_pending; // stream thread only, as the five below
+    std::string        job_thumbnail_pending; // stream thread only, as the six below
+    uint64_t           job_thumbnail_pending_generation = 0;
     std::string        job_thumbnail_state;   // the print state the thumbnail was last followed at
-    bool               job_thumbnail_new_job = false; // a job started: its thumbnail is read again, whatever its name
+    std::string        job_thumbnail_seen_file;
     std::string        job_thumbnail_file;    // the file job_thumbnail_url is for
     std::string        job_thumbnail_failed; // the file whose metadata read failed, tried again at job_thumbnail_retry
     std::chrono::steady_clock::time_point job_thumbnail_retry;
+    std::atomic<uint64_t> job_thumbnail_generation{0}; // bumped when the job changes, dropping an in-flight read's result
     std::string        job_thumbnail_url; // guarded by payload_mutex, as the one below
     std::optional<double> job_estimated_time; // the printed file's estimated print time in seconds, from its metadata
 
@@ -636,8 +638,6 @@ private:
     nlohmann::json              m_sent_capabilities; // Of the last manifest, null before the first
     bool                        m_printer_there = false; // Whether it answers: its readings set it, a lost connection clears it
     std::string                 m_identified_device; // The device whose printer has told what it is, empty before that
-    std::string                 thumbnail_filename;  // The job m_printer.thumbnail_url was looked up for
-    unsigned                    thumbnail_lookup_attempts = 0;
 
     std::shared_ptr<ReportGate> m_report_gate = std::make_shared<ReportGate>(this);
     // The generation in which a filament read began, taken before it looks at the connection. One for each mode, as the

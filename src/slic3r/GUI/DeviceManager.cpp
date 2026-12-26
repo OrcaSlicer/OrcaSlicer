@@ -809,6 +809,14 @@ bool MachineObject::is_series_p() const { return is_series_p(DevPrinterConfigUti
 bool MachineObject::is_series_x() const { return is_series_x(DevPrinterConfigUtil::get_printer_series_str(printer_type)); }
 bool MachineObject::is_series_o() const { return is_series_o(DevPrinterConfigUtil::get_printer_series_str(printer_type)); }
 
+int MachineObject::get_max_filament_color_count() const
+{
+    if (printer_supports_feature("support_filament_32_colors")) return 32;
+    if (printer_supports_feature("addressed_ams_commands") && !is_series_x()) return 20;
+    if (!is_series_x() && !is_series_o()) return 16;
+    return 0;
+}
+
 bool MachineObject::can_use_emmc_print() const
 {
     AppConfig* config = GUI::wxGetApp().app_config;
@@ -6360,6 +6368,9 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
         else {
             vt_tray.remain = -1;
         }
+        vt_tray.is_remain_measured = vtray.contains("remain_measured") && vtray["remain_measured"].is_boolean()
+                                         ? vtray["remain_measured"].get<bool>()
+                                         : false;
         vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"), !vtray.contains("tray_slot_placeholder"));
     }
 

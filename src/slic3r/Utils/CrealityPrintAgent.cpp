@@ -524,7 +524,7 @@ bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const st
 
     // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not Moonraker's
     // /printer/gcode/script (which answers 501).
-    auto host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
+    auto host = make_creality_host(device_info.dev_ip, device_info.api_key);
 
     std::map<std::string, std::string> extended_info = color_matches(params.ams_mapping_info);
     extended_info["enableSelfTest"] = "0";

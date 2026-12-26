@@ -4696,6 +4696,7 @@ public:
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
         return build_print_payload_locked()["print"];
     }
+    nlohmann::json reported_status() const { return MoonrakerPrinterAgentTestAccess::opcp_status(*this); }
     std::string reported_thumbnail() const { return reported()["thumbnail_url"].get<std::string>(); }
     int         reported_remaining() const { return reported()["mc_remaining_time"].get<int>(); }
 
@@ -4714,6 +4715,7 @@ TEST_CASE("The printed file's thumbnail is read again for a new job, and forgott
 
     agent.report("part.gcode", "printing");
     CHECK(agent.thumbnail(printer, 1) == first);
+    CHECK(agent.reported_status()["thumbnail_url"] == first);
     // The same job, paused and resumed, keeps its thumbnail
     agent.report("part.gcode", "paused");
     agent.report("part.gcode", "printing");
@@ -4738,8 +4740,11 @@ TEST_CASE("A printer that needs no API key shows the thumbnail even with Orca's 
     ThumbnailAgent agent(printer, "88888888");
 
     agent.report("part.gcode", "printing");
-    CHECK(agent.thumbnail(printer, 1) == printer.base_url() + "/server/files/gcodes/.thumbs/part.png?t=1700000001.25");
+    const std::string expected = printer.base_url() + "/server/files/gcodes/.thumbs/part.png?t=1700000001.25";
+    CHECK(agent.thumbnail(printer, 1) == expected);
     CHECK(agent.follow_until([&] { return agent.reported_remaining() == 30; }));
+    CHECK(agent.reported_status()["thumbnail_url"] == expected);
+    CHECK(agent.reported_status()["print_remain_time"] == 30);
 }
 
 TEST_CASE("A printer that requires its API key shows no thumbnail but still the slicer's estimate", "[MoonrakerPrinterAgent][Status]")
@@ -4754,6 +4759,8 @@ TEST_CASE("A printer that requires its API key shows no thumbnail but still the 
     CHECK(printer.metadata_requests() == 1);
     // The Device tab loads the thumbnail without the key, which this printer refuses
     CHECK(agent.reported_thumbnail().empty());
+    CHECK(agent.reported_status()["print_remain_time"] == 30);
+    CHECK(agent.reported_status()["thumbnail_url"].get<std::string>().empty());
 }
 
 TEST_CASE("A new job does not keep the estimate of the file before", "[MoonrakerPrinterAgent][Status]")
@@ -4771,10 +4778,21 @@ TEST_CASE("A new job does not keep the estimate of the file before", "[Moonraker
     agent.report("part.gcode", "printing");
     CHECK(agent.follow_until([&] { return printer.metadata_requests() >= 2 && agent.reported_remaining() == 398; }));
 
-    // No file printed, no estimate
-    printer.set_metadata(1871.0);
+    // No file printed, no estimate. The new metadata is held back until the immediate invalidation is checked.
+    printer.answer_on_release("/server/files/metadata?filename=other.gcode", 200,
+                              {{"result",
+                                {{"modified", 1700000003.25},
+                                 {"thumbnails", {{{"width", 300}, {"height", 300}, {"relative_path", ".thumbs/part.png"}}}},
+                                 {"estimated_time", 1871.0}}}});
     agent.report("other.gcode", "printing");
+    REQUIRE(printer.wait_for_stalled_request());
+    // The report loses the previous job's estimate and thumbnail immediately, before the new metadata arrives.
+    // Below 2 % file progress no fallback time is shown until the metadata gives the estimate.
+    CHECK(agent.reported_status()["print_remain_time"] == 0);
+    CHECK(agent.reported_status()["thumbnail_url"].get<std::string>().empty());
+    printer.release();
     REQUIRE(agent.follow_until([&] { return agent.reported_remaining() == 30; }));
     agent.report("", "standby");
     CHECK(agent.follow_until([&] { return agent.reported_remaining() == 398 && agent.reported_thumbnail().empty(); }));
+    CHECK(agent.reported_status()["thumbnail_url"].get<std::string>().empty());
 }

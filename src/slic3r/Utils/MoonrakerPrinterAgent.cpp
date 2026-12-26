@@ -786,8 +786,6 @@ void MoonrakerPrinterAgent::shutdown()
         callback_guard->alive = false;
     }
     tool_select_tracker.reset();
-    if (job_thumbnail_task.valid())
-        job_thumbnail_task.wait();
     {
         std::lock_guard<std::mutex> lock(m_report_gate->mutex);
         m_report_gate->agent = nullptr;
@@ -802,6 +800,8 @@ void MoonrakerPrinterAgent::shutdown()
         connect_thread.join();
     }
     stop_status_stream();
+    if (job_thumbnail_task.valid())
+        job_thumbnail_task.wait();
     {
         std::lock_guard<std::mutex> lock(cmd_mutex);
         cmd_stop = true; // The worker then sends nothing more, and only answers what is still queued
@@ -948,8 +948,6 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         m_sent_capabilities = nullptr;
         m_printer_there     = false;
         m_identified_device.clear();
-        thumbnail_filename.clear();
-        thumbnail_lookup_attempts = 0;
     }
     ws_last_emit_ms.store(0);
     ws_last_dispatch_ms.store(0);
@@ -1291,7 +1289,15 @@ void MoonrakerPrinterAgent::commit_slots(bool apply_inline, std::vector<AmsTrayD
         if (!gate->lets_in(generation))
             return;
         std::lock_guard<std::recursive_mutex> lock(gate->agent->payload_mutex);
+        const auto has_reported_level = [](const MoonrakerOpcp::AmsTrayData& tray) {
+            return tray.has_filament && tray.remain >= 0 && tray.remain <= 100;
+        };
+        bool has_level = std::any_of(slots.holders.begin(), slots.holders.end(), has_reported_level) ||
+                         std::any_of(slots.units.begin(), slots.units.end(), [&](const MoonrakerOpcp::SlotUnit& unit) {
+                             return std::any_of(unit.trays.begin(), unit.trays.end(), has_reported_level);
+                         });
         gate->agent->m_printer.slots = std::move(slots);
+        gate->agent->reports_filament_level.store(has_level);
     };
     if (apply_inline) {
         commit();
@@ -3680,6 +3686,12 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
         std::lock_guard<std::mutex> lock(ws_abort_mutex);
         ws_abort = nullptr;
     });
+    // Waited for here, so the thumbnail read never outlives the agent; it gives up once ws_stop is set
+    const ScopeGuard wait_thumbnail([this] {
+        if (job_thumbnail_task.valid()) {
+            job_thumbnail_task.wait();
+        }
+    });
 
     // Reconnection logic
     ws_reconnect_requested.store(false); // Reset reconnect flag
@@ -4013,6 +4025,9 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
         }
     }
 
+    // Runs before the dispatch, so a changed job's old thumbnail and estimate leave the report with it.
+    follow_job_thumbnail(connection.base_url, connection.api_key);
+
     // Check for print state changes (critical - always dispatch immediately)
     if (updated && !is_critical) {
         std::string current_state;
@@ -4028,9 +4043,6 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
     }
 
     if (updated) {
-        // Uses the connection captured at stream start, not the mutable device_info
-        refresh_thumbnail_url(connection);
-
         const auto now_ms           = steady_now_ms();
         const auto last_dispatch_ms = ws_last_dispatch_ms.load();
 
@@ -4170,9 +4182,6 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
         }
     }
 
-    if (print_stats_text("filename") != thumbnail_filename) {
-        m_printer.thumbnail_url.clear(); // It shows another job
-    }
     // A dismissal is for one error, and the same one can come back later
     if (MoonrakerOpcp::fault(m_printer) != m_printer.dismissed) {
         m_printer.dismissed = {};
@@ -4186,101 +4195,6 @@ std::string MoonrakerPrinterAgent::print_stats_text(const char* key) const
 {
     const auto stats = m_printer.objects.find("print_stats");
     return stats != m_printer.objects.end() && stats->is_object() ? safe_json_string(*stats, key) : std::string();
-}
-
-// why: resolving a thumbnail is a blocking HTTP round-trip, so it must stay OUT of build_report() -
-// that runs on the UI thread, holding payload_mutex. Cached per filename, and a miss caches empty so
-// a printer whose gcode has no embedded thumbnail is not re-queried on every push.
-void MoonrakerPrinterAgent::refresh_thumbnail_url(const ConnectionSettings& connection)
-{
-    std::string filename;
-    {
-        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-        filename = print_stats_text("filename");
-        if (filename.empty() || (filename == thumbnail_filename && (!m_printer.thumbnail_url.empty() || thumbnail_lookup_attempts >= 3))) {
-            return;
-        }
-        if (filename != thumbnail_filename) {
-            // why: claim the filename on the FIRST attempt, not on give-up. Leaving it unclaimed made
-            // every transient failure look like a new file and reset the counter, so an unreachable
-            // printer re-issued this blocking lookup on every push instead of stopping after 3.
-            thumbnail_filename        = filename;
-            thumbnail_lookup_attempts = 0;
-        }
-        ++thumbnail_lookup_attempts;
-    }
-
-    std::string response_body;
-    bool        request_succeeded = false;
-    auto        http = Http::get(join_url(connection.base_url, "/server/files/thumbnails?filename=" + Http::url_encode(filename)));
-    configure_http(http, connection);
-    if (!connection.api_key.empty()) {
-        http.header("X-Api-Key", connection.api_key);
-    }
-    http.timeout_connect(2)
-        .timeout_max(4)
-        .on_complete([&](std::string body, unsigned status) {
-            if (status == 200) {
-                response_body = std::move(body);
-                request_succeeded = true;
-            }
-        })
-        .on_error([&](std::string, std::string, unsigned) { request_succeeded = false; })
-        .on_progress([this](Http::Progress, bool& cancel) { cancel = ws_stop.load(); })
-        .perform_sync();
-
-    // why: transient (connection refused, non-2xx, timeout, cancel) - leave the counter standing so the
-    // next push retries, and the >= 3 guard above stops it. Only a clean 200 caches a verdict.
-    if (!request_succeeded) {
-        return;
-    }
-
-    std::string path;
-    int         best_width = -1;
-    const auto  thumbnails = nlohmann::json::parse(response_body, nullptr, false, true);
-    if (!thumbnails.is_discarded() && thumbnails.contains("result") && thumbnails["result"].is_array()) {
-        for (const auto& item : thumbnails["result"]) {
-            if (!item.is_object()) {
-                continue;
-            }
-            // note: Moonraker renamed this key across versions; accept both spellings.
-            const char* key = item.contains("thumbnail_path") ? "thumbnail_path" : "relative_path";
-            if (!item.contains(key) || !item[key].is_string()) {
-                continue;
-            }
-            // why: the list is ordered smallest-first, so taking [0] would pick the 32x32 icon.
-            const int width = (item.contains("width") && item["width"].is_number()) ? item["width"].get<int>() : 0;
-            if (width > best_width) {
-                best_width = width;
-                path       = item[key].get<std::string>();
-            }
-        }
-    }
-
-    std::string url;
-    if (!path.empty()) {
-        // why: the returned path is relative to the gcodes root, which is served at /server/files/gcodes.
-        const std::string root = path.rfind("gcodes/", 0) == 0 ? "/server/files/" : "/server/files/gcodes/";
-        std::string encoded_path;
-        size_t      segment_start = 0;
-        while (segment_start <= path.size()) {
-            const size_t segment_end = path.find('/', segment_start);
-            if (!encoded_path.empty() || segment_start > 0) {
-                encoded_path += '/';
-            }
-            encoded_path += Http::url_encode(path.substr(segment_start, segment_end - segment_start));
-            if (segment_end == std::string::npos) {
-                break;
-            }
-            segment_start = segment_end + 1;
-        }
-        url = join_url(connection.base_url, root + encoded_path);
-    }
-
-    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-    thumbnail_filename      = filename;
-    m_printer.thumbnail_url = url;
-    thumbnail_lookup_attempts = url.empty() ? 3 : 0;
 }
 
 nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
@@ -4357,30 +4271,42 @@ void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, co
             }
         }
     }
-    // A new job can print a file sliced again under the same name, so its thumbnail is read again
-    if (state == "printing" && job_thumbnail_state != "printing" && job_thumbnail_state != "paused") {
-        job_thumbnail_new_job = true;
-    }
+    // A new job can print a file sliced again under the same name, so its thumbnail is read again.
+    const bool new_job = state == "printing" && job_thumbnail_state != "printing" && job_thumbnail_state != "paused";
+    const bool file_changed = filename != job_thumbnail_seen_file;
     job_thumbnail_state = state;
+    job_thumbnail_seen_file = filename;
+    if (new_job || file_changed) {
+        ++job_thumbnail_generation;
+        job_thumbnail_file.clear();
+        job_thumbnail_failed.clear();
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        job_thumbnail_url.clear();
+        job_estimated_time.reset();
+        m_printer.thumbnail_url.clear();
+        m_printer.estimated_time.reset();
+    }
     if (job_thumbnail_task.valid()) {
         if (job_thumbnail_task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             return;
         }
-        if (job_thumbnail_task.get()) {
-            job_thumbnail_file = job_thumbnail_pending;
-        } else {
-            // Tried again a little later, not on every message the stream reads
-            job_thumbnail_failed = job_thumbnail_pending;
-            job_thumbnail_retry  = now + std::chrono::seconds(30);
+        const uint64_t    pending_generation = job_thumbnail_pending_generation;
+        std::future<bool> task               = std::move(job_thumbnail_task);
+        bool              fetched            = false;
+        try {
+            fetched = task.get();
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: thumbnail read failed: " << e.what();
         }
-    }
-    if (job_thumbnail_new_job) {
-        job_thumbnail_new_job = false;
-        job_thumbnail_file.clear();
-        job_thumbnail_failed.clear();
-        // The new job's file is read again; until then it has no estimate, not the one of the file before
-        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-        job_estimated_time.reset();
+        if (pending_generation == job_thumbnail_generation.load()) {
+            if (fetched) {
+                job_thumbnail_file = job_thumbnail_pending;
+            } else {
+                // Tried again a little later, not on every message the stream reads
+                job_thumbnail_failed = job_thumbnail_pending;
+                job_thumbnail_retry  = now + std::chrono::seconds(30);
+            }
+        }
     }
     if (filename == job_thumbnail_file || (filename == job_thumbnail_failed && now < job_thumbnail_retry)) {
         return;
@@ -4390,27 +4316,37 @@ void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, co
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
         job_thumbnail_url.clear();
         job_estimated_time.reset();
+        m_printer.thumbnail_url.clear();
+        m_printer.estimated_time.reset();
         return;
     }
+    const uint64_t generation = job_thumbnail_generation.load();
     job_thumbnail_pending = filename;
+    job_thumbnail_pending_generation = generation;
     job_thumbnail_task    = std::async(std::launch::async,
-                                       [this, base_url, filename, api_key] { return fetch_job_thumbnail(base_url, filename, api_key); });
+                                       [this, base_url, filename, api_key, generation] {
+                                           return fetch_job_thumbnail(base_url, filename, api_key, generation);
+                                       });
 }
 
 void MoonrakerPrinterAgent::clear_job_thumbnail()
 {
     job_thumbnail_task = {}; // the stream waited for it as it stopped
     job_thumbnail_pending.clear();
+    job_thumbnail_pending_generation = 0;
     job_thumbnail_state.clear();
-    job_thumbnail_new_job = false;
+    job_thumbnail_seen_file.clear();
     job_thumbnail_file.clear();
     job_thumbnail_failed.clear();
     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
     job_thumbnail_url.clear();
     job_estimated_time.reset();
+    m_printer.thumbnail_url.clear();
+    m_printer.estimated_time.reset();
 }
 
-bool MoonrakerPrinterAgent::fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key)
+bool MoonrakerPrinterAgent::fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key,
+                                                uint64_t generation)
 {
     // print_stats.filename is relative to the gcodes root, where the metadata and thumbnails are looked up
     std::string query;
@@ -4447,8 +4383,13 @@ bool MoonrakerPrinterAgent::fetch_job_thumbnail(const std::string& base_url, con
     }
     const std::string thumbnail = open ? thumbnail_url(metadata, base_url, filename) : std::string();
     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-    job_thumbnail_url  = thumbnail;
-    job_estimated_time = estimated_time;
+    if (job_thumbnail_generation.load() != generation) {
+        return true; // The job changed while the metadata was read; its result is dropped.
+    }
+    job_thumbnail_url       = thumbnail;
+    job_estimated_time      = estimated_time;
+    m_printer.thumbnail_url = thumbnail;
+    m_printer.estimated_time = estimated_time;
     return read;
 }
 

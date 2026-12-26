@@ -1366,7 +1366,7 @@ void clear_raw_tray_material_fields(json& tray)
     static const char* const keys[] = {
         "tray_type", "tray_info_idx", "setting_id", "tray_color", "nozzle_temp_min", "nozzle_temp_max",
         "tag_uid", "tray_sub_brands", "tray_weight", "tray_diameter", "tray_temp", "tray_time",
-        "bed_temp", "bed_temp_type", "tray_uuid", "xcam_info", "rfid_state", "remain", "ctype", "cols",
+        "bed_temp", "bed_temp_type", "tray_uuid", "xcam_info", "rfid_state", "remain", "remain_measured", "ctype", "cols",
         "k", "n", "cali_idx", "state", "tray_id_name", "drying_temp", "drying_time", "total_len"};
     for (const char* key : keys)
         tray.erase(key);
@@ -2615,6 +2615,8 @@ json project_tray(const json& raw_tray, bool external)
         tray.erase("rfid_state");
     if (const auto remain = read_int_field(raw_tray, "remain", -1, 100))
         tray["remain"] = static_cast<int>(*remain);
+    if (const auto measured = raw_bool_field(raw_tray, "remain_measured"))
+        tray["remain_measured"] = *measured;
     if (const auto ctype = read_int_field(raw_tray, "ctype", std::numeric_limits<int>::min(), std::numeric_limits<int>::max()))
         tray["ctype"] = static_cast<int>(*ctype);
     if (const auto cols_it = raw_tray.find("cols"); cols_it != raw_tray.end() && cols_it->is_array()) {
@@ -7034,7 +7036,7 @@ bool BBLPrinterAgent::supports_feature(const std::string& dev_id, const std::str
     if (!m_opcp_adapter)
         return false;
     if (feature != "support_mqtt_alive" && feature != "support_filament_setting_inprinting" &&
-        feature != "per_tool_commands" && feature != "addressed_ams_commands")
+        feature != "support_filament_32_colors" && feature != "per_tool_commands" && feature != "addressed_ams_commands")
         return false;
 
     const auto raw_state = m_opcp_adapter->merged_raw_state(dev_id);
@@ -7065,6 +7067,14 @@ bool BBLPrinterAgent::supports_feature(const std::string& dev_id, const std::str
                 return *value;
             if (const auto flag3 = read_packed_u32_field(*raw_print, "flag3"))
                 return bit_value(*flag3, 3) != 0;
+        }
+        return false;
+    }
+
+    if (feature == "support_filament_32_colors") {
+        if (raw_print) {
+            if (const auto flag3 = read_packed_u32_field(*raw_print, "flag3"))
+                return bit_value(*flag3, 17) != 0;
         }
         return false;
     }

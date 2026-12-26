@@ -2743,6 +2743,12 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     } else if (status == PrintStatusNozzleTypeMismatch) {
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
+    } else if (status == PrintStatusColorQuantityExceed) {
+        Enable_Refresh_Button(true);
+        Enable_Send_Button(false);
+        // Fill the real per-printer max color count into the %s template.
+        if (!params.empty())
+            msg = wxString::Format(m_pre_print_checker.get_pre_state_msg(status), params[0], params[0]);
     } else if (status == PrintDialogStatus::PrintStatusAmsMappingU0Invalid) {
         wxString msg_text;
         if (params.size() > 1)
@@ -5578,6 +5584,18 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     } else if (!obj_->GetConfig()->SupportPrintWithoutSD() && (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)) {
         show_status(PrintDialogStatus::PrintStatusNoSdcard);
         return;
+    }
+    // Gate against the printer's real max filament-color count, floored at 16 so printers that
+    // report 0 (e.g. series X/O) keep that limit. The max is passed as a param so the %s message
+    // shows the actual count.
+    int max_color = obj_->get_max_filament_color_count();
+    if (max_color < 16) max_color = 16;
+    // Slicing resolves mixed colors to their source filaments. Only physical spools use printer slots.
+    if (m_print_type != PrintFromType::FROM_SDCARD_VIEW && wxGetApp().preset_bundle->num_physical_filaments() > static_cast<size_t>(max_color)) {
+        if (!obj_->printer_supports_feature("addressed_ams_commands") && !obj_->printer_supports_feature("per_tool_commands")) {
+            show_status(PrintDialogStatus::PrintStatusColorQuantityExceed, {wxString::Format("%d", max_color)});
+            return;
+        }
     }
     /*check sdcard when if lan mode printer*/
     if (obj_->is_lan_mode_printer()) {

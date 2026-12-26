@@ -969,6 +969,7 @@ void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, DevAms* curr_am
             for (const json& col : tray_json["cols"])
                 curr_tray->cols.push_back(col.get<std::string>());
         curr_tray->remain = tray_json.contains("remain") ? tray_json["remain"].get<int>() : -1;
+        curr_tray->is_remain_measured = tray_json.value("remain_measured", false);
         const bool explicit_placeholder = tray_json.contains("tray_slot_placeholder");
         curr_tray->UpdateEmptyState(configured, !explicit_placeholder);
         // The tray objects are reused across reports, so a slot that held a placeholder and now has

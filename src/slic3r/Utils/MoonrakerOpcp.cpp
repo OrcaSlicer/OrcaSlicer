@@ -254,11 +254,22 @@ void add_job(json& print, const PrinterState& state)
     const std::optional<double> progress = number(member(&state.objects, "virtual_sdcard"), "progress");
     if (progress && *progress >= 0.)
         print["print_percent"] = rounded(*progress * 100., 100);
-    // Progress is the file position and starts before the print, so the time left means nothing below 2 %.
+    // Below 2 % the file progress is too early to estimate from, though the slicer estimate with M73 progress is used.
     const std::optional<double> elapsed = number(stats, "print_duration");
     int                         minutes = 0;
-    if (elapsed && *elapsed >= 0. && progress && *progress >= 0.02)
-        minutes = static_cast<int>(std::clamp(*elapsed * (1. - *progress) / *progress / 60., 0., 1e9));
+    if (elapsed && *elapsed >= 0. && progress && *progress >= 0.) {
+        if (*progress >= 1.0) {
+            minutes = 0;
+        } else if (*elapsed > 0.0) {
+            const std::optional<double> display_progress = number(member(&state.objects, "display_status"), "progress");
+            if (state.estimated_time && std::isfinite(*state.estimated_time) && *state.estimated_time > 0.0 &&
+                display_progress && std::isfinite(*display_progress) && *display_progress >= 0.0) {
+                minutes = static_cast<int>(std::clamp(*state.estimated_time * (1. - std::clamp(*display_progress, 0., 1.)) / 60., 0., 1e9));
+            } else if (*progress >= 0.02) {
+                minutes = static_cast<int>(std::clamp(*elapsed * (1. - *progress) / *progress / 60., 0., 1e9));
+            }
+        }
+    }
     print["print_remain_time"] = minutes;
 
     const json* info = member(stats, "info");
@@ -269,8 +280,7 @@ void add_job(json& print, const PrinterState& state)
 
     if (const auto filename = text(stats, "filename"))
         print["gcode_file"] = print["subtask_name"] = print["task_id"] = *filename;
-    if (!state.thumbnail_url.empty())
-        print["thumbnail_url"] = state.thumbnail_url;
+    print["thumbnail_url"] = state.thumbnail_url;
 }
 
 void add_temperature(json& print, const json* heater, const char* current, const char* target)
@@ -422,8 +432,10 @@ json tray_json(const std::string& id, const AmsTrayData& tray)
         out["nozzle_temp_max"] = std::to_string(tray.nozzle_temp);
     if (tray.bed_temp > 0)
         out["bed_temp"] = std::to_string(tray.bed_temp);
-    if (tray.remain >= 0 && tray.remain <= 100)
-        out["remain"] = tray.remain;
+    if (tray.remain >= 0 && tray.remain <= 100) {
+        out["remain"]          = tray.remain;
+        out["remain_measured"] = true;
+    }
     return out;
 }
 
@@ -433,9 +445,12 @@ void add_slots(json& print, const PrinterState& state)
     // While the tools are held back only tool 0's holder is sent: the app marks holders up to its tool count.
     const size_t tools   = print.contains("device") ? reported_tools(state.config) : 1;
     json         holders = json::array();
+    bool         has_level = false;
     for (size_t i = 0; i < tools; ++i) {
         const std::string  id    = std::to_string(VIRTUAL_TRAY_MAIN_ID - static_cast<int>(i));
         const AmsTrayData* spool = holder(state, i);
+        if (spool != nullptr && spool->has_filament && spool->remain >= 0 && spool->remain <= 100)
+            has_level = true;
         holders.push_back(spool != nullptr ? tray_json(id, *spool) : json{{"id", id}});
     }
     print["vir_slot"] = std::move(holders);
@@ -448,11 +463,15 @@ void add_slots(json& print, const PrinterState& state)
             std::find(unit.feeds.begin(), unit.feeds.end(), state.config.tools.front().number) == unit.feeds.end())
             continue;
         json trays = json::array();
-        for (size_t slot = 0; slot < unit.trays.size(); ++slot)
-            trays.push_back(tray_json(std::to_string(slot), unit.trays[slot]));
+        for (size_t slot = 0; slot < unit.trays.size(); ++slot) {
+            const AmsTrayData& tray = unit.trays[slot];
+            if (tray.has_filament && tray.remain >= 0 && tray.remain <= 100)
+                has_level = true;
+            trays.push_back(tray_json(std::to_string(slot), tray));
+        }
         units.push_back({{"id", std::to_string(i)}, {"tray", std::move(trays)}});
     }
-    print["ams"] = {{"ams", std::move(units)}};
+    print["ams"] = {{"ams", std::move(units)}, {"calibrate_remain_flag", has_level}};
 }
 
 // Whether a query key is one of OPCP 08's credential names, or has one as a part.
