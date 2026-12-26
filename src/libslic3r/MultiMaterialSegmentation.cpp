@@ -33,6 +33,7 @@
 #include <boost/container_hash/hash.hpp>
 #include <math.h>
 #include <functional>
+#include <iterator>
 #include <array>
 #include <limits>
 #include <utility>
