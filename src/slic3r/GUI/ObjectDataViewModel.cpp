@@ -290,6 +290,17 @@ void ObjectDataViewModelNode::set_sinking_icon(bool enable, bool force)
         m_sinking_icon = create_scaled_bitmap("dot");
 }
 
+void ObjectDataViewModelNode::set_lock_icon(bool locked, bool force)
+{
+    if (!force && m_position_locked == locked && m_lock_icon.IsOk())
+        return;
+    m_position_locked = locked;
+    if (m_type & itObject)
+        m_lock_icon = create_scaled_bitmap(locked ? "lock_closed" : "lock_open");
+    else
+        m_lock_icon = create_scaled_bitmap("dot");
+}
+
 void ObjectDataViewModelNode::set_warning_icon(const std::string& warning_icon_name)
 {
     m_warning_icon_name = warning_icon_name;
@@ -342,6 +353,8 @@ void ObjectDataViewModelNode::msw_rescale()
         m_printable_icon = create_scaled_bitmap(m_printable == piPrintable ? "check_on" : "check_off_focused");
 
     m_variable_height_icon = m_variable_height == hiUnVariable ? m_empty_bmp : create_scaled_bitmap("obj_variable_layer_height");
+    if (m_lock_icon.IsOk())
+        set_lock_icon(m_position_locked, true);
 
     if (!m_opt_categories.empty())
         update_settings_digest_bitmaps();
@@ -381,6 +394,9 @@ bool ObjectDataViewModelNode::SetValue(const wxVariant& variant, unsigned col)
         break;
     case colSinking:
         m_sinking_icon << variant;
+        break;
+    case colLock:
+        m_lock_icon << variant;
         break;
     case colColorPaint:
         m_color_icon << variant;
@@ -1842,6 +1858,9 @@ void ObjectDataViewModel::GetValue(wxVariant &variant, const wxDataViewItem &ite
     case colSinking:
         variant << node->m_sinking_icon;
         break;
+    case colLock:
+        variant << node->m_lock_icon;
+        break;
     case colColorPaint:
         variant << node->m_color_icon;
         break;
@@ -2461,6 +2480,16 @@ void ObjectDataViewModel::SetSinkState(const bool painted, wxDataViewItem obj_it
     if (!node) return;
 
     node->set_sinking_icon(painted, force);
+    ItemChanged(obj_item);
+}
+
+void ObjectDataViewModel::SetPositionLockState(bool locked, wxDataViewItem obj_item, bool force)
+{
+    ObjectDataViewModelNode* node = static_cast<ObjectDataViewModelNode*>(obj_item.GetID());
+    if (!node)
+        return;
+
+    node->set_lock_icon(locked, force);
     ItemChanged(obj_item);
 }
 
