@@ -49,6 +49,8 @@ namespace Slic3r { namespace GUI {
 #define CALIBRATION_SAVE_AMS_NAME_SIZE wxSize(FromDIP(20), FromDIP(24))
 #define CALIBRATION_SAVE_NUMBER_INPUT_SIZE wxSize(FromDIP(100), FromDIP(24))
 #define CALIBRATION_SAVE_INPUT_SIZE     wxSize(FromDIP(240), FromDIP(24))
+// narrow enough that a fifth result shows at the edge of the page as a hint to scroll
+#define CALIBRATION_SAVE_SCROLLED_INPUT_SIZE wxSize(FromDIP(228), FromDIP(24))
 #define FLOW_RATE_MAX_VALUE  1.15
 
 static wxString get_default_name(wxString filament_name, CalibMode mode){
@@ -394,14 +396,14 @@ void CaliPASaveAutoPanel::sync_cali_result(const std::vector<PACalibResult>& cal
         const int preset_tray_id = m_obj->is_support_new_auto_cali_method ? get_result_tray_id(item, m_obj) : item.tray_id;
         tray_title->SetLabel(get_result_title(preset_tray_id, m_obj));
 
-        auto k_value = new GridTextInput(results_window, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
-        auto n_value = new GridTextInput(results_window, "", "", CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, GridTextInputType::N, item.extruder_id);
+        auto k_value = new GridTextInput(results_window, "", "", CALIBRATION_SAVE_SCROLLED_INPUT_SIZE, item.tray_id, GridTextInputType::K, item.extruder_id);
+        auto n_value = new GridTextInput(results_window, "", "", CALIBRATION_SAVE_SCROLLED_INPUT_SIZE, item.tray_id, GridTextInputType::N, item.extruder_id);
         k_value->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
         n_value->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
         auto k_value_failed = new Label(results_window, _L("Failed"));
         auto n_value_failed = new Label(results_window, _L("Failed"));
 
-        auto comboBox_tray_name = new GridComboBox(results_window, CALIBRATION_SAVE_INPUT_SIZE, item.tray_id, item.extruder_id);
+        auto comboBox_tray_name = new GridComboBox(results_window, CALIBRATION_SAVE_SCROLLED_INPUT_SIZE, item.tray_id, item.extruder_id);
         auto tray_name_failed = new Label(results_window, " - ");
         wxArrayString selections;
         static std::vector<PACalibResult> filtered_results;
