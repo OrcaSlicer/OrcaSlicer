@@ -5393,12 +5393,7 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
         m_explosion_ratio = rotation < 0.f
             ? std::max(1., m_explosion_ratio - 0.01)
             : std::min(3., m_explosion_ratio + 0.01);
-        if (m_explosion_ratio != GLVolume::explosion_ratio) {
-            for (GLVolume* volume : m_volumes.volumes) {
-                volume->set_bounding_boxes_as_dirty();
-            }
-            GLVolume::explosion_ratio = m_explosion_ratio;
-        }
+        _apply_explosion_ratio();
         return;
     }
     // Calculate the zoom delta and apply it to the current zoom factor
@@ -9466,7 +9461,11 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
             camera = &framebuffer_camera;
         }
 
-        _render_volumes_for_picking(*camera);
+        // ORCA Shift + click is a rectangle without drag. It selects the frontmost volume only.
+        // With Ctrl, selected volumes are skipped so the next click reaches the one behind.
+        const bool dragged = m_rectangle_selection.get_width() > Mouse::Drag::MoveThresholdPx ||
+                             m_rectangle_selection.get_height() > Mouse::Drag::MoveThresholdPx;
+        _render_volumes_for_picking(*camera, nullptr, !dragged && Slic3r::GUI::get_key_state(WXK_CONTROL));
         //BBS: remove the bed picking logic
         //_render_bed_for_picking(!wxGetApp().plater()->get_camera().is_looking_downward());
 
@@ -9520,6 +9519,24 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
                     idxs.insert(volume_id);
             }
 #endif // USE_PARALLEL
+
+            // ORCA A dragged rectangle also selects the volumes hidden behind others.
+            if (dragged && !idxs.empty()) {
+                // without a framebuffer, the viewport is the whole canvas
+                glsafe(::glEnable(GL_SCISSOR_TEST));
+                glsafe(::glScissor(left, top, width, height));
+                glsafe(::glDisable(GL_DEPTH_TEST));
+                glsafe(::glDepthMask(GL_FALSE));
+                glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
+
+                _render_volumes_for_picking(*camera, &idxs);
+
+                glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+                glsafe(::glDepthMask(GL_TRUE));
+                glsafe(::glEnable(GL_DEPTH_TEST));
+                glsafe(::glDisable(GL_SCISSOR_TEST));
+            }
+
             if (camera != &main_camera)
                 main_camera.apply_viewport();
 
@@ -11476,7 +11493,7 @@ void GLCanvas3D::_render_style_editor()
     ImGui::End();
 }
 
-void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
+void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>* found_idxs, bool skip_selected) const
 {
     GLShaderProgram* shader = wxGetApp().get_shader("flat_clip");
     if (shader == nullptr)
@@ -11485,7 +11502,48 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
     // do not cull backfaces to show broken geometry, if any
     glsafe(::glDisable(GL_CULL_FACE));
 
+    // ORCA With found_idxs, draw only the volumes missing from it and add the ones with pixels in the scissor box.
+    std::vector<std::pair<int, GLuint>> queries;
+
     const Transform3d& view_matrix = camera.get_view_matrix();
+
+    // ORCA Clip space of the scissor box.
+    Matrix4d box_clip_matrix = Matrix4d::Identity();
+    if (found_idxs != nullptr) {
+        const std::array<int, 4>& viewport = camera.get_viewport();
+        GLint scissor[4];
+        glsafe(::glGetIntegerv(GL_SCISSOR_BOX, scissor));
+        for (int i = 0; i < 2; ++i) {
+            box_clip_matrix(i, i) = double(viewport[2 + i]) / double(scissor[2 + i]);
+            box_clip_matrix(i, 3) = double(2 * viewport[i] + viewport[2 + i] - 2 * scissor[i] - scissor[2 + i]) / double(scissor[2 + i]);
+        }
+        box_clip_matrix = box_clip_matrix * camera.get_projection_matrix().matrix() * view_matrix.matrix();
+    }
+    // ORCA Returns 1 if the bounding box is fully inside the scissor box, -1 if fully outside, else 0.
+    const auto box_state = [this, &box_clip_matrix](const GLVolume& v) {
+        const BoundingBoxf3 box = v.bounding_box();
+        if (!box.defined)
+            return 0;
+        const Transform3d world_matrix = v.world_matrix();
+        const Matrix4d clip_matrix = box_clip_matrix * world_matrix.matrix();
+        const std::array<float, 2>& z_range = m_volumes.get_z_range();
+        const std::array<double, 4>& plane = m_volumes.get_clipping_plane();
+        bool inside = true;
+        unsigned int outside = 0x3F; // ORCA a bit for each clip plane that all corners are behind
+        for (int i = 0; i < 8; ++i) {
+            const Vec3d corner((i & 1) ? box.max.x() : box.min.x(), (i & 2) ? box.max.y() : box.min.y(), (i & 4) ? box.max.z() : box.min.z());
+            const Vec4d c = clip_matrix * Vec4d(corner.x(), corner.y(), corner.z(), 1.0);
+            const unsigned int behind = (c.x() < -c.w() ? 1 : 0) | (c.x() > c.w() ? 2 : 0) | (c.y() < -c.w() ? 4 : 0) |
+                (c.y() > c.w() ? 8 : 0) | (c.z() < -c.w() ? 16 : 0) | (c.z() > c.w() ? 32 : 0);
+            outside &= behind;
+            // ORCA The z range and the section view can cut the volume.
+            const Vec3d p = world_matrix * corner;
+            inside = inside && behind == 0 && p.z() >= z_range[0] && p.z() <= z_range[1] &&
+                plane[0] * p.x() + plane[1] * p.y() + plane[2] * p.z() + plane[3] >= 0.0;
+        }
+        return outside != 0 ? -1 : inside ? 1 : 0;
+    };
+
     for (size_t type = 0; type < 2; ++ type) {
         GLVolumeWithIdAndZList to_render = volumes_to_render(m_volumes.volumes, (type == 0) ? GLVolumeCollection::ERenderType::Opaque : GLVolumeCollection::ERenderType::Transparent, view_matrix);
         for (const GLVolumeWithIdAndZ& volume : to_render)
@@ -11496,6 +11554,22 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
                 //BBS: remove the bed picking logic
                 const unsigned int id = volume.second.first;
                 //const unsigned int id = 1 + volume.second.first;
+                if (skip_selected && m_selection.contains_volume(id))
+                    continue;
+                if (found_idxs != nullptr) {
+                    // ORCA The wipe tower can not be selected with objects.
+                    if (!volume.first->is_active || volume.first->is_wipe_tower || found_idxs->count((int)id) > 0)
+                        continue;
+                    // ORCA Fully inside is selected without drawing, fully outside is skipped.
+                    const int state = box_state(*volume.first);
+                    if (state > 0)
+                        found_idxs->insert((int)id);
+                    if (state != 0)
+                        continue;
+                    queries.emplace_back((int)id, 0);
+                    glsafe(::glGenQueries(1, &queries.back().second));
+                    glsafe(::glBeginQuery(GL_SAMPLES_PASSED, queries.back().second));
+                }
                 volume.first->model.set_color(picking_decode(id));
                 shader->start_using();
                 shader->set_uniform("view_model_matrix", view_matrix * volume.first->world_matrix());
@@ -11507,8 +11581,18 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
                 volume.first->render();
                 volume.first->picking = false;
                 shader->stop_using();
+                if (found_idxs != nullptr)
+                    glsafe(::glEndQuery(GL_SAMPLES_PASSED));
 	        }
 	}
+
+    for (const std::pair<int, GLuint>& query : queries) {
+        GLuint samples = 0;
+        glsafe(::glGetQueryObjectuiv(query.second, GL_QUERY_RESULT, &samples));
+        if (samples > 0)
+            found_idxs->insert(query.first);
+        glsafe(::glDeleteQueries(1, &query.second));
+    }
 
     glsafe(::glEnable(GL_CULL_FACE));
 }
@@ -13168,12 +13252,26 @@ void GLCanvas3D::_render_assemble_control()
     ImGuiWrapper::pop_toolbar_style();
 
     //BBS check ratio changed
-    if (m_explosion_ratio != GLVolume::explosion_ratio) {
-        for (GLVolume* volume : m_volumes.volumes) {
-            volume->set_bounding_boxes_as_dirty();
-        }
-        GLVolume::explosion_ratio = m_explosion_ratio;
+    _apply_explosion_ratio();
+}
+
+void GLCanvas3D::_apply_explosion_ratio()
+{
+    if (m_explosion_ratio == GLVolume::explosion_ratio)
+        return;
+
+    for (GLVolume* volume : m_volumes.volumes) {
+        volume->set_bounding_boxes_as_dirty();
     }
+    GLVolume::explosion_ratio = m_explosion_ratio;
+
+    // ORCA Picking raycasters keep the transform from scene load. Move them with the volumes.
+    if (auto* raycasters = get_raycasters_for_picking(SceneRaycaster::EType::Volume))
+        for (const std::shared_ptr<SceneRaycasterItem>& item : *raycasters) {
+            const int i = SceneRaycaster::decode_id(SceneRaycaster::EType::Volume, item->get_id());
+            if (0 <= i && i < int(m_volumes.volumes.size()))
+                item->set_transform(m_volumes.volumes[i]->world_matrix());
+        }
 }
 void GLCanvas3D::_render_assemble_info() const
 {
