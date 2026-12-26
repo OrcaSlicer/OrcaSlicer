@@ -3129,7 +3129,7 @@ void PerimeterGenerator::process_arachne()
             //PS
 
             // ORCA: Argentum prints no inner wall shorter than this on its own beside a longer one.
-            const double min_length = argentum ? scaled<double>(this->object_config->argentum_min_inner_wall_length.value) : 0.;
+            const double min_length = argentum ? scaled<double>(this->object_config->argentum_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;
             if (min_length > 0. && ! perimeters.empty()) {
                 // So more inner walls can fill the rooms too small for infill.
                 ExPolygons rooms;

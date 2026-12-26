@@ -3082,7 +3082,12 @@ TEST_CASE("Argentum prints short inner walls together with the longer one beside
     const auto [apart, volume] = walls();
     CHECK(apart == 5);
 
-    config.set_deserialize_strict("argentum_min_inner_wall_length", "20");
+    // A percentage is of the 0.4mm nozzle, so this is 10mm.
+    config.set_deserialize_strict("argentum_min_inner_wall_length", "2500%");
+    print.apply(model, config);
+    CHECK(walls().first == 5);
+
+    config.set_deserialize_strict("argentum_min_inner_wall_length", GENERATE("20", "5000%"));
     print.apply(model, config);
     const auto [joined, volume_joined] = walls();
     CHECK(joined == 1);

@@ -10063,17 +10063,20 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
-    def = this->add("argentum_min_inner_wall_length", coFloat);
+    def = this->add("argentum_min_inner_wall_length", coFloatOrPercent);
     def->label = L("Minimum inner wall length");
     def->category = L("Quality");
     def->tooltip = L("An inner wall shorter than this isn't printed on its own if there is a longer one beside it. Instead, the longer wall turns aside "
-                     "and runs around the short one on its way, which saves starts and stops.\n\n"
+                     "and runs around the short one on its way, which saves starts and stops. "
+                     "If expressed as a %, it will be computed over the nozzle diameter.\n\n"
                      "Areas smaller than the minimum sparse infill threshold, or too narrow for infill, are then filled with inner walls too, except on top and bottom surfaces.\n\n"
                      "Set it to 0 to print every inner wall on its own.");
-    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->sidetext = L("mm or %");
+    def->ratio_over = "nozzle_diameter";
     def->mode = comAdvanced;
     def->min = 0;
-    def->set_default_value(new ConfigOptionFloat(20));
+    def->max_literal = 1000;
+    def->set_default_value(new ConfigOptionFloatOrPercent(10., false));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

@@ -13,7 +13,7 @@ extrusions. It has five settings, against the ten of Arachne:
 | `argentum_max_line_width` | The widest line, as a percentage of the nozzle diameter |
 | `argentum_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
 | `argentum_prefer_wider_walls` | Whether fewer and wider inner walls fill a thin part, or as many as keep them closest to their line width |
-| `argentum_min_inner_wall_length` | The shortest inner wall, in mm, that prints on its own beside a longer one |
+| `argentum_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
 
 `ArgentumWalls.cpp` holds the geometry: `generate_argentum_walls()` takes an outline and returns the walls, the area
 inside them and the gaps that are left. `join_short_walls()` then makes one path of the short inner walls and the longer
@@ -141,9 +141,9 @@ left.
 
 Widening comes first, as it closes a space without any new line. Where it does not reach, loops are left that take
 longer to get to than to print. An inner wall shorter than `argentum_min_inner_wall_length` that runs along a longer one
-becomes part of it: the longer wall turns aside, runs around the short one and goes on where it left. The default is 20
-mm, as that covers all the loops in rooms too small for infill with the usual limit of 15 mm². At 0 every wall prints on
-its own, and small rooms get infill.
+becomes part of it: the longer wall turns aside, runs around the short one and goes on where it left. The default is 10
+mm. The outermost loop of a room too small for infill can be longer than that and then prints on its own. At 0 every wall
+prints on its own, and small rooms get infill.
 
 - **The joint.** Both walls leave out a stretch as long as the two links between them are wide, which is the mean width
   of both walls. So the links take the place of what is left out, and the space filled and the plastic used do not
