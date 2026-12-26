@@ -1800,8 +1800,8 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skin_infill_depth") {
             steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "minimum_sparse_infill_area") {
-            // Orca: AKD walls close the areas that it makes solid.
-            if (m_config.wall_generator == PerimeterGeneratorType::AKD)
+            // Orca: Argentum walls close the areas that it makes solid.
+            if (m_config.wall_generator == PerimeterGeneratorType::Argentum)
                 steps.emplace_back(posPerimeters);
             steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "sparse_infill_density") {
@@ -1867,11 +1867,11 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posSupportMaterial);
         } else if (
                 opt_key == "wall_generator"
-            || opt_key == "akd_min_line_width"
-            || opt_key == "akd_max_line_width"
-            || opt_key == "akd_max_gap_fill_width"
-            || opt_key == "akd_prefer_wider_walls"
-            || opt_key == "akd_min_inner_wall_length"
+            || opt_key == "argentum_min_line_width"
+            || opt_key == "argentum_max_line_width"
+            || opt_key == "argentum_max_gap_fill_width"
+            || opt_key == "argentum_prefer_wider_walls"
+            || opt_key == "argentum_min_inner_wall_length"
             || opt_key == "wall_transition_length"
             || opt_key == "wall_transition_filter_deviation"
             || opt_key == "wall_transition_angle"

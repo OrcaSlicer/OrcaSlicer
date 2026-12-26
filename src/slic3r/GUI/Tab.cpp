@@ -3538,11 +3538,11 @@ void TabPrint::build()
 
         optgroup = page->new_optgroup(L("Wall generator"), L"param_wall_generator");
         optgroup->append_single_option_line("wall_generator", "quality_settings_wall_generator");
-        optgroup->append_single_option_line("akd_min_line_width", "quality_settings_wall_generator#akd-minimum-line-width");
-        optgroup->append_single_option_line("akd_max_line_width", "quality_settings_wall_generator#akd-maximum-line-width");
-        optgroup->append_single_option_line("akd_max_gap_fill_width", "quality_settings_wall_generator#akd-maximum-gap-fill-width");
-        optgroup->append_single_option_line("akd_prefer_wider_walls", "quality_settings_wall_generator#akd-prefer-wider-walls");
-        optgroup->append_single_option_line("akd_min_inner_wall_length", "quality_settings_wall_generator#akd-minimum-inner-wall-length");
+        optgroup->append_single_option_line("argentum_min_line_width", "quality_settings_wall_generator#argentum-minimum-line-width");
+        optgroup->append_single_option_line("argentum_max_line_width", "quality_settings_wall_generator#argentum-maximum-line-width");
+        optgroup->append_single_option_line("argentum_max_gap_fill_width", "quality_settings_wall_generator#argentum-maximum-gap-fill-width");
+        optgroup->append_single_option_line("argentum_prefer_wider_walls", "quality_settings_wall_generator#argentum-prefer-wider-walls");
+        optgroup->append_single_option_line("argentum_min_inner_wall_length", "quality_settings_wall_generator#argentum-minimum-inner-wall-length");
         optgroup->append_single_option_line("wall_transition_angle", "quality_settings_wall_generator#wall-transitioning-threshold-angle");
         optgroup->append_single_option_line("wall_transition_filter_deviation", "quality_settings_wall_generator#wall-transitioning-filter-margin");
         optgroup->append_single_option_line("wall_transition_length", "quality_settings_wall_generator#wall-transitioning-length");

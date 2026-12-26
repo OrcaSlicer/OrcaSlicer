@@ -2036,7 +2036,7 @@ TEST_CASE("XY compensation does not change which modifiers reach the model surfa
     const bool hole = GENERATE(false, true);
     const bool reaches = GENERATE(true, false);
     // Classic walls without elephant foot compensation keep the constant shift; Arachne measures it.
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(compensation, hole, reaches, generator);
     // The helper ends 0.05 mm inside or in front of the model face, however far compensation moved the wall.
     const double depth = reaches ? 0.05 : -0.05;
@@ -2152,7 +2152,7 @@ TriangleMesh quarter_ring(double thickness)
 
 TEST_CASE("A modifier crossing only an open thin wall has no effect", "[PreciseSeam]")
 {
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(generator);
     // A 0.3 mm wall, thinner than one line, printed as a single open line along its middle, radius 10 mm. Its
     // G-code does not depend on a seam, so Precise Seam leaves it out.
@@ -2215,7 +2215,7 @@ void check_front_seams(const std::vector<OuterLoop> &loops, bool hole, bool at_f
 
 TEST_CASE("Elephant foot layers act at the same modifier depth as the layers above", "[PreciseSeam]")
 {
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(generator);
     ExportFixture fixture("back");
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2235,7 +2235,7 @@ TEST_CASE("Elephant foot layers act at the same modifier depth as the layers abo
 
 TEST_CASE("On elephant foot layers a flush modifier stays clear and a slightly deeper one acts", "[PreciseSeam]")
 {
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     const double depth = GENERATE(0., 0.02);
     CAPTURE(generator, depth);
     ExportFixture fixture("back");
@@ -2256,7 +2256,7 @@ TEST_CASE("A segment across a thin part with less elephant foot compensation end
         {ModelVolumeType::PRECISE_SEAM_LEFT, 6.},
         {ModelVolumeType::PRECISE_SEAM_CENTER, 10.},
         {ModelVolumeType::PRECISE_SEAM_RIGHT, 14.}}));
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(generator, x);
     ExportFixture fixture("back", 0, make_cube(8, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2274,7 +2274,7 @@ TEST_CASE("A segment across a thin part with less elephant foot compensation end
 
 TEST_CASE("A hole wall on elephant foot layers acts at the same modifier depth as above", "[PreciseSeam]")
 {
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2291,7 +2291,7 @@ TEST_CASE("Loops with fuzzy skin are measured on their smooth centerline", "[Pre
     // Fuzzy skin on the outer contours or on the holes, from the second layer on.
     const auto [fuzzy_skin, hole] = GENERATE(table<std::string, bool>({
         {"external", false}, {"external", true}, {"hole", false}, {"hole", true}}));
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(fuzzy_skin, hole, generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2353,7 +2353,7 @@ TEST_CASE("With fuzzy skin a modifier acts at the model surface, not at the nois
 {
     const bool hole = GENERATE(false, true);
     const bool reaches = GENERATE(true, false);
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(hole, reaches, generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2374,7 +2374,7 @@ TEST_CASE("With fuzzy skin a modifier acts at the model surface, not at the nois
 
 TEST_CASE("With fuzzy skin a weak zone keeps its boundaries on the noisy loop", "[PreciseSeam]")
 {
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2416,7 +2416,7 @@ TEST_CASE("With fuzzy skin in Arachne's combined mode at the smallest noise a mo
 TEST_CASE("With fuzzy skin elephant foot layers act at the same modifier depth, in one region or several", "[PreciseSeam]")
 {
     const bool several_regions = GENERATE(false, true);
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(several_regions, generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2459,7 +2459,7 @@ void for_each_loop(PrintObject &object, const std::function<void(ExtrusionLoop &
 TEST_CASE("Only external loops that fuzzy skin changes keep their untextured centerline", "[PreciseSeam][Fuzzy]")
 {
     const std::string fuzzy_skin = GENERATE(as<std::string>{}, "none", "external", "hole");
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(fuzzy_skin, generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2484,7 +2484,7 @@ TEST_CASE("Only external loops that fuzzy skin changes keep their untextured cen
 TEST_CASE("With fuzzy skin on part of a wall a modifier acts at the model surface there", "[PreciseSeam][Fuzzy]")
 {
     const bool reaches = GENERATE(true, false);
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(reaches, generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2535,7 +2535,7 @@ TEST_CASE("A closed thin wall with fuzzy skin keeps no untextured centerline in 
 
 TEST_CASE("Loops whose untextured centerline is cleared by hand keep the noisy surface, as loading cached data leaves them", "[PreciseSeam][Fuzzy]")
 {
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);
@@ -2560,7 +2560,7 @@ TEST_CASE("Loops whose untextured centerline is cleared by hand keep the noisy s
 
 TEST_CASE("With a raft the modifier depth needed is that of the constant shift", "[PreciseSeam]")
 {
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     const bool reaches = GENERATE(true, false);
     CAPTURE(generator, reaches);
     // Slicing applies elephant foot compensation only directly on the bed.
@@ -2580,7 +2580,7 @@ TEST_CASE("XY compensation with elephant foot compensation keeps the modifier de
     const double compensation = GENERATE(-0.1, 0.1);
     const bool several_regions = GENERATE(false, true);
     const bool reaches = GENERATE(true, false);
-    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne");
+    const std::string generator = GENERATE(as<std::string>{}, "classic", "arachne", "argentum");
     CAPTURE(hole, compensation, several_regions, reaches, generator);
     ExportFixture fixture("back", 0, make_cube(7, 20, 2));
     fixture.config.set_deserialize_strict("wall_generator", generator);

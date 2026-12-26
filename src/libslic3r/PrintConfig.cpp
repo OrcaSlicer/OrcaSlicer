@@ -830,7 +830,7 @@ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InputShaperType)
 static t_config_enum_values s_keys_map_PerimeterGeneratorType{
     { "classic", int(PerimeterGeneratorType::Classic) },
     { "arachne", int(PerimeterGeneratorType::Arachne) },
-    { "akd",     int(PerimeterGeneratorType::AKD) }
+    { "argentum", int(PerimeterGeneratorType::Argentum) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PerimeterGeneratorType)
 
@@ -5374,7 +5374,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Fuzzy skin generator mode");
     def->category = L("Others");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Fuzzy skin generation mode. Works only with Arachne!\n"
+    def->tooltip = L("Fuzzy skin generation mode. Works only with Arachne and Argentum!\n"
                      "Displacement: Classic mode when the pattern is formed by shifting the nozzle sideways from the original path.\n"
                      "Extrusion: The mode when the pattern is formed by the amount of extruded plastic. "
                      "This is the fast and straight algorithm without unnecessary nozzle shake that gives a smooth pattern. "
@@ -10006,21 +10006,21 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Wall generator");
     def->category = L("Quality");
     def->tooltip = L("The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width.\n\n"
-                     "The AKD engine places the walls like the classic one, and makes them narrower or wider where they would otherwise overlap or leave a gap.");
+                     "The Argentum engine places the walls like the classic one, and makes them narrower or wider where they would otherwise overlap or leave a gap.");
     def->enum_keys_map = &ConfigOptionEnum<PerimeterGeneratorType>::get_enum_values();
     def->enum_values.push_back("classic");
     def->enum_values.push_back("arachne");
-    def->enum_values.push_back("akd");
+    def->enum_values.push_back("argentum");
     def->enum_labels.push_back(L("Classic"));
     def->enum_labels.push_back(L("Arachne"));
-    def->enum_labels.push_back("AKD");
+    def->enum_labels.push_back(L("Argentum"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
 
-    def = this->add("akd_min_line_width", coPercent);
+    def = this->add("argentum_min_line_width", coPercent);
     def->label = L("Minimum line width");
     def->category = L("Quality");
-    def->tooltip = L("The narrowest line the AKD wall generator may print where walls would overlap. "
+    def->tooltip = L("The narrowest line the Argentum wall generator may print where walls would overlap. "
                      "It's expressed as a percentage of the nozzle diameter. "
                      "Inner walls are adjusted first, and outer walls only where no inner wall fits between them.");
     def->sidetext = "%";
@@ -10029,10 +10029,10 @@ void PrintConfigDef::init_fff_params()
     def->max = 100;
     def->set_default_value(new ConfigOptionPercent(75));
 
-    def = this->add("akd_max_line_width", coPercent);
+    def = this->add("argentum_max_line_width", coPercent);
     def->label = L("Maximum line width");
     def->category = L("Quality");
-    def->tooltip = L("The widest line the AKD wall generator may print to close a gap between walls. "
+    def->tooltip = L("The widest line the Argentum wall generator may print to close a gap between walls. "
                      "It's expressed as a percentage of the nozzle diameter. "
                      "Gaps that remain at this width are left to gap infill.");
     def->sidetext = "%";
@@ -10041,7 +10041,7 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
-    def = this->add("akd_max_gap_fill_width", coPercent);
+    def = this->add("argentum_max_gap_fill_width", coPercent);
     def->label = L("Maximum gap fill width");
     def->category = L("Quality");
     def->tooltip = L("Once all the walls fit, a strip left between the innermost walls is closed with a single line of gap infill if it is narrower than this. "
@@ -10054,7 +10054,7 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
-    def = this->add("akd_prefer_wider_walls", coBool);
+    def = this->add("argentum_prefer_wider_walls", coBool);
     def->label = L("Prefer wider walls");
     def->category = L("Quality");
     def->tooltip = L("Where a part is too thin for all the inner walls, fill it with as few of them as the maximum line width allows. This prints fewer lines.\n\n"
@@ -10063,7 +10063,7 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
-    def = this->add("akd_min_inner_wall_length", coFloat);
+    def = this->add("argentum_min_inner_wall_length", coFloat);
     def->label = L("Minimum inner wall length");
     def->category = L("Quality");
     def->tooltip = L("An inner wall shorter than this isn't printed on its own if there is a longer one beside it. The longer wall gets wider and takes its place, "

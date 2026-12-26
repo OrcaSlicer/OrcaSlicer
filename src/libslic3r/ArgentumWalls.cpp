@@ -1,4 +1,4 @@
-#include "AkdWalls.hpp"
+#include "ArgentumWalls.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -61,7 +61,7 @@ constexpr double open    = std::numeric_limits<double>::infinity();
 // How the space across a part is shared by the walls of both of its sides.
 struct Sharing
 {
-    AkdWallsParams::Width width;
+    ArgentumWallsParams::Width width;
     // The walls each side may still get.
     int    loops;
     // From this thickness on something else fills the middle.
@@ -1119,7 +1119,7 @@ struct SharpCorner
 };
 
 // The corners around which the walls turn by more than 96 degrees, with inner walls that have width to spare beside them.
-std::vector<SharpCorner> find_sharp_corners(const ExPolygons &outline, const AkdWallsParams &params)
+std::vector<SharpCorner> find_sharp_corners(const ExPolygons &outline, const ArgentumWallsParams &params)
 {
     std::vector<SharpCorner> out;
     if (params.wall_count < 2)
@@ -1173,7 +1173,7 @@ ExPolygons with_cut_corners(ExPolygons outline, const std::vector<SharpCorner> &
 }
 
 // Removes the corners with space left beside them. A cut there would only move the gap away from the corner.
-void remove_open_corners(std::vector<SharpCorner> &corners, const AkdWalls &walls)
+void remove_open_corners(std::vector<SharpCorner> &corners, const ArgentumWalls &walls)
 {
     ExPolygons open = walls.inner_area;
     append(open, walls.gaps);
@@ -1192,7 +1192,7 @@ void append_walls(const ExPolygon &centerline, size_t depth, const Widths &width
 }
 
 // The parts too wide for a single line, which get walls. Short changes between both are not worth it.
-ExPolygons parts_with_loops(const ExPolygons &areas, const AkdWallsParams::Width &width)
+ExPolygons parts_with_loops(const ExPolygons &areas, const ArgentumWallsParams::Width &width)
 {
     const auto length = [&width](const ExPolygon &part) { return part.area() / double(width.max); };
     ExPolygons out;
@@ -1222,7 +1222,7 @@ ExPolygons parts_with_loops(const ExPolygons &areas, const AkdWallsParams::Width
 }
 
 // Whether some of an area has room for one line only, and one can fill the rest.
-bool suits_one_line(const ExPolygon &area, const AkdWallsParams::Width &width)
+bool suits_one_line(const ExPolygon &area, const ArgentumWallsParams::Width &width)
 {
     const auto length = [&width](const ExPolygon &part) { return part.area() / double(width.max); };
     for (const ExPolygon &part : without_thin_parts({ area }, 0.5f * 1.05f * float(width.max)))
@@ -1234,7 +1234,7 @@ bool suits_one_line(const ExPolygon &area, const AkdWallsParams::Width &width)
 
 // A line for a part hardly longer than wide, just long enough for its volume. It runs there and back, further apart the less room there is
 // at the ends, as a line to both ends would reach past them.
-ThickPolyline short_line(const ExPolygon &part, const AkdWallsParams::Width &limits)
+ThickPolyline short_line(const ExPolygon &part, const ArgentumWallsParams::Width &limits)
 {
     const Polygon hull   = Geometry::convex_hull(part.contour.points);
     const auto    extent = [&hull](const Vec2d &direction) {
@@ -1272,7 +1272,7 @@ Vec2d direction(const ThickPolyline &line)
 }
 
 // The lines of the medial axis of a thin part, from joint to joint.
-ThickPolylines axis_lines(const ExPolygon &part, const AkdWallsParams &params)
+ThickPolylines axis_lines(const ExPolygon &part, const ArgentumWallsParams &params)
 {
     ThickPolylines axis, lines;
     // No upper limit, as it would break the axis where strokes join.
@@ -1299,7 +1299,7 @@ ThickPolylines axis_lines(const ExPolygon &part, const AkdWallsParams &params)
 
 // Lines through the middle of a thin part, up to where their round ends reach its ends, or to the end of a wall there.
 // They run straight through joints, without short forks.
-ThickPolylines middle_lines(const ExPolygon &part, const Polylines &seams, const AkdWallsParams &params)
+ThickPolylines middle_lines(const ExPolygon &part, const Polylines &seams, const ArgentumWallsParams &params)
 {
     ThickPolylines                       lines = axis_lines(part, params);
     std::map<Point, std::vector<size_t>> joints;
@@ -1479,7 +1479,7 @@ Polylines seams_with_walls(const ExPolygon &gap, const AABBTreeLines::LinesDista
 }
 
 // Whether a thin part is only the short end of a sharp tip, narrowing to a point from where two walls do not fit any more.
-bool is_tip_end(const ExPolygon &gap, const Polylines &seams, const AkdWallsParams::Width &width)
+bool is_tip_end(const ExPolygon &gap, const Polylines &seams, const ArgentumWallsParams::Width &width)
 {
     if (seams.size() != 1 || ! gap.holes.empty())
         return false;
@@ -1497,7 +1497,7 @@ bool is_shallow_step(const ExPolygon &gap, const Polylines &seams, double min_st
 }
 
 // Lines through the middle of the parts too thin for a wall on each side.
-void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const ExPolygons &walls, const AkdWallsParams &params, VariableWidthLines &out)
+void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const ExPolygons &walls, const ArgentumWallsParams &params, VariableWidthLines &out)
 {
     const AABBTreeLines::LinesDistancer<Line> contours(to_lines(outline));
     const AABBTreeLines::LinesDistancer<Line> wall_contours(to_lines(walls));
@@ -1551,10 +1551,10 @@ void append_open_tips(const ExtrusionLine &wall, Polygons &out)
 }
 
 // Loops in the holes that the walls leave where parts cross: too small for infill and too compact for a line of gap fill.
-void fill_holes(AkdWalls &walls, const AkdWallsParams &params)
+void fill_holes(ArgentumWalls &walls, const ArgentumWallsParams &params)
 {
     const size_t                 depth = params.wall_count > 1 ? 1 : 0;
-    const AkdWallsParams::Width &width = depth > 0 ? params.inner : params.outer;
+    const ArgentumWallsParams::Width &width = depth > 0 ? params.inner : params.outer;
     const float                  half  = 0.5f * float(width.min);
     const auto                   small = [&width](const ExPolygon &area) { return area.area() < 8. * Slic3r::sqr(double(width.nominal)); };
     Polygons                     open_areas, inner_tips;
@@ -1598,16 +1598,16 @@ void fill_holes(AkdWalls &walls, const AkdWallsParams &params)
     }
 }
 
-AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
+ArgentumWalls generate_walls(const ExPolygons &outline, const ArgentumWallsParams &params)
 {
-    AkdWalls out;
+    ArgentumWalls out;
     out.inner_area = outline;
     double view_length = 0.;
     for (size_t depth = 0; depth < params.wall_count && ! out.inner_area.empty(); ++depth) {
         const bool   outer = depth == 0;
         const int    left  = int(params.wall_count + params.later_walls - depth);
         Sharing      sharing{ outer ? params.outer : params.inner, left, 0., 0. };
-        const AkdWallsParams::Width &width = sharing.width;
+        const ArgentumWallsParams::Width &width = sharing.width;
         sharing.prefer_wider = params.prefer_wider;
         if (outer && left > 1) {
             // The inner walls take up the difference wherever they fit.
@@ -1839,12 +1839,12 @@ std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, cons
 
 } // namespace
 
-AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &params)
+ArgentumWalls generate_argentum_walls(const ExPolygons &outline, const ArgentumWallsParams &params)
 {
     std::vector<SharpCorner> corners = find_sharp_corners(outline, params);
     if (corners.empty())
         return generate_walls(outline, params);
-    AkdWalls     out   = generate_walls(with_cut_corners(outline, corners), params);
+    ArgentumWalls     out   = generate_walls(with_cut_corners(outline, corners), params);
     const size_t tried = corners.size();
     remove_open_corners(corners, out);
     if (corners.size() < tried)
@@ -1910,7 +1910,7 @@ void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());
 }
 
-ExPolygons akd_small_rooms(const ExPolygons &inner_area, const AkdWallsParams &params)
+ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
 {
     ExPolygons large = opening_ex(inner_area, 0.5f * float(std::max(params.max_gap, params.narrow_infill)));
     large.erase(std::remove_if(large.begin(), large.end(), [&params](const ExPolygon &room) { return room.area() < params.min_infill_area; }), large.end());
@@ -1923,9 +1923,9 @@ ExPolygons akd_small_rooms(const ExPolygons &inner_area, const AkdWallsParams &p
     return rooms;
 }
 
-ThickPolylines akd_gap_lines(const ExPolygon &gap, const AkdWallsParams::Width &limits)
+ThickPolylines argentum_gap_lines(const ExPolygon &gap, const ArgentumWallsParams::Width &limits)
 {
-    AkdWallsParams params;
+    ArgentumWallsParams params;
     params.outer         = limits;
     params.min_feature   = limits.min;
     ThickPolylines lines = middle_lines(gap, {}, params);

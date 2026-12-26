@@ -31,8 +31,6 @@ set(lisbslic3r_sources
     AABBMesh.hpp
     AABBTreeIndirect.hpp
     AABBTreeLines.hpp
-    AkdWalls.cpp
-    AkdWalls.hpp
     Algorithm/LineSplit.cpp
     Algorithm/LineSplit.hpp
     Algorithm/RegionExpansion.cpp
@@ -79,6 +77,8 @@ set(lisbslic3r_sources
     Arachne/utils/SquareGrid.hpp
     Arachne/WallToolPaths.cpp
     Arachne/WallToolPaths.hpp
+    ArgentumWalls.cpp
+    ArgentumWalls.hpp
     ArcFitter.cpp
     ArcFitter.hpp
     Arrange.cpp

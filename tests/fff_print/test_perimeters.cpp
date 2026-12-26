@@ -513,7 +513,7 @@ TEST_CASE("Generating the walls again leaves the no-overlap fill area of a fresh
 // equality checks above it would hold for an unrelated reason.
 TEST_CASE("Top surface expansion only acts where there is a top fill", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](int top_shell_layers, const char *top_surface_density, double expansion) {
@@ -558,7 +558,7 @@ TEST_CASE("Top surface expansion only acts where there is a top fill", "[Perimet
 // perimeters - is itself switched off for want of a top surface to act on.
 TEST_CASE("Top surface density does not affect a slice without a top shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](const char *top_surface_density) {
@@ -588,7 +588,7 @@ TEST_CASE("Top surface density does not affect a slice without a top shell", "[P
 // top boundary - putting that layer back between the plain and the one-wall slice.
 TEST_CASE("Only one wall on top surfaces drops inner walls only where a top fill replaces them", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     auto ledge_perimeters_for = [wall_generator](bool only_one_wall_top, const char *top_surface_density, double expansion) {
@@ -624,7 +624,7 @@ TEST_CASE("Only one wall on top surfaces drops inner walls only where a top fill
 // state so a profile that left it enabled cannot act behind a hidden checkbox.
 TEST_CASE("Only one wall on the first layer needs a bottom shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     auto first_layer_perimeters_for = [wall_generator](bool only_one_wall_first_layer, int bottom_shell_layers) {
@@ -820,7 +820,7 @@ double inner_walls_inside(const Layer &layer, const ExPolygons &area)
 // walls, and the first layer is left to only_one_wall_first_layer.
 TEST_CASE("Only one wall on bottom surfaces drops the inner walls over a bottom surface", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     struct Result {
@@ -860,7 +860,7 @@ TEST_CASE("Only one wall on bottom surfaces drops the inner walls over a bottom 
 // Zero bottom shell layers retype the bottom surfaces as internal, so the option has nothing to act on.
 TEST_CASE("Only one wall on bottom surfaces needs a bottom shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     auto shelf_perimeters_for = [wall_generator](bool only_one_wall_bottom) {
@@ -884,7 +884,7 @@ TEST_CASE("Only one wall on bottom surfaces needs a bottom shell", "[Perimeters]
 // for a 45 degree slope at 0.2mm layers, narrower than the one wall threshold, so the slope keeps its walls.
 TEST_CASE("Only one wall on bottom surfaces leaves the walls of an overhanging slope", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](bool only_one_wall_bottom) {
@@ -937,7 +937,7 @@ double uncovered_area(const Layer &layer, const ExPolygons &area)
 // they leave: no part of the wall's top is left without an extrusion.
 TEST_CASE("Only one wall on bottom surfaces leaves no gap where it cuts the walls", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1084,7 +1084,7 @@ TEST_CASE("Bottom surface expansion leaves the steps of an overhanging slope alo
 // the perimeter generator has to give them up rather than print the fill over them.
 TEST_CASE("Only one wall on top surfaces keeps the top fill off inner walls that cross it between their vertices", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1133,7 +1133,7 @@ TEST_CASE("Only one wall on top surfaces keeps the Arachne inner walls under the
 // whole outer wall gives that wall no other crossing to be caught by.
 TEST_CASE("Only one wall on top surfaces keeps the top fill off the inner wall beside the outer wall", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1189,7 +1189,7 @@ DynamicPrintConfig rerouted_walls_config(const char *wall_generator)
 // The strokes are too narrow for inner walls, so the top fill runs on under the letter.
 TEST_CASE("Only one wall on top surfaces leaves no inner walls round lettering", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1548,7 +1548,7 @@ std::string layer_gcode(const std::string &gcode, double print_z)
 // the outer wall first sequence would otherwise put it down before any of them.
 TEST_CASE("Unsupported wall loops are extruded after the walls that anchor them", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     auto slice_cone = [wall_generator](bool unsupported_wall_last, Print &print) {
@@ -1587,7 +1587,7 @@ TEST_CASE("Unsupported wall loops are extruded after the walls that anchor them"
 // bridges anchor on it instead.
 TEST_CASE("A wall loop out of reach of the layer below waits for the infill", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1623,7 +1623,7 @@ TEST_CASE("A wall loop out of reach of the layer below waits for the infill", "[
 // perimeters, then infill, then the perimeters that were waiting for it.
 TEST_CASE("Loops waiting for the infill are extruded after it", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     auto ceiling_roles = [wall_generator](bool unsupported_wall_last) {
@@ -1774,7 +1774,7 @@ double overhang_length_at(const Print &print, double print_z)
 // without which the first check would hold for want of any sensitivity to the rib.
 TEST_CASE("A lower layer sliver too thin to print does not support the wall above it", "[Perimeters]")
 {
-    const char *wall_generator   = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator   = GENERATE("classic", "arachne", "argentum");
     const bool  detect_thin_wall = GENERATE(true, false);
     CAPTURE(wall_generator, detect_thin_wall);
 
@@ -1852,7 +1852,7 @@ double mid_span_wall_spread(const Print &print, double print_z)
 // first layer (print_z 5.2) crosses the span unsupported; the layers above it rest on the deck.
 TEST_CASE("Fuzzy skin leaves the walls of a bridge smooth", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1872,7 +1872,7 @@ TEST_CASE("Fuzzy skin leaves the walls of a bridge smooth", "[Perimeters]")
 // printed on it; the layers above rest on the floating block.
 TEST_CASE("Fuzzy skin leaves the walls over an empty layer smooth", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     TriangleMesh mesh     = make_cube(20., 20., 3.);
@@ -2168,7 +2168,7 @@ std::string wall_order(const std::vector<TubeLoop> &loops)
 
 // Each side of a tube wall prints its walls in the order the wall sequence asks for, from two walls a side up to
 // four. The inner wall Arachne lays in the middle of a wall too narrow for a pair of them is an inner wall of both
-// sides; Classic fills that middle with gap fill instead, so it has one wall less a side there. AKD walls come in
+// sides; Classic fills that middle with gap fill instead, so it has one wall less a side there. Argentum walls come in
 // pairs, narrow enough to fill it.
 TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order", "[Perimeters]")
 {
@@ -2178,11 +2178,11 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
         // Walls a side, a shared inner wall included.
         int    arachne_walls;
         int    classic_walls;
-        int    akd_walls;
+        int    argentum_walls;
     };
     const TubeWall tube = GENERATE(values<TubeWall>({
         { 1.5, 3, 2, 1, 2 }, { 2.0, 2, 2, 2, 2 }, { 2.5, 3, 3, 2, 3 }, { 3.0, 3, 3, 3, 3 }, { 4.0, 4, 4, 4, 4 } }));
-    const char       *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char       *wall_generator = GENERATE("classic", "arachne", "argentum");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     CAPTURE(tube.wall, tube.wall_loops, wall_generator, wall_sequence);
 
@@ -2196,7 +2196,7 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
     REQUIRE(layers.size() == 10);
 
     const int walls = std::string(wall_generator) == "arachne" ? tube.arachne_walls :
-                      std::string(wall_generator) == "akd"     ? tube.akd_walls : tube.classic_walls;
+                      std::string(wall_generator) == "argentum"     ? tube.argentum_walls : tube.classic_walls;
     for (size_t i = 0; i < layers.size(); ++ i) {
         for (const TubeSide side : { TubeSide::Contour, TubeSide::Hole }) {
             const bool contour_side = side == TubeSide::Contour;
@@ -2209,11 +2209,11 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
 }
 
 // Widened walls are further apart than nominal ones, and still count as neighbours when the walls are ordered.
-TEST_CASE("AKD walls of any width print in the wall sequence order", "[Perimeters]")
+TEST_CASE("Argentum walls of any width print in the wall sequence order", "[Perimeters]")
 {
     const double wall = GENERATE(range(2.8, 3.55, 0.05));
     CAPTURE(wall);
-    DynamicPrintConfig config = tube_config("akd", 3);
+    DynamicPrintConfig config = tube_config("argentum", 3);
     config.set_deserialize_strict("wall_sequence", "inner-outer-inner wall");
     Print print;
     Model model;
@@ -2233,7 +2233,7 @@ TEST_CASE("AKD walls of any width print in the wall sequence order", "[Perimeter
 // the contour leans on it, unless the wall sequence puts the outer walls first.
 TEST_CASE("A thin wall hole is printed before the contour unless the outer walls go first", "[Perimeters]")
 {
-    const char       *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char       *wall_generator = GENERATE("classic", "arachne", "argentum");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     CAPTURE(wall_generator, wall_sequence);
 
@@ -2473,7 +2473,7 @@ TEST_CASE("Walls beside a top surface keep their order by depth with only one wa
 TEST_CASE("Tube walls run in the wall direction and hole walls against it", "[Perimeters]")
 {
     const double      wall           = GENERATE(1.0, 1.5, 2.0, 3.0);
-    const char       *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char       *wall_generator = GENERATE("classic", "arachne", "argentum");
     const std::string wall_direction = GENERATE("ccw", "cw");
     CAPTURE(wall, wall_generator, wall_direction);
 
@@ -2502,7 +2502,7 @@ TEST_CASE("Tube walls run in the wall direction and hole walls against it", "[Pe
 TEST_CASE("Reverse on even reverses the tube walls of every other layer", "[Perimeters]")
 {
     const double wall                  = GENERATE(1.0, 1.5, 3.0);
-    const char  *wall_generator        = GENERATE("classic", "arachne", "akd");
+    const char  *wall_generator        = GENERATE("classic", "arachne", "argentum");
     const bool   reverse_internal_only = GENERATE(false, true);
     CAPTURE(wall, wall_generator, reverse_internal_only);
 
@@ -2564,7 +2564,7 @@ TEST_CASE("A brim against the outer walls makes the first layer print them first
         { "no_brim", 5., false }, { "inner_only", 5., false }, { "auto_brim", 5., false }, { "outer_only", 0., false },
         { "outer_only", 5., true }, { "outer_and_inner", 5., true }, { "leading_edge_only", 5., true } }));
     const double      wall           = GENERATE(1.0, 3.0);
-    const char       *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char       *wall_generator = GENERATE("classic", "arachne", "argentum");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "inner-outer-inner wall");
     CAPTURE(brim.type, brim.width, wall, wall_generator, wall_sequence);
 
@@ -2603,7 +2603,7 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     const BrimChange change = GENERATE(values<BrimChange>({
         { "outer_only", 0., "outer_only", 5. }, { "outer_only", 5., "outer_only", 0. },
         { "no_brim", 5., "outer_and_inner", 5. }, { "outer_and_inner", 5., "inner_only", 5. } }));
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(change.from_type, change.from_width, change.to_type, change.to_width, wall_generator);
 
     const std::string wall_sequence = "inner wall/outer wall";
@@ -2652,7 +2652,7 @@ TriangleMesh near_square_spike()
 
 TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne", "akd");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -2771,7 +2771,7 @@ TriangleMesh thickening_wedge()
 } // namespace
 
 // A wedge goes through every thickness, and classic walls leave a gap wherever a whole number of them does not fit.
-TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]")
+TEST_CASE("Argentum walls leave less to gap infill than classic ones", "[Perimeters]")
 {
     auto gap_fill_length = [](const char *wall_generator, const char *min_width, const char *max_width) {
         DynamicPrintConfig config = base_config(wall_generator);
@@ -2781,8 +2781,8 @@ TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]"
             { "inner_wall_line_width",  0.4 },
             { "gap_infill_speed",       "50" },
             { "filter_out_gap_fill",    0 },
-            { "akd_min_line_width",     min_width },
-            { "akd_max_line_width",     max_width },
+            { "argentum_min_line_width",     min_width },
+            { "argentum_max_line_width",     max_width },
         });
         Print print;
         init_and_process_print({ thickening_wedge() }, print, config);
@@ -2796,20 +2796,20 @@ TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]"
 
     const double classic = gap_fill_length("classic", "60%", "160%");
     REQUIRE(classic > 10.);
-    CHECK(gap_fill_length("akd", "60%", "160%") < 0.1 * classic);
+    CHECK(gap_fill_length("argentum", "60%", "160%") < 0.1 * classic);
     // With walls as wide as the nozzle these limits leave no room to change the width, so the gaps are filled as with the classic walls.
-    CHECK(gap_fill_length("akd", "100%", "100%") > 0.4 * classic);
+    CHECK(gap_fill_length("argentum", "100%", "100%") > 0.4 * classic);
 }
 
 // Closing the strip between two walls a side takes a 0.53mm wide line in the 2mm plate and a 0.68mm one in the 2.15mm plate.
 // Walls that may widen close the first one themselves.
-TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap fill width", "[Perimeters]")
+TEST_CASE("Argentum fills the strip between the innermost walls up to the maximum gap fill width", "[Perimeters]")
 {
     auto [thickness, max_wall_width, max_width, filled] = GENERATE(table<double, const char *, const char *, bool>({
         { 2., "100%", "160%", true }, { 2., "160%", "160%", false }, { 2., "100%", "0%", false },
         { 2.15, "100%", "160%", false }, { 2.15, "100%", "200%", true }, { 3., "100%", "200%", false } }));
     CAPTURE(thickness, max_wall_width, max_width);
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.4" },
         { "outer_wall_line_width", 0.4 },
@@ -2817,8 +2817,8 @@ TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap
         { "wall_loops",            2 },
         { "gap_infill_speed",      "50" },
         { "filter_out_gap_fill",   0 },
-        { "akd_max_line_width",    max_wall_width },
-        { "akd_max_gap_fill_width", max_width },
+        { "argentum_max_line_width",    max_wall_width },
+        { "argentum_max_gap_fill_width", max_width },
     });
     Print print;
     init_and_process_print({ make_cube(40., thickness, 2.) }, print, config);
@@ -2834,9 +2834,9 @@ TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap
 }
 
 // The walls leave a strip 0.7mm wide in the 2.3mm plate, 9mm2 in all, which would get solid infill.
-TEST_CASE("AKD walls take the place of small solid infill areas", "[Perimeters]")
+TEST_CASE("Argentum walls take the place of small solid infill areas", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("arachne", "akd");
+    const char *wall_generator = GENERATE("arachne", "argentum");
     CAPTURE(wall_generator);
     DynamicPrintConfig config = base_config(wall_generator);
     config.set_deserialize_strict({
@@ -2862,16 +2862,16 @@ TEST_CASE("AKD walls take the place of small solid infill areas", "[Perimeters]"
 
     config.set_deserialize_strict("minimum_sparse_infill_area", "15");
     print.apply(model, config);
-    const bool akd = std::string(wall_generator) == "akd";
-    CHECK(print.objects().front()->is_step_done(posPerimeters) != akd);
+    const bool argentum = std::string(wall_generator) == "argentum";
+    CHECK(print.objects().front()->is_step_done(posPerimeters) != argentum);
     print.process();
-    CHECK((infill_area() < 0.1) == akd);
+    CHECK((infill_area() < 0.1) == argentum);
 }
 
 // The outer walls leave 2.1mm of the 2.9mm plate, for two inner walls a side of 0.525mm or three of 0.35mm.
-TEST_CASE("AKD prints wider walls or more of them", "[Perimeters]")
+TEST_CASE("Argentum prints wider walls or more of them", "[Perimeters]")
 {
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.4" },
         { "outer_wall_line_width", 0.4 },
@@ -2890,7 +2890,7 @@ TEST_CASE("AKD prints wider walls or more of them", "[Perimeters]")
     };
     CHECK(wall_count() == 3);
 
-    config.set_deserialize_strict("akd_prefer_wider_walls", "0");
+    config.set_deserialize_strict("argentum_prefer_wider_walls", "0");
     print.apply(model, config);
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
     print.process();
@@ -2898,11 +2898,11 @@ TEST_CASE("AKD prints wider walls or more of them", "[Perimeters]")
 }
 
 // Two walls leave a room of 7.7mm2 in the 4.5mm column. It stands on two legs, so the lowest layer of it is a bridge.
-TEST_CASE("AKD inner walls fill rooms too small for infill inside the part only", "[Perimeters]")
+TEST_CASE("Argentum inner walls fill rooms too small for infill inside the part only", "[Perimeters]")
 {
     const char *one_wall_top = GENERATE("0", "1");
     CAPTURE(one_wall_top);
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",            "0.4" },
         { "outer_wall_line_width",      0.42 },
@@ -2910,7 +2910,7 @@ TEST_CASE("AKD inner walls fill rooms too small for infill inside the part only"
         { "wall_loops",                 2 },
         { "only_one_wall_top",          one_wall_top },
         { "minimum_sparse_infill_area", 15 },
-        { "akd_min_inner_wall_length",  0 },
+        { "argentum_min_inner_wall_length",  0 },
     });
     TriangleMesh mesh = make_cube(4.5, 4.5, 4.);
     mesh.translate(0.f, 0.f, 2.f);
@@ -2934,7 +2934,7 @@ TEST_CASE("AKD inner walls fill rooms too small for infill inside the part only"
     };
     CHECK(infill_area(4.) > 5.);
 
-    config.set_deserialize_strict("akd_min_inner_wall_length", "20");
+    config.set_deserialize_strict("argentum_min_inner_wall_length", "20");
     print.apply(model, config);
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
     print.process();
@@ -2947,16 +2947,16 @@ TEST_CASE("AKD inner walls fill rooms too small for infill inside the part only"
 }
 
 // The rim of a comb holds two walls a side, and the third one is a 13mm long loop in each of its four teeth.
-TEST_CASE("AKD prints short inner walls together with the longer one beside them", "[Perimeters]")
+TEST_CASE("Argentum prints short inner walls together with the longer one beside them", "[Perimeters]")
 {
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",            "0.4" },
         { "outer_wall_line_width",      0.42 },
         { "inner_wall_line_width",      0.45 },
         { "wall_loops",                 3 },
         { "minimum_sparse_infill_area", 0 },
-        { "akd_min_inner_wall_length",  0 },
+        { "argentum_min_inner_wall_length",  0 },
     });
     TriangleMesh comb = make_cube(34., 1.8, 2.);
     for (int i = 0; i < 4; ++i) {
@@ -2981,7 +2981,7 @@ TEST_CASE("AKD prints short inner walls together with the longer one beside them
     const auto [apart, volume] = walls();
     CHECK(apart == 5);
 
-    config.set_deserialize_strict("akd_min_inner_wall_length", "20");
+    config.set_deserialize_strict("argentum_min_inner_wall_length", "20");
     print.apply(model, config);
     const auto [joined, volume_joined] = walls();
     CHECK(joined == 1);
@@ -2990,11 +2990,11 @@ TEST_CASE("AKD prints short inner walls together with the longer one beside them
 
 // The innermost walls leave a strip for a 1mm wide line, more than 160% of the 0.4mm outer wall nozzle and less than 160% of the
 // 0.8mm inner wall nozzle. The filament of the innermost walls prints gap fill.
-TEST_CASE("AKD limits the gap fill width by the nozzle that prints it", "[Perimeters]")
+TEST_CASE("Argentum limits the gap fill width by the nozzle that prints it", "[Perimeters]")
 {
     auto [wall_loops, filled] = GENERATE(table<int, bool>({ { 1, false }, { 2, true } }));
     CAPTURE(wall_loops);
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",        "0.4,0.8" },
         { "filament_diameter",      "1.75,1.75" },
@@ -3005,9 +3005,9 @@ TEST_CASE("AKD limits the gap fill width by the nozzle that prints it", "[Perime
         { "wall_loops",             wall_loops },
         { "gap_infill_speed",       "50" },
         { "filter_out_gap_fill",    0 },
-        { "akd_min_line_width",     "100%" },
-        { "akd_max_line_width",     "100%" },
-        { "akd_max_gap_fill_width", "160%" },
+        { "argentum_min_line_width",     "100%" },
+        { "argentum_max_line_width",     "100%" },
+        { "argentum_max_gap_fill_width", "160%" },
     });
     Print print;
     init_and_process_print({ make_cube(40., 1. + 2. * 0.4 + (wall_loops - 1) * 2. * 0.8, 2.) }, print, config);
@@ -3023,17 +3023,17 @@ TEST_CASE("AKD limits the gap fill width by the nozzle that prints it", "[Perime
 }
 
 // A third of a 0.8mm nozzle is 0.267mm.
-TEST_CASE("AKD prints walls down to a third of the nozzle thick", "[Perimeters]")
+TEST_CASE("Argentum prints walls down to a third of the nozzle thick", "[Perimeters]")
 {
     auto [thickness, printed] = GENERATE(table<double, bool>({ { 0.29, true }, { 0.24, false } }));
     CAPTURE(thickness);
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.8" },
         { "layer_height",          0.4 },
         { "outer_wall_line_width", 0.8 },
         { "inner_wall_line_width", 0.8 },
-        { "akd_min_line_width",    "75%" },
+        { "argentum_min_line_width",    "75%" },
     });
     // The block below makes the first layer.
     TriangleMesh mesh = make_cube(20., 5., 1.);
@@ -3051,7 +3051,7 @@ TEST_CASE("AKD prints walls down to a third of the nozzle thick", "[Perimeters]"
         CHECK(length < 1.);
 }
 
-TEST_CASE("AKD starts single lines at their nearer ends", "[Perimeters]")
+TEST_CASE("Argentum starts single lines at their nearer ends", "[Perimeters]")
 {
     // A comb with teeth 20mm long and 3mm apart.
     TriangleMesh comb = make_cube(4., 23.5, 2.);
@@ -3060,7 +3060,7 @@ TEST_CASE("AKD starts single lines at their nearer ends", "[Perimeters]")
         tooth.translate(2.f, 1.f + 3.f * i, 0.f);
         comb.merge(tooth);
     }
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     // Overhang detection may turn an open wall around again.
     config.set_deserialize_strict("detect_overhang_wall", "0");
     Print print;
@@ -3079,7 +3079,7 @@ TEST_CASE("AKD starts single lines at their nearer ends", "[Perimeters]")
     CHECK(travel < 30.);
 }
 
-TEST_CASE("AKD prints no dabs inside an outer wall generated on its own", "[Perimeters]")
+TEST_CASE("Argentum prints no dabs inside an outer wall generated on its own", "[Perimeters]")
 {
     // The steps leave pockets of 0.4 x 0.2mm inside the outer wall.
     TriangleMesh part = make_cube(40., 20., 2.);
@@ -3092,7 +3092,7 @@ TEST_CASE("AKD prints no dabs inside an outer wall generated on its own", "[Peri
     TriangleMesh top = make_cube(40., 10., 1.);
     top.translate(0.f, 10.f, 2.f);
     part.merge(top);
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.4" },
         { "outer_wall_line_width", 0.42 },
@@ -3110,14 +3110,14 @@ TEST_CASE("AKD prints no dabs inside an outer wall generated on its own", "[Peri
     CHECK(dabs == 0);
 }
 
-TEST_CASE("AKD closes a strip under a partly covered top surface without gap fill", "[Perimeters]")
+TEST_CASE("Argentum closes a strip under a partly covered top surface without gap fill", "[Perimeters]")
 {
     // Four 0.4mm walls leave 0.6mm of the 2.1mm rim, and walls of 160% close it. The outer wall is generated on its own here.
     TriangleMesh part = make_cube(40., 2.1, 2.);
     TriangleMesh top  = make_cube(10., 2.1, 2.);
     top.translate(0.f, 0.f, 2.f);
     part.merge(top);
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.4" },
         { "outer_wall_line_width", 0.4 },
@@ -3126,7 +3126,7 @@ TEST_CASE("AKD closes a strip under a partly covered top surface without gap fil
         { "only_one_wall_top",     true },
         { "gap_infill_speed",      "50" },
         { "filter_out_gap_fill",   0 },
-        { "akd_max_line_width",    "160%" },
+        { "argentum_max_line_width",    "160%" },
     });
     Print print;
     init_and_process_print({ part }, print, config);
@@ -3139,17 +3139,17 @@ TEST_CASE("AKD closes a strip under a partly covered top surface without gap fil
     CHECK(length < 1.);
 }
 
-TEST_CASE("AKD limits the line width by the nozzle diameter, whatever the wall line width", "[Perimeters]")
+TEST_CASE("Argentum limits the line width by the nozzle diameter, whatever the wall line width", "[Perimeters]")
 {
     const double line_width = GENERATE(0.4, 0.5);
     CAPTURE(line_width);
-    DynamicPrintConfig config = base_config("akd");
+    DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.4" },
         { "outer_wall_line_width", line_width },
         { "inner_wall_line_width", line_width },
-        { "akd_min_line_width",    "70%" },
-        { "akd_max_line_width",    "140%" },
+        { "argentum_min_line_width",    "70%" },
+        { "argentum_max_line_width",    "140%" },
     });
     Print print;
     init_and_process_print({ thickening_wedge() }, print, config);

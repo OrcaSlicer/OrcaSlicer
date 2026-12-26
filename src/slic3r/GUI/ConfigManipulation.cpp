@@ -741,7 +741,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
     
     if (config->opt_enum<FuzzySkinMode>("fuzzy_skin_mode") != FuzzySkinMode::Displacement &&
         !has_variable_width_walls(config->opt_enum<PerimeterGeneratorType>("wall_generator"))) {
-        wxString msg_text = _(L("Both [Extrusion] and [Combined] modes of Fuzzy Skin require the Arachne Wall Generator to be enabled."));
+        wxString msg_text = _(L("Both [Extrusion] and [Combined] modes of Fuzzy Skin require the Arachne or Argentum wall generator."));
         msg_text += "\n\n" + _(L("Change these settings automatically?\n"
                                     "Yes - Enable Arachne Wall Generator\n"
                                     "No  - Disable Arachne Wall Generator and set [Displacement] mode of the Fuzzy Skin"));
@@ -1340,15 +1340,17 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("fuzzy_skin_layers_between_ripple_offset", is_ripple && has_fuzzy_skin, -1, ripple_noise_reason);
 
     const PerimeterGeneratorType wall_generator = config->opt_enum<PerimeterGeneratorType>("wall_generator");
-    const bool have_arachne = wall_generator == PerimeterGeneratorType::Arachne;
-    const bool have_akd     = wall_generator == PerimeterGeneratorType::AKD;
+    const bool have_arachne  = wall_generator == PerimeterGeneratorType::Arachne;
+    const bool have_argentum = wall_generator == PerimeterGeneratorType::Argentum;
     for (auto el : {"wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle", "min_feature_size", "min_length_factor",
         "min_bead_width", "wall_distribution_count", "initial_layer_min_bead_width", "wall_maximum_resolution", "wall_maximum_deviation", "wall_sharp_inner_corners"})
         toggle_line(el, have_arachne, -1, _L("Select the Arachne wall generator to use this setting."));
-    for (auto el : {"akd_min_line_width", "akd_max_line_width", "akd_max_gap_fill_width", "akd_prefer_wider_walls", "akd_min_inner_wall_length"})
-        toggle_line(el, have_akd, -1, _L("Select the AKD wall generator to use this setting."));
-    toggle_field("detect_thin_wall", !has_variable_width_walls(wall_generator), -1, have_akd ? _L("The AKD wall generator always detects thin walls.") :
-                                                                                               _L("Thin wall detection is unavailable with the Arachne wall generator."));
+    for (auto el : {"argentum_min_line_width", "argentum_max_line_width", "argentum_max_gap_fill_width", "argentum_prefer_wider_walls",
+        "argentum_min_inner_wall_length"})
+        toggle_line(el, have_argentum, -1, _L("Select the Argentum wall generator to use this setting."));
+    toggle_field("detect_thin_wall", !has_variable_width_walls(wall_generator), -1,
+                 have_argentum ? _L("The Argentum wall generator always detects thin walls.") :
+                                 _L("Thin wall detection is unavailable with the Arachne wall generator."));
 
     // Orca
     auto is_role_based_wipe_speed = config->opt_bool("role_based_wipe_speed");

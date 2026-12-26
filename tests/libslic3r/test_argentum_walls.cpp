@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "libslic3r/AkdWalls.hpp"
+#include "libslic3r/ArgentumWalls.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
 #include "libslic3r/BoundingBox.hpp"
@@ -31,9 +31,9 @@ using Catch::Matchers::WithinRel;
 namespace {
 
 // Spacings of 0.4mm lines that may be 60% to 150% as wide.
-AkdWallsParams akd_params(size_t wall_count)
+ArgentumWallsParams argentum_params(size_t wall_count)
 {
-    AkdWallsParams params;
+    ArgentumWallsParams params;
     params.outer         = { scaled<coord_t>(0.4), scaled<coord_t>(0.24), scaled<coord_t>(0.6) };
     params.inner         = params.outer;
     params.wall_count    = wall_count;
@@ -44,9 +44,9 @@ AkdWallsParams akd_params(size_t wall_count)
 }
 
 // A 0.42mm outer and a 0.45mm inner wall printed by a 0.4mm nozzle, with precise_outer_wall and limits of 60% and 175%.
-AkdWallsParams printer_params()
+ArgentumWallsParams printer_params()
 {
-    AkdWallsParams params;
+    ArgentumWallsParams params;
     params.outer                = { 377079, 197079, 657079 };
     params.inner                = { 407079, 197079, 657079 };
     params.wall_count           = 2;
@@ -59,18 +59,18 @@ AkdWallsParams printer_params()
 }
 
 // The same with the default limits of 75% and 160%.
-AkdWallsParams default_params()
+ArgentumWallsParams default_params()
 {
-    AkdWallsParams params = printer_params();
+    ArgentumWallsParams params = printer_params();
     params.outer.min = params.inner.min = 257079;
     params.outer.max = params.inner.max = 597079;
     return params;
 }
 
 // A 0.62mm outer and inner wall printed by a 0.6mm nozzle, with limits of 75% and 160%.
-AkdWallsParams wide_nozzle_params()
+ArgentumWallsParams wide_nozzle_params()
 {
-    AkdWallsParams params;
+    ArgentumWallsParams params;
     params.outer                = { 555619, 385619, 895619 };
     params.inner                = params.outer;
     params.wall_count           = 2;
@@ -83,9 +83,9 @@ AkdWallsParams wide_nozzle_params()
 }
 
 // A 0.4mm nozzle for the outer wall and a 0.8mm one for the inner walls and gap fill.
-AkdWallsParams two_nozzle_params()
+ArgentumWallsParams two_nozzle_params()
 {
-    AkdWallsParams params = printer_params();
+    ArgentumWallsParams params = printer_params();
     params.outer                = { 368496, 248496, 588496 };
     params.inner                = { 844496, 548496, 1228496 };
     params.outer_wall_clearance = 0;
@@ -95,7 +95,7 @@ AkdWallsParams two_nozzle_params()
 }
 
 // The lines of gap fill of that 0.8mm nozzle.
-const AkdWallsParams::Width gap_line_limits = { 844496, 548496, 1688992 };
+const ArgentumWallsParams::Width gap_line_limits = { 844496, 548496, 1688992 };
 
 Polygon box(double min_x, double min_y, double max_x, double max_y)
 {
@@ -107,7 +107,7 @@ ExPolygons rectangle(double width, double height)
     return { ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(width, 0.), Point::new_scale(width, height), Point::new_scale(0., height) }) };
 }
 
-template<class Fn> void for_each_wall(const AkdWalls &walls, Fn &&fn)
+template<class Fn> void for_each_wall(const ArgentumWalls &walls, Fn &&fn)
 {
     for (const Arachne::VariableWidthLines &depth : walls.walls)
         for (const Arachne::ExtrusionLine &line : depth)
@@ -115,7 +115,7 @@ template<class Fn> void for_each_wall(const AkdWalls &walls, Fn &&fn)
 }
 
 // Area extruded by the walls, in mm2.
-double extruded_area(const AkdWalls &walls)
+double extruded_area(const ArgentumWalls &walls)
 {
     double area = 0.;
     for_each_wall(walls, [&area](const Arachne::ExtrusionLine &line) {
@@ -140,7 +140,7 @@ Polygon circle(const Vec2d &center, double radius, int facets = 32)
 }
 
 // Length of the centerlines outside of a part, in mm.
-double length_outside(const AkdWalls &walls, const ExPolygons &part)
+double length_outside(const ArgentumWalls &walls, const ExPolygons &part)
 {
     Polylines lines;
     for_each_wall(walls, [&lines](const Arachne::ExtrusionLine &line) {
@@ -155,7 +155,7 @@ double length_outside(const AkdWalls &walls, const ExPolygons &part)
 }
 
 // What the walls print with their round ends.
-Polygons printed(const AkdWalls &walls)
+Polygons printed(const ArgentumWalls &walls)
 {
     Polygons out;
     for_each_wall(walls, [&out](const Arachne::ExtrusionLine &line) {
@@ -167,7 +167,7 @@ Polygons printed(const AkdWalls &walls)
 }
 
 // Area of a part that no wall covers and no infill or gap fill would, in mm2.
-double open_area(const AkdWalls &walls, const ExPolygons &part)
+double open_area(const ArgentumWalls &walls, const ExPolygons &part)
 {
     Polygons covered = printed(walls);
     append(covered, to_polygons(walls.inner_area));
@@ -185,7 +185,7 @@ Arachne::ExtrusionLine box_wall(double min_x, double min_y, double max_x, double
     return wall;
 }
 
-size_t wall_count(const AkdWalls &walls)
+size_t wall_count(const ArgentumWalls &walls)
 {
     size_t count = 0;
     for_each_wall(walls, [&count](const Arachne::ExtrusionLine &) { ++count; });
@@ -204,12 +204,12 @@ Polygons printed(const ThickPolylines &lines)
 }
 
 // What the walls and the lines of gap fill leave open, in mm2.
-double open_area_with_lines(const AkdWalls &walls, const ExPolygons &part)
+double open_area_with_lines(const ArgentumWalls &walls, const ExPolygons &part)
 {
     Polygons covered = printed(walls);
     append(covered, to_polygons(walls.inner_area));
     for (const ExPolygon &gap : walls.gaps)
-        append(covered, printed(akd_gap_lines(gap, gap_line_limits)));
+        append(covered, printed(argentum_gap_lines(gap, gap_line_limits)));
     return area_mm2(opening_ex(diff_ex(to_polygons(part), covered), scaled<float>(0.025)));
 }
 
@@ -227,9 +227,9 @@ ExPolygons truss_joint(double top, double left, double right)
 
 } // namespace
 
-TEST_CASE("AKD walls keep the nominal width where there is infill between them", "[AkdWalls]")
+TEST_CASE("Argentum walls keep the nominal width where there is infill between them", "[ArgentumWalls]")
 {
-    const AkdWalls walls = generate_akd_walls(rectangle(20., 20.), akd_params(3));
+    const ArgentumWalls walls = generate_argentum_walls(rectangle(20., 20.), argentum_params(3));
 
     REQUIRE(walls.walls.size() == 3);
     size_t loops = 0;
@@ -243,14 +243,14 @@ TEST_CASE("AKD walls keep the nominal width where there is infill between them",
     CHECK_THAT(area_mm2(walls.inner_area), WithinAbs((20. - 6 * 0.4) * (20. - 6 * 0.4), 0.01));
 }
 
-TEST_CASE("AKD walls fill a part of any thickness without gaps", "[AkdWalls]")
+TEST_CASE("Argentum walls fill a part of any thickness without gaps", "[ArgentumWalls]")
 {
     const int    wall_count = GENERATE(2, 3, 4);
     const double length     = 30.;
     // From the first thickness that one line cannot fill to the last one that has no room for infill.
     for (double thickness = 0.65; thickness < wall_count * 0.8 + 0.4; thickness += 0.05) {
         CAPTURE(wall_count, thickness);
-        const AkdWalls walls = generate_akd_walls(rectangle(length, thickness), akd_params(wall_count));
+        const ArgentumWalls walls = generate_argentum_walls(rectangle(length, thickness), argentum_params(wall_count));
 
         CHECK_THAT(extruded_area(walls) / (length * thickness), WithinAbs(1., 0.02));
         bool closed = true, within_limits = true;
@@ -264,22 +264,22 @@ TEST_CASE("AKD walls fill a part of any thickness without gaps", "[AkdWalls]")
     }
 }
 
-TEST_CASE("AKD gives the facing sides of a neck the same wall count", "[AkdWalls]")
+TEST_CASE("Argentum gives the facing sides of a neck the same wall count", "[ArgentumWalls]")
 {
     // The right side of the neck goes on along the block above it, the left one is on its own.
     const ExPolygons part{ ExPolygon({ Point::new_scale(-7., -2.5), Point::new_scale(7., -2.5), Point::new_scale(7., 0.), Point::new_scale(1.9, 0.),
                                        Point::new_scale(1.9, 8.), Point::new_scale(-5., 8.), Point::new_scale(-5., 2.), Point::new_scale(0., 2.),
                                        Point::new_scale(0., 0.), Point::new_scale(-7., 0.) }) };
-    const AkdWalls walls = generate_akd_walls(part, akd_params(3));
+    const ArgentumWalls walls = generate_argentum_walls(part, argentum_params(3));
 
     CHECK_THAT((extruded_area(walls) + area_mm2(walls.inner_area)) / area_mm2(part), WithinAbs(1., 0.02));
     CHECK(area_mm2(walls.gaps) < 0.4);
 }
 
-TEST_CASE("AKD changes the inner walls before the outer ones", "[AkdWalls]")
+TEST_CASE("Argentum changes the inner walls before the outer ones", "[ArgentumWalls]")
 {
     // Room for four walls of 0.4 and 0.2 more.
-    const AkdWalls walls = generate_akd_walls(rectangle(30., 1.8), akd_params(3));
+    const ArgentumWalls walls = generate_argentum_walls(rectangle(30., 1.8), argentum_params(3));
 
     REQUIRE(walls.walls.size() == 2);
     for (const Arachne::ExtrusionJunction &junction : walls.walls[0].front().junctions)
@@ -288,28 +288,28 @@ TEST_CASE("AKD changes the inner walls before the outer ones", "[AkdWalls]")
         CHECK_THAT(unscaled(junction.w), WithinAbs(0.5, 0.006));
 }
 
-TEST_CASE("AKD widens the walls before it adds a loop", "[AkdWalls]")
+TEST_CASE("Argentum widens the walls before it adds a loop", "[ArgentumWalls]")
 {
     // Two walls of up to 0.6 fill what the outer wall leaves of the first part, one of up to 0.75 a side fills the second.
     auto [thickness, wall_count, max_width, loops] = GENERATE(table<double, size_t, double, size_t>({ { 2.9, 4, 0.6, 3 }, { 1.4, 3, 0.75, 1 } }));
     CAPTURE(thickness);
-    AkdWallsParams params = akd_params(wall_count);
+    ArgentumWallsParams params = argentum_params(wall_count);
     params.outer.max = params.inner.max = scaled<coord_t>(max_width);
-    const AkdWalls walls = generate_akd_walls(rectangle(30., thickness), params);
+    const ArgentumWalls walls = generate_argentum_walls(rectangle(30., thickness), params);
 
     CHECK(walls.walls.size() == loops);
     CHECK_THAT(extruded_area(walls) / (30. * thickness), WithinAbs(1., 0.02));
 }
 
-TEST_CASE("AKD takes the wall count closest to the nominal width if it does not prefer wider walls", "[AkdWalls]")
+TEST_CASE("Argentum takes the wall count closest to the nominal width if it does not prefer wider walls", "[ArgentumWalls]")
 {
     // The outer walls leave 0.9, 1.15 and 2.1. Two walls more would be 0.225 wide in the first part, which is below the minimum.
     auto [thickness, prefer_wider, loops, width] = GENERATE(table<double, bool, size_t, double>({
         { 1.7, true, 2, 0.45 }, { 1.7, false, 2, 0.45 }, { 1.95, true, 2, 0.575 }, { 1.95, false, 3, 0.2875 }, { 2.9, true, 3, 0.525 }, { 2.9, false, 4, 0.35 } }));
     CAPTURE(thickness, prefer_wider);
-    AkdWallsParams params = akd_params(4);
+    ArgentumWallsParams params = argentum_params(4);
     params.prefer_wider = prefer_wider;
-    const AkdWalls walls = generate_akd_walls(rectangle(30., thickness), params);
+    const ArgentumWalls walls = generate_argentum_walls(rectangle(30., thickness), params);
 
     REQUIRE(walls.walls.size() == loops);
     for (size_t depth = 1; depth < loops; ++depth)
@@ -318,14 +318,14 @@ TEST_CASE("AKD takes the wall count closest to the nominal width if it does not 
     CHECK_THAT(extruded_area(walls) / (30. * thickness), WithinAbs(1., 0.02));
 }
 
-TEST_CASE("AKD widens the outer walls only where that avoids gap fill", "[AkdWalls]")
+TEST_CASE("Argentum widens the outer walls only where that avoids gap fill", "[ArgentumWalls]")
 {
     // The nominal walls take 1.6 and the inner walls may take 0.4 more. A strip of up to 0.6 would get gap fill.
     auto [thickness, outer_width] = GENERATE(table<double, double>({ { 1.95, 0.4 }, { 2.1, 0.462 }, { 2.17, 0.497 }, { 2.25, 0.4 } }));
     CAPTURE(thickness);
-    AkdWallsParams params = akd_params(2);
+    ArgentumWallsParams params = argentum_params(2);
     params.max_gap = scaled<coord_t>(0.6);
-    const AkdWalls walls = generate_akd_walls(rectangle(30., thickness), params);
+    const ArgentumWalls walls = generate_argentum_walls(rectangle(30., thickness), params);
 
     REQUIRE(walls.walls.size() == 2);
     for (const Arachne::ExtrusionJunction &junction : walls.walls[0].front().junctions)
@@ -334,17 +334,17 @@ TEST_CASE("AKD widens the outer walls only where that avoids gap fill", "[AkdWal
     CHECK((area_mm2(walls.inner_area) + area_mm2(walls.gaps) < 0.01 * 30. * thickness) == filled);
 }
 
-TEST_CASE("AKD widens an outer wall generated on its own as it does with its inner walls", "[AkdWalls]")
+TEST_CASE("Argentum widens an outer wall generated on its own as it does with its inner walls", "[ArgentumWalls]")
 {
     // Three strips where the outer walls shrink, stay and widen for the inner ones.
     const double thickness = GENERATE(1.3, 1.7, 2.3);
     CAPTURE(thickness);
-    AkdWallsParams params = akd_params(2);
+    ArgentumWallsParams params = argentum_params(2);
     params.max_gap = scaled<coord_t>(0.6);
-    const AkdWalls together = generate_akd_walls(rectangle(30., thickness), params);
+    const ArgentumWalls together = generate_argentum_walls(rectangle(30., thickness), params);
     params.wall_count  = 1;
     params.later_walls = 1;
-    const AkdWalls alone = generate_akd_walls(rectangle(30., thickness), params);
+    const ArgentumWalls alone = generate_argentum_walls(rectangle(30., thickness), params);
 
     REQUIRE(together.walls.size() == 2);
     REQUIRE(alone.walls.size() == 1);
@@ -352,7 +352,7 @@ TEST_CASE("AKD widens an outer wall generated on its own as it does with its inn
     CHECK(alone.walls[0][0].junctions == together.walls[0][0].junctions);
 }
 
-TEST_CASE("AKD walls close a thin part up to where it joins another one", "[AkdWalls]")
+TEST_CASE("Argentum walls close a thin part up to where it joins another one", "[ArgentumWalls]")
 {
     const double thickness = GENERATE(1.9, 2.1, 2.17);
     CAPTURE(thickness);
@@ -360,9 +360,9 @@ TEST_CASE("AKD walls close a thin part up to where it joins another one", "[AkdW
     const ExPolygons part{ ExPolygon({ Point::new_scale(-10., -8.), Point::new_scale(10., -8.), Point::new_scale(10., 0.),
                                        Point::new_scale(0.5 * thickness, 0.), Point::new_scale(0.5 * thickness, 12.),
                                        Point::new_scale(-0.5 * thickness, 12.), Point::new_scale(-0.5 * thickness, 0.), Point::new_scale(-10., 0.) }) };
-    AkdWallsParams params = akd_params(2);
+    ArgentumWallsParams params = argentum_params(2);
     params.max_gap = scaled<coord_t>(0.6);
-    const AkdWalls walls = generate_akd_walls(part, params);
+    const ArgentumWalls walls = generate_argentum_walls(part, params);
 
     // The inner walls turn into the base 0.8 below its top.
     const ExPolygons thin{ ExPolygon({ Point::new_scale(-1., -0.7), Point::new_scale(1., -0.7), Point::new_scale(1., 12.), Point::new_scale(-1., 12.) }) };
@@ -370,7 +370,7 @@ TEST_CASE("AKD walls close a thin part up to where it joins another one", "[AkdW
     CHECK(area_mm2(walls.gaps) < 0.05);
 }
 
-TEST_CASE("AKD walls change their width at the corner where a thin part ends", "[AkdWalls]")
+TEST_CASE("Argentum walls change their width at the corner where a thin part ends", "[ArgentumWalls]")
 {
     // A 2.1 thick wall on a wide base, upright and leaning by up to 45 degrees.
     const double lean = GENERATE(0., 4., -4., 7., 12., -12.);
@@ -379,9 +379,9 @@ TEST_CASE("AKD walls change their width at the corner where a thin part ends", "
     const ExPolygons part{ ExPolygon({ Point::new_scale(-10., -8.), Point::new_scale(10., -8.), Point::new_scale(10., 0.),
                                        Point::new_scale(half, 0.), Point::new_scale(half + lean, 12.),
                                        Point::new_scale(-half + lean, 12.), Point::new_scale(-half, 0.), Point::new_scale(-10., 0.) }) };
-    AkdWallsParams params = akd_params(2);
+    ArgentumWallsParams params = argentum_params(2);
     params.max_gap = scaled<coord_t>(0.6);
-    const AkdWalls walls = generate_akd_walls(part, params);
+    const ArgentumWalls walls = generate_argentum_walls(part, params);
 
     // The walls along the base are straight and nominal up to the corner, and those of the thin part are wide over its whole length.
     size_t along_base = 0, along_thin = 0;
@@ -412,14 +412,14 @@ TEST_CASE("AKD walls change their width at the corner where a thin part ends", "
     CHECK(area_mm2(intersection_ex(walls.inner_area, above)) < 0.02);
 }
 
-TEST_CASE("AKD outer walls of two widths stay inside the part at their corner", "[AkdWalls]")
+TEST_CASE("Argentum outer walls of two widths stay inside the part at their corner", "[ArgentumWalls]")
 {
     // A bar as thick as two wide walls. The step at its end is short, so the wall along the end is narrow. It may lean.
     const double lean = GENERATE(0., 0.3, -0.3);
     CAPTURE(lean);
     const ExPolygons part{ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(8. - lean, 0.), Point::new_scale(8. + lean, 1.55),
                                        Point::new_scale(7.4 + lean, 1.55), Point::new_scale(7.4, 1.1), Point::new_scale(0., 1.1) }) };
-    const AkdWalls walls = generate_akd_walls(part, akd_params(2));
+    const ArgentumWalls walls = generate_argentum_walls(part, argentum_params(2));
     coord_t widest = 0, narrowest = scaled<coord_t>(1.);
     for_each_wall(walls, [&](const Arachne::ExtrusionLine &line) {
         for (const Arachne::ExtrusionJunction &junction : line.junctions) {
@@ -432,11 +432,11 @@ TEST_CASE("AKD outer walls of two widths stay inside the part at their corner", 
     CHECK(area_mm2(intersection_ex(diff_ex(printed(walls), part), ExPolygons{ ExPolygon(box(0., -1., 9., 1.1)) })) < 0.005);
 }
 
-TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWalls]")
+TEST_CASE("Argentum leaves a gap that the width limits do not let it close", "[ArgentumWalls]")
 {
-    AkdWallsParams params = akd_params(2);
+    ArgentumWallsParams params = argentum_params(2);
     params.outer = params.inner = { scaled<coord_t>(0.4), scaled<coord_t>(0.38), scaled<coord_t>(0.42) };
-    const AkdWalls walls = generate_akd_walls(rectangle(30., 2.), params);
+    const ArgentumWalls walls = generate_argentum_walls(rectangle(30., 2.), params);
 
     for_each_wall(walls, [](const Arachne::ExtrusionLine &line) {
         for (const Arachne::ExtrusionJunction &junction : line.junctions) {
@@ -447,11 +447,11 @@ TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWal
     CHECK(area_mm2(walls.inner_area) + area_mm2(walls.gaps) > 30. * 2. * 0.1);
 }
 
-TEST_CASE("AKD prints a part that one line can fill as a single line", "[AkdWalls]")
+TEST_CASE("Argentum prints a part that one line can fill as a single line", "[ArgentumWalls]")
 {
     const double thickness = GENERATE(0.3, 0.4, 0.5, 0.58);
     CAPTURE(thickness);
-    const AkdWalls walls = generate_akd_walls(rectangle(30., thickness), akd_params(3));
+    const ArgentumWalls walls = generate_argentum_walls(rectangle(30., thickness), argentum_params(3));
 
     REQUIRE(walls.walls.size() == 1);
     REQUIRE(walls.walls.front().size() == 1);
@@ -463,12 +463,12 @@ TEST_CASE("AKD prints a part that one line can fill as a single line", "[AkdWall
     CHECK_THAT(unscaled(double(line.getLength())), WithinAbs(30. - thickness, 0.05));
 }
 
-TEST_CASE("AKD prints thin strokes that meet without loops", "[AkdWalls]")
+TEST_CASE("Argentum prints thin strokes that meet without loops", "[ArgentumWalls]")
 {
     // A letter T with strokes of 0.5, which are wider where they meet.
     const ExPolygons part{ ExPolygon({ Point::new_scale(-0.25, 0.), Point::new_scale(0.25, 0.), Point::new_scale(0.25, 4.), Point::new_scale(2., 4.),
                                        Point::new_scale(2., 4.5), Point::new_scale(-2., 4.5), Point::new_scale(-2., 4.), Point::new_scale(-0.25, 4.) }) };
-    const AkdWalls walls = generate_akd_walls(part, akd_params(3));
+    const ArgentumWalls walls = generate_argentum_walls(part, argentum_params(3));
 
     REQUIRE(walls.walls.size() == 1);
     CHECK(walls.walls.front().size() <= 3);
@@ -476,23 +476,23 @@ TEST_CASE("AKD prints thin strokes that meet without loops", "[AkdWalls]")
     CHECK_THAT(extruded_area(walls) / area_mm2(part), WithinAbs(1., 0.12));
 }
 
-TEST_CASE("AKD prints a line in a part too small for a loop", "[AkdWalls]")
+TEST_CASE("Argentum prints a line in a part too small for a loop", "[ArgentumWalls]")
 {
     const ExPolygons part = GENERATE(rectangle(0.6, 0.45),
                                      ExPolygons{ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(0.7, 0.), Point::new_scale(0.35, 0.6) }) });
-    const AkdWalls walls = generate_akd_walls(part, akd_params(3));
+    const ArgentumWalls walls = generate_argentum_walls(part, argentum_params(3));
 
     REQUIRE(walls.walls.size() == 1);
     REQUIRE(walls.walls.front().size() == 1);
     CHECK_THAT(extruded_area(walls), WithinAbs(area_mm2(part), 0.02));
 }
 
-TEST_CASE("AKD joins a single line to the walls where a part gets wider", "[AkdWalls]")
+TEST_CASE("Argentum joins a single line to the walls where a part gets wider", "[ArgentumWalls]")
 {
     // A wedge with its tip at the origin.
     const double degrees = GENERATE(8., 14.);
     const double height  = 12. * std::tan(0.5 * degrees * PI / 180.);
-    const AkdWalls walls = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, akd_params(2));
+    const ArgentumWalls walls = generate_argentum_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, argentum_params(2));
 
     double line_end = 0., loop_end = 12.;
     for (const Arachne::ExtrusionLine &line : walls.walls.front())
@@ -509,14 +509,14 @@ TEST_CASE("AKD joins a single line to the walls where a part gets wider", "[AkdW
     CHECK_THAT(line_end, WithinAbs(loop_end, 0.05));
 }
 
-TEST_CASE("AKD narrows a single line with the part", "[AkdWalls]")
+TEST_CASE("Argentum narrows a single line with the part", "[ArgentumWalls]")
 {
-    AkdWallsParams params = printer_params();
+    ArgentumWallsParams params = printer_params();
     params.outer.max = params.inner.max = GENERATE(597079, 657079);
     CAPTURE(params.outer.max);
     // A blade that grows from nothing to 5 mm. The exact points matter: the medial axis starts with a very short edge.
     const Point    tip(-39312945, 0), end(39978540, 2477859);
-    const AkdWalls walls = generate_akd_walls({ ExPolygon({ end, tip, Point(end.x(), -end.y()) }) }, params);
+    const ArgentumWalls walls = generate_argentum_walls({ ExPolygon({ end, tip, Point(end.x(), -end.y()) }) }, params);
 
     size_t lines = 0;
     for_each_wall(walls, [&](const Arachne::ExtrusionLine &line) {
@@ -532,11 +532,11 @@ TEST_CASE("AKD narrows a single line with the part", "[AkdWalls]")
     CHECK(lines == 1);
 }
 
-TEST_CASE("AKD widens the walls in a sharp tip", "[AkdWalls]")
+TEST_CASE("Argentum widens the walls in a sharp tip", "[ArgentumWalls]")
 {
     const double degrees = GENERATE(18., 25.);
     const double height  = 12. * std::tan(0.5 * degrees * PI / 180.);
-    const AkdWalls walls = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, akd_params(2));
+    const ArgentumWalls walls = generate_argentum_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, argentum_params(2));
 
     REQUIRE(walls.walls.size() == 2);
     double widest = 0.;
@@ -546,14 +546,14 @@ TEST_CASE("AKD widens the walls in a sharp tip", "[AkdWalls]")
     CHECK(widest > 0.5);
 }
 
-TEST_CASE("AKD outer walls stay nominal where a sharp tip gets wide enough for infill", "[AkdWalls]")
+TEST_CASE("Argentum outer walls stay nominal where a sharp tip gets wide enough for infill", "[ArgentumWalls]")
 {
     const double degrees = GENERATE(20., 22., 28.);
     CAPTURE(degrees);
     const double   slope  = std::tan(0.5 * degrees * PI / 180.);
-    AkdWallsParams params = printer_params();
+    ArgentumWallsParams params = printer_params();
     params.outer.max = params.inner.max = 597079;
-    const AkdWalls walls = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(20., -20. * slope), Point::new_scale(20., 20. * slope) }) }, params);
+    const ArgentumWalls walls = generate_argentum_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(20., -20. * slope), Point::new_scale(20., 20. * slope) }) }, params);
 
     REQUIRE(walls.walls.size() == 2);
     REQUIRE(! walls.inner_area.empty());
@@ -569,20 +569,20 @@ TEST_CASE("AKD outer walls stay nominal where a sharp tip gets wide enough for i
     CHECK(checked < 4);
 }
 
-TEST_CASE("AKD gives the end of a sharp tip a line only where it is long", "[AkdWalls]")
+TEST_CASE("Argentum gives the end of a sharp tip a line only where it is long", "[ArgentumWalls]")
 {
     auto [default_limits, degrees, lines] = GENERATE(table<bool, double, size_t>({ { false, 10., 2 }, { false, 20., 1 }, { false, 22., 1 }, { false, 28., 1 },
         { true, 17., 2 }, { true, 20., 1 }, { true, 28., 1 } }));
     CAPTURE(default_limits, degrees);
     const double   height = 12. * std::tan(0.5 * degrees * PI / 180.);
-    const AkdWalls walls  = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) },
+    const ArgentumWalls walls  = generate_argentum_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) },
                                                default_limits ? default_params() : printer_params());
 
     REQUIRE(! walls.walls.empty());
     CHECK(walls.walls[0].size() == lines);
 }
 
-TEST_CASE("AKD walls keep their width opposite a junction and around a bend", "[AkdWalls]")
+TEST_CASE("Argentum walls keep their width opposite a junction and around a bend", "[ArgentumWalls]")
 {
     // Walls of 2.0 that meet as a T and as an L.
     const bool       bend = GENERATE(false, true);
@@ -592,9 +592,9 @@ TEST_CASE("AKD walls keep their width opposite a junction and around a bend", "[
         ExPolygons{ ExPolygon({ Point::new_scale(-12., 0.), Point::new_scale(12., 0.), Point::new_scale(12., 2.), Point::new_scale(1., 2.),
                                 Point::new_scale(1., 12.), Point::new_scale(-1., 12.), Point::new_scale(-1., 2.), Point::new_scale(-12., 2.) }) };
     CAPTURE(bend);
-    AkdWallsParams params = akd_params(2);
+    ArgentumWallsParams params = argentum_params(2);
     params.max_gap = scaled<coord_t>(0.6);
-    const AkdWalls walls = generate_akd_walls(part, params);
+    const ArgentumWalls walls = generate_argentum_walls(part, params);
 
     CHECK(area_mm2(walls.gaps) + area_mm2(walls.inner_area) < 0.05);
     // The inner walls on the straight side.
@@ -604,7 +604,7 @@ TEST_CASE("AKD walls keep their width opposite a junction and around a bend", "[
                 CHECK_THAT(unscaled(junction.w), WithinAbs(0.6, 0.02));
 }
 
-TEST_CASE("AKD inner walls go on through a joint with a part that has none", "[AkdWalls]")
+TEST_CASE("Argentum inner walls go on through a joint with a part that has none", "[ArgentumWalls]")
 {
     // Three struts, one a little too thin for the inner walls.
     const ExPolygons part = union_ex(Polygons{
@@ -612,14 +612,14 @@ TEST_CASE("AKD inner walls go on through a joint with a part that has none", "[A
         Polygon({ Point::new_scale(0.33, -0.56), Point::new_scale(10.72, -6.56), Point::new_scale(11.35, -5.46), Point::new_scale(0.33, 0.9) }),
         Polygon({ Point::new_scale(-0.33, 0.9), Point::new_scale(-11.35, -5.46), Point::new_scale(-10.72, -6.56), Point::new_scale(0., -0.37), Point::new_scale(0.4, -0.6), Point::new_scale(0.4, 0.9) }) });
     REQUIRE(part.size() == 1);
-    const AkdWalls walls = generate_akd_walls(part, akd_params(2));
+    const ArgentumWalls walls = generate_argentum_walls(part, argentum_params(2));
 
     REQUIRE(walls.walls.size() == 2);
     CHECK(walls.walls.back().size() == 1);
     CHECK(area_mm2(walls.gaps) < 0.1);
 }
 
-TEST_CASE("AKD walls stay parallel to a side past the joint with a thin strut", "[AkdWalls]")
+TEST_CASE("Argentum walls stay parallel to a side past the joint with a thin strut", "[ArgentumWalls]")
 {
     const Polygon outside({ Point::new_scale(-23.4, -18.99), Point::new_scale(0., -18.99), Point::new_scale(0., -5.), Point::new_scale(-23.4, -5.) });
     // The holes beside the strut.
@@ -628,7 +628,7 @@ TEST_CASE("AKD walls stay parallel to a side past the joint with a thin strut", 
                   Point::new_scale(-13.663, -17.031), Point::new_scale(-21.732, -17.031) }),
         Polygon({ Point::new_scale(-10.2, -13.967), Point::new_scale(-6.154, -12.443), Point::new_scale(-1.396, -16.309), Point::new_scale(-1.319, -17.031),
                   Point::new_scale(-12.199, -17.031) }) };
-    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), printer_params());
+    const ArgentumWalls walls = generate_argentum_walls(diff_ex(Polygons{ outside }, holes), printer_params());
 
     size_t edges = 0;
     for (const Arachne::ExtrusionLine &line : walls.walls.back())
@@ -642,7 +642,7 @@ TEST_CASE("AKD walls stay parallel to a side past the joint with a thin strut", 
     CHECK(edges > 0);
 }
 
-TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls]")
+TEST_CASE("Argentum walls that just fill a strut stay wide up to its end", "[ArgentumWalls]")
 {
     // The strut leans, so the walls at its end face a corner. Two walls can fill 1.19416.
     const double thickness = GENERATE(1.1926, 1.1932, 1.1938);
@@ -654,7 +654,7 @@ TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls
     const Polygon  outside({ Point::new_scale(-14., 6.), Point::new_scale(2.4, 6.), Point::new_scale(2.4, 18.957), Point::new_scale(-14., 18.957) });
     const Polygons holes{ Polygon({ Point::new_scale(-12., 17.), side(17., -1.), side(9., -1.), Point::new_scale(-12., 9.) }),
                           Polygon({ side(17., 1.), Point::new_scale(0.4, 17.), Point::new_scale(0.4, 9.), side(9., 1.) }) };
-    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), default_params());
+    const ArgentumWalls walls = generate_argentum_walls(diff_ex(Polygons{ outside }, holes), default_params());
 
     // Across the strut just before its end.
     const double y       = 16.8;
@@ -671,12 +671,12 @@ TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls
     CHECK(crossed == 2);
 }
 
-TEST_CASE("AKD walls keep their full width up to the joint with a thinner part", "[AkdWalls]")
+TEST_CASE("Argentum walls keep their full width up to the joint with a thinner part", "[ArgentumWalls]")
 {
     // Two inner walls fill the bar with 0.55 each and the strut with 0.3 each.
     const Polygon bar({ Point::new_scale(0., 0.), Point::new_scale(30., 0.), Point::new_scale(30., 1.9), Point::new_scale(0., 1.9) });
     const Polygon strut({ Point::new_scale(14.3, -10.), Point::new_scale(15.7, -10.), Point::new_scale(15.7, 1.), Point::new_scale(14.3, 1.) });
-    const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ bar, strut }), akd_params(2));
+    const ArgentumWalls walls = generate_argentum_walls(union_ex(Polygons{ bar, strut }), argentum_params(2));
 
     REQUIRE(walls.walls.size() == 2);
     size_t along_bar = 0;
@@ -694,7 +694,7 @@ TEST_CASE("AKD walls keep their full width up to the joint with a thinner part",
     CHECK(along_bar > 0);
 }
 
-TEST_CASE("AKD walls widen in the pockets of a crossing without splitting", "[AkdWalls]")
+TEST_CASE("Argentum walls widen in the pockets of a crossing without splitting", "[ArgentumWalls]")
 {
     // At 45 degrees the walls are too thin in the middle to widen.
     auto [degrees, thickness, filled] = GENERATE(table<double, double, bool>({ { 30., 1.3, true }, { 45., 1.2, false } }));
@@ -702,9 +702,9 @@ TEST_CASE("AKD walls widen in the pockets of a crossing without splitting", "[Ak
     Polygon bar({ Point::new_scale(-8., -0.5 * thickness), Point::new_scale(8., -0.5 * thickness), Point::new_scale(8., 0.5 * thickness), Point::new_scale(-8., 0.5 * thickness) });
     Polygon other = bar;
     other.rotate(degrees * PI / 180.);
-    AkdWallsParams params = printer_params();
+    ArgentumWallsParams params = printer_params();
     params.outer.max = params.inner.max = 597079;
-    const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ bar, other }), params);
+    const ArgentumWalls walls = generate_argentum_walls(union_ex(Polygons{ bar, other }), params);
 
     REQUIRE(walls.walls.size() == 2);
     CHECK(walls.walls[0].size() == 1);
@@ -713,16 +713,16 @@ TEST_CASE("AKD walls widen in the pockets of a crossing without splitting", "[Ak
         CHECK(area_mm2(walls.inner_area) < 0.1);
 }
 
-TEST_CASE("AKD cuts the wall at a sharp corner only where the other walls fill the space", "[AkdWalls]")
+TEST_CASE("Argentum cuts the wall at a sharp corner only where the other walls fill the space", "[ArgentumWalls]")
 {
     auto [degrees, thickness, cut] = GENERATE(table<double, double, bool>({ { 60., 1.3, true }, { 45., 1.6, false } }));
     CAPTURE(degrees);
     Polygon bar({ Point::new_scale(-8., -0.5 * thickness), Point::new_scale(8., -0.5 * thickness), Point::new_scale(8., 0.5 * thickness), Point::new_scale(-8., 0.5 * thickness) });
     Polygon other = bar;
     other.rotate(degrees * PI / 180.);
-    AkdWallsParams params = printer_params();
+    ArgentumWallsParams params = printer_params();
     params.outer.max = params.inner.max = 597079;
-    const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ bar, other }), params);
+    const ArgentumWalls walls = generate_argentum_walls(union_ex(Polygons{ bar, other }), params);
 
     // The corner between the bars, and how far the centerline of the outer wall runs from it into the crossing.
     const double half   = 0.5 * degrees * PI / 180.;
@@ -739,19 +739,19 @@ TEST_CASE("AKD cuts the wall at a sharp corner only where the other walls fill t
     CHECK(area_mm2(walls.inner_area) < 0.02);
 }
 
-TEST_CASE("AKD walls stay at the maximum width where they leave only a slit", "[AkdWalls]")
+TEST_CASE("Argentum walls stay at the maximum width where they leave only a slit", "[ArgentumWalls]")
 {
     // Two walls can fill 1.2.
     const auto [thickness, width] = GENERATE(table<double, double>({ { 1.24, 0.6 }, { 1.32, 0.4 } }));
     CAPTURE(thickness);
-    for_each_wall(generate_akd_walls(rectangle(30., thickness), akd_params(1)), [width = width](const Arachne::ExtrusionLine &line) {
+    for_each_wall(generate_argentum_walls(rectangle(30., thickness), argentum_params(1)), [width = width](const Arachne::ExtrusionLine &line) {
         for (const Arachne::ExtrusionJunction &junction : line.junctions)
             if (std::abs(unscaled(junction.p.x()) - 15.) < 12.)
                 CHECK_THAT(unscaled(junction.w), WithinAbs(width, 0.006));
     });
 }
 
-TEST_CASE("AKD keeps a single line inside the part where its ends face each other", "[AkdWalls]")
+TEST_CASE("Argentum keeps a single line inside the part where its ends face each other", "[ArgentumWalls]")
 {
     // A letter C with a stroke of 0.5 and an opening smaller than that.
     const double opening  = GENERATE(0.2, 0.4);
@@ -763,13 +763,13 @@ TEST_CASE("AKD keeps a single line inside the part where its ends face each othe
                                 Vec2d(1.5, -0.5 * opening), Vec2d(1.5, -1.5), Vec2d(-1.5, -1.5), Vec2d(-1.5, 1.5), Vec2d(1.5, 1.5), Vec2d(1.5, 0.5 * opening) })
         letter.points.push_back(Point::new_scale(sign * point.x(), point.y()));
     const ExPolygons part  = union_ex(Polygons{ letter });
-    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, printer_params());
 
     CHECK(length_outside(walls, part) < 0.01);
     CHECK_THAT(extruded_area(walls) / area_mm2(part), WithinAbs(1., 0.06));
 }
 
-TEST_CASE("AKD prints the whole length of every stroke of a letter", "[AkdWalls]")
+TEST_CASE("Argentum prints the whole length of every stroke of a letter", "[ArgentumWalls]")
 {
     // A letter I with thinner serifs on both sides of its ends. A single line leaves only its corners open, 0.07 of a serif of 0.8.
     auto [wide_nozzle, stem, serif] = GENERATE(table<bool, double, double>({ { false, 0.7, 0.25 }, { false, 0.7, 0.3 },
@@ -777,13 +777,13 @@ TEST_CASE("AKD prints the whole length of every stroke of a letter", "[AkdWalls]
     CAPTURE(wide_nozzle, stem, serif);
     const double     reach = wide_nozzle ? 2. : 1.2, height = wide_nozzle ? 12. : 5.;
     const ExPolygons part  = union_ex(Polygons{ box(-0.5 * stem, 0., 0.5 * stem, height), box(-reach, 0., reach, serif), box(-reach, height - serif, reach, height) });
-    const AkdWalls   walls = generate_akd_walls(part, wide_nozzle ? wide_nozzle_params() : printer_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, wide_nozzle ? wide_nozzle_params() : printer_params());
 
     CHECK(length_outside(walls, part) < 0.01);
     CHECK(open_area(walls, part) < 0.3);
 }
 
-TEST_CASE("AKD prints a pin of any shape with its own area", "[AkdWalls]")
+TEST_CASE("Argentum prints a pin of any shape with its own area", "[ArgentumWalls]")
 {
     const int    corners = GENERATE(3, 6, 40);
     const double size    = GENERATE(0.45, 0.55, 0.65, 1.);
@@ -792,40 +792,40 @@ TEST_CASE("AKD prints a pin of any shape with its own area", "[AkdWalls]")
     for (int i = 0; i < corners; ++i)
         pin.points.push_back(Point::new_scale(0.5 * size * std::cos(2. * PI * i / corners), 0.5 * size * std::sin(2. * PI * i / corners)));
     const ExPolygons part{ ExPolygon(pin) };
-    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, printer_params());
 
     CHECK(length_outside(walls, part) < 0.01);
     CHECK_THAT(extruded_area(walls) / area_mm2(part), WithinAbs(1., 0.1));
 }
 
-TEST_CASE("AKD ends a line in a part thinner than the line inside it", "[AkdWalls]")
+TEST_CASE("Argentum ends a line in a part thinner than the line inside it", "[ArgentumWalls]")
 {
     // The narrowest line is 0.24mm wide.
     const double     thickness = GENERATE(0.15, 0.2);
     const Polygon    fin   = box(0., 5. - 0.5 * thickness, 2., 5. + 0.5 * thickness);
     const ExPolygons part  = GENERATE_COPY(ExPolygons{ ExPolygon(fin) }, union_ex(Polygons{ fin, box(1.9, 0., 12., 10.) }));
     CAPTURE(thickness, part.front().contour.size());
-    const BoundingBox extent = get_extents(printed(generate_akd_walls(part, akd_params(2))));
+    const BoundingBox extent = get_extents(printed(generate_argentum_walls(part, argentum_params(2))));
 
     CHECK_THAT(unscaled(extent.min.x()), WithinAbs(0., 0.01));
     CHECK(unscaled(extent.max.x()) < (part.front().contour.size() == 4 ? 2.01 : 12.01));
 }
 
-TEST_CASE("AKD does not shorten a line that ends where the part gets too thin", "[AkdWalls]")
+TEST_CASE("Argentum does not shorten a line that ends where the part gets too thin", "[ArgentumWalls]")
 {
     // The narrowest printed thickness is 0.13mm, which the wedge has 1.56mm from its wide end.
     const ExPolygons part{ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(4., 0.09), Point::new_scale(4., 0.11), Point::new_scale(0., 0.2) }) };
-    const AkdWalls   walls = generate_akd_walls(part, akd_params(2));
+    const ArgentumWalls   walls = generate_argentum_walls(part, argentum_params(2));
 
     CHECK_THAT(unscaled(get_extents(printed(walls)).max.x()), WithinAbs(1.56 + 0.12, 0.01));
 }
 
-TEST_CASE("AKD spreads the line of a short pin to all sides", "[AkdWalls]")
+TEST_CASE("Argentum spreads the line of a short pin to all sides", "[ArgentumWalls]")
 {
     const double length = GENERATE(0.45, 0.55, 0.7);
     CAPTURE(length);
     const ExPolygons  part   = rectangle(length, 0.45);
-    const AkdWalls    walls  = generate_akd_walls(part, akd_params(2));
+    const ArgentumWalls    walls  = generate_argentum_walls(part, argentum_params(2));
     const BoundingBox extent = get_extents(printed(walls));
 
     CHECK_THAT(extruded_area(walls), WithinAbs(area_mm2(part), 0.01));
@@ -835,40 +835,40 @@ TEST_CASE("AKD spreads the line of a short pin to all sides", "[AkdWalls]")
     CHECK(unscaled(extent.max.y()) < 0.45 + 0.06);
 }
 
-TEST_CASE("AKD prints a shallow tab on a thin bar", "[AkdWalls]")
+TEST_CASE("Argentum prints a shallow tab on a thin bar", "[ArgentumWalls]")
 {
     const double thickness = GENERATE(0.9, 1.1, 1.3);
     CAPTURE(thickness);
     const Polygon    tab   = box(18.3, thickness - 0.01, 19., thickness + 0.3);
     const ExPolygons part  = union_ex(Polygons{ box(0., 0., 20., thickness), tab });
-    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, printer_params());
 
     CHECK(open_area(walls, part) < 0.75 * unscaled(unscaled(tab.area())));
 }
 
-TEST_CASE("AKD walls go around a step too short for a loop", "[AkdWalls]")
+TEST_CASE("Argentum walls go around a step too short for a loop", "[ArgentumWalls]")
 {
     const double thickness = GENERATE(1.8, 3., 6.);
     CAPTURE(thickness);
     const ExPolygons part  = union_ex(Polygons{ box(0., 0., 20., thickness), box(8., thickness - 0.01, 8.6, thickness + 0.25) });
-    const AkdWalls   walls = generate_akd_walls(part, default_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, default_params());
 
     for_each_wall(walls, [](const Arachne::ExtrusionLine &line) { CHECK(line.is_closed); });
     // Up to the edge of the step.
     CHECK(area_mm2(diff_ex(Polygons{ box(8.2, thickness, 8.4, thickness + 0.24) }, printed(walls))) < 0.001);
 }
 
-TEST_CASE("AKD leaves out a step shallower than the thinnest part", "[AkdWalls]")
+TEST_CASE("Argentum leaves out a step shallower than the thinnest part", "[ArgentumWalls]")
 {
     const auto [depth, lines] = GENERATE(table<double, int>({ { 0.11, 0 }, { 0.17, 1 } }));
     CAPTURE(depth);
     const ExPolygons part = union_ex(Polygons{ box(0., 0., 20., 5.), box(8., 4.99, 8.37, 5. + depth) });
     int              open = 0;
-    for_each_wall(generate_akd_walls(part, default_params()), [&open](const Arachne::ExtrusionLine &line) { open += ! line.is_closed; });
+    for_each_wall(generate_argentum_walls(part, default_params()), [&open](const Arachne::ExtrusionLine &line) { open += ! line.is_closed; });
     CHECK(open == lines);
 }
 
-TEST_CASE("AKD prints a stub that leaves a stem at an angle", "[AkdWalls]")
+TEST_CASE("Argentum prints a stub that leaves a stem at an angle", "[ArgentumWalls]")
 {
     const double stem = GENERATE(0.6, 0.8, 1.);
     CAPTURE(stem);
@@ -877,10 +877,10 @@ TEST_CASE("AKD prints a stub that leaves a stem at an angle", "[AkdWalls]")
     stub.translate(Point::new_scale(-0.4, 3.));
     const ExPolygons part = union_ex(Polygons{ box(-stem, 0., 0., 6.), stub });
 
-    CHECK(open_area(generate_akd_walls(part, default_params()), part) < 0.15);
+    CHECK(open_area(generate_argentum_walls(part, default_params()), part) < 0.15);
 }
 
-TEST_CASE("AKD prints the end of a stroke beyond a sharp hook", "[AkdWalls]")
+TEST_CASE("Argentum prints the end of a stroke beyond a sharp hook", "[ArgentumWalls]")
 {
     // Where the strokes meet, the part is thicker than two lines of the maximum width are wide.
     Polygon stroke = box(-0.4, 0., 0.4, 1.5);
@@ -888,10 +888,10 @@ TEST_CASE("AKD prints the end of a stroke beyond a sharp hook", "[AkdWalls]")
     stroke.translate(Point::new_scale(0., 3.4));
     const ExPolygons part = union_ex(Polygons{ box(-0.25, 0., 0.25, 4.), stroke });
 
-    CHECK(open_area(generate_akd_walls(part, default_params()), part) < 0.6);
+    CHECK(open_area(generate_argentum_walls(part, default_params()), part) < 0.6);
 }
 
-TEST_CASE("AKD leads a single line straight to the walls at both of its ends", "[AkdWalls]")
+TEST_CASE("Argentum leads a single line straight to the walls at both of its ends", "[ArgentumWalls]")
 {
     // A thin web between two blocks with slanted shoulders.
     const double thickness = GENERATE(0.35, 0.5);
@@ -904,7 +904,7 @@ TEST_CASE("AKD leads a single line straight to the walls at both of its ends", "
         upper.points.push_back(Point::new_scale(point.x(), point.y()));
     Polygon lower = upper;
     lower.rotate(PI);
-    const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ upper, lower }), printer_params());
+    const ArgentumWalls walls = generate_argentum_walls(union_ex(Polygons{ upper, lower }), printer_params());
 
     size_t lines = 0;
     for (const Arachne::ExtrusionLine &line : walls.walls.front())
@@ -917,32 +917,32 @@ TEST_CASE("AKD leads a single line straight to the walls at both of its ends", "
     CHECK(open_area(walls, { ExPolygon(box(-3., -half, 3., half)) }) < 0.08);
 }
 
-TEST_CASE("AKD lines around an eyelet end in the middle of the walls beside it", "[AkdWalls]")
+TEST_CASE("Argentum lines around an eyelet end in the middle of the walls beside it", "[ArgentumWalls]")
 {
     // A ring that one line fills, between two bars that get walls.
     const double ring = GENERATE(0.45, 0.5), bar = GENERATE(0.75, 1.);
     CAPTURE(ring, bar);
     const ExPolygons part  = diff_ex(Polygons{ circle({ 0., 0. }, 0.6 + ring), box(-8., -0.5 * bar, 8., 0.5 * bar) }, Polygons{ circle({ 0., 0. }, 0.6) });
-    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, printer_params());
 
     CHECK(open_area(walls, part) < 0.06);
     CHECK(area_mm2(diff_ex(printed(walls), part)) < 0.1);
 }
 
-TEST_CASE("AKD fills the bridge between a hole and an edge", "[AkdWalls]")
+TEST_CASE("Argentum fills the bridge between a hole and an edge", "[ArgentumWalls]")
 {
     const double radius = GENERATE(2., 4.);
     const double bridge = GENERATE(range(0.4, 1.05, 0.1));
     CAPTURE(radius, bridge);
     const ExPolygons part  = diff_ex(Polygons{ box(-10., 0., 10., 14.) }, Polygons{ circle({ 0., radius + bridge }, radius) });
-    const AkdWalls   walls = generate_akd_walls(part, wide_nozzle_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, wide_nozzle_params());
 
     CHECK(open_area(walls, { ExPolygon(box(-0.3, 0., 0.3, bridge)) }) < 0.06);
     // A line in a strip thinner than the minimum width reaches out of it a little.
     CHECK(area_mm2(diff_ex(printed(walls), offset_ex(part, scaled<float>(0.02)))) < 0.07);
 }
 
-TEST_CASE("AKD walls end with a sharp corner that they cut short", "[AkdWalls]")
+TEST_CASE("Argentum walls end with a sharp corner that they cut short", "[ArgentumWalls]")
 {
     // A blade with a blunt end, on a thin strut.
     const double degrees = GENERATE(10., 12., 15.);
@@ -950,25 +950,25 @@ TEST_CASE("AKD walls end with a sharp corner that they cut short", "[AkdWalls]")
     const double     half  = 0.25 + 4. * std::tan(degrees * PI / 180.);
     const ExPolygons part  = union_ex(Polygons{ box(-4., -0.2, 0.01, 0.2),
         Polygon({ Point::new_scale(0., -half), Point::new_scale(4., -0.25), Point::new_scale(4., 0.25), Point::new_scale(0., half) }) });
-    const AkdWalls   walls = generate_akd_walls(part, printer_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, printer_params());
 
     CHECK(length_outside(walls, part) < 0.01);
 }
 
-TEST_CASE("AKD leaves room for gap fill where the inner walls of a larger nozzle do not fit", "[AkdWalls]")
+TEST_CASE("Argentum leaves room for gap fill where the inner walls of a larger nozzle do not fit", "[ArgentumWalls]")
 {
-    const AkdWallsParams params    = two_nozzle_params();
+    const ArgentumWallsParams params    = two_nozzle_params();
     const double         thickness = GENERATE(range(1.2, 1.95, 0.1));
     CAPTURE(thickness);
     const ExPolygons part  = rectangle(20., thickness);
-    const AkdWalls   walls = generate_akd_walls(part, params);
+    const ArgentumWalls   walls = generate_argentum_walls(part, params);
 
     CHECK(open_area(walls, part) < 0.1);
     // No strip narrower than the narrowest line.
     CHECK_THAT(area_mm2(opening_ex(walls.gaps, 0.49f * float(params.inner.min))), WithinAbs(area_mm2(walls.gaps), 0.1));
 }
 
-TEST_CASE("AKD widens the outer walls where a line of gap fill would be short or narrow them", "[AkdWalls]")
+TEST_CASE("Argentum widens the outer walls where a line of gap fill would be short or narrow them", "[ArgentumWalls]")
 {
     const auto ring = [](double radius, double hole_radius, double offset) {
         Polygon hole = circle(Vec2d(offset, 0.), hole_radius);
@@ -980,10 +980,10 @@ TEST_CASE("AKD widens the outer walls where a line of gap fill would be short or
     // longer, but only a little thicker than the widest walls fill.
     const ExPolygon part = GENERATE_COPY(ring(2.5, 1.6, 0.4), ring(3., 2.1, 0.4), tooth);
 
-    CHECK(area_mm2(generate_akd_walls({ part }, two_nozzle_params()).gaps) < 0.35);
+    CHECK(area_mm2(generate_argentum_walls({ part }, two_nozzle_params()).gaps) < 0.35);
 }
 
-TEST_CASE("AKD inner walls of a larger nozzle go all around a ring", "[AkdWalls]")
+TEST_CASE("Argentum inner walls of a larger nozzle go all around a ring", "[ArgentumWalls]")
 {
     // Its facets do not line up, so the thickness varies around that from which the inner walls fit. As part of a block, a ring just
     // too thin for them gets gap fill.
@@ -995,48 +995,48 @@ TEST_CASE("AKD inner walls of a larger nozzle go all around a ring", "[AkdWalls]
     ExPolygons part{ ExPolygon(circle(Vec2d::Zero(), 8.), hole) };
     if (on_block)
         part = union_ex(part, Polygons{ box(-20., -10., 0., 10.) });
-    const AkdWalls walls = generate_akd_walls(part, two_nozzle_params());
+    const ArgentumWalls walls = generate_argentum_walls(part, two_nozzle_params());
 
     REQUIRE(walls.walls.size() == 2);
     CHECK(walls.walls.back().size() == (thickness == 1.66 ? 1 : 2));
     CHECK(open_area(walls, part) < 0.25);
 }
 
-TEST_CASE("AKD gives both sides of a ring the same wall count", "[AkdWalls]")
+TEST_CASE("Argentum gives both sides of a ring the same wall count", "[ArgentumWalls]")
 {
     // The thickness varies around that up to which the outer walls of a 0.6mm nozzle fill it. The inner ones have a 0.4mm nozzle.
-    AkdWallsParams params  = wide_nozzle_params();
+    ArgentumWallsParams params  = wide_nozzle_params();
     params.inner           = default_params().inner;
     const double thickness = GENERATE(range(1.78, 1.82, 0.004));
     CAPTURE(thickness);
     Polygon hole = circle(Vec2d::Zero(), 8. - thickness, 64);
     hole.rotate(PI / 64.);
     hole.reverse();
-    const AkdWalls walls = generate_akd_walls({ ExPolygon(circle(Vec2d::Zero(), 8., 64), hole) }, params);
+    const ArgentumWalls walls = generate_argentum_walls({ ExPolygon(circle(Vec2d::Zero(), 8., 64), hole) }, params);
 
     CHECK((walls.walls.size() < 2 || walls.walls.back().size() == 2));
 }
 
-TEST_CASE("AKD goes on with inner walls or gap fill where both would fit", "[AkdWalls]")
+TEST_CASE("Argentum goes on with inner walls or gap fill where both would fit", "[ArgentumWalls]")
 {
     auto [sides, inner_walls] = GENERATE(table<double, size_t>({ { 1.4, 0 }, { 2.2, 1 } }));
     CAPTURE(sides);
     const ExPolygons part  = union_ex(Polygons{ box(0., -0.5 * sides, 20., 0.5 * sides), box(20., -0.85, 24., 0.85), box(24., -0.5 * sides, 44., 0.5 * sides) });
-    const AkdWalls   walls = generate_akd_walls(part, two_nozzle_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, two_nozzle_params());
 
     CHECK((walls.walls.size() < 2 ? 0 : walls.walls[1].size()) == inner_walls);
     CHECK(open_area(walls, part) < 0.25);
 }
 
-TEST_CASE("AKD walls close a pocket too small for sparse infill", "[AkdWalls]")
+TEST_CASE("Argentum walls close a pocket too small for sparse infill", "[ArgentumWalls]")
 {
     // The nominal walls leave a strip 0.69mm wide in the teeth, more than the 0.6mm that get gap fill. The rim beside it is closed.
     const double     min_infill_area = GENERATE(0., 15.);
     CAPTURE(min_infill_area);
     const ExPolygons part   = union_ex(Polygons{ box(0., 0., 30., 1.9), box(4., 1.8, 6.3, 5.4), box(12., 1.8, 14.3, 5.4), box(20., 1.8, 22.3, 5.4) });
-    AkdWallsParams   params = default_params();
+    ArgentumWallsParams   params = default_params();
     params.min_infill_area  = min_infill_area * Slic3r::sqr(scaled<double>(1.));
-    const AkdWalls   walls  = generate_akd_walls(part, params);
+    const ArgentumWalls   walls  = generate_argentum_walls(part, params);
 
     if (min_infill_area == 0.) {
         CHECK(walls.inner_area.size() == 3);
@@ -1047,33 +1047,33 @@ TEST_CASE("AKD walls close a pocket too small for sparse infill", "[AkdWalls]")
     }
 }
 
-TEST_CASE("AKD leaves an area large enough for sparse infill to it", "[AkdWalls]")
+TEST_CASE("Argentum leaves an area large enough for sparse infill to it", "[ArgentumWalls]")
 {
     // The same strip along a bar between two crosswise ones, 10mm2 or 31mm2 large.
     auto [length, closed] = GENERATE(table<double, bool>({ { 16., true }, { 46., false } }));
     CAPTURE(length);
-    AkdWallsParams params  = default_params();
+    ArgentumWallsParams params  = default_params();
     params.min_infill_area = 15. * Slic3r::sqr(scaled<double>(1.));
-    const AkdWalls walls   = generate_akd_walls(union_ex(Polygons{ box(0., 0., 12., 1.9), box(5., 1.8, 7.3, 2. + length), box(0., 1.9 + length, 12., 3.8 + length) }), params);
+    const ArgentumWalls walls   = generate_argentum_walls(union_ex(Polygons{ box(0., 0., 12., 1.9), box(5., 1.8, 7.3, 2. + length), box(0., 1.9 + length, 12., 3.8 + length) }), params);
 
     CHECK((area_mm2(walls.inner_area) < 0.05) == closed);
 }
 
-TEST_CASE("AKD keeps a pocket that wider walls would close only in part", "[AkdWalls]")
+TEST_CASE("Argentum keeps a pocket that wider walls would close only in part", "[ArgentumWalls]")
 {
     // The walls around a hole in a square plate leave a pocket in each corner, which has two sides that do not face the hole.
     Polygon hole = circle(Vec2d(2.985, 2.985), 1.39);
     hole.reverse();
     const ExPolygons part{ ExPolygon(box(0., 0., 5.97, 5.97), hole) };
-    AkdWallsParams   params = default_params();
-    const double     before = area_mm2(generate_akd_walls(part, params).inner_area);
+    ArgentumWallsParams   params = default_params();
+    const double     before = area_mm2(generate_argentum_walls(part, params).inner_area);
     params.min_infill_area  = 15. * Slic3r::sqr(scaled<double>(1.));
 
     CHECK(before > 1.);
-    CHECK_THAT(area_mm2(generate_akd_walls(part, params).inner_area), WithinAbs(before, 0.001));
+    CHECK_THAT(area_mm2(generate_argentum_walls(part, params).inner_area), WithinAbs(before, 0.001));
 }
 
-TEST_CASE("AKD walls fill the hole where bars cross with a loop", "[AkdWalls]")
+TEST_CASE("Argentum walls fill the hole where bars cross with a loop", "[ArgentumWalls]")
 {
     enum class Limits { Default, Wide, WideNozzle };
     // The walls go around the corners between the bars and leave a star shaped hole in the middle.
@@ -1088,10 +1088,10 @@ TEST_CASE("AKD walls fill the hole where bars cross with a loop", "[AkdWalls]")
         shape.push_back(box(-8., -0.5 * thickness, 8., 0.5 * thickness));
         shape.back().rotate(i * PI / bars);
     }
-    const AkdWallsParams params = limits == Limits::Default ? default_params() : limits == Limits::Wide ? printer_params() : wide_nozzle_params();
+    const ArgentumWallsParams params = limits == Limits::Default ? default_params() : limits == Limits::Wide ? printer_params() : wide_nozzle_params();
     // Takes the loops in the middle out of the walls.
-    const auto generate = [&shape](const AkdWallsParams &params) {
-        AkdWalls                    walls = generate_akd_walls(union_ex(shape), params);
+    const auto generate = [&shape](const ArgentumWallsParams &params) {
+        ArgentumWalls                    walls = generate_argentum_walls(union_ex(shape), params);
         Arachne::VariableWidthLines loops;
         for (Arachne::VariableWidthLines &lines : walls.walls) {
             const auto first = std::stable_partition(lines.begin(), lines.end(), [](const Arachne::ExtrusionLine &line) {
@@ -1119,23 +1119,23 @@ TEST_CASE("AKD walls fill the hole where bars cross with a loop", "[AkdWalls]")
     }
 
     // Without gap fill the hole stays open.
-    AkdWallsParams no_gap_fill = params;
+    ArgentumWallsParams no_gap_fill = params;
     no_gap_fill.max_gap = 0;
     CHECK(generate(no_gap_fill).second.empty());
 }
 
-TEST_CASE("AKD leaves a strip between the walls to one line of gap fill", "[AkdWalls]")
+TEST_CASE("Argentum leaves a strip between the walls to one line of gap fill", "[ArgentumWalls]")
 {
     // The outer walls leave a strip 0.9mm wide.
     auto [length, loops] = GENERATE(table<double, size_t>({ { 1.5, 1 }, { 4., 0 } }));
     CAPTURE(length);
-    const AkdWalls walls = generate_akd_walls(rectangle(length + 2. * 0.368, 0.9 + 2. * 0.368), two_nozzle_params());
+    const ArgentumWalls walls = generate_argentum_walls(rectangle(length + 2. * 0.368, 0.9 + 2. * 0.368), two_nozzle_params());
 
     CHECK((walls.walls.size() < 2 ? 0 : walls.walls[1].size()) == loops);
     CHECK_THAT(area_mm2(walls.gaps), WithinAbs(loops > 0 ? 0. : length * 0.9, 0.1));
 }
 
-TEST_CASE("AKD gap fill lines reach the end of every arm of a gap", "[AkdWalls]")
+TEST_CASE("Argentum gap fill lines reach the end of every arm of a gap", "[ArgentumWalls]")
 {
     // What the walls of a snowflake leave in the middle, from the end of one arm on. The corners beside the upper arm split its axis.
     const std::vector<Vec2d> quarter = {
@@ -1153,7 +1153,7 @@ TEST_CASE("AKD gap fill lines reach the end of every arm of a gap", "[AkdWalls]"
     const ExPolygon gap(star);
     REQUIRE(gap.is_valid());
 
-    const ThickPolylines lines = akd_gap_lines(gap, gap_line_limits);
+    const ThickPolylines lines = argentum_gap_lines(gap, gap_line_limits);
     CHECK(lines.size() == 3);
     for (const ThickPolyline &line : lines) {
         CHECK(unscaled(line.length()) > 18.);
@@ -1162,25 +1162,25 @@ TEST_CASE("AKD gap fill lines reach the end of every arm of a gap", "[AkdWalls]"
     CHECK(area_mm2(diff_ex(ExPolygons{ gap }, printed(lines))) < 0.05 * area_mm2({ gap }));
 }
 
-TEST_CASE("AKD gap fill lines leave out gaps hardly longer than wide", "[AkdWalls]")
+TEST_CASE("Argentum gap fill lines leave out gaps hardly longer than wide", "[ArgentumWalls]")
 {
     // Left between three walls, with tips that make it long enough.
     const ExPolygon      corner({ Point::new_scale(0.68, 0.39), Point::new_scale(0.05, 0.73), Point::new_scale(-0.75, 0.74), Point::new_scale(-0.36, 0.2),
                                   Point::new_scale(-0.15, -0.09), Point::new_scale(0.22, -0.79) });
-    const ThickPolylines lines = akd_gap_lines(corner, gap_line_limits);
+    const ThickPolylines lines = argentum_gap_lines(corner, gap_line_limits);
     REQUIRE(lines.size() == 1);
     CHECK(unscaled(lines.front().length()) > 1.6);
-    CHECK(akd_gap_lines(rectangle(1., 1.).front(), gap_line_limits).empty());
-    CHECK(akd_gap_lines(ExPolygon(circle(Vec2d(0., 0.), 0.6)), gap_line_limits).empty());
+    CHECK(argentum_gap_lines(rectangle(1., 1.).front(), gap_line_limits).empty());
+    CHECK(argentum_gap_lines(ExPolygon(circle(Vec2d(0., 0.), 0.6)), gap_line_limits).empty());
 }
 
-TEST_CASE("AKD walls on both sides of a neck leave room for a line of gap fill", "[AkdWalls]")
+TEST_CASE("Argentum walls on both sides of a neck leave room for a line of gap fill", "[ArgentumWalls]")
 {
     // The neck between the hole and the corner of the diagonals is 1.4mm wide.
     auto [left, right] = GENERATE(table<double, double>({ { 1.22, 1.47 }, { 1.34, 1.59 }, { 1.46, 1.47 }, { 1.58, 1.35 } }));
     CAPTURE(left, right);
     const ExPolygons part  = truss_joint(2., left, right);
-    const AkdWalls   walls = generate_akd_walls(part, two_nozzle_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, two_nozzle_params());
 
     double lo = 9., hi = 0.;
     for (const Arachne::ExtrusionLine &line : walls.walls.front())
@@ -1194,7 +1194,7 @@ TEST_CASE("AKD walls on both sides of a neck leave room for a line of gap fill",
     CHECK(open_area_with_lines(walls, part) < 0.65);
 }
 
-TEST_CASE("AKD gap fill goes on through joints of arms too thin for inner walls", "[AkdWalls]")
+TEST_CASE("Argentum gap fill goes on through joints of arms too thin for inner walls", "[ArgentumWalls]")
 {
     // Between the outer walls, two arms have room for one line. Those of 1.2mm are closed, which leaves the inner walls of the bar.
     auto [bar, arm, inner_walls] = GENERATE(table<double, double, size_t>({ { 1.9, 1.3, 0 }, { 1.9, 1.5, 0 }, { 2., 1.6, 0 }, { 1.9, 1.2, 1 } }));
@@ -1204,44 +1204,44 @@ TEST_CASE("AKD gap fill goes on through joints of arms too thin for inner walls"
         shape.push_back(box(0., -0.5 * arm, 7., 0.5 * arm));
         shape.back().rotate(angle);
     }
-    const AkdWalls walls = generate_akd_walls(union_ex(shape), two_nozzle_params());
+    const ArgentumWalls walls = generate_argentum_walls(union_ex(shape), two_nozzle_params());
 
     CHECK((walls.walls.size() < 2 ? 0 : walls.walls[1].size()) == inner_walls);
     CHECK(walls.gaps.size() == (inner_walls > 0 ? 0 : 1));
 }
 
-TEST_CASE("AKD gap fill goes on up to the round end of a loop", "[AkdWalls]")
+TEST_CASE("Argentum gap fill goes on up to the round end of a loop", "[ArgentumWalls]")
 {
     const double thickness = GENERATE(1.4, 1.5, 1.6);
     CAPTURE(thickness);
     const ExPolygons part  = union_ex(Polygons{ box(0., -0.5 * thickness, 20., 0.5 * thickness),
                                                 Polygon({ Point::new_scale(17., 0.), Point::new_scale(19.6, -1.3), Point::new_scale(34., -1.3), Point::new_scale(34., 1.3), Point::new_scale(19.6, 1.3) }) });
-    const AkdWalls   walls = generate_akd_walls(part, two_nozzle_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, two_nozzle_params());
 
     CHECK(walls.walls.size() == 2);
     CHECK(open_area_with_lines(walls, part) < 0.2);
 }
 
-TEST_CASE("AKD loops end in the middle of an arm too thin for them", "[AkdWalls]")
+TEST_CASE("Argentum loops end in the middle of an arm too thin for them", "[ArgentumWalls]")
 {
     // The inner walls of the top bar reach into both diagonals.
     auto [left, right] = GENERATE(table<double, double>({ { 1.58, 1.59 }, { 1.58, 1.71 } }));
     CAPTURE(left, right);
     const ExPolygons part  = truss_joint(2.4, left, right);
-    const AkdWalls   walls = generate_akd_walls(part, two_nozzle_params());
+    const ArgentumWalls   walls = generate_argentum_walls(part, two_nozzle_params());
 
     CHECK(walls.walls.size() == 2);
     CHECK(open_area_with_lines(walls, part) < 0.47);
 }
 
-TEST_CASE("AKD walls beside a hole widen only where that closes the space", "[AkdWalls]")
+TEST_CASE("Argentum walls beside a hole widen only where that closes the space", "[ArgentumWalls]")
 {
     // The space above the hole is too thin for infill, that in the corners is not.
     auto [top, side] = GENERATE(table<double, double>({ { 1.7, 1.4 }, { 1.8, 1.4 }, { 1.8, 1.6 }, { 1.9, 1.5 }, { 2., 1.5 } }));
     CAPTURE(top, side);
     const double     radius = 1.6, half = radius + side;
     const ExPolygons part   = diff_ex(Polygons{ box(-half, -4.6, half, radius + top) }, Polygons{ circle(Vec2d(0., 0.), radius, 64) });
-    const AkdWalls   walls  = generate_akd_walls(part, default_params());
+    const ArgentumWalls   walls  = generate_argentum_walls(part, default_params());
 
     REQUIRE(walls.walls.size() == 2);
     CHECK(walls.walls[1].size() == 2);
@@ -1265,14 +1265,14 @@ TEST_CASE("AKD walls beside a hole widen only where that closes the space", "[Ak
     CHECK(open_area(walls, part) < 0.1);
 }
 
-TEST_CASE("AKD outer walls beside a hole are nominal in the corners with room for inner walls", "[AkdWalls]")
+TEST_CASE("Argentum outer walls beside a hole are nominal in the corners with room for inner walls", "[ArgentumWalls]")
 {
     // Only the outer walls fit above the hole.
     auto [top, side] = GENERATE(table<double, double>({ { 1.6, 1.4 }, { 1.7, 1.4 }, { 1.7, 1.6 } }));
     CAPTURE(top, side);
     const double     radius = 1.6, half = radius + side;
     const ExPolygons part   = diff_ex(Polygons{ box(-half, -4.6, half, radius + top) }, Polygons{ circle(Vec2d(0., 0.), radius, 64) });
-    const AkdWalls   walls  = generate_akd_walls(part, wide_nozzle_params());
+    const ArgentumWalls   walls  = generate_argentum_walls(part, wide_nozzle_params());
 
     double neck = 0., corners = 0.;
     for (const Arachne::ExtrusionLine &line : walls.walls[0])
@@ -1291,13 +1291,13 @@ TEST_CASE("AKD outer walls beside a hole are nominal in the corners with room fo
     CHECK(open_area(walls, part) < 0.4);
 }
 
-TEST_CASE("AKD joins a short inner wall to a longer one beside it", "[AkdWalls]")
+TEST_CASE("Argentum joins a short inner wall to a longer one beside it", "[ArgentumWalls]")
 {
     // The centerlines of a 0.4mm and a 0.5mm wide wall are 0.45mm apart where they touch. The short one is 9mm long.
     auto [min_length, apart, inset_idx, joined] = GENERATE(table<double, double, size_t, bool>({
         { 20., 0.45, 2, true }, { 8., 0.45, 2, false }, { 20., 0.65, 2, false }, { 20., 0.45, 0, false } }));
     CAPTURE(min_length, apart, inset_idx);
-    AkdWalls walls;
+    ArgentumWalls walls;
     walls.walls = { { box_wall(0., 0., 30., 10., 0.4, 1) }, { box_wall(10., apart, 13., apart + 1.5, 0.5, inset_idx) } };
     const double before = extruded_area(walls);
     join_short_walls(walls.walls, scaled<double>(min_length));
@@ -1325,12 +1325,12 @@ TEST_CASE("AKD joins a short inner wall to a longer one beside it", "[AkdWalls]"
     CHECK_THAT(links.back(), WithinAbs(11.725, 0.01));
 }
 
-TEST_CASE("AKD joins short inner walls until they are long enough", "[AkdWalls]")
+TEST_CASE("Argentum joins short inner walls until they are long enough", "[ArgentumWalls]")
 {
     // A 14.4mm and an 11.2mm loop inside each other, both along the same long wall, and a 9mm one on its other side.
     auto [min_length, count] = GENERATE(table<double, size_t>({ { 10., 3 }, { 12., 2 }, { 20., 2 }, { 30., 1 } }));
     CAPTURE(min_length);
-    AkdWalls walls;
+    ArgentumWalls walls;
     walls.walls = { { box_wall(0., 0., 30., 10., 0.4, 1) },
                     { box_wall(10., 0.4, 14., 3.6, 0.4, 2), box_wall(20., 8.1, 23., 9.6, 0.4, 2) },
                     { box_wall(10.4, 0.8, 13.6, 3.2, 0.4, 3) } };
@@ -1341,7 +1341,7 @@ TEST_CASE("AKD joins short inner walls until they are long enough", "[AkdWalls]"
     CHECK_THAT(extruded_area(walls), WithinRel(before, 1e-4));
 }
 
-TEST_CASE("AKD walls print the same area once they are joined", "[AkdWalls]")
+TEST_CASE("Argentum walls print the same area once they are joined", "[ArgentumWalls]")
 {
     // Parts that leave many short loops between their walls: a plate with a row of holes, an eccentric ring, and teeth on a rim.
     const int part_idx = GENERATE(0, 1, 2);
@@ -1360,9 +1360,9 @@ TEST_CASE("AKD walls print the same area once they are joined", "[AkdWalls]")
             part.push_back(box(2. + 7. * i, 2.4, 5.4 + 7. * i, 6.));
     }
     const ExPolygons outline = diff_ex(part, holes);
-    AkdWallsParams   params  = default_params();
+    ArgentumWallsParams   params  = default_params();
     params.wall_count = 6;
-    AkdWalls     walls  = generate_akd_walls(outline, params);
+    ArgentumWalls     walls  = generate_argentum_walls(outline, params);
     const size_t count  = wall_count(walls);
     const double before = extruded_area(walls), open = open_area(walls, outline);
     join_short_walls(walls.walls, scaled<double>(20.));
@@ -1379,11 +1379,11 @@ TEST_CASE("AKD walls print the same area once they are joined", "[AkdWalls]")
     });
 }
 
-TEST_CASE("AKD finds the rooms too small for infill", "[AkdWalls]")
+TEST_CASE("Argentum finds the rooms too small for infill", "[ArgentumWalls]")
 {
-    AkdWallsParams params  = default_params();
+    ArgentumWallsParams params  = default_params();
     params.min_infill_area = 15. * Slic3r::sqr(scaled<double>(1.));
-    const auto rooms = [&params](const Polygons &area) { return area_mm2(akd_small_rooms(union_ex(area), params)); };
+    const auto rooms = [&params](const Polygons &area) { return area_mm2(argentum_small_rooms(union_ex(area), params)); };
 
     CHECK_THAT(rooms({ box(0., 0., 3., 4.) }), WithinAbs(12., 0.01));
     CHECK(rooms({ box(0., 0., 4., 4.) }) == 0.);

@@ -1,8 +1,8 @@
 #include "PerimeterGenerator.hpp"
-#include "AkdWalls.hpp"
 #include "Algorithm/RegionExpansion.hpp"
 #include "Arachne/utils/ExtrusionLine.hpp"
 #include "Arachne/utils/ExtrusionJunction.hpp"
+#include "ArgentumWalls.hpp"
 #include "BridgeDetector.hpp"
 #include "ClipperUtils.hpp"
 #include "ClipperZUtils.hpp"
@@ -2753,17 +2753,18 @@ struct VariableWidthWalls
     ExPolygons                               gaps;
 };
 
-static AkdWallsParams make_akd_params(const PerimeterGenerator &generator)
+static ArgentumWallsParams make_argentum_params(const PerimeterGenerator &generator)
 {
     const auto width = [&generator](const Flow &flow) {
         const double nozzle    = flow.nozzle_diameter();
+        const float  min_width = float(generator.object_config->argentum_min_line_width.get_abs_value(nozzle));
+        const float  max_width = float(generator.object_config->argentum_max_line_width.get_abs_value(nozzle));
         // A line narrower than the layer is high does not hold its shape.
-        const float  narrowest = std::min(flow.width(), std::max(flow.height(), float(generator.object_config->akd_min_line_width.get_abs_value(nozzle))));
-        const float  widest    = float(generator.object_config->akd_max_line_width.get_abs_value(nozzle));
-        return AkdWallsParams::Width{ flow.scaled_spacing(), flow.with_width(narrowest).scaled_spacing(),
-                                      std::max(flow.scaled_spacing(), flow.with_width(widest).scaled_spacing()) };
+        const float  narrowest = std::min(flow.width(), std::max(flow.height(), min_width));
+        return ArgentumWallsParams::Width{ flow.scaled_spacing(), flow.with_width(narrowest).scaled_spacing(),
+                                           std::max(flow.scaled_spacing(), flow.with_width(max_width).scaled_spacing()) };
     };
-    AkdWallsParams params;
+    ArgentumWallsParams params;
     params.outer         = width(generator.ext_perimeter_flow);
     params.inner         = width(generator.perimeter_flow);
     if (generator.config->precise_outer_wall && generator.config->wall_sequence == WallSequence::InnerOuter)
@@ -2772,22 +2773,22 @@ static AkdWallsParams make_akd_params(const PerimeterGenerator &generator)
     // The outline is already smaller by the rounded sides of the lines.
     params.min_feature   = params.min_step - (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing());
     params.narrow_infill = 2 * generator.solid_infill_flow.scaled_spacing();
-    params.prefer_wider  = generator.object_config->akd_prefer_wider_walls;
+    params.prefer_wider  = generator.object_config->argentum_prefer_wider_walls;
     if (generator.config->sparse_infill_density > 0)
         params.min_infill_area = generator.config->minimum_sparse_infill_area * Slic3r::sqr(scaled<double>(1.));
     return params;
 }
 
-static coord_t max_akd_gap_fill_spacing(const PerimeterGenerator &generator, const Flow &flow)
+static coord_t max_argentum_gap_fill_spacing(const PerimeterGenerator &generator, const Flow &flow)
 {
-    const double width = generator.object_config->akd_max_gap_fill_width.get_abs_value(flow.nozzle_diameter());
+    const double width = generator.object_config->argentum_max_gap_fill_width.get_abs_value(flow.nozzle_diameter());
     // A line narrower than the layer is high has no spacing.
     return width > flow.height() ? flow.with_width(float(width)).scaled_spacing() : 0;
 }
 
 // Thanks, Cura developers, for implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper
 // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling"
-// ORCA: AKD walls share all of this but the generation of the walls themselves.
+// ORCA: Argentum walls share all of this but the generation of the walls themselves.
 void PerimeterGenerator::process_arachne()
 {
     group_region_by_fuzzify(*this);
@@ -2842,23 +2843,24 @@ void PerimeterGenerator::process_arachne()
         ExPolygons                no_overlap;
         ExtrusionEntityCollection gap_fill;
     };
-    const bool           akd        = this->object_config->wall_generator.value == PerimeterGeneratorType::AKD;
-    AkdWallsParams       akd_params = akd ? make_akd_params(*this) : AkdWallsParams();
+    const bool           argentum        = this->object_config->wall_generator.value == PerimeterGeneratorType::Argentum;
+    ArgentumWallsParams  argentum_params = argentum ? make_argentum_params(*this) : ArgentumWallsParams();
     // The filament of these walls prints gap fill.
     const bool           inner_gap_fill = this->config->wall_loops > 1;
     const Flow          &gap_fill_flow  = inner_gap_fill ? this->perimeter_flow : this->ext_perimeter_flow;
     // Strips between the innermost walls narrower than this get gap fill instead of infill.
-    const coord_t        max_gap_fill = akd ? max_akd_gap_fill_spacing(*this, gap_fill_flow) : 0;
-    const bool           has_gap_fill = akd && this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
+    const coord_t        max_gap_fill = argentum ? max_argentum_gap_fill_spacing(*this, gap_fill_flow) : 0;
+    const size_t         outer_wall_extruder = get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1);
+    const bool           has_gap_fill = argentum && this->config->gap_infill_speed.get_at(outer_wall_extruder) > 0;
     if (has_gap_fill)
-        akd_params.max_gap = std::max(coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE)), max_gap_fill);
-    // AKD rounds the widths, so walls that touch can seem a few microns apart.
-    const double         touch_slack = akd ? scaled<double>(0.01) + akd_params.outer_wall_clearance : 0.;
+        argentum_params.max_gap = std::max(coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE)), max_gap_fill);
+    // Argentum rounds the widths, so walls that touch can seem a few microns apart.
+    const double         touch_slack = argentum ? scaled<double>(0.01) + argentum_params.outer_wall_clearance : 0.;
     // outer: whether the first wall is the outer one. later_walls: how many another call generates inside these.
     const auto generate_walls = [&](const Polygons &outline, bool outer, int count, coord_t outer_wall_inset, const Arachne::WallToolPathsParams &params, int later_walls = 0) {
         VariableWidthWalls out;
-        if (akd) {
-            AkdWallsParams walls_params = akd_params;
+        if (argentum) {
+            ArgentumWallsParams walls_params = argentum_params;
             if (! outer) {
                 walls_params.outer                = walls_params.inner;
                 walls_params.outer_wall_clearance = 0;
@@ -2867,10 +2869,10 @@ void PerimeterGenerator::process_arachne()
             }
             walls_params.wall_count  = size_t(std::max(count, 0));
             walls_params.later_walls = size_t(later_walls);
-            AkdWalls akd_walls = generate_akd_walls(union_ex(outline), walls_params);
-            out.walls          = std::move(akd_walls.walls);
-            out.inner_contour  = to_polygons(akd_walls.inner_area);
-            out.gaps           = std::move(akd_walls.gaps);
+            ArgentumWalls argentum_walls = generate_argentum_walls(union_ex(outline), walls_params);
+            out.walls          = std::move(argentum_walls.walls);
+            out.inner_contour  = to_polygons(argentum_walls.inner_area);
+            out.gaps           = std::move(argentum_walls.gaps);
         } else {
             Arachne::WallToolPaths tool_paths(outline, outer ? ext_perimeter_spacing : perimeter_spacing, perimeter_spacing, coord_t(count),
                                               outer_wall_inset, layer_height, params);
@@ -2902,8 +2904,8 @@ void PerimeterGenerator::process_arachne()
                 loop_number = 0;
         
             auto apply_precise_outer_wall = config->precise_outer_wall && config->wall_sequence == WallSequence::InnerOuter;
-            // AKD keeps the inner walls away instead, as two outer walls that meet need no space between them.
-            const bool inset_outer_wall = apply_precise_outer_wall && ! akd;
+            // Argentum keeps the inner walls away instead, as two outer walls that meet need no space between them.
+            const bool inset_outer_wall = apply_precise_outer_wall && ! argentum;
             // Orca: properly adjust offset for the outer wall if precise_outer_wall is enabled.
             ExPolygons last = offset_ex(surface.expolygon.simplify_p(surface_simplify_resolution),
                            inset_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )
@@ -3120,12 +3122,13 @@ void PerimeterGenerator::process_arachne()
             }
             //PS
 
-            // ORCA: AKD prints no inner wall shorter than this on its own beside a longer one.
-            if (const double min_length = akd ? scaled<double>(this->object_config->akd_min_inner_wall_length.value) : 0.; min_length > 0. && ! perimeters.empty()) {
+            // ORCA: Argentum prints no inner wall shorter than this on its own beside a longer one.
+            const double min_length = argentum ? scaled<double>(this->object_config->argentum_min_inner_wall_length.value) : 0.;
+            if (min_length > 0. && ! perimeters.empty()) {
                 // So more inner walls can fill the rooms too small for infill, except at the top and bottom of the part.
                 ExPolygons rooms;
-                if (akd_params.min_infill_area > 0. && this->config->wall_loops > 1 && upper_slices != nullptr && lower_slices != nullptr)
-                    rooms = akd_small_rooms(infill_contour, akd_params);
+                if (argentum_params.min_infill_area > 0. && this->config->wall_loops > 1 && upper_slices != nullptr && lower_slices != nullptr)
+                    rooms = argentum_small_rooms(infill_contour, argentum_params);
                 rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&](const ExPolygon &room) {
                     const BoundingBox room_bbox = get_extents(room).inflated(SCALED_EPSILON);
                     const auto        covers    = [&](const ExPolygons &slices) {
@@ -3213,9 +3216,9 @@ void PerimeterGenerator::process_arachne()
             Point             current_position = all_extrusions.empty() ? Point::Zero() : all_extrusions.front()->junctions.front().p; // Some starting position.
             std::vector<PerimeterGeneratorArachneExtrusion> ordered_extrusions;         // To store our result in. At the end we'll std::swap.
             ordered_extrusions.reserve(all_extrusions.size());
-            // ORCA: An open AKD wall starts at its nearer end.
-            const auto starts_at_back = [akd, &current_position](const Arachne::ExtrusionLine &wall) {
-                return akd && ! wall.is_closed && ! wall.junctions.empty() &&
+            // ORCA: An open Argentum wall starts at its nearer end.
+            const auto starts_at_back = [argentum, &current_position](const Arachne::ExtrusionLine &wall) {
+                return argentum && ! wall.is_closed && ! wall.junctions.empty() &&
                        (wall.junctions.back().p - current_position).cast<double>().squaredNorm() <
                        (wall.junctions.front().p - current_position).cast<double>().squaredNorm();
             };
@@ -3452,15 +3455,16 @@ void PerimeterGenerator::process_arachne()
                 result.no_overlap = std::move(polyWithoutOverlap);
             }
 
-            // ORCA: AKD leaves to gap fill what no wall may be wide enough to close.
+            // ORCA: Argentum leaves to gap fill what no wall may be wide enough to close.
             if (fill_gaps) {
                 append(gaps, unwalled);
                 // Gap fill keeps to the width limits of the walls.
-                const coord_t               spacing = gap_fill_flow.scaled_spacing();
-                const AkdWallsParams::Width limits  = { spacing, (inner_gap_fill ? akd_params.inner : akd_params.outer).min, 2 * spacing };
-                ThickPolylines gap_lines;
+                const coord_t                    spacing = gap_fill_flow.scaled_spacing();
+                const ArgentumWallsParams::Width limits  = { spacing, (inner_gap_fill ? argentum_params.inner : argentum_params.outer).min,
+                                                             2 * spacing };
+                ThickPolylines                   gap_lines;
                 for (const ExPolygon &gap : opening_ex(diff_ex(gaps, result.no_overlap, ApplySafetyOffset::Yes), 0.5f * float(limits.min)))
-                    append(gap_lines, akd_gap_lines(gap, limits));
+                    append(gap_lines, argentum_gap_lines(gap, limits));
                 gap_lines.erase(std::remove_if(gap_lines.begin(), gap_lines.end(), [this](const ThickPolyline &line) {
                     return line.length() < scale_(config->filter_out_gap_fill.value); }), gap_lines.end());
                 variable_width(gap_lines, erGapFill, this->solid_infill_flow, result.gap_fill.entities);

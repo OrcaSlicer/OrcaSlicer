@@ -372,7 +372,7 @@ TEST_CASE("Retraction and pressure advance calibration suppress inward wipe over
     const auto mode = GENERATE(CalibMode::Calib_None, CalibMode::Calib_PA_Tower,
                               CalibMode::Calib_Auto_PA_Line, CalibMode::Calib_Retraction_tower,
                               CalibMode::Calib_Flow_Rate);
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     const bool per_object = GENERATE(false, true);
     INFO("calibration mode: " << int(mode) << ", wall generator: " << wall_generator
          << ", per-object override: " << per_object);
@@ -405,7 +405,7 @@ TEST_CASE("Retraction and pressure advance calibration suppress inward wipe over
 
 TEST_CASE("Inactive inward wipe settings preserve the exported trajectory", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     const bool disable_wiping = GENERATE(false, true);
     DynamicPrintConfig regular = wipe_config(wall_generator, false);
     DynamicPrintConfig inward = wipe_config(wall_generator, true, disable_wiping ? "50%" : "0");
@@ -422,7 +422,7 @@ TEST_CASE("Inactive inward wipe settings preserve the exported trajectory", "[Wi
 
 TEST_CASE("Inward wipe changes the exported trajectory when outer wall width is Auto", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     INFO("wall generator: " << wall_generator);
 
     const std::vector<Vec2d> regular = wipe_destinations(
@@ -437,7 +437,7 @@ TEST_CASE("Inward wipe changes the exported trajectory when outer wall width is 
 
 TEST_CASE("Inward wipe recognizes an external wall starting on an overhang", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     const bool inward = GENERATE(false, true);
     CAPTURE(wall_generator, inward);
     const auto config = wipe_config(wall_generator, inward, "50%", "0%", false,
@@ -502,7 +502,7 @@ TEST_CASE("Inward wipe recognizes an external wall starting on an overhang", "[W
 
 TEST_CASE("Inward wipe keeps its offset when seam gap is zero", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     INFO("wall generator: " << wall_generator);
 
     const std::vector<Vec2d> regular = wipe_destinations(
@@ -517,7 +517,7 @@ TEST_CASE("Inward wipe keeps its offset when seam gap is zero", "[Wipe][Regressi
 
 TEST_CASE("Inward wipe is retained across layers with a back seam", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     INFO("wall generator: " << wall_generator);
 
     DynamicPrintConfig inward_config = wipe_config(
@@ -549,7 +549,7 @@ TEST_CASE("Inward wipe is retained across layers with a back seam", "[Wipe][Regr
 TEST_CASE("Inward wipe leaves a sandwich wall corner toward the printed material",
           "[Wipe][InwardCornerRegression][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     const char *layer_height = GENERATE("0.1", "0.2");
     const char *seam_gap = GENERATE("0%", "10%");
     const bool wipe_on_loops = GENERATE(false, true);
@@ -583,7 +583,7 @@ TEST_CASE("Inward wipe leaves a sandwich wall corner toward the printed material
 
 TEST_CASE("Literal inward wipe distance is clamped to the outer wall width", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     INFO("wall generator: " << wall_generator);
 
     const std::vector<Vec2d> regular = wipe_destinations(
@@ -602,7 +602,7 @@ TEST_CASE("Literal inward wipe distance is clamped to the outer wall width", "[W
 
 TEST_CASE("Sandwich wall order limits inward wipe to half the outer wall width", "[Wipe][InwardWallOrder][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     const bool wipe_on_loops = GENERATE(false, true);
     const auto [outer_width, distance, limited] = GENERATE(table<const char *, const char *, bool>({
         {"0", "25%", false}, {"0", "50%", true}, {"0", "50.1%", true}, {"0", "100%", true},
@@ -630,7 +630,7 @@ TEST_CASE("Sandwich wall order limits inward wipe to half the outer wall width",
 
 TEST_CASE("Inward wipe is not applied without an adjacent wall", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     const char *wall_sequence = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     INFO("wall generator: " << wall_generator << ", wall sequence: " << wall_sequence);
 
@@ -645,7 +645,7 @@ TEST_CASE("Inward wipe is not applied without an adjacent wall", "[Wipe][Regress
 
 TEST_CASE("Inward wipe uses an alternate extra wall when the configured wall count is one", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     INFO("wall generator: " << wall_generator);
 
     const DynamicPrintConfig regular_config = wipe_config(
@@ -664,7 +664,7 @@ TEST_CASE("Inward wipe uses an alternate extra wall when the configured wall cou
 
 TEST_CASE("Outer wall first limits inward wipe to half the outer wall width", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     INFO("wall generator: " << wall_generator);
 
     // The adjacent inner wall is printed after the outer wall. It still sets the
@@ -687,7 +687,7 @@ TEST_CASE("Outer wall first limits inward wipe to half the outer wall width", "[
 
 TEST_CASE("Wipe on loops preserves the corner move with inward wipe disabled", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     const char *nozzle_diameter = GENERATE("0.4", "0.8");
     const char *comments = GENERATE("0", "1");
     CAPTURE(comments);
@@ -748,7 +748,7 @@ TEST_CASE("Wipe on loops preserves the corner move with inward wipe disabled", "
 
 TEST_CASE("Inward wipe remains valid after wipe on loops moves the nozzle", "[Wipe][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "argentum");
     const char *comments = GENERATE("0", "1");
     CAPTURE(comments);
     INFO("wall generator: " << wall_generator);

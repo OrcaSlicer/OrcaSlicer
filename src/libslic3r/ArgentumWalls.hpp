@@ -1,5 +1,5 @@
-#ifndef slic3r_AkdWalls_hpp_
-#define slic3r_AkdWalls_hpp_
+#ifndef slic3r_ArgentumWalls_hpp_
+#define slic3r_ArgentumWalls_hpp_
 
 #include <cstddef>
 #include <vector>
@@ -11,10 +11,10 @@
 
 namespace Slic3r {
 
-// The AKD wall generator: each wall is an offset of the area the previous one left, and the offset varies along the wall
-// so that the walls fill that area. See docs/HLSD/akd-walls.md.
+// The Argentum wall generator: each wall is an offset of the area the previous one left, and the offset varies along the wall
+// so that the walls fill that area. See docs/HLSD/argentum-walls.md.
 // All widths are spacings, the share of the area a line fills, as for Arachne.
-struct AkdWallsParams
+struct ArgentumWallsParams
 {
     struct Width { coord_t nominal, min, max; };
 
@@ -38,7 +38,7 @@ struct AkdWallsParams
     bool    prefer_wider = true;
 };
 
-struct AkdWalls
+struct ArgentumWalls
 {
     // The walls of each depth, from the outer wall.
     std::vector<Arachne::VariableWidthLines> walls;
@@ -48,17 +48,17 @@ struct AkdWalls
     ExPolygons                               gaps;
 };
 
-AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &params);
+ArgentumWalls generate_argentum_walls(const ExPolygons &outline, const ArgentumWallsParams &params);
 
 // The parts of an area inside the walls that are too small for infill, where more inner walls fit better.
-ExPolygons akd_small_rooms(const ExPolygons &inner_area, const AkdWallsParams &params);
+ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params);
 
 // Joins each closed inner wall shorter than a length to a longer one beside it, which then turns aside and runs around it on its way.
 void join_short_walls(std::vector<Arachne::VariableWidthLines> &walls, double min_length);
 
 // Lines of gap fill for a gap, straight through its joints and up to its ends. A gap hardly longer than wide gets none.
-ThickPolylines akd_gap_lines(const ExPolygon &gap, const AkdWallsParams::Width &limits);
+ThickPolylines argentum_gap_lines(const ExPolygon &gap, const ArgentumWallsParams::Width &limits);
 
 } // namespace Slic3r
 
-#endif // slic3r_AkdWalls_hpp_
+#endif // slic3r_ArgentumWalls_hpp_
