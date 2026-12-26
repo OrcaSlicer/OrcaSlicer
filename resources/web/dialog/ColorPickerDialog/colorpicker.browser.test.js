@@ -39,6 +39,21 @@ function init(ready, gradient = false, alpha = false) {
 }
 async function count(page, command) { return page.evaluate(value => messages.filter(message => message.command === value).length, command); }
 
+test("A bridge the host registers after the page loaded still gets the ready of the page", options, async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.clock.install();
+  await page.goto(url); // No window.wx yet: the "ready" of the page's load goes nowhere.
+  await page.evaluate(() => { window.messages = []; window.wx = {postMessage: text => messages.push(JSON.parse(text))}; });
+  await page.clock.fastForward(100);
+  const ready = await page.evaluate(() => messages[0]);
+  assert.equal(ready.command, "ready");
+  assert.equal(await page.evaluate(value => ColorPickerDialog.handleMessage(value), init(ready)), true);
+  assert.equal(await page.evaluate(() => document.getElementById("pickerEditors").disabled), false);
+  await page.clock.fastForward(1000);
+  assert.equal(await count(page, "ready"), 1, "no repeat follows the host's answer");
+});
+
 for (const gradient of [false, true]) for (const alpha of [false, true]) {
   test(`Native capabilities gate gradient=${gradient} and alpha=${alpha}`, options, async t => {
     const {page, ready, send} = await open(t);
