@@ -52,6 +52,9 @@ public:
     bool serving() const;
     uint16_t port() const;
     const std::string& token() const { return m_token; }
+    // The token of the Design tab's Assistant: made at random each time the endpoint listens, kept in memory only, and valid for the
+    // Assistant's scope, where every tools/call is checked by llm_call_refusal() whichever agent makes it. Empty before the first listen.
+    const std::string& assistant_token() const { return m_assistant_token; }
     // Where the token in use comes from: "file" or "ORCA_MCP_TOKEN".
     const std::string& token_source() const { return m_token_source; }
     // The last open() could not listen because another OrcaSlicer window that shares the configuration folder
@@ -70,6 +73,7 @@ private:
     std::function<void(const std::string&)> m_retry_failed;
 
     std::string m_token;
+    std::string m_assistant_token;
     std::string m_token_source;
     std::string m_discovery_error;
     bool        m_port_held_by_other = false;
