@@ -6,6 +6,7 @@
 #include "wx/osx/private.h"
 
 #import <algorithm>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -121,6 +122,78 @@ void pause_window_animations_while_screens_sleep()
                     usingBlock:^(NSNotification*) { set_animations(false); }];
     [center addObserverForName:NSWorkspaceScreensDidWakeNotification object:nil queue:main
                     usingBlock:^(NSNotification*) { set_animations(true); }];
+}
+
+namespace {
+struct SystemSleepObservers
+{
+    id will_sleep { nil };
+    id did_wake   { nil };
+    std::shared_ptr<std::atomic<bool>> alive { std::make_shared<std::atomic<bool>>(true) };
+};
+} // namespace
+
+void* register_system_sleep_observers(std::function<void()> on_will_sleep, std::function<void()> on_did_wake)
+{
+    NSNotificationCenter* center = [[NSWorkspace sharedWorkspace] notificationCenter];
+    if (center == nil)
+        return nullptr;
+
+    auto sleep_cb = std::make_shared<std::function<void()>>(std::move(on_will_sleep));
+    auto wake_cb  = std::make_shared<std::function<void()>>(std::move(on_did_wake));
+    auto* observers = new SystemSleepObservers();
+    auto alive = observers->alive;
+
+    // Use queue:nil so NSWorkspaceWillSleepNotification runs synchronously on the posting main
+    // thread before macOS suspends and drops active LAN sockets.
+    observers->will_sleep = [[center addObserverForName:NSWorkspaceWillSleepNotification
+                                                 object:nil
+                                                  queue:nil
+                                             usingBlock:^(NSNotification*) {
+        if (!alive->load() || !sleep_cb || !(*sleep_cb))
+            return;
+        if ([NSThread isMainThread]) {
+            (*sleep_cb)();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (alive->load() && sleep_cb && *sleep_cb)
+                    (*sleep_cb)();
+            });
+        }
+    }] retain];
+
+    observers->did_wake = [[center addObserverForName:NSWorkspaceDidWakeNotification
+                                               object:nil
+                                                queue:[NSOperationQueue mainQueue]
+                                           usingBlock:^(NSNotification*) {
+        if (alive->load() && wake_cb && *wake_cb)
+            (*wake_cb)();
+    }] retain];
+
+    return observers;
+}
+
+void unregister_system_sleep_observers(void* token)
+{
+    auto* observers = static_cast<SystemSleepObservers*>(token);
+    if (!observers)
+        return;
+
+    observers->alive->store(false);
+    NSNotificationCenter* center = [[NSWorkspace sharedWorkspace] notificationCenter];
+    if (observers->will_sleep != nil) {
+        if (center != nil)
+            [center removeObserver:observers->will_sleep];
+        [observers->will_sleep release];
+        observers->will_sleep = nil;
+    }
+    if (observers->did_wake != nil) {
+        if (center != nil)
+            [center removeObserver:observers->did_wake];
+        [observers->did_wake release];
+        observers->did_wake = nil;
+    }
+    delete observers;
 }
 
 void WKWebView_evaluateJavaScript(void * web, wxString const & script, void (*callback)(wxString const &))

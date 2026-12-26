@@ -37,6 +37,9 @@ private:
     std::mutex listMutex;
     bool m_restore_last_machine{ false };                       /* see restore_last_machine() */
     std::chrono::steady_clock::time_point m_lan_connect_started; /* the selected LAN machine's last connect */
+    std::string m_connected_lan_machine;                        /* dev_id whose LAN MQTT session reported ConnectStatusOk */
+    std::string m_lost_lan_machine;                             /* dev_id cleared on ConnectStatusLost, restorable on auto-reconnect */
+    std::string m_sleep_suspended_machine;                      /* dev_id disconnected before system sleep, reconnected after wake */
     std::string selected_machine;                               /* dev_id */
     std::string local_selected_machine;                         /* dev_id */
     std::map<std::string, MachineObject*> localMachineList;     /* dev_id -> MachineObject*, localMachine SSDP   */
@@ -54,9 +57,28 @@ public:
 
     void start_refresher();
     void stop_refresher();
+    bool is_refresher_running() const;
 
     MachineObject* get_selected_machine();
     bool set_selected_machine(std::string dev_id);
+    // Clears the current LAN selection after ConnectStatusLost / ConnectStatusFailed without
+    // wiping the persisted last_selected_machine. For the Bambu agent, avoids calling
+    // disconnect_printer() once the MQTT session is already down (the 01.10 plugin skips
+    // disconnect()->wait() when !is_connected() yet still frees its callback object while
+    // Paho's automatic reconnect timer is active). Returns true if dev_id was selected.
+    bool clear_lan_selection_on_disconnect(const std::string& dev_id, bool connection_lost);
+    // Marks dev_id's LAN connection live on ConnectStatusOk and restores selection if it was
+    // cleared by ConnectStatusLost and the user has not picked another printer. Returns true
+    // if dev_id is selected after handling the event.
+    bool restore_lan_selection_on_reconnect(const std::string& dev_id);
+    // Cleanly disconnects an online LAN printer before system sleep while its socket is still
+    // up, remembering it for resume_lan_after_sleep() without wiping last_selected_machine.
+    // For the Bambu agent, skips disconnect_printer() unless the LAN session is confirmed up
+    // and not mid-connect.
+    void suspend_lan_for_sleep();
+    // Reconnects the LAN printer saved by suspend_lan_for_sleep() if the user has not picked
+    // another printer and the machine still belongs to the active agent.
+    void resume_lan_after_sleep();
 
     // why: clears stale sidebar sync-status / AMS visuals. Public so the printer-agent
     // swap path can reuse it instead of duplicating the two sidebar calls.
@@ -179,6 +201,7 @@ public:
 public:
     void Start() { m_timer->Start(m_timer_interval_msec); }
     void Stop() { m_timer->Stop(); }
+    bool IsRunning() const { return m_timer != nullptr && m_timer->IsRunning(); }
 
 protected:
     virtual void on_timer(wxTimerEvent& event);
