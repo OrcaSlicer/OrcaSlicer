@@ -1672,7 +1672,7 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     "filament_pre_cooling_temperature", "filament_pre_cooling_temperature_nc",
     "filament_idle_travel_cooling_enabled", "filament_prime_tower_speed_factor_curve",
     "filament_preheat_temperature_delta", "filament_retract_length_nc",
-    "filament_change_length_nc", "filament_prime_volume", "filament_prime_volume_nc",
+    "filament_change_length_nc", "filament_prime_volume", "filament_prime_volume_nc", "min_temperature_when_ec",
     "long_retractions_when_ec", "retraction_distances_when_ec",
     "filament_plugin_config_overrides",
     //ams chamber

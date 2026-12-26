@@ -230,6 +230,8 @@ public:
     ~PlaterPresetComboBox();
 
     ScalableButton* edit_btn { nullptr };
+    // Multi nozzle diameter: the nozzle size this filament prints with, shown next to the edit button.
+    wxStaticText*   nozzle_size_label { nullptr };
 
     // BBS
     wxButton* clr_picker { nullptr };

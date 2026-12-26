@@ -53,7 +53,7 @@ void PrintObject::compute_adaptive_merge_groups()
             layerm->adaptive_merge_patches.clear();
 
     // Unused tools must not activate per-extruder layer planning.
-    if (! has_extruder_layer_heights(*this))
+    if (!has_extruder_layer_heights(*this) && !this->print()->uses_multiple_nozzle_diameters())
         return;
 
     const PrintConfig &print_config = this->print()->config();
@@ -150,8 +150,8 @@ void PrintObject::compute_adaptive_merge_groups()
         const double nozzle = region_nozzles[region_id];
         if (nozzle <= EPSILON)
             continue;
-        const AdaptiveLayerHeightRange range = extruder_layer_height_range(print_config, this->printing_region(region_id).extruder(frExternalPerimeter));
-        const size_t band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, this->printing_region(region_id).config(), this->printing_region(region_id).extruder(frExternalPerimeter), m_config.layer_height.value) / m_slicing_params.layer_height)));
+        const AdaptiveLayerHeightRange range = m_slicing_params.use_extruder_layer_heights ? extruder_layer_height_range(print_config, this->printing_region(region_id).extruder(frExternalPerimeter)) : adaptive_layer_height_range(nozzle);
+        const size_t band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, this->printing_region(region_id).config(), this->printing_region(region_id).extruder(frExternalPerimeter), m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) / m_slicing_params.layer_height)));
 
         std::vector<unsigned char> has_material(layer_count, 0);
         for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
@@ -171,7 +171,7 @@ void PrintObject::compute_adaptive_merge_groups()
 
         // One diameter owns one ladder. Region/colour start layers do not create a new phase.
         const std::vector<AdaptiveLayerBand> bands =
-            build_adaptive_layer_bands(layer_heights, band_size, range, band_tops);
+            build_adaptive_layer_bands(layer_heights, band_size, range, band_tops, m_slicing_params.use_extruder_layer_heights);
 
         std::vector<AdaptiveLayerBand> live_bands;
         std::vector<unsigned char>     covered(layer_count, 0);
@@ -766,7 +766,7 @@ void PrintObject::combine_adaptive_infill()
 {
     const PrintConfig &print_config = this->print()->config();
 
-    if (! has_extruder_layer_heights(*this))
+    if (!has_extruder_layer_heights(*this) && !this->print()->uses_multiple_nozzle_diameters())
         return;
 
     const size_t region_count = this->num_printing_regions();
@@ -1032,9 +1032,9 @@ void PrintObject::combine_adaptive_infill()
         const bool sparse_follows_adaptive_bands = ! config.infill_combination.value;
         const bool sparse_uses_wall_nozzle = sparse_follows_adaptive_bands &&
                                              std::abs(sparse_nozzle - wall_nozzle) <= EPSILON &&
-            std::abs(region_layer_height_for_filament(print_config, config, sparse_filament, m_config.layer_height.value) - region_layer_height_for_filament(print_config, config, wall_filament, m_config.layer_height.value)) <= EPSILON;
+            std::abs(region_layer_height_for_filament(print_config, config, sparse_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) - region_layer_height_for_filament(print_config, config, wall_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle)) <= EPSILON;
         const bool solid_uses_wall_nozzle  = std::abs(solid_nozzle - wall_nozzle) <= EPSILON &&
-            std::abs(region_layer_height_for_filament(print_config, config, solid_filament, m_config.layer_height.value) - region_layer_height_for_filament(print_config, config, wall_filament, m_config.layer_height.value)) <= EPSILON;
+            std::abs(region_layer_height_for_filament(print_config, config, solid_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) - region_layer_height_for_filament(print_config, config, wall_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle)) <= EPSILON;
 
         // Reuse each wall group-top patch as the XY/Z range for fill roles that share the wall nozzle.
         // inherit_wall_column: sparse and solid both use that nozzle, so lower layers inherit the whole
@@ -1191,8 +1191,8 @@ void PrintObject::combine_adaptive_infill()
             // otherwise each tool is decimated on its own.
             for (const FillGroup &group : fill_groups) {
                 const double nozzle = nozzle_diameter_for_filament(print_config, group.filament, this->print()->filament_map_assigns_tools());
-                const AdaptiveLayerHeightRange       range     = extruder_layer_height_range(print_config, group.filament);
-                const size_t                         band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, config, group.filament, m_config.layer_height.value) / m_slicing_params.layer_height)));
+                const AdaptiveLayerHeightRange       range     = m_slicing_params.use_extruder_layer_heights ? extruder_layer_height_range(print_config, group.filament) : adaptive_layer_height_range(nozzle);
+                const size_t                         band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, config, group.filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) / m_slicing_params.layer_height)));
 
                 std::vector<ExPolygons> mergeable(layer_count);
                 for (size_t layer_idx = 0; layer_idx < layer_count; ++layer_idx) {
@@ -1209,7 +1209,7 @@ void PrintObject::combine_adaptive_infill()
                 }
 
                 const std::vector<AdaptiveLayerBand> bands =
-                    build_adaptive_layer_bands(layer_heights, band_size, range, band_tops);
+                    build_adaptive_layer_bands(layer_heights, band_size, range, band_tops, m_slicing_params.use_extruder_layer_heights);
                 if (bands.empty())
                     continue;
 

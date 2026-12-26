@@ -652,12 +652,6 @@ enum CounterboreHoleBridgingOption {
     chbNone, chbBridges, chbFilled
 };
 
-// Pair of opposite prime tower walls the side scrape runs on.
-enum SideScrapeFace : int {
-    sssfLeftRight = 0,
-    sssfFrontBack
-};
-
  enum WipeTowerWallType {
      wtwRectangle = 0,
      wtwCone,
@@ -902,9 +896,6 @@ extern bool is_filament_extruder_override_key(const std::string &opt_key);
 // for parse extruder_ams_count
 extern std::vector<std::map<int, int>> get_extruder_ams_count(const std::vector<std::string> &strs);
 extern std::vector<std::string> save_extruder_ams_count_to_string(const std::vector<std::map<int, int>> &extruder_ams_count);
-// Rack slot of the AMS-fed nozzle (Bambu Studio's get_effective_ams_nozzle_idx), or -1 when the printer is not a rack
-// printer, has no nozzle in that slot or has no AMS connected.
-extern int get_effective_ams_nozzle_idx(const ConfigBase &config);
 
 // maps a full extruder variant string (e.g. "Direct Drive High Flow") to its NozzleVolumeType; nvtHybrid if unparsable
 extern NozzleVolumeType convert_to_nvt_type(const std::string& variant_str);
@@ -953,7 +944,6 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(CounterboreHoleBridgingOption)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintHostType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AuthorizationType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
-CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SideScrapeFace)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
@@ -1947,7 +1937,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<FilamentMapMode>, filament_map_mode))
     ((ConfigOptionInts,                filament_map))
     ((ConfigOptionInts,                filament_volume_map))
-    ((ConfigOptionStrings,             filament_diameter_map))
     ((ConfigOptionBool,                multi_nozzle_diameter_mode))
     ((ConfigOptionInts,                filament_nozzle_map))
     // Multi nozzle diameter mode (H3C): per-filament chosen nozzle diameter ("" = not chosen).
@@ -2144,6 +2133,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnumsGeneric,        extruder_nozzle_volume_type))
     ((ConfigOptionFloats,              extruder_nozzle_diameter))
     ((ConfigOptionInts,                extruder_nozzle_slot))
+    ((ConfigOptionInts,                extruder_nozzle_status))
     // Printer flag: whether the printer offers the fast-purge mode selector.
     // Default false; no shipping profile sets it, so the fast-purge UI stays hidden.
     ((ConfigOptionBool,                support_fast_purge_mode))
@@ -2319,9 +2309,6 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloat,              wipe_tower_rotation_angle))
     ((ConfigOptionFloat,              prime_tower_brim_width))
     ((ConfigOptionPercent,            prime_tower_infill_gap))
-    ((ConfigOptionFloat,              prime_tower_line_width))
-    ((ConfigOptionFloat,              prime_tower_feedrate_factor))
-    ((ConfigOptionBool,               prime_tower_line_ironing))
     ((ConfigOptionBool,               prime_tower_skip_points))
     ((ConfigOptionBool,               prime_tower_flat_ironing))
     // Prime tower options from Bambu Studio's multi-nozzle tower (H3C profiles set them).
@@ -2352,18 +2339,6 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloat,              wipe_tower_cone_angle))
     ((ConfigOptionPercent,            wipe_tower_extra_spacing))
     ((ConfigOptionFloat,              wipe_tower_max_purge_speed))
-    ((ConfigOptionBools,              filament_idle_travel_cooling_enabled))
-    ((ConfigOptionPercent,            prime_tower_tail_speed_factor))
-    ((ConfigOptionFloat,              prime_tower_tail_slowdown_volume))
-    ((ConfigOptionFloat,              prime_tower_acceleration))
-    ((ConfigOptionBool,               prime_tower_side_scrape))
-    ((ConfigOptionEnum<SideScrapeFace>, prime_tower_side_scrape_face))
-    ((ConfigOptionFloat,              prime_tower_side_scrape_length))
-    ((ConfigOptionFloat,              prime_tower_side_scrape_height))
-    ((ConfigOptionFloat,              prime_tower_side_scrape_speed))
-    ((ConfigOptionFloat,              prime_tower_side_scrape_wall_gap))
-    ((ConfigOptionFloat,              prime_tower_side_scrape_point_spacing))
-    ((ConfigOptionFloat,              prime_tower_side_scrape_along_length))
     ((ConfigOptionEnum<WipeTowerWallType>,    wipe_tower_wall_type))
     ((ConfigOptionFloat,              wipe_tower_extra_rib_length))
     ((ConfigOptionFloat,              wipe_tower_rib_width))
@@ -2378,7 +2353,6 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // Nozzle-change (nc) prime volume + pre-heat delta
     ((ConfigOptionFloats,             filament_prime_volume))
     ((ConfigOptionFloats,             filament_prime_volume_nc))
-    ((ConfigOptionStrings,            filament_prime_tower_speed_factor_curve))
     ((ConfigOptionFloatsNullable,     filament_preheat_temperature_delta))
     ((ConfigOptionFloats,             min_temperature_when_ec))
     ((ConfigOptionFloats,             flush_multiplier))

@@ -10,6 +10,7 @@
 
 #include "ClipperUtils.hpp"
 #include "Layer.hpp"
+#include "NozzleInventory.hpp"
 #include "PrintConfig.hpp"
 #include "Print.hpp"
 #include "Slicing.hpp"
@@ -32,6 +33,66 @@ static size_t layer_height_extruder(const PrintConfig &config, unsigned int fila
             return size_t(mapped - 1);
     }
     return config.nozzle_diameter.size() == 1 ? 0 : index;
+}
+
+static double layer_nozzle_diameter(const PrintConfig &config, unsigned int filament)
+{
+    const bool manually_assigned = config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual;
+    return nozzle_diameter_for_filament(config, int(filament), manually_assigned);
+}
+
+// Nozzle inventory rows omit empty slots. Heights are indexed by physical slot.
+template<class Visitor>
+static void visit_height_slots(const PrintConfig &config, unsigned int filament, Visitor visit, bool honor_assignment = true)
+{
+    if (config.handle_hotend_as_extruder.value && filament > 0) {
+        const auto &map = config.filament_nozzle_map.values;
+        const auto &diameters = config.extruder_nozzle_diameter.values;
+        if (honor_assignment && config.filament_map_mode == fmmNozzleManual &&
+            filament <= map.size() && map[filament - 1] >= 0) {
+            visit(size_t(map[filament - 1]));
+            return;
+        }
+        const double diameter = layer_nozzle_diameter(config, filament);
+        const auto &statuses = config.extruder_nozzle_status.values;
+        const auto &slots = config.extruder_nozzle_slot.values;
+        const auto &volumes = config.extruder_nozzle_volume_type.values;
+        const auto &assigned = config.filament_volume_map.values;
+        const bool thick_filament = !config.filament_diameter.values.empty() && config.filament_diameter.get_at(filament - 1) > 2.5;
+        bool found = false;
+        for (size_t row = 0; row < diameters.size(); ++row) {
+            const int slot = slots.size() == diameters.size() ? slots[row] : int(row);
+            if (slot < 0 || diameters[row] <= 0. || std::abs(diameters[row] - diameter) > EPSILON ||
+                (statuses.size() == diameters.size() && statuses[row] != int(NozzleSlotStatus::Normal)))
+                continue;
+            if (row < volumes.size() && ((volumes[row] == nvtTPU285) != thick_filament ||
+                ((config.multi_nozzle_diameter_mode.value || config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual) && filament <= assigned.size() &&
+                 assigned[filament - 1] != nvtHybrid && assigned[filament - 1] != volumes[row])))
+                continue;
+            found = true;
+            if (!visit(size_t(slot)))
+                return;
+        }
+        if (found || (!honor_assignment && !diameters.empty()))
+            return;
+    }
+    visit(layer_height_extruder(config, filament));
+}
+
+std::vector<int> compatible_rack_height_slots(const PrintConfig &config, unsigned int filament)
+{
+    std::vector<int> slots;
+    if (!config.handle_hotend_as_extruder.value || config.extruder_nozzle_diameter.values.empty())
+        return slots;
+    visit_height_slots(config, filament, [&](size_t slot) { slots.push_back(int(slot)); return true; }, false);
+    return slots;
+}
+
+static size_t layer_height_slot(const PrintConfig &config, unsigned int filament)
+{
+    size_t slot = 0;
+    visit_height_slots(config, filament, [&](size_t candidate) { slot = candidate; return false; });
+    return slot;
 }
 
 void ExtruderLayerHeightRemapper::reset(const std::vector<double> &diameters, const std::vector<double> &heights)
@@ -101,11 +162,30 @@ bool has_extruder_layer_heights(const PrintConfig &config)
                        [](double height) { return height > 0.; });
 }
 
+// A single used diameter keeps the ordinary process layer height.
+double mixed_layer_reference_nozzle(const PrintConfig &config, const std::vector<unsigned int> &used_filaments)
+{
+    double smallest = std::numeric_limits<double>::max();
+    double largest = 0.;
+    for (unsigned int filament : used_filaments) {
+        const double diameter = layer_nozzle_diameter(config, filament + 1);
+        if (std::isfinite(diameter) && diameter > EPSILON) {
+            smallest = std::min(smallest, diameter);
+            largest = std::max(largest, diameter);
+        }
+    }
+    return largest - smallest > EPSILON ? smallest : 0.;
+}
+
 bool has_extruder_layer_heights(const PrintConfig &config, const std::vector<unsigned int> &used_filaments)
 {
-    return std::any_of(used_filaments.begin(), used_filaments.end(), [&](unsigned int filament) {
-        return !config.extruder_layer_height.values.empty() &&
-               config.extruder_layer_height.get_at(layer_height_extruder(config, filament + 1)) > 0.;
+    return (!config.multi_nozzle_diameter_mode.value && mixed_layer_reference_nozzle(config, used_filaments) > 0.) || std::any_of(used_filaments.begin(), used_filaments.end(), [&](unsigned int filament) {
+        bool explicit_height = false;
+        visit_height_slots(config, filament + 1, [&](size_t slot) {
+            explicit_height = !config.extruder_layer_height.values.empty() && config.extruder_layer_height.get_at(slot) > 0.;
+            return !explicit_height;
+        });
+        return explicit_height;
     });
 }
 
@@ -119,29 +199,72 @@ bool independent_support_layers(const PrintConfig &config, const SlicingParamete
     return config.independent_support_layer_height.value || params.use_extruder_layer_heights;
 }
 
-double extruder_layer_height_for_filament(const PrintConfig &config, unsigned int filament, double fallback)
+// Decimal diameters such as 0.6 / 0.4 can land one ULP below a half-integer.
+// Use the same tie-breaking for the reference grid and for each nozzle's band.
+static double rounded_nozzle_ratio(double diameter, double reference)
 {
-    const size_t extruder = layer_height_extruder(config, filament);
+    return std::max(1., std::round(std::nextafter(diameter / reference, std::numeric_limits<double>::infinity())));
+}
+
+static double slot_layer_height(size_t extruder, const PrintConfig &config, unsigned int filament, double fallback, double automatic_reference_nozzle)
+{
     const auto &heights = config.extruder_layer_height.values;
     const double height = heights.empty() ? 0. : config.extruder_layer_height.get_at(extruder);
-    return height == 0. ? fallback : height;
+    if (height != 0. || fallback <= 0. || automatic_reference_nozzle <= 0. || filament == 0)
+        return height == 0. ? fallback : height;
+    const double diameter = layer_nozzle_diameter(config, filament);
+    // The primary diameter defines the preset grid on a rack. On independent
+    // toolheads slot zero may be unused, so subdivide only as far as the finest
+    // participating nozzle needs to stay inside its printable window.
+    const double subdivision = config.multi_nozzle_diameter_mode.value ?
+        rounded_nozzle_ratio(config.nozzle_diameter.get_at(0), automatic_reference_nozzle) :
+        std::max(1., std::ceil((fallback - EPSILON) / adaptive_layer_height_range(automatic_reference_nozzle).max_height));
+    const double base_height = fallback / subdivision;
+    return base_height * adaptive_layer_band_size(diameter, automatic_reference_nozzle, base_height);
+}
+
+double extruder_layer_height_for_filament(const PrintConfig &config, unsigned int filament, double fallback, double automatic_reference_nozzle)
+{
+    return slot_layer_height(layer_height_slot(config, filament), config, filament, fallback, automatic_reference_nozzle);
 }
 
 bool has_range_extruder_layer_height(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament)
 {
-    const size_t tool = layer_height_extruder(config, filament);
     const auto &heights = region.range_extruder_layer_height;
-    return tool < heights.size() && !heights.is_nil(tool) && heights.values[tool] != 0.;
+    bool overridden = false;
+    visit_height_slots(config, filament, [&](size_t slot) {
+        overridden = slot < heights.size() && !heights.is_nil(slot) && heights.values[slot] != 0.;
+        return !overridden;
+    });
+    return overridden;
 }
 
-double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament, double fallback)
+double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament,
+                                        double fallback, double automatic_reference_nozzle, bool *ambiguous)
 {
-    if (has_range_extruder_layer_height(config, region, filament))
-        return region.range_extruder_layer_height.values[layer_height_extruder(config, filament)];
+    const auto &overrides = region.range_extruder_layer_height;
     const double range_height = region.range_base_layer_height.value;
-    if (range_height > 0. && region.range_height_all_extruders.value)
-        return range_height;
-    return extruder_layer_height_for_filament(config, filament, range_height > 0. ? range_height : fallback);
+    double result = -1.;
+    if (ambiguous)
+        *ambiguous = false;
+    visit_height_slots(config, filament, [&](size_t slot) {
+        double height;
+        if (slot < overrides.size() && !overrides.is_nil(slot) && overrides.values[slot] != 0.)
+            height = overrides.values[slot];
+        else if (range_height > 0. && region.range_height_all_extruders.value)
+            height = range_height;
+        else
+            height = slot_layer_height(slot, config, filament, range_height > 0. ? range_height : fallback,
+                                       range_height > 0. ? 0. : automatic_reference_nozzle);
+        if (result < 0.)
+            result = height;
+        else if (ambiguous && std::abs(result - height) > EPSILON) {
+            *ambiguous = true;
+            return false;
+        }
+        return ambiguous != nullptr;
+    });
+    return result;
 }
 
 double extruder_layer_height_grid(const PrintConfig &config, double fallback, const std::vector<unsigned int> &used_filaments)
@@ -149,9 +272,10 @@ double extruder_layer_height_grid(const PrintConfig &config, double fallback, co
     if (!has_extruder_layer_heights(config, used_filaments))
         return fallback;
     // All objects share a micrometre grid, but only tools used by this print contribute to it.
+    const double reference = mixed_layer_reference_nozzle(config, used_filaments);
     long long step = 0;
     for (unsigned int filament : used_filaments) {
-        const double height = extruder_layer_height_for_filament(config, filament + 1, fallback);
+        const double height = extruder_layer_height_for_filament(config, filament + 1, fallback, reference);
         if (!std::isfinite(height) || height <= 0. || height > 1000.)
             return fallback;
         step = std::gcd(step, std::llround(height * 1000.));
@@ -178,14 +302,48 @@ bool AdaptiveLayerHeightRange::contains(double height) const
     return height >= min_height - EPSILON && height <= max_height + EPSILON;
 }
 
-// The printable layer height window of a single nozzle diameter, derived from the diameter itself:
-// 0.2 -> 0.04..0.14, 0.4 -> 0.08..0.28, 0.6 -> 0.12..0.42, 0.8 -> 0.16..0.56.
-// min_layer_height / max_layer_height cannot be used here: those options are indexed by extruder, so on a
-// machine carrying more nozzle diameters than extruders ConfigOptionFloats::get_at() falls back to the
-// first slot (values.front(), see Config.hpp) and silently returns the window of a different nozzle.
+AdaptiveLayerHeightRange extruder_layer_height_range(const PrintConfig &config, unsigned int filament)
+{
+    const size_t extruder = layer_height_extruder(config, filament);
+    const double nozzle = config.nozzle_diameter.get_at(extruder);
+    if (config.handle_hotend_as_extruder.value) {
+        const double selected = layer_nozzle_diameter(config, filament);
+        if (selected > 0. && std::abs(selected - nozzle) > EPSILON)
+            return {0.07, 0.75 * selected};
+    }
+    const double minimum = config.min_layer_height.get_at(extruder);
+    const double maximum = config.max_layer_height.get_at(extruder);
+    return {minimum > 0. ? minimum : 0.07, maximum > 0. ? maximum : 0.75 * nozzle};
+}
+
 AdaptiveLayerHeightRange adaptive_layer_height_range(double nozzle_diameter)
 {
     return { 0.2 * nozzle_diameter, 0.7 * nozzle_diameter };
+}
+
+float support_top_z_for_nozzle(double nozzle_diameter)
+{
+    static constexpr std::pair<double, float> table[] = {{0.2, 0.1f}, {0.4, 0.2f}, {0.6, 0.2f}, {0.8, 0.4f}};
+    const std::pair<double, float> *best = &table[0];
+    for (const std::pair<double, float> &entry : table)
+        if (std::abs(entry.first - nozzle_diameter) < std::abs(best->first - nozzle_diameter))
+            best = &entry;
+    return best->second;
+}
+
+bool has_multiple_used_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
+{
+    double first = 0.;
+    for (unsigned int filament_id : filament_ids) {
+        const double diameter = layer_nozzle_diameter(print_config, filament_id + 1);
+        if (diameter <= EPSILON)
+            continue;
+        if (first <= EPSILON)
+            first = diameter;
+        else if (std::abs(diameter - first) > EPSILON)
+            return true;
+    }
+    return false;
 }
 
 size_t adaptive_layer_band_size(double nozzle_diameter, double min_nozzle_diameter, double base_layer_height)
@@ -196,7 +354,7 @@ size_t adaptive_layer_band_size(double nozzle_diameter, double min_nozzle_diamet
     const AdaptiveLayerHeightRange range = adaptive_layer_height_range(nozzle_diameter);
     // The layer stack is sliced for the smallest nozzle, so the diameter ratio is the number of layers a
     // larger nozzle covers with one extrusion.
-    size_t size = size_t(std::max(1., std::floor(nozzle_diameter / min_nozzle_diameter + 0.5)));
+    size_t size = size_t(rounded_nozzle_ratio(nozzle_diameter, min_nozzle_diameter));
     // A base layer height chosen well below what the smallest nozzle needs leaves the ratio too thin to
     // extrude, so the band grows until the nozzle can lay it down in one go.
     while (double(size) * base_layer_height + EPSILON < range.min_height)
@@ -205,15 +363,6 @@ size_t adaptive_layer_band_size(double nozzle_diameter, double min_nozzle_diamet
     while (size > 1 && double(size) * base_layer_height > range.max_height + EPSILON)
         -- size;
     return double(size) * base_layer_height + EPSILON < range.min_height ? 1 : size;
-}
-
-AdaptiveLayerHeightRange extruder_layer_height_range(const PrintConfig &config, unsigned int filament)
-{
-    const size_t extruder = layer_height_extruder(config, filament);
-    const double nozzle = config.nozzle_diameter.get_at(extruder);
-    const double minimum = config.min_layer_height.get_at(extruder);
-    const double maximum = config.max_layer_height.get_at(extruder);
-    return {minimum > 0. ? minimum : 0.07, maximum > 0. ? maximum : 0.75 * nozzle};
 }
 
 ExPolygons adaptive_printable_pieces(ExPolygons pieces, double nozzle_diameter)
@@ -327,9 +476,9 @@ static bool cover_span_from_base(
     size_t                          top_idx,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
-    std::vector<AdaptiveLayerBand> &bands)
+    std::vector<AdaptiveLayerBand> &bands, size_t first_layer_idx)
 {
-    if (bottom_idx != 1)
+    if (bottom_idx != first_layer_idx)
         return cover_span_with_bands(layer_heights, bottom_idx, top_idx, band_size, height_range, bands);
 
     bands.clear();
@@ -376,14 +525,14 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     const std::vector<double>      &layer_heights,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
-    const std::vector<uint8_t>     &band_tops)
+    const std::vector<uint8_t>     &band_tops, bool separate_first_layer)
 {
     std::vector<AdaptiveLayerBand> bands;
     // The first band starts at the object base. It is still extruded on its top layer, with a height equal
     // to the complete span, so its lower face stays on the bed or on the object's raft/support substrate.
     // Callers propagate that object-base contact separately from the physical group-top layer id.
-    const size_t first_layer_idx = 1;
-    if (!layer_heights.empty())
+    const size_t first_layer_idx = separate_first_layer ? 1 : 0;
+    if (separate_first_layer && !layer_heights.empty())
         bands.push_back({0, 0, layer_heights.front()});
     if (band_size < 2 || layer_heights.size() < 2)
         return bands;
@@ -403,7 +552,7 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     size_t last_band_count = 0;
     for (size_t i = 0; i < segment_tops.size(); ++ i) {
         const size_t top_idx = segment_tops[i];
-        if (cover_span_from_base(layer_heights, bottom_idx, top_idx, band_size, height_range, segment_bands)) {
+        if (cover_span_from_base(layer_heights, bottom_idx, top_idx, band_size, height_range, segment_bands, first_layer_idx)) {
             last_bottom_idx = bottom_idx;
             last_band_count = segment_bands.size();
             bands.insert(bands.end(), segment_bands.begin(), segment_bands.end());
@@ -417,7 +566,7 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
         // There is nothing above the last segment to join, so take the segment below back and re-cut both
         // at once. This is what keeps the top of the object merged when its tail is shorter than a band.
         if (last_band_count > 0 &&
-            cover_span_from_base(layer_heights, last_bottom_idx, top_idx, band_size, height_range, segment_bands)) {
+            cover_span_from_base(layer_heights, last_bottom_idx, top_idx, band_size, height_range, segment_bands, first_layer_idx)) {
             bands.resize(bands.size() - last_band_count);
             bands.insert(bands.end(), segment_bands.begin(), segment_bands.end());
         }
@@ -426,7 +575,7 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     // A cover may need single-layer groups to bridge a stretch the window cannot span, but such a group is
     // what not merging looks like, so it is not reported as a band.
     bands.erase(std::remove_if(bands.begin(), bands.end(),
-                               [](const AdaptiveLayerBand &band) { return band.top_idx < band.bottom_idx; }),
+                               [separate_first_layer](const AdaptiveLayerBand &band) { return separate_first_layer ? band.top_idx < band.bottom_idx : band.top_idx <= band.bottom_idx; }),
                 bands.end());
     return bands;
 }

@@ -1,6 +1,5 @@
 #include "AdaptiveLayerMerge.hpp"
 #include "Layer.hpp"
-#include "AdaptiveLayerMerge.hpp"
 #include "ClipperUtils.hpp"
 #include "Polygon.hpp"
 #include "Point.hpp"
@@ -635,7 +634,7 @@ void Layer::make_perimeters()
         const bool has_first_band_source = std::any_of(
             (*layerm)->adaptive_merge_patches.begin(), (*layerm)->adaptive_merge_patches.end(),
             [](const AdaptiveMergePatch &patch) { return patch.group_top && patch.bottom_idx == 0 && !patch.area().empty(); });
-    	if ((*layerm)->slices.empty() && !has_first_band_source) {
+        if ((*layerm)->slices.empty() && !has_first_band_source) {
  			(*layerm)->perimeters.clear();
  			(*layerm)->fills.clear();
  			(*layerm)->thin_fills.clear();

@@ -22,9 +22,11 @@ bool has_extruder_layer_heights(const PrintConfig &config);
 bool has_extruder_layer_heights(const PrintConfig &config, const std::vector<unsigned int> &used_filaments);
 bool has_extruder_layer_heights(const PrintObject &object);
 bool independent_support_layers(const PrintConfig &config, const SlicingParameters &params);
-double extruder_layer_height_for_filament(const PrintConfig &config, unsigned int filament, double fallback);
+double mixed_layer_reference_nozzle(const PrintConfig &config, const std::vector<unsigned int> &used_filaments);
+double extruder_layer_height_for_filament(const PrintConfig &config, unsigned int filament, double fallback, double automatic_reference_nozzle = 0.);
 bool has_range_extruder_layer_height(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament);
-double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament, double fallback);
+std::vector<int> compatible_rack_height_slots(const PrintConfig &config, unsigned int filament);
+double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament, double fallback, double automatic_reference_nozzle = 0., bool *ambiguous = nullptr);
 double extruder_layer_height_grid(const PrintConfig &config, double fallback, const std::vector<unsigned int> &used_filaments);
 std::vector<double> extruder_support_layer_steps(double span, double height, double minimum);
 
@@ -111,6 +113,14 @@ AdaptiveLayerHeightRange extruder_layer_height_range(const PrintConfig &config, 
 // degenerate contour makes Clipper hand back islands orders of magnitude larger than what it was given, so
 // the area test comes first and the erosion is read as a yes/no answer only: the returned pieces are always
 // the originals, never the output of the offset.
+AdaptiveLayerHeightRange adaptive_layer_height_range(double nozzle_diameter);
+
+float support_top_z_for_nozzle(double nozzle_diameter);
+
+bool has_multiple_used_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids);
+
+size_t adaptive_layer_band_size(double nozzle_diameter, double min_nozzle_diameter, double base_layer_height);
+
 ExPolygons adaptive_printable_pieces(ExPolygons pieces, double nozzle_diameter);
 
 // Like adaptive_printable_pieces(), but also trims every kept piece down to the part a bead of this nozzle
@@ -139,7 +149,7 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     const std::vector<double>      &layer_heights,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
-    const std::vector<uint8_t>     &band_tops = {});
+    const std::vector<uint8_t>     &band_tops = {}, bool separate_first_layer = false);
 
 // Tail recovery may pin a band top on a layer this nozzle never owns (the geometric stack top after
 // a colour disappears). Pull top_idx down to the last layer in the band that still has material,
@@ -154,17 +164,6 @@ bool pull_adaptive_band_top_to_material(
     const AdaptiveLayerHeightRange   &height_range,
     const std::vector<unsigned char> &has_material);
 
-AdaptiveLayerHeightRange adaptive_layer_height_range(double nozzle_diameter);
-
-// How many base layers one nozzle merges into a single extrusion. The whole print is sliced at the layer
-// height of its smallest nozzle, so a larger nozzle simply keeps one layer out of every diameter-ratio
-// layers: a 0.8 nozzle next to a 0.2 one keeps one contour out of every four. The ratio is corrected when
-// the resulting thickness falls outside what the nozzle can actually extrude. Returns 1 when the nozzle
-// has to print every layer on its own.
-size_t adaptive_layer_band_size(double nozzle_diameter, double min_nozzle_diameter, double base_layer_height);
-
-// Cut a continuous Z span into printable groups as close as possible to preferred_band_size. Used by the
-// wipe tower, which merges whole slabs and has no per-region geometry to decimate.
 bool split_adaptive_layer_span(
     const std::vector<double>              &layer_heights,
     size_t                                  bottom_idx,

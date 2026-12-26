@@ -3465,7 +3465,7 @@ void TabPrint::build()
         const char *height_key = height_range ? "range_extruder_layer_height" : "extruder_layer_height";
         if (height_range)
             optgroup->append_single_option_line("range_height_all_extruders");
-        for (int extruder = 0; extruder < m_preset_bundle->get_printer_extruder_count(); ++extruder) {
+        for (int extruder = 0; extruder < m_preset_bundle->layer_height_tool_count(); ++extruder) {
             Line line = optgroup->create_single_option_line(height_key, std::string(), extruder);
             // TRN %1% is the one-based physical extruder number.
             line.label = format_wxstr(_L("Extruder %1% layer height"), extruder + 1);
@@ -4071,7 +4071,7 @@ void TabPrint::reload_config()
     const bool height_range = dynamic_cast<TabPrintLayer *>(this) != nullptr;
     if (m_type == Preset::TYPE_PRINT || height_range) {
         const std::string height_key = height_range ? "range_extruder_layer_height" : "extruder_layer_height";
-        const int count = m_preset_bundle->get_printer_extruder_count();
+        const int count = m_preset_bundle->layer_height_tool_count();
         for (const PageShp &page : m_pages) {
             for (const ConfigOptionsGroupShp &group : page->m_optgroups) {
                 size_t existing = 0;
@@ -4385,7 +4385,7 @@ void TabPrintModel::update_model_config()
     m_config->apply(*m_parent_tab->m_config);
     if (dynamic_cast<TabPrintLayer *>(this) != nullptr) {
         auto *heights = m_config->option<ConfigOptionFloatsNullable>("range_extruder_layer_height", true);
-        heights->values.resize(m_preset_bundle->get_printer_extruder_count(), 0.);
+        heights->values.resize(m_preset_bundle->layer_height_tool_count(), 0.);
     }
     if (m_type != Preset::TYPE_PLATE) {
         m_config->apply_only(*wxGetApp().plate_tab->get_config(), plate_keys);

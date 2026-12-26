@@ -137,9 +137,6 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
 
        // P3C (Bambu Studio 2.9.2): the hotend's rack address, whether docked or on the toolhead, the AMS slot
        // feeding it now ("snow"), and the AMS units bound to it ("bind_ams"). Other printers don't send them.
-       std::optional<int>          GetAddrId() const { return m_addr_id; }
-       std::optional<DevAmsSlotId> GetSlotNowId() const { return m_slot_now; }
-       const std::vector<int>&     GetBindAms() const { return m_bind_ams; }
 
    private:
        int  GetTotalExtruderCount() const;
@@ -149,9 +146,6 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        bool m_is_exist = true; // the hotend's bit in the "exist" mask; true when the printer sends no mask
        ToolKind m_tool_kind = ToolKind::Hotend;
 
-       std::optional<int>          m_addr_id;
-       std::optional<DevAmsSlotId> m_slot_now;
-       std::vector<int>            m_bind_ams;
 
        int   m_stat = 0;
        float m_wear = 0.0f;

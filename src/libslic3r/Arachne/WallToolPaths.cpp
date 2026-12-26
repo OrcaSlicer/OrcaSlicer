@@ -48,7 +48,7 @@ WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfi
 {
     WallToolPathsParams input_params;
     {
-        const double min_nozzle_diameter = wall_nozzle_diameter > 0. ? wall_nozzle_diameter :
+        const double nozzle_diameter = wall_nozzle_diameter > 0. ? wall_nozzle_diameter :
             *std::min_element(print_config.nozzle_diameter.values.begin(), print_config.nozzle_diameter.values.end());
         if (const auto &min_feature_size_opt = print_object_config.min_feature_size)
             input_params.min_feature_size = min_feature_size_opt.value * 0.01 * nozzle_diameter;

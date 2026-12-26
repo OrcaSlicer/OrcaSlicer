@@ -2924,50 +2924,58 @@ void generate_support_toolpaths(
                 extrude_base_interface(*item);
 
             // Base support or flange.
-            if (! base_layer.empty() && ! base_layer.polygons_to_extrude().empty()) {
-                Fill             *filler          = filler_support.get();
-                filler->angle = angles[support_layer_id % angles.size()];
-                // We don't use $base_flow->spacing because we need a constant spacing
-                // value that guarantees that all layers are correctly aligned.
-                assert(! base_layer.layer->bridging);
-                // Multi nozzle diameter: a merged slab is extruded by the filament the support merge plan reserved
-                // for it, so its line width follows that nozzle instead of the support_filament default.
-                const Flow base_flow_src = flow_for_planned_nozzle(support_params.support_material_flow, support_layer.planned_nozzle_diameter,
-                                                                   support_params.support_material_flow.height());
-                auto flow = base_flow_src.with_height(float(base_layer.layer->height));
-                filler->spacing = base_flow_src.spacing();
-                filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / support_params.support_density));
-                float density = float(support_params.support_density);
-                bool  sheath  = support_params.with_sheath;
-                bool  no_sort = false;
-                bool  done    = false;
-                // Belt printers have no flat bed first layer — the belt is the tilted
-                // build surface — so the dense raft_first_layer_density flange must not
-                // fire anywhere, including the layer at z=0 (the belt-surface line).
-                // (belt_floor_shear_factor is non-zero only when belt_printer is on.)
-                // For every other printer type, support z is never negative, so this
-                // matches the original "first layer at z=0" behaviour unchanged.
-                const bool is_belt_printer = std::abs(slicing_params.belt_floor_shear_factor) > EPSILON;
-                if (! is_belt_printer && base_layer.layer->bottom_z < EPSILON) {
-                    // Base flange (the 1st layer).
-                    filler = filler_first_layer;
-                    filler->angle = Geometry::deg2rad(float(config.support_angle.value + 90.));
-                    density = float(config.raft_first_layer_density.value * 0.01);
-                    // A merged base flange keeps the first-layer pattern and width, while its flow spans the whole slab.
-                    flow = support_layer.planned_nozzle_diameter > EPSILON ?
-                        flow_for_planned_nozzle(support_params.first_layer_flow, support_layer.planned_nozzle_diameter, float(base_layer.layer->height)) :
-                        support_params.first_layer_flow;
-                    // use the proper spacing for first layer as we don't need to align
-                    // its pattern to the other layers
-                    //FIXME When paralellizing, each thread shall have its own copy of the fillers.
-                    filler->spacing = flow.spacing();
-                    filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
-                    sheath  = true;
-                    no_sort = true;
-                } else if (support_params.support_style == SupportMaterialStyle::smsTreeOrganic &&
-                           (config.support_base_pattern == smpNone || config.support_base_pattern == smpDefault)) {
-                    tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params);
-                    done = true;
+            const auto extrude_base = [&](SupportGeneratorLayerExtruded &base_layer) {
+                if (! base_layer.empty() && ! base_layer.polygons_to_extrude().empty()) {
+                    Fill             *filler          = filler_support.get();
+                    filler->angle = angles[support_layer_id % angles.size()];
+                    // We don't use $base_flow->spacing because we need a constant spacing
+                    // value that guarantees that all layers are correctly aligned.
+                    assert(! base_layer.layer->bridging);
+                    const Flow base_flow = flow_for_planned_nozzle(support_params.support_material_flow, support_layer.planned_nozzle_diameter,
+                                                                    support_params.support_material_flow.height());
+                    auto flow = base_flow.with_height(float(base_layer.layer->height));
+                    filler->spacing = base_flow.spacing();
+                    filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / support_params.support_density));
+                    float density = float(support_params.support_density);
+                    bool  sheath  = support_params.with_sheath;
+                    bool  no_sort = false;
+                    bool  done    = false;
+                    // Belt printers have no flat bed first layer — the belt is the tilted
+                    // build surface — so the dense raft_first_layer_density flange must not
+                    // fire anywhere, including the layer at z=0 (the belt-surface line).
+                    // (belt_floor_shear_factor is non-zero only when belt_printer is on.)
+                    // For every other printer type, support z is never negative, so this
+                    // matches the original "first layer at z=0" behaviour unchanged.
+                    const bool is_belt_printer = std::abs(slicing_params.belt_floor_shear_factor) > EPSILON;
+                    if (! is_belt_printer && base_layer.layer->bottom_z < EPSILON) {
+                        // Base flange (the 1st layer).
+                        filler = filler_first_layer;
+                        filler->angle = Geometry::deg2rad(float(config.support_angle.value + 90.));
+                        density = float(config.raft_first_layer_density.value * 0.01);
+                        flow = support_params.first_layer_flow;
+                        // use the proper spacing for first layer as we don't need to align
+                        // its pattern to the other layers
+                        //FIXME When paralellizing, each thread shall have its own copy of the fillers.
+                        filler->spacing = flow.spacing();
+                        filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
+                        sheath  = true;
+                        no_sort = true;
+                    } else if (support_params.support_style == SupportMaterialStyle::smsTreeOrganic &&
+                               (config.support_base_pattern == smpNone || config.support_base_pattern == smpDefault)) {
+                        tree_supports_generate_paths(base_layer.extrusions, base_layer.polygons_to_extrude(), flow, support_params);
+                        done = true;
+                    }
+                    if (! done)
+                        fill_expolygons_with_sheath_generate_paths(
+                            // Destination
+                            base_layer.extrusions,
+                            // Regions to fill
+                            base_layer.polygons_to_extrude(),
+                            // Filler and its parameters
+                            filler, density,
+                            // Extrusion parameters
+                            ExtrusionRole::erSupportMaterial, flow,
+                            support_params, sheath, no_sort);
                 }
             };
             extrude_base(base_layer);

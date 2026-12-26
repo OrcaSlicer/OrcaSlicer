@@ -678,9 +678,6 @@ private:
     void clip_fill_surfaces();
     void discover_horizontal_shells();
     void combine_infill();
-    // Multi nozzle diameter adaptive layer height.
-    void compute_adaptive_merge_groups();
-    void combine_adaptive_infill();
     void _generate_support_material();
     FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
@@ -1131,7 +1128,6 @@ public:
     // Multi-diameter mode: the print is sliced on the fine layer grid and merged per nozzle. As Bambu Studio, a
     // plate whose filaments all print with one nozzle diameter is sliced straight at that nozzle's band height
     // (see single_diameter_layering_nozzle()), so it never needs the merge.
-    bool                uses_multiple_nozzle_diameters() const;
     // Multi-diameter mode: 0-based filaments the plate prints with (objects, supports, brim, prime tower).
     std::vector<unsigned int> printed_filaments() const;
     // Multi-diameter mode: the one nozzle diameter of a plate whose filaments all share it, 0 otherwise.
@@ -1160,6 +1156,11 @@ public:
     double              skirt_first_layer_height() const;
     Flow                brim_flow() const;
     Flow                skirt_flow() const;
+    // Multi nozzle diameter: the brim of one object, on the nozzle of its brim filament and as tall as the band
+    // it lies under (PrintObject::object_brim_print_z). Otherwise brim_flow().
+    Flow                brim_flow(const PrintObject &object) const;
+    // Multi nozzle diameter: skirt_flow() on the nozzle of a 1-based filament. Otherwise skirt_flow().
+    Flow                skirt_flow_for_filament(unsigned int filament_id) const;
     // Multi-diameter mode: the brim of an object is printed by its brim filament (1-based) at the top of that
     // filament's first band, as tall as the band. brim_flow() outside the mode.
     Flow                multi_diameter_brim_flow(const PrintObject &object, unsigned int filament_id) const;
@@ -1172,8 +1173,6 @@ public:
     // Zero-based logical filaments contributing to the shared layer grid.
     std::vector<unsigned int> layer_height_filaments() const;
     double              max_allowed_layer_height() const;
-    // Multi nozzle diameter mode with filaments that need adaptive layer merging: more than one nozzle
-    // diameter in use, or one coarser than the layer grid's anchor nozzle.
     bool                uses_multiple_nozzle_diameters() const;
     bool                has_support_material() const;
     // Global spiral vase or any print region with per-height-range range_spiral_mode enabled.
@@ -1603,8 +1602,6 @@ private:
 
     void                _make_skirt();
     void                _make_wipe_tower();
-    // Multi-diameter mode: the tower that plans its Z ladder and line widths per nozzle diameter.
-    void                _make_multi_diameter_wipe_tower(unsigned int number_of_extruders, bool foundation_required);
     // Belt mode: route filament-change purging into the belt purge prism
     // (flush-into-objects) without generating a classic wipe tower.
     void                _plan_belt_purge();

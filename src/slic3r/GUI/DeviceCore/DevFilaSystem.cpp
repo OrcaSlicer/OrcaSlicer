@@ -591,6 +591,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                         type_id = DevUtil::get_flag_bits(info, 0, 4);
                         extuder_id = DevUtil::get_flag_bits(info, 8, 4);
                         if (extuder_id == 0xE && type_id == DevAmsType::ZMULTI_B) {
+                            rack_connected = !obj->GetFilaSwitch()->IsInstalled();
                             extuder_id = MAIN_EXTRUDER_ID;
                             binded_extruder_set = {MAIN_EXTRUDER_ID};
                         } else if (extuder_id == 0xE && obj->GetFilaSwitch()->IsInstalled()) {

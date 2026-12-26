@@ -4756,6 +4756,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     const ConfigOption *map_mode   = m_curr_plater->config.option("filament_map_mode");
                     const bool          per_hotend = map_mode != nullptr && map_mode->getInt() == fmmNozzleManual;
                     for (size_t idx = 0; idx < filament_volume_map.size(); ++idx) {
+                        int &volume = filament_volume_map[idx];
+                        if (per_hotend) {
+                            if (volume < 0 || volume > nvtMaxNozzleVolumeType || volume == nvtHybrid)
+                                volume = nvtStandard;
+                            continue;
+                        }
                         // Orca: retain the legacy import behaviour for existing types,
                         // but never downgrade TPU285 to an incompatible filament path.
                         if (filament_volume_map[idx] < 0 ||

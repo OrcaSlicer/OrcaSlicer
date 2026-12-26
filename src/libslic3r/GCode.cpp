@@ -2269,15 +2269,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         return gcode_out;
     }
 
-    double WipeTowerIntegration::compacted_tower_base_z() const
-    {
-        // The accumulation in compute_compacted_wipe_tower_z() stays at its start until the first layer that
-        // really prints a tower, so the first raised entry is the print z of that layer.
-        for (float z : m_compacted_tower_z)
-            if (z > float(m_print_config->z_offset.value) + float(EPSILON))
-                return z;
-        return 0.;
-    }
+
 
     std::string WipeTowerIntegration::prime(GCode &gcodegen)
     {
@@ -2625,9 +2617,9 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
             --idx_brim_band;
         }
 
-        // Multi nozzle diameter: a step swallowed by the bands above it carries no extrusions on purpose. It gets
-        // no G-code layer, so nothing (prime tower, skirt, fan or Z moves) is laid at its Z.
-        if (layer_to_print.object_layer != nullptr && layer_to_print.support_layer == nullptr && layer_to_print.belt_brim_band == nullptr &&
+        // Rack grid steps still drive cooling, layer changes and the prime tower even when a
+        // later band owns their model extrusion. Explicit height grids only emit occupied steps.
+        if ((!multi_diameter || has_extruder_layer_heights(object)) && layer_to_print.object_layer != nullptr && layer_to_print.support_layer == nullptr && layer_to_print.belt_brim_band == nullptr &&
             layer_to_print.object_layer->is_adaptive_merged_out())
             continue;
 
@@ -2687,7 +2679,8 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
             // Multi nozzle diameter: use the Z span this printed layer actually covers. On a band's group top the
             // core is extruded at the band's height, so the merged-out layers below carry no extrusions on purpose.
             double maximal_print_z = (last_extrusion_layer ? last_extrusion_layer->print_z() : 0.)
-                + layer_to_print.layer()->effective_print_height()
+                + (has_extruder_layer_heights(object) ?
+                   layer_to_print.layer()->effective_print_height() : layer_to_print.layer()->height)
                 + std::max(0., extra_gap);
             // Negative support_contact_z is not taken into account, it can result in false positives in cases
 
@@ -3141,6 +3134,8 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     m_curr_print = print;
     m_overhang_layers_cache.valid = false;
     m_skirt_group_done.clear();
+    m_skirt_group_multi_diameter_choice.clear();
+    m_layer_grid_subdivision = print->uses_multiple_nozzle_diameters() ? size_t(std::max(1, layer_grid_subdivision(print->full_print_config()))) : 1;
     m_skirt_group_multi_diameter.clear();
     m_pending_start_gcode_position.reset();
     m_exclusion_volume_travel_avoidance.init(print->config(), print->get_plate_origin());
@@ -6530,7 +6525,6 @@ std::string GCode::generate_skirt(const Print &print,
 {
     
     bool first_layer = layer.is_first_printed_layer();
-    const bool multi_diameter = print.uses_multiple_nozzle_diameters();
     std::string gcode;
     // Extrude skirt at the print_z of the raft layers and normal object layers
     // not at the print_z of the interlaced support material layers.
@@ -7299,6 +7293,12 @@ LayerResult GCode::process_layer(
     // Multi-diameter: the layers up to the top of the highest bed-contact band print first layer extrusions.
     const bool           first_layer_phase = first_layer || (m_multi_diameter_first_band_z > 0. && print_z <= m_multi_diameter_first_band_z + EPSILON);
     m_writer.set_is_first_layer(first_layer_phase);
+    // Multi nozzle diameter: each object's bed band reaches its first printed layer at its own print_z, so its
+    // brim goes down there (see Layer::is_first_printed_layer()). Otherwise the brim layer is the first layer.
+    const bool multi_diameter = print.uses_multiple_nozzle_diameters();
+    auto is_object_brim_layer = [multi_diameter, first_layer](const Layer *object_layer) {
+        return multi_diameter ? object_layer != nullptr && object_layer->is_first_printed_layer() : first_layer;
+    };
     unsigned int         first_extruder_id = layer_tools.extruders.front();
 
     // Initialize config with the 1st object to be printed at this layer.
@@ -8179,6 +8179,7 @@ LayerResult GCode::process_layer(
 
     // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
     m_skirt_group_done.resize(print.skirt_brim_groups().size());
+    m_skirt_group_multi_diameter_choice.resize(print.skirt_brim_groups().size(), { -1., (unsigned int)-1 });
     m_skirt_group_multi_diameter.resize(print.skirt_brim_groups().size());
 
     // Belt brim bookkeeping.  A coincident belt_brim_by_layer band must be emitted
@@ -10849,7 +10850,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
                 allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
-            if (!NOZZLE_CONFIG(enable_overhang_speed))
+            // A rack bridge keeps its bridge speed across the entire span, including the wall edges.
+            const bool rack_bridge_speed = m_config.handle_hotend_as_extruder.value && path.role() == erBridgeInfill;
+            if (!NOZZLE_CONFIG(enable_overhang_speed) || rack_bridge_speed)
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
             requires_segmented_extrusion = std::any_of(new_points.begin(), new_points.end(),
@@ -10872,6 +10875,19 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // Orca: Keep visualization independent of the speed/fan options: every emitted move is sampled
     // without changing the toolpath geometry. The first layer and layers over a raft have no
     // meaningful model-layer support reference.
+    // Use the configured transition between the wall and its overhang.
+    if ((m_rack_smooth_prev_speed > 0. || m_rack_smooth_next_speed > 0.) && sloped == nullptr && ! path_on_first_layer &&
+        ! path.z_contoured && path.polyline.size() >= 2) {
+        std::vector<ProcessedPoint> smooth_points = new_points;
+        if (smooth_points.empty())
+            for (const auto &point : path.polyline.points)
+                smooth_points.push_back({point, float(speed), 1.f});
+        if (rack_smooth_speed_transition(smooth_points, m_rack_smooth_prev_speed, m_rack_smooth_next_speed, 4.)) {
+            new_points                   = std::move(smooth_points);
+            requires_segmented_extrusion = true;
+        }
+    }
+
     const bool use_footprint = overhang_uses_printed_footprint(path.role());
     const Layer *overhang_support_layer = m_layer != nullptr ? m_layer->lower_layer : nullptr;
     // Later mixed passes rest on the preceding fill pass. Walls still follow the model contours.

@@ -44,7 +44,7 @@ void FillConcentricInternal::fill_surface_extrusion(const Surface* surface, cons
         Polygons               polygons = to_polygons(expolygon);
 
         // Multi-diameter: the flow carries the nozzle that prints this fill.
-        double min_nozzle_diameter = print_config->multi_nozzle_diameter_mode.value && params.flow.nozzle_diameter() > 0.f ?
+        double nozzle_diameter = print_config->multi_nozzle_diameter_mode.value && params.flow.nozzle_diameter() > 0.f ?
             params.flow.nozzle_diameter() : *std::min_element(print_config->nozzle_diameter.values.begin(), print_config->nozzle_diameter.values.end());
         Arachne::WallToolPathsParams input_params;
         input_params.min_bead_width = 0.85 * nozzle_diameter;

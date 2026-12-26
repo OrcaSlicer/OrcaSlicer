@@ -390,7 +390,7 @@ void manuallySetNozzleCount(int extruder_id)
     const std::set<NozzleVolumeType> supported_types =
         get_extruder_supported_nozzle_volume_types(preset_bundle->printers.get_edited_preset().config, extruder_id);
 
-    ManualNozzleCountDialog dialog(wxGetApp().plater(), volume_type, standard_count, highflow_count, e3d_count,
+    ManualNozzleCountDialog dialog(wxGetApp().plater(), volume_type, counts[nvtStandard], counts[nvtHighFlow], counts[nvtE3DHighFlow],
                                    max_nozzle_count->values[extruder_id], force_no_zero, supported_types,
                                    getExtruderNozzleCount(preset_bundle, extruder_id, nvtTPU285));
     if (dialog.ShowModal() == wxID_OK) {

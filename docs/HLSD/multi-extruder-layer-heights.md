@@ -2,7 +2,9 @@
 
 The process option `extruder_layer_height` stores a height in millimetres for each physical extruder. Zero inherits the object's scalar `layer_height`. Short vectors follow the configuration system's broadcast convention and repeat the first entry. Existing projects and presets default to zero and retain the ordinary slicing pipeline.
 
-Filaments resolve through manual filament-to-extruder assignments. Conventional independent tools use their tool index. Automatic Bambu filament grouping must be resolved manually because slicing needs to know the extruder before geometry is generated. Different extruders may use different heights even when their nozzle diameters match.
+Independent tools use their tool index. Rack printers store heights in physical slot order, including empty positions. Manual assignments pin filaments to installed hotends. Automatic grouping can fill unassigned positions when the available tools determine a compatible mapping. An ambiguous assignment must be resolved before slicing.
+
+Explicit heights can differ even on identical nozzle diameters. With no explicit heights, mixed diameters can use adaptive layer merging on the shared slicing grid. Only tools printing the model determine its automatic grid.
 
 Each process height row stays bound to its named physical tool. Selecting another tool or flow variant does not retarget these rows, and copying variant settings does not overwrite them.
 

@@ -597,6 +597,9 @@ public:
 
     //BBS: add some functions for multiple extruders
     int get_printer_extruder_count() const;
+    int layer_height_tool_count() const {
+        return nozzle_inventory.active() ? int(nozzle_inventory.slots(0).size()) : get_printer_extruder_count();
+    }
     bool support_different_extruders() const;
 
     // Orca: Ensure filament_presets is not empty on FFF printers. The slot count is independent
@@ -687,7 +690,6 @@ public:
     // Supported by printers with a hotend rack (handle_hotend_as_extruder, several rack slots).
     bool                        supports_multi_nozzle_diameter_mode() const;
     bool                        multi_nozzle_diameter_mode() const;
-    void                        set_multi_nozzle_diameter_mode(bool enabled);
     // Nozzle size a filament is printed with in the mode; 0 when it follows the printer's nozzle.
     double                      filament_nozzle_diameter(size_t filament_idx) const;
     void                        set_filament_nozzle_diameter(size_t filament_idx, double diameter);

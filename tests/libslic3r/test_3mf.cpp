@@ -1346,7 +1346,7 @@ TEST_CASE("A plate's per-hotend filament map survives a save and reload", "[3mf]
         CHECK(volume_map->values == std::vector<int>{0, int(nvtTPU285), 0, 0, 0, 0});
     } else {
         CHECK(nozzle_map == nullptr);
-        CHECK(volume_map->values == std::vector<int>{0, 0, 0, 0, -1, 0});
+        CHECK(volume_map->values == std::vector<int>{0, int(nvtTPU285), 0, 0, 0, 0});
     }
     release_PlateData_list(dst_plates);
 }

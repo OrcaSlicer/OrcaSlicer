@@ -680,9 +680,13 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
     std::map<coordf_t, SupportMergePlan::Candidate> planned_interface_filaments;
     std::map<coordf_t, coordf_t>                     planned_base_heights;
     std::map<coordf_t, coordf_t>                     planned_interface_heights;
-    merge_support_layers_multi_diameter(object, m_support_params, m_slicing_params, raft_layers,
-        bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers,
-        planned_filaments, planned_interface_filaments, planned_base_heights, planned_interface_heights);
+    if (object.slicing_parameters().use_extruder_layer_heights)
+        schedule_support_layers(object, m_support_params, layer_storage, bottom_contacts, top_contacts,
+                                intermediate_layers, interface_layers, base_interface_layers);
+    else
+        merge_support_layers_multi_diameter(object, m_support_params, m_slicing_params, raft_layers,
+            bottom_contacts, top_contacts, intermediate_layers, interface_layers, base_interface_layers,
+            planned_filaments, planned_interface_filaments, planned_base_heights, planned_interface_heights);
 
 #ifdef SLIC3R_DEBUG
     SupportGeneratorLayersPtr layers_sorted =

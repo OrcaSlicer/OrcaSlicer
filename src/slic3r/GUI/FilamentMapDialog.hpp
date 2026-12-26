@@ -1,13 +1,13 @@
 #ifndef slic3r_FilamentMapDialog_hpp_
 #define slic3r_FilamentMapDialog_hpp_
 
+#include "libslic3r/PrintConfig.hpp"
 #include "FilamentMapPanel.hpp"
 #include <string>
-#include "libslic3r/PrintConfig.hpp"
 #include <vector>
+#include <wx/panel.h>
 #include <wx/string.h>
 #include <wx/event.h>
-#include <wx/panel.h>
 #include "CapsuleButton.hpp"
 #include "Widgets/CheckBox.hpp"
 
@@ -70,6 +70,7 @@ public:
         return {};
     }
 
+    // A rack printer with an AMS box: the AMS group as filament_nozzle_map (Bambu Studio); empty otherwise.
     std::vector<int> get_filament_nozzle_maps() const {
         if (m_page_type == PageType::ptManual)
             return m_filament_nozzle_map;
@@ -85,12 +86,15 @@ private:
     void on_checkbox(wxCommandEvent &event);
 
     void update_panel_status(PageType page);
-    wxPanel *manual_page() const { return m_rack_map_panel ? static_cast<wxPanel *>(m_rack_map_panel) : m_manual_map_panel; }
 
  private:
-    // One of the two is built for the Custom page: the rack panel on a one-tool hotend rack, the manual panel otherwise.
-    FilamentMapManualPanel* m_manual_map_panel{nullptr};
-    FilamentMapRackPanel* m_rack_map_panel{nullptr};
+    // The Custom page: the dual-nozzle panel, or the rack panel (also kept typed in m_rack_map_panel); none on a
+    // rack with nothing to customize.
+    wxPanel* m_manual_map_panel{nullptr};
+    FilamentMapRackPanel* m_hotend_panel{nullptr};
+    FilamentMapMultiNozzlePanel* m_rack_map_panel{nullptr};
+    bool m_rack{false};
+    bool m_show_manual{true};
     FilamentMapAutoPanel* m_auto_map_panel;
     FilamentMapDefaultPanel* m_default_map_panel;
 
@@ -98,7 +102,7 @@ private:
     CapsuleButton* m_manual_btn;
     CapsuleButton* m_default_btn;
 
-    Button* m_ok_btn;
+    Button* m_ok_btn{nullptr};
     Button* m_cancel_btn;
     CheckBox* m_checkbox;
     SmartFilamentPanel* m_smart_filament{nullptr};

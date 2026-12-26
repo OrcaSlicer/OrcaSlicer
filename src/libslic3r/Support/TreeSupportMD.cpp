@@ -1501,7 +1501,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 // add enforcer
                 ExPolygons enforced_overhangs;
                 ExPolygons blocker;
-                if (!enforcers.empty()) 
+                if (!enforcers.empty())
                     enforced_overhangs = intersection_ex(diff_ex(layer->lslices_extrudable, lower_layer->lslices_extrudable), enforcers[layer_nr]);
                 if (is_auto(stype)) {
                     // normal overhang
@@ -1646,11 +1646,11 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             // BBS detect sharp tail
             const ExPolygons& lower_layer_sharptails = lower_layer->sharp_tails;
             const auto& lower_layer_sharptails_height = lower_layer->sharp_tails_height;
-            
+
             ExPolygons curr_polys = layer->lslices_extrudable;
             if (!blockers.empty() && layer_nr < blockers.size() && !blockers[layer_nr].empty())
                 curr_polys = diff_ex(curr_polys, offset_ex(union_(blockers[layer_nr]), scale_(radius_sample_resolution)));
-            if (!enforcers.empty() && layer_nr < enforcers.size() && !enforcers[layer_nr].empty()) 
+            if (!enforcers.empty() && layer_nr < enforcers.size() && !enforcers[layer_nr].empty())
                 curr_polys = union_ex(curr_polys, intersection_ex(diff_ex(layer->lslices_extrudable, lower_layer->lslices_extrudable), enforcers[layer_nr]));
             for (ExPolygon& expoly : curr_polys) {
                 bool  is_sharp_tail = false;
@@ -3617,7 +3617,7 @@ void TreeSupport::generate_toolpaths()
                 ts_layer->support_fills.no_sort = false;
 
                 for (auto& area_group : ts_layer->area_groups) {
-                    
+
                     filler_interface->set_bounding_box(bbox_object);
                     filler_Roof1stLayer->set_bounding_box(bbox_object);
                     filler_interface->angle    = Geometry::deg2rad(object_config.support_angle.value + 90.);
@@ -3788,7 +3788,7 @@ void TreeSupport::generate_toolpaths()
                             }
                         }
 
-                        if (area_group.need_cooling) 
+                        if (area_group.need_cooling)
                         {
                             std::function<void(ExtrusionEntityCollection *)> setOverhangDegreeImpl = [&](ExtrusionEntityCollection *entity) {
                                 for (auto entityPtr : entity->entities) {
@@ -3921,7 +3921,7 @@ void TreeSupport::generate()
         // Orca: organic trees keep Orca's own generator (PrintObject never routes them here).
         return;
     }
-    
+
     profiler.stage_start(STAGE_total);
 
     // Generate overhang areas
@@ -4682,8 +4682,8 @@ void TreeSupport::draw_circles()
                 ExPolygons new_roofs;
                 for (auto &expoly : ts_layer->roof_areas) {
                     if (area(expoly) < SQ(scale_(1))) {
-                        if (max_layers_above_roof > EPSILON) { 
-                            ts_layer->roof_1st_layer.push_back(expoly); 
+                        if (max_layers_above_roof > EPSILON) {
+                            ts_layer->roof_1st_layer.push_back(expoly);
                         }
                         continue;
                     }
@@ -6200,7 +6200,7 @@ first_pass_next:;
 #endif
                 coordf_t next_radius = calc_radius(node.dist_mm_to_top + height_next);
                 auto avoidance_next = get_avoidance(next_radius, obj_layer_nr_next);
-                
+
                 Point  to_outside         = projection_onto(avoidance_next, node.position);
                 Point  direction_to_outer = to_outside - node.position;
                 if (node.skin_direction != Point(0, 0) && node.dist_mm_to_top < 3) {
@@ -6324,7 +6324,7 @@ first_pass_next:;
 
         if (layer_nr_next == 0 && support_on_buildplate_only && !contact_nodes[layer_nr_next].empty()) {
             for (SupportNode *node : contact_nodes[layer_nr_next]) {
-                if (!node->to_buildplate) { 
+                if (!node->to_buildplate) {
                     unsupported_branch_leaves.push_front({layer_nr_next, node});
                 }
             }
@@ -6966,7 +6966,7 @@ void TreeSupport::generate_contact_points()
                     overhangs_regular = overhangs;
                 }
 
-                if (!is_sharp_tail && layer->lower_layer) 
+                if (!is_sharp_tail && layer->lower_layer)
                     overhangs_regular = diff_ex(overhangs_regular, extrudable_collision);
                 for (auto &overhang : overhangs_regular) {
                     const size_t nodes_before = curr_nodes.size();

@@ -21,6 +21,7 @@
 #include "libslic3r/NozzleInventory.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleSelector.hpp"
@@ -103,7 +104,7 @@ DynamicPrintConfig p3c_config(const std::vector<std::string> &diameters, bool mu
 // One object of two cubes side by side, the first printed by filament 1 and the second by filament 2.
 void two_parts(Print &print, Model &model, const DynamicPrintConfig &config, double size = 6.)
 {
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(size)}, print, model, config);
     ModelVolume *part = model.objects.front()->add_volume(Test::cube(size));
     part->set_offset(model.objects.front()->volumes.front()->get_offset() + Vec3d(size + 4., 0., 0.));
@@ -166,7 +167,7 @@ DynamicPrintConfig reference_config(std::initializer_list<ConfigBase::SetDeseria
 // Two cubes as two objects, the first printed by filament 1 and the second by filament 2.
 void two_objects(Print &print, Model &model, const DynamicPrintConfig &config, double size = 20.)
 {
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(size), Test::cube(size)}, print, model, config);
     model.objects.back()->config.set("extruder", 2);
     print.apply(model, config);
@@ -309,8 +310,8 @@ TEST_CASE("A single 0.6 multi diameter filament prints close to the 0.6 preset w
     const DynamicPrintConfig single = p3c_config({"0.6"}, false);
     Print print, reference;
     Model model, reference_model;
-    print.is_BBL_printer() = true;
-    reference.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
+    reference.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(6.)}, print, model, multi);
     Test::init_print({Test::cube(6.)}, reference, reference_model, single);
     REQUIRE(print.validate().string.empty());
@@ -341,15 +342,17 @@ TEST_CASE("A single 0.6 multi diameter filament prints close to the 0.6 preset w
 
 TEST_CASE("Multi diameter validation rejects unavailable and malformed selections", "[MultiDiameter]")
 {
-    // 0.8 is not on the rack, and "0.6junk" is no diameter at all.
-    const std::string diameter = GENERATE(std::string("0.8"), std::string("0.6junk"));
-    const DynamicPrintConfig config = p3c_config({"0.4", diameter});
+    // Normalization clears the absent 0.8 size. The rack offers 0.2, but only at standard flow.
+    const std::string diameter = GENERATE(std::string("0.8"), std::string("0.6junk"), std::string("0.2"));
+    DynamicPrintConfig config = p3c_config({"0.4", diameter});
+    if (diameter == "0.2")
+        config.option<ConfigOptionInts>("filament_volume_map")->values.at(1) = nvtHighFlow;
     Print print;
     Model model;
     two_parts(print, model, config);
     const StringObjectException error = print.validate();
     CAPTURE(error.string);
-    CHECK_THAT(error.string, Catch::Matchers::ContainsSubstring(diameter == "0.8" ? "not installed" : "Select an installed nozzle"));
+    CHECK_THAT(error.string, Catch::Matchers::ContainsSubstring(diameter == "0.2" ? "not installed" : "Select an installed nozzle"));
     // Guard callers that bypass validation.
     CHECK_THROWS_AS(print.process(), SlicingError);
     CHECK_THROWS_AS(print.export_gcode("unused.gcode", nullptr), SlicingError);
@@ -396,7 +399,7 @@ TEST_CASE("Multi diameter features that are not ported fail with their own valid
     two_parts(print, model, config);
     // Only printers of other vendors build the type 2 tower.
     if (feature == "this prime tower type")
-        print.is_BBL_printer() = false;
+        print.set_machine(Machine::from_bambu_flag(false));
     // A profile is laid on the grid like the layer height: 0.05 mm layers make 0.025 mm grid steps.
     if (feature == "variable layer height grid") {
         const double top = model.objects.front()->max_z();
@@ -438,7 +441,7 @@ TEST_CASE("The 0.2 nozzle prints the pinned base grid with its own line widths",
     const DynamicPrintConfig config = p3c_config({"0.2"});
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(6.)}, print, model, config);
     const StringObjectException error = print.validate();
     CAPTURE(error.string);
@@ -464,7 +467,7 @@ TEST_CASE("Multi diameter infill generators use the nozzle mapped to the filamen
     config.set_deserialize_strict("top_surface_pattern", "concentric");
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(9.6)}, print, model, config);
     const StringObjectException error = print.validate();
     CAPTURE(pattern, error.string);
@@ -1052,7 +1055,7 @@ TEST_CASE("A multi diameter brim takes the filament Bambu Studio lays into it", 
     Model::printSpeedMap.maxSpeed = 250.;
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(20.)}, print, model, config);
     model.objects.front()->config.set("extruder", filament);
     // A thin tall column gets an automatic brim, a cube does not.
@@ -1120,7 +1123,7 @@ TEST_CASE("A multi diameter skirt takes the filament Bambu Studio lays into it",
     const DynamicPrintConfig config = reference_config({{"skirt_loops", "2"}, {"enable_prime_tower", "0"}});
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(20.)}, print, model, config);
     model.objects.front()->config.set("extruder", filament);
     print.apply(model, config);
@@ -1250,7 +1253,7 @@ TEST_CASE("A multi diameter plate on one nozzle diameter prints with spiral vase
         {"sparse_infill_density", "0%"}}, {test.diameter, test.diameter}, true, true, rack);
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(20.)}, print, model, config);
     print.set_status_silent();
     const StringObjectException error = print.validate();
@@ -1492,7 +1495,7 @@ TEST_CASE("Rack printers extrude bridges and overhang walls as Bambu Studio", "[
     CHECK_THAT(config.option<ConfigOptionFloatOrPercent>("bridge_line_width")->value, Catch::Matchers::WithinAbs(0., 1e-9));
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({t_shape()}, print, model, config);
     ModelInstance *instance = model.objects.front()->instances.front();
     instance->set_offset(instance->get_offset() + Vec3d(100., 100., 0.));
@@ -1536,7 +1539,7 @@ TEST_CASE("Rack printers ramp the wall speed next to an overhang wall as Bambu S
     config.set_deserialize_strict({{"handle_hotend_as_extruder", rack ? "1" : "0"}});
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({t_shape()}, print, model, config);
     print.set_status_silent();
     REQUIRE(print.validate().string.empty());
@@ -1683,13 +1686,18 @@ TEST_CASE("The multi diameter side scrape follows a prime tower without sparse l
 {
     // A 12 mm cube of filament 1 next to a 6 mm cube of filament 1 carrying a 6 mm cube of filament 2: the first
     // 6 mm print with one filament, so the tower without sparse layers stays far below the tool changes above.
+    // A compacted tower has no sparse layers to merge. Use 0.12 mm grid steps for the
+    // 0.6 mm nozzle, and check that the old 0.10 mm steps are diagnosed.
     const bool compacted = GENERATE(true, false);
-    CAPTURE(compacted);
+    const bool too_thin = compacted && GENERATE(false, true);
+    CAPTURE(compacted, too_thin);
     const DynamicPrintConfig config = reference_config({{"prime_tower_side_scrape", "1"},
+        {"layer_height", compacted && !too_thin ? "0.24" : "0.2"},
+        {"initial_layer_print_height", compacted && !too_thin ? "0.24" : "0.2"},
         {"wipe_tower_no_sparse_layers", compacted ? "1" : "0"}, {"wipe_tower_x", "150"}, {"wipe_tower_y", "200"}});
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(12.), Test::cube(6.)}, print, model, config);
     ModelObject *stacked = model.objects.back();
     ModelVolume *top     = stacked->add_volume(Test::cube(6.));
@@ -1705,6 +1713,10 @@ TEST_CASE("The multi diameter side scrape follows a prime tower without sparse l
     const StringObjectException error = print.validate();
     CAPTURE(error.string);
     REQUIRE(error.string.empty());
+    if (too_thin) {
+        CHECK_THROWS_AS(Test::gcode(print), SlicingError);
+        return;
+    }
     const std::string gcode = Test::gcode(print);
     save_gcode(std::string("multi_diameter_side_scrape") + (compacted ? "_compacted" : "") + ".gcode", gcode);
 
@@ -1712,11 +1724,16 @@ TEST_CASE("The multi diameter side scrape follows a prime tower without sparse l
     // the tower without sparse layers that is the height the tower has reached, not the height of the objects.
     int         scrapes = 0, scrape_moves = 0;
     double      scrape_low = 0., scrape_top = -1., tower_top = 0., object_top = 0.;
+    int wipe_pass = 0;
+    double first_wipe_flow = 0.;
+    bool checked_second_wipe = false;
     std::string feature;
     GCodeReader reader;
     reader.apply_config(print.config());
     reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
         const std::string comment(line.comment());
+        if (comment.find(" CP_TOOLCHANGE_WIPE ") == 0)
+            ++wipe_pass;
         if (comment.find(" FEATURE: ") == 0)
             feature = comment.substr(10);
         if (comment == " CP TOOLCHANGE SIDE SCRAPE") {
@@ -1736,6 +1753,18 @@ TEST_CASE("The multi diameter side scrape follows a prime tower without sparse l
         if (!line.cmd_is("G1") || !line.has_e() || line.e() <= 0. || line.dist_XY(self) < 1e-3)
             return;
         if (feature == "Prime tower") {
+            // The second wipe sits directly on the dense first one, even though the model
+            // has many intervening layers. Its long strokes need the same flow, not bridge flow.
+            if (compacted && line.dist_XY(self) > 20.) {
+                const double flow = line.e() / line.dist_XY(self);
+                if (wipe_pass == 1 && first_wipe_flow == 0.)
+                    first_wipe_flow = flow;
+                if (wipe_pass == 2 && !checked_second_wipe) {
+                    REQUIRE(first_wipe_flow > 0.);
+                    CHECK_THAT(flow, Catch::Matchers::WithinRel(first_wipe_flow, 0.01));
+                    checked_second_wipe = true;
+                }
+            }
             tower_top = std::max(tower_top, double(self.z()));
             if (scrape_top >= 0.) {
                 CAPTURE(scrapes, scrape_top);
@@ -1745,6 +1774,8 @@ TEST_CASE("The multi diameter side scrape follows a prime tower without sparse l
         } else if (feature == "Outer wall")
             object_top = std::max(object_top, double(self.z()));
     });
+    if (compacted)
+        CHECK(checked_second_wipe);
     CHECK(scrapes >= 30);
     CHECK_THAT(object_top, Catch::Matchers::WithinAbs(12., 1e-3));
     if (compacted)
@@ -1847,7 +1878,7 @@ DynamicPrintConfig rack_ams_config(const std::vector<int> &nozzle_map, bool ams_
 
 void three_objects(Print &print, Model &model, const DynamicPrintConfig &config)
 {
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({Test::cube(20.), Test::cube(20.), Test::cube(20.)}, print, model, config);
     model.objects[1]->config.set("extruder", 2);
     model.objects[2]->config.set("extruder", 3);
@@ -2239,4 +2270,30 @@ TEST_CASE("New filaments in the hotends of a rack printer regroup the print", "[
     CHECK_FALSE(print.is_step_done(psWipeTower));
     REQUIRE_FALSE(Test::gcode(print).empty());
     CHECK(print.get_filament_nozzle_maps() == std::vector<int>{2, 5, 6});
+}
+
+TEST_CASE("A partial rack assignment pins only the filament with different candidate heights", "[MultiDiameter][ExtruderLayerHeight]")
+{
+    const bool two_decimals = GENERATE(false, true);
+    DynamicPrintConfig config = p3c_config(two_decimals ? std::vector<std::string>{"0.40", "0.60"} : std::vector<std::string>{"0.4", "0.6"});
+    // The healthy high-flow slot is a second standard 0.4 nozzle for this job.
+    auto &diameters = config.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values;
+    auto &types = config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type")->values;
+    const auto &slots = config.option<ConfigOptionInts>("extruder_nozzle_slot")->values;
+    const auto it = std::find(slots.begin(), slots.end(), 3);
+    REQUIRE(it != slots.end());
+    const auto row = size_t(it - slots.begin());
+    diameters[row] = 0.4;
+    types[row] = nvtStandard;
+    config.option<ConfigOptionFloats>("extruder_layer_height", true)->values = {0.16, 0., 0., 0.20};
+    Print print;
+    Model model;
+    two_parts(print, model, config);
+    CHECK_THAT(print.validate().string, Catch::Matchers::ContainsSubstring("Assign a rack slot to filament 1"));
+    config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = fmmNozzleManual;
+    config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = {3, -1};
+    print.apply(model, config);
+    REQUIRE(print.validate().string.empty());
+    REQUIRE_FALSE(Test::gcode(print).empty());
+    CHECK(print.get_filament_nozzle_maps() == std::vector<int>{3, 2});
 }

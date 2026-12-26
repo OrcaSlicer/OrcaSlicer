@@ -169,9 +169,6 @@ std::string get_nozzle_volume_type_cloud_string(NozzleVolumeType nozzle_volume_t
     else if (nozzle_volume_type == NozzleVolumeType::nvtHighFlow) {
         return "high_flow";
     }
-    else if (nozzle_volume_type == NozzleVolumeType::nvtTPU285) {
-        return "tpu285_flow";
-    }
     else if (nozzle_volume_type == NozzleVolumeType::nvtTPUHighFlow) {
         return "tpu_high_flow";
     }
@@ -1895,8 +1892,7 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
         return true; // the AMS slot decides the hotend, see CheckErrorSlotHotendWithSlicing()
 
     auto nozzle_group_res = DevUtilBackend::GetNozzleGroupResult(m_plater);
-    // P3C puts all rack groups on its sole logical extruder, index 0.
-    if (!is_p3c && nozzle_group_res && nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID).empty())
+    if (nozzle_group_res && nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID).empty())
         return true; // no right-extruder nozzles used in slicing -> nothing to map
 
     const auto& obj_nozzle_mapping_ptr = obj_->get_nozzle_mapping_result();
@@ -1935,14 +1931,6 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
     }
 
     const auto& mapping_map = obj_->get_nozzle_mapping_result()->GetNozzleMappingMap();
-    if (is_p3c && std::any_of(m_filaments.begin(), m_filaments.end(), [&](const FilamentInfo& filament) {
-            const auto mapping = mapping_map.find(filament.id);
-            return mapping == mapping_map.end() || !obj_->GetNozzleSystem()->GetNozzleByPosId(mapping->second).IsNormal();
-        })) {
-        const auto& err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), "incomplete table");
-        show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
-        return false;
-    }
     if (!mapping_map.empty()) {
         if (m_nozzle_mapping_result != mapping_map) {
             m_nozzle_mapping_result = mapping_map;
@@ -1960,7 +1948,7 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
 
     const wxString& err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), "empty table");
     show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
-    return !is_p3c;
+    return true;
 }
 
 bool SelectMachineDialog::is_ams_drying(MachineObject* obj)

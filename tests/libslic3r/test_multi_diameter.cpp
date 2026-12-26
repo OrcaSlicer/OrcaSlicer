@@ -43,7 +43,7 @@ void load_p3c(PresetBundle &bundle, const std::string &diameter = "0.6")
 }
 }
 
-TEST_CASE("Multi diameter mode defaults off and is offered only on the P3C rack", "[MultiDiameter]")
+TEST_CASE("Multi diameter mode defaults off and is offered on the P3C and H3C racks", "[MultiDiameter]")
 {
     DynamicPrintConfig config;
     CHECK_FALSE(multi_nozzle_diameter_mode_enabled(config));
@@ -53,11 +53,36 @@ TEST_CASE("Multi diameter mode defaults off and is offered only on the P3C rack"
     CHECK(supports_multi_nozzle_diameter_mode(config));
     config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
     CHECK(multi_nozzle_diameter_mode_enabled(config));
+    config.set_deserialize_strict("printer_model", "Bambu Lab H3C");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    CHECK(supports_multi_nozzle_diameter_mode(config));
     config.set_deserialize_strict("printer_model", "Bambu Lab X1 Carbon");
     CHECK_FALSE(supports_multi_nozzle_diameter_mode(config));
     config.set_deserialize_strict("printer_model", "Bambu Lab P3C");
     config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
     CHECK_FALSE(supports_multi_nozzle_diameter_mode(config));
+}
+
+TEST_CASE("Rack layer heights keep the physical slot count and order across printer changes", "[MultiDiameter][ExtruderLayerHeight]")
+{
+    PresetBundle bundle;
+    load_p3c(bundle);
+    CHECK(bundle.layer_height_tool_count() == 7);
+    REQUIRE(bundle.printers.select_preset_by_name("Bambu Lab H3C 0.4 nozzle", false));
+    bundle.nozzle_inventory.select_printer(bundle.printers);
+    CHECK(bundle.layer_height_tool_count() == 9);
+    MultiNozzleRackSlots rack;
+    rack.counts = {2};
+    rack.slots = {1, 8};
+    rack.diameters = {0.4, 0.6};
+    rack.volume_types = {nvtStandard, nvtHighFlow};
+    bundle.set_synced_multi_nozzle_rack(rack);
+    const auto &slots = bundle.nozzle_inventory.slots(0);
+    REQUIRE(slots.size() == 9);
+    CHECK(slots[0].empty());
+    CHECK(slots[1].volume_type == nvtStandard);
+    CHECK(slots[8].volume_type == nvtHighFlow);
+    CHECK(bundle.project_config.option<ConfigOptionInts>("extruder_nozzle_slot")->values == std::vector<int>{1, 8});
 }
 
 TEST_CASE("Multi diameter mode pins the canonical presets and stamps their mode", "[MultiDiameter]")

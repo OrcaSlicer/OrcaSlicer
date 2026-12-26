@@ -10,6 +10,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <cmath>
@@ -31,7 +32,7 @@ TEST_CASE("P3C validation rejects filament diameters on the wrong nozzle path", 
     config.option<ConfigOptionFloats>("filament_diameter")->values = {diameter};
     config.option<ConfigOptionInts>("filament_volume_map", true)->values = {nozzle};
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Model model;
     Test::init_print({Test::cube(10.)}, print, model, config);
     const auto error = print.validate();
@@ -99,7 +100,7 @@ TEST_CASE("The P3C system presets slice TPU285 using the 2.85 mm filament cross 
         return total;
     };
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Model model;
     Test::init_print({Test::cube(10.)}, print, model, config);
     const auto error = print.validate();
@@ -119,7 +120,7 @@ TEST_CASE("The P3C system presets slice TPU285 using the 2.85 mm filament cross 
     config.option<ConfigOptionInts>("filament_volume_map")->values = {nvtStandard};
     config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75};
     Print reference_print;
-    reference_print.is_BBL_printer() = true;
+    reference_print.set_machine(Machine::from_bambu_flag(true));
     Model reference_model;
     Test::init_print({Test::cube(10.)}, reference_print, reference_model, config);
     const auto reference_error = reference_print.validate();

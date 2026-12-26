@@ -154,6 +154,73 @@ TEST_CASE("Equal and mixed nozzle diameters print their own layer heights", "[Ex
     }
 }
 
+TEST_CASE("Explicit and automatic nozzle heights share the same layer grid", "[ExtruderLayerHeight]")
+{
+    PrintConfig config;
+    config.nozzle_diameter.values = {0.4, 0.2, 0.6, 0.1};
+    config.extruder_layer_height.values = {0., 0.15, 0., 0.04};
+    const std::vector<unsigned> used = {1, 2};
+    const double reference = mixed_layer_reference_nozzle(config, used);
+    PrintRegionConfig region;
+    REQUIRE_THAT(reference, WithinAbs(0.2, 1e-6));
+    REQUIRE_THAT(region_layer_height_for_filament(config, region, 2, 0.2, reference), WithinAbs(0.15, 1e-6));
+    REQUIRE_THAT(region_layer_height_for_filament(config, region, 3, 0.2, reference), WithinAbs(0.3, 1e-6));
+    REQUIRE_THAT(extruder_layer_height_grid(config, 0.2, used), WithinAbs(0.15, 1e-6));
+
+    config.extruder_layer_height.values = {0., 0., 0., 0.04};
+    REQUIRE(has_extruder_layer_heights(config, used));
+    REQUIRE_FALSE(has_extruder_layer_heights(config, {2}));
+    REQUIRE_THAT(extruder_layer_height_grid(config, 0.2, used), WithinAbs(0.1, 1e-6));
+
+    config.extruder_layer_height.values = {0.};
+    config.filament_map_mode.value = fmmManual;
+    config.filament_map.values = {3, 2};
+    REQUIRE_THAT(mixed_layer_reference_nozzle(config, {0, 1}), WithinAbs(0.2, 1e-6));
+    REQUIRE_THAT(extruder_layer_height_for_filament(config, 1, 0.2, 0.2), WithinAbs(0.3, 1e-6));
+
+    config.handle_hotend_as_extruder.value = true;
+    config.nozzle_diameter.values = {0.4};
+    config.filament_map_mode.value = fmmNozzleManual;
+    config.filament_nozzle_map.values = {1, 0};
+    config.filament_diameter_map.values = {"0.6", "0.2"};
+    config.extruder_layer_height.values = {0.15, 0.};
+    const std::vector<unsigned> rack_filaments = {0, 1};
+    REQUIRE_THAT(mixed_layer_reference_nozzle(config, rack_filaments), WithinAbs(0.2, 1e-6));
+    REQUIRE_THAT(extruder_layer_height_for_filament(config, 1, 0.2, 0.2), WithinAbs(0.3, 1e-6));
+    REQUIRE_THAT(extruder_layer_height_for_filament(config, 2, 0.2, 0.2), WithinAbs(0.15, 1e-6));
+}
+
+TEST_CASE("Only interchangeable rack slots with unequal effective heights require assignment", "[ExtruderLayerHeight]")
+{
+    PrintConfig config;
+    PrintRegionConfig region;
+    config.handle_hotend_as_extruder.value = true;
+    config.nozzle_diameter.values = {0.4};
+    config.filament_diameter_map.values = {"0.4"};
+    config.extruder_nozzle_diameter.values = {0.4, 0.4, 0.6};
+    config.extruder_nozzle_slot.values = {1, 3, 4};
+    config.extruder_layer_height.values = {0., 0., 0., 0.15, 0.3};
+    config.filament_map_mode.value = fmmAutoForFlush;
+    bool ambiguous = false;
+    auto height = [&] { return region_layer_height_for_filament(config, region, 1, 0.2, 0., &ambiguous); };
+    REQUIRE(has_extruder_layer_heights(config, {0}));
+    height();
+    CHECK(ambiguous);
+    config.extruder_layer_height.values[3] = 0.2;
+    CHECK_THAT(height(), WithinAbs(0.2, 1e-6));
+    CHECK_FALSE(ambiguous);
+    config.extruder_layer_height.values[3] = 0.15;
+    region.range_base_layer_height.value = 0.12;
+    region.range_height_all_extruders.value = true;
+    CHECK_THAT(height(), WithinAbs(0.12, 1e-6));
+    CHECK_FALSE(ambiguous);
+    region.range_height_all_extruders.value = false;
+    config.filament_map_mode.value = fmmNozzleManual;
+    config.filament_nozzle_map.values = {3};
+    CHECK_THAT(height(), WithinAbs(0.15, 1e-6));
+    CHECK_FALSE(ambiguous);
+}
+
 TEST_CASE("Extruder layer heights follow manual filament assignments", "[ExtruderLayerHeight]")
 {
     PrintConfig config;
@@ -737,7 +804,8 @@ void check_support_heights(const char *style, bool zero_gap, bool coarse_interfa
         {"support_interface_filament", "2"}, {"support_type", normal ? "normal(auto)" : "tree(auto)"},
         {"support_style", std::string(style) == "normal" ? "grid" : style},
         {"support_top_z_distance", zero_gap ? "0" : "0.2"}, {"support_bottom_z_distance", "0.2"},
-        {"support_interface_top_layers", "3"}, {"support_interface_bottom_layers", "3"},
+        // Measure the top interface depth independently of tree branches landing on the model.
+        {"support_interface_bottom_layers", "0"},
         {"independent_support_layer_height", "0"}, {"thick_bridges", "0"},
         {"layer_change_gcode", "G92 E0\n"}});
     config.set_deserialize_strict("support_interface_top_layers", std::to_string(interface_count));

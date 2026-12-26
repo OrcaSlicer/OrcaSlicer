@@ -616,10 +616,10 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
         // construct layer tools by z height
         std::vector<coordf_t> zs;
         zs.reserve(zs.size() + object.layers().size() + object.support_layers().size());
+        // Match GCode::collect_layers_to_print() for tower-only rack grid steps.
+        const bool keep_grid = object.print()->uses_multiple_nozzle_diameters() && !has_extruder_layer_heights(object);
         for (auto layer : object.layers())
-            // Multi nozzle diameter: a step swallowed by the bands above it prints nothing and gets no G-code
-            // layer (see GCode::collect_layers_to_print()), so the prime tower is not laid on it either.
-            if (!layer->is_adaptive_merged_out())
+            if (keep_grid || !layer->is_adaptive_merged_out())
                 zs.emplace_back(layer->print_z);
         for (auto layer : object.support_layers())
             zs.emplace_back(layer->print_z);
@@ -668,8 +668,9 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
         std::vector<coordf_t> zs;
         for (auto object : print.objects()) {
             zs.reserve(zs.size() + object->layers().size() + object->support_layers().size());
+            const bool keep_grid = print.uses_multiple_nozzle_diameters() && !has_extruder_layer_heights(*object);
             for (auto layer : object->layers())
-                if (!layer->is_adaptive_merged_out())
+                if (keep_grid || !layer->is_adaptive_merged_out())
                     zs.emplace_back(layer->print_z);
             for (auto layer : object->support_layers())
                 zs.emplace_back(layer->print_z);
@@ -1657,6 +1658,134 @@ static double cfg_float(const ConfigBase& c, const char* key, double def)
 
 // Prepare per-extruder flush matrices. The prime_volume_mode==pvmFast branch: Default reads
 // flush_multiplier, Fast reads flush_multiplier_fast.
+// A user may pin just the filaments whose otherwise interchangeable slots need different layer schedules.
+static std::vector<int> complete_rack_slot_assignments(const PrintConfig &config,
+    const std::vector<MultiNozzleUtils::NozzleInfo> &nozzles, const std::vector<unsigned int> &used)
+{
+    std::vector<int> map = config.filament_nozzle_map.values;
+    std::vector<unsigned int> load(nozzles.size());
+    for (unsigned int filament : used) {
+        if (map.size() <= filament)
+            map.resize(size_t(filament) + 1, -1);
+        if (map[filament] >= 0 && size_t(map[filament]) < load.size())
+            ++load[map[filament]];
+    }
+    for (unsigned int filament : used) {
+        int &slot = map[filament];
+        const auto compatible = [&](const MultiNozzleUtils::NozzleInfo &nozzle) {
+            return nozzle.installed && filament < config.filament_diameter_map.size() && filament < config.filament_volume_map.size() &&
+                   MultiNozzleUtils::same_nozzle_diameter(nozzle.diameter, config.filament_diameter_map.values[filament]) &&
+                   int(nozzle.volume_type) == config.filament_volume_map.values[filament];
+        };
+        if (slot < 0) {
+            for (size_t i = 0; i < nozzles.size(); ++i)
+                if (compatible(nozzles[i]) && (slot < 0 || load[i] < load[size_t(slot)]))
+                    slot = int(i);
+            if (slot >= 0)
+                ++load[size_t(slot)];
+        }
+        if (slot < 0 || size_t(slot) >= nozzles.size() || !nozzles[size_t(slot)].installed)
+            throw SlicingError(_L("The selected nozzle is not installed."));
+        if (!compatible(nozzles[size_t(slot)]))
+            throw SlicingError(_L("The selected nozzle does not match the filament diameter and flow type."));
+    }
+    return map;
+}
+
+// Bambu Studio (build_manual_nozzle_map, manual grouping of a rack printer with an AMS-fed nozzle): the filaments of the
+// AMS group, the ones whose filament_nozzle_map entry is the AMS slot, print with the AMS-fed nozzle when it can lay
+// their flow and diameter. Every other filament takes a compatible fixed nozzle of its own, or a virtual nozzle appended
+// to the list when none is left. Empty when an AMS filament is selected for another diameter than the AMS-fed nozzle.
+static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config, std::vector<MultiNozzleUtils::NozzleInfo> &nozzle_list,
+                                                const std::vector<unsigned int> &used_filaments, int ams_nozzle_idx, size_t filament_nums,
+                                                bool multi_diameter)
+{
+    std::vector<int>                fnmap(filament_nums, ams_nozzle_idx >= 0 ? ams_nozzle_idx : 0);
+    const auto                     &ufnm  = print_config.filament_nozzle_map.values;
+    const auto                     &fvmap = print_config.filament_volume_map.values;
+    // Orca reads the nozzle diameter selected for a filament in multi-diameter mode only; with one diameter for the
+    // whole print every nozzle of another diameter is marked as not installed.
+    const std::vector<std::string>  no_diameters;
+    const auto                     &selected_diameters = multi_diameter ? print_config.filament_diameter_map.values : no_diameters;
+
+    auto compatible = [](int nozzle_vt, int filament_vt) {
+        return nozzle_vt == nvtHybrid || filament_vt == nvtHybrid || nozzle_vt == filament_vt;
+    };
+    auto in_ams_group = [&](unsigned int f) { return ams_nozzle_idx >= 0 && f < ufnm.size() && ufnm[f] == ams_nozzle_idx; };
+
+    std::set<int>     used_fixed;
+    const std::string virtual_diameter = print_config.nozzle_diameter.values.empty() ? std::string() :
+                                                                                         format_diameter_to_str(print_config.nozzle_diameter.values.front());
+    for (unsigned int f : used_filaments) {
+        int req_vol = f < fvmap.size() ? fvmap[f] : int(nvtStandard);
+        if (req_vol < 0 || req_vol > int(nvtMaxNozzleVolumeType))
+            req_vol = int(nvtStandard);
+
+        // The AMS-fed nozzle keeps a filament only when it can print its flow.
+        const bool ams_flow_ok = ams_nozzle_idx >= 0 && ams_nozzle_idx < int(nozzle_list.size()) &&
+                                 compatible(int(nozzle_list[ams_nozzle_idx].volume_type), req_vol);
+        if (in_ams_group(f) && ams_flow_ok) {
+            if (f < selected_diameters.size() && !selected_diameters[f].empty() && !MultiNozzleUtils::same_nozzle_diameter(nozzle_list[ams_nozzle_idx].diameter, selected_diameters[f]))
+                return {};
+            fnmap[f] = ams_nozzle_idx;
+            continue;
+        }
+
+        int chosen = -1;
+        for (const auto &n : nozzle_list) {
+            if (!n.installed || n.group_id == ams_nozzle_idx || used_fixed.count(n.group_id))
+                continue;
+            if (f < selected_diameters.size() && !selected_diameters[f].empty() && !MultiNozzleUtils::same_nozzle_diameter(n.diameter, selected_diameters[f]))
+                continue;
+            if (compatible(int(n.volume_type), req_vol)) {
+                chosen = n.group_id;
+                break;
+            }
+        }
+        if (chosen < 0) {
+            MultiNozzleUtils::NozzleInfo virtual_nozzle;
+            virtual_nozzle.diameter    = f < selected_diameters.size() && !selected_diameters[f].empty() ? selected_diameters[f] : virtual_diameter;
+            virtual_nozzle.volume_type = NozzleVolumeType(req_vol);
+            virtual_nozzle.extruder_id = 0;
+            virtual_nozzle.group_id    = int(nozzle_list.size());
+            virtual_nozzle.installed   = true;
+            chosen                     = virtual_nozzle.group_id;
+            nozzle_list.emplace_back(std::move(virtual_nozzle));
+        }
+        used_fixed.insert(chosen);
+        fnmap[f] = chosen;
+    }
+    return fnmap;
+}
+
+// Manual grouping of a rack printer, as Bambu Studio (build_manual_map_or_throw): the nozzles of the rack by slot, the
+// AMS-fed nozzle included. ams_nozzle_idx is the AMS slot, or -1 when no AMS is connected or no usable nozzle sits in
+// its slot: every filament then takes a fixed nozzle of its own. Empty when the printer is not a rack printer or has no
+// nozzle inventory; the grouping then stays Orca's.
+static std::vector<MultiNozzleUtils::NozzleInfo> rack_manual_nozzle_list(const Print &print, int &ams_nozzle_idx)
+{
+    ams_nozzle_idx = -1;
+    const PrintConfig &print_config = print.config();
+    if (!print_config.handle_hotend_as_extruder.value)
+        return {};
+    const auto *diameters = print.full_print_config().option<ConfigOptionFloats>("extruder_nozzle_diameter");
+    const auto *types     = print.full_print_config().option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type");
+    if (diameters == nullptr || types == nullptr || diameters->empty() || diameters->size() != types->size())
+        return {};
+    std::vector<MultiNozzleUtils::NozzleInfo> nozzles = MultiNozzleUtils::build_nozzle_list(*print.topology());
+    // With one diameter for the whole print, a nozzle of another diameter prints nothing.
+    if (!multi_nozzle_diameter_mode_enabled(print.full_print_config()) && !print_config.nozzle_diameter.values.empty()) {
+        const std::string active = format_diameter_to_str(print_config.nozzle_diameter.values.front());
+        for (auto &nozzle : nozzles)
+            if (nozzle.diameter != active)
+                nozzle.installed = false;
+    }
+    const int ams_idx = get_effective_ams_nozzle_idx(print.full_print_config());
+    if (ams_idx >= 0 && ams_idx < int(nozzles.size()) && nozzles[ams_idx].installed)
+        ams_nozzle_idx = ams_idx;
+    return nozzles;
+}
+
 static std::vector<FlushMatrix> prepare_flush_matrices(const PrintConfig& print_config)
 {
     size_t extruder_nums = print_config.nozzle_diameter.values.size();
@@ -2070,16 +2199,8 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     if (mode == FilamentMapMode::fmmNozzleManual && multi_nozzle_diameter_mode_enabled(print->full_print_config())) {
         // Multi-diameter: the nozzle map addresses the rack slots, and every mapped nozzle has to be the
         // diameter and flow type selected for its filament.
-        const std::vector<MultiNozzleUtils::NozzleInfo> nozzles = multi_diameter_nozzle_list(print->full_print_config());
-        const std::vector<int> &map = print_config.filament_nozzle_map.values;
-        for (unsigned int filament : used_filaments) {
-            if (filament >= map.size() || map[filament] < 0 || size_t(map[filament]) >= nozzles.size())
-                throw SlicingError(_L("The selected nozzle is not installed."));
-            const MultiNozzleUtils::NozzleInfo &nozzle = nozzles[map[filament]];
-            if (!nozzle.installed || !MultiNozzleUtils::same_nozzle_diameter(nozzle.diameter, print_config.filament_diameter_map.get_at(filament)) ||
-                int(nozzle.volume_type) != print_config.filament_volume_map.get_at(filament))
-                throw SlicingError(_L("The selected nozzle does not match the filament diameter and flow type."));
-        }
+        const std::vector<MultiNozzleUtils::NozzleInfo> nozzles = MultiNozzleUtils::build_nozzle_list(*print->topology());
+        const auto map = complete_rack_slot_assignments(print_config, nozzles, used_filaments);
         auto result = LayeredNozzleGroupResult::create(map, nozzles, used_filaments);
         return result ? *result : LayeredNozzleGroupResult();
     }
@@ -2292,8 +2413,10 @@ static MultiNozzleUtils::LayeredNozzleGroupResult build_group_result_from_map(
     using namespace MultiNozzleUtils;
     if (full_config && multi_nozzle_diameter_mode_enabled(*full_config)) {
         // Multi-diameter: the filaments are mapped to rack slots, not to extruders.
-        auto result = LayeredNozzleGroupResult::create(print_config.filament_nozzle_map.values,
-            multi_diameter_nozzle_list(*full_config), used_filaments);
+        const auto nozzles = build_nozzle_list(topology);
+        const auto map = print_config.filament_map_mode == fmmNozzleManual ?
+            complete_rack_slot_assignments(print_config, nozzles, used_filaments) : print_config.filament_nozzle_map.values;
+        auto result = LayeredNozzleGroupResult::create(map, nozzles, used_filaments);
         return result ? *result : LayeredNozzleGroupResult();
     }
     const size_t extruder_nums = print_config.nozzle_diameter.values.size();
@@ -3511,7 +3634,7 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     else {
         // by-object: grouping was decided in Print.cpp; just wrap the (0-based) config map.
         std::transform(filament_maps.begin(), filament_maps.end(), filament_maps.begin(), [](int value) {return value - 1; });
-        grouping_result = build_group_result_from_map(*print_config, *m_print->topology(), filament_maps, used_filaments);
+        grouping_result = build_group_result_from_map(*print_config, *m_print->topology(), filament_maps, used_filaments, &m_print->full_print_config());
     }
 
     // The grouping result comes from the nozzle-centric engine. For single-nozzle-per-extruder printers
@@ -3531,17 +3654,22 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
         item = 0;
 
     // A toolhead that flushes when it changes between its own filaments orders the filaments it prints, and so does
-    // a toolhead that swaps hotends from a rack: a hotend swap flushes from the filament the incoming hotend holds,
-    // so the order goes hotend by hotend. Only when every used filament has a nozzle, as the reorder drops a
-    // filament without one from its layer.
-    const bool orders_by_toolhead = !dynamic_reorder && (m_print->flushes_per_toolhead() || m_print->topology()->has_nozzle_rack()) &&
+    // a rack printer's toolhead, which swaps hotends. Only when every used filament has a nozzle, as the reorder
+    // drops a filament without one from its layer.
+    const bool rack_printer       = print_config->handle_hotend_as_extruder.value && m_print->topology()->has_nozzle_rack();
+    const bool orders_by_toolhead = !dynamic_reorder && (m_print->flushes_per_toolhead() || rack_printer) &&
                                     std::all_of(used_filaments.begin(), used_filaments.end(), [&grouping_result](unsigned int filament) {
                                         return grouping_result.get_nozzle_for_filament(int(filament), -1).has_value();
                                     });
 
     // The dynamic branch produced filament_sequences itself (per-layer selector plan); only the static
     // path needs the extruder-map flush reorder here.
-    if (orders_by_toolhead) {
+    if (orders_by_toolhead && rack_printer) {
+        // Rack printers, as ToolOrdering::execute_filament_ordering() of Bambu Studio 2.9.2: on a layer the nozzles of an
+        // extruder start with the one that printed last, and the others follow in ascending order.
+        reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, get_custom_seq,
+                                                    &filament_sequences, {}, rack_printer);
+    } else if (orders_by_toolhead) {
         // To reduce purge, a cyclic layer keeps only its toolhead order cyclic: each toolhead orders its
         // own filaments for flush, starting with the one it holds.
         const bool reduce_purge = use_cyclic_ordering && print_config->toolchange_cyclic_reduce_purge.value;
@@ -3697,9 +3825,9 @@ void ToolOrdering::mark_skirt_layers(const PrintConfig &config, coordf_t max_lay
 
     size_t i = 0;
     if (m_layer_tools.front().extruders.empty()) {
-        // Multi-diameter mode (as Bambu Studio): when every bed band is merged, the first grid layers print nothing
-        // and the skirt starts with the first band top instead.
-        if (config.multi_nozzle_diameter_mode.value)
+        // Multi nozzle diameter: when every bed band is merged, the first grid layers print nothing and the skirt
+        // starts with the first band top instead.
+        if (m_print != nullptr && m_print->uses_multiple_nozzle_diameters())
             while (i < m_layer_tools.size() && m_layer_tools[i].extruders.empty())
                 ++ i;
         if (i == 0 || i == m_layer_tools.size()) {

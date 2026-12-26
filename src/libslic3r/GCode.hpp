@@ -214,8 +214,6 @@ private:
     const bool                                                   m_sparse_layers_skipped;
     // Print z of the compacted tower per planned layer. Empty when the tower is not compacted.
     std::vector<float>                                           m_compacted_tower_z;
-    // Print z of the compacted tower's first printed layer, the floor of a side scrape on a compacted tower.
-    double                                                       compacted_tower_base_z() const;
     float                                                        m_compacted_tower_base_z = 0.f;
 };
 
@@ -967,6 +965,8 @@ protected:
         coordf_t     decided_z { -1. };
         std::map<unsigned int, std::pair<size_t, size_t>> loops;
     };
+    std::vector<std::pair<coordf_t, unsigned int>> m_skirt_group_multi_diameter_choice;
+    size_t m_layer_grid_subdivision = 1;
     std::vector<MultiDiameterSkirtState> m_skirt_group_multi_diameter;
     // Has the brim been extruded already? Brim is being extruded only for the first object of a multi-object print.
     bool                                m_brim_done;
