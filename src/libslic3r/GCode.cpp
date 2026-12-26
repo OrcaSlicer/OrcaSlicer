@@ -6050,7 +6050,9 @@ namespace ProcessLayer
                     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Custom_Code, gcodegen.writer().is_bbl_printers()) + "\n";
                     if (gcode_type == CustomGCode::Template)    // Template Custom Gcode
                         gcode += gcodegen.placeholder_parser_process("template_custom_gcode", config.template_custom_gcode, current_extruder_id);
-                    else                                        // custom Gcode
+                    else if (gcode_type == CustomGCode::Custom)
+                        gcode += CalibPressureAdvancePattern::synchronized_gcode(gcodegen.writer(), custom_gcode->extra);
+                    else
                         gcode += custom_gcode->extra;
 
                 }

@@ -5,6 +5,7 @@
 #include "Extruder.hpp"
 #include "Flow.hpp"
 #include "GCodeWriter.hpp"
+#include "GCodeReader.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "CustomGCode.hpp"
 #include "Model.hpp"
@@ -18,6 +19,7 @@
 #include "libslic3r.h"
 #include <cmath>
 #include <string>
+#include <string_view>
 #include <sstream>
 #include <math.h>
 #include <iomanip>
@@ -844,13 +846,163 @@ double CalibPressureAdvancePattern::flow_val() const
     return speed * pattern_line.mm3_per_mm() * flow_mult;
 };
 
+namespace {
+
+// These markers are part of the saved CustomGCode::Item text. Older projects have
+// no other way of identifying a PA pattern after the calibration mode is lost.
+constexpr std::string_view pa_pattern_begin = "; start pressure advance pattern for layer";
+constexpr std::string_view pa_pattern_end   = "; end pressure advance pattern for layer";
+constexpr char pa_pattern_wall[] = "Print pattern wall";
+
+std::vector<size_t> find_pa_pattern_blocks(const GCodeWriter &writer, const std::string &pattern_gcode)
+{
+    if (pattern_gcode.find(pa_pattern_begin) == std::string::npos)
+        return {};
+
+    // The saved text has no explicit calibration provenance. Role tags date
+    // from #14440, after #3314 made generated layers start at E0. Modern
+    // blocks describe their own startup sequence: the generated retract can
+    // differ from the live length (filament overrides, or edited settings).
+    // Keep the existing stricter retract check for roleless legacy blocks.
+    const std::string wall_comment = std::string(" ") + pa_pattern_wall;
+    const std::string role = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false) + "Outer wall";
+    const std::string bbl_role = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, true) + "Outer wall";
+    const double retract = writer.filament()->retraction_length();
+    const bool software_retract = !writer.config.use_firmware_retraction && !is_zero(retract);
+    const double initial_retract = GCodeFormatter::quantize_e(-retract, writer.high_precision());
+    std::vector<size_t> blocks;
+    size_t start = std::string::npos, extrusion_moves = 0, pa_commands = 0;
+    bool has_wall = false, has_role = false, has_motion = false, starts_at_zero = false, ends_at_zero = false;
+    bool positioned = false, starts_with_retract = false, starts_with_xy = false, previous_xy = false;
+    double first_e = 0., previous_e = 0., largest_following_extrusion = 0.;
+    GCodeReader reader;
+    auto ignore_line = [](GCodeReader &, const GCodeReader::GCodeLine &) {};
+    const char *base = pattern_gcode.c_str(), *end = base + pattern_gcode.size();
+    for (const char *pos = base; pos < end;) {
+        GCodeReader::GCodeLine line;
+        const char *line_start = pos;
+        pos = reader.parse_line(pos, end, line, ignore_line);
+        if (pos == line_start)
+            return {};
+
+        if (line.raw() == pa_pattern_begin) {
+            if (start != std::string::npos)
+                return {};
+            start = size_t(line_start - base);
+            extrusion_moves = pa_commands = 0;
+            has_wall = has_role = has_motion = starts_at_zero = ends_at_zero = false;
+            positioned = starts_with_retract = starts_with_xy = previous_xy = false;
+            first_e = previous_e = largest_following_extrusion = 0.;
+        } else if (line.raw() == pa_pattern_end) {
+            // With zero or firmware retraction the first E move is a deposition
+            // after move_to's explicit XY positioning. Its E is at most twice
+            // a later deposition: the frame has opposite equal sides, the glyph
+            // strokes are shorter than the PA legs, and the trick line spans
+            // their combined Y projection. Allow standard G-code rounding.
+            constexpr double e_tolerance = 3. * GCodeFormatter::pow_10_inv[GCodeFormatter::e_digits(false)];
+            const bool modern_origin = has_role && (starts_with_retract ||
+                (starts_with_xy && first_e <= 2. * largest_following_extrusion + e_tolerance));
+            const bool legacy_origin = software_retract && starts_with_retract && is_approx(first_e, initial_retract, 1e-9);
+            // A reset anywhere in a block does not establish its origin or
+            // its final coordinate. In particular, a resetless final layer
+            // before #14473 cannot be identified from other items on the plate.
+            if (start == std::string::npos || !ends_at_zero || extrusion_moves < 2 || pa_commands == 0 ||
+                !(has_wall || has_role || pa_commands >= 3) ||
+                !(starts_at_zero || modern_origin || legacy_origin))
+                return {};
+            blocks.push_back(start);
+            start = std::string::npos;
+        } else {
+            const std::string_view cmd = line.cmd();
+            const bool motion = cmd == "G0" || cmd == "G1" || cmd == "G2" || cmd == "G3";
+            const bool e_motion = motion && line.has_e();
+            const bool reset = cmd == "G92" && line.has_e() && line.precise_value(E) == 0. &&
+                               !line.has_x() && !line.has_y() && !line.has_z() && !line.has_unknown_axis();
+            // Redundant absolute mode commands and pure E0 resets are safe.
+            // Relative modes, tool changes and other E resets are ambiguous.
+            if (cmd == "M83" || cmd == "G91" || (cmd == "G92" && !reset) ||
+                (cmd.size() > 1 && cmd[0] == 'T' && cmd[1] >= '0' && cmd[1] <= '9'))
+                return {};
+            if (start == std::string::npos) {
+                // G10/G11 are firmware retract/unretract on several flavours,
+                // even though G10 can also set temperatures on RepRapFirmware.
+                if (e_motion || cmd == "G10" || cmd == "G11" || cmd == "G22" || cmd == "G23")
+                    return {};
+                continue;
+            }
+            if (reset) {
+                starts_at_zero |= !has_motion;
+                ends_at_zero = true;
+                previous_xy = false;
+            }
+            if (!has_motion && motion && !line.has_e() && line.has_x() && line.has_y())
+                positioned = true;
+            if (e_motion) {
+                const bool xy = line.has_x() || line.has_y();
+                const double e = line.precise_value(E);
+                if (!has_motion) {
+                    first_e = e;
+                    starts_with_retract = !xy && !line.has_z() && e <= 0.;
+                    starts_with_xy = positioned && xy && e >= 0.;
+                } else if (xy && previous_xy) {
+                    // Do not use the first target after a reset as a reference.
+                    largest_following_extrusion = std::max(largest_following_extrusion, e - previous_e);
+                }
+                previous_e = e;
+                previous_xy = xy;
+                has_motion = true;
+                ends_at_zero = false;
+                if (xy)
+                    ++extrusion_moves;
+            }
+            has_role |= line.raw() == role || line.raw() == bbl_role;
+            has_wall |= line.comment() == wall_comment;
+            pa_commands += line.comment() == " Override pressure advance value";
+        }
+    }
+    if (start != std::string::npos)
+        return {};
+    return blocks;
+}
+
+} // namespace
+
+std::string CalibPressureAdvancePattern::synchronized_gcode(GCodeWriter &writer, const std::string &pattern_gcode)
+{
+    if (writer.config.use_relative_e_distances)
+        return pattern_gcode;
+    const auto blocks = find_pa_pattern_blocks(writer, pattern_gcode);
+    if (blocks.empty())
+        return pattern_gcode;
+
+    // Validate the whole item before touching the writer. Each block already
+    // resets E on exit. Synchronize the live writer and emit the entry reset,
+    // leaving the original generated and surrounding commands in place. A
+    // later rejected continuous-coordinate item can inherit a different E
+    // from corrected layers; such historical projects require regeneration.
+    const std::string reset = writer.reset_e(true);
+    if (reset.empty())
+        return pattern_gcode;
+
+    std::string result;
+    result.reserve(pattern_gcode.size() + blocks.size() * reset.size());
+    size_t offset = 0;
+    for (size_t begin : blocks) {
+        result.append(pattern_gcode, offset, begin - offset);
+        result += reset;
+        offset = begin;
+    }
+    result.append(pattern_gcode, offset, std::string::npos);
+    return result;
+}
+
 CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const DynamicPrintConfig &config,
                                                                       bool                      is_bbl_machine,
                                                                       const ModelObject        &object,
                                                                       const Vec3d              &origin)
 {
     std::stringstream gcode;
-    gcode << "; start pressure advance pattern for layer\n";
+    gcode << pa_pattern_begin << "\n";
 
         refresh_setup(config, is_bbl_machine, object, origin);
 
@@ -890,15 +1042,15 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
         const double zhop_height = layer_height + zhop_config_value;
 
         if (i > 0) {
-            gcode << "; end pressure advance pattern for layer\n";
-            CustomGCode::Item item;
+            gcode << pa_pattern_end << "\n";
+            CustomGCode::Item item{};
             item.print_z = height_first_layer() + (i - 1) * height_layer();
             item.type    = CustomGCode::Type::Custom;
             item.extra   = gcode.str();
             gcode_items.push_back(item);
 
             gcode = std::stringstream(); // reset for next layer contents
-            gcode << "; start pressure advance pattern for layer\n";
+            gcode << pa_pattern_begin << "\n";
 
             gcode << m_writer->travel_to_z(layer_height, "Move to layer height");
             gcode << m_writer->reset_e();
@@ -974,7 +1126,7 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
                 auto draw_line_arg_height = i == 0 ? height_first_layer() : height_layer();
                 auto draw_line_arg_line_width = line_width(); // don't use line_width_first_layer so results are consistent across all layers
                 auto draw_line_arg_speed   = i == 0 ? speed_adjust(speed_first_layer()) : speed_adjust(speed_perimeter());
-                auto draw_line_arg_comment = "Print pattern wall";
+                auto draw_line_arg_comment = pa_pattern_wall;
                 gcode << draw_line(*m_writer, Vec2d(to_x, to_y), draw_line_arg_line_width, draw_line_arg_height, draw_line_arg_speed, draw_line_arg_comment);
 
                 to_x -= std::cos(to_radians(m_corner_angle) / 2) * side_length;
@@ -1005,9 +1157,9 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
 
     gcode << m_writer->reset_e();
     gcode << m_writer->set_pressure_advance(m_params.start);
-    gcode << "; end pressure advance pattern for layer\n";
+    gcode << pa_pattern_end << "\n";
 
-    CustomGCode::Item item;
+    CustomGCode::Item item{};
     item.print_z = max_layer_z();
     item.type    = CustomGCode::Type::Custom;
     item.extra   = gcode.str();

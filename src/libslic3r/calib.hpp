@@ -394,6 +394,10 @@ public:
 
     CustomGCode::Info generate_custom_gcodes(const DynamicPrintConfig &config, bool is_bbl_machine, const ModelObject &object, const Vec3d &origin);
 
+    // Synchronize absolute E at the start of complete, zero-based PA pattern blocks.
+    // Unrelated, incomplete or relative-E items are returned unchanged.
+    static std::string synchronized_gcode(GCodeWriter &writer, const std::string &pattern_gcode);
+
     void set_start_offset(const Vec3d &offset);
     Vec3d get_start_offset();
 
