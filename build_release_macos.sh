@@ -404,23 +404,13 @@ function build_slicer() {
 
             verify_python_runtime ./OrcaSlicer.app
 
-            # Sparkle is loaded by the executable at launch, so the framework has to be
-            # in Contents/Frameworks, where the rpath in src/slic3r/CMakeLists.txt points.
-            # ditto, not cp or cmake -E copy_directory: the framework is a versioned
-            # bundle whose Versions/Current entries are symlinks, and resolving them
-            # invalidates its signature.
-            # The path is the one CMake linked against: -DCMAKE_PREFIX_PATH can point the
-            # slicer at a deps prefix outside this tree.
-            SPARKLE_FRAMEWORK="$(sed -n 's/^SPARKLE:[^=]*=//p' ../CMakeCache.txt)"
-            if [ ! -d "$SPARKLE_FRAMEWORK" ]; then
-                echo "Error: Sparkle.framework not found at $SPARKLE_FRAMEWORK." >&2
+            # The executable loads Sparkle at launch. CMake puts the framework in the bundle,
+            # from the deps prefix it was configured with (see src/CMakeLists.txt).
+            if [ ! -d ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework ]; then
+                echo "Error: Sparkle.framework is missing from OrcaSlicer.app." >&2
                 echo "The bundle would ship without a macOS update checker; build the deps first." >&2
                 exit 1
             fi
-            echo "Copying Sparkle.framework..."
-            rm -rf ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework
-            mkdir -p ./OrcaSlicer.app/Contents/Frameworks
-            ditto "$SPARKLE_FRAMEWORK" ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework
             
             # Copy OrcaSlicer_profile_validator.app if it exists
             if [ -f "../src$BUILD_DIR_CONFIG_SUBDIR/OrcaSlicer_profile_validator.app/Contents/MacOS/OrcaSlicer_profile_validator" ]; then
