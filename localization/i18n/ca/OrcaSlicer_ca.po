@@ -6566,9 +6566,6 @@ msgstr "Eina"
 msgid "Layer Time"
 msgstr "Temps de capa"
 
-msgid "Layer Time (log)"
-msgstr "Temps de capa ( log )"
-
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
 
@@ -39764,7 +39761,7 @@ msgid "Show as percentage"
 msgstr "Mostra com a percentatge"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Mostra en escala logarítmica"
 
@@ -39787,3 +39784,8 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Distribueix els colors entre els valors petits perquè els voladissos lleus destaquin, mentre que els més pronunciats comparteixen els darrers colors."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "Distribueix els colors entre els valors petits perquè les capes ràpides destaquin, mentre que les lentes comparteixen els darrers colors."

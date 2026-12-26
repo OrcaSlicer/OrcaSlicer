@@ -554,7 +554,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `view_set` | `camera` | iso, top, bottom, front, rear, left, right, default, fit_bed, fit_objects, fit_selection, sketch_normal |
 | `view_set` | `canvas` | 3d, preview, assemble |
 | `view_set` | `projection` | perspective, orthographic, toggle |
-| `view_set` | `view_type` | the Preview legend's color schemes: summary, feature_type, color_print, speed, actual_speed, height, width, volumetric_flow_rate, actual_volumetric_flow_rate, layer_time_linear, layer_time_logarithmic, fan_speed, temperature, pressure_advance, acceleration, jerk, overhang (only for G-code with overhang metadata) |
+| `view_set` | `view_type` | the Preview legend's color schemes: summary, feature_type, color_print, speed, actual_speed, height, width, volumetric_flow_rate, actual_volumetric_flow_rate, layer_time, fan_speed, temperature, pressure_advance, acceleration, jerk, overhang (only for G-code with overhang metadata) |
 | `window_open` | `window` | preferences, plugins, action_replay, preset_bundle, keyboard_shortcuts, setup_wizard, network_test, troubleshoot, tip_of_the_day, about |
 | `window_set` | `state` | normal, maximized, minimized |
 | `recording_start` | `target` | main, canvas |
@@ -1057,8 +1057,8 @@ set as it is):
   checked before anything changes, and a row the print lacks is ignored, so a caller can hide everything but one
   feature by naming rows from the whole list. For files with overhang metadata, `plate_slice_stats` includes
   `view.ranges.overhang` in the selected units, [0, 90] for degrees or [0, 100] for percent. No `view_set` argument
-  sets the Overhang view's own options: the units, the logarithmic scale and Hide supports, which keeps supports out
-  of that view even while their `legend` rows are on.
+  sets a view's own options: the logarithmic scale of the Overhang and Layer Time views, and the Overhang view's
+  units and Hide supports, which keeps supports out of that view even while their `legend` rows are on.
 - **Scripts.** `script_run` returns at most 256 KiB of output. A `result` that is not JSON makes code sent as text
   `raised`; in a file run, where a standalone script may well have a variable of that name, it is no result, and the
   output says so. `SystemExit` with code 0 or None finishes the run. `timeout_s` and `job_cancel` don't interrupt a

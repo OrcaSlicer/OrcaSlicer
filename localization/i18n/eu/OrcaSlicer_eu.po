@@ -6350,9 +6350,6 @@ msgstr "Erreminta"
 msgid "Layer Time"
 msgstr "Geruza-denbora"
 
-msgid "Layer Time (log)"
-msgstr "Geruza-denbora (log)"
-
 # AI Translated
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
@@ -39000,7 +38997,7 @@ msgid "Show as percentage"
 msgstr "Erakutsi ehuneko gisa"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "Erakutsi eskala logaritmikoan"
 
@@ -39024,3 +39021,9 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Koloreak balio txikien artean banatzen ditu, irtengune txikiak nabarmentzeko; malkartsuenek azken koloreak partekatzen dituzte."
+
+# AI Translated
+# Needs human review: Please check the Basque phrasing in the preview context.
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "Koloreak balio txikien artean banatzen ditu, geruza azkarrak nabarmentzeko; motelek azken koloreak partekatzen dituzte."

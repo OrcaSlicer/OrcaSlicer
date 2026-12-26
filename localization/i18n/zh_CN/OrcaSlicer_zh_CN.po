@@ -6580,9 +6580,6 @@ msgstr "工具"
 msgid "Layer Time"
 msgstr "层时间"
 
-msgid "Layer Time (log)"
-msgstr "层时间（对数）"
-
 # AI Translated
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
@@ -40203,7 +40200,7 @@ msgid "Show as percentage"
 msgstr "以百分比显示"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "以对数刻度显示"
 
@@ -40226,3 +40223,8 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "将颜色分布在较小的数值区间，使轻微悬垂更加明显，而陡峭的悬垂共用末端的颜色。"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "将颜色分布在较小的数值区间，使打印较快的层更加明显，而较慢的层共用末端的颜色。"

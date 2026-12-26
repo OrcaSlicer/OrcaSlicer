@@ -535,7 +535,7 @@ class SlicePreviewTest:
         height = ranges.get("height", [None, None])
         self.t.check(f"{s} 1: the height range holds 0.2", height[0] <= 0.2 <= height[1], height)
         self.t.check(f"{s} 1: the flow and layer time ranges' tops",
-                     ranges.get("volumetric_flow_rate", [0, 0])[1] > 0 and ranges.get("layer_time_linear", [0, 0])[1] > 0,
+                     ranges.get("volumetric_flow_rate", [0, 0])[1] > 0 and ranges.get("layer_time", [0, 0])[1] > 0,
                      ranges)
         self.t.check(f"{s} 1: the speed range's top is below the travel speed",
                      ranges.get("speed", [0, TRAVEL_SPEED])[1] < TRAVEL_SPEED, ranges.get("speed"))

@@ -6730,9 +6730,6 @@ msgstr "ツール"
 msgid "Layer Time"
 msgstr "積層時間"
 
-msgid "Layer Time (log)"
-msgstr "積層時間 (Log)"
-
 msgid "Pressure Advance"
 msgstr "Pressure Advance"
 
@@ -40835,7 +40832,7 @@ msgid "Show as percentage"
 msgstr "パーセントで表示"
 
 # AI Translated
-#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+#. TRN G-code preview, an option of the Overhang and Layer Time views: a logarithmic color scale.
 msgid "Show as logarithmic scale"
 msgstr "対数スケールで表示"
 
@@ -40858,3 +40855,8 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "小さい値に多くの色を割り当てて軽度のオーバーハングを目立たせます。大きなオーバーハングでは末端の色を共用します。"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
+msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
+msgstr "小さい値に多くの色を割り当てて造形の速い積層を目立たせます。造形の遅い積層では末端の色を共用します。"

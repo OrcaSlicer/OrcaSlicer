@@ -125,6 +125,9 @@ public:
     void set_overhang_logarithmic(bool value);
     bool hides_overhang_supports() const;
     void set_hide_overhang_supports(bool value);
+    // Orca: Apply a logarithmic scale to the LayerTime colors and legend stops; false uses a linear one.
+    bool is_layer_time_logarithmic() const;
+    void set_layer_time_logarithmic(bool value);
     //
     // Time mode
     // See: ETimeMode
@@ -262,8 +265,7 @@ public:
     // EViewType::Jerk
     // EViewType::VolumetricFlowRate
     // EViewType::ActualVolumetricFlowRate
-    // EViewType::LayerTimeLinear
-    // EViewType::LayerTimeLogarithmic
+    // EViewType::LayerTime
     //
     const ColorRange& get_color_range(EViewType type) const;
     //
@@ -285,8 +287,7 @@ public:
     // EViewType::Jerk
     // EViewType::VolumetricFlowRate
     // EViewType::ActualVolumetricFlowRate
-    // EViewType::LayerTimeLinear
-    // EViewType::LayerTimeLogarithmic
+    // EViewType::LayerTime
     //
     void set_color_range_palette(EViewType type, const Palette& palette);
     //

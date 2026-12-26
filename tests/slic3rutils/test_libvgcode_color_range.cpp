@@ -107,8 +107,7 @@ TEST_CASE("Changing a range's type keeps its bounds and palette", "[Libvgcode]")
     CHECK(range.get_palette() == palette);
 }
 
-// The zero-based type is the Overhang view's alone: a linear range and Layer Time's logarithmic one keep their stops,
-// and the viewer keeps one range of each type for Layer Time.
+// The zero-based type is the Overhang view's alone: a linear range and Layer Time's logarithmic one keep their stops.
 TEST_CASE("Linear and layer time logarithmic ranges keep their stops", "[Libvgcode]")
 {
     const std::vector<float> linear = range_of(EColorRangeType::Linear, {0.0f, 45.0f, 90.0f}).get_values();
@@ -124,10 +123,30 @@ TEST_CASE("Linear and layer time logarithmic ranges keep their stops", "[Libvgco
         INFO("stop " << i);
         CHECK_THAT(logarithmic[i], WithinRel(std::pow(10.0, double(i) / 5.0), 1e-5));
     }
+}
+
+// Layer Time is one view, linear by default, whose toggle retypes its range: the plain logarithm, not the Overhang
+// view's zero-based one, and back. The palette stays, and neither view's toggle changes the other's scale.
+TEST_CASE("The layer time scale toggles between linear and logarithmic", "[Libvgcode][Regression]")
+{
     // no OpenGL call is reached before init(), so a viewer needs no context to show its settings
-    const libvgcode::Viewer viewer;
-    CHECK(viewer.get_color_range(EViewType::LayerTimeLinear).get_type() == EColorRangeType::Linear);
-    CHECK(viewer.get_color_range(EViewType::LayerTimeLogarithmic).get_type() == EColorRangeType::Logarithmic);
+    libvgcode::Viewer viewer;
+    REQUIRE_FALSE(viewer.is_layer_time_logarithmic());
+    CHECK(viewer.get_color_range(EViewType::LayerTime).get_type() == EColorRangeType::Linear);
+    const Palette palette{{0, 0, 255}, {255, 0, 0}};
+    viewer.set_color_range_palette(EViewType::LayerTime, palette);
+
+    viewer.set_layer_time_logarithmic(true);
+    CHECK(viewer.is_layer_time_logarithmic());
+    CHECK(viewer.get_color_range(EViewType::LayerTime).get_type() == EColorRangeType::Logarithmic);
+    CHECK(viewer.get_color_range(EViewType::LayerTime).get_palette() == palette);
+    CHECK_FALSE(viewer.is_overhang_logarithmic());
+    CHECK(viewer.get_color_range(EViewType::Overhang).get_type() == EColorRangeType::Linear);
+
+    viewer.set_layer_time_logarithmic(false);
+    CHECK_FALSE(viewer.is_layer_time_logarithmic());
+    CHECK(viewer.get_color_range(EViewType::LayerTime).get_type() == EColorRangeType::Linear);
+    CHECK(viewer.get_color_range(EViewType::LayerTime).get_palette() == palette);
 }
 
 // The Overhang view greys a line without data, such as a support, in either unit and on either scale, and leaves a
@@ -204,7 +223,7 @@ TEST_CASE("Hide supports leaves the visibility that a role's toggle flips", "[Li
 }
 
 // One toggle sets the scale of both overhang units and one palette colours both, so switching units keeps what the
-// legend shows. Layer Time's ranges keep their own types.
+// legend shows. Layer Time's range keeps its own type.
 TEST_CASE("The overhang scale and palette apply to both units", "[Libvgcode][Overhang][Regression]")
 {
     libvgcode::Viewer viewer;
@@ -216,8 +235,8 @@ TEST_CASE("The overhang scale and palette apply to both units", "[Libvgcode][Ove
     CHECK(viewer.get_color_range(EViewType::Overhang).get_type() == EColorRangeType::LogarithmicWithZero);
     viewer.set_overhang_percentage(true);
     CHECK(viewer.get_color_range(EViewType::Overhang).get_type() == EColorRangeType::LogarithmicWithZero);
-    CHECK(viewer.get_color_range(EViewType::LayerTimeLinear).get_type() == EColorRangeType::Linear);
-    CHECK(viewer.get_color_range(EViewType::LayerTimeLogarithmic).get_type() == EColorRangeType::Logarithmic);
+    CHECK_FALSE(viewer.is_layer_time_logarithmic());
+    CHECK(viewer.get_color_range(EViewType::LayerTime).get_type() == EColorRangeType::Linear);
 
     viewer.set_overhang_logarithmic(false);
     CHECK(viewer.get_color_range(EViewType::Overhang).get_type() == EColorRangeType::Linear);
