@@ -575,6 +575,11 @@ public:
 
     void split(ModelObjectPtrs*new_objects, bool remap_paint);
     void merge();
+    // Moves the volumes `volume_idxs` (ascending, valid) into a new object added to the model, with the object's settings,
+    // and returns it. The new object has a copy of each instance, so the volumes stay where they were, also in the
+    // assembly view, unless auto drop puts them on the bed. The copied volumes keep their IDs, so painted modifiers
+    // still find their hosts. The caller makes sure that both objects keep a model part.
+    ModelObject* split_volumes_to_new_object(const std::vector<size_t> &volume_idxs);
 
     // BBS: Boolean opts - Musang King
     bool make_boolean(ModelObject *cut_object, const std::string &boolean_opts);

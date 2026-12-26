@@ -3149,27 +3149,7 @@ bool ObjectList::del_subobject_from_object(const int obj_idx, const int idx, con
                 }
         object->delete_volume(idx);
 
-        if (object->volumes.size() == 1) {
-            const auto last_volume = object->volumes[0];
-            if (!last_volume->config.empty()) {
-                object->config.apply(last_volume->config);
-                last_volume->config.reset();
-
-                // update extruder color in ObjectList
-                wxDataViewItem obj_item = m_objects_model->GetItemById(obj_idx);
-                if (obj_item) {
-                    // BBS
-                    if (last_volume->config.has("extruder")) {
-                        int extruder_id = last_volume->config.opt_int("extruder");
-                        object->config.set("extruder", extruder_id);
-                    }
-                    wxString extruder = object->config.has("extruder") ? wxString::Format("%d", object->config.extruder()) : _devL("1");
-                    m_objects_model->SetExtruder(extruder, obj_item);
-                }
-                // add settings to the object, if it has them
-                add_settings_item(obj_item, &object->config.get());
-            }
-        }
+        move_last_volume_config_to_object(obj_idx);
         //BBS: notify partplate the modify
         notify_instance_updated(obj_idx);
     }
@@ -3190,6 +3170,24 @@ bool ObjectList::del_subobject_from_object(const int obj_idx, const int idx, con
     changed_object(obj_idx);
 
     return true;
+}
+
+void ObjectList::move_last_volume_config_to_object(const int obj_idx)
+{
+    ModelObject* object = (*m_objects)[obj_idx];
+    if (object->volumes.size() != 1 || object->volumes.front()->config.empty())
+        return;
+    object->config.apply(object->volumes.front()->config);
+    object->volumes.front()->config.reset();
+
+    // update extruder color in ObjectList
+    wxDataViewItem obj_item = m_objects_model->GetItemById(obj_idx);
+    if (obj_item) {
+        wxString extruder = object->config.has("extruder") ? wxString::Format("%d", object->config.extruder()) : _devL("1");
+        m_objects_model->SetExtruder(extruder, obj_item);
+    }
+    // add settings to the object, if it has them
+    add_settings_item(obj_item, &object->config.get());
 }
 
 void ObjectList::split()
@@ -3531,6 +3529,101 @@ void ObjectList::merge(bool to_multipart_object, const wxDataViewItemArray& item
 
         changed_object(obj_idx);
     }
+}
+
+bool ObjectList::get_volumes_to_split_to_new_object(int& obj_idx, std::vector<size_t>& vol_idxs)
+{
+    obj_idx = -1;
+    vol_idxs.clear();
+    if (has_selected_cut_object())
+        return false;
+
+    wxDataViewItemArray sels;
+    GetSelections(sels);
+    if (sels.IsEmpty())
+        return false;
+
+    // Only parts of one object may be selected.
+    for (const wxDataViewItem& item : sels) {
+        if (!(m_objects_model->GetItemType(item) & itVolume))
+            return false;
+        const int item_obj_idx = m_objects_model->GetObjectIdByItem(item);
+        if (item_obj_idx < 0 || item_obj_idx >= int(m_objects->size()) || (obj_idx >= 0 && item_obj_idx != obj_idx))
+            return false;
+        obj_idx = item_obj_idx;
+        const int vol_idx = m_objects_model->get_real_volume_index_in_3d(obj_idx, m_objects_model->GetVolumeIdByItem(item));
+        if (vol_idx < 0 || vol_idx >= int((*m_objects)[obj_idx]->volumes.size()))
+            return false;
+        vol_idxs.emplace_back(size_t(vol_idx));
+    }
+
+    const ModelObject* object = (*m_objects)[obj_idx];
+    std::vector<bool>  moved(object->volumes.size(), false);
+    for (const size_t vol_idx : vol_idxs)
+        moved[vol_idx] = true;
+
+    // A painted modifier goes with the part it is painted on, and cannot go without it.
+    for (size_t i = 0; i < object->volumes.size(); ++i) {
+        const ModelVolume* volume = object->volumes[i];
+        if (!volume->is_painted_modifier())
+            continue;
+        const ModelVolume* host = object->painted_modifier_host(*volume);
+        if (host == nullptr)
+            continue;
+        const size_t host_idx = std::find(object->volumes.begin(), object->volumes.end(), host) - object->volumes.begin();
+        if (moved[host_idx])
+            moved[i] = true;
+        else if (moved[i])
+            return false;
+    }
+
+    // Both the new object and the parts left behind need a model part.
+    bool moved_part = false;
+    bool kept_part  = false;
+    vol_idxs.clear();
+    for (size_t i = 0; i < object->volumes.size(); ++i) {
+        if (moved[i]) {
+            vol_idxs.emplace_back(i);
+            moved_part |= object->volumes[i]->is_model_part();
+        } else
+            kept_part |= object->volumes[i]->is_model_part();
+    }
+    return moved_part && kept_part;
+}
+
+bool ObjectList::can_split_to_new_object()
+{
+    int                 obj_idx;
+    std::vector<size_t> vol_idxs;
+    return get_volumes_to_split_to_new_object(obj_idx, vol_idxs);
+}
+
+void ObjectList::split_to_new_object()
+{
+    int                 obj_idx;
+    std::vector<size_t> vol_idxs;
+    if (!get_volumes_to_split_to_new_object(obj_idx, vol_idxs))
+        return;
+
+    wxBusyCursor wait;
+    Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Split to new object"));
+
+    ModelObject* source = (*m_objects)[obj_idx];
+    // A single part keeps its name, several share the name of a new object.
+    const ModelVolume* first_volume = source->volumes[vol_idxs.front()];
+    const std::string  name         = vol_idxs.size() == 1 && !first_volume->name.empty() ? first_volume->name : _u8L("New Object");
+    ModelObject*       new_object   = source->split_volumes_to_new_object(vol_idxs);
+    new_object->name                = name;
+
+    move_last_volume_config_to_object(obj_idx);
+    add_volumes_to_object_in_list(size_t(obj_idx));
+    changed_object(obj_idx);
+    //BBS: notify partplate the modify
+    notify_instance_updated(obj_idx);
+    update_info_items(size_t(obj_idx));
+
+    // Add the new object to the list and select it.
+    paste_objects_into_list({ m_objects->size() - 1 });
 }
 
 /*void ObjectList::merge_volumes()
