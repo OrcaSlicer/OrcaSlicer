@@ -1867,6 +1867,10 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posSlice);
         } else if (
                opt_key == "seam_position"
+            || opt_key == "seam_position_x"
+            || opt_key == "seam_position_y"
+            || opt_key == "seam_position_side"
+            || opt_key == "seam_position_align"
             || opt_key == "seam_slope_type"
             || opt_key == "seam_slope_conditional"
             || opt_key == "scarf_angle_threshold"
