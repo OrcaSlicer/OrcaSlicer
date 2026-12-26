@@ -661,43 +661,6 @@ const float bed3d_ax3s_default_stem_length = 25.0f;
 const float bed3d_ax3s_default_tip_radius = 2.5f * bed3d_ax3s_default_stem_radius;
 const float bed3d_ax3s_default_tip_length = 5.0f;
 
-static int load_key_values_from_json(const std::string &file, std::map<std::string, std::string>& key_values)
-{
-    json j;
-    CNumericLocalesSetter locales_setter;
-
-    BOOST_LOG_TRIVIAL(debug) << __FUNCTION__<< ": begin to parse "<<file;
-    try {
-        boost::nowide::ifstream ifs(file);
-        ifs >> j;
-        ifs.close();
-
-        //parse the json elements
-        for (auto it = j.begin(); it != j.end(); it++) {
-            if (boost::iequals(it.key(),BBL_JSON_KEY_MODEL_ID)) {
-                key_values.emplace(BBL_JSON_KEY_MODEL_ID, it.value());
-            }
-            else if (boost::iequals(it.key(), BBL_JSON_KEY_NAME)) {
-                key_values.emplace(BBL_JSON_KEY_NAME, it.value());
-            }
-        }
-    }
-    catch (const std::ifstream::failure &err)  {
-        BOOST_LOG_TRIVIAL(error) << __FUNCTION__<< ": parse "<<file<<" got a ifstream error, reason = " << err.what();
-        return -1;
-    }
-    catch(nlohmann::detail::parse_error &err) {
-        BOOST_LOG_TRIVIAL(error) << __FUNCTION__<< ": parse "<<file<<" got a nlohmann::detail::parse_error, reason = " << err.what();
-        return -2;
-    }
-    catch(std::exception &err) {
-        BOOST_LOG_TRIVIAL(error) << __FUNCTION__<< ": parse "<<file<<" got a generic exception, reason = " << err.what();
-        return -3;
-    }
-    BOOST_LOG_TRIVIAL(debug) << __FUNCTION__<< ": finished parse, key_values size "<<key_values.size();
-    return 0;
-}
-
 static std::set<std::string> gcodes_key_set =  {"filament_end_gcode", "filament_start_gcode", "change_filament_gcode", "layer_change_gcode", "machine_end_gcode", "machine_pause_gcode", "machine_start_gcode",
             "template_custom_gcode", "printing_by_object_gcode", "before_layer_change_gcode", "time_lapse_gcode", "wrapping_detection_gcode"};
 
@@ -1635,7 +1598,7 @@ int CLI::run(int argc, char **argv)
     std::map<size_t, bool> orients_requirement;
     std::vector<Preset*> project_presets;
     std::vector<NozzleVolumeType> current_nozzle_volume_type, new_nozzle_volume_type;
-    std::string new_printer_name, current_printer_name, new_process_name, current_process_name, current_printer_system_name, current_process_system_name, new_process_system_name, new_printer_system_name, printer_model_id, current_printer_model, printer_model, new_default_process_name;
+    std::string new_printer_name, current_printer_name, new_process_name, current_process_name, current_printer_system_name, current_process_system_name, new_process_system_name, new_printer_system_name, current_printer_model, printer_model, new_default_process_name;
     std::vector<std::string> upward_compatible_printers, new_print_compatible_printers, current_print_compatible_printers, current_different_settings;
     std::vector<std::string> current_filaments_name, current_filaments_system_name, current_inherits_group, new_extruder_variants, current_print_extruder_variants, new_printer_extruder_variants;
     DynamicPrintConfig load_process_config, load_machine_config;
@@ -2372,28 +2335,14 @@ int CLI::run(int argc, char **argv)
             }
             config.set("printer_settings_id", new_printer_name, true);
 
-            //get printer_model_id
             printer_model = config.option<ConfigOptionString>("printer_model", true)->value;
-            if (!printer_model.empty()) {
-                std::string printer_model_path = resources_dir() + "/profiles/BBL/machine_full/"+printer_model+".json";
-                if (boost::filesystem::exists(printer_model_path))
-                {
-                    std::map<std::string, std::string> key_values;
-
-                    load_key_values_from_json(printer_model_path, key_values);
-                    if (key_values.find("model_id") != key_values.end()) {
-                        printer_model_id = key_values["model_id"];
-                        BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(":%1%, load printer_model_id %2% from current printer model %3%")%__LINE__ %printer_model_id %printer_model;
-                    }
-                }
-            }
             //new_default_process_name
             if (config.option<ConfigOptionString>("default_print_profile"))
                 new_default_process_name = config.option<ConfigOptionString>("default_print_profile")->value;
 
             //printer_inherits = config.option<ConfigOptionString>("inherits", true)->value;
             load_machine_config = std::move(config);
-            BOOST_LOG_TRIVIAL(info) << boost::format("loaded machine config %1%, type %2%, name %3%, inherits %4%, printer_model_id %5%")%file %config_name %config_from % new_printer_system_name %printer_model_id;
+            BOOST_LOG_TRIVIAL(info) << boost::format("loaded machine config %1%, type %2%, name %3%, inherits %4%")%file %config_name %config_from % new_printer_system_name;
         }
         else if (config_type == "process") {
             if (!new_process_name.empty()) {
@@ -2629,21 +2578,7 @@ int CLI::run(int argc, char **argv)
                     {
                         config.set("printer_settings_id", config_name, true);
 
-                        //get printer_model_id
                         printer_model = config.option<ConfigOptionString>("printer_model", true)->value;
-                        if (!printer_model.empty()) {
-                            std::string printer_model_path = resources_dir() + "/profiles/BBL/machine_full/"+printer_model+".json";
-                            if (boost::filesystem::exists(printer_model_path))
-                            {
-                                std::map<std::string, std::string> key_values;
-
-                                load_key_values_from_json(printer_model_path, key_values);
-                                if (key_values.find("model_id") != key_values.end()) {
-                                    printer_model_id = key_values["model_id"];
-                                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(":%1%, load printer_model_id %2% from current printer model %3%")%__LINE__ %printer_model_id %printer_model;
-                                }
-                            }
-                        }
 
                         int orig_printable_width = 0, orig_printable_depth = 0, orig_printable_height = 0;
                         Pointfs orig_printable_area;
@@ -2712,21 +2647,7 @@ int CLI::run(int argc, char **argv)
                     upward_compatible_printers = config.option<ConfigOptionStrings>("upward_compatible_machine", true)->values;
                     config.set("printer_settings_id", config_name, true);
 
-                    //get printer_model_id
                     printer_model = config.option<ConfigOptionString>("printer_model", true)->value;
-                    if (!printer_model.empty()) {
-                        std::string printer_model_path = resources_dir() + "/profiles/BBL/machine_full/"+printer_model+".json";
-                        if (boost::filesystem::exists(printer_model_path))
-                        {
-                            std::map<std::string, std::string> key_values;
-
-                            load_key_values_from_json(printer_model_path, key_values);
-                            if (key_values.find("model_id") != key_values.end()) {
-                                printer_model_id = key_values["model_id"];
-                                BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(":%1%, load printer_model_id %2% from current printer model %3%")%__LINE__ %printer_model_id %printer_model;
-                            }
-                        }
-                    }
 
                     load_machine_config = std::move(config);
                 }
@@ -7527,6 +7448,19 @@ int CLI::run(int argc, char **argv)
         std::string nozzle_diameter_str;
         if (nozzle_diameter_option)
             nozzle_diameter_str = nozzle_diameter_option->serialize();
+        // The printer's model id, from its vendor profile as the GUI reads it.
+        std::string printer_model_id;
+        {
+            const std::string &printer_system_name = new_printer_name.empty() ? current_printer_system_name : new_printer_system_name;
+            const auto *printer_model_opt = m_print_config.option<ConfigOptionString>("printer_model");
+            if (!printer_system_name.empty() && printer_model_opt && !printer_model_opt->value.empty()) {
+                std::string error;
+                printer_model_id = ensure_system_preset_resolver().resolve_printer_model_id(
+                    printer_system_name, printer_model_opt->value, config_substitution_rule, error);
+                if (printer_model_id.empty())
+                    BOOST_LOG_TRIVIAL(warning) << "No model id for printer model " << printer_model_opt->value << ": " << error;
+            }
+        }
 #ifdef SLIC3R_GUI
         // A Bambu printer reads slice_info.config and knows only its own catalog ids. The GUI
         // gates the same translation on PresetBundle::is_bbl_vendor(); the CLI has no

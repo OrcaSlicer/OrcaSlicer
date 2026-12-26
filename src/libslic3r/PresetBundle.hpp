@@ -300,6 +300,11 @@ public:
     bool resolve_system_preset(DynamicPrintConfig &config, Preset::Type type, const std::string &name,
                                ForwardCompatibilitySubstitutionRule compatibility_rule, std::string &error);
 
+    // The model id of the printer model `printer_model`, as listed by the vendor that owns the system
+    // printer preset `printer_system_name`. The GUI reads it from the same list. Empty when not found.
+    std::string resolve_printer_model_id(const std::string &printer_system_name, const std::string &printer_model,
+                                         ForwardCompatibilitySubstitutionRule compatibility_rule, std::string &error);
+
     // Load selections (current print, current filaments, current printer) from config.ini
     // This is done just once on application start up.
     //BBS: change it to public
@@ -958,6 +963,12 @@ private:
                                            const std::string &vendor_id,
                                            ForwardCompatibilitySubstitutionRule compatibility_rule,
                                            std::string &error, bool allow_cache = false);
+
+    // The vendor tree that lists the system preset `name`, read from data_dir()/system
+    // when installed there and from the bundled profiles otherwise. Sets vendor_id.
+    const PresetBundle *load_system_vendor(const std::string &name, Preset::Type type,
+                                           ForwardCompatibilitySubstitutionRule compatibility_rule,
+                                           std::string &vendor_id, std::string &error);
 
     // Orca: validation only - flag any printer with two or more compatible
     // filament presets sharing one filament_id (ambiguous AMS subtype match).

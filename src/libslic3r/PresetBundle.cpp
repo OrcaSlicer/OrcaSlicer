@@ -965,13 +965,14 @@ bool PresetBundle::resolve_preset_config_type(DynamicPrintConfig &config, Preset
     return true;
 }
 
-bool PresetBundle::resolve_system_preset(DynamicPrintConfig &config, Preset::Type type, const std::string &name,
-                                         ForwardCompatibilitySubstitutionRule compatibility_rule, std::string &error)
+const PresetBundle *PresetBundle::load_system_vendor(const std::string &name, Preset::Type type,
+                                                     ForwardCompatibilitySubstitutionRule compatibility_rule,
+                                                     std::string &vendor_id, std::string &error)
 {
-    const std::string vendor_id = find_preset_vendor(name, type);
+    vendor_id = find_preset_vendor(name, type);
     if (vendor_id.empty()) {
         error = "No vendor lists the preset";
-        return false;
+        return nullptr;
     }
     // Release builds ship a vendor as its preset cache alone, without the profile JSONs.
     auto installed = [&vendor_id](const fs::path &root) {
@@ -982,8 +983,15 @@ bool PresetBundle::resolve_system_preset(DynamicPrintConfig &config, Preset::Typ
         root_dir = fs::path(resources_dir()) / PRESET_PROFILES_DIR;
     const bool cache_only = !fs::is_regular_file(root_dir / (vendor_id + ".json"));
 
+    return load_source_vendor(root_dir, vendor_id, compatibility_rule, error, cache_only);
+}
+
+bool PresetBundle::resolve_system_preset(DynamicPrintConfig &config, Preset::Type type, const std::string &name,
+                                         ForwardCompatibilitySubstitutionRule compatibility_rule, std::string &error)
+{
     try {
-        const PresetBundle *vendor = load_source_vendor(root_dir, vendor_id, compatibility_rule, error, cache_only);
+        std::string vendor_id;
+        const PresetBundle *vendor = load_system_vendor(name, type, compatibility_rule, vendor_id, error);
         if (vendor == nullptr)
             return false;
         const PresetCollection &collection = type == Preset::TYPE_PRINTER ? vendor->printers :
@@ -1000,6 +1008,28 @@ bool PresetBundle::resolve_system_preset(DynamicPrintConfig &config, Preset::Typ
     }
     error.clear();
     return true;
+}
+
+std::string PresetBundle::resolve_printer_model_id(const std::string &printer_system_name, const std::string &printer_model,
+                                                   ForwardCompatibilitySubstitutionRule compatibility_rule, std::string &error)
+{
+    try {
+        std::string vendor_id;
+        const PresetBundle *vendor = load_system_vendor(printer_system_name, Preset::TYPE_PRINTER, compatibility_rule, vendor_id, error);
+        if (vendor == nullptr)
+            return {};
+        if (const auto it = vendor->vendors.find(vendor_id); it != vendor->vendors.end()) {
+            for (const VendorProfile::PrinterModel &model : it->second.models)
+                if (model.name == printer_model) {
+                    error.clear();
+                    return model.model_id;
+                }
+        }
+        error = "The vendor does not list the printer model";
+    } catch (const std::exception &ex) {
+        error = ex.what();
+    }
+    return {};
 }
 
 PresetBundle::PresetBundle(const PresetBundle &rhs)

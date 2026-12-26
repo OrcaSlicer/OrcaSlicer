@@ -7730,7 +7730,7 @@ void write_acme_printer_vendor(const fs::path &root, double dist_to_rod)
         << R"({"name":"fdm_acme_common","sub_path":"machine/base.json"},)"
         << R"({"name":"Acme Printer","sub_path":"machine/nested/printer.json"}]})";
     std::ofstream((machine_dir / "model.json").string())
-        << R"({"type":"machine_model","name":"Acme One","nozzle_diameter":"0.4"})";
+        << R"({"type":"machine_model","name":"Acme One","model_id":"acme-one","nozzle_diameter":"0.4"})";
     std::ofstream((machine_dir / "base.json").string())
         << R"({"type":"machine","name":"fdm_acme_common","from":"system","instantiation":"false",)"
         << R"("extruder_clearance_dist_to_rod":")" << dist_to_rod << R"("})";
@@ -8990,6 +8990,51 @@ TEST_CASE("A system preset no vendor lists is not resolved", "[Preset][Bundle]")
     std::string        error;
     CHECK_FALSE(bundle.resolve_system_preset(config, Preset::TYPE_PRINTER, "Unknown Printer",
                                              ForwardCompatibilitySubstitutionRule::EnableSilent, error));
+    CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("A printer model id resolves from the vendor of the system printer preset", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    ScopedDataDir      data(temp_dir.path() / "data");
+    ScopedResourcesDir resources(temp_dir.path() / "resources");
+    const fs::path     profiles = temp_dir.path() / "resources" / "profiles";
+    write_acme_printer_vendor(profiles, 33.);
+
+    // From the profile JSONs, or from a vendor shipped as its preset cache alone.
+    const bool cache_only = GENERATE(false, true);
+    CAPTURE(cache_only);
+    if (cache_only) {
+        PresetBundle writer;
+        writer.set_generate_vendor_caches(true);
+        writer.load_vendor_configs_from_json(profiles.string(), "Acme", PresetBundle::LoadSystem,
+                                             ForwardCompatibilitySubstitutionRule::EnableSilent);
+        REQUIRE(fs::exists(profiles / "Acme.opc"));
+        fs::remove(profiles / "Acme.json");
+        fs::remove_all(profiles / "Acme");
+    }
+
+    PresetBundle bundle;
+    std::string  error;
+    CHECK(bundle.resolve_printer_model_id("Acme Printer", "Acme One", ForwardCompatibilitySubstitutionRule::EnableSilent, error) ==
+          "acme-one");
+    CHECK(error.empty());
+}
+
+TEST_CASE("A printer model id is empty when no vendor lists the preset or the model", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    ScopedDataDir      data(temp_dir.path() / "data");
+    ScopedResourcesDir resources(temp_dir.path() / "resources");
+    write_acme_printer_vendor(temp_dir.path() / "resources" / "profiles", 33.);
+
+    PresetBundle bundle;
+    std::string  error;
+    CHECK(bundle.resolve_printer_model_id("Unknown Printer", "Acme One", ForwardCompatibilitySubstitutionRule::EnableSilent, error).empty());
+    CHECK_FALSE(error.empty());
+
+    error.clear();
+    CHECK(bundle.resolve_printer_model_id("Acme Printer", "Unknown Model", ForwardCompatibilitySubstitutionRule::EnableSilent, error).empty());
     CHECK_FALSE(error.empty());
 }
 
