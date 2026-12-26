@@ -3861,6 +3861,221 @@ bool PresetCollection::delete_preset(const std::string& name, bool force)
     return true;
 }
 
+// Store `name` as the preset's own name in the "*_settings_id" option of its type.
+static void set_preset_settings_id(Preset::Type type, DynamicPrintConfig &config, const std::string &name)
+{
+    if (type == Preset::TYPE_PRINT)
+        config.option<ConfigOptionString>("print_settings_id", true)->value = name;
+    else if (type == Preset::TYPE_FILAMENT) {
+        ConfigOptionStrings *opt = config.option<ConfigOptionStrings>("filament_settings_id", true);
+        if (opt->values.empty())
+            opt->values.emplace_back();
+        opt->values[0] = name;
+    } else if (type == Preset::TYPE_PRINTER)
+        config.option<ConfigOptionString>("printer_settings_id", true)->value = name;
+}
+
+// Replace `old_name` by `new_name` in the string or string list option `key`. Returns true if anything changed.
+static bool rename_in_option(DynamicPrintConfig &config, const std::string &key, const std::string &old_name, const std::string &new_name)
+{
+    ConfigOption *opt = config.option(key);
+    if (opt == nullptr)
+        return false;
+    bool changed = false;
+    if (auto *list = dynamic_cast<ConfigOptionStrings*>(opt)) {
+        for (std::string &value : list->values)
+            if (value == old_name) {
+                value   = new_name;
+                changed = true;
+            }
+    } else if (auto *single = dynamic_cast<ConfigOptionString*>(opt)) {
+        if (single->value == old_name) {
+            single->value = new_name;
+            changed       = true;
+        }
+    }
+    return changed;
+}
+
+bool PresetCollection::save_with_parent(Preset &preset)
+{
+    Preset *parent = preset.inherits().empty() ? nullptr : this->find_preset2(preset.inherits(), true);
+    return preset.save(parent != nullptr ? &parent->config : nullptr);
+}
+
+bool PresetCollection::rename_preset(const std::string &old_name, const std::string &new_name)
+{
+    if (new_name.empty() || old_name == new_name)
+        return false;
+
+    lock();
+    auto it = this->find_preset_internal(old_name);
+    if (it == m_presets.end() || it->name != old_name || !it->is_user()) {
+        unlock();
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": " << old_name << " is not a user preset, not renamed";
+        return false;
+    }
+    auto it_taken = this->find_preset_internal(new_name);
+    if (it_taken != m_presets.end() && it_taken->name == new_name) {
+        unlock();
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": " << new_name << " already exists, " << old_name << " not renamed";
+        return false;
+    }
+    const Preset old_preset = *it;
+    unlock();
+
+    Preset renamed = old_preset;
+    renamed.name   = new_name;
+    renamed.file   = this->path_for_preset(renamed);
+    set_preset_settings_id(m_type, renamed.config, new_name);
+
+    // A name differing only in case resolves to the same file on a case-insensitive file system. That file is the
+    // preset's own: it is moved so the file name takes the new case, and the preset keeps its cloud profile, as
+    // removing the old file would remove the new one.
+    const fs::path old_json(old_preset.file);
+    const fs::path new_json(renamed.file);
+    boost::system::error_code ec;
+    const bool same_file = fs::exists(old_json, ec) && fs::exists(new_json, ec) && fs::equivalent(old_json, new_json, ec);
+    if (!same_file && fs::exists(new_json, ec)) {
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": " << renamed.file << " already exists, " << old_name << " not renamed";
+        return false;
+    }
+
+    if (same_file) {
+        InstanceLock instance_lock(user_presets_lock_path());
+        fs::path old_info = old_json;
+        fs::path new_info = new_json;
+        old_info.replace_extension(".info");
+        new_info.replace_extension(".info");
+        fs::rename(old_json, new_json, ec);
+        if (!ec && fs::exists(old_info, ec))
+            fs::rename(old_info, new_info, ec);
+        if (ec)
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": can not change the case of " << old_preset.file << ": " << ec.message();
+        renamed.sync_info = renamed.setting_id.empty() ? "create" : "update";
+    } else {
+        // The renamed preset is uploaded as a new cloud profile, the old one is deleted with the old file.
+        renamed.setting_id.clear();
+        renamed.sync_info = "create";
+    }
+
+    if (!this->save_with_parent(renamed)) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": can not write " << renamed.file << ", " << old_name << " not renamed";
+        return false;
+    }
+    if (!same_file) {
+        Preset old_files = old_preset;
+        old_files.remove_files();
+    }
+
+    lock();
+    it = this->find_preset_internal(old_name);
+    if (it == m_presets.end() || it->name != old_name) {
+        // The background sync removed the preset meanwhile; keep the renamed copy written above.
+        unlock();
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": " << old_name << " disappeared while it was renamed";
+        return false;
+    }
+    const bool had_alias = !it->alias.empty();
+    if (had_alias) {
+        auto alias_it = m_map_alias_to_profile_name.find(it->alias);
+        if (alias_it != m_map_alias_to_profile_name.end()) {
+            std::vector<std::string> &names = alias_it->second;
+            names.erase(std::remove(names.begin(), names.end(), old_name), names.end());
+            if (names.empty())
+                m_map_alias_to_profile_name.erase(alias_it);
+        }
+        set_printer_hold_alias(it->alias, *it, true);
+        renamed.alias.clear();
+    }
+
+    const size_t old_idx      = it - m_presets.begin();
+    const bool   was_selected = m_idx_selected == old_idx;
+    m_presets.erase(it);
+    auto          inserted = m_presets.insert(this->find_preset_internal(new_name), std::move(renamed));
+    const size_t  new_idx  = inserted - m_presets.begin();
+    if (had_alias)
+        set_custom_preset_alias(*inserted);
+
+    if (was_selected) {
+        m_idx_selected = new_idx;
+        // The edited copy keeps the unsaved changes; only its identity follows the rename.
+        m_edited_preset.name       = new_name;
+        m_edited_preset.file       = inserted->file;
+        m_edited_preset.alias      = inserted->alias;
+        m_edited_preset.setting_id = inserted->setting_id;
+        m_edited_preset.sync_info  = inserted->sync_info;
+        set_preset_settings_id(m_type, m_edited_preset.config, new_name);
+    } else if (m_idx_selected != size_t(-1)) {
+        if (m_idx_selected > old_idx)
+            --m_idx_selected;
+        if (m_idx_selected >= new_idx)
+            ++m_idx_selected;
+    }
+    if (m_saved_preset.name == old_name) {
+        m_saved_preset.name = new_name;
+        m_saved_preset.file = inserted->file;
+        set_preset_settings_id(m_type, m_saved_preset.config, new_name);
+    }
+
+    // The presets inheriting from the renamed one name it as their parent.
+    std::vector<Preset*> children;
+    for (Preset &preset : m_presets)
+        if (!preset.is_system && !preset.is_default && !preset.is_from_bundle() && preset.inherits() == old_name) {
+            preset.inherits() = new_name;
+            if (!preset.setting_id.empty())
+                preset.sync_info = "update";
+            if (m_edited_preset.name == preset.name)
+                m_edited_preset.inherits() = new_name;
+            if (m_saved_preset.name == preset.name)
+                m_saved_preset.inherits() = new_name;
+            children.push_back(&preset);
+        }
+    unlock();
+
+    for (Preset *child : children)
+        if (!this->save_with_parent(*child))
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": can not write " << child->file << " after renaming its parent to " << new_name;
+
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": renamed " << Preset::get_type_string(m_type) << " preset " << old_name << " to " << new_name
+                            << ", " << children.size() << " inheriting presets updated";
+    return true;
+}
+
+size_t PresetCollection::rename_preset_references(const std::string &key, const std::string &old_name, const std::string &new_name)
+{
+    if (old_name == new_name)
+        return 0;
+
+    std::vector<Preset*> changed;
+    lock();
+    for (Preset &preset : m_presets) {
+        if (preset.is_system || preset.is_default || preset.is_from_bundle() || !preset.config.has(key))
+            continue;
+        const bool holds_alias = key == "compatible_printers" && !preset.alias.empty();
+        if (holds_alias)
+            set_printer_hold_alias(preset.alias, preset, true);
+        const bool renamed = rename_in_option(preset.config, key, old_name, new_name);
+        if (holds_alias)
+            set_printer_hold_alias(preset.alias, preset);
+        if (!renamed)
+            continue;
+        if (!preset.setting_id.empty())
+            preset.sync_info = "update";
+        if (m_edited_preset.name == preset.name)
+            rename_in_option(m_edited_preset.config, key, old_name, new_name);
+        if (m_saved_preset.name == preset.name)
+            rename_in_option(m_saved_preset.config, key, old_name, new_name);
+        changed.push_back(&preset);
+    }
+    unlock();
+
+    for (Preset *preset : changed)
+        if (!this->save_with_parent(*preset))
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": can not write " << preset->file << " after renaming " << old_name << " to " << new_name;
+    return changed.size();
+}
+
 void PresetCollection::check_and_fix_syncinfo(Preset& preset, const std::string& user_id)
 {
     // user id can't be empty
@@ -5261,6 +5476,22 @@ bool PhysicalPrinterCollection::delete_preset_from_printers( const std::string& 
 
     unselect_printer();
     return true;
+}
+
+void PhysicalPrinterCollection::rename_preset_in_printers(const std::string &old_name, const std::string &new_name)
+{
+    for (size_t idx = 0; idx < m_printers.size(); ++idx) {
+        PhysicalPrinter &printer = m_printers[idx];
+        if (!printer.delete_preset(old_name))
+            continue;
+        printer.add_preset(new_name);
+        printer.update_preset_names_in_config();
+        // Saved in place: save_printer() would also select the printer.
+        if (!printer.file.empty())
+            printer.save(nullptr);
+        if (idx == m_idx_selected && m_selected_preset == old_name)
+            m_selected_preset = new_name;
+    }
 }
 
 // Get list of printers which have more than one preset and "preset_names" preset is one of them

@@ -497,6 +497,9 @@ public:
     // a dialog. `inherited_by` gets the presets that inherit from it when it is a base preset, whatever
     // blocks it first.
     static DeleteBlock can_delete_preset(const PresetCollection& presets, const Preset& preset, std::vector<std::string>* inherited_by = nullptr);
+    // Renames the selected user preset to `new_name`, keeping it selected with its unsaved changes; the presets,
+    // physical printers and remembered selections naming it follow. Returns true if the preset was renamed.
+    bool        rename_preset(const std::string &new_name);
 	void		toggle_show_hide_incompatible();
 	void		update_show_hide_incompatible_button();
 	void		update_ui_from_settings();

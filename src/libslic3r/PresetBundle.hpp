@@ -727,6 +727,14 @@ public:
     // Unselected option would be reverted to the beginning values
     //BBS: add project embedded preset logic
     void                        save_changes_for_preset(const std::string& new_name, Preset::Type type, const std::vector<std::string>& unselected_options, bool save_to_project = false);
+    // Rename the user print, filament or printer preset `old_name` to `new_name` (PresetCollection::rename_preset)
+    // and follow the rename wherever another preset names it: compatible_printers and the physical printers for a
+    // printer, compatible_prints and the printers' default_print_profile for a process, the selected filaments and
+    // the printers' default_filament_profile for a filament. Returns false, with nothing changed, if the
+    // collection refused the rename.
+    bool                        rename_preset(Preset::Type type, const std::string &old_name, const std::string &new_name);
+    // Follow a rename made by rename_preset() in the selections `config` remembers for each printer.
+    static void                 rename_preset_in_app_config(AppConfig &config, Preset::Type type, const std::string &old_name, const std::string &new_name);
 
     std::pair<PresetsConfigSubstitutions, std::string> load_system_models_from_json(ForwardCompatibilitySubstitutionRule compatibility_rule);
     std::pair<PresetsConfigSubstitutions, std::string> load_system_filaments_json(ForwardCompatibilitySubstitutionRule compatibility_rule);

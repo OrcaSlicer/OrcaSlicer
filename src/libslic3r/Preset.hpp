@@ -735,6 +735,18 @@ public:
     // When force=true, bypasses the can_overwrite() check (used for bundle preset cleanup).
     bool            delete_preset(const std::string& name, bool force = false);
 
+    // Rename the user preset `old_name` to `new_name`. The preset is written under the new name and its old file
+    // removed; a preset synced to the cloud leaves its old .info behind marked for deletion and is synced as a new
+    // profile, as saving it under a new name and deleting the old one would. The presets inheriting from it are
+    // pointed at the new name and saved. The selection and the unsaved changes of a selected preset are kept.
+    // Returns false, with nothing changed, when `old_name` is not a user preset, `new_name` is already taken or
+    // the preset can not be written.
+    bool            rename_preset(const std::string &old_name, const std::string &new_name);
+    // Replace `old_name` by `new_name` in the option `key` (a string or a list of strings, such as
+    // compatible_printers) of every preset that is neither a system, default nor bundle preset, saving the ones
+    // that changed. The edited copy of the selected preset follows. Returns how many presets changed.
+    size_t          rename_preset_references(const std::string &key, const std::string &old_name, const std::string &new_name);
+
     // Verify and correct the sync metadata for the preset to ensure proper cloud synchronization.
     void check_and_fix_syncinfo(Preset& preset, const std::string& user_id);
 
@@ -975,6 +987,9 @@ protected:
 
 private:
     static BeforeSaveFn s_before_save_fn;
+
+    // Write `preset` to its file as the difference against its parent, or whole when it has none.
+    bool            save_with_parent(Preset &preset);
 
     // A preset file and its .info as read from disk, std::nullopt for one that is missing.
     struct PresetFilesOnDisk
@@ -1282,6 +1297,8 @@ public:
     // If there is last preset for the printer and first_check== false, then delete this printer
     // returns true if all presets were deleted successfully.
     bool            delete_preset_from_printers(const std::string& preset_name);
+    // Replace the printer preset `old_name` by `new_name` in every physical printer using it, saving those.
+    void            rename_preset_in_printers(const std::string &old_name, const std::string &new_name);
 
     // Get list of printers which have more than one preset and "preset_names" preset is one of them
     std::vector<std::string> get_printers_with_preset( const std::string &preset_name);

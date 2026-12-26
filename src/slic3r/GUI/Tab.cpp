@@ -8922,8 +8922,10 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         detach = dlg.get_detach_value(m_type);
     }
 
+    // Set when the preset is renamed first: the sync state the rename gave it, which the save below keeps.
+    std::optional<std::string> renamed_sync_info;
     if (name.empty()) {
-        SavePresetDialog dlg(m_parent, m_type, m_mode, detach ? _u8L("Detached") : "");
+        SavePresetDialog dlg(m_parent, m_type, m_mode, detach ? _u8L("Detached") : "", true);
         if (!m_just_edit) {
             if (dlg.ShowModal() != wxID_OK)
                 return false;
@@ -8932,6 +8934,15 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         //BBS: add project embedded preset relate logic
         save_to_project = dlg.get_save_to_project_selection(m_type);
         detach          = dlg.get_detach_value(m_type);
+        if (dlg.get_rename_value(m_type)) {
+            if (!rename_preset(name))
+                return false;
+            // Without unsaved changes the rename is all there is to do.
+            if (!m_presets->current_is_dirty())
+                return true;
+            if (const Preset *renamed = m_presets->find_preset(name, false))
+                renamed_sync_info = renamed->sync_info;
+        }
     }
 
     //BBS record current preset name
@@ -8968,7 +8979,10 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     }
 
     // set sync_info for sync service
-    if (exist_preset) {
+    if (renamed_sync_info && !renamed_sync_info->empty()) {
+        // A renamed preset is synced as the rename left it: a new cloud profile, or an update of its own.
+        new_preset->sync_info = *renamed_sync_info;
+    } else if (exist_preset) {
         new_preset->sync_info = "update";
         BOOST_LOG_TRIVIAL(info) << "sync_preset: update preset = " << new_preset->name;
     }
@@ -9183,6 +9197,70 @@ void Tab::delete_preset(Ops::Prompts prompts)
     this->select_preset("", true);
 
     BOOST_LOG_TRIVIAL(info) << boost::format("delete preset finished");
+}
+
+bool Tab::rename_preset(const std::string &new_name)
+{
+    const Preset &selected = m_presets->get_selected_preset();
+    if (!selected.is_user() || (m_presets_choice && m_presets_choice->is_selected_physical_printer()))
+        return false;
+
+    wxString info_line;
+    if (check_preset_rename(*m_presets, new_name, info_line) == PresetNameStatus::Invalid) {
+        BOOST_LOG_TRIVIAL(warning) << "rename preset " << selected.name << " to " << new_name << " refused: " << into_u8(info_line);
+        return false;
+    }
+
+    // A copy: the preset moves in the list when it is renamed.
+    const Preset      old_preset = selected;
+    const std::string old_name   = old_preset.name;
+    BOOST_LOG_TRIVIAL(info) << boost::format("rename preset %1% to %2%, setting_id %3%, type %4%") % old_name % new_name %
+                                   old_preset.setting_id % Preset::get_type_string(m_type);
+    if (!m_preset_bundle->rename_preset(m_type, old_name, new_name)) {
+        MessageDialog(parent(), format_wxstr(_L("The preset \"%1%\" could not be renamed to \"%2%\"."), old_name, new_name),
+                      _L("Rename Preset"), wxOK | wxICON_ERROR)
+            .ShowModal();
+        return false;
+    }
+
+    if (Preset *renamed = m_presets->find_preset(new_name, false, true)) {
+        // Unless only the case of the name changed, the renamed preset is synced as a new cloud profile, as a
+        // copy saved under the new name would be, and the old profile is deleted.
+        if (renamed->setting_id.empty() && !old_preset.setting_id.empty())
+            wxGetApp().delete_preset_from_cloud(old_preset);
+        if (renamed->user_id.empty() && wxGetApp().is_user_login() && wxGetApp().getAgent() != nullptr) {
+            renamed->user_id = wxGetApp().getAgent()->get_user_id();
+            renamed->save_info();
+        }
+    }
+
+    PresetBundle::rename_preset_in_app_config(*wxGetApp().app_config, m_type, old_name, new_name);
+    m_preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
+    update_tab_ui();
+    on_presets_changed();
+    // Updates the filament combos of the plater and stores the selections under the new name.
+    wxGetApp().plater()->sidebar().update_presets_from_to(m_type, old_name, new_name);
+
+    // The other tabs may show a compatible_printers / compatible_prints list or default profile that named the
+    // preset, in their edited preset too.
+    for (Preset::Type type : {Preset::TYPE_PRINTER, Preset::TYPE_PRINT, Preset::TYPE_FILAMENT}) {
+        if (type == m_type)
+            continue;
+        Tab *tab = wxGetApp().get_tab(type);
+        if (tab == nullptr || !tab->completed())
+            continue;
+        tab->reload_config();
+        tab->update_tab_ui();
+    }
+    update_changed_ui();
+
+    DiffPresetDialog* diff_dialog = DiffPresetDialog::if_built();
+    if (diff_dialog != nullptr && diff_dialog->IsShown())
+        diff_dialog->update_presets(m_type);
+
+    // A saved project names its presets; it is saved again under the new name.
+    wxGetApp().plater()->update_project_dirty_from_presets();
+    return true;
 }
 
 void Tab::toggle_show_hide_incompatible()
