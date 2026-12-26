@@ -80,6 +80,8 @@ private:
     ScalableBitmap arrow_bitmap;
 
     bool pressedDown = false;
+    bool dragging_scrollbar = false;
+    int  scrollbar_grab_offset = 0;
     boost::posix_time::ptime dismissTime;
     wxPoint                  offset; // x not used
     wxPoint                  dragStart;
@@ -148,6 +150,7 @@ private:
 
     int selectedItem();
     std::pair<int, int> actionColumn() const;
+    wxRect scrollbar_rect() const;
 
     friend class ComboBox;
     void messureSize();
