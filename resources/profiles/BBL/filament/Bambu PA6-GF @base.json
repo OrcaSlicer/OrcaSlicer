@@ -47,5 +47,8 @@
     ],
     "temperature_vitrification": [
         "180"
+    ],
+    "fins_extrude_safe_temp": [
+        "182"
     ]
 }

@@ -44,5 +44,8 @@
     ],
     "temperature_vitrification": [
         "90"
+    ],
+    "fins_extrude_safe_temp": [
+        "100"
     ]
 }

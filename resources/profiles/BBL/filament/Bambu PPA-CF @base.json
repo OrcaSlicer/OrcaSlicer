@@ -11,5 +11,8 @@
     ],
     "impact_strength_z": [
         "4.3"
+    ],
+    "fins_extrude_safe_temp": [
+        "227"
     ]
 }
