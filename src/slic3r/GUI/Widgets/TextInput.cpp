@@ -361,6 +361,8 @@ void TextInput::messureSize()
         dc.SetFont(Label::Body_12);
     labelSize = dc.GetTextExtent(wxWindow::GetLabel());
     wxSize textSize = text_ctrl->GetSize();
+    if (!text_ctrl->IsShown())
+        textSize.y = dc.GetCharHeight();
 
     if (!static_tips.empty()) {
         static_tips_size = dc.GetTextExtent(static_tips);
