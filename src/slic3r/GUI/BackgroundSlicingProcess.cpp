@@ -754,8 +754,13 @@ Print::ApplyStatus BackgroundSlicingProcess::apply(const Model& model, const Dyn
     // TODO: add partplate config
     DynamicPrintConfig new_config = config;
     new_config.apply(*m_current_plate->config());
-    if (m_print == m_fff_print)
-        m_fff_print->set_machine(Machine::from_bambu_flag(GUI::wxGetApp().preset_bundle->is_bbl_vendor()));
+// ORCA: Apply install-wide overrides before slicing. These win over presets
+// and anything a loaded .3mf carries.
+if (m_print->technology() == ptFFF) {
+    GUI::wxGetApp().app_config->apply_print_config_overrides(new_config);
+    m_fff_print->set_machine(Machine::from_bambu_flag(GUI::wxGetApp().preset_bundle->is_bbl_vendor()));
+}
+
     Print::ApplyStatus invalidated = m_print->apply(model, new_config);
 
     // Orca: prevent resetting under gcode viewer mode
