@@ -350,7 +350,7 @@
 	"wrapping_detection_layers": "20",
 	"wrapping_exclude_area": [],
 	"z_hop": [
-		"0.25"
+		"0"
 	],
 	"z_hop_types": [
 		"Normal Lift"

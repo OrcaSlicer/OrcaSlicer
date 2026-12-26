@@ -51,6 +51,10 @@
 			"sub_path": "process/0.16mm Optimal @FlyingBear Reborn3.json"
 		},
 		{
+			"name": "0.20mm Normal @FlyingBear Reborn2 0.4",
+			"sub_path": "process/Reborn2/0.20mm Normal @FlyingBear Reborn2 0.4.json"
+		},
+		{
 			"name": "0.20mm Standard @FlyingBear Reborn3",
 			"sub_path": "process/0.20mm Standard @FlyingBear Reborn3.json"
 		},

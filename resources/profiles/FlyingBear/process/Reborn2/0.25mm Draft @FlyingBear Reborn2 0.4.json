@@ -169,7 +169,7 @@
 	],
 	"inner_wall_line_width": "0",
 	"inner_wall_speed": [
-		"120"
+		"80"
 	],
 	"interface_shells": "0",
 	"interlocking_beam": "0",
@@ -192,7 +192,7 @@
 	"internal_solid_infill_line_width": "0",
 	"internal_solid_infill_pattern": "monotonicline",
 	"internal_solid_infill_speed": [
-		"120"
+		"80"
 	],
 	"ironing_angle": "0",
 	"ironing_angle_fixed": "0",
@@ -200,7 +200,7 @@
 	"ironing_flow": "5%",
 	"ironing_inset": "0.25",
 	"ironing_pattern": "rectilinear",
-	"ironing_spacing": "0.25",
+	"ironing_spacing": "0.2",
 	"ironing_speed": "40",
 	"ironing_type": "no ironing",
 	"is_infill_first": "0",
@@ -315,7 +315,7 @@
 	"skin_infill_density": "25%",
 	"skin_infill_depth": "2",
 	"skin_infill_line_width": "100%",
-	"skirt_distance": "0.25",
+	"skirt_distance": "0.125",
 	"skirt_height": "1",
 	"skirt_loops": "1",
 	"skirt_speed": "40",
@@ -366,7 +366,7 @@
 	"sparse_infill_rotate_template": "",
 	"sparse_infill_smooth_factor": "0%",
 	"sparse_infill_speed": [
-		"120"
+		"80"
 	],
 	"spiral_finishing_flow_ratio": "0",
 	"spiral_mode": "0",
@@ -425,7 +425,7 @@
 	"top_shell_layers": "4",
 	"top_shell_thickness": "0",
 	"top_solid_infill_flow_ratio": [
-		"1"
+		"0.98"
 	],
 	"top_surface_acceleration": [
 		"1500"
@@ -476,7 +476,7 @@
 	"wall_loops": "2",
 	"wall_maximum_deviation": "0.025",
 	"wall_maximum_resolution": "0.5",
-	"wall_sequence": "outer wall/inner wall",
+	"wall_sequence": "inner wall/outer wall",
 	"wall_transition_angle": "30",
 	"wall_transition_filter_deviation": "30%",
 	"wall_transition_length": "100%",
