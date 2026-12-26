@@ -1376,7 +1376,7 @@ void AMSLib::render_lite_lib(wxDC& dc)
         dc.SetPen(wxPen(m_info.material_colour, 4, wxPENSTYLE_SOLID));
     }
 
-    if (m_can_index == 0 || m_can_index == 3) {
+    if (m_lite_top_row) {
         dc.DrawLine(size.x / 2, size.y / 2, size.x / 2, size.y);
     }
     else {
@@ -3254,8 +3254,8 @@ void AmsItem::create(wxWindow *parent)
             const PresetBundle* bundle = wxGetApp().preset_bundle;
             if (bundle && bundle->printers.get_edited_preset().config.opt_string("printer_model") == "Snapmaker U1")
                 m_lite_can_order = { { 0, 2, 1, 3 } };
-            for (int idx : m_lite_can_order)
-                AddLiteCan(m_info.cans[idx], idx, sizer_can_extra);
+            for (size_t pos = 0; pos < m_lite_can_order.size(); ++pos)
+                AddLiteCan(m_info.cans[m_lite_can_order[pos]], m_lite_can_order[pos], pos < 2, sizer_can_extra);
             m_can_count = GENERIC_AMS_SLOT_NUM;
         }
 
@@ -3367,7 +3367,7 @@ void AmsItem::AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* size
     //m_can_road_list[caninfo.can_id] = m_panel_road;
 }
 
-void AmsItem::AddLiteCan(Caninfo caninfo, int canindex, wxGridSizer* sizer)
+void AmsItem::AddLiteCan(Caninfo caninfo, int canindex, bool top_row, wxGridSizer* sizer)
 {
     auto        amscan = new wxWindow(this, wxID_ANY);
     /*amscan->SetSize(wxSize(FromDIP(49), FromDIP(72)));
@@ -3409,27 +3409,14 @@ void AmsItem::AddLiteCan(Caninfo caninfo, int canindex, wxGridSizer* sizer)
     m_panel_lib->m_slot_id = caninfo.can_id;
     m_panel_lib->m_info.can_id = caninfo.can_id;
     m_panel_lib->m_can_index = canindex;
+    m_panel_lib->m_lite_top_row = top_row;
 
     //auto m_panel_road = new AMSRoad(amscan, wxID_ANY, caninfo, canindex, maxcan, wxDefaultPosition, AMS_CAN_ROAD_SIZE);
     if (caninfo.can_id == "0" || caninfo.can_id == "1") {
         m_sizer_ams->Add(ams_refresh, 0, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 0);
     }
-    switch (canindex){
-    case 0:
-        m_sizer_ams->Add(m_panel_lib, 0, wxALIGN_RIGHT | wxALIGN_BOTTOM, 0);
-        break;
-    case 1:
-        m_sizer_ams->Add(m_panel_lib, 0, wxALIGN_RIGHT | wxALIGN_TOP, 0);
-        break;
-    case 2:
-        m_sizer_ams->Add(m_panel_lib, 0, wxALIGN_LEFT | wxALIGN_TOP, 0);
-        break;
-    case 3:
-        m_sizer_ams->Add(m_panel_lib, 0, wxALIGN_LEFT | wxALIGN_BOTTOM, 0);
-        break;
-    default:
-        break;
-    }
+    // Cans 0 and 1 form the left column; each can sits against the road between the two rows
+    m_sizer_ams->Add(m_panel_lib, 0, (canindex <= 1 ? wxALIGN_RIGHT : wxALIGN_LEFT) | (top_row ? wxALIGN_BOTTOM : wxALIGN_TOP), 0);
     if (caninfo.can_id == "2" || caninfo.can_id == "3") {
         m_sizer_ams->Add(ams_refresh, 0, wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL, 0);
     }

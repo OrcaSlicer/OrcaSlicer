@@ -893,12 +893,21 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
     return true;
 }
 
-bool MoonrakerPrinterAgent::fetch_lane_filament_info()
+bool MoonrakerPrinterAgent::lane_filament_trays(const nlohmann::json&     lane_data,
+                                                const PresetCollection*   filaments,
+                                                std::vector<AmsTrayData>& lanes,
+                                                int&                      max_lane_index)
 {
+    return parse_lane_data(lane_data, filaments, lanes, max_lane_index) &&
+           std::any_of(lanes.begin(), lanes.end(), [](const AmsTrayData& lane) { return lane.has_filament; });
+}
+
+bool MoonrakerPrinterAgent::apply_lane_filament_info(const nlohmann::json& lane_data)
+{
+    const auto*              bundle = GUI::wxGetApp().preset_bundle;
     std::vector<AmsTrayData> lanes;
     int                      max_lane_index = 0;
-    if (!fetch_moonraker_filament_data(lanes, max_lane_index) ||
-        std::none_of(lanes.begin(), lanes.end(), [](const AmsTrayData& lane) { return lane.has_filament; })) {
+    if (!lane_filament_trays(lane_data, bundle ? &bundle->filaments : nullptr, lanes, max_lane_index)) {
         store_lane_extruders({});
         return false;
     }
@@ -1139,49 +1148,26 @@ static int lane_data_index(const nlohmann::json& lane, const char* key)
     }
 }
 
+nlohmann::json MoonrakerPrinterAgent::fetch_lane_data(const std::string&           base_url,
+                                                      const std::string&           api_key,
+                                                      const std::function<bool()>& cancelled) const
+{
+    nlohmann::json json;
+    std::string    error;
+    if (!get_json(join_url(base_url, "/server/database/item?namespace=lane_data"), api_key, cancelled, json, error)) {
+        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::fetch_lane_data: Failed to fetch lane data: " << error;
+        return nullptr;
+    }
+    return json;
+}
+
 // Fetch filament info from moonraker database
 bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
-    // Fetch lane data from Moonraker database
-    std::string url = join_url(device_info.base_url, "/server/database/item?namespace=lane_data");
-
-    std::string response_body;
-    bool success = false;
-    std::string http_error;
-
-    auto http = Http::get(url);
-    if (!device_info.api_key.empty()) {
-        http.header("X-Api-Key", device_info.api_key);
-    }
-    http.timeout_connect(5)
-        .timeout_max(10)
-        .on_complete([&](std::string body, unsigned status) {
-            if (status == 200) {
-                response_body = body;
-                success = true;
-            } else {
-                http_error = "HTTP error: " + std::to_string(status);
-            }
-        })
-        .on_error([&](std::string body, std::string err, unsigned status) {
-            http_error = err;
-            if (status > 0) {
-                http_error += " (HTTP " + std::to_string(status) + ")";
-            }
-        })
-        .perform_sync();
-
-    if (!success) {
-        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::fetch_moonraker_filament_data: Failed to fetch lane data: " << http_error;
+    const nlohmann::json json = fetch_lane_data(device_info.base_url, device_info.api_key, {});
+    if (json.is_null()) {
         return false;
     }
-
-    auto json = nlohmann::json::parse(response_body, nullptr, false, true);
-    if (json.is_discarded()) {
-        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::fetch_moonraker_filament_data: Invalid JSON response";
-        return false;
-    }
-
     const auto* bundle = GUI::wxGetApp().preset_bundle;
     return parse_lane_data(json, bundle ? &bundle->filaments : nullptr, trays, max_lane_index);
 }
@@ -2106,6 +2092,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 throw beast::system_error{ec};
             }
             ws.text(true);
+            on_status_stream_connected();
 
             // Send client identification
             nlohmann::json identify;
@@ -2174,6 +2161,9 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 subscribe_objects.insert("heater_bed");
                 subscribe_objects.insert("toolhead"); // Add toolhead as fallback
                 subscribe_objects.insert("fan");      // Try to subscribe to fan as fallback
+                // Klipper leaves out the objects it does not have
+                const std::set<std::string> filaments = filament_objects();
+                subscribe_objects.insert(filaments.begin(), filaments.end());
             }
 
             // Queried before the subscription, so the first status push already carries the storage state
@@ -2217,6 +2207,10 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 retry_count = 0;
                 handle_ws_message(dev_id, beast::buffers_to_string(buffer.data()));
                 follow_job_thumbnail(base_url, api_key);
+                if (filaments_changed) {
+                    filaments_changed = false;
+                    refresh_filaments_on_main(base_url, api_key);
+                }
                 for (nlohmann::json& request : take_ws_requests()) {
                     request["jsonrpc"]        = "2.0";
                     request["id"]             = next_jsonrpc_id++;
@@ -2295,12 +2289,12 @@ void MoonrakerPrinterAgent::handle_ws_message(const std::string& dev_id, const s
 
     bool updated     = false;
     bool is_critical = false; // Track if this is a critical update that bypasses throttle
-    // The subscription answer and every change of the filament objects re-read the trays
+    // The subscription answer and every change of the filament objects re-read the trays, once the message is handled
     const auto apply_status = [&](const nlohmann::json& status) {
         update_status_cache(status);
         const std::set<std::string> filaments = filament_objects();
         if (std::any_of(filaments.begin(), filaments.end(), [&](const std::string& name) { return status.contains(name); })) {
-            refresh_filaments_on_main(dev_id);
+            filaments_changed = true;
         }
     };
 
@@ -2617,13 +2611,11 @@ nlohmann::json MoonrakerPrinterAgent::pick_objects(const nlohmann::json&        
 {
     nlohmann::json objects = nlohmann::json::object();
     for (const std::string& name : names) {
-        if (available.count(name) == 0) {
-            continue;
-        }
-        if (!status.is_object() || !status.contains(name)) {
+        if (status.is_object() && status.contains(name)) {
+            objects[name] = status[name];
+        } else if (available.count(name) != 0) {
             return nullptr;
         }
-        objects[name] = status[name];
     }
     return objects.empty() ? nlohmann::json() : objects;
 }
@@ -2634,7 +2626,7 @@ nlohmann::json MoonrakerPrinterAgent::cached_objects(const std::set<std::string>
     return pick_objects(status_cache, available_objects, names);
 }
 
-void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& dev_id)
+void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& base_url, const std::string& api_key)
 {
     QueueOnMainFn queue_fn;
     {
@@ -2644,13 +2636,20 @@ void MoonrakerPrinterAgent::refresh_filaments_on_main(const std::string& dev_id)
     if (!queue_fn) {
         return;
     }
+    // Read here, so the UI thread never waits for the printer. A printer fed by AFC lists its lanes in lane_data.
+    nlohmann::json lane_data = fetch_lane_data(base_url, api_key, [this] { return ws_stop.load(); });
+    if (ws_stop.load()) {
+        return;
+    }
     // Only compared, never used: this agent may be gone when the task runs
     const IPrinterAgent* self = this;
-    queue_fn([self, dev_id] {
+    queue_fn([self, lane_data = std::move(lane_data)] {
         NetworkAgent* agent   = GUI::wxGetApp().getAgent();
         const auto    printer = agent ? agent->get_printer_agent() : nullptr;
         if (printer && printer.get() == self) {
-            printer->fetch_filament_info(dev_id);
+            if (auto* moonraker = dynamic_cast<MoonrakerPrinterAgent*>(printer.get())) {
+                moonraker->refresh_filament_info(lane_data);
+            }
         }
     });
 }

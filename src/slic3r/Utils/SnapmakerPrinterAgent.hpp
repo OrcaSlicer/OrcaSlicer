@@ -71,8 +71,13 @@ protected:
     std::vector<CameraInfo>     fetch_cameras(const std::string& base_url, const std::string& api_key,
                                               const std::function<bool()>& cancelled) const override;
     std::vector<nlohmann::json> take_ws_requests() override;
+    void                        refresh_filament_info(const nlohmann::json& lane_data) override;
+    void                        on_status_stream_connected() override;
 
 private:
+    // Shows the trays of a print_task_config + filament_detect status; false when it has no usable print_task_config
+    bool apply_filament_status(const nlohmann::json& status);
+
     mutable std::atomic<std::chrono::steady_clock::rep> m_camera_watched{0};
     std::chrono::steady_clock::time_point               m_camera_requested{}; // the status stream's thread only
 };

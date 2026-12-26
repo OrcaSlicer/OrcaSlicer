@@ -145,7 +145,8 @@ public:
     static int speed_level_for_factor(double speed_factor);
     // The URL of the largest thumbnail in a /server/files/metadata answer for a file in the gcodes root, or empty
     static std::string thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename);
-    // Those of `names` in `available` as `status` holds them, or null when `status` lacks one of them or none is available
+    // Those of `names` that `status` holds, or null when it lacks one that `available` lists or holds none of them. An empty
+    // `available` (the object list could not be read) asks only for what `status` holds.
     static nlohmann::json pick_objects(const nlohmann::json& status, const std::set<std::string>& available, const std::set<std::string>& names);
 
     // JSON helper methods
@@ -155,8 +156,12 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
-    // Reads the filament slots from lane_data alone. False when no lane there holds filament.
-    bool fetch_lane_filament_info();
+    // Reads the filament slots from a lane_data answer alone. False, with no lane extruders kept, when no lane there holds
+    // filament.
+    bool apply_lane_filament_info(const nlohmann::json& lane_data);
+    // GETs the lane_data database item, giving up once `cancelled` returns true; null when the request failed, as on a
+    // printer without AFC
+    nlohmann::json fetch_lane_data(const std::string& base_url, const std::string& api_key, const std::function<bool()>& cancelled) const;
 
     struct MoonrakerDeviceInfo
     {
@@ -205,6 +210,8 @@ protected:
     // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
     // material among `filaments` when given. False when the response lists no lane.
     static bool parse_lane_data(const nlohmann::json& json, const PresetCollection* filaments, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // The lanes of a lane_data answer when one of them holds filament, which then describe the printer's filament
+    static bool lane_filament_trays(const nlohmann::json& lane_data, const PresetCollection* filaments, std::vector<AmsTrayData>& lanes, int& max_lane_index);
     // Keeps the extruder of each lane for material_units(), which reports no unit without lanes.
     void store_lane_extruders(const std::vector<AmsTrayData>& lanes);
 
@@ -242,6 +249,11 @@ protected:
     virtual std::vector<nlohmann::json> take_ws_requests() { return {}; }
     // Klipper objects that describe the loaded filament: subscribed, and a change re-reads the filament info
     virtual std::set<std::string> filament_objects() const { return {}; }
+    // Re-reads the filament info after a filament object changed, on the UI thread, from `lane_data` (read by the status
+    // stream, null when the printer has none) and the status stream's cache. Never asks the printer.
+    virtual void refresh_filament_info(const nlohmann::json& /*lane_data*/) {}
+    // A new status stream connection is about to subscribe; stream thread only
+    virtual void on_status_stream_connected() {}
     // The status stream's copy of those of `names` the printer has, or null until it reported each of them
     nlohmann::json cached_objects(const std::set<std::string>& names) const;
     // The Klipper object (full name) the Device tab switches as the chamber light: an LED ("led chamber") or an output
@@ -287,17 +299,18 @@ protected:
     // Map filament type to OrcaFilamentLibrary preset ID for AMS sync compatibility
     static std::string map_filament_type_to_generic_id(const std::string& filament_type);
 
-private:
-    int handle_request(const std::string& dev_id, const std::string& json_str);
-    int send_version_info(const std::string& dev_id);
-    int send_access_code(const std::string& dev_id);
-
     // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true
     bool get_json(const std::string&           url,
                   const std::string&           api_key,
                   const std::function<bool()>& cancelled,
                   nlohmann::json&              json,
                   std::string&                 error) const;
+
+private:
+    int handle_request(const std::string& dev_id, const std::string& json_str);
+    int send_version_info(const std::string& dev_id);
+    int send_access_code(const std::string& dev_id);
+
     bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
     bool fetch_has_free_storage(const std::string&           base_url,
                                 const std::string&           api_key,
@@ -363,8 +376,10 @@ private:
     QueueOnMainFn        queue_on_main_fn;
     OnServerErrFn        on_server_err_fn;
 
-    // The live agent re-reads its filament info on the UI thread, where the Device tab reads it
-    void refresh_filaments_on_main(const std::string& dev_id);
+    // Reads lane_data on the stream thread, then has the live agent re-read its filament info with it on the UI thread,
+    // where the Device tab reads it
+    void refresh_filaments_on_main(const std::string& base_url, const std::string& api_key);
+    bool filaments_changed = false; // a status update changed a filament object; stream thread only
     // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
     // job_estimated_time; false when its metadata could not be read
     bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key);

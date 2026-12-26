@@ -9,7 +9,6 @@
 #include "nlohmann/json.hpp"
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
-#include <wx/thread.h>
 #include <vector>
 #include <string>
 #include "libslic3r/Preset.hpp"
@@ -310,65 +309,52 @@ std::string SnapmakerPrinterAgent::combine_filament_type(const std::string& type
     return base;
 }
 
-bool SnapmakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
+bool SnapmakerPrinterAgent::fetch_filament_info(std::string /*dev_id*/, FilamentSyncMode /*sync_mode*/)
 {
     // A printer fed by AFC lists its lanes in lane_data. With no filament in them, the stock status below may still
     // know the spool of each toolhead.
-    if (fetch_lane_filament_info())
+    if (apply_lane_filament_info(fetch_lane_data(device_info.base_url, device_info.api_key, {})))
         return true;
 
-    std::string url = join_url(device_info.base_url, "/printer/objects/query?print_task_config&filament_detect");
-
-    std::string response_body;
-    bool        success = false;
-    std::string http_error;
-
-    auto http = Http::get(url);
-    if (!device_info.api_key.empty()) {
-        http.header("X-Api-Key", device_info.api_key);
+    // The status stream's copy once it has reported the trays, else the printer's answer
+    nlohmann::json status = cached_objects(filament_objects());
+    if (status.is_null()) {
+        nlohmann::json json;
+        std::string    error;
+        if (!get_json(join_url(device_info.base_url, "/printer/objects/query?print_task_config&filament_detect"), device_info.api_key, {},
+                      json, error)) {
+            BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: HTTP request failed: " << error;
+            return false;
+        }
+        if (!json.contains("result") || !json["result"].contains("status")) {
+            BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: Invalid JSON response";
+            return false;
+        }
+        status = std::move(json["result"]["status"]);
     }
-    // The status stream holds both objects once it has reported them. The UI thread, where the Device tab re-reads the
-    // trays, never waits for a request: until the stream has reported them, the trays stay as they are.
-    if (const nlohmann::json cached = cached_objects(filament_objects()); !cached.is_null()) {
-        response_body = nlohmann::json{{"result", {{"status", cached}}}}.dump();
-        success       = true;
-    } else if (wxThread::IsMain()) {
-        BOOST_LOG_TRIVIAL(info) << "SnapmakerPrinterAgent::fetch_filament_info: the status stream has not reported the trays yet";
-        return false;
-    } else {
-        http.timeout_connect(5)
-            .timeout_max(10)
-            .on_complete([&](std::string body, unsigned status) {
-                if (status == 200) {
-                    response_body = body;
-                    success       = true;
-                } else {
-                    http_error = "HTTP error: " + std::to_string(status);
-                }
-            })
-            .on_error([&](std::string body, std::string err, unsigned status) {
-                http_error = err;
-                if (status > 0) {
-                    http_error += " (HTTP " + std::to_string(status) + ")";
-                }
-            })
-            .perform_sync();
-    }
+    return apply_filament_status(status);
+}
 
-    if (!success) {
-        BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: HTTP request failed: " << http_error;
-        return false;
-    }
+void SnapmakerPrinterAgent::refresh_filament_info(const nlohmann::json& lane_data)
+{
+    if (apply_lane_filament_info(lane_data))
+        return;
+    // Called once the status stream reported the trays
+    if (const nlohmann::json status = cached_objects(filament_objects()); !status.is_null())
+        apply_filament_status(status);
+}
 
-    auto json = nlohmann::json::parse(response_body, nullptr, false, true);
-    if (json.is_discarded() || !json.contains("result") || !json["result"].contains("status")) {
-        BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: Invalid JSON response";
-        return false;
-    }
+void SnapmakerPrinterAgent::on_status_stream_connected()
+{
+    // A restarted printer, or another U1 on the same agent, has not been asked for the camera picture yet
+    m_camera_requested = {};
+}
 
+bool SnapmakerPrinterAgent::apply_filament_status(const nlohmann::json& status)
+{
     auto*                    bundle = GUI::wxGetApp().preset_bundle;
     std::vector<AmsTrayData> trays;
-    if (!parse_filament_status(json["result"]["status"], bundle ? &bundle->filaments : nullptr, trays))
+    if (!parse_filament_status(status, bundle ? &bundle->filaments : nullptr, trays))
         return false;
 
     build_ams_payload(1, static_cast<int>(trays.size()) - 1, trays);
