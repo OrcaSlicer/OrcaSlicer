@@ -308,15 +308,24 @@ int wmain(int argc, wchar_t **argv)
 // http://download.qt.io/development_releases/prebuilt/llvmpipe/windows/
     if (load_mesa) {
         opengl_version_check.unload_opengl_dll();
+        if (!SetEnvironmentVariableW(L"GALLIUM_DRIVER", L"llvmpipe")) {
+            const DWORD error = GetLastError();
+            printf("Could not select Mesa's llvmpipe driver (error %lu)\n", error);
+        }
         wchar_t path_to_mesa[MAX_PATH + 1] = { 0 };
         wcscpy(path_to_mesa, path_to_exe);
         wcscat(path_to_mesa, L"mesa\\opengl32.dll");
         printf("Loading MESA OpenGL library: %S\n", path_to_mesa);
-        HINSTANCE hInstance_OpenGL = LoadLibraryExW(path_to_mesa, nullptr, 0);
+        // Mesa's OpenGL DLL can depend on libgallium_wgl.dll in the same directory.
+        HINSTANCE hInstance_OpenGL = LoadLibraryExW(path_to_mesa, nullptr,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         if (hInstance_OpenGL == nullptr) {
-            printf("MESA OpenGL library was not loaded\n");
-        } else
+            const DWORD error = GetLastError();
+            printf("MESA OpenGL library was not loaded (error %lu)\n", error);
+        } else {
+            // Keep the reference while OrcaSlicer.dll and GLAD use opengl32.dll.
             printf("MESA OpenGL library was loaded successfully\n");
+        }
     }
 #endif /* SLIC3R_GUI */
 

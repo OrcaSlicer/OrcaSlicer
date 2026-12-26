@@ -1,0 +1,5 @@
+set(ORCA_MESA_DLLS opengl32.dll)
+if (NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64")
+    list(APPEND ORCA_MESA_DLLS libgallium_wgl.dll)
+endif ()
+set(ORCA_MESA_LICENSES Mesa-LICENSE.txt LLVM-LICENSE.txt)
