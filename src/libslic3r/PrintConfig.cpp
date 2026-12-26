@@ -258,6 +258,19 @@ std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::v
     return parse_lane_feed_entries(text, int(positions_of_toolhead.size()), &positions_of_toolhead);
 }
 
+std::string lane_feed_list_text(const std::vector<LaneFeed> &lanes)
+{
+    std::string text;
+    for (const LaneFeed &lane : lanes) {
+        if (!text.empty())
+            text += ',';
+        text += std::to_string(lane.toolhead);
+        if (lane.position > 0)
+            text += ':' + std::to_string(lane.position);
+    }
+    return text;
+}
+
 std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count)
 {
     std::vector<int> toolheads;
@@ -5591,6 +5604,13 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // The P3C has a second auxiliary fan, fan 10, that has to run with the auxiliary fan.
+    def = this->add("sync_auxiliary_fan_to_second_fan", coBool);
+    def->label = L("Sync auxiliary fan to second fan");
+    def->tooltip = L("Enable this if the printer has a second auxiliary part cooling fan that should use the same speed as the auxiliary fan.\nG-code command: M106 P10 S(0-255).");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("fan_direction", coEnum);
     def->label = L("Fan direction");
     def->tooltip = L("Cooling fan direction of the printer");
@@ -8143,7 +8163,10 @@ void PrintConfigDef::init_fff_params()
                      "An entry for a toolhead that holds several nozzles can add a colon and the position of the nozzle, counted from 1, as in 1:3. "
                      "On a printer with several toolheads, filament 1 prints from lane 1, filament 2 from lane 2 and so on, each on the toolhead its lane feeds. "
                      "Flushing volumes are then used when a toolhead changes filament. "
-                     "Leave empty when lane 1 feeds toolhead 1, lane 2 feeds toolhead 2 and so on.");
+                     "Leave empty when lane 1 feeds toolhead 1, lane 2 feeds toolhead 2 and so on, "
+                     "or when any lane can feed any toolhead and the filament grouping picks the toolhead for each filament.");
+    // A setting edited with a button shows a reset arrow only with this flag.
+    def->gui_flags = "serialized";
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 
