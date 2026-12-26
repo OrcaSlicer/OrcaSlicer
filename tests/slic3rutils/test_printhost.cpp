@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -35,6 +36,7 @@
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
 #include "slic3r/GUI/Operations/PrinterOps.hpp"
+#include "slic3r/Utils/ElegooLink.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "slic3r/Utils/Flashforge.hpp"
 #include "slic3r/Utils/Http.hpp"
@@ -201,6 +203,55 @@ private:
     }
 };
 
+// Uploads to a loopback Elegoo printer that answers the upload with HTTP 500 and the given body, and returns the errors shown.
+std::vector<std::string> elegoo_upload_errors(const std::string& upload_reply)
+{
+    boost::asio::io_context io;
+    tcp::acceptor acceptor(io, {boost::asio::ip::make_address("127.0.0.1"), 0});
+    DynamicPrintConfig config;
+    config.set_key_value("print_host", new ConfigOptionString("http://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port())));
+    config.set_key_value("printhost_apikey", new ConfigOptionString(""));
+    config.set_key_value("printhost_cafile", new ConfigOptionString(""));
+    config.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
+    config.set_key_value("printer_model", new ConfigOptionString("Elegoo Centauri Carbon"));
+
+    const ScopedTemporaryFile file;
+    boost::filesystem::ofstream(file.path()) << "; test upload\n";
+    PrintHostUpload data;
+    data.source_path = file.path();
+    data.upload_path = "job.gcode";
+
+    std::function<void()> accept_next = [&] {
+        acceptor.async_accept([&](boost::beast::error_code ec, tcp::socket socket) {
+            if (ec)
+                return;
+            accept_next();
+            boost::beast::flat_buffer buffer;
+            http::request<http::string_body> request;
+            http::read(socket, buffer, request, ec);
+            if (ec)
+                return;
+            const bool is_upload = request.target() == "/uploadFile/upload";
+            http::response<http::string_body> reply{is_upload ? http::status::internal_server_error : http::status::ok, request.version()};
+            reply.body() = is_upload ? upload_reply : "ELEGOO";
+            reply.keep_alive(false);
+            reply.prepare_payload();
+            http::write(socket, reply, ec);
+        });
+    };
+    accept_next();
+    std::thread server([&] { io.run(); });
+    const ScopeGuard stop([&] {
+        io.stop();
+        server.join();
+    });
+
+    std::vector<std::string> errors;
+    ElegooLink(&config).upload(std::move(data), [](Http::Progress, bool&) {},
+                               [&](wxString error) { errors.push_back(error.ToStdString()); }, [](wxString, wxString) {});
+    return errors;
+}
+
 } // namespace
 
 TEST_CASE("The Moonraker print host starts the selected 3MF plate at the stored path", "[PrintHost][Moonraker][Regression]")
@@ -258,6 +309,25 @@ TEST_CASE("The Moonraker print host reports upload and fallback start failures",
         CHECK(job.starts.size() == 1);
         CHECK(job.errors == std::vector<std::string>{"HTTP 400: start rejected"});
     }
+}
+
+TEST_CASE("An Elegoo upload refused with an unknown error asks for an idle printer", "[PrintHost][ElegooLink][Regression]")
+{
+    const std::string body = R"({"code": "111111","messages": [{"field": "common_field","message": -4},{"field": "","message": "unknow error"}],"data": null,"success": false})";
+    const std::vector<std::string> errors = elegoo_upload_errors(body);
+    REQUIRE(errors.size() == 1);
+    CHECK_THAT(errors.front(), Catch::Matchers::ContainsSubstring("Make sure that the printer is idle"));
+    CHECK_THAT(errors.front(), Catch::Matchers::EndsWith("\nHTTP 500: " + body));
+}
+
+TEST_CASE("Other Elegoo upload errors are shown as the printer sent them", "[PrintHost][ElegooLink]")
+{
+    const std::string body = GENERATE(as<std::string>{},
+                                      R"({"code":"111111","messages":[{"field":"common_field","message":-3}],"data":null,"success":false})",
+                                      R"({"code":"111111","messages":[{"field":"filename","message":"-4"}],"data":null,"success":false})",
+                                      "<html>Internal Server Error</html>");
+    CAPTURE(body);
+    CHECK(elegoo_upload_errors(body) == std::vector<std::string>{"HTTP 500: " + body});
 }
 
 TEST_CASE("A Klipper upload error shows its reason instead of a Python traceback", "[PrintHost][Regression]")
