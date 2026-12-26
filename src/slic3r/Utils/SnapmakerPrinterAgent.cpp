@@ -317,23 +317,19 @@ bool SnapmakerPrinterAgent::fetch_filament_info(std::string /*dev_id*/, Filament
     if (apply_lane_filament_info(lane_data))
         return true;
 
-    // The status stream's copy once it has reported the trays, else the printer's answer
-    nlohmann::json status = cached_objects(filament_objects());
-    if (status.is_null()) {
-        nlohmann::json json;
-        std::string    error;
-        if (!get_json(join_url(device_info.base_url, "/printer/objects/query?print_task_config&filament_detect"), device_info.api_key, {},
-                      json, error)) {
-            BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: HTTP request failed: " << error;
-            return false;
-        }
-        if (!json.contains("result") || !json["result"].contains("status")) {
-            BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: Invalid JSON response";
-            return false;
-        }
-        status = std::move(json["result"]["status"]);
+    // Not the status stream's copy, which outlives a lost connection: a sync with the printer off has to fail
+    nlohmann::json json;
+    std::string    error;
+    if (!get_json(join_url(device_info.base_url, "/printer/objects/query?print_task_config&filament_detect"), device_info.api_key, {}, json,
+                  error)) {
+        BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: HTTP request failed: " << error;
+        return false;
     }
-    return apply_filament_status(status);
+    if (!json.contains("result") || !json["result"].contains("status")) {
+        BOOST_LOG_TRIVIAL(warning) << "SnapmakerPrinterAgent::fetch_filament_info: Invalid JSON response";
+        return false;
+    }
+    return apply_filament_status(json["result"]["status"]);
 }
 
 void SnapmakerPrinterAgent::refresh_filament_info(const nlohmann::json& lane_data)

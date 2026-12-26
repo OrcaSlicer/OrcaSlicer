@@ -1955,7 +1955,7 @@ TEST_CASE("The filament objects are read from the status stream once it reported
     // A printer without filament_detect needs only print_task_config
     CHECK(MoonrakerPrinterAgent::pick_objects({{"print_task_config", ptc}}, {"print_task_config"}, names) ==
           nlohmann::json{{"print_task_config", ptc}});
-    // Not reported yet: the caller asks the printer
+    // Not reported yet
     CHECK(MoonrakerPrinterAgent::pick_objects({{"print_task_config", ptc}}, {"print_task_config", "filament_detect"}, names).is_null());
     // The object list could not be read: what the subscription answer reported
     CHECK(MoonrakerPrinterAgent::pick_objects({{"print_task_config", ptc}}, {}, names) == nlohmann::json{{"print_task_config", ptc}});
