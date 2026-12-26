@@ -17204,7 +17204,7 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
 LoadType determine_load_type(std::string filename, std::string override_setting = "");
 
 // BBS: FIXME, missing resotre logic
-void Plater::load_project(wxString const& filename2,
+bool Plater::load_project(wxString const& filename2,
     wxString const& originfile)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "filename is: " << filename2 << "and originfile is: " << originfile;
@@ -17226,7 +17226,7 @@ void Plater::load_project(wxString const& filename2,
     // Run by replace_project(), so a load that stops before it leaves the current project unchanged.
     std::function<void()> close_project;
     if ((result = close_with_confirm(check, &close_project)) == wxID_CANCEL) {
-        return;
+        return false;
     }
 
     // BBS
@@ -17234,7 +17234,7 @@ void Plater::load_project(wxString const& filename2,
         //some error cases happens
         //return directly
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": current loading other project, return directly");
-        return;
+        return false;
     }
 
     m_loading_project = true;
@@ -17253,7 +17253,7 @@ void Plater::load_project(wxString const& filename2,
         switch (determine_load_type(filename.ToStdString())) {
             case LoadType::OpenProject: break; // Do nothing
             case LoadType::LoadGeometry:; strategy = LoadStrategy::LoadModel; break;
-            default: return; // User cancelled
+            default: return false; // User cancelled
         }
     }
     bool load_restore = strategy & LoadStrategy::Restore;
@@ -17295,7 +17295,7 @@ void Plater::load_project(wxString const& filename2,
                                          replace_when_ready ? replace_project : std::function<void()>());
     // The import was cancelled or failed before the project was replaced.
     if (!snapshot)
-        return;
+        return false;
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
@@ -17375,6 +17375,7 @@ void Plater::load_project(wxString const& filename2,
     p->view3D->set_as_dirty();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
+    return loaded;
 }
 
 // BBS: save logic

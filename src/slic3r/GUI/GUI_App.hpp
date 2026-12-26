@@ -31,6 +31,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/UpdateChannel.hpp"
 
+#include <map>
 #include <vector>
 #include <utility>
 #include <wx/app.h>
@@ -285,6 +286,8 @@ public:
 private:
     bool            m_initialized { false };
     bool            m_post_initialized { false };
+    std::map<std::string, std::string> m_pending_plugin_open_requests;
+    void finish_plugin_open_request(const std::string& plugin_key, const std::string& request);
     bool            m_app_conf_exists{ false };
     EAppMode        m_app_mode{ EAppMode::Editor };
     bool            m_is_recreating_gui{ false };
@@ -973,7 +976,7 @@ public:
     void            disassociate_url(std::wstring url_prefix);
 
     // URL download - PrusaSlicer gets system call to open prusaslicer:// URL which should contain address of download
-    void            start_download(std::string url);
+    void            start_download(std::string url, bool at_startup = false);
 
     std::string     get_plugin_url(std::string name, std::string country_code);
     int             download_plugin(std::string name, std::string package_name, InstallProgressFn pro_fn = nullptr, WasCancelledFn cancel_fn = nullptr);

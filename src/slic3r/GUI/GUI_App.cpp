@@ -204,6 +204,7 @@
 #include "libslic3r/InstanceLock.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/miniz_extension.hpp"
+#include "libslic3r/PluginOpenLink.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/plugin/host/PluginHostUi.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
@@ -917,7 +918,7 @@ void GUI_App::post_init()
 
         const auto first_url = this->init_params->input_files.front();
         if (this->init_params->input_files.size() == 1 && is_supported_open_protocol(first_url)) {
-            start_download(first_url);
+            start_download(first_url, /* at_startup */ true);
             m_open_method = "url";
         } else {
             if (this->init_params->input_gcode) {
@@ -3131,6 +3132,14 @@ void GUI_App::init_plugin_gui_wiring()
                 if (Mcp::AutomationRuntime* runtime = wxGetApp().automation_if_started())
                     runtime->end_plugin_scope(plugin_key);
             });
+    });
+    plugin_mgr.subscribe_on_load_callback([this](const std::string& plugin_key) {
+        CallAfter([this, plugin_key] {
+            if (is_closing())
+                return;
+            if (auto pending = m_pending_plugin_open_requests.extract(plugin_key); !pending.empty())
+                finish_plugin_open_request(plugin_key, pending.mapped());
+        });
     });
     plugin_mgr.subscribe_on_load_callback([refresh_plugins_dialog](const std::string&) { refresh_plugins_dialog(); });
     plugin_mgr.subscribe_on_unload_callback([refresh_plugins_dialog](const std::string&) { refresh_plugins_dialog(); });
@@ -11436,10 +11445,43 @@ void GUI_App::disassociate_url(std::wstring url_prefix)
 }
 
 
-void GUI_App::start_download(std::string url)
+void GUI_App::finish_plugin_open_request(const std::string& plugin_key, const std::string& request)
+{
+    if (!PluginManager::instance().dispatch_open_request(plugin_key, request))
+        show_error(nullptr, _u8L("Could not open the link. Check that the requested plugin is installed and enabled."));
+}
+
+void GUI_App::start_download(std::string url, bool at_startup)
 {
     if (!plater_) {
         BOOST_LOG_TRIVIAL(error) << "Could not start URL download: plater is nullptr.";
+        return;
+    }
+    if (url.compare(0, plugin_open_link_prefix.size(), plugin_open_link_prefix) == 0) {
+        const auto link = parse_plugin_open_link(url);
+        PluginManager& manager = PluginManager::instance();
+        const std::string key = link ? manager.open_request_plugin_key(std::string(link->package)) : std::string();
+        const std::string request = link ? std::string(link->request) : std::string();
+        // A URL supplied at startup already has its own window. For a running
+        // instance, forward the same request without the window selector.
+        if (link && link->new_window && !key.empty() && !at_startup) {
+            if (app_config->get("app", "single_instance") == "true") {
+                show_error(nullptr, _u8L("To open this link in a new window, turn off single-instance mode in Preferences."));
+            } else {
+                url.resize(url.size() - plugin_open_new_window_suffix.size());
+                if (!start_new_slicer_for_plugin_link(from_u8(url)))
+                    show_error(nullptr, _u8L("Could not start a new OrcaSlicer window for this link."));
+            }
+            return;
+        }
+        // Startup loads plugins asynchronously. Their completion callback runs on the UI thread.
+        if (!key.empty() && manager.is_plugin_load_in_progress(key) && !manager.is_plugin_loaded(key) &&
+            !manager.is_plugin_load_failed(key) && !manager.is_plugin_load_cancelled(key)) {
+            m_pending_plugin_open_requests.insert_or_assign(key, request);
+        } else {
+            m_pending_plugin_open_requests.erase(key);
+            finish_plugin_open_request(key, request);
+        }
         return;
     }
     //lets always init so if the download dest folder was changed, new dest is used
