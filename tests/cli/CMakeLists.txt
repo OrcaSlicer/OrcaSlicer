@@ -101,3 +101,11 @@ set_tests_properties(cli_prime_tower_offset_bed PROPERTIES
     LABELS "CLI;RequiresApp"
     SKIP_RETURN_CODE 77
     TIMEOUT 600)
+
+add_test(NAME cli_step_input
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_step_input.sh $<TARGET_FILE:OrcaSlicer> ${ORCA_CLI_TEST_PYTHON}
+        ${CMAKE_SOURCE_DIR}/resources/profiles/BBL ${CMAKE_SOURCE_DIR}/tests/data)
+set_tests_properties(cli_step_input PROPERTIES
+    LABELS "CLI;RequiresApp"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 600)
