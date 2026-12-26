@@ -1568,7 +1568,7 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
 
 // Prints the short lines next to a small loop together with it, as each would need a travel move of its own. The loop opens where they are,
 // and becomes two walls with a line on both of its sides.
-void join_short_lines(VariableWidthLines &lines, const ArgentumWallsParams::Width &width)
+void join_short_lines(VariableWidthLines &lines, const ArgentumWallsParams::Width &width, const ExPolygons &areas)
 {
     // Where a line goes on along a loop: after which junction, and how far along it.
     struct Place
@@ -1612,7 +1612,10 @@ void join_short_lines(VariableWidthLines &lines, const ArgentumWallsParams::Widt
         for (size_t loop = 0; loop < lines.size(); ++loop)
             if (loop_lengths[loop] > 0.) {
                 const Place front = nearest(loop, lines[i].junctions.front().p, false), back = nearest(loop, lines[i].junctions.back().p, true);
-                if (const Place &place = back.distance < front.distance ? back : front; place.distance < width.nominal)
+                const Place &place = back.distance < front.distance ? back : front;
+                const Point &end   = (place.from_back ? lines[i].junctions.back() : lines[i].junctions.front()).p;
+                // Not across a gap or a corner outside the part.
+                if (place.distance < width.nominal && diff_pl(Polylines{ Polyline(end, place.junction.p) }, areas).empty())
                     places.push_back(place);
             }
         if (! places.empty())
@@ -1862,7 +1865,7 @@ ArgentumWalls generate_walls(const ExPolygons &outline, const ArgentumWallsParam
         ExPolygons gaps = diff_ex(areas, covered);
         if (outer) {
             append_thin_walls(gaps, areas, covered, params, lines);
-            join_short_lines(lines, width);
+            join_short_lines(lines, width, areas);
         } else
             append(out.gaps, std::move(gaps));
         // Walls that meet leave slivers between them.

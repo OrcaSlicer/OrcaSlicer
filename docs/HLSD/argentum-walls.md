@@ -92,8 +92,8 @@ make a difference. The outer walls of a part with no room for others fill it in 
   both sides the loop becomes two walls: one runs out through both necks, the other closes the body. So the necks stay
   filled without a travel move for each line. Close together, as the serifs at the foot of a letter, both lines and
   the short way between them become one line, and the rest of the loop the other. This goes for lines of up to three
-  spacings, and up to two for each loop. A loop longer than fifty spacings, about 19 mm with a 0.4 mm nozzle, stays closed, as
-  its seam would move to the neck.
+  spacings that reach the loop without leaving the part, and up to two for each loop. A loop longer than fifty spacings,
+  about 19 mm with a 0.4 mm nozzle, stays closed, as its seam would move to the neck.
 - **Two nozzle sizes.** When the inner walls have a larger nozzle, there are thicknesses that the widest outer walls
   cannot fill and that have no room for inner walls yet. There the outer walls leave a strip as wide as one line of the
   inner nozzle, which prints it as gap infill. A narrower strip would stay open. Where that line would be short, as at a

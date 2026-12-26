@@ -658,6 +658,24 @@ TEST_CASE("Argentum prints the foot of a letter as one line", "[ArgentumWalls]")
     CHECK(lengths[1 - foot] > 10.);
 }
 
+// A short line whose nearest loop is on the other side of a notch.
+TEST_CASE("Argentum joins no short line to a loop across the outside of the part", "[ArgentumWalls]")
+{
+    const ExPolygons outline = union_ex(Polygons{ Polygon::new_scale(Pointfs{ { -0.8, 1.4 }, { -1.43, 0.38 }, { -1.22, 1.03 }, { -1.83, 0.5 }, { -0.86, -0.04 }, { 0.29, -2.23 } }) });
+    REQUIRE(outline.size() == 1);
+    ArgentumWallsParams params = default_params();
+    params.wall_count = 1;
+    size_t walls = 0;
+    for_each_wall(generate_argentum_walls(outline, params), [&](const Arachne::ExtrusionLine &line) {
+        ++walls;
+        Polyline path;
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            path.points.emplace_back(junction.p);
+        CHECK(diff_pl(Polylines{ path }, offset_ex(outline, scaled<float>(0.01))).empty());
+    });
+    CHECK(walls == 3);
+}
+
 // The pupil of a relief, 1.2mm wide with a concave side and a sharp corner across from it. Few points of that side see only the blunt end of the corner.
 TEST_CASE("Argentum gives a small part with a sharp corner across from its longest side one even loop", "[ArgentumWalls]")
 {
