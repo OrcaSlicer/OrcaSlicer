@@ -49,6 +49,10 @@ public:
         : TriangleSelector(mesh, edge_limit) {}
     virtual ~TriangleSelectorGUI() = default;
 
+    // Snapmaker port: paint-state colors used when rebuilding selectors after model data changes.
+    static ColorRGBA enforcers_color;
+    static ColorRGBA blockers_color;
+
     virtual void render(ImGuiWrapper* imgui, const Transform3d& matrix);
     // The seed-fill contour alone, as render() last built it - for a gizmo that draws over the selector
     // and has to put the contour back on top.
@@ -253,6 +257,13 @@ protected:
     // Clears pointer previews and deferred cleanup state across all triangle selectors. Derived
     // gizmos intercepting button-up call this before taking their own snapshot path.
     void DiscardPaintingPreviewsAndFlush();
+    // Snapmaker port: end the active painting stroke without taking a snapshot; derived gizmos call
+    // this before replacing model data so stale stroke state is not written back.
+    void ResetPaintingStroke();
+    // Snapmaker port: detach GL resources held by patch selectors before the selector list is cleared.
+    // Simplified stub: main lacks TriangleSelectorPatch::DetachGlResources and the OpenGL manager's
+    // buffer-delete queue, so resource reclamation is deferred until those land upstream.
+    void DetachTriangleSelectorGlResources();
     void render_cursor();
     void render_cursor_circle();
     void render_cursor_sphere(const Transform3d& trafo) const;
@@ -390,13 +401,20 @@ private:
 
     bool m_internal_stack_active = false;
     bool m_schedule_update = false;
-    Vec2d m_last_mouse_click = Vec2d::Zero();
 
+protected:
+    // Stroke state, reset when the mouse button is released. Protected so derived gizmos can end
+    // strokes the same way as the base class (Snapmaker LocalSubdivision intercepts button-up).
+    Vec2d m_last_mouse_click = Vec2d::Zero();
     Button m_button_down = Button::None;
-    // Whether the current stroke changed any selector state; the stroke ends in a
-    // snapshot only when it did. Protected so derived gizmos can end strokes the
-    // same way as the base class.
+    // Whether the current stroke changed any selector state; the stroke ends in a snapshot only when it did.
     bool m_strokeHasCommittedState = false;
+    // Hit Z of the previous height-range event in the current stroke; empty when the sweep restarts.
+    std::optional<float> _heightRangeLastBottomZ;
+    // Reentrancy guard, set while stroke-finalizing cleanup runs.
+    bool m_finishingPaintingInteraction = false;
+
+private:
     EState m_old_state = Off; // to be able to see that the gizmo has just been closed (see on_set_state)
 
     // Following cache holds result of a raycast query. The queries are asked

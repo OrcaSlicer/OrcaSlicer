@@ -646,6 +646,29 @@ void GLGizmoPainterBase::DiscardPaintingPreviewsAndFlush()
     }
 }
 
+ColorRGBA TriangleSelectorGUI::enforcers_color = {0.5f, 1.f, 0.5f, 1.f};
+ColorRGBA TriangleSelectorGUI::blockers_color  = {1.f, 0.5f, 0.5f, 1.f};
+
+// Snapmaker port: end the active painting stroke without taking a snapshot; derived gizmos call this
+// before replacing model data so stale stroke state is not written back.
+void GLGizmoPainterBase::ResetPaintingStroke()
+{
+    DiscardPaintingPreviewsAndFlush();
+    m_strokeHasCommittedState = false;
+    m_last_mouse_click = Vec2d::Zero();
+}
+
+// Snapmaker port: detach GL resources held by patch selectors before the selector list is cleared.
+// Simplified stub: main lacks TriangleSelectorPatch::DetachGlResources and the OpenGL manager's
+// buffer-delete queue, so resource reclamation is deferred until those land upstream.
+void GLGizmoPainterBase::DetachTriangleSelectorGlResources()
+{
+    // TODO(port): fork walks m_triangle_selectors, dynamic_casts to TriangleSelectorPatch, calls
+    // DetachGlResources(), then DetachHeightPreviewGlResources(bufferIds) and
+    // wxGetApp().get_opengl_manager().EnqueueBufferDeletes(std::move(bufferIds)). None of those
+    // exist in main yet.
+}
+
 // Interpolate points between the previous and current mouse positions, which are then projected onto the object.
 // Returned projected mouse positions are grouped by mesh_idx. It may contain multiple std::vector<GLGizmoPainterBase::ProjectedMousePosition>
 // with the same mesh_idx, but all items in std::vector<GLGizmoPainterBase::ProjectedMousePosition> always have the same mesh_idx.

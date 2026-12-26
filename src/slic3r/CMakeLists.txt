@@ -287,6 +287,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoAlignment.hpp
     GUI/Gizmos/GLGizmoBrimEars.cpp
     GUI/Gizmos/GLGizmoBrimEars.hpp
+    GUI/Gizmos/GLGizmoLocalSubdivision.cpp
+    GUI/Gizmos/GLGizmoLocalSubdivision.hpp
     GUI/Gizmos/GLGizmoCut.cpp
     GUI/Gizmos/GLGizmoCut.hpp
     GUI/Gizmos/GLGizmoEmboss.cpp

@@ -24,6 +24,7 @@
 //#include "slic3r/GUI/Gizmos/GLGizmoHollow.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoSeam.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoLocalSubdivision.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoTextureDisplacement.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoSimplify.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoEmboss.hpp"
@@ -286,6 +287,9 @@ void GLGizmosManager::switch_gizmos_icon_filename()
         case(EType::FuzzySkin):
             gizmo->set_icon_filename(m_is_dark ? "toolbar_fuzzy_skin_paint_dark.svg" : "toolbar_fuzzy_skin_paint.svg");
             break;
+        case(EType::LocalSubdivision):
+            gizmo->set_icon_filename(m_is_dark ? "toolbar_local_subdivision_dark.svg" : "toolbar_local_subdivision.svg");
+            break;
         case(EType::PaintedModifier):
             gizmo->set_icon_filename(m_is_dark ? "toolbar_painted_modifier_dark.svg" : "toolbar_painted_modifier.svg");
             break;
@@ -354,6 +358,7 @@ bool GLGizmosManager::init()
     m_gizmos.emplace_back(new GLGizmoAssembly(m_parent, m_is_dark ? "toolbar_assembly_dark.svg" : "toolbar_assembly.svg", EType::Assembly));
     m_gizmos.emplace_back(new GLGizmoSimplify(m_parent, "reduce_triangles.svg", EType::Simplify));
     m_gizmos.emplace_back(new GLGizmoBrimEars(m_parent, m_is_dark ? "toolbar_brimears_dark.svg" : "toolbar_brimears.svg", EType::BrimEars));
+    m_gizmos.emplace_back(new GLGizmoLocalSubdivision(m_parent, m_is_dark ? "toolbar_local_subdivision_dark.svg" : "toolbar_local_subdivision.svg", EType::LocalSubdivision));
     //m_gizmos.emplace_back(new GLGizmoSlaSupports(m_parent, "sla_supports.svg", sprite_id++));
     //m_gizmos.emplace_back(new GLGizmoFaceDetector(m_parent, "face recognition.svg", sprite_id++));
     //m_gizmos.emplace_back(new GLGizmoHollow(m_parent, "hollow.svg", sprite_id++));
@@ -735,6 +740,8 @@ bool GLGizmosManager::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_p
         return dynamic_cast<GLGizmoCut3D*>(m_gizmos[Cut].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == FuzzySkin)
         return dynamic_cast<GLGizmoFuzzySkin*>(m_gizmos[FuzzySkin].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
+    else if (m_current == LocalSubdivision)
+        return dynamic_cast<GLGizmoLocalSubdivision*>(m_gizmos[LocalSubdivision].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == PaintedModifier)
         return dynamic_cast<GLGizmoPaintedModifier*>(m_gizmos[PaintedModifier].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == TextureDisplacement)
@@ -752,6 +759,7 @@ bool GLGizmosManager::is_paint_gizmo()
     return m_current == EType::FdmSupports ||
            m_current == EType::MmSegmentation ||
            m_current == EType::FuzzySkin ||
+           m_current == EType::LocalSubdivision ||
            m_current == EType::PaintedModifier ||
            m_current == EType::TextureDisplacement ||
            m_current == EType::Seam;
@@ -888,7 +896,7 @@ bool GLGizmosManager::on_mouse_wheel(const wxMouseEvent &evt)
         return false;
 
     if (/*m_current == SlaSupports || m_current == Hollow ||*/ m_current == FdmSupports || m_current == Seam || m_current == MmSegmentation || m_current == FuzzySkin ||
-        m_current == PaintedModifier || m_current == TextureDisplacement || m_current == BrimEars) {
+        m_current == PaintedModifier || m_current == TextureDisplacement || m_current == LocalSubdivision || m_current == BrimEars) {
         float rot = (float)evt.GetWheelRotation() / (float)evt.GetWheelDelta();
         // Orca: on macOS take both Cmd, which the shortcut tooltips name, and Control, which was the only
         // key taken before. Elsewhere both are the Ctrl key.
@@ -1792,6 +1800,8 @@ std::string get_name_from_gizmo_etype(GLGizmosManager::EType type)
         return "Color Painting";
     case GLGizmosManager::EType::FuzzySkin:
         return "Fuzzy Skin Painting";
+    case GLGizmosManager::EType::LocalSubdivision:
+        return "Local Subdivision";
     case GLGizmosManager::EType::TextureDisplacement:
         return "Texture Displacement";
     case GLGizmosManager::EType::PaintedModifier:
