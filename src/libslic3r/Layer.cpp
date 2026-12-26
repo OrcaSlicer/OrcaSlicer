@@ -198,55 +198,90 @@ ExPolygons Layer::merged(float offset_scaled) const
     return out;
 }
 
+// Whether the perimeter generator adds an extra wall on alternate layers. It takes the whole percent of the density:
+// under 1%, it adds none.
+static bool has_alternate_extra_wall(const PrintRegionConfig &config)
+{
+    return config.alternate_extra_wall.value && int(config.sparse_infill_density.value) > 0;
+}
+
 bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b)
 {
     const PrintRegionConfig& config       = a.config();
     const PrintRegionConfig& other_config = b.config();
-    // The overhang speed-up switch and the 0-10% overhang speed change how a wall prints only with overhang speed
-    // on, so regions that both have it off share their walls whatever these are. That is checked at each nozzle that
-    // prints walls: the outer wall's and, where there may be inner walls, the inner wall's. Besides more than one wall
-    // loop, an extra wall on alternate layers adds one to a single loop over sparse infill. Shared walls are generated
-    // with the settings of the region with the densest infill, which of two may be either, so the extra wall counts
-    // where either region has it on with some infill. Filament ids are one-based, while get_extruder_id() takes a
-    // zero-based one. Two regions that share walls with a third need not share them with each other, so
-    // make_perimeters() puts a region in one group only, of regions that can each share walls with it.
-    const auto same_overhang_speedup_at = [&](int filament_id) {
-        const size_t nozzle = print.get_extruder_id(std::max(filament_id, 1) - 1);
-        return (!config.enable_overhang_speed.get_at(nozzle) && !other_config.enable_overhang_speed.get_at(nozzle)) ||
-               (config.allow_overhang_speedup.get_at(nozzle) == other_config.allow_overhang_speedup.get_at(nozzle) &&
-                config.overhang_0_4_speed.get_at(nozzle) == other_config.overhang_0_4_speed.get_at(nozzle));
-    };
-    const auto extra_wall = [](const PrintRegionConfig &region_config) {
-        return region_config.alternate_extra_wall.value && region_config.sparse_infill_density.value > 0.;
-    };
-    const bool inner_walls = config.wall_loops.value > 1 ||
-        (config.wall_loops.value == 1 && (extra_wall(config) || extra_wall(other_config)));
-    const bool same_overhang_speedup = same_overhang_speedup_at(config.outer_wall_filament_id.value) &&
-        (!inner_walls || same_overhang_speedup_at(config.inner_wall_filament_id.value));
+    // The generator uses both nozzle diameters for geometry even with a single wall.
+    const bool extra_wall = has_alternate_extra_wall(config);
+    if (config.wall_loops != other_config.wall_loops || extra_wall != has_alternate_extra_wall(other_config) ||
+        config.outer_wall_filament_id != other_config.outer_wall_filament_id ||
+        config.inner_wall_filament_id != other_config.inner_wall_filament_id)
+        return false;
 
-        return config.outer_wall_filament_id       == other_config.outer_wall_filament_id
-		&& config.inner_wall_filament_id       == other_config.inner_wall_filament_id
-		&& config.wall_loops                  == other_config.wall_loops
-		&& config.wall_sequence               == other_config.wall_sequence
-		&& config.is_infill_first             == other_config.is_infill_first
-		&& config.first_layer_infill_first    == other_config.first_layer_infill_first
-		&& config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        // Overhang walls print at the bridge speed, and partly overhanging walls at the overhang speeds.
-        && config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && same_overhang_speedup
-        && config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+    const bool inner_walls = config.wall_loops.value > 1 || (config.wall_loops.value == 1 && extra_wall);
+
+    // The generator checks whether gap fill is enabled at the physical outer nozzle index.
+    // The speed of the resulting extrusion is read later at the selected variant.
+    const auto nozzle_of = [&print](int filament) { return get_extruder_index(print.config(), std::max(filament, 1) - 1); };
+    const size_t outer = nozzle_of(config.outer_wall_filament_id.value);
+    const size_t inner = inner_walls ? nozzle_of(config.inner_wall_filament_id.value) : outer;
+    if ((config.gap_infill_speed.get_at(outer) > 0.) != (other_config.gap_infill_speed.get_at(outer) > 0.))
+        return false;
+
+    // Nozzle grouping picks a variant after perimeter generation. Check each relevant slot once,
+    // falling back to slot zero for a nozzle with no variant, as get_config_index_base does.
+    const auto &ids = print.default_region_config().print_extruder_id.values;
+    const auto uses_slot = [&ids](size_t nozzle, size_t slot) {
+        const int id = static_cast<int>(nozzle) + 1;
+        return (slot < ids.size() && ids[slot] == id) ||
+               (slot == 0 && std::find(ids.begin(), ids.end(), id) == ids.end());
+    };
+    for (size_t i = 0; i < std::max<size_t>(1, ids.size()); ++i) {
+        const bool outer_slot = uses_slot(outer, i);
+        const bool inner_slot = inner_walls && (inner == outer ? outer_slot : uses_slot(inner, i));
+        if (!outer_slot && !inner_slot)
+            continue;
+
+        const auto differs = [i](const auto &a, const auto &b) { return !(a.get_at(i) == b.get_at(i)); };
+        if (inner_slot && (differs(config.inner_wall_speed, other_config.inner_wall_speed) ||
+                           differs(config.inner_wall_volumetric_flow, other_config.inner_wall_volumetric_flow)))
+            return false;
+
+        // Small inner loops also use the outer wall speed when their speed is a percentage.
+        const bool small = config.small_perimeter_threshold.get_at(i) > 0.;
+        if (differs(config.small_perimeter_threshold, other_config.small_perimeter_threshold) ||
+            (small && differs(config.small_perimeter_speed, other_config.small_perimeter_speed)))
+            return false;
+        const auto &speed = config.small_perimeter_speed.get_at(i);
+        if ((outer_slot || (small && (speed.percent || speed.value == 0.))) &&
+            (differs(config.outer_wall_speed, other_config.outer_wall_speed) ||
+             differs(config.outer_wall_volumetric_flow, other_config.outer_wall_volumetric_flow)))
+            return false;
+
+        // With a single configured loop, even an alternating extra wall leaves gap fill on the outer filament.
+        if ((config.wall_loops.value > 1 ? inner_slot : outer_slot) &&
+            (differs(config.gap_infill_speed, other_config.gap_infill_speed) ||
+             differs(config.gap_infill_volumetric_flow, other_config.gap_infill_volumetric_flow)))
+            return false;
+
+        if (differs(config.bridge_speed, other_config.bridge_speed) ||
+            differs(config.bridge_volumetric_flow, other_config.bridge_volumetric_flow) ||
+            differs(config.enable_overhang_speed, other_config.enable_overhang_speed) ||
+            differs(config.overhang_1_4_speed, other_config.overhang_1_4_speed) ||
+            differs(config.overhang_2_4_speed, other_config.overhang_2_4_speed) ||
+            differs(config.overhang_3_4_speed, other_config.overhang_3_4_speed) ||
+            differs(config.overhang_4_4_speed, other_config.overhang_4_4_speed) ||
+            differs(config.slowdown_for_curled_perimeters, other_config.slowdown_for_curled_perimeters))
+            return false;
+        // The overhang speed-up settings change how a wall prints only with overhang speed on, which both regions have
+        // alike here. Compared only then, they keep this an equivalence, which make_perimeters() counts on.
+        if (config.enable_overhang_speed.get_at(i) &&
+            (differs(config.allow_overhang_speedup, other_config.allow_overhang_speedup) ||
+             differs(config.overhang_0_4_speed, other_config.overhang_0_4_speed)))
+            return false;
+    }
+
+    return config.wall_sequence == other_config.wall_sequence
+        && config.is_infill_first == other_config.is_infill_first
+        && config.first_layer_infill_first == other_config.first_layer_infill_first
         && config.filter_out_gap_fill.value == other_config.filter_out_gap_fill.value
 		&& config.detect_overhang_wall                   == other_config.detect_overhang_wall
 		&& config.unsupported_wall_last                  == other_config.unsupported_wall_last
@@ -485,11 +520,8 @@ void Layer::make_perimeters()
 	        // find compatible regions
 	        LayerRegionPtrs layerms;
 	        layerms.push_back(*layerm);
-	        // Orca: A region joins a group only if it can share walls with each region in it, and a region already in
-	        // an earlier group stays there. is_perimeter_compatible() leaves out settings where they change nothing, so
-	        // a region may share walls with two regions that cannot share them with each other. In a group with all
-	        // three, the walls of one of the two could be generated with the settings of the other; in both of their
-	        // groups, the region would get its walls twice, or lose them.
+	        // Orca: is_perimeter_compatible() is an equivalence, so a region that shares walls with the first
+	        // region of the group shares them with each one in it, and a region of an earlier group cannot join.
 	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
 	            if (! (*it)->slices.empty() && ! done[it - m_regions.begin()]) {
 		            LayerRegion* other_layerm = *it;
@@ -500,19 +532,7 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    // Other than for the overhang speed-up settings, is_perimeter_compatible() compares regions for
-                    // equality, so a member with the same speed-up settings as the candidate can share walls with it,
-                    // as both can with the first region. Only members whose speed-up settings differ are checked in
-                    // full.
-                    const PrintRegionConfig &other_config = other_region.config();
-                    const auto can_share_walls = [&](const LayerRegion *member) {
-                        const PrintRegionConfig &config = member->region().config();
-                        return (config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
-                                config.overhang_0_4_speed == other_config.overhang_0_4_speed) ||
-                            is_perimeter_compatible(*m_object->print(), member->region(), other_region);
-                    };
-                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region) &&
-                        std::all_of(layerms.begin() + 1, layerms.end(), can_share_walls))
+                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region))
                     {
                         clear_generated_extrusions(other_layerm);
                         layerms.push_back(other_layerm);

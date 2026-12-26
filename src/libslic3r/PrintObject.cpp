@@ -1798,8 +1798,10 @@ bool PrintObject::invalidate_state_by_config_options(
             const auto *old_density = old_config.option<ConfigOptionPercent>(opt_key);
             const auto *new_density = new_config.option<ConfigOptionPercent>(opt_key);
             assert(old_density && new_density);
-            //FIXME Vojtech is not quite sure about the 100% here, maybe it is not needed.
-            if (is_approx(old_density->value, 0.) || is_approx(old_density->value, 100.) ||
+            // The alternate wall starts at one whole percent of infill.
+            const bool alternate_wall_changed = (old_density->value >= 1.) != (new_density->value >= 1.) &&
+                new_config.option<ConfigOptionBool>("alternate_extra_wall")->value;
+            if (alternate_wall_changed || is_approx(old_density->value, 0.) || is_approx(old_density->value, 100.) ||
                 is_approx(new_density->value, 0.) || is_approx(new_density->value, 100.))
                 steps.emplace_back(posPerimeters);
             steps.emplace_back(posPrepareInfill);

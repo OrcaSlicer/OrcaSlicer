@@ -625,6 +625,9 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "z_offset"
             || opt_key == "support_multi_bed_types"
             ) {
+            // Mapping determines which nozzle settings the perimeter generator and wall groups use.
+            if (opt_key == "filament_map" || opt_key == "filament_map_mode")
+                osteps.emplace_back(posPerimeters);
             steps.emplace_back(psWipeTower);
             steps.emplace_back(psSkirtBrim);
         } else if (opt_key == "filament_soluble"
