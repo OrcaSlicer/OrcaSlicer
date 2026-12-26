@@ -2506,6 +2506,14 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> 
     // Before planning: the layer heights this rewrites feed the extrusion flow of every later pass.
     if (m_sparse_layers_combined)
         combine_sparse_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx, m_current_tool);
+    else if (m_sparse_layers_skipped) {
+        const std::vector<char> resized = fold_skipped_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx);
+        for (size_t idx = 0; idx < m_plan.size(); ++idx)
+            if (resized[idx])
+                for (auto &toolchange : m_plan[idx].tool_changes)
+                    toolchange = set_toolchange(toolchange.old_tool, toolchange.new_tool, m_plan[idx].height, toolchange.wipe_volume,
+                                                idx == m_first_layer_idx);
+    }
 
 	plan_tower();
 #if 1

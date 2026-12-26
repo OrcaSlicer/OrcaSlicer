@@ -1584,6 +1584,157 @@ TEST_CASE("Without sparse layers the filament change starts at the tallest print
     }
 }
 
+// Support on its own layer heights, under 0.1 mm object layers, with a prime tower that skips sparse
+// layers. With support on a filament of its own the filament changes come on support layers between
+// the object layers. Otherwise support prints with the current filament, and the outer walls on
+// filament 2 change filament on every object layer instead.
+static std::string slice_support_on_own_layers(Print &print, const std::string &tower_type, bool support_filament = true)
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",               true  },
+        { "wipe_tower_type",                  tower_type },
+        { "wipe_tower_no_sparse_layers",      true  },
+        { "independent_support_layer_height", true  },
+        { "enable_support",                   true  },
+        { "support_type",                     "normal(auto)" },
+        { "support_filament",                 support_filament ? 2 : 0 },
+        { "support_interface_filament",       support_filament ? 2 : 0 },
+        { "outer_wall_filament_id",           support_filament ? 0 : 2 },
+        { "support_top_z_distance",           0.15  },
+        { "support_bottom_z_distance",        0.15  },
+        { "layer_height",                     0.1   },
+        { "initial_layer_print_height",       0.2   },
+        { "max_layer_height",                 "0.3" },
+        { "wipe_tower_x",                     10    },
+        { "wipe_tower_y",                     10    },
+        { "gcode_comments",                   true  },
+        { "timelapse_type",                   "0"   },
+        { "enable_wrapping_detection",        false },
+        { "raft_layers",                      "0"   } });
+    // A 10 mm stem under a 30 x 30 x 2 mm plate that overhangs it by 10 mm on every side.
+    TriangleMesh mesh  = make_cube(10., 10., 10.);
+    TriangleMesh plate = make_cube(30., 30., 2.);
+    plate.translate(-10.f, -10.f, 10.f);
+    mesh.merge(plate);
+    mesh.translate(155.f, 155.f, 0.f);
+    Model model;
+    init_print({ std::move(mesh) }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    REQUIRE(print.config().independent_support_layer_height.value);
+    return Slic3r::Test::gcode(print);
+}
+
+// Without sparse layers the tower only stacks its own layers, so it grows in order, never rises above
+// the layer being printed, and the parts print at their Z.
+TEST_CASE("Without sparse layers the tower follows support printed on its own layer heights", "[WipeTower]")
+{
+    const std::string tower_type = GENERATE("type1", "type2");
+    INFO(tower_type);
+    Print             print;
+    const std::string gcode = slice_support_on_own_layers(print, tower_type);
+
+    const PrintObject  &object = *print.objects().front();
+    std::vector<double> object_layer_z;
+    for (const Layer *layer : object.layers())
+        object_layer_z.push_back(layer->print_z);
+    const size_t off_grid = std::count_if(object.support_layers().begin(), object.support_layers().end(), [&](const SupportLayer *layer) {
+        return std::none_of(object_layer_z.begin(), object_layer_z.end(), [&](double z) { return std::abs(z - layer->print_z) < EPSILON; });
+    });
+    CHECK(off_grid > 0);
+
+    // Support layers sit off the 0.001 mm grid the G-code writes Z on.
+    const double                           z_resolution = 0.001;
+    double                                 layer_z      = 0.;
+    bool                                   in_tower     = false;
+    size_t                                 off_layer_extrusions = 0;
+    std::vector<double>                    change_layer_z;
+    std::vector<std::pair<double, double>> tower_extrusions;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";Z:", 0) == 0)
+            layer_z = std::stod(std::string(raw.substr(3)));
+        else if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
+            in_tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (raw.size() > 1 && raw[0] == 'T' && raw[1] >= '0' && raw[1] <= '9')
+            change_layer_z.push_back(layer_z);
+        else if (line.extruding(self) && (line.has_x() || line.has_y())) {
+            if (in_tower)
+                tower_extrusions.emplace_back(self.z(), layer_z);
+            else if (std::abs(self.z() - layer_z) > z_resolution)
+                ++off_layer_extrusions;
+        }
+    });
+    CHECK(off_layer_extrusions == 0);
+    REQUIRE_FALSE(change_layer_z.empty());
+    const double last_change_z = *std::max_element(change_layer_z.begin(), change_layer_z.end());
+    double       last_tower_z  = 0.;
+    for (const auto &[tower_z, tower_layer_z] : tower_extrusions) {
+        // The final unload comes later, over the finished part on purpose.
+        if (tower_layer_z > last_change_z + EPSILON)
+            continue;
+        INFO("tower extrusion at Z " << tower_z << " on the layer at Z " << tower_layer_z);
+        CHECK(tower_z >= last_tower_z - z_resolution);
+        CHECK(tower_z <= tower_layer_z + z_resolution);
+        last_tower_z = tower_z;
+    }
+    CHECK(last_tower_z > 0.);
+}
+
+// The filament changes on support layers land a sliver above or below the object layers next to
+// them. The tower layers take on the height of the sparse layers they skip, up to the 0.3 mm maximum,
+// and changes close together share it, so no change purges on less than an object layer and the
+// tower never rises above the print.
+TEST_CASE("Without sparse layers a tower layer takes on the height of the layers it skips", "[WipeTower]")
+{
+    const std::string tower_type = GENERATE("type1", "type2");
+    INFO(tower_type);
+    Print print;
+    slice_support_on_own_layers(print, tower_type);
+    const float layer_height = 0.1f, max_layer_height = 0.3f;
+
+    const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes = print.wipe_tower_data().tool_changes;
+    const std::vector<float> tower_z = compute_compacted_wipe_tower_z(tool_changes);
+    size_t printed = 0, thicker_than_object_layers = 0;
+    for (size_t i = 0; i < tool_changes.size(); ++i) {
+        if (tool_changes[i].empty() || wipe_tower_layer_is_sparse(tool_changes[i]))
+            continue;
+        const float height = tool_changes[i].front().layer_height;
+        INFO("tower layer " << height << " thick at Z " << tower_z[i] << ", the print at Z " << tool_changes[i].front().print_z);
+        CHECK(tower_z[i] <= tool_changes[i].front().print_z + 1e-4f);
+        CHECK(height <= max_layer_height + 1e-4f);
+        // The first layer carries the brim and keeps its own height.
+        if (printed++ > 0) {
+            CHECK(height >= layer_height - 1e-4f);
+            if (height > layer_height + 1e-4f)
+                ++thicker_than_object_layers;
+        }
+    }
+    REQUIRE(printed > 10);
+    CHECK(thicker_than_object_layers > 0);
+}
+
+// Every object layer changes filament, and support layers that change nothing sit between them. A
+// change just above such a support layer is too thin a layer for the tower on its own, but the tower
+// skips the support layer and hands its height on, so the change still purges on a full object layer.
+TEST_CASE("Without sparse layers a filament change above a skipped support layer keeps a full tower layer", "[WipeTower]")
+{
+    const std::string tower_type = GENERATE("type1", "type2");
+    INFO(tower_type);
+    Print print;
+    slice_support_on_own_layers(print, tower_type, false);
+    const double layer_height = 0.1;
+
+    size_t printed = 0;
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes) {
+        if (layer.empty() || wipe_tower_layer_is_sparse(layer) || printed++ == 0)
+            continue;
+        INFO("tower layer at Z " << layer.front().print_z);
+        CHECK(layer.front().layer_height >= layer_height - 1e-4);
+    }
+    CHECK(printed > 10);
+}
+
 // Two cubes at 0.2 mm layers with precise Z height on: the 20 mm cube stays on the 0.2 mm grid, and
 // precise Z height spreads the other's gap to `short_height` over its last five layers, moving them
 // off the grid. Slices and exports the plate; the emitter throws if it loses step with the tower.

@@ -10,6 +10,7 @@
 #include "ClipperUtils.hpp"
 #include "ParameterUtils.hpp"
 #include "GCode/ToolOrderUtils.hpp"
+#include "GCode/WipeTower.hpp"
 #include "FilamentGroupUtils.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "MachineTopology.hpp"
@@ -1257,6 +1258,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // merge, which would otherwise size the joined tool changes with the sliver's height. The EPSILON
     // margin keeps layers sliced at exactly the minimum height, whose sums round below it, apart.
     const double min_tower_layer_height = std::max(calc_min_layer_height(config), 1e-3);
+    // A compacted tower folds a skipped layer into the next one (fold_skipped_wipe_tower_layers()), so a sliver above it need not join it.
+    const bool   tower_compacted         = wipe_tower_sparse_layers_skipped(config);
+    coordf_t     printed_tower_z_last    = -1.; // the last tower layer after the first that changes tools
     coordf_t     wipe_tower_print_z_last = 0.;
     // The layer that finishes the current tower layer, and whether any layer of it changes tools.
     LayerTools  *tower_layer_end         = nullptr;
@@ -1266,14 +1270,16 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         lt.wipe_tower_layer_ends = true;
         // The G-code takes one tower result per tool change, so a layer that changes tools always
         // takes one; a layer that does not takes one only when it finishes the tower layer.
+        const bool first_tools = current_extruder == (unsigned int) -1;
         const bool changes = ! lt.extruders.empty() &&
-            (current_extruder == (unsigned int) -1 || lt.extruders.size() > 1 || lt.extruders.front() != current_extruder);
+            (first_tools || lt.extruders.size() > 1 || lt.extruders.front() != current_extruder);
         if (! lt.extruders.empty())
             current_extruder = lt.extruders.back();
         if (! lt.has_wipe_tower)
             continue;
         // Only a layer that prints joins, so the tower layer is always finished by a printing layer.
-        if (tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height) {
+        const bool folds = tower_compacted && printed_tower_z_last >= 0. && lt.print_z - printed_tower_z_last + EPSILON >= min_tower_layer_height;
+        if (tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height && ! folds) {
             lt.wipe_tower_print_z      = tower_layer_end->wipe_tower_print_z;
             lt.wipe_tower_layer_height = tower_layer_end->wipe_tower_layer_height;
             // The finish rides on the last tool change of the joined layers, as it does on its own
@@ -1291,6 +1297,8 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
             tower_layer_end            = &lt;
             tower_layer_changes        = changes;
         }
+        if (changes && ! first_tools)
+            printed_tower_z_last = lt.wipe_tower_print_z;
     }
 }
 

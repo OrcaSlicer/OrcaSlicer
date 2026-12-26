@@ -2267,6 +2267,75 @@ TEST_CASE("Objects above a raft are re-sliced when a filament switch turns the p
     CHECK_THAT(first_layer_z(print), Catch::Matchers::WithinAbs(first_layer_z(fresh), EPSILON));
 }
 
+// Without sparse layers the tower has its own Z, so support keeps its own layer height. Smooth
+// timelapse and clumping detection put the tower on every layer, and a prime tower filament is visited
+// on every layer, which brings the restriction back.
+TEST_CASE("A prime tower without sparse layers keeps independent support layer height", "[MultiFilament]")
+{
+    const bool no_sparse      = GENERATE(false, true);
+    const bool smooth         = GENERATE(false, true);
+    const bool wrapping       = GENERATE(false, true);
+    const bool tower_filament = GENERATE(false, true);
+    CAPTURE(no_sparse, smooth, wrapping, tower_filament);
+    const DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",               1 },
+        { "independent_support_layer_height", 1 },
+        { "wipe_tower_no_sparse_layers",      no_sparse },
+        { "timelapse_type",                   smooth ? "1" : "0" },
+        { "enable_wrapping_detection",        wrapping },
+        { "wipe_tower_filament",              tower_filament ? 1 : 0 },
+        { "outer_wall_filament_id",           2 },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    const bool tower_compacted = no_sparse && !smooth && !wrapping && !tower_filament;
+    REQUIRE(print.config().enable_prime_tower.value);
+    CHECK(print.config().independent_support_layer_height.value == tower_compacted);
+}
+
+// Turning "No sparse layers" on turns independent support layer height back on, which stops rounding
+// the raft gap to a whole layer and lowers the objects. Objects sliced before have to be sliced again.
+TEST_CASE("Objects above a raft are re-sliced when no sparse layers changes the support layer height", "[MultiFilament]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",               1 },
+        { "independent_support_layer_height", 1 },
+        { "wipe_tower_no_sparse_layers",      0 },
+        { "timelapse_type",                   "0" },
+        { "enable_wrapping_detection",        0 },
+        { "outer_wall_filament_id",           2 },
+        { "raft_layers",                      2 },
+        { "raft_contact_distance",            0.1 },
+        { "layer_height",                     0.2 },
+        { "initial_layer_print_height",       0.2 },
+        { "prime_tower_width",                35 },
+        { "wipe_tower_x",                     120 },
+        { "wipe_tower_y",                     120 },
+        { "printable_area",                   "0x0,200x0,200x200,0x200" },
+    });
+    const auto first_layer_z = [](const Print &print) { return print.objects().front()->layers().front()->print_z; };
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    REQUIRE_FALSE(print.config().independent_support_layer_height.value);
+    print.process();
+    const double rounded_gap_z = first_layer_z(print);
+
+    config.set("wipe_tower_no_sparse_layers", true);
+    print.apply(model, config);
+    REQUIRE(print.config().independent_support_layer_height.value);
+    print.process();
+
+    Print fresh;
+    fresh.apply(model, config);
+    fresh.set_status_silent();
+    fresh.process();
+    // A 0.1 mm raft gap rounds up to one 0.2 mm layer, so the object really moves.
+    REQUIRE_THAT(first_layer_z(fresh), Catch::Matchers::WithinAbs(rounded_gap_z - 0.1, EPSILON));
+    CHECK_THAT(first_layer_z(print), Catch::Matchers::WithinAbs(first_layer_z(fresh), EPSILON));
+}
+
 TEST_CASE("Shared heater on IMEX printer stays hot until all filaments on it are done", "[MultiFilament]")
 {
     DynamicPrintConfig cfg = multifilament_config(7);
