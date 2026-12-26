@@ -1444,7 +1444,7 @@
         "name": "opposite_first",
         "type": "boolean",
         "default": false,
-        "description": "the first void opens on the opposite face"
+        "description": "the first void opens on the opposite face of the picked one; at a corner, on the inner face"
        },
        {
         "name": "corner_start",

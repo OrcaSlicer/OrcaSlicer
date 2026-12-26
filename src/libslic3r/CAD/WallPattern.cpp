@@ -144,7 +144,8 @@ TopoDS_Shape slab_of(const Wall &wall)
 // derivative taken at a breakpoint is the same from either side.
 struct Envelope {
     double L{0};
-    double post{0};
+    double post_start{0};
+    double post_end{0};
     double taper{1};
     bool   start{false};
     bool   end{false};
@@ -153,16 +154,16 @@ struct Envelope {
     {
         double v = 1.0;
         if (start) {
-            if (x <= post)
+            if (x <= post_start)
                 v = 0.0;
-            else if (x < post + taper)
-                v = smoothstep((x - post) / taper);
+            else if (x < post_start + taper)
+                v = smoothstep((x - post_start) / taper);
         }
         if (end) {
-            if (x >= L - post)
+            if (x >= L - post_end)
                 v = 0.0;
-            else if (x > L - post - taper)
-                v = std::min(v, smoothstep((L - post - x) / taper));
+            else if (x > L - post_end - taper)
+                v = std::min(v, smoothstep((L - post_end - x) / taper));
         }
         return v;
     }
@@ -170,12 +171,12 @@ struct Envelope {
     double deriv(double x) const
     {
         double v = 0.0;
-        if (start && x > post && x < post + taper) {
-            const double t = (x - post) / taper;
+        if (start && x > post_start && x < post_start + taper) {
+            const double t = (x - post_start) / taper;
             v = 6.0 * t * (1.0 - t) / taper;
         }
-        if (end && x > L - post - taper && x < L - post) {
-            const double t = (L - post - x) / taper;
+        if (end && x > L - post_end - taper && x < L - post_end) {
+            const double t = (L - post_end - x) / taper;
             v -= 6.0 * t * (1.0 - t) / taper; // falling towards the end
         }
         return v;
@@ -211,14 +212,16 @@ std::vector<ZSegment> z_segments(double H, double base_h, double top_h, double r
 
 std::vector<double> x_breakpoints(double L, const Params &params)
 {
+    const double post_start = params.post + params.block_start;
+    const double post_end = params.post + params.block_end;
     std::vector<double> xs{0.0, L};
     if (params.corner_start) {
-        xs.push_back(params.post);
-        xs.push_back(params.post + params.taper);
+        xs.push_back(post_start);
+        xs.push_back(post_start + params.taper);
     }
     if (params.corner_end) {
-        xs.push_back(L - params.post - params.taper);
-        xs.push_back(L - params.post);
+        xs.push_back(L - post_end - params.taper);
+        xs.push_back(L - post_end);
     }
     std::sort(xs.begin(), xs.end());
     xs.erase(std::unique(xs.begin(), xs.end(), [](double a, double b) { return std::fabs(a - b) < 1e-9; }), xs.end());
@@ -228,12 +231,14 @@ std::vector<double> x_breakpoints(double L, const Params &params)
 // The wave solid: the surface y = X(x)*g(z) over [0, L] x [0, H], extruded by W along inward.
 TopoDS_Shape wave_solid(const Wall &wall, const Params &params, const Values &v)
 {
-    const Envelope env{wall.L, params.post, params.taper > 0 ? params.taper : 1e-9, params.corner_start,
+    const double post_start = params.post + params.block_start;
+    const double post_end = params.post + params.block_end;
+    const Envelope env{wall.L, post_start, post_end, params.taper > 0 ? params.taper : 1e-9, params.corner_start,
                        params.corner_end};
     const double amp = v.amplitude;
     const double k = 2.0 * kPi / v.wavelength;
-    const double x_lo = params.corner_start ? params.post : 0.0;
-    const double x_hi = params.corner_end ? wall.L - params.post : wall.L;
+    const double x_lo = params.corner_start ? post_start : 0.0;
+    const double x_hi = params.corner_end ? wall.L - post_end : wall.L;
     const double x_mid = (x_lo + x_hi) / 2.0;
 
     auto X = [&](double x) { return amp * env.value(x) * std::sin(k * (x - x_mid)); };
@@ -488,8 +493,10 @@ Values resolve(const Params &params, double L, double W, double H)
             throw std::invalid_argument("the straight bands leave no room for the wave");
         if (wave_h < params.ramp * ((params.base_h > 0 ? 1 : 0) + (params.top_h > 0 ? 1 : 0)))
             throw std::invalid_argument("the ramp does not fit between the straight bands");
-        const double x_lo = params.corner_start ? params.post : 0.0;
-        const double x_hi = params.corner_end ? L - params.post : L;
+        const double post_start = params.post + params.block_start;
+        const double post_end = params.post + params.block_end;
+        const double x_lo = params.corner_start ? post_start : 0.0;
+        const double x_hi = params.corner_end ? L - post_end : L;
         if (x_hi - x_lo <= (params.corner_start ? params.taper : 0.0) + (params.corner_end ? params.taper : 0.0))
             throw std::invalid_argument("the wall is too short for the corner tapers");
         v.amplitude = params.amplitude > 0
@@ -517,9 +524,10 @@ Values resolve(const Params &params, double L, double W, double H)
         if (H - params.base_h - params.top_h < 1.0)
             throw std::invalid_argument("the straight bands leave no room for the voids");
 
-        const double corner_margin = std::max(v.rx + 3.0, params.post + v.rx);
-        const double margin_start = params.corner_start ? corner_margin : v.rx + 3.0;
-        const double margin_end = params.corner_end ? corner_margin : v.rx + 3.0;
+        const double post_start = params.post + params.block_start;
+        const double post_end = params.post + params.block_end;
+        const double margin_start = params.corner_start ? std::max(v.rx + 3.0, post_start + v.rx) : v.rx + 3.0;
+        const double margin_end = params.corner_end ? std::max(v.rx + 3.0, post_end + v.rx) : v.rx + 3.0;
         const double span = L - margin_start - margin_end;
         if (span < 0)
             throw std::invalid_argument("the wall is too short for the corner margins");
@@ -651,6 +659,98 @@ Wall measure(const TopoDS_Shape &body, const TopoDS_Face &face)
     wall.corner_start = inside(-0.5, wall.W / 2.0) || inside(0.5, wall.W + 0.5) || inside(0.5, -0.5);
     wall.corner_end =
         inside(wall.L + 0.5, wall.W / 2.0) || inside(wall.L - 0.5, wall.W + 0.5) || inside(wall.L - 0.5, -0.5);
+    if (!wall.corner_start && !wall.corner_end)
+        return wall;
+
+    // The picked face may be the inner one, which stops at the inner corner: run the wall out to where the body
+    // goes on, so that both long faces give the wall between the two outer corners.
+    {
+        IntCurvesFace_ShapeIntersector reach;
+        reach.Load(body, 1e-7);
+        auto past = [&](double x0, double dir) {
+            reach.Perform(gp_Lin(wall_point(wall, x0, wall.W / 2.0, mz), gp_Dir(gp_Vec(wall.along) * dir)), -1e-3, 1e7);
+            double ext = 0.0;
+            for (int i = 1; i <= reach.NbPnt(); ++i) {
+                const double par = reach.WParameter(i);
+                if (par > 1e-6 && (ext <= 0.0 || par < ext))
+                    ext = par;
+            }
+            if (ext <= 0.0)
+                return 0.0;
+            ext += 1e-3;
+            return ext <= 3.0 * wall.W ? ext : 0.0; // further out, the wall simply carries on
+        };
+        const double ext_start =
+            wall.corner_start && inside(-0.5, wall.W / 2.0) ? past(-1e-3, -1.0) : 0.0;
+        const double ext_end =
+            wall.corner_end && inside(wall.L + 0.5, wall.W / 2.0) ? past(wall.L + 1e-3, 1.0) : 0.0;
+        if (ext_start > 0.0 || ext_end > 0.0) {
+            Wall longer = wall;
+            longer.origin.Translate(gp_Vec(wall.along) * (-ext_start));
+            longer.L = wall.L + ext_start + ext_end;
+            BRepAlgoAPI_Common slab(body, slab_of(longer));
+            slab.Build();
+            const double volume = longer.L * longer.W * longer.H;
+            if (std::fabs(volume_of(slab.Shape()) - volume) > 1e-3 * volume)
+                return wall; // not a full slab once lengthened: keep the face as it is
+            wall = longer;
+        }
+    }
+
+    // The crossing wall of a corner, on each of the two sides of the wall at that end.
+    struct Side {
+        bool   material{false};
+        double block{0};
+    };
+    auto side_of = [&](bool start, double y) {
+        Side side;
+        side.material = inside(start ? 0.5 : wall.L - 0.5, y);
+        if (!side.material)
+            return side;
+        IntCurvesFace_ShapeIntersector cross;
+        cross.Load(body, 1e-7);
+        cross.Perform(gp_Lin(wall_point(wall, start ? -1.0 : wall.L + 1.0, y, mz),
+                             gp_Dir(gp_Vec(wall.along) * (start ? 1.0 : -1.0))),
+                      -1e-3, 1e7);
+        for (int i = 1; i <= cross.NbPnt(); ++i) {
+            const double par = cross.WParameter(i);
+            if (par <= 1.0 + 1e-6)
+                continue; // the body is entered here
+            const double block = par - 1.0;
+            if (side.block <= 0.0 || block < side.block)
+                side.block = block;
+        }
+        return side;
+    };
+    const Side s_back = side_of(true, wall.W + 0.5);
+    const Side s_front = side_of(true, -0.5);
+    const Side e_back = side_of(false, wall.W + 0.5);
+    const Side e_front = side_of(false, -0.5);
+    wall.block_start = std::max(s_back.block, s_front.block);
+    wall.block_end = std::max(e_back.block, e_front.block);
+    const bool any_front = s_front.material || e_front.material;
+    const bool any_back = s_back.material || e_back.material;
+
+    // Only the outer face has the part's material on one and the same side at both corners: take its frame.
+    bool flip = false;
+    if (any_front && !any_back)
+        flip = true;
+    else if (!(any_back && !any_front))
+        flip = !(wall.inward.X() > 1e-9 || (std::fabs(wall.inward.X()) <= 1e-9 && wall.inward.Y() > 0));
+    if (flip) {
+        Wall flipped;
+        flipped.origin = wall_point(wall, wall.L, wall.W, 0.0);
+        flipped.inward = gp_Dir(wall.inward).Reversed();
+        flipped.along = gp_Dir(wall.along).Reversed();
+        flipped.L = wall.L;
+        flipped.W = wall.W;
+        flipped.H = wall.H;
+        flipped.corner_start = wall.corner_end;
+        flipped.corner_end = wall.corner_start;
+        flipped.block_start = wall.block_end;
+        flipped.block_end = wall.block_start;
+        wall = flipped;
+    }
     return wall;
 }
 
@@ -659,8 +759,8 @@ Params with_corners(const Params &params, const Wall &wall)
     Params p = params;
     p.corner_start = p.corner_start || wall.corner_start;
     p.corner_end = p.corner_end || wall.corner_end;
-    if (wall.corner_start || wall.corner_end)
-        p.post = std::max(p.post, wall.W);
+    p.block_start = wall.block_start;
+    p.block_end = wall.block_end;
     return p;
 }
 

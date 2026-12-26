@@ -245,8 +245,8 @@ feature measures the wall under its face at every rebuild, so it follows the wal
 expression can drive (0 derives it from the wall). The formulas and the void presets are empirical, from printed
 samples; the feature and the print check say when an input leaves the range that was measured. The print check
 suggests the pattern for walls at least 70 mm long, at most 14 mm thick and six times as long as thick. An end where the part
-goes on or turns is a corner: the pattern leaves a straight post there, and mouse ears go on every outer corner of
-the part.
+goes on or turns is a corner: the pattern leaves 10 mm of straight wall past the inner corner, the same from either
+face of the wall, and mouse ears go on every outer corner of the part.
 
 ## Rendering the bodies
 

@@ -23,6 +23,7 @@
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <gp_Mat.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 
@@ -508,6 +509,92 @@ TEST_CASE("Wall pattern: found corners keep the voids out of the corner blocks",
     const TopoDS_Shape r = ring();
     const TopoDS_Shape p = WP::apply(r, face_in(r, 1, 10), params(WP::Style::L3, 0, 0));
     CHECK(near_to(filled(p, box_at(10, 0, 1, 10, 10, 28)), 2800, 0.01));
+}
+
+namespace {
+struct Mass { double volume, area; gp_Pnt centre; gp_Mat inertia; };
+Mass mass(const TopoDS_Shape &s)
+{
+    GProp_GProps v, a;
+    BRepGProp::VolumeProperties(s, v);
+    BRepGProp::SurfaceProperties(s, a);
+    return {v.Mass(), a.Mass(), v.CentreOfMass(), v.MatrixOfInertia()};
+}
+} // namespace
+
+TEST_CASE("Wall pattern: at a corner both faces of a wall give the same solid", "[WallPattern]")
+{
+    const struct { TopoDS_Shape body; int axis; double outer, inner; const char *name; } walls[] = {
+        {ring(), 1, 0, 10, "ring front"},
+        {ring(), 1, 70, 60, "ring back"},
+        {ring(), 0, 0, 10, "ring side"},
+        {ell(), 1, 0, 10, "L front"},
+        {ell(), 0, 100, 90, "L side"},
+    };
+    for (const auto &w : walls)
+        for (WP::Style style : {WP::Style::L3, WP::Style::R1, WP::Style::Sine})
+            for (int first : {0, 1}) {
+                if (first == 1 && style == WP::Style::Sine)
+                    continue;
+                WP::Params p = params(style, 0, 0);
+                p.first_side = first;
+                const TopoDS_Shape a = WP::apply(w.body, face_in(w.body, w.axis, w.outer), p);
+                const TopoDS_Shape b = WP::apply(w.body, face_in(w.body, w.axis, w.inner), p);
+                // Same volume, area, centre of mass and inertia: a boolean between two coincident wave surfaces
+                // would take minutes and say no more.
+                const Mass ma = mass(a), mb = mass(b);
+                INFO(w.name << " style " << int(style) << " first " << first << " volume " << ma.volume << " / " << mb.volume
+                            << " area " << ma.area << " / " << mb.area << " centre x " << ma.centre.X() << " / " << mb.centre.X()
+                            << " y " << ma.centre.Y() << " / " << mb.centre.Y());
+                CHECK(near_to(ma.volume, mb.volume, 0.5));
+                CHECK(near_to(ma.area, mb.area, 0.5));
+                CHECK(ma.centre.Distance(mb.centre) < 1e-3);
+                for (int i = 1; i <= 3; ++i)
+                    for (int j = 1; j <= 3; ++j)
+                        CHECK(near_to(ma.inertia.Value(i, j), mb.inertia.Value(i, j), 1e-5 * ma.inertia.Value(1, 1)));
+            }
+}
+
+TEST_CASE("Wall pattern: ten millimetres of straight wall past each inner corner", "[WallPattern]")
+{
+    const TopoDS_Shape r = ring();
+    for (double at : {0.0, 10.0}) {
+        const WP::Wall w = WP::measure(r, face_in(r, 1, at));
+        INFO("face y=" << at << " L=" << w.L << " blocks " << w.block_start << " " << w.block_end << " inward y " << w.inward.Y());
+        CHECK(near_to(w.L, 100, 1e-6));
+        CHECK(near_to(w.block_start, 10, 1e-6));
+        CHECK(near_to(w.block_end, 10, 1e-6));
+        CHECK(w.inward.Y() > 0.999); // the outer face's frame from either pick
+        // Full from the outer corner to 10 mm past the inner one, at both ends.
+        const TopoDS_Shape p = WP::apply(r, face_in(r, 1, at), params(WP::Style::L3, 0, 0));
+        CHECK(near_to(filled(p, box_at(0, 0, 1, 20, 10, 28)), 5600, 0.01));
+        CHECK(near_to(filled(p, box_at(80, 0, 1, 20, 10, 28)), 5600, 0.01));
+        // The sine is flat there, and its taper starts after the post.
+        const TopoDS_Shape q    = WP::apply(r, face_in(r, 1, at), params(WP::Style::Sine, 0, 0));
+        const Box          post = bounds(BRepAlgoAPI_Common(q, box_at(10, -5, 1, 10, 20, 28)).Shape());
+        const Box          wave = bounds(BRepAlgoAPI_Common(q, box_at(20, -5, 1, 60, 20, 28)).Shape());
+        INFO("post y " << post.y0 << ".." << post.y1 << " wave y " << wave.y0 << ".." << wave.y1);
+        CHECK(near_to(post.y0, 0, 1e-3));
+        CHECK(near_to(post.y1, 10, 1e-3));
+        CHECK(wave.y1 - wave.y0 > 10.5);
+    }
+    // A free slab keeps the picked face's frame, and its blocks are nothing.
+    const TopoDS_Shape s = slab(100, 10, 30);
+    const WP::Wall     w = WP::measure(s, face_towards(s, gp_Dir(0, 1, 0)));
+    CHECK(w.inward.Y() < -0.999);
+    CHECK((w.block_start == 0 && w.block_end == 0));
+}
+
+TEST_CASE("Wall pattern: a wall too short for its corner posts is refused with the reason", "[WallPattern]")
+{
+    WP::Params p   = params(WP::Style::L3, 0, 0);
+    p.corner_start = p.corner_end = true;
+    p.block_start  = p.block_end = 10;
+    CHECK_THROWS_AS(WP::resolve(p, 44, 10, 60), std::invalid_argument); // 22.5 mm kept at each end
+    CHECK(WP::resolve(p, 46, 10, 60).centres.size() == 1);
+    p.style = WP::Style::Sine;
+    CHECK_THROWS_AS(WP::resolve(p, 60, 10, 60), std::invalid_argument); // 20 post + 10 taper at each end
+    CHECK_NOTHROW(WP::resolve(p, 62, 10, 60));
 }
 
 TEST_CASE("Wall pattern: mouse ears at every outer corner of the part, and nowhere else", "[WallPattern]")

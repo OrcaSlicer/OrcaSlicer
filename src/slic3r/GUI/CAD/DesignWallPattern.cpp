@@ -96,7 +96,7 @@ DesignWallPatternCard::DesignWallPatternCard(wxWindow           *parent,
 
     m_ramp = add_spin(_L("Band ramp"), 3, 0.5, 50, 0.5, "wp_ramp", nullptr);
 
-    const wxString side_names[] = {_L("On the picked face"), _L("On the opposite face")};
+    const wxString side_names[] = {_L("Picked face (outer at corners)"), _L("Opposite face")};
     m_first_side = new wxChoice(m_parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, 2, side_names);
     m_first_side->SetSelection(0);
     m_first_side_row = add_row(_L("First void opens"), m_first_side);

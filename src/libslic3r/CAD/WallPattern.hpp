@@ -41,6 +41,9 @@ struct Params {
     double taper{10};        // corner, sine: length over which the amplitude grows after the post
     double ear_r{8};         // corner: mouse ear radius, 0 = none
     double ear_h{0.2};       // corner: mouse ear height
+    // Corner: length of the crossing wall at that end, from the end to the inner corner; the post starts there.
+    // with_corners() fills them in from the part.
+    double block_start{0}, block_end{0};
 };
 
 struct Values {
@@ -61,14 +64,17 @@ struct Wall {
     double L{0}, W{0}, H{0};
     // The body goes on past that end of the wall, or turns there: a corner of the part.
     bool   corner_start{false}, corner_end{false};
+    double block_start{0}, block_end{0}; // see Params
 };
 
-// The straight wall under the vertical planar face `face` of `body`. Throws std::invalid_argument when there is
-// no full rectangular solid slab there, or the face is not one of its long faces.
+// The straight wall under the vertical planar face `face` of `body`. At a corner it runs to the outer corner, and
+// its frame is the outer face's whichever of the two long faces was picked, so that both give the same pattern.
+// Throws std::invalid_argument when there is no full rectangular solid slab there, or the face is not one of its
+// long faces.
 Wall measure(const TopoDS_Shape &body, const TopoDS_Face &face);
 
-// `params` with the corners `wall` really has added to the ones asked for; where one was found the post is at least
-// the wall's thickness, so that it covers the block the two walls share.
+// `params` with the corners `wall` really has added to the ones asked for, and the length of the crossing wall at
+// each, past which the post runs.
 Params with_corners(const Params &params, const Wall &wall);
 
 // The straight walls of `body` long and thin enough to lift at their ends: length >= 70 mm, thickness <= 14 mm,

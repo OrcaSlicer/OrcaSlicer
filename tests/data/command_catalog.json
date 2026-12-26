@@ -15953,7 +15953,7 @@
      },
      "opposite_first": {
       "default": false,
-      "description": "the first void opens on the opposite face",
+      "description": "the first void opens on the opposite face of the picked one; at a corner, on the inner face",
       "type": "boolean"
      },
      "pattern": {
