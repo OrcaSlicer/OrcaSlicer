@@ -65,6 +65,7 @@ class DesignRowList;
 
 class DesignCanvas;
 class DesignPrintCheck;
+class DesignWallPatternCard;
 
 // What design_select selects in the model at rest (DesignPanel::mcp_select()), by the kind of click that would
 // select it: a body (its row of the Bodies list), a face, an edge set or a vertex of `body` (a click in the view;
@@ -317,7 +318,7 @@ public:
     Transform3d mcp_body_placement(int body) const;
 
 private:
-    enum class Tool { None, Sketch, Extrude, Dressup, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Boolean, Cut, Insert, Axis, CoordSys, SurfaceExtrude, SurfaceRevolve, SurfaceLoft, SurfaceFill, SurfaceOffset, ThickenSurface, Transform, Mirror, Thicken, Rib, Project, DeleteFace, Helix, Mate };
+    enum class Tool { None, Sketch, Extrude, Dressup, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Boolean, Cut, Insert, Axis, CoordSys, SurfaceExtrude, SurfaceRevolve, SurfaceLoft, SurfaceFill, SurfaceOffset, ThickenSurface, Transform, Mirror, Thicken, Rib, Project, DeleteFace, Helix, Mate, WallPattern };
     // Which numeric fields an expression can be bound to, per feature type. A member rather
     // than a file-static helper so Tool — 32 values of purely internal card state — does not
     // have to become part of this panel's public API just to be named in a signature.
@@ -373,6 +374,9 @@ private:
     void reset_plane_refs();                 // clear captured refs (fresh Plane add)
     void on_add_shell();
     void on_add_draft();
+    void on_add_wall_pattern();
+    void open_wall_pattern(int body, int face);   // the card, on a picked wall face (-1: the current pick)
+    void update_wall_pattern_info(const std::vector<std::string>& warnings);
     void on_add_boolean();
     void on_add_cut();              // commit a plane Cut (split-by-plane)
     void on_add_axis();
@@ -714,6 +718,8 @@ private:
     wxSizer*  m_box_plane{nullptr};
     wxSizer*  m_box_loft{nullptr};
     wxSizer*  m_box_draft{nullptr};
+    wxSizer*  m_box_wall_pattern{nullptr};
+    std::unique_ptr<DesignWallPatternCard> m_wall_pattern;
     wxSizer*  m_box_boolean{nullptr};
     wxSizer*  m_box_cut{nullptr};
     wxSizer*  m_box_axis{nullptr};
@@ -790,6 +796,7 @@ private:
     wxStaticText* m_hdr_plane{nullptr};
     wxStaticText* m_hdr_loft{nullptr};
     wxStaticText* m_hdr_draft{nullptr};
+    wxStaticText* m_hdr_wall_pattern{nullptr};
     wxStaticText* m_hdr_boolean{nullptr};
     wxStaticText* m_hdr_cut{nullptr};
     wxStaticText* m_hdr_axis{nullptr};

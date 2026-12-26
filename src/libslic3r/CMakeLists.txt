@@ -636,6 +636,8 @@ if (SLIC3R_CAD)
             CAD/CadDocumentSketch.cpp
             CAD/CadDocumentSwept.cpp
             CAD/CadDocumentDressUp.cpp
+            CAD/WallPattern.cpp
+            CAD/WallPattern.hpp
             CAD/CadDocumentHole.cpp
             CAD/CadDocumentPattern.cpp
             CAD/CadDocumentBodyOps.cpp

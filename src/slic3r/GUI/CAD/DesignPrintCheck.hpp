@@ -50,6 +50,7 @@ public:
     void hide();
     bool hovered() const { return m_hovered; }
     std::function<void()> closed;   // the list's close button
+    std::function<void(int)> add_wall_pattern;   // a note's face takes a wall pattern
 
     const std::vector<Entry>& entries() const { return m_entries; }
     void dismiss(int i);

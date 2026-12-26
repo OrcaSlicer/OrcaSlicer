@@ -1,3 +1,6 @@
+#include "libslic3r/CAD/WallPattern.hpp"
+#include <TopExp_Explorer.hxx>
+#include <TopoDS_Face.hxx>
 #include "PrintCheck.hpp"
 
 #include <algorithm>
@@ -973,6 +976,37 @@ void exceeds_bed(const Part& p, const Out& out)
     n.limit = tall ? b.z() : long_side > long_bed ? long_bed : std::min(b.x(), b.y());
 }
 
+// A long thin wall standing on the bed lifts at its ends; a wall pattern relieves it.
+void wall_pattern(const Part& p, const Out& out)
+{
+    // The wall has to stand as the part lies: a body laid on its side has no ends to lift this way.
+    if ((p.placement.linear() * Vec3d::UnitZ()).normalized().z() < 0.999) return;
+    const TopoDS_Shape& shape = p.doc.bodies[size_t(p.body)].shape;
+    for (const auto& [face, wall] : WallPattern::long_walls(shape)) {
+        int ordinal = 0;
+        for (TopExp_Explorer e(shape, TopAbs_FACE); e.More() && !e.Current().IsSame(face); e.Next())
+            ++ordinal;
+        const Vec3d u(wall.along.X(), wall.along.Y(), wall.along.Z()), in(wall.inward.X(), wall.inward.Y(), wall.inward.Z());
+        const Vec3d o(wall.origin.X(), wall.origin.Y(), wall.origin.Z());
+        const Vec3d centre = p.placement * Vec3d(o + u * (wall.L / 2.0) + Vec3d(0, 0, wall.H / 2.0));
+        const Vec3d normal = -(p.placement.linear() * in).normalized();
+        // The mesh is in the placed frame: the triangles of the face are read back in the wall's own.
+        const Transform3d back = p.placement.inverse();
+        std::vector<int> tris;
+        for (int i = 0; i < int(p.F.size()); ++i) {
+            const Vec3d d = back * p.centre(i) - o;
+            if (std::abs(d.dot(in)) < 0.05 && d.dot(u) > 0 && d.dot(u) < wall.L && d.z() > 0 && d.z() < wall.H)
+                tris.push_back(i);
+        }
+        Note& n = out.add(format(_u8L("Long straight wall (%1% x %2% x %3% mm): its ends are likely to lift, add a wall pattern"),
+                                 num(wall.L), num(wall.W), num(wall.H)),
+                          centre, normal, std::move(tris));
+        n.face  = ordinal;
+        n.value = wall.L;
+        n.limit = 70.0;
+    }
+}
+
 // Every check, in the order its notes are listed. A new one is a function, a row here and its name in the
 // body_print_check entry of tool_atlas.json (a test holds the two together).
 struct Check {
@@ -1004,6 +1038,7 @@ const Check    kChecks[] = {
     {{"thin_text", kWarning}, thin_text},
     {{"tight_pair", kWarning}, tight_pair},
     {{"exceeds_bed", kWarning}, exceeds_bed},
+    {{"wall_pattern", kSuggestion}, wall_pattern},
 };
 
 } // namespace

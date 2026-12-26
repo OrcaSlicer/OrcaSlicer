@@ -169,6 +169,7 @@ const char* feature_type_name(CadFeatureType t)
         case CadFeatureType::Plane:   return "Plane";
         case CadFeatureType::Loft:    return "Loft";
         case CadFeatureType::Draft:   return "Draft";
+        case CadFeatureType::WallPattern: return "WallPattern";
         case CadFeatureType::Import:  return "Import";
         case CadFeatureType::Boolean: return "Boolean";
          case CadFeatureType::Cut:     return "Cut";

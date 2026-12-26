@@ -313,6 +313,7 @@ const std::map<std::string, ParameterClass>& classes_by_name()
         {"rotation_deg", kFree}, {"save_path", kFree}, {"scale", kFree}, {"sidebar_width", kFree}, {"sides", kFree},
         {"size", kFree}, {"spacing", kFree}, {"speeds", kFree}, {"standard", kFree}, {"start", kFree},
         {"start_angle", kFree}, {"start_angle_deg", kFree}, {"start_y", kFree}, {"step", kFree}, {"steps", kFree},
+        {"amplitude", kFree}, {"base_h", kFree}, {"top_h", kFree}, {"wavelength", kFree}, {"ramp", kFree}, {"rx", kFree}, {"ry", kFree}, {"mouth", kFree}, {"post", kFree}, {"ear_r", kFree}, {"ear_h", kFree}, {"corner_start", kFree}, {"corner_end", kFree}, {"opposite_first", kFree},
         {"taper", kFree}, {"taper_deg", kFree}, {"text", kFree}, {"thickness", kFree}, {"timeout_s", kFree},
         {"to", kFree}, {"tolerance", kFree}, {"translate", kFree}, {"value", kFree}, {"waypoints", kFree},
         {"width", kFree}, {"x", kFree}, {"x_hint", kFree}, {"y", kFree}, {"z", kFree}, {"zoom", kFree},

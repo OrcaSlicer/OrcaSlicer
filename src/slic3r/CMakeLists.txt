@@ -1000,6 +1000,8 @@ if (SLIC3R_CAD)
         GUI/CAD/DesignOverlayDraw.hpp
         GUI/CAD/DesignPrintCheck.cpp
         GUI/CAD/DesignPrintCheck.hpp
+        GUI/CAD/DesignWallPattern.cpp
+        GUI/CAD/DesignWallPattern.hpp
         GUI/CAD/DesignQuotes.cpp
         GUI/CAD/DesignQuotes.hpp
         GUI/CAD/DesignRowList.cpp

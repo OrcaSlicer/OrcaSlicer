@@ -27,7 +27,7 @@
 namespace Slic3r {
 
 enum class CadFeatureType { Sketch, Extrude, Fillet, Chamfer, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Import, Boolean, Cut, Mirror, Axis, CoordSys, Helix, Transform, Thicken, Project, DeleteFace, Rib, SurfaceExtrude, SurfaceRevolve, ThickenSurface, SurfaceOffset, SurfaceLoft, SurfaceFill, Mate, Sketch3D,
-                             SmRule, SmBase, SmEdgeFlange, SmContourFlange, SmHem, SmUnfold, SmRefold };
+                             SmRule, SmBase, SmEdgeFlange, SmContourFlange, SmHem, SmUnfold, SmRefold, WallPattern };
 // A switch over CadFeatureType between these two must have a case for every type, with or without a default,
 // so that adding a type fails the build at each place that still has to decide about it. -Wswitch is off for the
 // tree as a whole; clang reports a switch without a default under it, and one with a default under -Wswitch-enum.
@@ -270,6 +270,28 @@ struct CadFeature {
     // Feature "pattern" that mirrors instead: one copy of what the features did, reflected in the plane through pattern_origin
     // with normal pattern_axis.
     bool        pattern_mirror{false};
+    // WallPattern (anti-warp): the straight wall under face wp_face of the target body gets a sine wave or omega voids
+    // (WallPattern::Params holds what each value means; 0 = derived from the wall). The wall is measured at every
+    // rebuild, so the pattern follows the geometry it was put on.
+    int         wp_face{-1};               // global face id of a long face of the wall
+    int         wp_style{1};               // WallPattern::Style: 0 sine, 1 omega L3, 2 omega R1
+    int         wp_first_side{0};
+    bool        wp_corner_start{false};
+    bool        wp_corner_end{false};
+    double      wp_base_h{3};
+    double      wp_top_h{3};
+    double      wp_amplitude{0};
+    double      wp_wavelength{0};
+    double      wp_rx{0};
+    double      wp_ry{0};
+    double      wp_mouth{0};
+    double      wp_depth{0};
+    double      wp_pitch{0};
+    double      wp_ramp{3};
+    double      wp_post{10};
+    double      wp_taper{10};
+    double      wp_ear_r{8};
+    double      wp_ear_h{0.2};
     // Extrude of SOME of the sketch's loops: indices into the sketch's entities. Empty = all of them, as one region (the GUI's
     // way: disjoint regions are refused). Set, the chosen loops become separate regions (nested loops are holes) and each is
     // extruded - one feature, several islands.
@@ -685,6 +707,10 @@ struct CadUndoRun
 };
 
 // OCCT-only feature tree backing the Design tab. No GUI dependencies (lives in libslic3r).
+namespace WallPattern { struct Params; }
+// The pattern a WallPattern feature asks for, as the kernel reads it.
+WallPattern::Params wall_pattern_params(const CadFeature& f);
+
 class CadDocument {
 public:
     std::vector<CadFeature> features;
@@ -928,6 +954,7 @@ public:
     int  add_rib(int sketch_ref, int entity, double thickness, double depth,
                  int target_body, const std::string& name);
     int  add_draft(double angle, int face, int target_body, const std::string& name);
+    int  add_wall_pattern(int face, int style, int target_body, const std::string& name);
     // Boolean between two existing bodies. op reuses BooleanMode (Add=union, Cut=subtract,
     // Intersect=common; New invalid). target survives, tool is consumed unless keep_tool.
     // tolerance = OCCT fuzzy value; target_face/tool_face (-1 = none) drive the per-face snap+merge.
@@ -1229,6 +1256,7 @@ private:
     void apply_chamfer(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
     void apply_shell(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
     void apply_draft(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
+    void apply_wall_pattern(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
     void apply_delete_face(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
     void apply_hole(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;
     void apply_thread(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const;

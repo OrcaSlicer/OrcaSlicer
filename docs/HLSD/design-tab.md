@@ -236,6 +236,16 @@ sets the thickness, bend radius, K factor and hem gap; a feature takes the rule 
 list, so editing a rule rebuilds what follows it and leaves what is before it. The
 `solid_sheet_` and `design_sheet_rule` commands add them through `CadDocument::add_sm_*()`.
 
+## Wall patterns against warping
+
+A long straight wall printed in a material that shrinks lifts at its ends. A wall pattern (`WallPattern`, one feature on
+the wall's long face) relieves that: either both faces follow one sine in plan, in phase so the wall keeps its width, or
+omega-shaped voids are cut alternately from the two faces, with an optional straight band at the bottom and top. The
+feature measures the wall under its face at every rebuild, so it follows the wall, and each dimension is a field an
+expression can drive (0 derives it from the wall). The formulas and the void presets are empirical, from printed
+samples; the feature and the print check say when an input leaves the range that was measured. The print check
+suggests the pattern for walls at least 70 mm long, at most 14 mm thick and six times as long as thick.
+
 ## Rendering the bodies
 
 The tab draws its bodies through the same `GLCanvas3D` object path as Prepare, so how they look

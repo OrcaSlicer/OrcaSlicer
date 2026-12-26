@@ -139,6 +139,7 @@ void DesignPrintNotesOverlay::render(ImGuiWrapper& imgui, const Camera& camera)
         if (!open) return;
         m_hovered = true;
         const Entry& e = m_entries[size_t(i)];
+        if (e.note.face >= 0 && add_wall_pattern && ImGui::MenuItem(_u8L("Add wall pattern").c_str())) add_wall_pattern(e.note.face);
         if (e.note.at && ImGui::MenuItem(_u8L("Focus pin").c_str())) m_focus = i;
         if (ImGui::MenuItem((e.resolved ? _u8L("Reopen") : _u8L("Resolve")).c_str())) set_resolved(i, !e.resolved);
         if (ImGui::MenuItem(_u8L("Dismiss").c_str())) dismiss(i);
@@ -253,6 +254,11 @@ void DesignPrintNotesOverlay::render(ImGuiWrapper& imgui, const Camera& camera)
             ImGui::EndGroup();
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) m_focus = i;
             menu(i);
+            if (e.note.face >= 0 && add_wall_pattern) {
+                ImGui::Dummy(ImVec2(22.f * em, 0.f));
+                ImGui::SameLine();
+                if (ImGui::SmallButton(_u8L("Add wall pattern").c_str())) add_wall_pattern(e.note.face);
+            }
             ImGui::PopID();
         }
         if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) m_hovered = true;

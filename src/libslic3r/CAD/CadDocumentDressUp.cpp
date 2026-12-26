@@ -1,4 +1,5 @@
 #include "libslic3r/CAD/CadDocument.hpp"
+#include "libslic3r/CAD/WallPattern.hpp"
 #include "libslic3r/I18N.hpp"
 #include "libslic3r/CAD/GeometryEngine.hpp"
 #include <string>
@@ -141,6 +142,52 @@ int CadDocument::add_draft(double angle, int face, int target_body, const std::s
     f.draft_face  = face;
     f.target_body = target_body;
     return append_feature(f);
+}
+
+int CadDocument::add_wall_pattern(int face, int style, int target_body, const std::string& name)
+{
+    CadFeature f;
+    f.type        = CadFeatureType::WallPattern;
+    f.name        = name;
+    f.wp_face     = face;
+    f.wp_style    = style;
+    f.target_body = target_body;
+    return append_feature(f);
+}
+
+WallPattern::Params wall_pattern_params(const CadFeature& f)
+{
+    WallPattern::Params p;
+    p.style        = static_cast<WallPattern::Style>(std::clamp(f.wp_style, 0, 2));
+    p.first_side   = f.wp_first_side != 0 ? 1 : 0;
+    p.corner_start = f.wp_corner_start;
+    p.corner_end   = f.wp_corner_end;
+    p.base_h       = f.wp_base_h;
+    p.top_h        = f.wp_top_h;
+    p.amplitude    = f.wp_amplitude;
+    p.wavelength   = f.wp_wavelength;
+    p.rx           = f.wp_rx;
+    p.ry           = f.wp_ry;
+    p.mouth        = f.wp_mouth;
+    p.depth        = f.wp_depth;
+    p.pitch        = f.wp_pitch;
+    p.ramp         = f.wp_ramp;
+    p.post         = f.wp_post;
+    p.taper        = f.wp_taper;
+    p.ear_r        = f.wp_ear_r;
+    p.ear_h        = f.wp_ear_h;
+    return p;
+}
+
+void CadDocument::apply_wall_pattern(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const
+{
+    if (!have_body) throw std::runtime_error(_u8L("wall pattern needs a body"));
+    const TopoDS_Face face = f.wp_face >= 0 ? GeometryEngine::face_by_index(result, f.wp_face) : TopoDS_Face();
+    if (face.IsNull()) throw std::runtime_error(_u8L("wall pattern needs a long face of a wall"));
+    WallPattern::Values values;
+    result = WallPattern::apply(result, face, wall_pattern_params(f), &values);
+    for (const std::string& w : values.warnings)
+        m_pending_warnings.push_back("wall pattern: " + w);
 }
 
 void CadDocument::apply_rib(TopoDS_Shape& result, bool& have_body, const CadFeature& f) const

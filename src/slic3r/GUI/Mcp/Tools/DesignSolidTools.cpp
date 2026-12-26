@@ -277,6 +277,49 @@ json action_draft(DesignPanel* panel, const json& params)
     return json{{"ok", ok}, {"draft_index", d}, {"bodies", int(doc.bodies.size())}, {"error", doc.error}};
 }
 
+json action_wall_pattern(DesignPanel* panel, const json& params)
+{
+    if (!params.contains("face")) throw std::runtime_error("wall pattern needs 'face' (a long face of the wall, id from body_describe)");
+    const std::string pattern = params.value("pattern", std::string("l3"));
+    const int         style   = pattern == "sine" ? 0 : pattern == "l3" ? 1 : pattern == "r1" ? 2 : -1;
+    if (style < 0) throw std::runtime_error("pattern must be sine, l3 or r1");
+    CadDocument& doc = panel->mcp_doc();
+    if (doc.bodies.empty()) throw CadPrecondition("no body to put a wall pattern on");
+    CadFeature f;
+    f.type            = CadFeatureType::WallPattern;
+    f.name            = panel->mcp_feature_name(_L("Wall pattern"));
+    f.wp_style        = style;
+    f.wp_face         = params["face"].get<int>();
+    f.target_body     = target_body_arg(params, doc);
+    f.wp_first_side   = params.value("opposite_first", false) ? 1 : 0;
+    f.wp_corner_start = params.value("corner_start", false);
+    f.wp_corner_end   = params.value("corner_end", false);
+    f.wp_base_h     = params.value("base_h", f.wp_base_h);
+    f.wp_top_h      = params.value("top_h", f.wp_top_h);
+    f.wp_amplitude  = params.value("amplitude", f.wp_amplitude);
+    f.wp_wavelength = params.value("wavelength", f.wp_wavelength);
+    f.wp_ramp       = params.value("ramp", f.wp_ramp);
+    f.wp_rx         = params.value("rx", f.wp_rx);
+    f.wp_ry         = params.value("ry", f.wp_ry);
+    f.wp_mouth      = params.value("mouth", f.wp_mouth);
+    f.wp_depth      = params.value("depth", f.wp_depth);
+    f.wp_pitch      = params.value("pitch", f.wp_pitch);
+    f.wp_post       = params.value("post", f.wp_post);
+    f.wp_taper      = params.value("taper", f.wp_taper);
+    f.wp_ear_r      = params.value("ear_r", f.wp_ear_r);
+    f.wp_ear_h      = params.value("ear_h", f.wp_ear_h);
+    doc.checkpoint();
+    const int idx = doc.append_feature(f);
+    bool      ok  = doc.recompute();
+    if (!ok) { const std::string why = doc.error; doc.rollback(); doc.error = why; }
+    panel->mcp_after_change(ok);
+    json warnings = json::array();
+    for (const auto& [feature, why] : doc.feature_warnings)
+        if (ok && feature == idx)
+            warnings.push_back(why);
+    return json{{"ok", ok}, {"wall_pattern_index", idx}, {"bodies", int(doc.bodies.size())}, {"warnings", warnings}, {"error", doc.error}};
+}
+
 // ---- Solids from a profile: extrude and revolve -------------------------------------------------
 //
 // With `sketch` they are the Extrude and Revolve cards' Confirm on a committed sketch (or one loop
@@ -1259,6 +1302,7 @@ void solid_silent_forms(std::vector<SilentForm>& forms)
         {"solid_shell",                  action_shell},
         {"solid_rib",                    action_rib},
         {"solid_draft",                  action_draft},
+        {"solid_wall_pattern",           action_wall_pattern},
         {"solid_mirror",                 action_mirror},
         {"solid_thicken",                action_thicken},
         {"solid_sheet_base",             action_sheet_base},

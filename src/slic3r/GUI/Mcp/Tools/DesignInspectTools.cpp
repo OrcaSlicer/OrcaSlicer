@@ -651,6 +651,7 @@ json cad_print_check(const CadDocument& doc, const json& params, const Transform
         json j{{"kind", n.kind}, {"severity", n.warning ? "warning" : "suggestion"}, {"text", n.text}};
         if (n.value) j["value"] = *n.value;
         if (n.limit) j["limit"] = *n.limit;
+        if (n.face >= 0) j["face"] = n.face;
         if (n.at) {
             const Vec3d at = turn.inverse() * *n.at;   // on the body where it is, not where the trial put it
             j["at"]        = {at.x(), at.y(), at.z()};

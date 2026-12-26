@@ -191,7 +191,7 @@ static int remap_feature_refs(CadFeature& f, const std::vector<CadBody>& was, co
     auto edge = [&](int body, int& id) { if (id < 0 || !usable(body)) return; const int n = TopoRemap::remap_edge(was[body].shape, now[body].shape, id); if (n < 0) ++lost; else id = n; };
     auto last = [&](int ref) { return ref == -1 ? int(now.size()) - 1 : ref; };   // pick_body's rule
     const int t = target;
-    face(t, f.up_to_face); face(t, f.extrude_src_face); face(t, f.shell_face); face(t, f.draft_face);
+    face(t, f.up_to_face); face(t, f.extrude_src_face); face(t, f.shell_face); face(t, f.draft_face); face(t, f.wp_face);
     for (int& id : f.shell_faces) face(t, id);
     for (int& id : f.draft_faces) face(t, id);
     for (int& id : f.delete_faces) face(t, id);

@@ -38,6 +38,9 @@
 #include "libslic3r/CAD/Quotes.hpp"
 #include "libslic3r/CAD/PrintCheck.hpp"
 #include "slic3r/GUI/CAD/DesignPrintCheck.hpp"
+#include "slic3r/GUI/CAD/DesignWallPattern.hpp"
+#include "libslic3r/CAD/WallPattern.hpp"
+#include "libslic3r/CAD/GeometryEngine.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstdlib>
 #include <exception>
@@ -630,7 +633,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     // that lets the construction go away too.
     // What stays: the view controls, which are chrome_only in the atlas and so have no offer item
     // to fall back on, and Sketch, the group's lead. All four are built with the doc buttons.
-    static const std::set<std::string> kBarKeep = { "place", "section", "flip" };
+    static const std::set<std::string> kBarKeep = { "place", "section", "flip", "wallpattern" };
     auto fadd = [&tb_slot](const char* id, wxWindow* w) {
         if (kBarKeep.count(id) == 0) { w->Hide(); return; }
         tb_slot[id].push_back(w);
@@ -1130,6 +1133,17 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 open_tool(Tool::DeleteFace);
              }, 0},
         });
+
+        // Wall pattern (anti-warp): its own button, not a variant of a family
+        {
+            auto* b = icon_btn("design_wall_pattern", _L("Wall pattern (anti-warp)"));
+            b->Bind(wxEVT_BUTTON, [this, b](wxCommandEvent&) {
+                open_wall_pattern(-1, -1);
+                set_active_tool_btn(b);
+            });
+            fadd("wallpattern", b);
+        }
+        m_verb_actions["btn:wallpattern"] = [this] { open_wall_pattern(-1, -1); };
 
         // Hole / Thread — drilling into a solid (both face-aware)
         feat_dropdown("hole", "design_hole", _L("Hole / thread"), {
@@ -1712,6 +1726,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         add_sep(m_tb_feature);
         put("material");  put("place");   put("placement"); put("plane"); // 8, 9, 9bis, 10
         put("dressup");   put("section");                // 11, 11bis
+        put("wallpattern");
         put("hole");      put("boolean"); put("cut");   // 12, 13, 14
         put("surface");   put("color");   put("flip");  // 14bis, 15, 16
         put("pattern");                                 // kept, at the end
@@ -2485,6 +2500,23 @@ DesignPanel::DesignPanel(wxWindow* parent)
                      0, wxLEFT | wxRIGHT, 12);
     m_box_draft->Add(drform, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 12);
     cards->Add(m_box_draft, 0, wxEXPAND);
+
+    // --- Wall pattern (anti-warp sine wave or omega voids on a long straight wall) ---
+    m_box_wall_pattern = new wxBoxSizer(wxVERTICAL);
+    m_box_wall_pattern->Add(card_header(m_cards, "design_wall_pattern", _L("Wall pattern"), m_hdr_wall_pattern), 0,
+                            wxLEFT | wxRIGHT | wxTOP, 12);
+    m_box_wall_pattern->Add(new wxStaticLine(m_cards), 0, wxEXPAND | wxALL, 8);
+    m_box_wall_pattern->Add(new wxStaticText(m_cards, wxID_ANY, _L("Pick a long face of a straight wall.")), 0,
+                            wxLEFT | wxRIGHT, 12);
+    m_wall_pattern = std::make_unique<DesignWallPatternCard>(
+        m_cards, m_box_wall_pattern,
+        [](wxWindow* parent, double value, double lo, double hi, double step) {
+            wxSpinCtrlDouble* spin = make_spin(parent, value, lo, hi);
+            spin->SetIncrement(step);
+            return spin;
+        },
+        [this] { refresh_preview(); });
+    cards->Add(m_box_wall_pattern, 0, wxEXPAND);
 
     // --- Transform (rigid move/rotate of an existing body) ---
     m_box_transform = new wxBoxSizer(wxVERTICAL);
@@ -3475,6 +3507,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     cards->Show(m_box_coordsys, false, true);
     cards->Show(m_box_loft, false, true);
     cards->Show(m_box_draft, false, true);
+    cards->Show(m_box_wall_pattern, false, true);
     cards->Show(m_box_boolean, false, true);
     cards->Show(m_box_cut,     false, true);
     cards->Show(m_box_insert,  false, true);
@@ -3827,6 +3860,10 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 : _L("(pick a solid face)"));
             refresh_preview();
         }
+        // Wall pattern card open: a face pick chooses the wall.
+        if (m_active == Tool::WallPattern) {
+            m_wall_pattern->set_face(m_sel_solid_face);
+        }
         // Draft card open: a face pick chooses the face to taper; update label + ghost live.
         if (m_active == Tool::Draft) {
             m_draft_face_label->SetLabel(m_sel_solid_face >= 0
@@ -3948,6 +3985,9 @@ DesignPanel::DesignPanel(wxWindow* parent)
                                          : wxString::Format(_L("Edge %d selected — Shift+click to add edges, or click again for the whole body"), edge))
                               : _L("Nothing selected"));
         m_status->Refresh();
+        // The wall pattern's preview and its warnings have the last word over the line about the pick.
+        if (m_active == Tool::WallPattern)
+            refresh_preview();
     });
     // A click on nothing drops a list row as it drops a pick. Not while a card is open: the
     // feature being edited keeps its row.
@@ -6305,6 +6345,17 @@ bool DesignPanel::mcp_show_print_check(bool show, int body, std::string& why)
         owner.repaint = [this] { m_viewport->repaint_print_notes(); };
         owner.later   = [this](std::function<void()> run) { CallAfter(std::move(run)); };
         m_print_check = std::make_unique<DesignPrintCheck>(m_viewport->print_notes(), std::move(owner));
+        // Clicked while the canvas is drawing: the card opens on the next turn of the event loop.
+        m_viewport->print_notes().add_wall_pattern = [this](int face) {
+            CallAfter([this, face] {
+                const int body = m_print_check ? m_print_check->body() : -1;
+                if (body < 0)
+                    return;
+                m_print_check->close();   // its tint would cover the preview
+                m_viewport->repaint_print_notes();
+                open_wall_pattern(body, face);
+            });
+        };
     }
     if (!m_print_check->show(body)) {
         why = "there is no body on show to check";
@@ -7580,6 +7631,103 @@ void DesignPanel::on_add_shell()
     refresh_tree();
 }
 
+void DesignPanel::open_wall_pattern(int body, int face)
+{
+    if (m_active != Tool::None)
+        cancel_tool();   // an open card's edit must not become this feature
+    if (face >= 0) {
+        m_sel_solid_body = body;
+        m_sel_solid_face = face;
+    }
+    if (m_doc.body.IsNull()) {
+        set_status(StatusKind::Warning, _L("Wall pattern needs a solid body — add or import one first"));
+        return;
+    }
+    open_tool(Tool::WallPattern);
+    if (m_sel_solid_face >= 0 && m_sel_solid_body >= 0 && m_sel_solid_body < int(m_doc.bodies.size())) {
+        // A wall too thin for the omega voids opens on the sine.
+        try {
+            const TopoDS_Shape& shape = m_doc.bodies[size_t(m_sel_solid_body)].shape;
+            const TopoDS_Face   wall  = GeometryEngine::face_by_index(shape, m_sel_solid_face);
+            const double        width = wall.IsNull() ? 0. : WallPattern::measure(shape, wall).W;
+            if (width > 0 && width <= 8.0) {
+                CadFeature fit;
+                fit.wp_style = width > 6.2 ? 2 : 0;
+                m_wall_pattern->load(fit);
+            }
+        } catch (const std::exception&) {
+            // not a wall: the preview says why
+        } catch (const Standard_Failure&) {
+        }
+    }
+    if (m_sel_solid_face >= 0)
+        refresh_preview();
+    else
+        set_status(StatusKind::Warning, _L("Pick a long face of the wall"));
+}
+
+// The derived figures of the card's pattern and what of it is outside the tested range. The wall is measured on the
+// design as it stands before the pattern.
+void DesignPanel::update_wall_pattern_info(const std::vector<std::string>& warnings)
+{
+    CadDocument before = m_doc.history_before(m_edit_index >= 0 ? m_edit_index : int(m_doc.features.size()));
+    if (m_edit_index >= 0)
+        before.recompute();
+    const CadFeature f    = build_candidate(Tool::WallPattern);
+    const int        body = f.target_body < 0 ? int(before.bodies.size()) - 1 : f.target_body;
+    wxString         figures;
+    wxString         outside;
+    std::vector<std::string> all = warnings;
+    if (body >= 0 && body < int(before.bodies.size()) && f.wp_face >= 0) {
+        try {
+            const TopoDS_Face face = GeometryEngine::face_by_index(before.bodies[size_t(body)].shape, f.wp_face);
+            if (!face.IsNull()) {
+                const WallPattern::Wall   wall = WallPattern::measure(before.bodies[size_t(body)].shape, face);
+                const WallPattern::Values v    = WallPattern::resolve(wall_pattern_params(f), wall.L, wall.W, wall.H);
+                figures = wxString::Format(_L("Wall %.1f x %.1f x %.1f mm"), wall.L, wall.W, wall.H) + "\n";
+                if (f.wp_style == 0)
+                    figures += wxString::Format(_L("Amplitude %.2f mm, wavelength %.0f mm. Slice with 1 wall loop."), v.amplitude,
+                                                v.wavelength);
+                else
+                    figures += wxString::Format(_L_PLURAL("%d void, depth %.2f mm, pitch %.2f mm", "%d voids, depth %.2f mm, pitch %.2f mm",
+                                                          unsigned(v.centres.size())),
+                                                int(v.centres.size()), v.depth, v.pitch);
+                all.clear();
+                for (const std::string& w : v.warnings)
+                    all.push_back("wall pattern: " + w);
+            }
+        } catch (const std::exception&) {
+            // the preview's status line says why the wall cannot take the pattern
+        } catch (const Standard_Failure&) {
+        }
+    }
+    for (const std::string& w : all)
+        outside += (outside.empty() ? "" : "\n") + wxString::FromUTF8(w);
+    m_wall_pattern->set_info(figures, outside);
+    if (!all.empty())
+        set_status(StatusKind::Warning, wxString::FromUTF8(all.front()) +
+                                            (all.size() > 1 ? wxString::Format(" (+%d)", int(all.size()) - 1) : wxString()));
+}
+
+void DesignPanel::on_add_wall_pattern()
+{
+    if (m_doc.body.IsNull() || m_sel_solid_face < 0) {
+        set_status(StatusKind::Error, _L("Pick a long face of the wall"));
+        return;
+    }
+    CadFeature f = build_candidate(Tool::WallPattern);
+    f.name       = feature_name(_L("Wall pattern"));
+    m_feature_counter++;
+    m_doc.append_feature(f);
+
+    if (!recompute_guarded(_L("Rebuilding model…")))
+        set_status(StatusKind::Error, wxString::Format(_L("The model could not be rebuilt: %s"), kernel_error_text(m_doc.error)));
+    else
+        set_status_ok();
+
+    refresh_tree();
+}
+
 void DesignPanel::on_add_draft()
 {
     if (m_doc.body.IsNull()) {
@@ -7622,6 +7770,7 @@ const char* DesignPanel::tree_icon_for(CadFeatureType t)
     case CadFeatureType::Shell:
     case CadFeatureType::Draft:
     case CadFeatureType::DeleteFace:     return "design_shell";
+    case CadFeatureType::WallPattern:    return "design_wall_pattern";
     case CadFeatureType::Extrude:
     case CadFeatureType::Revolve:
     case CadFeatureType::Sweep:
@@ -10242,6 +10391,11 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
         m_loft_ruled->SetValue(f.loft_ruled);
         m_loft_mode->SetSelection(static_cast<int>(f.mode));
         break;
+    case CadFeatureType::WallPattern:
+        m_wall_pattern->load(f);
+        m_sel_solid_face = f.wp_face;
+        m_sel_solid_body = f.target_body;
+        break;
     case CadFeatureType::Draft:
         m_draft_angle->SetValue(f.draft_angle);
         m_sel_solid_face = f.draft_face;
@@ -10545,6 +10699,11 @@ void DesignPanel::on_edit_feature()
         m_edit_index = sel;
         load_feature_into_dialog(f);
         open_tool(Tool::Draft);
+        break;
+    case CadFeatureType::WallPattern:
+        m_edit_index = sel;
+        load_feature_into_dialog(f);
+        open_tool(Tool::WallPattern);
         break;
     case CadFeatureType::Boolean:
         m_edit_index = sel;
@@ -11033,6 +11192,11 @@ CadFeature DesignPanel::build_candidate(Tool t) const
         f.shell_thickness = m_shell_thickness->GetValue();
         // A picked solid face opens the shell there; -1 = closed hollow.
         f.shell_face      = (m_sel_solid_face >= 0) ? m_sel_solid_face : -1;
+        break;
+    case Tool::WallPattern:
+        f.type    = CadFeatureType::WallPattern;
+        m_wall_pattern->store(f);
+        f.wp_face = m_sel_solid_face;
         break;
     case Tool::Draft:
         f.type        = CadFeatureType::Draft;
@@ -12157,6 +12321,7 @@ void DesignPanel::refresh_preview()
     auto ghost_from = [this](const std::vector<TriangleMesh>& pbm) { return ghost_from_bodies(pbm); };
 
     const bool editing_single = (m_edit_index >= 0);
+    std::vector<std::string> candidate_warnings;
     if (editing_single) {
         // Edit-mode preview: stacking the candidate on top of the live body would
         // re-apply the feature being edited (fillet-on-fillet) — wrong, and a
@@ -12165,6 +12330,9 @@ void DesignPanel::refresh_preview()
         CadDocument tmp = m_doc;
         ok = tmp.replace_feature(m_edit_index, cand);
         if (ok) mesh = ghost_from(tmp.display_body_meshes); else err = tmp.error;
+        for (const auto& [feature, why] : tmp.feature_warnings)
+            if (feature == m_edit_index)
+                candidate_warnings.push_back(why);
     } else {
         std::vector<TriangleMesh> pbm;
         ok = m_doc.preview(cand, mesh, pbm, err);
@@ -12183,12 +12351,14 @@ void DesignPanel::refresh_preview()
     // Confirm so the user sees the gate before clicking; the red status says why.
     m_candidate_ok = ok;
     update_confirm_button();
+    if (m_active == Tool::WallPattern && ok)
+        update_wall_pattern_info(candidate_warnings);
     // Fillet/Chamfer/Draft/Hole: once the target edge/face yields a valid result, show ONLY the
     // preview (hide the base bodies) so the user sees the finished shape, not the old solid
     // doubled with the ghost. A hole's cut lies inside the old solid, so without this the body
     // would hide it entirely. Before a valid pick the body stays visible so it can be picked.
     m_viewport->set_body_hidden((m_active == Tool::Dressup || m_active == Tool::Draft ||
-                                 m_active == Tool::Hole) && ok);
+                                 m_active == Tool::Hole || m_active == Tool::WallPattern) && ok);
     m_status->Refresh();
 
     // Refresh the in-canvas Extrude depth arrow (self-gates: only while the Extrude card is open).
@@ -12317,6 +12487,7 @@ void DesignPanel::open_tool(Tool t)
     s->Show(m_box_boolean, t == Tool::Boolean, true);
     s->Show(m_box_cut,     t == Tool::Cut,     true);
     s->Show(m_box_draft,   t == Tool::Draft,   true);
+    s->Show(m_box_wall_pattern, t == Tool::WallPattern, true);
     s->Show(m_box_surf_extrude, t == Tool::SurfaceExtrude, true);
     s->Show(m_box_surf_revolve, t == Tool::SurfaceRevolve, true);
     s->Show(m_box_surf_loft,    t == Tool::SurfaceLoft,    true);
@@ -12501,6 +12672,7 @@ void DesignPanel::open_tool(Tool t)
     case Tool::Plane:   m_hdr_plane->SetLabel(title(_L_CONTEXT("Plane", "Design")));     break;
     case Tool::Loft:    m_hdr_loft->SetLabel(title(_L("Loft")));       break;
     case Tool::Draft:   m_hdr_draft->SetLabel(title(_L("Draft")));     break;
+    case Tool::WallPattern: m_hdr_wall_pattern->SetLabel(title(_L("Wall pattern"))); break;
     case Tool::Boolean: m_hdr_boolean->SetLabel(title(_L("Boolean"))); break;
     case Tool::Cut:     m_hdr_cut->SetLabel(title(_L_CONTEXT("Cut", "Design")));         break;
     case Tool::Axis:    m_hdr_axis->SetLabel(title(_L("Axis")));       break;
@@ -12535,6 +12707,12 @@ void DesignPanel::open_tool(Tool t)
             m_thicken_face_label->SetLabel(have ? face_name : _L("(pick a solid face)"));
         if (t == Tool::Shell && m_shell_face_label)
             m_shell_face_label->SetLabel(have ? face_name : _L("(all faces — closed hollow)"));
+        if (t == Tool::WallPattern) {
+            if (m_edit_index < 0)
+                m_wall_pattern->load(CadFeature());   // a new card starts from the defaults
+            m_wall_pattern->set_face(m_sel_solid_face);
+            m_wall_pattern->set_info(wxString(), wxString());
+        }
         if (t == Tool::Draft && m_draft_face_label)
             m_draft_face_label->SetLabel(have ? face_name : _L("(pick a side face)"));
     }
@@ -12607,6 +12785,7 @@ void DesignPanel::close_tool()
     s->Show(m_box_boolean, false, true);
     s->Show(m_box_cut,     false, true);
     s->Show(m_box_draft,   false, true);
+    s->Show(m_box_wall_pattern, false, true);
     s->Show(m_box_surf_extrude, false, true);
     s->Show(m_box_surf_revolve, false, true);
     s->Show(m_box_surf_loft,    false, true);
@@ -12680,6 +12859,7 @@ bool DesignPanel::confirm_tool()
     case Tool::Plane:   on_add_plane();   break;
     case Tool::Loft:    on_add_loft();    break;
     case Tool::Draft:   on_add_draft();   break;
+    case Tool::WallPattern: on_add_wall_pattern(); break;
     case Tool::Boolean: on_add_boolean(); break;
     case Tool::Cut:     on_add_cut();     break;
     case Tool::Axis:    on_add_axis();    break;
@@ -13327,6 +13507,8 @@ std::vector<std::string> DesignPanel::fields_for_tool(Tool t)
     case T::Plane:            return {"plane_offset", "plane_angle_tilt"};
     case T::Loft:             return {};
     case T::Draft:            return {"draft_angle"};
+    case T::WallPattern:      return {"wp_base_h", "wp_top_h", "wp_amplitude", "wp_wavelength", "wp_ramp", "wp_rx", "wp_ry",
+                                      "wp_mouth", "wp_depth", "wp_pitch", "wp_post", "wp_taper", "wp_ear_r", "wp_ear_h"};
     case T::Boolean:          return {};
     case T::Cut:              return {};
     case T::SurfaceExtrude:   return {"distance"};

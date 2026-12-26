@@ -45,6 +45,7 @@ struct Note {
     std::optional<Vec3d> at;         // none: about the whole part
     Vec3d                normal{Vec3d::Zero()};
     std::vector<int>     tris;       // the faces concerned, for tinting; at most 2000
+    int                  face{-1};   // wall_pattern: the face of the body that can take the pattern
     // The measured figure and the limit it was judged against, where the kind has them: mm, except where the
     // body_print_check entry says degrees, mm2 or %.
     std::optional<double> value, limit;

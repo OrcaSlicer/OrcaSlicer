@@ -63,6 +63,7 @@ bool CadDocument::produces_body(CadFeatureType t)
     case CadFeatureType::SurfaceRevolve: case CadFeatureType::ThickenSurface: case CadFeatureType::SurfaceOffset: case CadFeatureType::SurfaceLoft:
     case CadFeatureType::SurfaceFill: case CadFeatureType::Mate: case CadFeatureType::SmBase: case CadFeatureType::SmEdgeFlange:
     case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold: case CadFeatureType::SmRefold:
+    case CadFeatureType::WallPattern:
     default:
         return true;
     }

@@ -347,7 +347,7 @@ TEST_CASE("a renamed entry keeps its menu item", "[Mcp][CAD]")
 
 TEST_CASE("the Design table has a form for every row but its greyed align_to and pat_curve", "[Mcp][CAD]")
 {
-    REQUIRE(GUI::kDesignToolCount == 142);
+    REQUIRE(GUI::kDesignToolCount == 143);
     const std::set<std::string> greyed = {"align_to", "pat_curve"};
     for (int i = 0; i < GUI::kDesignToolCount; ++i) {
         const GUI::DesignTool& t = GUI::kDesignTools[i];
@@ -383,7 +383,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 98);
+    CHECK(blocks.size() == 99);
     CHECK(blocks == functions);
 }
 
@@ -790,7 +790,7 @@ TEST_CASE("a Design tool opens only in the mode its menu item belongs to", "[Mcp
         ++(t.sketch_mode ? sketch_items : model_items);
     }
     CHECK(sketch_items == 46);
-    CHECK(model_items == 43);
+    CHECK(model_items == 44);
     // Shell opens on the model whatever is picked, and never over an open sketch.
     CHECK_FALSE(GUI::Mcp::open_refusal(design_row("solid_shell"), false, int(GUI::OfferSel::None)).has_value());
     CHECK(GUI::Mcp::open_refusal(design_row("solid_shell"), true, int(GUI::OfferSel::SkNone)).has_value());
@@ -1584,7 +1584,7 @@ TEST_CASE("a Design command with a person's form says which mode it runs in", "[
             CHECK_THAT(text, !ContainsSubstring("It runs only"));
         ++told;
     }
-    CHECK(told == 52);   // the commands whose entry has a handler
+    CHECK(told == 53);   // the commands whose entry has a handler
     CHECK_THAT(command_of(catalog, "sketch_polygon_inscribed").description, ContainsSubstring("It " + in_sketch));
     CHECK_THAT(command_of(catalog, "design_zoom_to_selection").description, ContainsSubstring("It " + outside));
     CHECK_THAT(property_of(command_of(catalog, "solid_shell"), "silent").value("description", std::string()),
@@ -1672,7 +1672,7 @@ TEST_CASE("the Design commands are the design's, under its headings", "[Mcp][CAD
           "sketch_constrain", "sketch_list_constraints", "sketch_delete_constraint", "sketch_name_dimension", "sketch_split", "sketch_set_grid_snap", "sketch_show_dimension_names"}},
         {"Solid",
          {"solid_extrude", "solid_revolve", "solid_sweep", "solid_loft", "solid_rib", "solid_hole", "solid_thread", "solid_thicken", "solid_pattern", "solid_mirror", "solid_fillet", "solid_chamfer",
-          "solid_shell", "solid_draft", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types",
+          "solid_shell", "solid_draft", "solid_wall_pattern", "solid_delete_face", "solid_boolean", "solid_split", "solid_align", "solid_list_align_types",
           "solid_sheet_base", "solid_sheet_flange", "solid_sheet_contour", "solid_sheet_hem", "solid_sheet_unfold", "solid_sheet_refold"}},
         {"Surface", {"surface_extrude", "surface_revolve", "surface_loft", "surface_patch", "surface_offset"}},
         {"Construct", {"construct_plane", "construct_axis", "construct_coordinate_system", "construct_helix", "construct_curve_3d"}},
@@ -1976,12 +1976,12 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
             CHECK(calls.back().at("tool") == c.key);
         }
     }
-    // The 84 Design commands with a silent form, undo and redo, the six object and part commands of Parts 4a and 4b,
+    // The 85 Design commands with a silent form, undo and redo, the six object and part commands of Parts 4a and 4b,
     // Part 4c's filament_add_mixed, filament_edit_mixed, Part 5a's printer_list_models, printer_install and printer_uninstall, Part 5b's
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 131);
+    CHECK(described == 132);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
