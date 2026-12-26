@@ -7715,13 +7715,15 @@ void DesignPanel::update_wall_pattern_info(const std::vector<std::string>& warni
             const TopoDS_Face face = GeometryEngine::face_by_index(before.bodies[size_t(body)].shape, f.wp_face);
             if (!face.IsNull()) {
                 const WallPattern::Wall wall = WallPattern::measure(before.bodies[size_t(body)].shape, face);
-                figures = wxString::Format(_L("Wall %.1f x %.1f x %.1f mm, preview cut at mid height"), wall.L, wall.W, wall.H);
+                figures = wxString::Format(_L("Wall %.1f x %.1f x %.1f mm, preview: slice at mid height"), wall.L, wall.W, wall.H);
                 const WallPattern::Values v = WallPattern::resolve(wall_pattern_params(f), wall.L, wall.W, wall.H);
                 m_wall_pattern->set_computed(v);
                 if (f.wp_style == 0)
                     figures += "\n" + _L("Slice it with 1 wall loop.");
                 else
                     figures += "\n" + wxString::Format(_L_PLURAL("%d void", "%d voids", unsigned(v.centres.size())), int(v.centres.size()));
+                if ((f.wp_corner_start || f.wp_corner_end) && f.wp_ear_r > 0 && f.wp_ear_h > 0)
+                    figures += "\n" + _L("Mouse ears are on the bed, below this slice.");
                 all.clear();
                 for (const std::string& w : v.warnings)
                     all.push_back("wall pattern: " + w);
@@ -12375,7 +12377,8 @@ void DesignPanel::refresh_preview()
 
     if (ok) {
         const size_t n_tris = mesh.its.indices.size();
-        // A wall pattern is shown cut at mid height, capped: its section is what differs, and straight bands would hide it.
+        // A wall pattern is shown as a thin slice at mid height: the voids are see-through, so their outline is all that reads.
+        // A lower half would face the voids' floors up, shaded like the caps around them.
         if (m_active == Tool::WallPattern && !mesh.its.indices.empty()) {
             // Mid height of the patterned body, not of everything shown.
             const int     body = cand.target_body < 0 ? int(m_disp_body_meshes.size()) - 1 : cand.target_body;
@@ -12383,8 +12386,11 @@ void DesignPanel::refresh_preview()
             if (body >= 0 && body < int(m_disp_body_meshes.size()))
                 box = m_disp_body_meshes[size_t(body)].bounding_box();   // placed already
             indexed_triangle_set lower;
-            cut_mesh(mesh.its, float((box.min.z() + box.max.z()) / 2.0), nullptr, &lower, true);
-            mesh = TriangleMesh(std::move(lower));
+            const float          mid = float((box.min.z() + box.max.z()) / 2.0);
+            indexed_triangle_set slice;
+            cut_mesh(mesh.its, mid + 0.25f, nullptr, &lower, true);
+            cut_mesh(lower, mid - 0.25f, &slice, nullptr, true);
+            mesh = TriangleMesh(std::move(slice));
         }
         m_viewport->set_preview_mesh(mesh);
         set_status(StatusKind::Ok, wxString::Format(_L_PLURAL("Preview — %zu triangle", "Preview — %zu triangles", unsigned(n_tris)), n_tris));
