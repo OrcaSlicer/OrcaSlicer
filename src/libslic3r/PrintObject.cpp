@@ -5375,6 +5375,7 @@ void PrintObject::discover_extra_elements()
         //top_mask = std::move(large_tops);
 
 //#define DEBUG_DISCOVER_LAYER
+#define DEBUG_DISCOVER_LAYER
 #ifdef DEBUG_DISCOVER_LAYER
         ExPolygons layer_fills, upper_fills;
         for (const LayerRegion* layer_region : layer->regions())
@@ -5460,6 +5461,8 @@ void PrintObject::discover_extra_elements()
             svg.draw(to_expolygons(new_surfaces.filter_by_type(stSubTop)), "magenta", 0.5);         // stSubTop
             svg.draw(to_expolygons(new_surfaces.filter_by_type(stInternalSolid)), "darkblue", 0.5); // stInternalSolid
             svg.draw(to_expolygons(new_surfaces.filter_by_type(stTop)), "red", 0.5);                // stTop
+            svg.draw(to_expolygons(new_surfaces.filter_by_type(stInternalBridge)), "cyan", 0.5);    // stInternalBridge
+            svg.draw(to_expolygons(new_surfaces.filter_by_type(stBottomBridge)), "geeen", 0.5);     // stBottomBridge
 #endif
             SurfacesCacheRecord cache(layerm, new_surfaces);
             merge_surfaces(cache);
