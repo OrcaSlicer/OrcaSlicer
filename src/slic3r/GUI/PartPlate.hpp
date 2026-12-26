@@ -214,6 +214,8 @@ private:
     PickingModel m_move_front_icon;
     PickingModel m_imex_mode_icon;
     GLModel      m_imex_warn_icon;   // warning badge: IMEX parallel mode + multi-material conflict
+    // Whether the icons are placed with the filament map icon among them; render_icons() keeps it up to date.
+    bool         m_shows_filament_map_icon{ false };
     GLModel m_plate_idx_icon;
     GLTexture m_texture;
 
@@ -259,6 +261,8 @@ private:
     void ensure_imex_ghosts();          // cached rebuild on key change
     void render_imex_zones(bool force_default_color);
     void refresh_imex_icon();
+    void place_filament_map_icons();
+    void refresh_filament_map_icon();
     float icon_scale_factor() const;
     void calc_vertex_for_number(int index, bool one_number, GLModel &buffer);
     void calc_vertex_for_plate_name_edit_icon(GLTexture *texture, int index, PickingModel &model);
