@@ -398,6 +398,8 @@ public:
     // The estimated end time, or a status such as "Finished", under the progress bar.
     void update_end_time(const wxString& text);
     void show_layers_num(bool show) { m_staticText_layers->Show(show); }
+    // The time left and the finish time; a rack calibration hides them, as the slicer cannot estimate the printer's own steps.
+    void show_time_left(bool show) { m_staticText_progress_left->Show(show); m_staticText_progress_end->Show(show); }
     void update_layers_num(bool show, wxString num = wxEmptyString);
     void show_priting_use_info(bool show, wxString time = wxEmptyString, wxString weight = wxEmptyString);
     void show_profile_info(bool show, wxString profile = wxEmptyString);

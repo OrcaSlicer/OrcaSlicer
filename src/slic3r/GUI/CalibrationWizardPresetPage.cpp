@@ -1,4 +1,5 @@
 #include "libslic3r/calib.hpp"
+#include "libslic3r/libslic3r.h"
 #include <functional>
 #include <cstddef>
 #include <boost/log/trivial.hpp>
@@ -54,8 +55,10 @@
 #include "DeviceCore/DevFilaSystem.h"
 #include "DeviceCore/DevFilaSwitch.h"
 #include "DeviceCore/DevManager.h"
+#include "DeviceCore/DevNozzleRack.h"
 #include "DeviceCore/DevNozzleSystem.h"
 #include "DeviceCore/DevStorage.h"
+#include <optional>
 
 #define CALIBRATION_LABEL_SIZE wxSize(FromDIP(150), FromDIP(24))
 #define SYNC_BUTTON_SIZE (wxSize(FromDIP(50), FromDIP(50)))
@@ -68,7 +71,7 @@ namespace Slic3r { namespace GUI {
 static int PA_LINE = 0;
 static int PA_PATTERN = 1;
 
-// the auto PA templates have 4 objects per extruder; slots past them take a free one (get_index_by_tray_id)
+// slots past these take a free object of the auto PA template (get_index_by_tray_id)
 #define CALI_TEMPLATE_SLOT_NUM 4
 
 CaliPresetCaliStagePanel::CaliPresetCaliStagePanel(
@@ -854,6 +857,7 @@ void CalibrationPresetPage::create_selection_panel(wxWindow* parent)
     });
 
     m_comboBox_nozzle_dia->Bind(wxEVT_COMBOBOX, &CalibrationPresetPage::on_select_nozzle, this);
+    m_comboBox_nozzle_volume->Bind(wxEVT_COMBOBOX, &CalibrationPresetPage::on_select_nozzle, this);
 
     m_comboBox_bed_type->Bind(wxEVT_COMBOBOX, &CalibrationPresetPage::on_select_plate_type, this);
 }
@@ -1081,6 +1085,57 @@ NozzleVolumeType CalibrationPresetPage::get_nozzle_volume_type(int extruder_id) 
             return NozzleVolumeType(intptr_t(m_comboBox_nozzle_volume->GetClientData(m_comboBox_nozzle_volume->GetSelection())));
     }
     return NozzleVolumeType::nvtStandard;
+}
+
+bool CalibrationPresetPage::is_direct_connected_rack() const
+{
+    return curr_obj && curr_obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
+}
+
+int CalibrationPresetPage::get_nozzle_pos_id_by_tray_id(int tray_id) const
+{
+    if (tray_id < 0 || !is_direct_connected_rack())
+        return -1;
+
+    DevAmsSlotId slot{tray_id, 0}; // an external spool
+    if (!curr_obj->is_vt_slot_id(std::to_string(tray_id))) {
+        int unused_tray_id = -1;
+        get_tray_ams_and_slot_id(curr_obj, tray_id, slot.first, slot.second, unused_tray_id);
+    }
+    const std::optional<int> addr = curr_obj->GetNozzleSystem()->GetAddrIdByBindSlot(slot);
+    return addr ? (RACK_NOZZLE_POS_BASE | *addr) : -1;
+}
+
+std::string CalibrationPresetPage::get_nozzle_sn(int nozzle_pos_id) const
+{
+    if (nozzle_pos_id < 0 || !curr_obj)
+        return {};
+    return curr_obj->GetNozzleSystem()->GetNozzleByIdCode(nozzle_pos_id).GetSerialNumber();
+}
+
+void CalibrationPresetPage::update_filament_nozzle_info()
+{
+    const bool direct_rack = is_direct_connected_rack();
+    // the flow type follows the printer on other machines; a rack holds several, so it is a choice here
+    m_comboBox_nozzle_volume->Enable(direct_rack);
+
+    for (auto& fcb : m_filament_comboBox_list) {
+        const int       nozzle_pos_id = direct_rack ? get_nozzle_pos_id_by_tray_id(fcb->get_tray_id()) : -1;
+        const DevNozzle nozzle        = nozzle_pos_id < 0 ? DevNozzle() : curr_obj->GetNozzleSystem()->GetNozzleByIdCode(nozzle_pos_id);
+        if (nozzle.IsEmpty()) {
+            fcb->set_nozzle_info(wxEmptyString);
+            if (direct_rack)
+                fcb->Enable(false);
+            continue;
+        }
+
+        // same form as the save page and the history dialog: rack position | size flow
+        fcb->set_nozzle_info(wxString::Format("%d | %s %s", rack_hotend_number(nozzle_pos_id), nozzle.GetNozzleDiameterStr(), nozzle.GetNozzleFlowTypeStr()));
+        if (!nozzle.IsNormal()
+            || !is_approx(nozzle.GetNozzleDiameter(), get_nozzle_diameter(MAIN_EXTRUDER_ID))
+            || DevNozzle::ToNozzleVolumeType(nozzle.GetNozzleFlowType()) != get_nozzle_volume_type(MAIN_EXTRUDER_ID))
+            fcb->Enable(false);
+    }
 }
 
 ExtruderType CalibrationPresetPage::get_extruder_type(int extruder_id) const
@@ -1682,6 +1737,17 @@ bool CalibrationPresetPage::is_nozzle_info_synced() const
     if (!curr_obj || !curr_obj->is_info_ready())
         return false;
 
+    if (is_direct_connected_rack()) {
+        // any hotend of the rack can be calibrated, not only the one on the toolhead
+        const DevNozzleSystem* nozzle_system = curr_obj->GetNozzleSystem();
+        for (int addr = 0; addr < nozzle_system->GetNozzleRack()->GetTotalRackNozzleCount(); ++addr) {
+            const auto nozzle = nozzle_system->GetNozzleByAddrId(addr);
+            if (nozzle && is_approx(nozzle->GetNozzleDiameter(), get_nozzle_diameter(MAIN_EXTRUDER_ID))
+                && DevNozzle::ToNozzleVolumeType(nozzle->GetNozzleFlowType()) == get_nozzle_volume_type(MAIN_EXTRUDER_ID))
+                return true;
+        }
+        return false;
+    }
 
     for (const DevExtder& extruder : curr_obj->GetExtderSystem()->GetExtruders()) {
         const int extruder_id = extruder.GetExtId();
@@ -2458,7 +2524,9 @@ void CalibrationPresetPage::select_default_compatible_filament()
         std::map<int, Preset *> selected_filament;
         Preset  *preset  = const_cast<Preset *>(m_filament_comboBox_list[0]->GetComboBox()->get_selected_preset());
         selected_filament[m_filament_comboBox_list[0]->get_tray_id()] = preset;
-        if (preset && is_filaments_compatiable(selected_filament)) {
+        // on a rack the spool's hotend may not be of the selected size or flow
+        const bool selectable = !is_direct_connected_rack() || m_filament_comboBox_list[0]->GetRadioBox()->IsEnabled();
+        if (preset && selectable && is_filaments_compatiable(selected_filament)) {
             m_filament_comboBox_list[0]->GetRadioBox()->SetValue(true);
         } else
             m_filament_comboBox_list[0]->GetRadioBox()->SetValue(false);
@@ -2476,9 +2544,10 @@ int CalibrationPresetPage::get_index_by_tray_id(int tray_id)
 {
     std::vector<FilamentComboBox*> fcb_list = get_selected_filament_combobox();
 
-    // Rack AMS slots past the 4 template objects have no fixed object (index -1): give each the lowest
+    // Rack AMS slots past the first 4 have no fixed object (index -1): give each the lowest
     // object of its extruder group that no other selected filament uses, in list order, like Bambu
     // Studio's running counter in assign_rack_model_indices(). -1 when the group is full.
+    const int     object_num = curr_obj ? CalibUtils::get_auto_pa_object_num(*curr_obj) : CALI_TEMPLATE_SLOT_NUM;
     std::set<int> used;
     for (auto fcb : fcb_list) {
         if (fcb->get_index() >= 0)
@@ -2490,7 +2559,7 @@ int CalibrationPresetPage::get_index_by_tray_id(int tray_id)
             const bool is_main = curr_obj && curr_obj->is_multi_extruders() &&
                                  std::find(m_main_filament_comboBox_list.begin(), m_main_filament_comboBox_list.end(), fcb) != m_main_filament_comboBox_list.end();
             const int  base    = is_main ? CALI_TEMPLATE_SLOT_NUM : 0;
-            for (int i = base; i < base + CALI_TEMPLATE_SLOT_NUM; ++i) {
+            for (int i = base; i < base + object_num; ++i) {
                 if (used.insert(i).second) {
                     index = i;
                     break;
@@ -2782,6 +2851,7 @@ void CalibrationPresetPage::update_filament_combobox(std::string ams_id)
             m_filament_comboBox_list[i]->load_tray_from_ams(tray_index, empty_config);
         }
     }
+    update_filament_nozzle_info();
     Layout();
 }
 

@@ -129,6 +129,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        std::vector<int> GetBindAms() const { return m_bind_ams; }
        bool IsInBindAms(int ams_id) const { for (int id : m_bind_ams) { if (id == ams_id) return true; } return false; }
        int  GetSwitchCount() const { return m_nozzle_switch_count; }
+       std::string GetSerialNumber() const;// the hotend's own "sn", else the one in its firmware info
        void SetStatus(int stat) { m_stat = stat; }
 
    private:
@@ -157,6 +158,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        std::optional<DevAmsSlotId> m_slot_now;  // "snow": low byte slot, high byte ams id, 0xff = none
        std::vector<int> m_bind_ams;             // "bind_ams"
        int  m_nozzle_switch_count = -1;         // "c_t"
+       std::string m_sn;                        // "sn"
    };
 
    class DevNozzleSystem
@@ -220,6 +222,9 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
         std::optional<int>          GetRackPositionByBindSlot(const DevAmsSlotId& slot) const; // the rack position a slot feeds, with or without a hotend
         std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
+        // nozzle by the id code calibration uses ("nozzle_pos"): 0/1 the toolhead's, 0x10 + n rack nozzle n,
+        // where n is the address on a direct-connected rack (Bambu Studio MachineObject::get_nozzle_by_id_code)
+        DevNozzle                   GetNozzleByIdCode(int id_code) const;
 
         // One slot whose filament can reach a hotend of a direct-connected rack, for the Auto For Match grouping.
         struct RackHotendSlot
