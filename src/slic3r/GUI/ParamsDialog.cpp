@@ -8,6 +8,7 @@
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/Preset.hpp"
 #include <wx/wx.h>
+#include <string>
 #include <wx/gdicmn.h>
 #include <wx/toplevel.h>
 #include <wx/bookctrl.h>
@@ -28,6 +29,9 @@ typedef pt::ptree JSON;
 
 namespace Slic3r { 
 namespace GUI {
+
+// AppConfig name of the dialog's saved size (window_params_dialog).
+static const std::string PARAMS_DIALOG_GEOMETRY_KEY = "params_dialog";
 
 
 ParamsDialog::ParamsDialog(wxWindow * parent)
@@ -55,6 +59,9 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
         } else {
             delete m_winDisabler;
             m_winDisabler = nullptr;
+            // Keep the size the person gave the dialog for the next session; it is centered again on every popup.
+            if (m_geometry_restored)
+                wxGetApp().window_pos_save(this, PARAMS_DIALOG_GEOMETRY_KEY);
 #ifdef _WIN32
             ::SetWindowLongPtr(GetHWND(), GWLP_HWNDPARENT, 0);
 #endif
@@ -108,6 +115,13 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
 void ParamsDialog::Popup()
 {
     wxGetApp().UpdateDlgDarkUI(this);
+    // The dialog is hidden, not destroyed, on close, so it keeps its size within a session; the saved one is
+    // restored on its first popup.
+    if (!m_geometry_restored) {
+        if (wxGetApp().window_pos_restore(this, PARAMS_DIALOG_GEOMETRY_KEY))
+            wxGetApp().window_pos_sanitize(this);
+        m_geometry_restored = true;
+    }
     Center();
     if (m_panel && m_panel->get_current_tab()) {
         bool just_edit = false;

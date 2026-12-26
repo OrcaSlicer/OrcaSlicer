@@ -44,6 +44,8 @@ protected:
 private:
     std::string       m_editing_filament_id;
     bool              m_initial_multi_bed_types = false;
+    // Set once the saved size was applied, so the default size never overwrites it.
+    bool              m_geometry_restored = false;
     ParamsPanel * m_panel;
     wxWindowDisabler *m_winDisabler = nullptr;
 };

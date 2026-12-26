@@ -5,6 +5,7 @@
 #include "Plater.hpp"
 #include "GUI_App.hpp"
 #include "MsgDialog.hpp"
+#include "libslic3r/AppConfig.hpp"
 
 #include <slic3r/GUI/CustomHitTargets.hpp>
 #include <wx/gdicmn.h>
@@ -12,6 +13,7 @@
 #include <wx/stattext.h>
 #include "slic3r/GUI/wxExtensions.hpp"
 #include <cmath>
+#include <cstdlib>
 #include <wx/event.h>
 #include <vector>
 #include <wx/types.h>
@@ -21,6 +23,7 @@
 #include <wx/dc.h>
 #include <wx/colour.h>
 #include <cstddef>
+#include <exception>
 #include <string>
 #include <wx/settings.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
@@ -32,6 +35,10 @@
 #include "I18N.hpp"
 #include <slic3r/GUI/Widgets/Label.hpp>
 #include <wx/validate.h>
+#include <wx/cursor.h>
+#include <wx/scrolwin.h>
+#include <map>
+#include <set>
 
 namespace Slic3r { namespace GUI {
 
@@ -41,6 +48,31 @@ namespace Slic3r { namespace GUI {
 
 #define DISABLE_BLINKING
 #define DISABLE_UNDO_SYS
+
+namespace {
+
+// AppConfig key prefix of the label column adjustment, one key per scope.
+const std::string LABEL_WIDTH_CONFIG_PREFIX = "settings_label_width_adjust_";
+// Adjustment range in tenths of an em: a default 20 em column goes from 10 em to 60 em.
+constexpr int LABEL_WIDTH_ADJUST_MIN = -100;
+constexpr int LABEL_WIDTH_ADJUST_MAX = 400;
+// Narrowest label column in tenths of an em, for groups whose own width is below the default.
+constexpr int LABEL_WIDTH_MIN = 60;
+
+std::map<std::string, int>& label_width_adjusts()
+{
+    static std::map<std::string, int> adjusts;
+    return adjusts;
+}
+
+// Every live control, so a new label column width reaches the other groups of its scope.
+std::set<Slic3r::GUI::OG_CustomCtrl*>& live_custom_ctrls()
+{
+    static std::set<Slic3r::GUI::OG_CustomCtrl*> ctrls;
+    return ctrls;
+}
+
+} // namespace
 
 static bool is_point_in_rect(const wxPoint& pt, const wxRect& rect)
 {
@@ -87,6 +119,149 @@ OG_CustomCtrl::OG_CustomCtrl(   wxWindow*            parent,
     this->Bind(wxEVT_MOTION,    &OG_CustomCtrl::OnMotion, this);
     this->Bind(wxEVT_LEFT_DOWN, &OG_CustomCtrl::OnLeftDown, this);
     this->Bind(wxEVT_LEAVE_WINDOW, &OG_CustomCtrl::OnLeaveWin, this);
+    this->Bind(wxEVT_LEFT_UP,   &OG_CustomCtrl::OnLeftUp, this);
+    this->Bind(wxEVT_LEFT_DCLICK, &OG_CustomCtrl::OnLeftDClick, this);
+    this->Bind(wxEVT_MOUSE_CAPTURE_LOST, &OG_CustomCtrl::OnCaptureLost, this);
+
+    live_custom_ctrls().insert(this);
+}
+
+OG_CustomCtrl::~OG_CustomCtrl()
+{
+    live_custom_ctrls().erase(this);
+    if (HasCapture())
+        ReleaseMouse();
+}
+
+int OG_CustomCtrl::label_width_adjust(const std::string& scope)
+{
+    if (scope.empty())
+        return 0;
+    auto& adjusts = label_width_adjusts();
+    auto  it      = adjusts.find(scope);
+    if (it == adjusts.end()) {
+        int adjust = 0;
+        if (AppConfig* config = wxGetApp().app_config; config != nullptr) {
+            const std::string saved = config->get(LABEL_WIDTH_CONFIG_PREFIX + scope);
+            try {
+                if (!saved.empty())
+                    adjust = std::clamp(std::stoi(saved), LABEL_WIDTH_ADJUST_MIN, LABEL_WIDTH_ADJUST_MAX);
+            } catch (const std::exception&) {
+                adjust = 0;
+            }
+        }
+        it = adjusts.emplace(scope, adjust).first;
+    }
+    return it->second;
+}
+
+void OG_CustomCtrl::set_label_width_adjust(const std::string& scope, int adjust, bool commit)
+{
+    if (scope.empty())
+        return;
+    adjust = std::clamp(adjust, LABEL_WIDTH_ADJUST_MIN, LABEL_WIDTH_ADJUST_MAX);
+    const bool changed = label_width_adjust(scope) != adjust;
+    label_width_adjusts()[scope] = adjust;
+
+    if (commit) {
+        if (AppConfig* config = wxGetApp().app_config; config != nullptr &&
+            config->get(LABEL_WIDTH_CONFIG_PREFIX + scope) != std::to_string(adjust))
+            config->set(LABEL_WIDTH_CONFIG_PREFIX + scope, std::to_string(adjust));
+    } else if (!changed) {
+        return;
+    }
+
+    // A live drag lays out only what is on screen; the release lays out the hidden ones too. Tabs build only their
+    // selected page, so the other pages pick the new width up when they are built.
+    std::set<wxScrolledWindow*> pages;
+    for (OG_CustomCtrl* ctrl : live_custom_ctrls()) {
+        if (ctrl->opt_group == nullptr || ctrl->opt_group->label_width_scope != scope || !ctrl->can_resize_label_column() ||
+            (!commit && !ctrl->IsShownOnScreen()))
+            continue;
+        wxWindow* page = ctrl->GetParent();
+        while (page != nullptr && dynamic_cast<wxScrolledWindow*>(page) == nullptr)
+            page = page->GetParent();
+        if (page != nullptr && pages.insert(static_cast<wxScrolledWindow*>(page)).second)
+            page->Freeze();
+        ctrl->apply_label_width();
+    }
+    // Rows may wrap to a new height, so the page's groups move and its scroll range changes.
+    for (wxScrolledWindow* page : pages) {
+        page->Layout();
+        page->FitInside();
+        page->Thaw();
+    }
+}
+
+int OG_CustomCtrl::label_width_px() const
+{
+    const int base = int(opt_group->label_width) * m_em_unit;
+    if (!can_resize_label_column())
+        return base;
+    const int adjust = label_width_adjust(opt_group->label_width_scope);
+    return std::max(LABEL_WIDTH_MIN * m_em_unit / 10, base + adjust * m_em_unit / 10);
+}
+
+bool OG_CustomCtrl::can_resize_label_column() const
+{
+    return opt_group != nullptr && opt_group->label_width != 0 && !opt_group->label_width_scope.empty();
+}
+
+wxCoord OG_CustomCtrl::labeled_line_height(const Line& line)
+{
+    const wxSize label_sz = GetTextExtent(line.label);
+    return label_sz.y * (label_sz.GetWidth() > label_width_px() ? 2 : 1) + m_v_gap;
+}
+
+void OG_CustomCtrl::apply_label_width()
+{
+    for (CtrlLine& line : ctrl_lines) {
+        // A split multi-option line is sized from its fields by update_split_rows(), not from its label.
+        if (line.is_separator() || line.draw_just_act_buttons || line.split_row_height > 0)
+            continue;
+        if (!line.og_line.label.IsEmpty())
+            line.height = labeled_line_height(line.og_line);
+    }
+    // get_pos() raises each line to its wrapped label and tallest window, in order, so the lines above are final
+    // when a line is placed.
+    for (CtrlLine& line : ctrl_lines)
+        line.correct_items_positions();
+    update_min_size();
+    Refresh();
+    if (wxWindow* parent = GetParent(); parent != nullptr)
+        parent->Layout();
+}
+
+bool OG_CustomCtrl::is_on_label_edge(const wxPoint& pos) const
+{
+    if (!can_resize_label_column())
+        return false;
+    const int tolerance = std::max(3, m_em_unit / 2);
+    for (const CtrlLine& line : ctrl_lines) {
+        if (!line.is_visible || line.rect_label_column.IsEmpty())
+            continue;
+        const wxRect& col = line.rect_label_column;
+        if (pos.y >= col.GetTop() && pos.y <= col.GetBottom() && std::abs(pos.x - col.GetRight()) <= tolerance)
+            return true;
+    }
+    return false;
+}
+
+void OG_CustomCtrl::set_label_edge_hover(bool hover)
+{
+    if (m_label_edge_hover == hover)
+        return;
+    m_label_edge_hover = hover;
+    SetCursor(hover ? wxCursor(wxCURSOR_SIZEWE) : wxNullCursor);
+}
+
+void OG_CustomCtrl::finish_label_drag()
+{
+    if (!m_label_drag)
+        return;
+    m_label_drag = false;
+    if (opt_group != nullptr)
+        set_label_width_adjust(opt_group->label_width_scope, label_width_adjust(opt_group->label_width_scope), true);
 }
 
 void OG_CustomCtrl::init_ctrl_lines()
@@ -121,8 +296,7 @@ void OG_CustomCtrl::init_ctrl_lines()
         }
         else if (opt_group->label_width != 0 && (!line.label.IsEmpty() || option_set.front().opt.gui_type == ConfigOptionDef::GUIType::legend) )
         {
-            wxSize label_sz = GetTextExtent(line.label);
-            height = label_sz.y * (label_sz.GetWidth() > int(opt_group->label_width * m_em_unit) ? 2 : 1) + m_v_gap;
+            height = labeled_line_height(line);
             ctrl_lines.emplace_back(CtrlLine(height, this, line, false, opt_group->staticbox));
             if (opt_group->split_multi_line && option_set.size() > 1) // BBS
                 ctrl_lines.back().update_split_rows();
@@ -217,7 +391,7 @@ wxPoint OG_CustomCtrl::get_pos(const Line& line, Field* field_in/* = nullptr*/)
 
             wxString label = line.label;
             if (opt_group->label_width != 0)
-                add_label_width(ctrl_line, label, opt_group->label_width * m_em_unit);
+                add_label_width(ctrl_line, label, label_width_px());
 
             if (line.widget) {
                 if (line.has_undo_ui() && opt_group->option_label_at_right)
@@ -372,11 +546,32 @@ void OG_CustomCtrl::OnPaint(wxPaintEvent&)
         line.render(dc, h_pos, v_pos);
         v_pos += line.height;
     }
+
+    // While the label column edge is hovered or dragged, mark it on every labeled row.
+    if (m_label_edge_hover || m_label_drag) {
+        wxPen old_pen = dc.GetPen();
+        dc.SetPen(wxPen(StateColor::darkModeColorFor("#009688")));
+        for (const CtrlLine& line : ctrl_lines)
+            if (line.is_visible && !line.rect_label_column.IsEmpty())
+                dc.DrawLine(line.rect_label_column.GetRight(), line.rect_label_column.GetTop(),
+                            line.rect_label_column.GetRight(), line.rect_label_column.GetBottom() + 1);
+        dc.SetPen(old_pen);
+    }
 }
 
 void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
 {
     const wxPoint pos = event.GetLogicalPosition(wxClientDC(this));
+
+    if (m_label_drag) {
+        if (opt_group != nullptr && m_em_unit > 0) {
+            const int delta = (pos.x - m_label_drag_start_x) * 10 / m_em_unit;
+            set_label_width_adjust(opt_group->label_width_scope, m_label_drag_start_adjust + delta, false);
+        }
+        event.Skip();
+        return;
+    }
+    set_label_edge_hover(is_on_label_edge(pos));
     wxString tooltip;
     wxString availability;
     std::string markdowntip;
@@ -482,6 +677,16 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
 {
     const wxPoint pos = event.GetLogicalPosition(wxClientDC(this));
 
+    if (is_on_label_edge(pos)) {
+        m_label_drag              = true;
+        m_label_drag_start_x      = pos.x;
+        m_label_drag_start_adjust = label_width_adjust(opt_group->label_width_scope);
+        MarkdownTip::ShowTip("", "", {});
+        if (!HasCapture())
+            CaptureMouse();
+        return;
+    }
+
     for (const CtrlLine& line : ctrl_lines) {
         if (!line.is_visible) continue;
         if (line.launch_browser())
@@ -538,6 +743,8 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
 
 void OG_CustomCtrl::OnLeaveWin(wxMouseEvent& event)
 {
+    if (!m_label_drag)
+        set_label_edge_hover(false);
     for (CtrlLine& line : ctrl_lines) {
         line.is_focused = false;
         line.is_row_toggle_hover = false;
@@ -551,24 +758,58 @@ void OG_CustomCtrl::OnLeaveWin(wxMouseEvent& event)
     event.Skip();
 }
 
+void OG_CustomCtrl::OnLeftUp(wxMouseEvent& event)
+{
+    if (m_label_drag) {
+        if (HasCapture())
+            ReleaseMouse();
+        finish_label_drag();
+        set_label_edge_hover(is_on_label_edge(event.GetLogicalPosition(wxClientDC(this))));
+        Refresh();
+    }
+    event.Skip();
+}
+
+void OG_CustomCtrl::OnLeftDClick(wxMouseEvent& event)
+{
+    // A double click on the edge puts the column back to the groups' own widths.
+    if (opt_group != nullptr && is_on_label_edge(event.GetLogicalPosition(wxClientDC(this)))) {
+        set_label_width_adjust(opt_group->label_width_scope, 0, true);
+        return;
+    }
+    event.Skip();
+}
+
+void OG_CustomCtrl::OnCaptureLost(wxMouseCaptureLostEvent&)
+{
+    finish_label_drag();
+    set_label_edge_hover(false);
+    Refresh();
+}
+
 bool OG_CustomCtrl::update_visibility(ConfigOptionMode mode)
+{
+    bool has_visible_lines = false;
+    for (CtrlLine& line : ctrl_lines) {
+        line.update_visibility(mode);
+        if (line.is_visible && !line.is_separator()) // Ignore separators
+            has_visible_lines = true;
+    }
+    update_min_size();
+
+    return has_visible_lines;
+}
+
+void OG_CustomCtrl::update_min_size()
 {
     // BBS: new layout
     wxCoord    h_pos = (ctrlWidth + get_title_width() - titleWidth) * m_em_unit;
     wxCoord    h_pos2 = get_title_width() * m_em_unit;
     wxCoord    v_pos = 0;
 
-    bool has_visible_lines = false;
-    for (CtrlLine& line : ctrl_lines) {
-        line.update_visibility(mode);
-        if (line.is_visible) {
+    for (const CtrlLine& line : ctrl_lines)
+        if (line.is_visible)
             v_pos += (wxCoord)line.height;
-
-            if (!line.is_separator()) { // Ignore separators
-                has_visible_lines = true;
-            }
-        }
-    }
     // BBS: multi-line title
     SetFont(Label::Head_16);
     wxSize label_sz = GetTextExtent(GetLabel());
@@ -581,8 +822,6 @@ bool OG_CustomCtrl::update_visibility(ConfigOptionMode mode)
     if (v_pos < label_sz.y) v_pos = label_sz.y;
 
     this->SetMinSize(wxSize(h_pos, v_pos));
-
-    return has_visible_lines;
 }
 
 // BBS: call by Tab/Page
@@ -681,26 +920,10 @@ void OG_CustomCtrl::msw_rescale()
 
     m_max_win_width = 0;
 
-    wxCoord    h_pos = (ctrlWidth + get_title_width() - titleWidth) * m_em_unit;
-    wxCoord    h_pos2 = get_title_width() * m_em_unit;
-    wxCoord    v_pos = 0;
-    for (CtrlLine& line : ctrl_lines) {
+    for (CtrlLine& line : ctrl_lines)
         line.msw_rescale();
-        if (line.is_visible)
-            v_pos += (wxCoord)line.height;
-    }
-    // BBS: multi-line title
-    SetFont(Label::Head_16);
-    wxSize label_sz = GetTextExtent(GetLabel());
-    SetFont(m_font);
-    auto lineHeight = label_sz.y;
-    while (label_sz.x > h_pos2) {
-        label_sz.x -= h_pos2;
-        label_sz.y += lineHeight;
-    }
-    if (v_pos < label_sz.y) v_pos = label_sz.y;
     // BBS: new layout
-    this->SetMinSize(wxSize(h_pos, v_pos));
+    update_min_size();
 
     GetParent()->Layout();
 }
@@ -782,8 +1005,7 @@ void OG_CustomCtrl::CtrlLine::msw_rescale()
         height = get_bitmap_size(create_scaled_bitmap("empty")).GetHeight();
 
     if (ctrl->opt_group->label_width != 0 && !og_line.label.IsEmpty()) {
-        wxSize label_sz = ctrl->GetTextExtent(og_line.label);
-        height = label_sz.y * (label_sz.GetWidth() > int(ctrl->opt_group->label_width * ctrl->m_em_unit) ? 2 : 1) + ctrl->m_v_gap;
+        height = ctrl->labeled_line_height(og_line);
         if (split_row_height > 0) // BBS
             update_split_rows();
     }
@@ -945,8 +1167,12 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
             }
         }
         is_url_string = !suppress_hyperlinks && !og_line.label_path.empty();
+        const int label_width = ctrl->label_width_px();
+        rect_label_column     = wxRect(h_pos, v_pos, label_width, height);
         // BBS
-        h_pos = draw_text(dc, wxPoint(h_pos, v_pos), label /* + ":" */, text_clr, h_pos + ctrl->opt_group->label_width * ctrl->m_em_unit - h_pos, is_url_string, true);
+        h_pos = draw_text(dc, wxPoint(h_pos, v_pos), label /* + ":" */, text_clr, label_width, is_url_string, true);
+    } else {
+        rect_label_column = wxRect();
     }
 
     // Widget rows have no Field; use the line's undo state and reserve the same

@@ -10493,6 +10493,14 @@ ConfigOptionsGroupShp Page::new_optgroup(const wxString &title, const wxString &
     // A publish group never registers in the Speed Dial.
     if (owner->is_publish_host())
         optgroup->index_in_search = false;
+    // The label column a person drags is shared by the groups of one kind of settings: the print family (process,
+    // object, plate, part, layer) in the sidebar, and the filament and printer editors.
+    else if (owner->type() == Preset::TYPE_FILAMENT)
+        optgroup->label_width_scope = "filament";
+    else if (owner->type() == Preset::TYPE_PRINTER)
+        optgroup->label_width_scope = "printer";
+    else if (owner->type() == Preset::TYPE_PRINT || owner->type() == Preset::TYPE_MODEL || owner->type() == Preset::TYPE_PLATE)
+        optgroup->label_width_scope = "print";
     optgroup->set_config_category_and_type(m_title, owner->type());
     optgroup->m_on_change = [tab](t_config_option_key opt_key, boost::any value) {
         //! This function will be called from OptionGroup.
