@@ -1,12 +1,14 @@
 #ifndef slic3r_SupportComparison_hpp_
 #define slic3r_SupportComparison_hpp_
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 namespace Slic3r {

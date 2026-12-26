@@ -3,10 +3,13 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
+
+#include <wx/string.h>
 
 #include "GUI_Utils.hpp"
 #include "libslic3r/Support/SupportComparison.hpp"

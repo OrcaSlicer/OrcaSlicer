@@ -324,6 +324,7 @@
 #include "FilamentMapDialog.hpp"
 #include "CloneDialog.hpp"
 #include "SupportComparisonDialog.hpp"
+#include "libslic3r/Support/SupportComparison.hpp"
 #include "PurgeModeDialog.hpp"
 #include "Operations/ObjectOps.hpp"
 #include "Operations/Outcome.hpp"
