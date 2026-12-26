@@ -11,6 +11,7 @@
 #include <wx/settings.h>
 #include <wx/textctrl.h>
 
+#include "libslic3r/AppConfig.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Plater.hpp"
@@ -55,6 +56,14 @@ void ProjectTabBar::update()
     for (const Plater::ProjectTab& tab : m_plater->project_tabs())
         tabs.push_back({tab.name.empty() ? _L("Untitled") : tab.name, tab.printer, tab.dirty});
     const int active = m_plater->active_project_tab();
+    // Projects that are already open must stay within reach when the option is turned off.
+    const bool shown = tabs.size() > 1 || wxGetApp().app_config->get_bool("project_tabs");
+    if (shown != IsShown()) {
+        if (!shown)
+            finish_rename(true);
+        Show(shown);
+        GetParent()->Layout();
+    }
     if (tabs == m_tabs && active == m_active)
         return;
     // The tabs may have moved under the name being edited.

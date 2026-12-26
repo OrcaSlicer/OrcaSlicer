@@ -211,6 +211,9 @@ std::vector<Preference> build_table()
 
     //// GENERAL > Features
     t.section(kGeneral, L("Features"));
+    t.checkbox("project_tabs", L("Project tabs"),
+               {L("Keep several projects open at once in tabs above the main tabs. Each project has its own printer, presets, "
+                  "slices and undo history. Turning this off hides the tabs once only one project is open.")});
     t.checkbox("enable_multi_machine", L("Multi device management"),
                {L("With this option enabled, you can send a task to multiple devices at the same time and manage multiple devices.")})
         .note = L("(Requires restart)");
@@ -948,6 +951,8 @@ void apply_preference(const std::string& key)
         if (config.get_bool("installed_networking"))
             app.CallAfter([] { wxGetApp().ShowDownNetPluginDlg(); });
 #endif // __WXMSW__
+    } else if (key == "project_tabs") {
+        app.mainframe->update_project_tabs();
     } else if (key == "developer_mode") {
         app.update_mode();
     } else if (key == "internal_developer_mode") {

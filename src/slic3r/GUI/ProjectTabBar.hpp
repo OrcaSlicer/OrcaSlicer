@@ -22,7 +22,7 @@ class ProjectTabBar : public wxPanel
 public:
     ProjectTabBar(wxWindow* parent, Plater* plater);
 
-    // Repaints if a project's name, printer or unsaved state changed.
+    // Shows or hides the strip, and repaints it if a project's name, printer or unsaved state changed.
     void update();
     void msw_rescale();
 
