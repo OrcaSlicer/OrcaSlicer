@@ -249,7 +249,10 @@ void setExtruderNozzleCount(PresetBundle *preset_bundle, int extruder_id, Nozzle
 
     if (clear_all)
         stats[extruder_id].clear();
-    stats[extruder_id][volume_type] = nozzle_count;
+    if (nozzle_count > 0)
+        stats[extruder_id][volume_type] = nozzle_count;
+    else
+        stats[extruder_id].erase(volume_type);
     opt->values                     = save_extruder_nozzle_stats_to_string(stats);
 }
 
@@ -295,6 +298,9 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
     auto *max_nozzle_count   = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
     auto *nozzle_volume_type = preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
 
+    const auto *default_stats = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("default_extruder_nozzle_stats");
+    const auto defaults = default_stats ? get_extruder_nozzle_stats(default_stats->values) :
+                                         std::vector<std::map<NozzleVolumeType, int>>{};
     const int extruder_count = preset_bundle->get_printer_extruder_count();
     for (int eid = 0; eid < extruder_count; ++eid) {
         NozzleVolumeType type = nvtStandard;
@@ -314,7 +320,14 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
                 }
                 continue;
             }
-            // Otherwise there is no per-type breakdown to draw on, so it starts as all-Standard.
+            if (eid < int(defaults.size()) && !defaults[eid].empty()) {
+                bool clear = true;
+                for (const auto &[flow, count] : defaults[eid]) {
+                    setExtruderNozzleCount(preset_bundle, eid, flow, count, clear);
+                    clear = false;
+                }
+                continue;
+            }
             type = nvtStandard;
         }
         int count = 1;
@@ -361,9 +374,9 @@ void manuallySetNozzleCount(int extruder_id)
         return;
 
     const NozzleVolumeType volume_type    = NozzleVolumeType(nozzle_volume_type_opt->values[extruder_id]);
-    const int              standard_count = getExtruderNozzleCount(preset_bundle, extruder_id, nvtStandard);
-    const int              highflow_count = getExtruderNozzleCount(preset_bundle, extruder_id, nvtHighFlow);
-    const int              e3d_count      = getExtruderNozzleCount(preset_bundle, extruder_id, nvtE3DHighFlow);
+    std::map<NozzleVolumeType, int> counts;
+    for (NozzleVolumeType type : get_valid_nozzle_volume_type())
+        counts[type] = getExtruderNozzleCount(preset_bundle, extruder_id, type);
 
     // Require at least one nozzle for a Hybrid extruder (an empty mix is meaningless) and when the other
     // extruder currently has none.

@@ -675,7 +675,7 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
             // fields ported from Bambu Studio DevNozzleSystemParser::ParseV2_0
             if (njon.contains("addr_id") && njon["addr_id"].is_number_integer()) {
                 nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
-                if (hc_bits_opt.has_value()) {
+                if (hc_bits_opt.has_value() && *nozzle_obj.m_addr_id >= 0 && *nozzle_obj.m_addr_id < 32) {
                     nozzle_obj.m_hc_state = DevUtil::get_flag_bits(hc_bits_opt.value(), nozzle_obj.m_addr_id.value()) != 0;
                 }
             }

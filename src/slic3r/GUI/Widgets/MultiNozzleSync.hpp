@@ -24,6 +24,7 @@
 #include "slic3r/GUI/DeviceTab/wgtDeviceNozzleRack.h"
 
 #include <string>
+#include <map>
 #include <wx/event.h>
 #include <wx/panel.h>
 #include <wx/string.h>

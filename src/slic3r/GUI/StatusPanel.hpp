@@ -291,7 +291,20 @@ protected:
 
 };
 
-// a small self-drawn badge, ported from Studio's wgtCircleItem
+// H3C_P4: small self-drawn badges, ported from Studio's RectTextPanel and wgtCircleItem
+class H3CDayBox : public wxPanel
+{
+public:
+    explicit H3CDayBox(wxWindow* parent);
+    void     SetText(const wxString& text);
+    wxString GetText() const { return m_text; }
+    void     Rescale();
+
+private:
+    void     OnPaint(wxPaintEvent& evt);
+    wxString m_text;
+};
+
 class RackNozzleBadge : public wxPanel
 {
 public:
@@ -339,6 +352,7 @@ private:
     wxStaticText*   m_staticText_progress_left;
     // Orca: show print end time
     wxStaticText * m_staticText_progress_end;
+    H3CDayBox*     m_finish_day{ nullptr };          // H3C_P4: "+N" when the print ends on a later day
     wxStaticText*  m_staticText_subtitle{ nullptr }; // subtitle under the design title
     wxStaticText*   m_staticText_layers;
     wxStaticText *  m_has_rated_prompt;
@@ -925,11 +939,11 @@ public:
     BBLSubTask *   last_subtask{nullptr};
     std::string    last_profile_id;
     std::string    last_task_id;
-    long long      last_tray_exist_bits { -1 };
-    long long      last_ams_exist_bits { -1 };
-    long long      last_tray_is_bbl_bits{ -1 };
-    long long      last_read_done_bits{ -1 };
-    long long      last_reading_bits { -1 };
+    uint64_t       last_tray_exist_bits { UINT64_MAX };
+    uint64_t       last_ams_exist_bits { UINT64_MAX };
+    uint64_t       last_tray_is_bbl_bits{ UINT64_MAX };
+    uint64_t       last_read_done_bits{ UINT64_MAX };
+    uint64_t       last_reading_bits { UINT64_MAX };
     long           last_ams_version { -1 };
     std::optional<int> last_cali_version;
 

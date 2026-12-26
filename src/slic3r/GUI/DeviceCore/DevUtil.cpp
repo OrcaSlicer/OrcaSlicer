@@ -109,8 +109,10 @@ uint32_t DevUtil::get_flag_bits_no_border(std::string str, int start_idx, int co
 }
 
 
-int DevUtil::get_flag_bits(long long num, int start, int count, int base)
+int DevUtil::get_flag_bits(uint64_t num, int start, int count, int base)
 {
+    if (start < 0 || start >= 64 || count <= 0 || count > 32 || count > 64 - start)
+        return 0;
     try
     {
         unsigned long long mask = (1ULL << count) - 1;
@@ -195,19 +197,19 @@ std::string DevJsonValParser::get_longlong_val(const nlohmann::json& j)
     return std::string();
 }
 
-void DevJsonValParser::ParseLongLongVal(const nlohmann::json& j, long long& val, int base)
+void DevJsonValParser::ParseUInt64Val(const nlohmann::json& j, uint64_t& val, int base)
 {
     try
     {
         if (j.is_number())
         {
-            val = j.get<long long>();
+            val = j.get<uint64_t>();
             return;
         }
         else if (j.is_string())
         {
             // stoull, not stoll: a full 64-bit mask (top bit set) must not throw out_of_range
-            val = static_cast<long long>(std::stoull(j.get<std::string>(), nullptr, base));
+            val = std::stoull(j.get<std::string>(), nullptr, base);
             return;
         }
     }

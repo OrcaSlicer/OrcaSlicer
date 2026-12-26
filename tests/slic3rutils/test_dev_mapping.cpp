@@ -591,3 +591,29 @@ TEST_CASE("The slots of a rack AMS have tray ids of their own", "[DevFilaSystem]
         CHECK(tray->second == DevAmsSlotId{33, slot});
     }
 }
+
+TEST_CASE("Rack reports determine direct connection with an H3C fallback", "[DevNozzleRack]")
+{
+    // On a direct-connected rack each AMS slot feeds its own hotend, so the send dialog hides the
+    // hotend picker and checks the hotend at the assigned slot.
+    MachineObject h3c(nullptr, nullptr, "test", "h3c", "127.0.0.1");
+    h3c.printer_type = "N10";
+    CHECK(h3c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    MachineObject h2c(nullptr, nullptr, "test", "h2c", "127.0.0.1");
+    h2c.printer_type = "O1C2";
+    CHECK_FALSE(h2c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    MachineObject unknown(nullptr, nullptr, "test", "unknown", "127.0.0.1");
+    const auto rack = unknown.GetNozzleSystem()->GetNozzleRack();
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+    rack->ParseRackInfo({{"info2", 3}}); // type A, calibration bit set
+    CHECK(rack->IsDirectConnectedRack());
+    rack->ParseRackInfo(nlohmann::json::object());
+    CHECK(rack->IsDirectConnectedRack());
+    rack->Reset();
+    CHECK_FALSE(rack->IsDirectConnectedRack());
+
+    h3c.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 1}}); // type AB
+    CHECK_FALSE(h3c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+}

@@ -5536,6 +5536,11 @@ wxString GUI_App::transition_tridid(int trid_id, const MachineObject* obj) const
         }
     }
 
+    if (trid_id >= AMS_3H_FIRST_TRAY && trid_id < AMS_3H_FIRST_TRAY + 2 * AMS_3H_SLOT_COUNT) {
+        const int offset = trid_id - AMS_3H_FIRST_TRAY;
+        return wxString::Format("%d-%d", offset / AMS_3H_SLOT_COUNT + 1, offset % AMS_3H_SLOT_COUNT + 1);
+    }
+
     if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
         return _L("Ext");
 
