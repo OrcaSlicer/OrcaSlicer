@@ -4752,6 +4752,7 @@ void GLCanvas3D::bind_event_handlers()
 #if __WXOSX__
         initGestures(m_canvas->GetHandle(), m_canvas); // for UIPanGestureRecognizer allowedScrollTypesMask
 #endif
+        update_navigation_preferences();
     }
 }
 
@@ -5403,6 +5404,11 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
         }
         return;
     }
+#ifdef __APPLE__
+    if (navigate_by_touchpad_slide(evt))
+        return;
+#endif
+
     // Calculate the zoom delta and apply it to the current zoom factor
     double direction_factor = wxGetApp().app_config->get_bool("reverse_mouse_wheel_zoom") ? -1.0 : 1.0;
     auto delta = direction_factor * (double)evt.GetWheelRotation() / (double)evt.GetWheelDelta();
@@ -5543,6 +5549,51 @@ std::string format_mouse_event_debug_message(const wxMouseEvent &evt)
 	return out;
 }
 #endif /* SLIC3R_DEBUG_MOUSE_EVENTS */
+
+#ifdef __APPLE__
+bool GLCanvas3D::has_native_touchpad_slides() const
+{
+    return m_touchpad_slide_action == ETouchpadSlide::Zoom && m_touchpad_shift_slide_action == ETouchpadSlide::Pan;
+}
+
+bool GLCanvas3D::navigate_by_touchpad_slide(const wxMouseEvent& evt)
+{
+    if (has_native_touchpad_slides())
+        return false;
+    const std::optional<MacTrackpadScroll> scroll = mac_trackpad_scroll(m_canvas->GetHandle());
+    if (!scroll.has_value())
+        return false;
+
+    // The momentum that follows the fingers' release continues what they did, whether or not Shift is still held.
+    if (!scroll->momentum)
+        m_touchpad_slide = evt.ShiftDown() ? m_touchpad_shift_slide_action : m_touchpad_slide_action;
+    if (scroll->began || m_touchpad_slide != ETouchpadSlide::Pan)
+        m_gesture_pan_anchor.reset();
+    if (m_touchpad_slide == ETouchpadSlide::Zoom)
+        return false;
+    if (m_touchpad_slide == ETouchpadSlide::None)
+        return true;
+
+    // wx sends a diagonal scroll as one event per axis, and both come from the same native event.
+    Vec2d screen_delta = evt.GetWheelAxis() == wxMOUSE_WHEEL_HORIZONTAL ? Vec2d(scroll->delta_x, 0.0) : Vec2d(0.0, scroll->delta_y);
+    if (screen_delta.isZero())
+        return true;
+    apply_retina_scale(screen_delta);
+
+    if (m_touchpad_slide == ETouchpadSlide::Rotate)
+        orbit_camera(screen_delta, touchpad_degrees_per_pixel(), false);
+    else {
+        Camera& camera = wxGetApp().plater()->get_camera();
+        if (m_canvas_type != ECanvasType::CanvasAssembleView && !wxGetApp().app_config->get_bool("use_free_camera"))
+            camera.recover_from_free_camera();
+        if (!m_gesture_pan_anchor.has_value())
+            m_gesture_pan_anchor = get_camera_pan_anchor(camera, ECameraNavigationType::Mouse, Vec2d(evt.GetX(), evt.GetY()));
+        pan_camera(camera, screen_delta, *m_gesture_pan_anchor);
+        m_dirty = true;
+    }
+    return true;
+}
+#endif
 
 void GLCanvas3D::on_gesture(wxGestureEvent &evt)
 {
@@ -5951,6 +6002,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         m_mouse.set_start_position_2D_as_invalid();
         m_mouse.drag.start_position_2D = pos;
         m_mouse.drag.camera_start_position_2D = pos;
+        m_rectangle_selection_button  = MouseButton::None;
+        m_rectangle_selection_pending = false;
 
         //BBS: add orient deactivate logic
         if (!m_gizmos.on_mouse(evt)) {
@@ -5989,16 +6042,29 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         else {
             // BBS: define Alt key to enable volume selection mode
             m_selection.set_volume_selection_mode(evt.AltDown() ? Selection::Volume : Selection::Instance);
+            const GLGizmosManager::EType gizmo = m_gizmos.get_current_type();
+            const bool gizmo_allows_rectangle = /*gizmo != GLGizmosManager::SlaSupports
+                &&*/ gizmo != GLGizmosManager::FdmSupports
+                && gizmo != GLGizmosManager::Seam
+                && gizmo != GLGizmosManager::Cut
+                && gizmo != GLGizmosManager::MmSegmentation
+                && gizmo != GLGizmosManager::FuzzySkin
+                && gizmo != GLGizmosManager::Measure
+                && gizmo != GLGizmosManager::Assembly
+                && gizmo != GLGizmosManager::PaintedModifier;
+            // A button set to select by rectangle starts it once the drag passes the threshold, so that its click keeps its
+            // meaning. The left button moves what it is pressed on, so it selects only from an empty spot.
+            const MouseButton pressed_button = evt.LeftDown()  ? MouseButton::Left :
+                                               evt.RightDown() ? MouseButton::Right :
+                                                                 MouseButton::Middle;
+            if (button_mappings[pressed_button] == MouseAction::Select && m_canvas_type == ECanvasType::CanvasView3D && m_picking_enabled &&
+                gizmo_allows_rectangle && !evt.ShiftDown() && !evt.CmdDown() && !evt.AltDown() &&
+                (pressed_button != MouseButton::Left || m_hover_volume_idxs.empty())) {
+                m_rectangle_selection_button  = pressed_button;
+                m_rectangle_selection_pending = true;
+            }
             if (evt.LeftDown() && evt.ShiftDown() && m_picking_enabled && m_layers_editing.state != LayersEditing::Editing) {
-                if (/*m_gizmos.get_current_type() != GLGizmosManager::SlaSupports
-                    &&*/ m_gizmos.get_current_type() != GLGizmosManager::FdmSupports
-                    && m_gizmos.get_current_type() != GLGizmosManager::Seam
-                    && m_gizmos.get_current_type() != GLGizmosManager::Cut
-                    && m_gizmos.get_current_type() != GLGizmosManager::MmSegmentation
-                    && m_gizmos.get_current_type() != GLGizmosManager::FuzzySkin
-                    && m_gizmos.get_current_type() != GLGizmosManager::Measure
-                    && m_gizmos.get_current_type() != GLGizmosManager::Assembly
-                    && m_gizmos.get_current_type() != GLGizmosManager::PaintedModifier) {
+                if (gizmo_allows_rectangle) {
                     m_rectangle_selection.start_dragging(m_mouse.position, evt.ShiftDown() ? GLSelectionRectangle::Select : GLSelectionRectangle::Deselect);
 
                     if (!has_mouse_capture())  // ORCA keep tracking mouse position while drag active and cursor not in window bounds
@@ -6154,7 +6220,16 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             }
         }
     }
-    else if (evt.Dragging() && evt.LeftIsDown() && m_picking_enabled && m_rectangle_selection.is_dragging()) {
+    else if (evt.Dragging() && m_picking_enabled &&
+             (m_rectangle_selection_pending ||
+              (m_rectangle_selection.is_dragging() && (evt.LeftIsDown() || m_rectangle_selection_button != MouseButton::None)))) {
+        if (m_rectangle_selection_pending) {
+            if (!m_mouse.is_camera_drag_threshold_met(pos))
+                return;
+            m_rectangle_selection_pending = false;
+            m_rectangle_selection.start_dragging(m_mouse.drag.camera_start_position_2D.cast<double>(), GLSelectionRectangle::Select);
+            m_mouse.ignore_right_up = true; // no context menu after the drag; reset on button up
+        }
         //BBS not in assemble view
         if (m_canvas_type != ECanvasType::CanvasAssembleView) {
 
@@ -6192,55 +6267,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                                                          (evt.RightIsDown() && button_mappings[MouseButton::Right] == MouseAction::Rotation);         
             if ((any_gizmo_active || middle_or_right_button_used_as_rotate || m_hover_volume_idxs.empty()) &&
                 m_mouse.is_start_position_3D_defined()) {
-                Camera& camera = wxGetApp().plater()->get_camera();
-                auto mult_pref = wxGetApp().app_config->get("camera_orbit_mult");
-                const double mult = mult_pref.empty() ? 1.0 : string_to_double_decimal_point(mult_pref);
-                const Vec3d rot = (Vec3d(pos.x(), pos.y(), 0.) - m_mouse.drag.start_position_3D) * (PI * TRACKBALLSIZE / 180.) * mult;
-                if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.get_current_type() == GLGizmosManager::FdmSupports ||
-                    m_gizmos.get_current_type() == GLGizmosManager::Seam || m_gizmos.get_current_type() == GLGizmosManager::MmSegmentation ||
-                    m_gizmos.get_current_type() == GLGizmosManager::FuzzySkin || m_gizmos.get_current_type() == GLGizmosManager::PaintedModifier) {
-                    // Orca: Reuse the centralized pivot policy for scene-oriented tools.
-                    const std::optional<Vec3d> rotate_target = get_camera_orbit_target(ECameraNavigationType::Mouse);
-                    if (rotate_target.has_value())
-                        camera.rotate_on_sphere_with_target(rot.x(), rot.y(), false, *rotate_target);
-                    else
-                        camera.rotate_on_sphere(rot.x(), rot.y(), false);
-                }
-                else {
-                    if (wxGetApp().app_config->get_bool("use_free_camera"))
-                        // Virtual track ball (similar to the 3DConnexion mouse).
-                        camera.rotate_local_around_target(Vec3d(rot.y(), rot.x(), 0.));
-                    else {
-                        // Forces camera right vector to be parallel to XY plane in case it has been misaligned using the 3D mouse free rotation.
-                        // It is cheaper to call this function right away instead of testing wxGetApp().plater()->get_mouse3d_controller().connected(),
-                        // which checks an atomics (flushes CPU caches).
-                        // See GH issue #3816.
-                        bool rotate_limit = current_printer_technology() != ptSLA;
-
-                        camera.recover_from_free_camera();
-                        if (evt.ControlDown() || evt.CmdDown()) {
-                            if ((m_rotation_center.x() == 0.f) && (m_rotation_center.y() == 0.f) && (m_rotation_center.z() == 0.f)) {
-                                auto canvas_w = float(get_canvas_size().get_width());
-                                auto canvas_h = float(get_canvas_size().get_height());
-                                Point screen_center(canvas_w/2, canvas_h/2);
-                                m_rotation_center = _mouse_to_3d(screen_center);
-                                m_rotation_center(2) = 0.f;
-                            }
-                            camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, m_rotation_center);
-                        } else {
-                            // Orca: Keep regular mouse orbit and perspective-pan fallback centered
-                            // on the same selection, active-plate, or scene reference.
-                            const std::optional<Vec3d> rotate_target = get_camera_orbit_target(ECameraNavigationType::Mouse);
-                            if (rotate_target.has_value())
-                                camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, *rotate_target);
-                            else
-                                camera.rotate_on_sphere(rot.x(), rot.y(), rotate_limit);
-                        }
-                    }
-                }
-
-                camera.auto_type(Camera::EType::Perspective);
-                m_dirty = true;
+                const Vec2d screen_delta = pos.cast<double>() - m_mouse.drag.start_position_3D.head<2>();
+                // A drag on a touchpad turns as fast as a two-finger slide, whichever button it presses.
+                orbit_camera(screen_delta, is_touchpad_drag() ? touchpad_degrees_per_pixel() : TRACKBALLSIZE,
+                    evt.ControlDown() || evt.CmdDown());
                 // Only a real drag cancels the right click context menu, not a few pixels of jitter (#10268).
                 if (m_mouse.is_camera_drag_threshold_met(pos))
                     m_mouse.ignore_right_up = true;  // will be reset on button up event even if not right button is pressed
@@ -6311,10 +6341,11 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             // of the scene with the background processing data should be performed.
             post_event(SimpleEvent(EVT_GLCANVAS_MOUSE_DRAGGING_FINISHED));
         }
-        else if (evt.LeftUp() && m_picking_enabled && m_rectangle_selection.is_dragging() && m_layers_editing.state != LayersEditing::Editing) {
+        else if ((evt.LeftUp() || m_rectangle_selection_button != MouseButton::None) && m_picking_enabled &&
+                 m_rectangle_selection.is_dragging() && m_layers_editing.state != LayersEditing::Editing) {
             //BBS: don't use alt as de-select
             //if (evt.ShiftDown() || evt.AltDown())
-            if (evt.ShiftDown())
+            if (evt.ShiftDown() || m_rectangle_selection_button != MouseButton::None)
                 _update_selection_from_hover();
 
             m_rectangle_selection.stop_dragging();
@@ -6499,7 +6530,24 @@ void GLCanvas3D::on_set_focus(wxFocusEvent& evt)
     m_tooltip_enabled = false;
     _refresh_if_shown_on_screen();
     m_tooltip_enabled = true;
+    update_navigation_preferences();
+}
+
+void GLCanvas3D::update_navigation_preferences()
+{
     m_is_touchpad_navigation = wxGetApp().app_config->get_bool("camera_navigation_style");
+#ifdef __APPLE__
+    const auto slide_action = [](const char* preference, ETouchpadSlide default_action) {
+        const std::string action = wxGetApp().app_config->get(preference);
+        return action == "0" ? ETouchpadSlide::None : action == "1" ? ETouchpadSlide::Pan : action == "2" ? ETouchpadSlide::Rotate :
+               action == "3" ? ETouchpadSlide::Zoom : default_action;
+    };
+    m_touchpad_slide_action       = slide_action("touchpad_slide_action", ETouchpadSlide::Pan);
+    m_touchpad_shift_slide_action = slide_action("touchpad_shift_slide_action", ETouchpadSlide::Rotate);
+    // Without a handler the view leaves Shift + scroll to on_mouse_wheel() instead of panning by itself.
+    if (m_canvas != nullptr)
+        initGestures(m_canvas->GetHandle(), has_native_touchpad_slides() ? m_canvas : nullptr);
+#endif
 }
 
 bool GLCanvas3D::clicked_button_matches_action(const wxMouseEvent& evt, const MouseAction action, const std::map<MouseButton, MouseAction>& mappings) const
@@ -7237,6 +7285,8 @@ void GLCanvas3D::mouse_up_cleanup()
 
     m_moving = false;
     m_camera_movement = false;
+    m_rectangle_selection_button  = MouseButton::None;
+    m_rectangle_selection_pending = false;
     m_mouse.drag.move_volume_idx = -1;
     m_mouse.set_start_position_3D_as_invalid();
     m_mouse.set_start_position_2D_as_invalid();
@@ -13664,6 +13714,76 @@ bool GLCanvas3D::is_bed_visible() const
     // mesh would sit in front of the part below it. They draw the plate and its grid instead (see
     // _render_scene) and the below-plate part as a translucent ghost.
     return !_is_below_plate_view_active();
+}
+
+bool GLCanvas3D::is_touchpad_drag() const
+{
+#ifdef __APPLE__
+    return mac_is_trackpad_drag(m_canvas->GetHandle());
+#else
+    // Not detected on this platform: the drag turns at the speed of a mouse.
+    return false;
+#endif
+}
+
+double GLCanvas3D::touchpad_degrees_per_pixel() const
+{
+    // By points, so that a stroke turns as far on any display, at a speed that suits its short length.
+    static constexpr double degrees_per_point = 0.4;
+    return degrees_per_point / get_canvas_size().get_scale_factor();
+}
+
+void GLCanvas3D::orbit_camera(const Vec2d& screen_delta, double degrees_per_pixel, bool around_view_center)
+{
+    Camera& camera = wxGetApp().plater()->get_camera();
+    auto mult_pref = wxGetApp().app_config->get("camera_orbit_mult");
+    const double mult = mult_pref.empty() ? 1.0 : string_to_double_decimal_point(mult_pref);
+    const Vec2d rot = screen_delta * (PI * degrees_per_pixel / 180.) * mult;
+    const GLGizmosManager::EType gizmo = m_gizmos.get_current_type();
+    if (this->m_canvas_type == ECanvasType::CanvasAssembleView || gizmo == GLGizmosManager::FdmSupports || gizmo == GLGizmosManager::Seam ||
+        gizmo == GLGizmosManager::MmSegmentation || gizmo == GLGizmosManager::FuzzySkin || gizmo == GLGizmosManager::PaintedModifier) {
+        // Orca: Reuse the centralized pivot policy for scene-oriented tools.
+        const std::optional<Vec3d> rotate_target = get_camera_orbit_target(ECameraNavigationType::Mouse);
+        if (rotate_target.has_value())
+            camera.rotate_on_sphere_with_target(rot.x(), rot.y(), false, *rotate_target);
+        else
+            camera.rotate_on_sphere(rot.x(), rot.y(), false);
+    }
+    else {
+        if (wxGetApp().app_config->get_bool("use_free_camera"))
+            // Virtual track ball (similar to the 3DConnexion mouse).
+            camera.rotate_local_around_target(Vec3d(rot.y(), rot.x(), 0.));
+        else {
+            // Forces camera right vector to be parallel to XY plane in case it has been misaligned using the 3D mouse free rotation.
+            // It is cheaper to call this function right away instead of testing wxGetApp().plater()->get_mouse3d_controller().connected(),
+            // which checks an atomics (flushes CPU caches).
+            // See GH issue #3816.
+            bool rotate_limit = current_printer_technology() != ptSLA;
+
+            camera.recover_from_free_camera();
+            if (around_view_center) {
+                if ((m_rotation_center.x() == 0.f) && (m_rotation_center.y() == 0.f) && (m_rotation_center.z() == 0.f)) {
+                    auto canvas_w = float(get_canvas_size().get_width());
+                    auto canvas_h = float(get_canvas_size().get_height());
+                    Point screen_center(canvas_w/2, canvas_h/2);
+                    m_rotation_center = _mouse_to_3d(screen_center);
+                    m_rotation_center(2) = 0.f;
+                }
+                camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, m_rotation_center);
+            } else {
+                // Orca: Keep regular mouse orbit and perspective-pan fallback centered
+                // on the same selection, active-plate, or scene reference.
+                const std::optional<Vec3d> rotate_target = get_camera_orbit_target(ECameraNavigationType::Mouse);
+                if (rotate_target.has_value())
+                    camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, *rotate_target);
+                else
+                    camera.rotate_on_sphere(rot.x(), rot.y(), rotate_limit);
+            }
+        }
+    }
+
+    camera.auto_type(Camera::EType::Perspective);
+    m_dirty = true;
 }
 
 Vec3d GLCanvas3D::get_camera_pan_anchor(Camera& camera, ECameraNavigationType navigation_type,
