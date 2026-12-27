@@ -8156,6 +8156,22 @@
 			"sub_path": "filament/Bambu PETG-CF @BBL A1M 0.4 nozzle.json"
 		},
 		{
+			"name": "Push Plastic PETG @BBL X1C",
+			"sub_path": "filament/Push Plastic PETG @BBL X1C.json"
+		},
+		{
+			"name": "Push Plastic PETG @BBL X1C 0.2 nozzle",
+			"sub_path": "filament/Push Plastic PETG @BBL X1C 0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PETG @BBL A1",
+			"sub_path": "filament/Push Plastic PETG @BBL A1.json"
+		},
+		{
+			"name": "Push Plastic PETG @BBL A1 0.2 nozzle",
+			"sub_path": "filament/Push Plastic PETG @BBL A1 0.2 nozzle.json"
+		},
+		{
 			"name": "Push Plastic PETG @BBL H2C",
 			"sub_path": "filament/Push Plastic PETG @BBL H2C.json"
 		},
@@ -9998,6 +10014,14 @@
 		{
 			"name": "0.20mm Push Plastic PETG @BBL H2D",
 			"sub_path": "process/0.20mm Push Plastic PETG @BBL H2D.json"
+		},
+		{
+			"name": "0.20mm Push Plastic PETG @BBL A1",
+			"sub_path": "process/0.20mm Push Plastic PETG @BBL A1.json"
+		},
+		{
+			"name": "0.20mm Push Plastic PETG @BBL X1C",
+			"sub_path": "process/0.20mm Push Plastic PETG @BBL X1C.json"
 		}
 	]
 }

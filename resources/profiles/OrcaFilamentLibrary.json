@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.36",
+	"version": "02.04.00.37",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -181,6 +181,14 @@
 			"sub_path": "filament/Printalot/PrintaLot ABS @base.json"
 		},
 		{
+			"name": "Push Plastic ABS @base",
+			"sub_path": "filament/Push Plastic/Push Plastic ABS @base.json"
+		},
+		{
+			"name": "Push Plastic CF ABS @base",
+			"sub_path": "filament/Push Plastic/Push Plastic CF ABS @base.json"
+		},
+		{
 			"name": "Recycling Fabrik rABS @base",
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rABS @base.json"
 		},
@@ -243,6 +251,10 @@
 		{
 			"name": "PolyLite ASA @base",
 			"sub_path": "filament/Polymaker/PolyLite ASA @base.json"
+		},
+		{
+			"name": "Push Plastic ASA @base",
+			"sub_path": "filament/Push Plastic/Push Plastic ASA @base.json"
 		},
 		{
 			"name": "Generic BVOH @System",
@@ -381,6 +393,14 @@
 			"sub_path": "filament/INSLOGIC/INSLOGIC PA6-CF @base.json"
 		},
 		{
+			"name": "Push Plastic CF Nylon @base",
+			"sub_path": "filament/Push Plastic/Push Plastic CF Nylon @base.json"
+		},
+		{
+			"name": "Push Plastic Nylon @base",
+			"sub_path": "filament/Push Plastic/Push Plastic Nylon @base.json"
+		},
+		{
 			"name": "Bambu PC @base",
 			"sub_path": "filament/Bambu/Bambu PC @base.json"
 		},
@@ -399,6 +419,30 @@
 		{
 			"name": "Generic PC @System",
 			"sub_path": "filament/Generic PC @System.json"
+		},
+		{
+			"name": "Push Plastic CF PC+PBT @base",
+			"sub_path": "filament/Push Plastic/Push Plastic CF PC+PBT @base.json"
+		},
+		{
+			"name": "Push Plastic PC @base",
+			"sub_path": "filament/Push Plastic/Push Plastic PC @base.json"
+		},
+		{
+			"name": "Push Plastic PC+PBT @base",
+			"sub_path": "filament/Push Plastic/Push Plastic PC+PBT @base.json"
+		},
+		{
+			"name": "Push Plastic PC-ABS @base",
+			"sub_path": "filament/Push Plastic/Push Plastic PC-ABS @base.json"
+		},
+		{
+			"name": "Push Plastic PMMA @base",
+			"sub_path": "filament/Push Plastic/Push Plastic PMMA @base.json"
+		},
+		{
+			"name": "Push Plastic SiPC @base",
+			"sub_path": "filament/Push Plastic/Push Plastic SiPC @base.json"
 		},
 		{
 			"name": "3D-Fuel Pro PCTG @base",
@@ -431,6 +475,10 @@
 		{
 			"name": "Generic PCTG @System",
 			"sub_path": "filament/Generic PCTG @System.json"
+		},
+		{
+			"name": "Push Plastic PCTG @base",
+			"sub_path": "filament/Push Plastic/Push Plastic PCTG @base.json"
 		},
 		{
 			"name": "Generic PE @System",
@@ -679,6 +727,14 @@
 		{
 			"name": "PrintaLot PETG-CF @base",
 			"sub_path": "filament/Printalot/PrintaLot PETG-CF @base.json"
+		},
+		{
+			"name": "Push Plastic CF PETG @base",
+			"sub_path": "filament/Push Plastic/Push Plastic CF PETG @base.json"
+		},
+		{
+			"name": "Push Plastic PETG @base",
+			"sub_path": "filament/Push Plastic/Push Plastic PETG @base.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @base",
@@ -1261,6 +1317,18 @@
 			"sub_path": "filament/Printalot/PrintaLot PLA Flex @base.json"
 		},
 		{
+			"name": "Push Plastic HH+Tough PLA @base",
+			"sub_path": "filament/Push Plastic/Push Plastic HH+Tough PLA @base.json"
+		},
+		{
+			"name": "Push Plastic HHPLA @base",
+			"sub_path": "filament/Push Plastic/Push Plastic HHPLA @base.json"
+		},
+		{
+			"name": "Push Plastic PLA @base",
+			"sub_path": "filament/Push Plastic/Push Plastic PLA @base.json"
+		},
+		{
 			"name": "Recycling Fabrik rPLA @base",
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rPLA @base.json"
 		},
@@ -1505,6 +1573,10 @@
 			"sub_path": "filament/Printalot/PrintaLot Sensaflex @base.json"
 		},
 		{
+			"name": "Push Plastic TPU 98A @base",
+			"sub_path": "filament/Push Plastic/Push Plastic TPU 98A @base.json"
+		},
+		{
 			"name": "School House Spools TPU 95A @base",
 			"sub_path": "filament/SchoolHouseSpools/School House Spools TPU 95A @base.json"
 		},
@@ -1645,6 +1717,18 @@
 			"sub_path": "filament/Printalot/PrintaLot ABS @System.json"
 		},
 		{
+			"name": "Push Plastic ABS @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic ABS @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic ABS @System",
+			"sub_path": "filament/Push Plastic/Push Plastic ABS @System.json"
+		},
+		{
+			"name": "Push Plastic CF ABS @System",
+			"sub_path": "filament/Push Plastic/Push Plastic CF ABS @System.json"
+		},
+		{
 			"name": "Recycling Fabrik rABS @System",
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rABS @System.json"
 		},
@@ -1747,6 +1831,14 @@
 		{
 			"name": "PolyLite ASA @System",
 			"sub_path": "filament/Polymaker/PolyLite ASA @System.json"
+		},
+		{
+			"name": "Push Plastic ASA @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic ASA @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic ASA @System",
+			"sub_path": "filament/Push Plastic/Push Plastic ASA @System.json"
 		},
 		{
 			"name": "BETA HIPS @BBL H2D",
@@ -1921,6 +2013,18 @@
 			"sub_path": "filament/INSLOGIC/Prusa/INSLOGIC PA6-CF @Prusa CORE One.json"
 		},
 		{
+			"name": "Push Plastic CF Nylon @System",
+			"sub_path": "filament/Push Plastic/Push Plastic CF Nylon @System.json"
+		},
+		{
+			"name": "Push Plastic Nylon @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic Nylon @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic Nylon @System",
+			"sub_path": "filament/Push Plastic/Push Plastic Nylon @System.json"
+		},
+		{
 			"name": "Bambu PC @System",
 			"sub_path": "filament/Bambu/Bambu PC @System.json"
 		},
@@ -1939,6 +2043,50 @@
 		{
 			"name": "addnorth PC BLend HT LCF",
 			"sub_path": "filament/addnorth/BBL/addnorth PC BLend HT LCF.json"
+		},
+		{
+			"name": "Push Plastic CF PC+PBT @System",
+			"sub_path": "filament/Push Plastic/Push Plastic CF PC+PBT @System.json"
+		},
+		{
+			"name": "Push Plastic PC @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic PC @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PC @System",
+			"sub_path": "filament/Push Plastic/Push Plastic PC @System.json"
+		},
+		{
+			"name": "Push Plastic PC+PBT @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic PC+PBT @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PC+PBT @System",
+			"sub_path": "filament/Push Plastic/Push Plastic PC+PBT @System.json"
+		},
+		{
+			"name": "Push Plastic PC-ABS @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic PC-ABS @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PC-ABS @System",
+			"sub_path": "filament/Push Plastic/Push Plastic PC-ABS @System.json"
+		},
+		{
+			"name": "Push Plastic PMMA @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic PMMA @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PMMA @System",
+			"sub_path": "filament/Push Plastic/Push Plastic PMMA @System.json"
+		},
+		{
+			"name": "Push Plastic SiPC @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic SiPC @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic SiPC @System",
+			"sub_path": "filament/Push Plastic/Push Plastic SiPC @System.json"
 		},
 		{
 			"name": "3D-Fuel Pro PCTG @System",
@@ -1991,6 +2139,14 @@
 		{
 			"name": "COEX PCTG PRIME @System",
 			"sub_path": "filament/COEX/COEX PCTG PRIME @System.json"
+		},
+		{
+			"name": "Push Plastic PCTG @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic PCTG @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PCTG @System",
+			"sub_path": "filament/Push Plastic/Push Plastic PCTG @System.json"
 		},
 		{
 			"name": "Goofoo PE @base",
@@ -2711,6 +2867,18 @@
 		{
 			"name": "PrintaLot PETG-CF @Qidi Q2",
 			"sub_path": "filament/Printalot/Qidi/PrintaLot PETG-CF @Qidi Q2.json"
+		},
+		{
+			"name": "Push Plastic CF PETG @System",
+			"sub_path": "filament/Push Plastic/Push Plastic CF PETG @System.json"
+		},
+		{
+			"name": "Push Plastic PETG @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic PETG @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PETG @System",
+			"sub_path": "filament/Push Plastic/Push Plastic PETG @System.json"
 		},
 		{
 			"name": "Recycling Fabrik rPETG @System",
@@ -4517,6 +4685,30 @@
 			"sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D 0.2 nozzle.json"
 		},
 		{
+			"name": "Push Plastic HH+Tough PLA @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic HH+Tough PLA @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic HH+Tough PLA @System",
+			"sub_path": "filament/Push Plastic/Push Plastic HH+Tough PLA @System.json"
+		},
+		{
+			"name": "Push Plastic HHPLA @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic HHPLA @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic HHPLA @System",
+			"sub_path": "filament/Push Plastic/Push Plastic HHPLA @System.json"
+		},
+		{
+			"name": "Push Plastic PLA @0.2 nozzle",
+			"sub_path": "filament/Push Plastic/Push Plastic PLA @0.2 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PLA @System",
+			"sub_path": "filament/Push Plastic/Push Plastic PLA @System.json"
+		},
+		{
 			"name": "Recycling Fabrik rPLA @System",
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rPLA @System.json"
 		},
@@ -5019,6 +5211,10 @@
 		{
 			"name": "PrintaLot Sensaflex @Qidi Q2",
 			"sub_path": "filament/Printalot/Qidi/PrintaLot Sensaflex @Qidi Q2.json"
+		},
+		{
+			"name": "Push Plastic TPU 98A @System",
+			"sub_path": "filament/Push Plastic/Push Plastic TPU 98A @System.json"
 		},
 		{
 			"name": "School House Spools TPU 95A @System",

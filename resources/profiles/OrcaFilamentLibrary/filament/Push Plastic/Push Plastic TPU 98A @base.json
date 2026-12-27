@@ -1,0 +1,45 @@
+{
+	"type": "filament",
+	"name": "Push Plastic TPU 98A @base",
+	"inherits": "fdm_filament_tpu",
+	"from": "system",
+	"filament_id": "OFTwq3qh",
+	"instantiation": "false",
+	"description": "Settings from Push Plastic's print settings sheet. Dry at 60 °C for 6 h before printing.",
+	"filament_density": [
+		"1.22"
+	],
+	"filament_max_volumetric_speed": [
+		"3.2"
+	],
+	"filament_type": [
+		"TPU"
+	],
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"nozzle_temperature": [
+		"225"
+	],
+	"nozzle_temperature_initial_layer": [
+		"225"
+	],
+	"nozzle_temperature_range_high": [
+		"230"
+	],
+	"nozzle_temperature_range_low": [
+		"220"
+	],
+	"hot_plate_temp": [
+		"60"
+	],
+	"hot_plate_temp_initial_layer": [
+		"60"
+	],
+	"textured_plate_temp": [
+		"60"
+	],
+	"textured_plate_temp_initial_layer": [
+		"60"
+	]
+}

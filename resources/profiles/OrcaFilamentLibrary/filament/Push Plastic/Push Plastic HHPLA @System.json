@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic HHPLA @System",
+	"inherits": "Push Plastic HHPLA @base",
+	"from": "system",
+	"setting_id": "dzRUsKNLokVPcsGI",
+	"instantiation": "true",
+	"compatible_printers": []
+}

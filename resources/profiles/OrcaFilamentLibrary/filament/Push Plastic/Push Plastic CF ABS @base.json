@@ -1,0 +1,57 @@
+{
+	"type": "filament",
+	"name": "Push Plastic CF ABS @base",
+	"inherits": "fdm_filament_abs",
+	"from": "system",
+	"filament_id": "OFGTesaD",
+	"instantiation": "false",
+	"description": "Settings from Push Plastic's print settings sheet. Use a hardened steel nozzle. Dry at 60 °C for 4 h before printing.",
+	"filament_cost": [
+		"50"
+	],
+	"filament_density": [
+		"1.02"
+	],
+	"filament_max_volumetric_speed": [
+		"10"
+	],
+	"filament_type": [
+		"ABS-CF"
+	],
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"nozzle_temperature": [
+		"235"
+	],
+	"nozzle_temperature_initial_layer": [
+		"235"
+	],
+	"nozzle_temperature_range_high": [
+		"250"
+	],
+	"nozzle_temperature_range_low": [
+		"230"
+	],
+	"required_nozzle_HRC": [
+		"40"
+	],
+	"hot_plate_temp": [
+		"100"
+	],
+	"hot_plate_temp_initial_layer": [
+		"100"
+	],
+	"textured_plate_temp": [
+		"100"
+	],
+	"textured_plate_temp_initial_layer": [
+		"100"
+	],
+	"eng_plate_temp": [
+		"100"
+	],
+	"eng_plate_temp_initial_layer": [
+		"100"
+	]
+}

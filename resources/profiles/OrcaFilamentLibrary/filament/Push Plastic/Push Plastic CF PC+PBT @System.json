@@ -1,0 +1,10 @@
+{
+	"type": "filament",
+	"name": "Push Plastic CF PC+PBT @System",
+	"inherits": "Push Plastic CF PC+PBT @base",
+	"from": "system",
+	"setting_id": "QviIDlcjO7paBEJE",
+	"instantiation": "true",
+	"compatible_printers": [],
+	"compatible_printers_condition": "nozzle_diameter[0]>=0.4"
+}

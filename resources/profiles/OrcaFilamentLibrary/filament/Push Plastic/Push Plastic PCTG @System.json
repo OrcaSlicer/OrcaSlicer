@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PCTG @System",
+	"inherits": "Push Plastic PCTG @base",
+	"from": "system",
+	"setting_id": "h9SL423z11yt3zq2",
+	"instantiation": "true",
+	"compatible_printers": []
+}

@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PC+PBT @System",
+	"inherits": "Push Plastic PC+PBT @base",
+	"from": "system",
+	"setting_id": "jxMtDuWtIpwH0Wgr",
+	"instantiation": "true",
+	"compatible_printers": []
+}

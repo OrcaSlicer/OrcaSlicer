@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic HH+Tough PLA @System",
+	"inherits": "Push Plastic HH+Tough PLA @base",
+	"from": "system",
+	"setting_id": "0ot6dhnyrX7MA3VG",
+	"instantiation": "true",
+	"compatible_printers": []
+}

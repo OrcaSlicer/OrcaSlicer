@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PC @System",
+	"inherits": "Push Plastic PC @base",
+	"from": "system",
+	"setting_id": "onrpc2EiaVoGEZi7",
+	"instantiation": "true",
+	"compatible_printers": []
+}

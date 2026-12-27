@@ -1,0 +1,64 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PEI 9085 @Namma ANA 300HT 0.4 nozzle",
+	"inherits": "Namma N-PEI @Namma ANA 300HT 0.4 nozzle",
+	"from": "system",
+	"setting_id": "w5qLAd4LYmdoKtyd",
+	"filament_id": "OFtAfyl5",
+	"instantiation": "true",
+	"description": "Settings from Push Plastic's print settings sheet. A heated enclosure is required. Dry at 70 °C for 8 h before printing.",
+	"filament_cost": [
+		"200"
+	],
+	"filament_density": [
+		"1.34"
+	],
+	"filament_max_volumetric_speed": [
+		"3.6"
+	],
+	"filament_notes": [
+		""
+	],
+	"filament_type": [
+		"PEI-9085"
+	],
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"nozzle_temperature": [
+		"365"
+	],
+	"nozzle_temperature_initial_layer": [
+		"365"
+	],
+	"nozzle_temperature_range_high": [
+		"380"
+	],
+	"nozzle_temperature_range_low": [
+		"350"
+	],
+	"temperature_vitrification": [
+		"173"
+	],
+	"hot_plate_temp": [
+		"150"
+	],
+	"hot_plate_temp_initial_layer": [
+		"150"
+	],
+	"textured_plate_temp": [
+		"150"
+	],
+	"textured_plate_temp_initial_layer": [
+		"150"
+	],
+	"eng_plate_temp": [
+		"150"
+	],
+	"eng_plate_temp_initial_layer": [
+		"150"
+	],
+	"compatible_printers": [
+		"Namma ANA 300 HT 0.4 nozzle"
+	]
+}

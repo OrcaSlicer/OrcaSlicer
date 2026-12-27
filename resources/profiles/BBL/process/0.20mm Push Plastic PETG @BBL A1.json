@@ -1,0 +1,26 @@
+{
+	"type": "process",
+	"name": "0.20mm Push Plastic PETG @BBL A1",
+	"inherits": "0.20mm Standard @BBL A1",
+	"from": "system",
+	"setting_id": "ybZxcLcInP5vSzDD",
+	"instantiation": "true",
+	"enable_overhang_speed": [
+		"0"
+	],
+	"outer_wall_speed": [
+		"60"
+	],
+	"overhang_2_4_speed": [
+		"0"
+	],
+	"overhang_3_4_speed": [
+		"0"
+	],
+	"overhang_4_4_speed": [
+		"0"
+	],
+	"compatible_printers": [
+		"Bambu Lab A1 0.4 nozzle"
+	]
+}

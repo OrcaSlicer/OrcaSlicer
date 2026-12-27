@@ -1,0 +1,57 @@
+{
+	"type": "filament",
+	"name": "Push Plastic PMMA @base",
+	"inherits": "fdm_filament_pc",
+	"from": "system",
+	"filament_id": "OFqvNOMs",
+	"instantiation": "false",
+	"description": "Settings from Push Plastic's print settings sheet. A heated enclosure is recommended. Dry at 60 °C for 4 h before printing.",
+	"filament_cost": [
+		"49.99"
+	],
+	"filament_density": [
+		"1.18"
+	],
+	"filament_max_volumetric_speed": [
+		"3.6"
+	],
+	"filament_type": [
+		"PMMA"
+	],
+	"filament_vendor": [
+		"Push Plastic"
+	],
+	"nozzle_temperature": [
+		"260"
+	],
+	"nozzle_temperature_initial_layer": [
+		"260"
+	],
+	"nozzle_temperature_range_high": [
+		"260"
+	],
+	"nozzle_temperature_range_low": [
+		"250"
+	],
+	"temperature_vitrification": [
+		"106"
+	],
+	"hot_plate_temp": [
+		"110"
+	],
+	"hot_plate_temp_initial_layer": [
+		"110"
+	],
+	"textured_plate_temp": [
+		"110"
+	],
+	"textured_plate_temp_initial_layer": [
+		"110"
+	],
+	"eng_plate_temp": [
+		"110"
+	],
+	"eng_plate_temp_initial_layer": [
+		"110"
+	]
+}

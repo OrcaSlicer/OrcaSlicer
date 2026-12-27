@@ -1,6 +1,6 @@
 {
 	"name": "Namma",
-	"version": "01.01.07.00",
+	"version": "01.01.07.01",
 	"force_update": "0",
 	"description": "Namma printer profiles",
 	"machine_model_list": [
@@ -1815,6 +1815,14 @@
 			"sub_path": "filament/Namma N-PEI @Namma ANA 300HT 0.6 nozzle.json"
 		},
 		{
+			"name": "Push Plastic PEI 1010 @Namma ANA 300HT",
+			"sub_path": "filament/Push Plastic PEI 1010 @Namma ANA 300HT.json"
+		},
+		{
+			"name": "Push Plastic PEI 9085 @Namma ANA 300HT",
+			"sub_path": "filament/Push Plastic PEI 9085 @Namma ANA 300HT.json"
+		},
+		{
 			"name": "Namma Granule @Namma ANA 300G 0.4 nozzle",
 			"sub_path": "filament/Namma Granule @Namma ANA 300G 0.4 nozzle.json"
 		},
@@ -2285,6 +2293,22 @@
 		{
 			"name": "Namma N-PC-ABS-GF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle",
 			"sub_path": "filament/Namma N-PC-ABS-GF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PEI 1010 @Namma ANA 300HT 0.4 nozzle",
+			"sub_path": "filament/Push Plastic PEI 1010 @Namma ANA 300HT 0.4 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PEI 9085 @Namma ANA 300HT 0.4 nozzle",
+			"sub_path": "filament/Push Plastic PEI 9085 @Namma ANA 300HT 0.4 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PEI 1010 @Namma ANA 300HT 0.6 nozzle",
+			"sub_path": "filament/Push Plastic PEI 1010 @Namma ANA 300HT 0.6 nozzle.json"
+		},
+		{
+			"name": "Push Plastic PEI 9085 @Namma ANA 300HT 0.6 nozzle",
+			"sub_path": "filament/Push Plastic PEI 9085 @Namma ANA 300HT 0.6 nozzle.json"
 		},
 		{
 			"name": "Namma N-PETG-CF @Namma ANA 300HT 0.4 nozzle",

@@ -1,0 +1,10 @@
+{
+	"type": "filament",
+	"name": "Push Plastic CF Nylon @System",
+	"inherits": "Push Plastic CF Nylon @base",
+	"from": "system",
+	"setting_id": "4Yae4HahXo2my8m8",
+	"instantiation": "true",
+	"compatible_printers": [],
+	"compatible_printers_condition": "nozzle_diameter[0]>=0.4"
+}

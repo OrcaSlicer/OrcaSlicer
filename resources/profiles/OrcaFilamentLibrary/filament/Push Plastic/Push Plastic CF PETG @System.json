@@ -1,0 +1,10 @@
+{
+	"type": "filament",
+	"name": "Push Plastic CF PETG @System",
+	"inherits": "Push Plastic CF PETG @base",
+	"from": "system",
+	"setting_id": "JOFlAXeX5pGRpBgO",
+	"instantiation": "true",
+	"compatible_printers": [],
+	"compatible_printers_condition": "nozzle_diameter[0]>=0.4"
+}
