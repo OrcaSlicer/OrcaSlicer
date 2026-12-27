@@ -59,6 +59,7 @@ def _http(method, url, body=None, headers=None, timeout=20):
     req = urllib.request.Request(url, method=method)
     req.add_header("Authorization", BASIC_AUTH)
     req.add_header("Accept", "application/json")
+    req.add_header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
     if body is not None:
         req.add_header("Content-Type", "application/json")
         body_bytes = json.dumps(body).encode()
