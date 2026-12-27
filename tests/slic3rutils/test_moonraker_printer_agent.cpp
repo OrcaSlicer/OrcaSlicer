@@ -1662,21 +1662,28 @@ TEST_CASE("The Device tab's speed levels map to the printer's speed factor and b
     CHECK(MoonrakerPrinterAgent::build_print_payload(status, {}, true).at("print").at("spd_lvl") == 4);
 }
 
-TEST_CASE("Status reports show the chamber LED as the chamber light and the chamber sensor's temperature", "[MoonrakerPrinterAgent][Status]")
+TEST_CASE("Status reports show the chamber LED or pin as the chamber light and the chamber sensor's temperature", "[MoonrakerPrinterAgent][Status]")
 {
     const auto light = [](const nlohmann::json& color_data) {
         const nlohmann::json status = {{"led cavity_led", {{"color_data", color_data}}}};
-        return MoonrakerPrinterAgent::build_print_payload(status, {}, true, "cavity_led").at("print").at("lights_report").at(0);
+        return MoonrakerPrinterAgent::build_print_payload(status, {}, true, "led cavity_led").at("print").at("lights_report").at(0);
     };
     CHECK(light({{0, 0, 0, 1}}).at("mode") == "on");
     CHECK(light({{0, 0, 0, 0}}).at("mode") == "off");
     CHECK(light({{0, 0, 0, 0}}).at("node") == "chamber_light");
+    const auto pin = [](const nlohmann::json& value) {
+        const nlohmann::json status = {{"output_pin caselight", {{"value", value}}}};
+        return MoonrakerPrinterAgent::build_print_payload(status, {}, true, "output_pin caselight").at("print").at("lights_report").at(0);
+    };
+    CHECK(pin(1.0).at("mode") == "on");
+    CHECK(pin(0.0).at("mode") == "off");
+    CHECK(pin(nullptr).at("mode") == "off");
     // The chamber sensor's temperature, shown because it is reported
     const nlohmann::json chamber = MoonrakerPrinterAgent::build_print_payload(
         {{"temperature_sensor cavity", {{"temperature", 31.5}}}}, {}, true, {}, "temperature_sensor cavity").at("print");
     CHECK(chamber.at("chamber_temper") == 31.5);
     CHECK(chamber.at("support_chamber_temp_display") == true);
-    // An agent without a chamber LED reports no light
+    // An agent without a chamber light reports none
     CHECK_FALSE(MoonrakerPrinterAgent::build_print_payload({{"led cavity_led", {{"color_data", {{1, 1, 1, 1}}}}}}, {}, true)
                     .at("print")
                     .contains("lights_report"));
@@ -1732,11 +1739,11 @@ TEST_CASE("The printed file's thumbnail URL changes with the file's modification
     }
 }
 
-// Sends G-code to a printer without connecting to it, with the given chamber LED.
+// Sends G-code to a printer without connecting to it, with the given chamber light.
 class CommandAgent : public MoonrakerPrinterAgent
 {
 public:
-    CommandAgent(const FakePrinter& printer, std::string led) : MoonrakerPrinterAgent(""), m_led(std::move(led))
+    CommandAgent(const FakePrinter& printer, std::string light) : MoonrakerPrinterAgent(""), m_light(std::move(light))
     {
         device_info.base_url = printer.base_url();
     }
@@ -1744,10 +1751,10 @@ public:
     using MoonrakerPrinterAgent::tool_select_tracker;
 
 protected:
-    std::string chamber_led() const override { return m_led; }
+    std::string chamber_light() const override { return m_light; }
 
 private:
-    std::string m_led;
+    std::string m_light;
 };
 
 TEST_CASE("The Device tab's speed level reaches the printer as M220", "[MoonrakerPrinterAgent][Command]")
@@ -1766,7 +1773,7 @@ TEST_CASE("The Device tab's speed level reaches the printer as M220", "[Moonrake
     }
 }
 
-TEST_CASE("The Device tab switches the chamber LED with every channel", "[MoonrakerPrinterAgent][Command]")
+TEST_CASE("The Device tab switches the chamber LED with every channel, or the chamber light's pin", "[MoonrakerPrinterAgent][Command]")
 {
     FakePrinter printer(Behavior::AnswersPings);
     const auto  light = [&](CommandAgent& agent, const nlohmann::json& system) {
@@ -1775,7 +1782,7 @@ TEST_CASE("The Device tab switches the chamber LED with every channel", "[Moonra
         return agent.send_message("printer", request.dump(), 0, 0);
     };
 
-    CommandAgent agent(printer, "chamber");
+    CommandAgent agent(printer, "led chamber");
     CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_LED LED=chamber RED=1 GREEN=1 BLUE=1 WHITE=1"));
     CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == BAMBU_NETWORK_SUCCESS);
@@ -1788,11 +1795,17 @@ TEST_CASE("The Device tab switches the chamber LED with every channel", "[Moonra
     // Another LED, or a node of the wrong type, is not the chamber light
     CHECK(light(agent, {{"led_node", "work_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
     CHECK(light(agent, {{"led_node", 7}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
-    // An agent without a chamber LED
-    CommandAgent no_led(printer, "");
-    CHECK(light(no_led, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    // An agent without a chamber light
+    CommandAgent no_light(printer, "");
+    CHECK(light(no_light, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     // None of the refused requests reached the printer
     CHECK(printer.script() == "SET_LED LED=chamber RED=0 GREEN=0 BLUE=0 WHITE=0");
+
+    CommandAgent pin(printer, "output_pin caselight");
+    CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_PIN PIN=caselight VALUE=1"));
+    CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_PIN PIN=caselight VALUE=0"));
 }
 
 TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",
