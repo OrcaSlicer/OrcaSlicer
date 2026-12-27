@@ -16,7 +16,7 @@ namespace Slic3r {
 	// lifetime). Safe no-op when Sentry is not initialized.
 	void flushSentry(unsigned int timeout_ms);
 
-    typedef enum SENTRY_LOG_LEVEL {
+    enum SENTRY_LOG_LEVEL {
         SENTRY_LOG_TRACE   = -2,
         SENTRY_LOG_DEBUG   = -1,
         SENTRY_LOG_INFO    = 0,

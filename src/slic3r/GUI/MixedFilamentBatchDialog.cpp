@@ -151,7 +151,6 @@ class RoundedPreviewPanel : public wxPanel
 public:
     RoundedPreviewPanel(wxWindow* parent, int side_dip, int radius_dip, const wxString& badge_label)
         : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE)
-        , m_side_dip(side_dip)
         , m_radius_dip(radius_dip)
         , m_badge_label(badge_label)
     {
@@ -184,7 +183,6 @@ public:
     }
 
 private:
-    int      m_side_dip;
     int      m_radius_dip;
     wxString m_badge_label;
     wxBitmap m_src_bmp;

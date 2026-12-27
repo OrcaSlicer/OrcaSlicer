@@ -118,6 +118,85 @@ def compiled_sources(build_dir):
         return {os.path.realpath(os.path.join(entry["directory"], entry["file"])) for entry in json.load(f)}
 
 
+def _donor_entry(entries, header_path):
+    """Pick a compiled translation unit whose flags suit `header_path`.
+
+    clang-tidy synthesizes a bare driver command for files missing from the
+    compile database, and it infers the language from the extension: .h files
+    come out as C with no include paths at all. Borrowing a sibling TU's full
+    flag set (-I, -D, -std) lets headers lint the way their includers see them.
+    Closest directory prefix wins; ties break deterministically.
+    """
+    import shlex
+
+    hdr_parts = PurePosixPath(header_path).parts[:-1]
+    root = os.getcwd() + os.sep
+    # Two passes: project TUs first (they carry the full include set), then
+    # vendored trees as a fallback so headers in vendored areas still lint.
+    for allow_vendored in (False, True):
+        best, best_score = None, -1
+        for entry in entries:
+            src_abs = entry.get("file", "")
+            src = src_abs.removeprefix(root)
+            if not (src.startswith("src/") or src.startswith("tests/")):
+                continue
+            is_vendored = any(src.startswith(d) for d in EXCLUDED_DIRS)
+            if is_vendored and not allow_vendored:
+                continue
+            parts = PurePosixPath(src).parts[:-1]
+            score = 0
+            for a, b in zip(hdr_parts, parts):
+                if a != b:
+                    break
+                score += 1
+            if score > best_score or (score == best_score and best is not None
+                                      and (src.endswith((".cpp", ".cc", ".cxx"))
+                                           != best_src_of(best).endswith((".cpp", ".cc", ".cxx")))):
+                # Prefer C++ translation units over vendored C files on ties.
+                best, best_score = entry, score
+        if best is not None:
+            break
+    if best is None:
+        return None
+    toks = shlex.split(best["command"])
+    out = []
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok in ("-o", "-c"):
+            i += 2
+            continue
+        out.append(tok)
+        i += 1
+    out += ["-c", header_path]
+    return {"directory": best["directory"], "command": shlex.join(out),
+            "file": header_path, "output": ""}
+
+
+def best_src_of(entry):
+    return os.path.realpath(os.path.join(entry["directory"], entry["file"]))
+
+
+def augment_compile_db(build_dir, missing_headers):
+    """Write a temporary compile database with synthetic entries for headers.
+
+    Returns the path to use as -p; falls back to the original when nothing
+    could be synthesized.
+    """
+    if not missing_headers:
+        return build_dir
+    real_path = os.path.join(build_dir, "compile_commands.json")
+    with open(real_path, encoding="utf-8") as f:
+        entries = json.load(f)
+    extra = [e for e in (_donor_entry(entries, h) for h in sorted(missing_headers)) if e]
+    if not extra:
+        return build_dir
+    tmp = tempfile.mkdtemp(prefix="clang-tidy-db-")
+    with open(os.path.join(tmp, "compile_commands.json"), "w", encoding="utf-8") as f:
+        json.dump(entries + extra, f)
+    return tmp
+
+
 def run_clang_tidy(clang_tidy, build_dir, path, lines, extra_args):
     """Run clang-tidy on one file, limited to `lines` unless it is None."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -125,7 +204,13 @@ def run_clang_tidy(clang_tidy, build_dir, path, lines, extra_args):
         # The compile database comes from the system clang, which may know warning
         # flags a newer clang-tidy has dropped.
         cmd = [clang_tidy, "-p", build_dir, "--quiet", "--export-fixes=" + fixes,
-               "--extra-arg=-Wno-unknown-warning-option", "--extra-arg=-ferror-limit=0", *extra_args, path]
+               "--extra-arg=-Wno-unknown-warning-option", "--extra-arg=-ferror-limit=0", *extra_args]
+        if PurePosixPath(path).suffix in HEADER_EXTENSIONS and path not in compiled_sources(build_dir):
+            # A header outside the compile database gets a synthesized driver command;
+            # clang-tidy picks the language from the extension, so .h files are compiled
+            # as C and every <...> include fails. Force C++ for them.
+            cmd += ["--extra-arg=-x", "--extra-arg=c++-header"]
+        cmd.append(path)
         if lines is not None:
             # clang-tidy matches the name against the end of the file's native path.
             cmd.insert(1, "--line-filter=" + json.dumps([{"name": os.path.normpath(path), "lines": lines}]))
@@ -270,15 +355,23 @@ def main():
     files = changed_files(merge_base)
     sources = compiled_sources(args.build_dir)
     todo = []
+    missing_headers = set()
     for path, change in sorted(files.items()):
         is_source = PurePosixPath(path).suffix in SOURCE_EXTENSIONS
         if is_source and os.path.realpath(path) not in sources:
             print(f"Skipping {path}: not compiled in this configuration")
         elif change.lines or change.removed_includes:
             todo.append((path, change))
+            if PurePosixPath(path).suffix in HEADER_EXTENSIONS and os.path.realpath(path) not in sources:
+                missing_headers.add(path)
     if not todo:
         print("No changed C++ lines to check.")
         return 0
+
+    # Headers have no compile database entry of their own; clang-tidy would
+    # synthesize a bare command (and pick the language from the extension, so
+    # .h files land in C mode with no include paths). Give them borrowed flags.
+    build_dir = augment_compile_db(args.build_dir, missing_headers)
 
     print(f"Checking {len(todo)} file(s) with {args.clang_tidy}")
     annotate = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -286,7 +379,7 @@ def main():
     failed = []
     fixed = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        jobs = {path: pool.submit(check_file, args.clang_tidy, args.build_dir, merge_base, path, change, args.extra_args)
+        jobs = {path: pool.submit(check_file, args.clang_tidy, build_dir, merge_base, path, change, args.extra_args)
                 for path, change in todo}
         for path, job in jobs.items():
             file_failed, output, diagnostics, file_fixed = job.result()

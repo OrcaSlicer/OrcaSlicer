@@ -15,13 +15,13 @@ public:
 
 public:
     void SetValue(bool value) override;
-	bool GetValue();
+	bool GetValue() const override;
     void Rescale();
     bool Disable() { 
         return wxBitmapToggleButton::Disable(); 
     }
-    bool Enable() { 
-        return wxBitmapToggleButton::Enable(); 
+    bool Enable(bool enable = true) { 
+        return wxBitmapToggleButton::Enable(enable); 
     }
 
 private:

@@ -318,7 +318,7 @@ bool Moonraker::send_gcodes(const std::vector<std::string>& codes, std::string& 
     
     bool res = true;
     std::string param = "?script=";
-    for (const auto code : codes) {
+    for (const auto& code : codes) {
         param += "\n";
         param += code;        
         wcp_loger.add_log("adding G-code: " + code, false, "", "Moonraker_Mqtt", "info");
@@ -368,7 +368,7 @@ bool Moonraker::test(wxString& msg) const
             res = false;
             msg = format_error(body, error, status);
         })
-        .on_complete([&, this](std::string body, unsigned) {            
+        .on_complete([&](std::string body, unsigned) {            
             wcp_loger.add_log(name + std::string(": fetched version info successfully: ") + body, false, "", "Moonraker_Mqtt", "info");
 
         })
@@ -410,7 +410,7 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn prorgess_fn, Erro
         std::promise<bool> promise;
         auto               future = promise.get_future();
         
-        wxTheApp->CallAfter([this, &promise, upload_data, &wcp_loger]() {
+        wxTheApp->CallAfter([&promise, upload_data, &wcp_loger]() {
             GUI::WebPreprintDialog dialog;
 
             dialog.set_gcode_file_name(upload_data.source_path.string());

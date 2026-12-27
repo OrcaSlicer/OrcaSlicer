@@ -94,10 +94,11 @@ void LabeledStaticBox::SetBorderColor(StateColor const &color)
     Refresh();
 }
 
-void LabeledStaticBox::SetFont(wxFont set_font)
+bool LabeledStaticBox::SetFont(const wxFont& set_font)
 {
     m_font = set_font;
     Refresh();
+    return true;
 }
 
 bool LabeledStaticBox::Enable(bool enable)

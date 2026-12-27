@@ -112,8 +112,9 @@ void ScrolledWindow::SetTipColor(wxColour color)
     if (m_bottomScrollbar) m_bottomScrollbar->SetTipColor(color);
 }
 
-void ScrolledWindow::Refresh()
+void ScrolledWindow::Refresh(bool eraseBackground, bool redraw)
 {
+    wxScrolled<wxWindow>::Refresh(eraseBackground, redraw);
     // m_rightScrollbar->SetViewStart(0);
     // m_rightScrollbar->Refresh();
     // m_rightScrollbar->Update();
@@ -123,7 +124,7 @@ void ScrolledWindow::Refresh()
     // m_bottomScrollbar->Refresh();
 }
 
-void ScrolledWindow::SetBackgroundColour(wxColour color)
+void ScrolledWindow::SetBackgroundColour(const wxColour& color)
 {
     wxWindow::SetBackgroundColour(color); 
     m_verticalSplitter->SetBackgroundColour(color); 
