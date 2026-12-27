@@ -8,6 +8,6 @@
 	"family": "Creality",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "Creality_CR_10_Smart_Pro",
+	"model_id": "creality-creality-cr-10-smart-pro",
 	"default_materials": "Generic ABS @CR-10 Smart Pro-all;Generic PLA @Creality"
 }

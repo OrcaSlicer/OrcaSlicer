@@ -1,8 +1,14 @@
 #ifndef slic3r_GCode_PressureEqualizer_hpp_
 #define slic3r_GCode_PressureEqualizer_hpp_
 
-#include "../libslic3r.h"
+#include "../ExtrusionEntity.hpp"
 #include "../PrintConfig.hpp"
+#include <string>
+#include <cstddef>
+#include <vector>
+#include <cmath>
+#include <algorithm>
+#include <cassert>
 
 #include <queue>
 
@@ -21,7 +27,10 @@ class PressureEqualizer
 {
 public:
     PressureEqualizer() = delete;
-    explicit PressureEqualizer(const Slic3r::GCodeConfig &config);
+    // Orca: `overhang_metadata` says whether the G-code carries overhang metadata comments, which then stay out of the
+    // look-back windows. Without it, comments that look like them are ordinary lines. `bbl_tags` picks the tag family
+    // the G-code is written with.
+    explicit PressureEqualizer(const Slic3r::GCodeConfig &config, bool overhang_metadata, bool bbl_tags);
     ~PressureEqualizer() = default;
 
     // Process a next batch of G-code lines.
@@ -79,6 +88,7 @@ private:
     ExtrusionRole     m_current_extrusion_role;
     bool                            m_retracted;
     bool                            m_use_relative_e_distances;
+    bool                            m_high_precision;
 
 	// Maximum segment length to split a long segment if the initial and the final flow rate differ.
 	// Smaller value means a smoother transition between two different flow rates.
@@ -173,7 +183,15 @@ private:
 
         bool        extrude_set_speed_tag = false;
         bool        extrude_end_tag       = false;
+
+        // Orca: Overhang metadata lines written before this line, with their line ends.
+        std::string overhang_metadata;
     };
+
+    // Orca: Whether overhang metadata comments are recognised, and those waiting for the line they precede.
+    bool        m_overhang_metadata_enabled;
+    bool        m_bbl_tags;
+    std::string m_overhang_metadata;
 
     // Output buffer will only grow. It will not be reallocated over and over.
     std::vector<char>               output_buffer;

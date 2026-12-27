@@ -3,10 +3,15 @@
 
 #include "libslic3r.h"
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include "PrintConfig.hpp"
 
 namespace Slic3r {
@@ -30,23 +35,25 @@ public:
         std::string_view axis_pos(char axis) const;
         void  clear() { m_raw.clear(); }
         bool  has(Axis axis) const { return (m_mask & (1 << int(axis))) != 0; }
-        float value(Axis axis) const { return m_axis[axis]; }
+        float value(Axis axis) const { return float(m_axis[axis]); }
+        double precise_value(Axis axis) const { return m_axis[axis]; }
         bool  has(char axis) const;
         bool  has_value(char axis, float &value) const;
         // Parse value of an axis from raw string starting at axis_pos.
         static bool has_value(std::string_view axis_pos, float &value);
-        float new_X(const GCodeReader &reader) const { return this->has(X) ? this->x() : reader.x(); }
-        float new_Y(const GCodeReader &reader) const { return this->has(Y) ? this->y() : reader.y(); }
-        float new_Z(const GCodeReader &reader) const { return this->has(Z) ? this->z() : reader.z(); }
+        // After G91, the X, Y and Z of a move are relative to the reader's position.
+        float new_X(const GCodeReader &reader) const { return this->has(X) ? (reader.relative_xyz() ? reader.x() + this->x() : this->x()) : reader.x(); }
+        float new_Y(const GCodeReader &reader) const { return this->has(Y) ? (reader.relative_xyz() ? reader.y() + this->y() : this->y()) : reader.y(); }
+        float new_Z(const GCodeReader &reader) const { return this->has(Z) ? (reader.relative_xyz() ? reader.z() + this->z() : this->z()) : reader.z(); }
         float new_E(const GCodeReader &reader) const { return this->has(E) ? this->e() : reader.e(); }
         float new_F(const GCodeReader &reader) const { return this->has(F) ? this->f() : reader.f(); }
-        float dist_X(const GCodeReader &reader) const { return this->has(X) ? (this->x() - reader.x()) : 0; }
-        float dist_Y(const GCodeReader &reader) const { return this->has(Y) ? (this->y() - reader.y()) : 0; }
-        float dist_Z(const GCodeReader &reader) const { return this->has(Z) ? (this->z() - reader.z()) : 0; }
+        float dist_X(const GCodeReader &reader) const { return this->has(X) ? (reader.relative_xyz() ? this->x() : this->x() - reader.x()) : 0; }
+        float dist_Y(const GCodeReader &reader) const { return this->has(Y) ? (reader.relative_xyz() ? this->y() : this->y() - reader.y()) : 0; }
+        float dist_Z(const GCodeReader &reader) const { return this->has(Z) ? (reader.relative_xyz() ? this->z() : this->z() - reader.z()) : 0; }
         float dist_E(const GCodeReader &reader) const { return this->has(E) ? (this->e() - reader.e()) : 0; }
         float dist_XY(const GCodeReader &reader) const {
-            float x = this->has(X) ? (this->x() - reader.x()) : 0;
-            float y = this->has(Y) ? (this->y() - reader.y()) : 0;
+            float x = this->dist_X(reader);
+            float y = this->dist_Y(reader);
             return sqrt(x*x + y*y);
         }
         bool cmd_is(const char *cmd_test)          const { return cmd_is(m_raw, cmd_test); }
@@ -67,15 +74,15 @@ public:
         bool  has_p() const { return this->has(P); }
 
         bool  has_unknown_axis() const { return this->has(UNKNOWN_AXIS); }
-        float x() const { return m_axis[X]; }
-        float y() const { return m_axis[Y]; }
-        float z() const { return m_axis[Z]; }
-        float e() const { return m_axis[E]; }
-        float f() const { return m_axis[F]; }
+        float x() const { return float(m_axis[X]); }
+        float y() const { return float(m_axis[Y]); }
+        float z() const { return float(m_axis[Z]); }
+        float e() const { return float(m_axis[E]); }
+        float f() const { return float(m_axis[F]); }
         // BBS: add I J P axis
-        float i() const { return m_axis[I]; }
-        float j() const { return m_axis[J]; }
-        float p() const { return m_axis[P]; }
+        float i() const { return float(m_axis[I]); }
+        float j() const { return float(m_axis[J]); }
+        float p() const { return float(m_axis[P]); }
 
         static bool cmd_is(const std::string &gcode_line, const char *cmd_test) {
             const char *cmd = GCodeReader::skip_whitespaces(gcode_line.c_str());
@@ -95,7 +102,7 @@ public:
         }
     private:
         std::string      m_raw;
-        float            m_axis[NUM_AXES];
+        double           m_axis[NUM_AXES];
         uint32_t         m_mask;
         friend class GCodeReader;
     };
@@ -104,10 +111,10 @@ public:
     typedef std::function<void(GCodeReader&, const char*, const char*)> raw_line_callback_t;
     
     GCodeReader() : m_verbose(false) { this->reset(); }
-    void reset() { memset(m_position, 0, sizeof(m_position)); }
+    void reset() { memset(m_position, 0, sizeof(m_position)); m_relative_xyz = false; }
     void apply_config(const GCodeConfig &config);
     void apply_config(const DynamicPrintConfig &config);
-    const GCodeConfig& config() { return m_config; };
+    const GCodeConfig& config() { return m_config ? *m_config : default_config(); };
 
     template<typename Callback>
     void parse_buffer(const std::string &buffer, Callback callback)
@@ -150,6 +157,10 @@ public:
     // To be called by the callback to stop parsing.
     void quit_parsing() { m_parsing = false; }
 
+    // True after G91, until G90.
+    bool   relative_xyz() const { return m_relative_xyz; }
+    // For a caller that knows the positioning mode where a macro it can't see changed it.
+    void   set_relative_xyz(bool relative) { m_relative_xyz = relative; }
     float& x()       { return m_position[X]; }
     float  x() const { return m_position[X]; }
     float& y()       { return m_position[Y]; }
@@ -168,7 +179,7 @@ public:
 
     GCodeConfig get_config() const
     { 
-        return m_config;
+        return m_config ? *m_config : default_config();
     }
 
 private:
@@ -195,9 +206,13 @@ private:
         return c;
     }
     static const char*  axis_pos(const char *raw_str, char axis);
+    static const GCodeConfig& default_config();
 
-    GCodeConfig m_config;
+    // Set by apply_config() and shared by copies, so a reader without a config builds none.
+    std::shared_ptr<const GCodeConfig> m_config;
+    bool        m_use_relative_e_distances{ default_config().use_relative_e_distances.value };
     float       m_position[NUM_AXES];
+    bool        m_relative_xyz{ false };
     bool        m_verbose;
     // To be set by the callback to stop parsing.
     bool        m_parsing{ false };

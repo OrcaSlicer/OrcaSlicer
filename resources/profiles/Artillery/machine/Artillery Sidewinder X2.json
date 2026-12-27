@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Artillery Sidewinder X2",
-	"model_id": "Artillery-Sidewinder-X2",
+	"model_id": "artillery-artillery-sidewinder-x2",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Artillery",

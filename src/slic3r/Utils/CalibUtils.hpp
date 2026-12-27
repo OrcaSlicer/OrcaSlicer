@@ -3,6 +3,12 @@
 #include "../GUI/DeviceManager.hpp"
 #include "../GUI/Jobs/PrintJob.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include <map>
+#include <string>
+#include <memory>
+#include <wx/string.h>
+#include <vector>
 
 namespace Slic3r {
 
@@ -40,6 +46,9 @@ public:
     CalibUtils(){};
     static std::unique_ptr<Worker> print_worker;
 
+    // The progress indicator's controls must still be alive when this runs.
+    static void stop_print_worker();
+
     static CalibMode get_calib_mode_by_name(const std::string name, int &cali_stage);
 
     static void calib_PA(const X1CCalibInfos& calib_infos, int mode, wxString& error_message);
@@ -64,6 +73,9 @@ public:
     static void set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &calib_info, DynamicPrintConfig &full_config, Model &model);
 
     static bool calib_generic_auto_pa_cali(const std::vector<CalibInfo> &calib_info, wxString & error_message);
+
+    // printer slots keyed by tray id (DevFilaSystem::GetTrayIdByAmsSlotId), as Bambu Studio CalibUtils
+    static std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     static bool calib_generic_PA(const CalibInfo &calib_info, wxString &error_message);
     static void calib_temptue(const CalibInfo &calib_info, wxString &error_message);
     static void calib_max_vol_speed(const CalibInfo &calib_info, wxString &error_message);
@@ -96,7 +108,7 @@ extern void get_default_k_n_value(const std::string &filament_id, float &k, floa
 extern wxString get_nozzle_volume_type_name(NozzleVolumeType type);
 
 extern void update_speed_parameter(const std::string &key);
-extern std::vector<double> generate_max_speed_parameter_value(const std::string &key, bool linear, int pass);
+extern std::vector<double> generate_max_speed_parameter_value(const std::string &key, float line_width, float layer_height, bool linear, int pass);
 
 }
 }

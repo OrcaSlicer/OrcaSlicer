@@ -2,7 +2,19 @@
 #include "wx/artprov.h"
 #include "wx/aui/framemanager.h"
 #include "wx/display.h"
+#include <wx/gdicmn.h>
+#include <wx/event.h>
+#include <wx/dcbuffer.h>
+#include <wx/dc.h>
+#include <wx/aui/auibar.h>
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <wx/settings.h>
+#include "slic3r/GUI/Widgets/Label.hpp"
+#include <wx/image.h>
+#include <wx/string.h>
+#include <cstddef>
 #include <wx/utils.h>
+#include <wx/window.h>
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include "GUI.hpp"
@@ -12,10 +24,15 @@
 #include "wxExtensions.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
+#include "SyntheticInput.hpp"
+#ifdef SLIC3R_CAD
+#include "CAD/DesignPanel.hpp"
+#endif
 #include "WebViewDialog.hpp"
 #include "PartPlate.hpp"
 
 #include <boost/log/trivial.hpp>
+#include "libslic3r/AppConfig.hpp"
 
 #ifdef __WXGTK__
 #include <gtk/gtk.h>
@@ -25,6 +42,7 @@
 #define TOPBAR_TITLE_WIDTH  300
 
 using namespace Slic3r;
+using namespace Slic3r::GUI;
 
 enum CUSTOM_ID
 {
@@ -34,7 +52,6 @@ enum CUSTOM_ID
     ID_TOP_DROPDOWN_MENU,
     ID_TITLE,
     ID_MODEL_STORE,
-    ID_PUBLISH,
     ID_CALIB,
     ID_TOOL_BAR = 3200,
     ID_AMS_NOTEBOOK,
@@ -47,7 +64,7 @@ CenteredTitle::CenteredTitle(wxWindow* parent)
     Create(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
     Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
         wxBufferedPaintDC dc(this);
-        dc.SetBackground(wxBrush(wxColour(38, 46, 48)));
+        dc.SetBackground(wxBrush(StateColor::darkModeColorFor(wxColour("#3B4446"))));
         dc.Clear();
 
         dc.SetTextForeground(*wxWHITE);
@@ -103,13 +120,9 @@ public:
 
 void BBLTopbarArt::DrawBackground(wxDC& dc, wxWindow* wnd, const wxRect& rect)
 {
-    dc.SetBrush(wxBrush(wxColour(38, 46, 48)));
-    wxRect clipRect = rect;
-    clipRect.y -= 8;
-    clipRect.height += 8;
-    dc.SetClippingRegion(clipRect);
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#3B4446"))));
     dc.DrawRectangle(rect);
-    dc.DestroyClippingRegion();
 }
 
 void BBLTopbarArt::DrawButton(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& item, const wxRect& rect)
@@ -229,10 +242,6 @@ void BBLTopbar::Init(wxFrame* parent)
     art->SetFont(Label::Body_12);
     SetArtProvider(art);
     m_frame = parent;
-    m_skip_popup_file_menu = false;
-    m_skip_popup_dropdown_menu = false;
-    m_skip_popup_calib_menu    = false;
-
     wxInitAllImageHandlers();
 
     bool window_btns_on_left = false;
@@ -327,10 +336,6 @@ void BBLTopbar::Init(wxFrame* parent)
     this->AddSpacer(FromDIP(25));
     //this->AddStretchSpacer(1);
 
-    //m_publish_bitmap = create_scaled_bitmap("topbar_publish", nullptr, TOPBAR_ICON_SIZE);
-    //m_publish_item = this->AddTool(ID_PUBLISH, "", m_publish_bitmap);
-    //m_publish_disable_bitmap = create_scaled_bitmap("topbar_publish_disable", nullptr, TOPBAR_ICON_SIZE);
-    //m_publish_item->SetDisabledBitmap(m_publish_disable_bitmap);
     //this->EnableTool(m_publish_item->GetId(), false);
     //this->AddSpacer(FromDIP(4));
 
@@ -372,7 +377,6 @@ void BBLTopbar::Init(wxFrame* parent)
 
     this->Bind(wxEVT_MOTION, &BBLTopbar::OnMouseMotion, this);
     this->Bind(wxEVT_MOUSE_CAPTURE_LOST, &BBLTopbar::OnMouseCaptureLost, this);
-    this->Bind(wxEVT_MENU_CLOSE, &BBLTopbar::OnMenuClose, this);
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnFileToolItem, this, ID_TOP_FILE_MENU);
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnDropdownToolItem, this, ID_TOP_DROPDOWN_MENU);
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnCalibToolItem, this, ID_CALIB);
@@ -391,7 +395,6 @@ void BBLTopbar::Init(wxFrame* parent)
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnRedo, this, wxID_REDO);
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnUndo, this, wxID_UNDO);
     //this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnModelStoreClicked, this, ID_MODEL_STORE);
-    //this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnPublishClicked, this, ID_PUBLISH);
 }
 
 BBLTopbar::~BBLTopbar()
@@ -408,12 +411,6 @@ void BBLTopbar::OnOpenProject(wxAuiToolBarEvent& event)
     plater->load_project();
 }
 
-//void BBLTopbar::show_publish_button(bool show)
-//{
-//    this->EnableTool(m_publish_item->GetId(), show);
-//    Refresh();
-//}
-
 void BBLTopbar::OnSaveProject(wxAuiToolBarEvent& event)
 {
     MainFrame* main_frame = dynamic_cast<MainFrame*>(m_frame);
@@ -424,6 +421,9 @@ void BBLTopbar::OnSaveProject(wxAuiToolBarEvent& event)
 void BBLTopbar::OnUndo(wxAuiToolBarEvent& event)
 {
     MainFrame* main_frame = dynamic_cast<MainFrame*>(m_frame);
+#ifdef SLIC3R_CAD
+    if (DesignPanel* design = main_frame->shown_design_panel()) { design->menu_undo_redo(false); return; }
+#endif
     Plater* plater = main_frame->plater();
     plater->undo();
 }
@@ -431,6 +431,9 @@ void BBLTopbar::OnUndo(wxAuiToolBarEvent& event)
 void BBLTopbar::OnRedo(wxAuiToolBarEvent& event)
 {
     MainFrame* main_frame = dynamic_cast<MainFrame*>(m_frame);
+#ifdef SLIC3R_CAD
+    if (DesignPanel* design = main_frame->shown_design_panel()) { design->menu_undo_redo(true); return; }
+#endif
     Plater* plater = main_frame->plater();
     plater->redo();
 }
@@ -440,6 +443,13 @@ void BBLTopbar::EnableUndoRedoItems()
     this->EnableTool(m_undo_item->GetId(), true);
     this->EnableTool(m_redo_item->GetId(), true);
     this->EnableTool(m_calib_item->GetId(), true);
+    Refresh();
+}
+
+void BBLTopbar::EnableUndoRedo(bool undo, bool redo)
+{
+    this->EnableTool(m_undo_item->GetId(), undo);
+    this->EnableTool(m_redo_item->GetId(), redo);
     Refresh();
 }
 
@@ -468,22 +478,6 @@ void BBLTopbar::ShowCalibrationButton(bool show)
 void BBLTopbar::OnModelStoreClicked(wxAuiToolBarEvent& event)
 {
     //GUI::wxGetApp().load_url(wxString(wxGetApp().app_config->get_web_host_url() + MODEL_STORE_URL));
-}
-
-void BBLTopbar::OnPublishClicked(wxAuiToolBarEvent& event)
-{
-    if (!wxGetApp().getAgent()) {
-        BOOST_LOG_TRIVIAL(info) << "publish: no agent";
-        return;
-    }
-
-    //no more check
-    //if (GUI::wxGetApp().plater()->model().objects.empty()) return;
-
-#ifdef ENABLE_PUBLISHING
-    wxGetApp().plater()->show_publish_dialog();
-#endif
-    wxGetApp().open_publish_page_dialog();
 }
 
 void BBLTopbar::SetFileMenu(wxMenu* file_menu)
@@ -567,10 +561,6 @@ void BBLTopbar::Rescale() {
     if (m_title_ctrl)
         m_title_ctrl->SetTitle(m_titleText);
 
-    /*item = this->FindTool(ID_PUBLISH);
-    item->SetBitmap(create_scaled_bitmap("topbar_publish", this, TOPBAR_ICON_SIZE));
-    item->SetDisabledBitmap(create_scaled_bitmap("topbar_publish_disable", nullptr, TOPBAR_ICON_SIZE));*/
-
     /*item = this->FindTool(ID_MODEL_STORE);
     item->SetBitmap(create_scaled_bitmap("topbar_store", this, TOPBAR_ICON_SIZE));
     */
@@ -634,7 +624,7 @@ void BBLTopbar::OnMouseLeftDClock(wxMouseEvent& mouse)
     wxAuiToolBarItem* item = this->FindToolByPosition(mouse.GetX(), mouse.GetY());
     // check whether mouse is not on any tool item
     if (item != NULL && item->GetWindow() != m_title_ctrl) {
-        mouse.Skip();
+        ProcessToolClick(mouse);
         return;
     }
 #ifdef __W1XMSW__
@@ -646,57 +636,44 @@ void BBLTopbar::OnMouseLeftDClock(wxMouseEvent& mouse)
     OnFullScreen(evt);
 }
 
+void BBLTopbar::ProcessToolClick(wxMouseEvent& event)
+{
+    wxAuiToolBar::OnLeftDown(event);
+    // wxAuiToolBar clears the pressed state only on mouse up with capture, which it never has here
+    if (!HasCapture())
+        SetPressedItem(nullptr);
+}
+
+void BBLTopbar::PopupToolMenu(int tool_id, wxMenu& menu)
+{
+    SetToolSticky(tool_id, true);
+    popup_menu(*GetParent(), menu, wxPoint(GetToolRect(tool_id).GetLeft(), GetSize().GetHeight() - 2));
+    // make sure the button is "un-stuck"
+    SetToolSticky(tool_id, false);
+
+#ifdef __WXMSW__
+    // drop the click that closed the menu, otherwise clicking the button again reopens it
+    MSG msg;
+    const HWND hwnd = (HWND) GetHandle();
+    if (::PeekMessage(&msg, hwnd, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, PM_NOREMOVE) && msg.message != WM_LBUTTONUP &&
+        GetToolRect(tool_id).Contains((short) LOWORD(msg.lParam), (short) HIWORD(msg.lParam)))
+        ::PeekMessage(&msg, hwnd, msg.message, msg.message, PM_REMOVE);
+#endif
+}
+
 void BBLTopbar::OnFileToolItem(wxAuiToolBarEvent& evt)
 {
-    wxAuiToolBar* tb = static_cast<wxAuiToolBar*>(evt.GetEventObject());
-
-    tb->SetToolSticky(evt.GetId(), true);
-
-    if (!m_skip_popup_file_menu) {
-        auto rec = this->GetToolRect(ID_TOP_FILE_MENU);
-        GetParent()->PopupMenu(m_file_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
-    }
-    else {
-        m_skip_popup_file_menu = false;
-    }
-
-    // make sure the button is "un-stuck"
-    tb->SetToolSticky(evt.GetId(), false);
+    PopupToolMenu(evt.GetId(), *m_file_menu);
 }
 
 void BBLTopbar::OnDropdownToolItem(wxAuiToolBarEvent& evt)
 {
-    wxAuiToolBar* tb = static_cast<wxAuiToolBar*>(evt.GetEventObject());
-
-    tb->SetToolSticky(evt.GetId(), true);
-
-    if (!m_skip_popup_dropdown_menu) {
-        auto rec = this->GetToolRect(ID_TOP_DROPDOWN_MENU);
-        GetParent()->PopupMenu(&m_top_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
-    }
-    else {
-        m_skip_popup_dropdown_menu = false;
-    }
-
-    // make sure the button is "un-stuck"
-    tb->SetToolSticky(evt.GetId(), false);
+    PopupToolMenu(evt.GetId(), m_top_menu);
 }
 
 void BBLTopbar::OnCalibToolItem(wxAuiToolBarEvent &evt)
 {
-    wxAuiToolBar *tb = static_cast<wxAuiToolBar *>(evt.GetEventObject());
-
-    tb->SetToolSticky(evt.GetId(), true);
-
-    if (!m_skip_popup_calib_menu) {
-        auto rec = this->GetToolRect(ID_CALIB);
-        GetParent()->PopupMenu(&m_calib_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
-    } else {
-        m_skip_popup_calib_menu = false;
-    }
-
-    // make sure the button is "un-stuck"
-    tb->SetToolSticky(evt.GetId(), false);
+    PopupToolMenu(evt.GetId(), m_calib_menu);
 }
 
 void BBLTopbar::OnMouseLeftDown(wxMouseEvent& event)
@@ -727,6 +704,10 @@ void BBLTopbar::OnMouseLeftDown(wxMouseEvent& event)
 #else
         CaptureMouse();
 #endif
+    }
+    else {
+        ProcessToolClick(event);
+        return;
     }
 
     event.Skip();
@@ -780,15 +761,11 @@ void BBLTopbar::OnMouseCaptureLost(wxMouseCaptureLostEvent& event)
 {
 }
 
-void BBLTopbar::OnMenuClose(wxMenuEvent& event)
+void BBLTopbar::sys_color_changed()
 {
-    wxAuiToolBarItem* item = this->FindToolByCurrentPosition();
-    if (item == m_file_menu_item) {
-        m_skip_popup_file_menu = true;
-    }
-    else if (item == m_dropdown_menu_item) {
-        m_skip_popup_dropdown_menu = true;
-    }
+    wxSysColourChangedEvent evt;
+    evt.SetEventObject(this);
+    ProcessWindowEvent(evt);
 }
 
 wxAuiToolBarItem* BBLTopbar::FindToolByCurrentPosition()

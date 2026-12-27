@@ -3,12 +3,27 @@
 
 //#ifdef _WIN32
 
+#include <cstddef>
+#include <string>
+#include <vector>
 #include <wx/bookctrl.h>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
+#include <wx/debug.h>
+#include <wx/chartype.h>
+#include <wx/object.h>
 #include <wx/sizer.h>
+#include <wx/string.h>
+#include <wx/window.h>
+#include <wx/withimages.h>
 #include "wxExtensions.hpp"
+#include <wx/defs.h>
+#include <wx/notebook.h>
+
+class wxObject;
+class wxStaticText;
 
 
-class ScalableButton;
 class TabButton;
 
 // custom message the ButtonsListCtrl sends to its parent (Notebook) to notify a selection change:
@@ -91,7 +106,7 @@ public:
 
         this->Bind(wxCUSTOMEVT_TABBOOK_SEL_CHANGED, [this](wxCommandEvent& evt)
         {
-            if (int page_idx = evt.GetId(); page_idx >= 0)
+            if (int page_idx = evt.GetId(); page_idx >= 0 && static_cast<size_t>(page_idx) < GetPageCount())
                 SetSelection(page_idx);
         });
 
@@ -167,10 +182,17 @@ public:
 
     bool RemovePage(size_t n) override
     {
+        if (n >= GetPageCount())
+            return false;
+        if (GetSelection() >= static_cast<int>(n) && n != 0)
+            SetSelection(0);
+        // A button click updates the highlight before its queued selection event.
+        // Restore the actual page selection before the button can be removed.
+        if (GetSelection() != wxNOT_FOUND)
+            GetBtnsListCtrl()->SetSelection(GetSelection());
         if (!wxBookCtrlBase::RemovePage(n))
             return false;
 
-        SetSelection(0);
         return true;
     }
 

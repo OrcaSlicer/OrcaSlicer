@@ -1,6 +1,9 @@
 #pragma once
 #include <admesh/stl.h>
-#include "Point.hpp"
+#include <vector>
+#include <utility>
+#include <cstddef>
+#include "libslic3r/Point.hpp"
 
 namespace Slic3r { namespace tex2color {
 

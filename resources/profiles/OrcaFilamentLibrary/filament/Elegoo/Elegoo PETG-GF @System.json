@@ -1,19 +1,16 @@
 {
 	"type": "filament",
 	"name": "Elegoo PETG-GF @System",
+	"renamed_from": "Elegoo PETG-GF",
 	"inherits": "Elegoo PETG-GF @base",
 	"from": "system",
 	"setting_id": "9NXaejLGh1VFX8bg",
 	"instantiation": "true",
-	"renamed_from": "Elegoo PETG-GF",
 	"pressure_advance": [
 		"0.052"
 	],
 	"enable_pressure_advance": [
 		"1"
-	],
-	"filament_density": [
-		"1.26"
 	],
 	"nozzle_temperature": [
 		"250"

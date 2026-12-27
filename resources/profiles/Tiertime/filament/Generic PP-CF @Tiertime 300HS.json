@@ -1,8 +1,8 @@
 {
 	"type": "filament",
 	"name": "Generic PP-CF @Tiertime 300HS",
-	"inherits": "fdm_filament_pp",
 	"renamed_from": "Tiertime Generic PP-CF@300HS;Tiertime Generic PP-CF300HS",
+	"inherits": "fdm_filament_pp",
 	"from": "system",
 	"setting_id": "u1Sqh9bCLFQvJxoS",
 	"filament_id": "OFXkm8q1",
@@ -24,5 +24,8 @@
 		"Tiertime UP600 HS 0.4 nozzle",
 		"Tiertime UP600 HS 0.6 nozzle",
 		"Tiertime UP600 HS 0.8 nozzle"
+	],
+	"required_nozzle_HRC": [
+		"40"
 	]
 }

@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Troodon 2.0 - Klipper",
-	"model_id": "Troodon2Klipper",
+	"model_id": "vivedino-troodon-2.0-klipper",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Vivedino",

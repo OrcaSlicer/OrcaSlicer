@@ -8,11 +8,28 @@
 #include "../DeviceManager.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/AmsMappingPopup.hpp"
+#include <string>
+#include <wx/anybutton.h>
+#include <wx/colour.h>
+#include <vector>
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include <wx/event.h>
+#include <wx/dc.h>
+#include <wx/checklst.h>
+#include <wx/gdicmn.h>
+#include <wx/panel.h>
+#include <map>
+#include <cstddef>
+#include <wx/dcclient.h>
+#include <utility>
 #include <wx/simplebook.h>
 #include <wx/hyperlink.h>
 #include <wx/animate.h>
 #include <wx/dynarray.h>
 #include <optional>
+#include <wx/string.h>
+#include <wx/timer.h>
+#include <wx/sizer.h>
 
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h" // Orca: DevFilaSwitch::SwitchPos for inlet-aware AMS placement
 
@@ -42,8 +59,13 @@ enum AMSModel {
     GENERIC_AMS         = 1,
     AMS_LITE            = 2,    //ams-lite
     N3F_AMS             = 3,
-    N3S_AMS             = 4     //n3s  single_ams
+    N3S_AMS             = 4,    //n3s  single_ams
+    ZMULTI_A_AMS        = 6,    //rack AMS-3H (H3C), mirrors DevAmsType::ZMULTI_A
+    ZMULTI_B_AMS        = 7     //rack AMS-3P, mirrors DevAmsType::ZMULTI_B
 };
+
+// Orca: rack AMS (H3C AMS-3H / AMS-3P), 9 slots drawn in two staggered rows
+inline bool is_rack_ams_model(AMSModel model) { return model == ZMULTI_A_AMS || model == ZMULTI_B_AMS; }
 
 enum AMSModelOriginType {
     GENERIC_EXT,
@@ -190,6 +212,7 @@ struct Caninfo
     float           k = 0.0f;
     float           n = 0.0f;
     std::vector<wxColour> material_cols;
+    bool            can_refresh = true; // Orca: the printer can re-read this slot on request
 
 public:
     bool operator==(const Caninfo& other) const
@@ -204,7 +227,8 @@ public:
             filament_id == other.filament_id &&
             k == other.k &&
             n == other.n &&
-            material_cols == other.material_cols)
+            material_cols == other.material_cols &&
+            can_refresh == other.can_refresh)
         {
             return true;
         }
@@ -356,8 +380,6 @@ protected:
     wxString         m_refresh_id;
     wxBoxSizer *     m_size_body;
     virtual void     DoSetSize(int x, int y, int width, int height, int sizeFlags = wxSIZE_AUTO);
-
-    bool m_disable_mode{ false };
 };
 
 /*************************************************
@@ -376,10 +398,10 @@ public:
     bool            m_show_state = {false};
     wxColour        m_colour;
     ScalableBitmap  m_ams_extruder;
-    string m_file_name;
+    std::string m_file_name;
     bool            m_ams_loading{ false };
     void            doRender(wxDC &dc);
-    AMSextruderImage(wxWindow *parent, wxWindowID id, string file_name, const wxSize& size, const wxPoint &pos = wxDefaultPosition);
+    AMSextruderImage(wxWindow *parent, wxWindowID id, std::string file_name, const wxSize& size, const wxPoint &pos = wxDefaultPosition);
     ~AMSextruderImage();
 };
 
@@ -427,10 +449,10 @@ public:
     bool            m_show_state = {false};
     wxColour        m_colour;
     ScalableBitmap  m_switcher;
-    string m_file_name;
+    std::string m_file_name;
     // bool            m_ams_loading{ false };
     void            doRender(wxDC &dc);
-    SwitcherImage(wxWindow *parent, wxWindowID id, string file_name, const wxSize& size, const wxPoint &pos = wxDefaultPosition);
+    SwitcherImage(wxWindow *parent, wxWindowID id, std::string file_name, const wxSize& size, const wxPoint &pos = wxDefaultPosition);
     ~SwitcherImage();
 };
 
@@ -439,7 +461,7 @@ class AMSextruder : public wxWindow
 {
 private:
     int    m_nozzle_num = -1;
-    string m_series_name;
+    std::string m_series_name;
 
 public:
     void TurnOn(wxColour col);
@@ -449,7 +471,7 @@ public:
     void msw_rescale();
     void has_ams(bool hams) {m_has_vams = hams; Refresh();};
     void no_ams_mode(bool mode) {m_none_ams_mode = mode; Refresh();};
-    bool updateNozzleNum(int nozzle_num, const std::string& series_name = string());
+    bool updateNozzleNum(int nozzle_num, const std::string& series_name = std::string());
 
     bool            m_none_ams_mode{true};
     bool            m_has_vams{false};
@@ -488,7 +510,6 @@ public:
     std::string  m_slot_id;
 
     int          m_can_index = 0;
-    bool         transparent_changed = { false };
     AMSModel     m_ams_model;
     AMSModelOriginType m_ext_type = { AMSModelOriginType::GENERIC_EXT };
 
@@ -516,9 +537,6 @@ protected:
     ScalableBitmap  m_bitmap_editable_light;
     ScalableBitmap  m_bitmap_readonly;
     ScalableBitmap  m_bitmap_readonly_light;
-    ScalableBitmap  m_bitmap_transparent;
-    ScalableBitmap  m_bitmap_transparent_def;
-    ScalableBitmap  m_bitmap_transparent_lite;
 
     ScalableBitmap  m_bitmap_extra_tray_left;
     ScalableBitmap  m_bitmap_extra_tray_right;
@@ -738,6 +756,7 @@ protected:
     void         paintEvent(wxPaintEvent &evt);
     void         render(wxDC &dc);
     void         doRender(wxDC &dc);
+    void         renderMultiRowGrid(wxDC &dc, const wxSize &size); // rack AMS (ZMULTI) preview
 };
 
 

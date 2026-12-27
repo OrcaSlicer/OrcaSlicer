@@ -1,14 +1,29 @@
 #include "../ClipperUtils.hpp"
 #include "../ExPolygon.hpp"
-#include "../Surface.hpp"
-#include "../VariableWidth.hpp"
-#include "Arachne/WallToolPaths.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polyline.hpp"
+#include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
+#include "libslic3r/libslic3r.h"
+#include "libslic3r/Fill/FillBase.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/BoundingBox.hpp"
 
+#include "FillConcentric.hpp"
 #include "FillSpiralInset.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <functional>
+#include <limits>
+#include <math.h>
+#include <utility>
+#include <vector>
+#include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/Line.hpp"
 
 namespace Slic3r {
 
@@ -193,6 +208,9 @@ static std::vector<PathType> generate_spiral_insets(const FillParams&           
     std::vector<PathType> output;
     PathType              spiral;
     Point                 current_pos(0, 0);
+    const BridgeLoopStart start_index(original_expoly, params, distance);
+    // Orca: the corner a spiral starts at, moved to where a bridge is held.
+    auto start_corner = [&start_index](const Polygon &outline) { return start_index(outline.points, outline.points[find_spiral_start_corner(outline)]); };
     // Index into loops of the innermost loop appended to the spiral currently being built.
     int innermost_loop = -1;
 
@@ -249,7 +267,7 @@ static std::vector<PathType> generate_spiral_insets(const FillParams&           
 
         // The loop is opened into a path with the split point repeated at both ends, so a usable one
         // has at least 3 points. Both kinds of loop share the outline's indices, hence its start point.
-        PathType loop_path = open_loop(*loops[i], spiral.empty() ? find_spiral_start_corner(outline) :
+        PathType loop_path = open_loop(*loops[i], spiral.empty() ? start_corner(outline) :
                                                                   current_pos.nearest_point_index(outline.points));
         if (loop_path.size() < 3)
             continue;
@@ -262,7 +280,7 @@ static std::vector<PathType> generate_spiral_insets(const FillParams&           
         const bool same_island = innermost_loop >= 0 && loop_outlines[innermost_loop].contains(loop_path.points.front());
         if (!spiral.empty() && (!same_island || !reachable(spiral.last_point(), loop_path.points.front()))) {
             flush_spiral();
-            loop_path = open_loop(*loops[i], find_spiral_start_corner(outline));
+            loop_path = open_loop(*loops[i], start_corner(outline));
             if (loop_path.size() < 3)
                 continue;
         }
@@ -308,9 +326,16 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
         this->spacing = unscale<double>(distance);
     }
 
-    Polygons loops = to_polygons(expolygon);
+    // Orca: a copy, as the chaining below still tests its runs across against the surface.
+    ExPolygons last{expolygon};
+    // Orca: the loops of both edges of a sparse ring meet evenly, not two crowded together in the middle.
+    if (params.density <= 0.9999f && !expolygon.holes.empty()) {
+        last     = concentric_outline(last, min_spacing);
+        distance = concentric_spacing(last, distance);
+    }
 
-    ExPolygons last{std::move(expolygon)};
+    Polygons loops = to_polygons(last);
+
     while (!last.empty()) {
         last = offset2_ex(last, -(distance + min_spacing / 2), +min_spacing / 2);
         append(loops, to_polygons(last));
@@ -338,8 +363,10 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     assert(params.use_arachne);
     assert(this->print_config != nullptr && this->print_object_config != nullptr);
 
-    // Only a solid surface is worth the variable width walls; a sparse one falls back to plain loops.
-    if (params.density <= 0.9999f || params.dont_adjust) {
+    // Only a solid surface is worth the variable width walls; a sparse one falls back to plain loops. A bridge gets them at
+    // any density, as gaps between its loops would be holes in it.
+    const bool bridge = is_bridge(params.extrusion_role);
+    if (!bridge && (params.density <= 0.9999f || params.dont_adjust)) {
         Polylines polylines;
         this->_fill_surface_single(params, thickness_layers, direction, expolygon, polylines);
         append(thick_polylines_out, to_thick_polylines(std::move(polylines), scaled<coord_t>(this->spacing)));
@@ -347,23 +374,9 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     }
 
     // no rotation is supported for this infill pattern
-    Point   bbox_size   = expolygon.contour.bounding_box().size();
     coord_t min_spacing = scaled<coord_t>(this->spacing);
-
-    coord_t  loops_count = std::max(bbox_size.x(), bbox_size.y()) / min_spacing + 1;
-    Polygons polygons    = offset(expolygon, float(min_spacing) / 2.f);
-
-    double min_nozzle_diameter = *std::min_element(print_config->nozzle_diameter.values.begin(), print_config->nozzle_diameter.values.end());
-    Arachne::WallToolPathsParams input_params;
-    input_params.min_bead_width                = 0.85 * min_nozzle_diameter;
-    input_params.min_feature_size              = 0.25 * min_nozzle_diameter;
-    input_params.wall_transition_length        = 1.0 * min_nozzle_diameter;
-    input_params.wall_transition_angle         = 10;
-    input_params.wall_transition_filter_deviation = 0.25 * min_nozzle_diameter;
-    input_params.wall_distribution_count       = 1;
-
-    Arachne::WallToolPaths wallToolPaths(polygons, min_spacing, min_spacing, loops_count, 0, params.layer_height, input_params);
-    std::vector<Arachne::VariableWidthLines> walls_by_inset = wallToolPaths.getToolPaths();
+    const double density = bridge ? params.density : 1.;
+    std::vector<Arachne::VariableWidthLines> walls_by_inset = concentric_walls(expolygon, min_spacing, *this->print_config, params.layer_height, density);
 
     // Open walls are the thin features Arachne fits between the closed ones. They cannot join a
     // spiral, so they go out as they are; leaving them behind is what would put the gaps back.
@@ -416,11 +429,65 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
         if (parent[i] < 0)
             descend(int(i));
 
-    ThickPolylines spiral_result =
-        generate_spiral_insets<Arachne::ExtrusionLine, ThickPolyline>(params, ordered, outlines, min_spacing, expolygon);
+    ThickPolylines spirals =
+        generate_spiral_insets<Arachne::ExtrusionLine, ThickPolyline>(params, ordered, outlines, coord_t(min_spacing / density), expolygon);
+    if (spirals.empty()) {
+        append(thick_polylines_out, std::move(open_walls));
+        return;
+    }
 
-    append(thick_polylines_out, std::move(spiral_result));
-    append(thick_polylines_out, std::move(open_walls));
+    // The open walls lie mostly down the middle of an island, so each one prints at the centre end
+    // of the nearest spiral, before an outward spiral and after an inward one, rather than after
+    // every spiral, which brought the nozzle back across the surface for them.
+    const bool outward = params.fill_order != SurfaceFillOrder::Inward;
+    auto centre = [outward](const ThickPolyline& spiral) { return outward ? spiral.first_point() : spiral.last_point(); };
+    auto dist2  = [](const Point& a, const Point& b) { return (a - b).cast<double>().squaredNorm(); };
+    std::vector<ThickPolylines> beside(spirals.size());
+    for (ThickPolyline& wall : open_walls) {
+        size_t nearest = 0;
+        double best    = std::numeric_limits<double>::max();
+        for (size_t k = 0; k < spirals.size(); ++k) {
+            const Point c = centre(spirals[k]);
+            if (const double d = std::min(dist2(wall.first_point(), c), dist2(wall.last_point(), c)); d < best) {
+                best    = d;
+                nearest = k;
+            }
+        }
+        beside[nearest].emplace_back(std::move(wall));
+    }
+
+    for (size_t k = 0; k < spirals.size(); ++k) {
+        // Chain the walls away from the centre end, nearest end first.
+        ThickPolylines& walls = beside[k];
+        Point           pos   = centre(spirals[k]);
+        for (size_t i = 0; i < walls.size(); ++i) {
+            size_t next = i;
+            bool   flip = false;
+            double best = std::numeric_limits<double>::max();
+            for (size_t j = i; j < walls.size(); ++j)
+                for (const bool f : {false, true})
+                    if (const double d = dist2(f ? walls[j].last_point() : walls[j].first_point(), pos); d < best) {
+                        best = d;
+                        next = j;
+                        flip = f;
+                    }
+            std::swap(walls[i], walls[next]);
+            if (flip)
+                walls[i].reverse();
+            pos = walls[i].last_point();
+        }
+        if (outward) {
+            // Printed backwards, the chain ends at the centre, where the spiral starts.
+            std::reverse(walls.begin(), walls.end());
+            for (ThickPolyline& wall : walls)
+                wall.reverse();
+            append(thick_polylines_out, std::move(walls));
+            thick_polylines_out.emplace_back(std::move(spirals[k]));
+        } else {
+            thick_polylines_out.emplace_back(std::move(spirals[k]));
+            append(thick_polylines_out, std::move(walls));
+        }
+    }
 }
 
 } // namespace Slic3r

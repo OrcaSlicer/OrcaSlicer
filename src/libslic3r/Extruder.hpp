@@ -2,7 +2,7 @@
 #define slic3r_Extruder_hpp_
 
 #include "libslic3r.h"
-#include "Point.hpp"
+#include <vector>
 
 namespace Slic3r {
 
@@ -25,6 +25,7 @@ public:
         }
         m_restart_extra = 0;
         m_absolute_E    = 0;
+        m_E_rounding_carry = 0;
     }
 
     unsigned int id() const { return m_id; }
@@ -41,6 +42,9 @@ public:
     double retract(double length, double restart_extra);
     double unretract();
     double E() const { return m_share_extruder ? m_share_E[extruder_id()] : m_E; }
+    // E() plus extra, as written to the G-code for the current move. high_precision is the precision of that move,
+    // see GCodeWriter::high_precision().
+    double E_to_emit(bool high_precision, double extra = 0.);
     void   reset_E() { m_E = 0.; m_share_E[extruder_id()] = 0.; }
     // e_per_mm is extrusion_per_mm = geometric volume * (filament flow ratio / cross-sectional area)  [Doesn't account for print_flow_ratio, or modifiers like bridge flow ratio etc.]
     double e_per_mm(double mm3_per_mm) const { return mm3_per_mm * m_e_per_mm3; }
@@ -61,7 +65,11 @@ public:
     // Share-aware retracted-length readers (for extruders shared between filaments), consumed by GCodeWriter::get_extruder_retracted_length.
     bool   is_share_extruder() const { return m_share_extruder; }
     double get_single_retracted_length() const { return m_retracted; }
-    double get_share_retracted_length() const { return m_share_retracted[extruder_id()]; }
+    double get_share_retracted_length() const { return share_retracted(retracted_slot_id()); }
+    // Slot holding this filament's shared retraction state: its hotend on handle_hotend_as_extruder
+    // machines (H3C), otherwise its extruder.
+    unsigned int retracted_slot_id() const;
+    static double &share_retracted(unsigned int slot);
     // Setters for the PlaceholderParser.
     // Set current extruder position. Only applicable with absolute extruder addressing.
     void   set_position(double e) { m_E = e; }
@@ -105,6 +113,8 @@ private:
     double       m_retracted;
     // When retracted, this value stores the extra amount of priming on deretraction.
     double       m_restart_extra;
+    // Rounding error of the relative E written so far, carried into the next move by E_to_emit().
+    double       m_E_rounding_carry{ 0. };
     double       m_e_per_mm3;
 
     // BBS.

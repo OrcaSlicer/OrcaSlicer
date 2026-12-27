@@ -42,6 +42,7 @@ call :add_arg build_deps bool d deps "Download and build the dependencies, neede
 call :add_arg build_slicer bool s slicer "Build OrcaSlicer"
 call :add_arg build_tests bool "" tests "Build the unit tests"
 call :add_arg run_tests bool "" run-tests "Build the unit tests and run them"
+call :add_arg make_installer bool "" installer "Build OrcaSlicer and package it into an NSIS installer"
 call :add_arg pack_deps bool p pack "Bundle the built dependencies into a zip file"
 call :add_arg install_deps bool u install-deps "Install or update CMake, Perl and Git with WinGet"
 call :add_arg install_vs string "" install-vs "Also install Visual Studio: buildtools or ide"
@@ -52,7 +53,7 @@ call :add_section "Build configuration"
 call :add_arg config string "" config "release, debug, relwithdebinfo or minsizerel (default: release)"
 call :add_arg target_arch string "" arch "x64 or arm64 (default: the host architecture)"
 call :add_arg slicer_asan bool a asan "Build the slicer with ASAN enabled"
-call :add_arg no_pch bool "" no-pch "Build without the precompiled header, implied by --cache"
+call :add_arg no_pch bool "" no-pch "Build without the precompiled header, implied by -l and --cache"
 
 call :add_section "Toolchain"
 call :add_arg use_clang_cl bool l clang-cl "Use clang-cl as the compiler"
@@ -185,6 +186,9 @@ if "%build_deps%%build_slicer%%pack_deps%%install_deps%%install_vs%" == "" (
     if "%run_tests%" == "ON" set "build_slicer=ON"
 )
 
+REM The installer packages the slicer build, so it always needs one.
+if "%make_installer%" == "ON" set "build_slicer=ON"
+
 REM Options like --config or -j only shape a build. Without one of the actions
 REM there is nothing for them to shape, so say so rather than resolving a whole
 REM build and reporting it took no time. The block above may have added one.
@@ -222,6 +226,38 @@ if "%build_slicer%" == "ON" if "%install_slicer%" == "ON" if not "%slicer_target
     echo --install needs the executable, but --slicer-target names "%slicer_target%".
     exit /b 1
 )
+REM The installer packs the same installed tree, so it has the same need.
+if "%make_installer%" == "ON" if not "%slicer_target%" == "" if /I not "%slicer_target%" == "OrcaSlicer" (
+    echo --installer needs the executable, but --slicer-target names "%slicer_target%".
+    exit /b 1
+)
+
+REM makensis builds the installer, and NSIS installs itself wherever the user
+REM pointed it without adding itself to PATH, so the registry value the NSIS
+REM installer writes is looked in as well as PATH. This happens before the
+REM build rather than after it. The value is read past its REG_SZ marker
+REM because the name column is localised and may hold spaces.
+if not "%make_installer%" == "ON" goto :nsis_ready
+if "%dry_run%" == "ON" (
+    REM Nothing runs under a dry run, so only name what would have been used.
+    set "nsis_exe=makensis"
+    goto :nsis_ready
+)
+set "nsis_exe="
+where makensis >nul 2>nul && set "nsis_exe=makensis"
+if defined nsis_exe goto :nsis_ready
+for %%v in (32 64) do (
+    for /f "delims=" %%l in ('reg query "HKLM\SOFTWARE\NSIS" /ve /reg:%%v 2^>nul ^| findstr REG_SZ') do (
+        set "nsis_line=%%l"
+        set "nsis_line=!nsis_line:*REG_SZ=!"
+        for /f "tokens=*" %%d in ("!nsis_line!") do if exist "%%d\makensis.exe" set "nsis_exe=%%d\makensis.exe"
+    )
+)
+if defined nsis_exe goto :nsis_ready
+echo NSIS was not found, and --installer needs it to build the installer.
+echo Install it with "winget install NSIS.NSIS", then run this again.
+exit /b 1
+:nsis_ready
 if not "%vs_version%" == "" if "!vs_gen_%vs_version%!" == "" (
     echo Unknown Visual Studio release "%vs_version%". Known releases: 2019, 2022, 2026.
     exit /b 1
@@ -282,11 +318,7 @@ if "%install_deps%" == "ON" (
         call :note_failed "Visual Studio" !errorlevel!
     )
 
-    REM CMake 4 dropped pre-3.5 policy support and ships incomplete ASM_ARMASM
-    REM linker modules, which breaks Boost.Context on ARM64. CI pins the same way.
-    set "cmake_version_flag="
-    if /I "%arch%" == "ARM64" set "cmake_version_flag=--version 3.31.8"
-    call :print_and_run winget install !winget_args! --id=Kitware.CMake !cmake_version_flag!
+    call :print_and_run winget install !winget_args! --id=Kitware.CMake
     call :note_failed CMake !errorlevel!
     call :print_and_run winget install !winget_args! --id=StrawberryPerl.StrawberryPerl
     call :note_failed Perl !errorlevel!
@@ -363,6 +395,9 @@ if "%use_ninja%" == "ON" if "%use_msbuild%" == "ON" (
     echo --ninja and --msbuild select different generators.
     exit /b 1
 )
+
+REM CMakeLists turns the precompiled header off for clang-cl (llvm/llvm-project#53486).
+if "%use_clang_cl%" == "ON" set "no_pch=ON"
 
 set "generator=!vs_gen_%vs_version%!"
 if "%use_ninja%" == "ON" (
@@ -519,11 +554,26 @@ REM real path rather than one glued onto the repository root.
 for %%p in ("!build_dir!") do set "build_full=%%~fp"
 echo Configuration: %build_type%, %arch%
 if not "%clang_exe%" == "" echo Compiler: %clang_exe%
-if "%no_pch%" == "ON" echo Precompiled header: off
+if "%build_slicer%" == "ON" if "%no_pch%" == "ON" echo Precompiled header: off
 if not "%cache_args%" == "" echo Compiler cache: %cache_exe%
 
 set "SIG_FLAG="
 if defined ORCA_UPDATER_SIG_KEY set "SIG_FLAG=-DORCA_UPDATER_SIG_KEY=%ORCA_UPDATER_SIG_KEY%"
+
+REM The updater's signing values reach configure from the environment anyway,
+REM because version.inc lets each of them override the cache. Naming them here
+REM keeps the cache and the environment at the same value and says which ones a
+REM release build carries. A value with a space in it stays one argument.
+set "PIN_FLAGS="
+if defined ORCA_UPDATER_PUBLISHER set PIN_FLAGS=%PIN_FLAGS% "-DORCA_UPDATER_PUBLISHER=%ORCA_UPDATER_PUBLISHER%"
+if defined ORCA_BUILD_TIMESTAMP set PIN_FLAGS=%PIN_FLAGS% "-DORCA_BUILD_TIMESTAMP=%ORCA_BUILD_TIMESTAMP%"
+
+REM A release build refuses to configure without the pin its platform needs, so
+REM this is what the release workflow sets. A developer build leaves it unset;
+REM only ON or 1 means release, so ORCA_RELEASE_BUILD=OFF stays a developer build.
+set "RELEASE_FLAG="
+if /I "%ORCA_RELEASE_BUILD%" == "ON" set "RELEASE_FLAG=-DORCA_RELEASE_BUILD=ON"
+if "%ORCA_RELEASE_BUILD%" == "1" set "RELEASE_FLAG=-DORCA_RELEASE_BUILD=ON"
 
 set "TESTS_FLAG=-DBUILD_TESTS=OFF"
 if "%build_tests%" == "ON" set "TESTS_FLAG=-DBUILD_TESTS=ON"
@@ -692,8 +742,8 @@ if "%build_slicer%" == "ON" (
         set "slicer_args=!slicer_args! -DSLIC3R_ASAN=ON"
     )
 
-    REM A later -DSLIC3R_PCH=ON in ORCA_SLICER_CMAKE_ARGS still wins, because
-    REM CMake takes the last definition on the command line.
+    REM Under cl, a later -DSLIC3R_PCH=ON in ORCA_SLICER_CMAKE_ARGS still wins,
+    REM because CMake takes the last definition on the command line.
     if "%no_pch%" == "ON" (
         set "slicer_args=!slicer_args! -DSLIC3R_PCH=OFF"
     )
@@ -717,7 +767,7 @@ if "%build_slicer%" == "ON" (
     )
 
     if not "%no_configure%" == "ON" (
-        call :print_and_run cmake -B "%build_dir%" -G "%generator%" %gen_args% -DORCA_TOOLS=ON %SIG_FLAG% %TESTS_FLAG% %DEP_TREE_FLAG% -DCMAKE_BUILD_TYPE=%build_type% !slicer_args! %ORCA_SLICER_CMAKE_ARGS%
+        call :print_and_run cmake -B "%build_dir%" -G "%generator%" %gen_args% -DORCA_TOOLS=ON %SIG_FLAG% %PIN_FLAGS% %RELEASE_FLAG% %TESTS_FLAG% %DEP_TREE_FLAG% -DCMAKE_BUILD_TYPE=%build_type% !slicer_args! %ORCA_SLICER_CMAKE_ARGS%
         %error_check%
     )
 
@@ -736,6 +786,58 @@ if "%build_slicer%" == "ON" (
 
     if "%install_slicer%" == "ON" (
         call :print_and_run cmake --build "%build_dir%" --target install --config %build_type%
+        %error_check%
+    )
+
+    REM makensis packages the tree "cmake --install" stages, so --install is not
+    REM needed. The stage is rebuilt from scratch: makensis packs every file it
+    REM finds there, so a leftover from an older build would ship.
+    if "%make_installer%" == "ON" (
+        for %%p in ("%build_dir%") do set "build_full=%%~fp"
+        set "installer_stage=!build_full!\installer-stage"
+        if exist "!installer_stage!" (
+            call :print_and_run rmdir /S /Q "!installer_stage!"
+            %error_check%
+        )
+        call :print_and_run cmake --install "%build_dir%" --prefix "!installer_stage!" --config %build_type%
+        %error_check%
+
+        REM The install tree only carries the helper when the tree was configured
+        REM with this feature; --no-configure against an older build dir would
+        REM otherwise produce an installer whose in-app updates never work.
+        if not exist "!installer_stage!\updater\OrcaSlicerUpdater.exe" (
+            set "die_reason=The installer stage has no updater helper; reconfigure the tree."
+            set rc=1
+            goto :die
+        )
+
+        REM version.inc is the only place the version lives.
+        set "orca_version="
+        for /f "tokens=3 delims=() " %%v in ('findstr /c:"SoftFever_VERSION " "%WP%\version.inc"') do set "orca_version=%%~v"
+        if not defined orca_version (
+            set "die_reason=Could not read SoftFever_VERSION from version.inc."
+            set rc=1
+            goto :die
+        )
+        set "installer_arch=_x64"
+        if /I "%arch%" == "ARM64" set "installer_arch=_arm64"
+        set "installer_name=OrcaSlicer_Windows_Installer_V!orca_version!!installer_arch!.exe"
+        set "installer_out=!build_full!\!installer_name!"
+
+        REM Release builds sign the payload, the uninstaller and the installer;
+        REM scripts\sign_windows.ps1 says which variables carry what. Without
+        REM them makensis builds an unsigned installer.
+        set "sign_arg="
+        if defined ORCA_SIGN_CERTFILE if defined ORCA_SIGN_KMS_KEY if defined ORCA_SIGN_JSIGN (
+            set "sign_shell=powershell"
+            where pwsh >nul 2>nul && set "sign_shell=pwsh"
+            REM The script path may contain spaces, so it stays its own quoted
+            REM token and the .nsi builds the command; one command string here
+            REM would be cut at the first space in the path.
+            set sign_arg="-DORCA_SIGN_SHELL=!sign_shell!" "-DORCA_SIGN_SCRIPT=%WP%\scripts\sign_windows.ps1"
+        )
+
+        call :print_and_run "!nsis_exe!" /V3 "-DSTAGE=!installer_stage!" "-DOUTFILE=!installer_out!" "-DAPP_VERSION=!orca_version!" !sign_arg! "%WP%\packaging\windows\orca-slicer.nsi"
         %error_check%
     )
 )
@@ -824,6 +926,14 @@ REM worked out the same way in either run.
     if "%build_slicer%" == "ON" if not "%linked%" == "ON" echo   Target        %slicer_target%
     if "%build_slicer%" == "ON" if not "%using_ninja%" == "ON" echo   Solution      %build_full%\!solution!
     if "%pack_deps%" == "ON" if defined bundle echo   Bundle        !bundle!
+    if "%make_installer%" == "ON" (
+        REM The installer block above names the file it built.
+        if defined installer_name (
+            echo   Installer     !build_full!\!installer_name!
+        ) else (
+            echo   Installer     !build_full!\OrcaSlicer_Windows_Installer_*.exe
+        )
+    )
 
     echo.
     echo Next
@@ -938,6 +1048,9 @@ REM get_str_len <string> -> length in %ret%
     echo    ORCA_DEPS_CMAKE_ARGS      Extra arguments for the deps configure
     echo    ORCA_SLICER_CMAKE_ARGS    Extra arguments for the slicer configure
     echo    ORCA_UPDATER_SIG_KEY      Update signing key baked into the slicer
+    echo    ORCA_UPDATER_PUBLISHER    Signer the updater requires of a download
+    echo    ORCA_BUILD_TIMESTAMP      Build id, as CI stamps it (not required on Windows)
+    echo    ORCA_RELEASE_BUILD        Set to ON to refuse a build without those pins
     echo    git_commit_hash           Revision to stamp into the build, as CI does
     echo    NINJA_STATUS              Ninja progress format, if you want your own
     echo    debugscript               Set to ON to trace this script

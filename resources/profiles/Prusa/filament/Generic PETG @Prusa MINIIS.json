@@ -1,8 +1,8 @@
 {
 	"type": "filament",
 	"name": "Generic PETG @Prusa MINIIS",
-	"inherits": "Generic PETG @Prusa base",
 	"renamed_from": "Prusa Generic PETG @MINIIS;Prusa Generic PETG MINIIS",
+	"inherits": "Generic PETG @Prusa base",
 	"from": "system",
 	"setting_id": "COQ9qpnYRGAFRBoq",
 	"instantiation": "true",
@@ -45,7 +45,13 @@
 	"hot_plate_temp": [
 		"85"
 	],
+	"textured_plate_temp": [
+		"85"
+	],
 	"hot_plate_temp_initial_layer": [
+		"85"
+	],
+	"textured_plate_temp_initial_layer": [
 		"85"
 	],
 	"filament_max_volumetric_speed": [

@@ -5,10 +5,13 @@
 	"from": "system",
 	"setting_id": "UinlbuXNbad2kN0s",
 	"filament_id": "OFojbdhR",
+	"instantiation": "true",
+	"filament_extruder_variant": [
+		"Direct Drive Standard"
+	],
 	"filament_vendor": [
 		"Flashforge"
 	],
-	"instantiation": "true",
 	"compatible_printers": [
 		"Flashforge Creator 5 0.4 nozzle",
 		"Flashforge Creator 5 0.6 nozzle",
@@ -76,5 +79,8 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"110"
+	],
+	"required_nozzle_HRC": [
+		"40"
 	]
 }

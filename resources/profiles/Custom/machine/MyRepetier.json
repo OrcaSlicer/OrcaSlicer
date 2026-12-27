@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Generic Repetier Printer",
-	"model_id": "my_repetier_01",
+	"model_id": "custom-generic-repetier-printer",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "MyPrinter",

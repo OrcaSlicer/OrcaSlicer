@@ -2,6 +2,15 @@
 #define slic3r_GUI_HintNotification_hpp_
 
 #include "NotificationManager.hpp"
+#include <string>
+#include <cstddef>
+#include <functional>
+#include <boost/filesystem/path.hpp>
+#include <vector>
+#include <wx/event.h>
+
+class wxEvtHandler;
+namespace Slic3r::GUI { class ImGuiWrapper; }
 
 namespace Slic3r {namespace GUI {
 
@@ -28,6 +37,16 @@ enum class HintDataNavigation {
 	Next,
 	Random,
 };
+
+enum TagCheckResult
+{
+	TagCheckAffirmative,
+	TagCheckNegative,
+	TagCheckNotCompatible
+};
+
+// Checks whether `tag` is a known PrintConfig `filament_type` enum value and matches `edited_filament_type`.
+TagCheckResult check_filament_material_tag(const std::string& tag, const std::string& edited_filament_type);
 
 class HintDatabase
 {

@@ -9,6 +9,14 @@
 #include "slic3r/GUI/I18N.hpp"
 
 #include <boost/thread.hpp>
+#include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
+#include <string>
+#include <wx/string.h>
+#include <cstddef>
+#include <vector>
+#include <mutex>
+#include <map>
+#include <utility>
 
 namespace Slic3r::GUI {
 
@@ -94,6 +102,7 @@ private:
     std::vector<std::pair<wxString, wxString>> m_shortcuts_brush;
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_bucket_fill;
+    std::vector<std::pair<wxString, wxString>> m_shortcuts_planar_fill; // ORCA
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_gap_fill;
 };

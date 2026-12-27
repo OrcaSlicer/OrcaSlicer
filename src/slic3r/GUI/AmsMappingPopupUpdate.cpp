@@ -16,11 +16,18 @@
 #include "GUI_App.hpp"
 #include "GUI_Preview.hpp"
 #include "MainFrame.hpp"
-#include "format.hpp"
-#include "Widgets/ProgressDialog.hpp"
-#include "Widgets/RoundedRectangle.hpp"
-#include "Widgets/StaticBox.hpp"
 
+#include <list>
+#include <vector>
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include <boost/log/trivial.hpp>
+#include <cstddef>
+#include <string>
+#include <cstdlib>
+#include <exception>
+#include <map>
+#include "libslic3r/Config.hpp"
+#include <wx/event.h>
 #include <wx/progdlg.h>
 #include <wx/clipbrd.h>
 #include <wx/dcgraph.h>
@@ -28,8 +35,8 @@
 #include <miniz.h>
 #include <algorithm>
 #include <optional>
+#include <wx/wx.h>
 #include "Plater.hpp"
-#include "BitmapCache.hpp"
 
 #include "DeviceCore/DevFilaSystem.h"
 #include "DeviceCore/DevFilaSwitch.h"
@@ -38,6 +45,15 @@
 
 #include "DeviceTab/wgtDeviceNozzleSelect.h"
 #include "DeviceTab/wgtMsgPanel.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
+#include "slic3r/GUI/DeviceCore/DevUtil.h"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ProjectTask.hpp"
+#include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/Widgets/Label.hpp"
+#include "slic3r/GUI/wxExtensions.hpp"
 
 namespace Slic3r::GUI {
 
@@ -210,6 +226,10 @@ static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
         td.id = ams_id * 4 + tray_id;
     } else if (ams_type == DevAmsType::N3S) {
         td.id = ams_id + tray_id;
+    } else if (ams_type == DevAmsType::ZMULTI_A) {
+        td.id = 28 + tray_id; // as Bambu Studio DevAms::GetTrayId
+    } else if (ams_type == DevAmsType::ZMULTI_B) {
+        td.id = 37 + tray_id;
     } else if(ams_type == DevAmsType::EXT_SPOOL){
         td.id = tray_id;
     }
@@ -285,7 +305,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         }
 
         ams_mapping_item_container->Show();
-        add_ams_mapping(tray_datas, obj->GetFilaSystem()->IsDetectRemainEnabled(), ams_mapping_item_container, sizer_mapping_list);
+        add_ams_mapping(tray_datas, obj->GetFilaSystem()->IsDetectRemainEnabled(), ams_mapping_item_container, sizer_mapping_list, obj);
         m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
         m_amsmapping_container_list.push_back(ams_mapping_item_container);
 
@@ -304,8 +324,35 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         }
     }
 
-    for (int i = obj->vt_slot.size() - 1; i >= 0; i--) {
+    // More virtual slots than main/deputy (e.g. H3C 247..255): as Bambu Studio, list them all in one
+    // "External Spools" container when no AMS is in use; otherwise keep showing only main/deputy here.
+    const bool has_extra_vt_slots = obj->vt_slot.size() > 2;
+    bool       vt_slots_listed    = false;
+    if (has_extra_vt_slots && m_amsmapping_container_list.empty()) {
+        auto sizer_mapping_list = new wxBoxSizer(wxHORIZONTAL);
+        auto ams_mapping_item_container = new MappingContainer(m_right_marea_panel, _L("External Spools"), obj->vt_slot.size());
+        ams_mapping_item_container->SetName(m_right_marea_panel->GetName());
+        ams_mapping_item_container->SetSizer(sizer_mapping_list);
+        ams_mapping_item_container->Layout();
+
+        std::vector<TrayData> tray_datas;
+        for (auto& vt_tray : obj->vt_slot) {
+            const auto& td_opt = sGetTrayData(&vt_tray, vt_tray.id, DevAmsType::EXT_SPOOL);
+            if (td_opt.has_value()) { tray_datas.push_back(td_opt.value()); }
+        }
+
+        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
+        m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
+        m_amsmapping_container_list.push_back(ams_mapping_item_container);
+        right_four_slot_containers.push_back(ams_mapping_item_container);
+        vt_slots_listed = true;
+    }
+
+    for (int i = obj->vt_slot.size() - 1; i >= 0 && !vt_slots_listed; i--) {
         DevAmsTray* tray_data = &obj->vt_slot[i];
+        if (!devPrinterUtil::IsVirtualSlot(tray_data->id)) {
+            continue; // extra virtual slots are not main/deputy; Ext-R/Ext-L labels do not apply
+        }
         const auto& td_opt = sGetTrayData(tray_data, tray_data->id, DevAmsType::EXT_SPOOL);
         if (!td_opt.has_value()) {
             continue;
@@ -313,7 +360,8 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
         if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
             auto sizer_mapping_list = new wxBoxSizer(wxHORIZONTAL);
-            const auto& shown_name = td_opt->ams_id == VIRTUAL_TRAY_MAIN_ID ? "Ext-R" : "Ext-L";
+            // TRN Short labels of the external spool of the right and left nozzle
+            const auto& shown_name = td_opt->ams_id == VIRTUAL_TRAY_MAIN_ID ? _L("Ext-R") : _L("Ext-L");
             auto ams_mapping_item_container = new MappingContainer(m_right_marea_panel, shown_name, 1);
             ams_mapping_item_container->SetName(m_right_marea_panel->GetName());
             ams_mapping_item_container->SetSizer(sizer_mapping_list);
@@ -321,17 +369,17 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
             std::vector<TrayData>  tray_datas;
             tray_datas.push_back(td_opt.value());
-            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
             m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
             m_amsmapping_container_list.push_back(ams_mapping_item_container);
             right_one_slot_containers.push_back(ams_mapping_item_container);
         } else {
             if (td_opt->ams_id == VIRTUAL_TRAY_MAIN_ID) {
                 m_right_extra_slot->send_win = send_win;
-                add_ext_ams_mapping(td_opt.value(), m_right_extra_slot);
+                add_ext_ams_mapping(td_opt.value(), m_right_extra_slot, obj);
             } else if (td_opt->ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
                 m_left_extra_slot->send_win = send_win;
-                add_ext_ams_mapping(td_opt.value(), m_left_extra_slot);
+                add_ext_ams_mapping(td_opt.value(), m_left_extra_slot, obj);
             }
         }
     }
@@ -416,7 +464,7 @@ void AmsMapingPopup::update_ams_data_multi_machines()
 
             m_has_unmatch_filament = false;
             ams_mapping_item_container->Show();
-            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, nullptr);
             m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
             m_amsmapping_container_list.push_back(ams_mapping_item_container);
 
@@ -490,7 +538,7 @@ void AmsMapingPopup::update_ams_tips(MachineObject* obj)
         }
 
         if (obj && obj->GetFilaSwitch()->IsInstalled()) {
-            const auto& msg = _L("External spools is not supported since Filament Track Switch has been installed. If you want to use external spool, please uninstall it.");
+            const auto& msg = _L("External spools are not supported since Filament Track Switch has been installed. If you want to use an external spool, please uninstall it.");
             m_ams_tips_msg_panel->AddMessage(msg, "#FF6F00", "");
         }
 
@@ -506,8 +554,9 @@ void AmsMapingPopup::update_rack_select(MachineObject* obj, bool use_dynamic_swi
     m_rack = obj ? obj->GetNozzleSystem()->GetNozzleRack() : nullptr;
 
     bool show_rack_select_area = false;
+    // No hotend picker where the AMS slot already decides the hotend.
     if (!m_mapping_from_multi_machines && !m_use_in_sync_dialog &&
-        obj && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported() &&
+        obj && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported() && !obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack() &&
         print_from_type.has_value() && print_from_type.value() == PrintFromType::FROM_NORMAL) {
         const auto& nozzle_pos_vec = obj->get_nozzle_mapping_result()->GetMappedNozzlePosVecByFilaId(m_current_filament_id);
         m_rack_nozzle_select->UpdatSelectedNozzles(obj->GetNozzleSystem()->GetNozzleRack(), nozzle_pos_vec, use_dynamic_switch, print_from_type);
@@ -557,7 +606,8 @@ void AmsMapingPopup::update_items_check_state(const std::vector<FilamentInfo>& a
 void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
                                      bool remain_detect_flag,
                                      wxWindow* container,
-                                     wxBoxSizer* sizer)
+                                     wxBoxSizer* sizer,
+                                     const MachineObject* obj)
 {
     sizer->Add(0, 0, 0, wxLEFT, FromDIP(6));
 
@@ -572,9 +622,9 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
         // slots Ext-R / Ext-L inline in the two-nozzle left+right views (matches that overload's result).
         if ((m_show_type == ShowType::LEFT_AND_RIGHT || m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC)
             && (tray_data[i].id == VIRTUAL_TRAY_MAIN_ID || tray_data[i].id == VIRTUAL_TRAY_DEPUTY_ID)) {
-            m_mapping_item->set_tray_index(tray_data[i].id == VIRTUAL_TRAY_MAIN_ID ? wxString("Ext-R") : wxString("Ext-L"));
+            m_mapping_item->set_tray_index(tray_data[i].id == VIRTUAL_TRAY_MAIN_ID ? _L("Ext-R") : _L("Ext-L"));
         } else {
-            m_mapping_item->set_tray_index(wxGetApp().transition_tridid(tray_data[i].id));
+            m_mapping_item->set_tray_index(wxGetApp().transition_tridid(tray_data[i].id, obj));
         }
 
         m_mapping_item->SetSize(wxSize(FromDIP(48), FromDIP(60)));
@@ -591,7 +641,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
                     can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id);
                     if (!can_pick_the_item) {
                         item_tooltip_msg = _L(
-                            "External spools is not supported since Filament Track Switch has been installed. If you want to use external spool, please uninstall it.");
+                            "External spools are not supported since Filament Track Switch has been installed. If you want to use an external spool, please uninstall it.");
                     }
                 }
             }
@@ -608,7 +658,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
                         can_pick_the_item = !devPrinterUtil::IsVirtualSlot(m_mapping_item->m_ams_id);
                         if (!can_pick_the_item) {
                             item_tooltip_msg = _L(
-                                "External spools is not supported since Filament Track Switch has been installed. If you want to use external spool, please uninstall it.");
+                                "External spools are not supported since Filament Track Switch has been installed. If you want to use an external spool, please uninstall it.");
                         }
                     } else if (m_show_type != ShowType::RIGHT && m_show_type != ShowType::LEFT_AND_RIGHT) {
                         can_pick_the_item = false;
@@ -658,7 +708,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
     }
 }
 
-void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
+void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item, const MachineObject* obj)
 {
 #ifdef __APPLE__
     m_mapping_item_list.push_back(item);
@@ -702,7 +752,7 @@ void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
         });
     }
 
-    item->set_tray_index("Ext");
+    item->set_tray_index(wxGetApp().transition_tridid(tray_data.id, obj));
 }
 
 } // namespace Slic3r::GUI

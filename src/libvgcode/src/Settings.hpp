@@ -6,7 +6,10 @@
 #define VGCODE_SETTINGS_HPP
 
 #include "../include/Types.hpp"
+#include "Utils.hpp"
 
+#include <array>
+#include <cstddef>
 #include <map>
 
 namespace libvgcode {
@@ -17,6 +20,18 @@ struct Settings
 	  // Visualization parameters
 		//
 		EViewType view_type{ EViewType::FeatureType };
+		// Orca: Default to angles; retain the percentage toggle across view switches and data reloads.
+		bool overhang_percentage{ false };
+		bool overhang_logarithmic{ false };
+		bool hide_overhang_supports{ false };
+
+		bool role_drawn(EGCodeExtrusionRole role) const
+		{
+			if (view_type == EViewType::Overhang && hide_overhang_supports && is_support(role))
+				return false;
+			return extrusion_roles_visibility[std::size_t(role)];
+		}
+
 		ETimeMode time_mode{ ETimeMode::Normal };
 		bool top_layer_only_view_range{ false };
 		// ORCA: when enabled, every layer the layer slider is not scrubbed to is rendered
@@ -24,7 +39,14 @@ struct Settings
 		bool dim_previous_layers{ false };
 		// ORCA: how bright those darkened layers are rendered, 1.0 = unchanged, 0.0 = black
 		float dim_previous_layers_brightness{ 0.4f };
+		// ORCA: when disabled, the filaments are drawn opaque whatever their color's opacity
+		bool translucent_filaments{ true };
 		bool spiral_vase_mode{ false };
+		// what the reduced set holds and whether it is drawn. Ignored on the OpenGL ES path.
+		EReducedDetailMode reduced_detail_mode{ EReducedDetailMode::Off };
+		// whether the shell mode may hide the infill roles: false when the profile leaves them on the surface
+		bool reduced_detail_hide_infill{ true };
+		bool reduced_detail{ false };
 		//
 		// Required update flags
 		//

@@ -1,8 +1,8 @@
 /*******************************************************************************
 * Author    :  Angus Johnson                                                   *
-* Date      :  27 April 2024                                                   *
+* Date      :  5 March 2025                                                    *
 * Website   :  https://www.angusj.com                                          *
-* Copyright :  Angus Johnson 2010-2024                                         *
+* Copyright :  Angus Johnson 2010-2025                                         *
 * Purpose   :  This module provides a simple interface to the Clipper Library  *
 * License   :  https://www.boost.org/LICENSE_1_0.txt                           *
 *******************************************************************************/
@@ -13,15 +13,11 @@
 #include "clipper2/clipper.core.h"
 #include "clipper2/clipper.engine.h"
 #include "clipper2/clipper.offset.h"
-#include "clipper2/clipper.minkowski.h"
 #include "clipper2/clipper.rectclip.h"
+#include "clipper2/clipper.minkowski.h"
 #include <type_traits>
 
-#ifdef USINGZ
-  namespace Clipper2Lib_Z {
-#else
-  namespace Clipper2Lib {
-#endif
+namespace Clipper2Lib {
 
   inline Paths64 BooleanOp(ClipType cliptype, FillRule fillrule,
     const Paths64& subjects, const Paths64& clips)
@@ -137,7 +133,6 @@
     JoinType jt, EndType et, double miter_limit = 2.0,
     double arc_tolerance = 0.0)
   {
-    if (!delta) return paths;
     ClipperOffset clip_offset(miter_limit, arc_tolerance);
     clip_offset.AddPaths(paths, jt, et);
     Paths64 solution;
@@ -151,17 +146,16 @@
   {
     int error_code = 0;
     CheckPrecisionRange(precision, error_code);
-    if (!delta) return paths;
     if (error_code) return PathsD();
     const double scale = std::pow(10, precision);
-    ClipperOffset clip_offset(miter_limit, arc_tolerance);
+    ClipperOffset clip_offset(miter_limit, arc_tolerance * scale);
     clip_offset.AddPaths(ScalePaths<int64_t,double>(paths, scale, error_code), jt, et);
     if (error_code) return PathsD();
     Paths64 solution;
     clip_offset.Execute(delta * scale, solution);
     return ScalePaths<double, int64_t>(solution, 1 / scale, error_code);
   }
-
+  
   template <typename T>
   inline Path<T> TranslatePath(const Path<T>& path, T dx, T dy)
   {
@@ -353,6 +347,29 @@
 #else
         result.emplace_back( an_array[i], an_array[i + 1] );
 #endif
+    }
+
+    inline size_t GetNext(size_t current, size_t high,
+      const std::vector<bool>& flags)
+    {
+      ++current;
+      while (current <= high && flags[current]) ++current;
+      if (current <= high) return current;
+      current = 0;
+      while (flags[current]) ++current;
+      return current;
+    }
+
+    inline size_t GetPrior(size_t current, size_t high,
+      const std::vector<bool>& flags)
+    {
+      if (current == 0) current = high;
+      else --current;
+      while (current > 0 && flags[current]) --current;
+      if (!flags[current]) return current;
+      current = high;
+      while (flags[current]) --current;
+      return current;
     }
 
   } // end details namespace
@@ -594,48 +611,57 @@
   inline Path<T> Ellipse(const Point<T>& center,
     double radiusX, double radiusY = 0, size_t steps = 0)
   {
-    if (radiusX <= 0) return Path<T>();
+    CLIPPER2_NO_FP_CONTRACT
     if (radiusY <= 0) radiusY = radiusX;
+
+    // as with a radius of zero, a radius that isn't finite gives no ellipse
+    if (!(radiusX > 0 && std::isfinite(radiusX) && std::isfinite(radiusY))) return Path<T>();
+
     if (steps <= 2)
-      steps = static_cast<size_t>(PI * sqrt((radiusX + radiusY) / 2));
+    {
+      // a half unit of accuracy needs this many steps, and a circle needing more than an int holds can't be built
+      const double needed = PI * sqrt((radiusX + radiusY) / 2);
+
+      if (!(needed < (std::numeric_limits<int>::max)() + 1.0)) return Path<T>();
+
+      // one step keeps a tiny radius's single point without dividing by zero
+      steps = (std::max)(size_t{ 1 }, static_cast<size_t>(needed));
+    }
 
     double si = std::sin(2 * PI / steps);
     double co = std::cos(2 * PI / steps);
     double dx = co, dy = si;
     Path<T> result;
     result.reserve(steps);
-    result.emplace_back(center.x + radiusX, static_cast<double>(center.y));
+
+    const auto add = [&result](double x, double y)
+    {
+      if constexpr (std::is_integral_v<T>)
+      {
+        // an integral point must fit T, and as for any Path64, lie within the coordinate range
+        constexpr double lo = (std::max)(-0x1p61, (std::numeric_limits<T>::lowest)() - 1.0);
+        constexpr double hi = (std::min)(0x1p61, (std::numeric_limits<T>::max)() + 1.0);
+        const double rx = std::round(x), ry = std::round(y);
+
+        if (!(rx > lo && rx < hi && ry > lo && ry < hi)) return false;
+      }
+
+      result.emplace_back(x, y);
+      return true;
+    };
+
+    if (!add(center.x + radiusX, static_cast<double>(center.y))) return Path<T>();
+
     for (size_t i = 1; i < steps; ++i)
     {
-      result.emplace_back(center.x + radiusX * dx, center.y + radiusY * dy);
+      if (!add(center.x + radiusX * dx, center.y + radiusY * dy)) return Path<T>();
+
       double x = dx * co - dy * si;
       dy = dy * co + dx * si;
       dx = x;
     }
+
     return result;
-  }
-
-  inline size_t GetNext(size_t current, size_t high,
-    const std::vector<bool>& flags)
-  {
-    ++current;
-    while (current <= high && flags[current]) ++current;
-    if (current <= high) return current;
-    current = 0;
-    while (flags[current]) ++current;
-    return current;
-  }
-
-  inline size_t GetPrior(size_t current, size_t high,
-    const std::vector<bool>& flags)
-  {
-    if (current == 0) current = high;
-    else --current;
-    while (current > 0 && flags[current]) --current;
-    if (!flags[current]) return current;
-    current = high;
-    while (flags[current]) --current;
-    return current;
   }
 
   template <typename T>
@@ -669,13 +695,13 @@
         start = curr;
         do
         {
-          curr = GetNext(curr, high, flags);
+          curr = details::GetNext(curr, high, flags);
         } while (curr != start && distSqr[curr] > epsSqr);
         if (curr == start) break;
       }
 
-      prior = GetPrior(curr, high, flags);
-      next = GetNext(curr, high, flags);
+      prior = details::GetPrior(curr, high, flags);
+      next = details::GetNext(curr, high, flags);
       if (next == prior) break;
 
       // flag for removal the smaller of adjacent 'distances'
@@ -684,14 +710,14 @@
         prior2 = prior;
         prior = curr;
         curr = next;
-        next = GetNext(next, high, flags);
+        next = details::GetNext(next, high, flags);
       }
       else
-        prior2 = GetPrior(prior, high, flags);
+        prior2 = details::GetPrior(prior, high, flags);
 
       flags[curr] = true;
       curr = next;
-      next = GetNext(next, high, flags);
+      next = details::GetNext(next, high, flags);
 
       if (isClosedPath || ((curr != high) && (curr != 0)))
         distSqr[curr] = PerpendicDistFromLineSqrd(path[curr], path[prior], path[next]);
@@ -714,6 +740,35 @@
     for (const auto& path : paths)
       result.emplace_back(std::move(SimplifyPath(path, epsilon, isClosedPath)));
     return result;
+  }
+
+ 
+  template <typename T>
+  inline bool Path2ContainsPath1(const Path<T>& path1, const Path<T>& path2)
+  {
+    // precondition: paths must not intersect, except for
+    // transient (and presumed 'micro') path intersections 
+    PointInPolygonResult pip = PointInPolygonResult::IsOn;
+    for (const Point<T>& pt : path1)
+    {
+      switch (PointInPolygon(pt, path2))
+      {
+      case PointInPolygonResult::IsOutside: 
+        if (pip == PointInPolygonResult::IsOutside) return false; 
+        pip = PointInPolygonResult::IsOutside; 
+        break;
+      case PointInPolygonResult::IsInside:
+        if (pip == PointInPolygonResult::IsInside) return true;
+        pip = PointInPolygonResult::IsInside;
+        break;
+      default: 
+        break;
+      }
+    }
+    if (pip != PointInPolygonResult::IsInside) return false;
+    // result is likely true but check midpoint
+    Point<T> mp1 = GetBounds(path1).MidPoint();
+    return PointInPolygon(mp1, path2) == PointInPolygonResult::IsInside;
   }
 
   template <typename T>

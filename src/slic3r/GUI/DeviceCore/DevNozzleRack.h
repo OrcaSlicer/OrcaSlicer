@@ -1,7 +1,7 @@
 #pragma once
 #include "libslic3r/CommonDefs.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
-#include "slic3r/Utils/json_diff.hpp"
+#include <nlohmann/json.hpp>
 
 #include "DevNozzleSystem.h"
 #include "DevFirmware.h"
@@ -9,6 +9,7 @@
 #include <map>
 
 // wx
+#include <string>
 #include <wx/string.h>
 #include <wx/event.h>
 
@@ -22,6 +23,7 @@ class DevNozzleSystem;
 class DevNozzleRack: public wxEvtHandler
 {
 public:
+    // Values as the printer reports them (holder.stat), matching Bambu Studio 2.9.
     enum RackStatus : int
     {
         RACK_STATUS_UNKNOWN = -1,
@@ -29,12 +31,15 @@ public:
         RACK_STATUS_HOTEND_CENTRE = 1,
         RACK_STATUS_TOOLHEAD_CENTRE = 2,
         RACK_STATUS_CALIBRATE_HOTEND_RACK = 3,
-        RACK_STATUS_CUT_MATERIAL = 4,
-        RACK_STATUS_UNLOCK_HOTEND = 5,
-        RACK_STATUS_LIFT_HOTEND_RACK = 6,
-        RACK_STATUS_PLACE_HOTEND = 7,
-        RACK_STATUS_PICK_HOTEND = 8,
-        RACK_STATUS_LOCK_HOTEND = 9,
+        RACK_STATUS_WAIT_HOTEND_HEATING = 4,
+        RACK_STATUS_CUT_MATERIAL = 5,
+        RACK_STATUS_UNLOCK_HOTEND = 6,
+        RACK_STATUS_LIFT_HOTEND_RACK = 7,
+        RACK_STATUS_PLACE_HOTEND = 8,
+        RACK_STATUS_PICK_HOTEND = 9,
+        RACK_STATUS_LOCK_HOTEND = 10,
+        RACK_STATUS_MOVE = 11,
+        RACK_STATUS_HOTEND_INFO_REFRESH = 12,
         RACK_STATUS_END,
     };
 
@@ -61,6 +66,8 @@ public:
 public:
     // Is supported by the printer
     bool IsSupported() const { return m_is_supported; };
+    // Each rack hotend is fed by its own AMS slot (P3C), so the slot also picks the hotend.
+    bool IsDirectConnectedRack() const;
     void SetSupported(bool supported) { m_is_supported = supported; }
 
     // getters
@@ -69,6 +76,12 @@ public:
     RackPos     GetPosition() const { return m_position; }
     RackStatus  GetStatus() const { return m_status; }
     RackCaliStatus GetCaliStatus() const { return m_cali_status;}
+
+    int      GetTotalRackNozzleCount() const; // one per external spool for a direct-connected rack, 0 until they are reported
+
+    // Orca: docking calibration per rack position (holder.info2 bit 5 + addr_id), H3C
+    bool        IsHotendDockingCalibrated(int addr_id) const;
+    bool        HasHotendSlotDockingCalibrated() const;// any position calibrated
 
     DevNozzle GetNozzle(int idx) const;
     const std::map<int, DevNozzle>& GetRackNozzles() const { return m_rack_nozzles; }
@@ -124,9 +137,11 @@ private:
     DevNozzleSystem* m_nozzle_system = nullptr;
 
     bool m_is_supported = false; // Indicates if the nozzle rack is supported by the printer
+    int m_rack_type = -1; // From "info2"; -1 until the printer reports it
     RackPos m_position = RACK_POS_UNKNOWN;
     RackStatus m_status = RACK_STATUS_UNKNOWN;
     RackCaliStatus m_cali_status = Rack_CALI_UNKNOWN;
+    int m_rack_cali_detail_bits = 0; // holder.info2 as reported
 
     std::map<int, DevNozzle> m_rack_nozzles; // Map of nozzle ID to DevNozzle objects
     std::map<int, DevFirmwareVersionInfo> m_rack_nozzles_firmware;

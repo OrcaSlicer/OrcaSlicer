@@ -20,6 +20,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/FilamentLoad.hpp
     GUI/AboutDialog.cpp
     GUI/AboutDialog.hpp
+    GUI/AnimatedTexture.cpp
+    GUI/AnimatedTexture.hpp
     GUI/AmsMappingPopup.cpp
     GUI/AmsMappingPopupUpdate.cpp
     GUI/AmsMappingPopup.hpp
@@ -99,11 +101,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/ConfigValueFormatter.hpp
     GUI/ConfigWizard.cpp
     GUI/ConfigWizard.hpp
+    GUI/ConfigWizardTypes.hpp
     GUI/ConfigWizard_private.hpp
     GUI/ConnectPrinter.cpp
     GUI/ConnectPrinter.hpp
     GUI/CreatePresetsDialog.cpp
     GUI/CreatePresetsDialog.hpp
+    GUI/CustomHitTargets.hpp
     GUI/DailyTips.cpp
     GUI/DailyTips.hpp
     GUI/DesktopIntegrationDialog.cpp
@@ -121,16 +125,117 @@ set(SLIC3R_GUI_SOURCES
     GUI/PluginStatus.hpp
     GUI/PluginPickerDialog.cpp
     GUI/PluginPickerDialog.hpp
+    GUI/PluginPermissionValidation.cpp
+    GUI/PluginPermissionValidation.hpp
     GUI/PluginsDialog.cpp
     GUI/PluginsDialog.hpp
     GUI/Shortcuts.cpp
     GUI/Shortcuts.hpp
+    GUI/RecordingDialog.cpp
+    GUI/RecordingDialog.hpp
+    GUI/RecordingIndicator.cpp
+    GUI/RecordingIndicator.hpp
+    GUI/RunScriptPanel.cpp
+    GUI/RunScriptPanel.hpp
+    GUI/CodeEditorWindow.hpp
     GUI/SpeedDialDialog.cpp
     GUI/SpeedDialDialog.hpp
+    GUI/ColorPickerDialog.cpp
+    GUI/ColorPickerDialog.hpp
     GUI/ActionRegistry.cpp
     GUI/ActionRegistry.hpp
+    GUI/ActionReplayDialog.cpp
+    GUI/ActionReplayDialog.hpp
+    GUI/AgentActivityPanel.cpp
+    GUI/AgentActivityPanel.hpp
+    GUI/NativeCommandMenuItems.hpp
     GUI/NativeCommands.cpp
     GUI/NativeCommands.hpp
+    GUI/Operations/ExportOps.cpp
+    GUI/Operations/ExportOps.hpp
+    GUI/Operations/GizmoOps.cpp
+    GUI/Operations/GizmoOps.hpp
+    GUI/Operations/InstallOps.cpp
+    GUI/Operations/InstallOps.hpp
+    GUI/Operations/ObjectOps.cpp
+    GUI/Operations/ObjectOps.hpp
+    GUI/Operations/Outcome.cpp
+    GUI/Operations/Outcome.hpp
+    GUI/Operations/PlateOps.cpp
+    GUI/Operations/PlateOps.hpp
+    GUI/Operations/PluginOps.cpp
+    GUI/Operations/PluginOps.hpp
+    GUI/Operations/PreferenceOps.cpp
+    GUI/Operations/PreferenceOps.hpp
+    GUI/Operations/PresetOps.cpp
+    GUI/Operations/PresetOps.hpp
+    GUI/Operations/PrinterOps.cpp
+    GUI/Operations/PrinterOps.hpp
+    GUI/Operations/ProjectOps.cpp
+    GUI/Operations/ProjectOps.hpp
+    GUI/Operations/RunStatus.cpp
+    GUI/Operations/RunStatus.hpp
+    GUI/SyntheticInput.cpp
+    GUI/SyntheticInput.hpp
+    GUI/Mcp/ActivityLog.cpp
+    GUI/Mcp/ActivityLog.hpp
+    GUI/Mcp/AutomationRuntime.cpp
+    GUI/Mcp/AutomationRuntime.hpp
+    GUI/Mcp/AutomationRuntimePtr.hpp
+    GUI/Mcp/CanvasTarget.cpp
+    GUI/Mcp/CanvasTarget.hpp
+    GUI/Mcp/LaunchRun.cpp
+    GUI/Mcp/LaunchRun.hpp
+    GUI/Mcp/McpEndpoint.cpp
+    GUI/Mcp/McpEndpoint.hpp
+    GUI/Mcp/McpPersonContext.cpp
+    GUI/Mcp/McpPersonContext.hpp
+    GUI/Mcp/McpPersonRun.cpp
+    GUI/Mcp/McpPersonRun.hpp
+    GUI/Mcp/McpRecorder.cpp
+    GUI/Mcp/McpRecorder.hpp
+    GUI/Mcp/McpTargets.cpp
+    GUI/Mcp/McpTargets.hpp
+    GUI/Mcp/McpTools.hpp
+    GUI/Mcp/McpPluginCaller.cpp
+    GUI/Mcp/McpPluginCaller.hpp
+    GUI/Mcp/Tools/AppTools.cpp
+    GUI/Mcp/Tools/CatalogTools.cpp
+    GUI/Mcp/Tools/FilamentTools.cpp
+    GUI/Mcp/Tools/GuiTools.cpp
+    GUI/Mcp/Tools/ObjectTools.cpp
+    GUI/Mcp/Tools/PlateTools.cpp
+    GUI/Mcp/Tools/PluginTools.cpp
+    GUI/Mcp/Tools/PresetTools.cpp
+    GUI/Mcp/Tools/PrinterTools.cpp
+    GUI/Mcp/Tools/ProjectTools.cpp
+    GUI/Mcp/Tools/RecordingTools.cpp
+    GUI/Mcp/Tools/ToolsCommon.cpp
+    GUI/Mcp/Tools/ViewTools.cpp
+    GUI/Mcp/ScreenCapture.cpp
+    GUI/Mcp/ScreenCapture.hpp
+    GUI/Mcp/PythonScriptsDialog.cpp
+    GUI/Mcp/PythonScriptsDialog.hpp
+    GUI/Mcp/MkvWriter.cpp
+    GUI/Mcp/MkvWriter.hpp
+    GUI/Mcp/ModalTracker.cpp
+    GUI/Mcp/ModalTracker.hpp
+    GUI/Mcp/RecordingSettings.cpp
+    GUI/Mcp/RecordingSettings.hpp
+    GUI/Mcp/RecordingSink.cpp
+    GUI/Mcp/RecordingSink.hpp
+    GUI/Mcp/UiInspector.cpp
+    GUI/Mcp/UiInspector.hpp
+    GUI/Mcp/UiRefs.cpp
+    GUI/Mcp/UiRefs.hpp
+    GUI/Mcp/VideoEncode.cpp
+    GUI/Mcp/VideoEncode.hpp
+    GUI/Mcp/VideoOverlay.cpp
+    GUI/Mcp/VideoOverlay.hpp
+    GUI/Mcp/WebPages.cpp
+    GUI/Mcp/WebPages.hpp
+    GUI/Mcp/WindowControl.cpp
+    GUI/Mcp/WindowControl.hpp
     GUI/PluginsConfigDialog.cpp
     GUI/PluginsConfigDialog.hpp
     GUI/ProcessRunner.cpp
@@ -147,6 +252,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/WebPanel.hpp
     GUI/Widgets/WebHosting.cpp
     GUI/Widgets/WebHosting.hpp
+    GUI/Widgets/SplashScreen.cpp
+    GUI/Widgets/SplashScreen.hpp
+    GUI/AuiMgr.cpp
+    GUI/AuiMgr.hpp
     GUI/AuiPaneLayout.cpp
     GUI/AuiPaneLayout.hpp
     GUI/DragCanvas.cpp
@@ -172,22 +281,20 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoAssembly.hpp
     GUI/Gizmos/GLGizmoBase.cpp
     GUI/Gizmos/GLGizmoBase.hpp
+    GUI/Gizmos/GLGizmoAlignment.cpp
+    GUI/Gizmos/GLGizmoAlignment.hpp
     GUI/Gizmos/GLGizmoBrimEars.cpp
     GUI/Gizmos/GLGizmoBrimEars.hpp
     GUI/Gizmos/GLGizmoCut.cpp
     GUI/Gizmos/GLGizmoCut.hpp
     GUI/Gizmos/GLGizmoEmboss.cpp
     GUI/Gizmos/GLGizmoEmboss.hpp
-    #GUI/Gizmos/GLGizmoFaceDetector.cpp
-    #GUI/Gizmos/GLGizmoFaceDetector.hpp
     GUI/Gizmos/GLGizmoFdmSupports.cpp
     GUI/Gizmos/GLGizmoFdmSupports.hpp
     GUI/Gizmos/GLGizmoFlatten.cpp
     GUI/Gizmos/GLGizmoFlatten.hpp
     GUI/Gizmos/GLGizmoFuzzySkin.cpp
     GUI/Gizmos/GLGizmoFuzzySkin.hpp
-    #GUI/Gizmos/GLGizmoHollow.cpp
-    #GUI/Gizmos/GLGizmoHollow.hpp
     GUI/Gizmos/GLGizmoMeasure.cpp
     GUI/Gizmos/GLGizmoMeasure.hpp
     GUI/Gizmos/GLGizmoMeshBoolean.cpp
@@ -196,6 +303,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoMmuSegmentation.hpp
     GUI/Gizmos/GLGizmoMove.cpp
     GUI/Gizmos/GLGizmoMove.hpp
+    GUI/Gizmos/GLGizmoPaintedModifier.cpp
+    GUI/Gizmos/GLGizmoPaintedModifier.hpp
     GUI/Gizmos/GLGizmoPainterBase.cpp
     GUI/Gizmos/GLGizmoPainterBase.hpp
     GUI/Gizmos/GLGizmoRotate.cpp
@@ -208,18 +317,17 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoSeam.hpp
     GUI/Gizmos/GLGizmoSimplify.cpp
     GUI/Gizmos/GLGizmoSimplify.hpp
-    #GUI/Gizmos/GLGizmoSlaSupports.cpp
-    #GUI/Gizmos/GLGizmoSlaSupports.hpp
     GUI/Gizmos/GLGizmosManager.cpp
     GUI/Gizmos/GLGizmosManager.hpp
     GUI/Gizmos/GLGizmoSVG.cpp
     GUI/Gizmos/GLGizmoSVG.hpp
+    GUI/Gizmos/GLGizmoTextureDisplacement.cpp
+    GUI/Gizmos/GLGizmoTextureDisplacement.hpp
     GUI/Gizmos/GLGizmoUtils.cpp
     GUI/Gizmos/GLGizmoUtils.hpp
-    #GUI/Gizmos/GLGizmoText.cpp
-    #GUI/Gizmos/GLGizmoText.hpp
     GUI/GLCanvas3D.cpp
     GUI/GLCanvas3D.hpp
+    GUI/SequentialPrintClearance.hpp
     GUI/GLModel.cpp
     GUI/GLModel.hpp
     GUI/GLSelectionRectangle.cpp
@@ -234,8 +342,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/GuiColor.cpp
     GUI/GuiColor.hpp
     GUI/GLToolbar.hpp
+    GUI/ToolbarCustomizeDialog.cpp
+    GUI/ToolbarCustomizeDialog.hpp
+    GUI/ToolbarLayout.cpp
+    GUI/ToolbarLayout.hpp
     GUI/ImageDPIFrame.cpp
     GUI/ImageDPIFrame.hpp
+    GUI/IMediaController.hpp
     GUI/GUI_App.cpp
     GUI/GUI_App.hpp
     GUI/GUI_AuxiliaryList.cpp
@@ -286,6 +399,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/FilamentMapDialog.hpp
     GUI/IconManager.cpp
     GUI/IconManager.hpp
+    GUI/IMEXFilamentPickerPopover.cpp
+    GUI/IMEXFilamentPickerPopover.hpp
+    GUI/IMEXModesCtrl.cpp
+    GUI/IMEXModesCtrl.hpp
     GUI/IdleScheduler.cpp
     GUI/IdleScheduler.hpp
     GUI/ImageGrid.cpp
@@ -341,6 +458,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/SLAImportDialog.hpp
     GUI/Jobs/SLAImportJob.cpp
     GUI/Jobs/SLAImportJob.hpp
+    GUI/Jobs/TextureDisplacementBakeJob.cpp
+    GUI/Jobs/TextureDisplacementBakeJob.hpp
+    GUI/Jobs/TextureDisplacementPrepareJob.cpp
+    GUI/Jobs/TextureDisplacementPrepareJob.hpp
+    GUI/Jobs/TextureDisplacementDebugJob.cpp
+    GUI/Jobs/TextureDisplacementDebugJob.hpp
+    GUI/Jobs/TextureDisplacementPreviewJob.cpp
+    GUI/Jobs/TextureDisplacementPreviewJob.hpp
     GUI/Jobs/ThreadSafeQueue.hpp
     GUI/Jobs/UpgradeNetworkJob.cpp
     GUI/Jobs/UpgradeNetworkJob.hpp
@@ -349,6 +474,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/KBShortcutsDialog.hpp
     GUI/KeyChord.cpp
     GUI/KeyChord.hpp
+    GUI/LaneFeedsDialog.cpp
+    GUI/LaneFeedsDialog.hpp
+    GUI/LaneFeedsModel.cpp
+    GUI/LaneFeedsModel.hpp
     GUI/Lazy.cpp
     GUI/Lazy.hpp
     GUI/LazyPage.cpp
@@ -365,6 +494,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/MediaFilePanel.h
     GUI/MediaPlayCtrl.cpp
     GUI/MediaPlayCtrl.h
+    GUI/WebRtcMediaController.cpp
+    GUI/WebRtcMediaController.hpp
     GUI/MeshUtils.cpp
     GUI/MeshUtils.hpp
     GUI/ModelMall.cpp
@@ -405,8 +536,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/MultiSendMachineModel.hpp
     GUI/MultiTaskManagerPage.cpp
     GUI/MultiTaskManagerPage.hpp
-    GUI/MultiTaskModel.cpp
-    GUI/MultiTaskModel.hpp
     GUI/NetworkTestDialog.cpp
     GUI/NetworkTestDialog.hpp
     GUI/Notebook.cpp
@@ -415,8 +544,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/NotificationManager.hpp
     GUI/OAuthDialog.cpp
     GUI/OAuthDialog.hpp
-    GUI/ObjColorDialog.cpp
-    GUI/ObjColorDialog.hpp
     GUI/ObjectDataViewModel.cpp
     GUI/ObjectDataViewModel.hpp
     GUI/OG_CustomCtrl.cpp
@@ -425,12 +552,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/OpenGLManager.hpp
     GUI/OptionsGroup.cpp
     GUI/OptionsGroup.hpp
+    GUI/OptionStateRegistry.hpp
+    GUI/OptionStateRegistry.cpp
     GUI/ParamsDialog.cpp
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
     GUI/ParamsPanel.hpp
     GUI/PartPlate.cpp
     GUI/PartPlate.hpp
+    GUI/BeltPurgeTower.cpp
+    GUI/BeltPurgeTower.hpp
     GUI/FilamentGroupPopup.hpp
     GUI/FilamentGroupPopup.cpp
     GUI/PhysicalPrinterDialog.cpp
@@ -450,6 +581,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetComboBoxes.hpp
     GUI/PresetHints.cpp
     GUI/PresetHints.hpp
+    GUI/PreviewFrameRateMonitor.hpp
+    GUI/PrimitiveSizeDialog.cpp
+    GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
     GUI/PrinterCloudAuthDialog.hpp
     GUI/Printer/PrinterFileSystem.cpp
@@ -470,10 +604,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/ProjectDirtyStateManager.cpp
     GUI/ProjectDirtyStateManager.hpp
     GUI/Project.hpp
-    GUI/PublishDialog.cpp
-    GUI/PublishDialog.hpp
     GUI/PublishSettingsDialog.cpp
     GUI/PublishSettingsDialog.hpp
+    GUI/PublishTabs.cpp
+    GUI/PublishTabs.hpp
     GUI/PurgeModeDialog.cpp
     GUI/PurgeModeDialog.hpp
     GUI/RammingChart.cpp
@@ -490,6 +624,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/SceneRaycaster.hpp
     GUI/SceneCache.cpp
     GUI/SceneCache.hpp
+    GUI/SelectionOutline.cpp
+    GUI/SelectionOutline.hpp
+    GUI/FrameProfiler.cpp
+    GUI/FrameProfiler.hpp
+    GUI/SceneBenchmark.cpp
+    GUI/SceneBenchmark.hpp
     GUI/PartSkipCommon.hpp
     GUI/PartSkipDialog.cpp
     GUI/PartSkipDialog.hpp
@@ -524,6 +664,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/StatusPanel.hpp
     GUI/StepMeshDialog.cpp
     GUI/StepMeshDialog.hpp
+    GUI/GeometryImportDialog.cpp
+    GUI/GeometryImportDialog.hpp
     GUI/SurfaceDrag.cpp
     GUI/SurfaceDrag.hpp
     GUI/Tabbook.cpp
@@ -536,6 +678,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/TaskManager.hpp
     GUI/TextLines.cpp
     GUI/TextLines.hpp
+    GUI/TextureLibrary.cpp
+    GUI/TextureLibrary.hpp
+    GUI/TextureProjectorFrame.cpp
+    GUI/TextureProjectorFrame.hpp
     GUI/TickCode.cpp
     GUI/TickCode.hpp
     GUI/TroubleshootDialog.cpp
@@ -552,14 +698,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/UserManager.hpp
     GUI/UserNotification.cpp
     GUI/UserNotification.hpp
-    GUI/WebDownPluginDlg.cpp
-    GUI/WebDownPluginDlg.hpp
+    GUI/UVEditorCanvas.cpp
+    GUI/UVEditorCanvas.hpp
     GUI/WebGuideDialog.cpp
     GUI/WebGuideDialog.hpp
     GUI/WebUserLoginDialog.cpp
     GUI/WebUserLoginDialog.hpp
     GUI/WebViewDialog.cpp
     GUI/WebViewDialog.hpp
+    GUI/WebMediaController.hpp
+    GUI/WebMediaController.cpp
     GUI/Widgets/AMSControl.cpp
     GUI/Widgets/AMSControl.hpp
     GUI/Widgets/AMSItem.cpp
@@ -578,6 +726,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/CheckList.hpp
     GUI/Widgets/ComboBox.cpp
     GUI/Widgets/ComboBox.hpp
+    GUI/Widgets/ConnectionLines.cpp
+    GUI/Widgets/ConnectionLines.hpp
     GUI/Widgets/DialogButtons.cpp
     GUI/Widgets/DialogButtons.hpp
     GUI/Widgets/DropDown.cpp
@@ -591,9 +741,11 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ImageSwitchButton.cpp
     GUI/Widgets/ImageSwitchButton.hpp
     GUI/Widgets/Label.cpp
+    GUI/Widgets/Label.hpp
     GUI/Widgets/LabeledStaticBox.cpp
     GUI/Widgets/LabeledStaticBox.hpp
-    GUI/Widgets/Label.hpp
+    GUI/Widgets/LabeledCheckBox.cpp
+    GUI/Widgets/LabeledCheckBox.hpp
     GUI/Widgets/PopupWindow.cpp
     GUI/Widgets/PopupWindow.hpp
     GUI/Widgets/ProgressBar.cpp
@@ -641,6 +793,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp
+    GUI/SmallAreaInfillFlowCompensationDialog.cpp
+    GUI/CurveEditorPanel.cpp
+    GUI/CurveEditorPanelPaint.cpp
+    GUI/CurveEditorPanel.hpp
+    GUI/CurveEditorDialog.cpp
+    GUI/CurveEditorDialog.hpp
+    GUI/CurveEditorUtils.hpp
+    GUI/SmallAreaInfillFlowCompensationDialog.hpp
     GUI/wxExtensions.cpp
     GUI/wxExtensions.hpp
     GUI/wxMediaCtrl3.cpp
@@ -650,6 +810,14 @@ set(SLIC3R_GUI_SOURCES
     plugin/PythonPluginBridge.cpp
     plugin/PythonPluginBridge.hpp
     plugin/PythonPluginInterface.hpp
+    plugin/PluginOperations.cpp
+    plugin/PluginOperations.hpp
+    plugin/PythonRunScope.cpp
+    plugin/PythonRunScope.hpp
+    plugin/PythonScriptRunner.cpp
+    plugin/PythonScriptRunner.hpp
+    plugin/PythonSession.cpp
+    plugin/PythonSession.hpp
     plugin/PyPluginPackage.hpp
     plugin/PluginBindingUtils.hpp
     plugin/host/PluginHost.cpp
@@ -662,14 +830,21 @@ set(SLIC3R_GUI_SOURCES
     plugin/host/PluginHostModel.cpp
     plugin/host/PluginHostPresets.cpp
     plugin/host/PluginHostSlicing.cpp
+    plugin/host/PluginHostTools.cpp
+    plugin/host/PluginHostTools.hpp
     plugin/host/PluginHostUi.cpp
     plugin/host/PluginHostUi.hpp
     plugin/host/PluginPages.cpp
     plugin/host/PluginPages.hpp
+    plugin/host/PluginPrinterAssets.cpp
+    plugin/host/PluginPrinterAssets.hpp
+    plugin/host/PluginResourceTextures.cpp
+    plugin/host/PluginResourceTextures.hpp
     plugin/CloudPluginService.cpp
     plugin/CloudPluginService.hpp
     plugin/PluginFsUtils.cpp
     plugin/PluginFsUtils.hpp
+    plugin/PluginJsonPy.hpp
     plugin/PluginConfig.cpp
     plugin/PluginConfig.hpp
     plugin/PluginLoader.cpp
@@ -689,6 +864,12 @@ set(SLIC3R_GUI_SOURCES
     plugin/pluginTypes/pages/PagesPluginCapability.hpp
     plugin/pluginTypes/pages/PagesPluginCapability.cpp
     plugin/pluginTypes/pages/PagesPluginCapabilityTrampoline.hpp
+    plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapability.hpp
+    plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapability.cpp
+    plugin/pluginTypes/resourceTexture/ResourceTexturePluginCapabilityTrampoline.hpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.hpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.cpp
+    plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapabilityTrampoline.hpp
     plugin/pluginTypes/script/ScriptPluginCapability.hpp
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
     plugin/pluginTypes/script/ScriptPluginCapabilityTrampoline.hpp
@@ -699,6 +880,7 @@ set(SLIC3R_GUI_SOURCES
     pchheader.hpp
     Utils/ASCIIFolding.cpp
     Utils/ASCIIFolding.hpp
+    Utils/AsioUtils.hpp
     Utils/AstroBox.cpp
     Utils/AstroBox.hpp
     Utils/bambu_networking.hpp
@@ -710,8 +892,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/PaintCLI.hpp
     Utils/CalibUtils.cpp
     Utils/CalibUtils.hpp
+    Utils/CloudDeleteQueue.cpp
+    Utils/CloudDeleteQueue.hpp
     Utils/ColorSpaceConvert.cpp
     Utils/ColorSpaceConvert.hpp
+    Utils/CrealityCfs.cpp
+    Utils/CrealityCfs.hpp
     Utils/CrealityPrint.cpp
     Utils/CrealityPrint.hpp
     Utils/CrealityPrintAgent.cpp
@@ -744,8 +930,6 @@ set(SLIC3R_GUI_SOURCES
     Utils/InstanceID.hpp
     Utils/json_diff.cpp
     Utils/json_diff.hpp
-    Utils/minilzo_extension.cpp
-    Utils/minilzo_extension.hpp
     Utils/MKS.cpp
     Utils/MKS.hpp
     Utils/NetworkAgent.cpp
@@ -754,6 +938,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/NetworkAgentFactory.cpp
     Utils/ICloudServiceAgent.hpp
     Utils/IPrinterAgent.hpp
+    Utils/ICameraSignalingChannel.hpp
     Utils/OrcaCloudServiceAgent.cpp
     Utils/OrcaCloudServiceAgent.hpp
     Utils/OrcaPrinterAgent.cpp
@@ -772,6 +957,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/BBLPrinterAgent.hpp
     Utils/BBLNetworkPlugin.cpp
     Utils/BBLNetworkPlugin.hpp
+    Utils/OrcaMqttConnection.cpp
+    Utils/OrcaMqttConnection.hpp
     Utils/Obico.cpp
     Utils/Obico.hpp
     Utils/OctoPrint.cpp
@@ -782,8 +969,6 @@ set(SLIC3R_GUI_SOURCES
     Utils/PrintHost.hpp
     Utils/Process.cpp
     Utils/Process.hpp
-    Utils/ProfileDescription.hpp
-    Utils/Profile.hpp
     Utils/RaycastManager.cpp
     Utils/RaycastManager.hpp
     Utils/Repetier.cpp
@@ -814,12 +999,18 @@ set(SLIC3R_GUI_SOURCES
     Utils/wxInspectorPlugins/Registration.hpp
 )
 
-# Design/CAD tab: parametric sketch UI, its gizmos, and the MCP control socket.
+# Design/CAD tab: parametric sketch UI, its gizmos, and the MCP server's Design commands.
 # All of it sits behind SLIC3R_CAD and links the CAD kernel in libslic3r.
 if (SLIC3R_CAD)
     list(APPEND SLIC3R_GUI_SOURCES
         GUI/CAD/DesignPanel.cpp
         GUI/CAD/DesignPanel.hpp
+        GUI/CAD/DesignQuotes.cpp
+        GUI/CAD/DesignQuotes.hpp
+        GUI/CAD/DesignRowList.cpp
+        GUI/CAD/DesignRowList.hpp
+        GUI/CAD/DesignTextDialog.cpp
+        GUI/CAD/DesignTextDialog.hpp
         GUI/CAD/DesignCanvas.cpp
         GUI/CAD/DesignCanvas.hpp
         GUI/CAD/DesignSketchTool.cpp
@@ -828,13 +1019,16 @@ if (SLIC3R_CAD)
         GUI/CAD/DesignInteraction.hpp
         GUI/CAD/SketchInlineEditor.cpp
         GUI/CAD/SketchInlineEditor.hpp
-        GUI/CAD/McpControl.cpp
-        GUI/CAD/McpControl.hpp
-        GUI/Gizmos/GLGizmoSketch.cpp
-        GUI/Gizmos/GLGizmoSketch.hpp
-        # Needs GeometryEngine (make_primitive / apply_fillet / tessellate).
-        GUI/Gizmos/GLGizmoPrimitive.cpp
-        GUI/Gizmos/GLGizmoPrimitive.hpp
+        GUI/Mcp/McpToolsDesign.hpp
+        GUI/Mcp/Tools/DesignCommon.hpp
+        GUI/Mcp/Tools/DesignBodyTools.cpp
+        GUI/Mcp/Tools/DesignConstructTools.cpp
+        GUI/Mcp/Tools/DesignHistoryTools.cpp
+        GUI/Mcp/Tools/DesignInspectTools.cpp
+        GUI/Mcp/Tools/DesignSketchTools.cpp
+        GUI/Mcp/Tools/DesignSolidTools.cpp
+        GUI/Mcp/Tools/DesignSurfaceTools.cpp
+        GUI/Mcp/Tools/DesignTools.cpp
     )
 endif ()
 
@@ -848,11 +1042,14 @@ if (WIN32)
             GUI/dark_mode/UAHMenuBar.hpp
             GUI/dark_mode.hpp
             GUI/dark_mode.cpp
+            GUI/Mcp/ScreenCapture_win.cpp
         )
 endif ()
 
 if (APPLE)
     list(APPEND SLIC3R_GUI_SOURCES
+            GUI/MacUpdater.mm
+            GUI/MacUpdater.hpp
             Utils/RetinaHelperImpl.mm
             Utils/MacDarkMode.mm
             GUI/RemovableDriveManagerMM.mm
@@ -863,6 +1060,12 @@ if (APPLE)
             GUI/DeepLinkHandlerMac.mm
             GUI/DeepLinkHandlerMac.h
             GUI/GUI_UtilsMac.mm
+            GUI/MacIME.mm
+            GUI/MacIME.hpp
+            GUI/Mcp/ScreenCapture_mac.mm
+            GUI/Accessibility/AccessibilityMac.mm
+            GUI/Accessibility/AccessibilityMac.h
+            GUI/CurveEditorPanelMac.mm
         )
     FIND_LIBRARY(DISKARBITRATION_LIBRARY DiskArbitration)
 endif ()
@@ -878,6 +1081,22 @@ set(ORCA_UPDATER_SIG_KEY_AVAILABLE 0)
 if(ORCA_UPDATER_SIG_KEY_B64)
     set(ORCA_UPDATER_SIG_KEY_AVAILABLE 1)
 endif()
+
+# version.inc already refuses a release build with an empty key; this catches the values
+# that pass that check but cannot be used: whitespace-only, not base64 (url or standard
+# alphabet: load_signature_key() accepts both), or a base64 length that cannot occur
+# (unpadded length mod 4 == 1). CMake's regex has no bounded repetition, so the padding
+# is an optional group and the length is checked separately.
+if (ORCA_RELEASE_BUILD)
+    string(REGEX MATCH "^[A-Za-z0-9_+/-]+(==?)?$" _orca_updater_sig_key_match "${ORCA_UPDATER_SIG_KEY_B64}")
+    string(REGEX REPLACE "=+$" "" _orca_sig_key_unpadded "${ORCA_UPDATER_SIG_KEY_B64}")
+    string(LENGTH "${_orca_sig_key_unpadded}" _orca_sig_key_len)
+    math(EXPR _orca_sig_key_len_mod4 "${_orca_sig_key_len} % 4")
+    if (NOT ORCA_UPDATER_SIG_KEY_AVAILABLE OR NOT _orca_updater_sig_key_match OR _orca_sig_key_len_mod4 EQUAL 1)
+        message(FATAL_ERROR "ORCA_RELEASE_BUILD needs a usable ORCA_UPDATER_SIG_KEY. "
+                            "Without it the app cannot sign update-check requests.")
+    endif ()
+endif ()
 
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/GeneratedConfig.hpp.in
                ${CMAKE_CURRENT_BINARY_DIR}/GeneratedConfig.hpp
@@ -898,7 +1117,8 @@ target_include_directories(libslic3r_gui PRIVATE Utils ${CMAKE_CURRENT_BINARY_DI
 
 if (WIN32)
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/include)
-    target_link_libraries(libslic3r_gui Advapi32)
+    # d3d11, dwmapi and runtimeobject: MCP window captures through Windows Graphics Capture.
+    target_link_libraries(libslic3r_gui Advapi32 d3d11 dwmapi runtimeobject)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES})
@@ -924,7 +1144,13 @@ else()
     set(_opengl_link_lib OpenGL::GL)
 endif()
 
-target_link_libraries(libslic3r_gui libslic3r cereal::cereal imgui imguizmo minilzo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise pybind11::embed)
+target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed)
+target_include_directories(libslic3r_gui SYSTEM PRIVATE ${ASYNC_MQTT_INCLUDE_DIR})
+
+# MCP recordings encode their frames with libjpeg directly. libslic3r links it privately, and imported
+# targets are scoped to the directory that found them.
+find_package(JPEG REQUIRED)
+target_link_libraries(libslic3r_gui JPEG::JPEG)
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Linux finds wxWidgets in module mode, whose include dirs and definitions
@@ -956,6 +1182,50 @@ elseif (APPLE)
     else()
         target_link_libraries(libslic3r_gui ${DISKARBITRATION_LIBRARY} "-framework Security")
     endif()
+    # MCP window captures (ScreenCapture_mac.mm); weak, since macOS before 12.3 has no ScreenCaptureKit.
+    target_link_libraries(libslic3r_gui "-weak_framework ScreenCaptureKit")
+
+    # Sparkle 2 from the deps prefix: a prebuilt framework, nothing is built here.
+    orca_find_sparkle_framework()
+    find_library(SPARKLE Sparkle PATHS ${ORCA_SPARKLE_FRAMEWORK_DIRS} NO_DEFAULT_PATH)
+    if (SPARKLE)
+        # The framework's own floor raises ours: dyld refuses to load a framework whose
+        # minimum is above the running system, so no LSMinimumSystemVersion we write can
+        # let a bundle linked against a newer one launch anywhere older. Read it from the
+        # framework and refuse the mismatch here, where the pin is the thing to change.
+        set(_orca_sparkle_plist "${SPARKLE}/Versions/Current/Resources/Info.plist")
+        if (EXISTS "${_orca_sparkle_plist}" AND CMAKE_OSX_DEPLOYMENT_TARGET)
+            file(READ "${_orca_sparkle_plist}" _orca_sparkle_plist_text)
+            # [^<] rather than a whitespace class: the key and its value sit on two
+            # lines with tabs between them.
+            string(REGEX MATCH
+                "<key>LSMinimumSystemVersion</key>[^<]*<string>([0-9.]+)</string>"
+                _orca_sparkle_min_match "${_orca_sparkle_plist_text}")
+            set(_orca_sparkle_min "${CMAKE_MATCH_1}")
+            if (_orca_sparkle_min AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS _orca_sparkle_min)
+                message(FATAL_ERROR
+                    "The pinned Sparkle needs macOS ${_orca_sparkle_min}, but "
+                    "CMAKE_OSX_DEPLOYMENT_TARGET is ${CMAKE_OSX_DEPLOYMENT_TARGET}. "
+                    "Pin an older Sparkle in deps/deps-macos.cmake, or raise the deployment target.")
+            endif ()
+        endif ()
+        target_link_libraries(libslic3r_gui ${SPARKLE})
+        foreach (_orca_framework_dir IN LISTS ORCA_SPARKLE_FRAMEWORK_DIRS)
+            target_compile_options(libslic3r_gui PRIVATE "-F${_orca_framework_dir}")
+        endforeach ()
+        target_compile_definitions(libslic3r_gui PRIVATE
+            ORCA_HAVE_SPARKLE
+            "ORCA_SPARKLE_FEED_URL=\"${ORCA_SPARKLE_FEED_URL}\"")
+        # The executable loads the framework, not this static library, so the rpath has
+        # to reach the executable's link line.
+        target_link_options(libslic3r_gui INTERFACE "LINKER:-rpath,@executable_path/../Frameworks")
+    elseif (ORCA_RELEASE_BUILD)
+        message(FATAL_ERROR "Sparkle not found under ${ORCA_SPARKLE_FRAMEWORK_DIRS}. "
+                            "A release build cannot ship without the macOS update checker.")
+    else ()
+        message(WARNING "Sparkle not found under ${ORCA_SPARKLE_FRAMEWORK_DIRS}: "
+                        "this build has no macOS update checker.")
+    endif ()
 endif()
 
 if (SLIC3R_STATIC)
@@ -981,29 +1251,32 @@ endif ()
 
 if (APPLE)
     # Static FFmpeg from the deps install: nothing to bundle into the .app,
-    # no rpath/install_name handling. Order matters: avcodec -> swscale -> avutil.
+    # no rpath/install_name handling. Order matters: avformat -> avcodec -> swscale -> avutil.
+    find_library(LIBAVFORMAT_LIBRARY NAMES libavformat.a PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
     find_library(LIBAVCODEC_LIBRARY NAMES libavcodec.a PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
     find_library(LIBSWSCALE_LIBRARY NAMES libswscale.a PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
     find_library(LIBAVUTIL_LIBRARY NAMES libavutil.a PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
-    if (NOT LIBAVCODEC_LIBRARY OR NOT LIBSWSCALE_LIBRARY OR NOT LIBAVUTIL_LIBRARY)
-        message(FATAL_ERROR "Static FFmpeg (libavcodec.a/libswscale.a/libavutil.a) not found under ${CMAKE_PREFIX_PATH}/lib. Rebuild the deps — FFMPEG builds static-only on macOS.")
+    if (NOT LIBAVFORMAT_LIBRARY OR NOT LIBAVCODEC_LIBRARY OR NOT LIBSWSCALE_LIBRARY OR NOT LIBAVUTIL_LIBRARY)
+        message(FATAL_ERROR "Static FFmpeg (libavformat.a/libavcodec.a/libswscale.a/libavutil.a) not found under ${CMAKE_PREFIX_PATH}/lib. Rebuild the deps — FFMPEG builds static-only on macOS.")
     endif ()
-    target_link_libraries(libslic3r_gui ${LIBAVCODEC_LIBRARY} ${LIBSWSCALE_LIBRARY} ${LIBAVUTIL_LIBRARY})
+    target_link_libraries(libslic3r_gui ${LIBAVFORMAT_LIBRARY} ${LIBAVCODEC_LIBRARY} ${LIBSWSCALE_LIBRARY} ${LIBAVUTIL_LIBRARY})
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${CMAKE_PREFIX_PATH}/include)
 elseif (WIN32)
     # Prebuilt shared FFmpeg from the deps install. Windows has no pkg-config,
     # so resolve the import libraries out of the deps prefix directly; the DLLs
     # are copied next to the executable by the top level CMakeLists.
+    find_library(LIBAVFORMAT_LIBRARY NAMES avformat PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
     find_library(LIBAVCODEC_LIBRARY NAMES avcodec PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
     find_library(LIBSWSCALE_LIBRARY NAMES swscale PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
     find_library(LIBAVUTIL_LIBRARY NAMES avutil PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
-    if (NOT LIBAVCODEC_LIBRARY OR NOT LIBSWSCALE_LIBRARY OR NOT LIBAVUTIL_LIBRARY)
-        message(FATAL_ERROR "FFmpeg (avcodec/swscale/avutil) not found under ${CMAKE_PREFIX_PATH}/lib. Rebuild the deps.")
+    if (NOT LIBAVFORMAT_LIBRARY OR NOT LIBAVCODEC_LIBRARY OR NOT LIBSWSCALE_LIBRARY OR NOT LIBAVUTIL_LIBRARY)
+        message(FATAL_ERROR "FFmpeg (avformat/avcodec/swscale/avutil) not found under ${CMAKE_PREFIX_PATH}/lib. Rebuild the deps.")
     endif ()
-    target_link_libraries(libslic3r_gui ${LIBAVCODEC_LIBRARY} ${LIBSWSCALE_LIBRARY} ${LIBAVUTIL_LIBRARY})
+    target_link_libraries(libslic3r_gui ${LIBAVFORMAT_LIBRARY} ${LIBAVCODEC_LIBRARY} ${LIBSWSCALE_LIBRARY} ${LIBAVUTIL_LIBRARY})
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${CMAKE_PREFIX_PATH}/include)
 else ()
     pkg_check_modules(LIBAV REQUIRED IMPORTED_TARGET
+        libavformat
         libavcodec
         libswscale
         libavutil
@@ -1019,14 +1292,9 @@ if (UNIX AND NOT APPLE)
     find_package(GTK${SLIC3R_GTK} REQUIRED)
     pkg_check_modules(LIBSECRET REQUIRED libsecret-1)
     pkg_check_modules(webkit2gtk REQUIRED webkit2gtk-4.1)
-    if (FLATPAK)
-        # I don't know why this is needed, but for whatever reason slic3r isn't
-        # linking to X11 and webkit2gtk. force it.
-        find_package(X11 REQUIRED)
-        target_link_libraries(libslic3r_gui ${X11_LIBRARIES} ${webkit2gtk_LIBRARIES})
-    endif()
+    find_package(X11 REQUIRED)
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${GTK${SLIC3R_GTK}_INCLUDE_DIRS} ${LIBSECRET_INCLUDE_DIRS} ${webkit2gtk_INCLUDE_DIRS})
-    target_link_libraries(libslic3r_gui ${GTK${SLIC3R_GTK}_LIBRARIES} fontconfig ${LIBSECRET_LIBRARIES})
+    target_link_libraries(libslic3r_gui ${GTK${SLIC3R_GTK}_LIBRARIES} fontconfig ${LIBSECRET_LIBRARIES} ${webkit2gtk_LIBRARIES} ${X11_LIBRARIES})
 
     # Propagate GDK backend detection results as compile definitions so that
     # LinuxDisplayBackend.cpp can include the right GDK headers.

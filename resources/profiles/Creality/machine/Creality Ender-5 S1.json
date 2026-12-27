@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Creality Ender-5 S1",
-	"model_id": "Creality-Ender5-S1",
+	"model_id": "creality-creality-ender-5-s1",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Creality",

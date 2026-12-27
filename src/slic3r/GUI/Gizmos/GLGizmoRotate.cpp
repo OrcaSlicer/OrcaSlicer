@@ -4,13 +4,43 @@
 
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Shortcuts.hpp"
-#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Jobs/RotoptimizeJob.hpp"
 
 #include "libslic3r/PresetBundle.hpp"
 
+#include <cstdlib>
+#include <cmath>
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstddef>
 #include <glad/gl.h>
+#include "libslic3r/libslic3r.h"
+#include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
+#include "libslic3r/Geometry.hpp"
+#include "libslic3r/Point.hpp"
+#include "slic3r/GUI/OpenGLManager.hpp"
+#include "slic3r/GUI/GLShader.hpp"
+#include "slic3r/GUI/GUI_Geometry.hpp"
+#include <utility>
+#include <string>
+#include "libslic3r/Line.hpp"
+#include "slic3r/GUI/3DScene.hpp"
+#include <math.h>
+#include <imgui.h>
+#include "slic3r/GUI/Jobs/Worker.hpp"
+#include <memory>
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Color.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "slic3r/GUI/Camera.hpp"
+#include "slic3r/GUI/GLModel.hpp"
+#include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
+#include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/Selection.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -137,14 +167,16 @@ void GLGizmoRotate::on_render()
         return;
 
     const Selection& selection = m_parent.get_selection();
+    if (selection.is_empty())
+        return;
     if (m_hover_id != 0 && !m_grabbers.front().dragging)
         init_data_from_selection(selection);
 
     const double grabber_radius = (double)m_radius * (1.0 + (double)GrabberOffset);
     m_grabbers.front().center = Vec3d(::cos(m_angle) * grabber_radius, ::sin(m_angle) * grabber_radius, 0.0);
     m_grabbers.front().angles.z() = m_angle;
-    m_grabbers.front().color = AXES_COLOR[m_axis];
-    m_grabbers.front().hover_color = AXES_HOVER_COLOR[m_axis];
+    m_grabbers.front().color = axis_color(m_axis);
+    m_grabbers.front().hover_color = axis_hover_color(m_axis);
 
     glsafe(::glEnable(GL_DEPTH_TEST));
 
@@ -554,7 +586,7 @@ bool GLGizmoRotate3D::on_init()
         if (!g.init()) return false;
 
     for (unsigned int i = 0; i < 3; ++i)
-        m_gizmos[i].set_highlight_color(AXES_COLOR[i]);
+        m_gizmos[i].set_highlight_color(axis_color(i));
 
     m_shortcut = Shortcut::GizmoRotate;
 
@@ -645,6 +677,10 @@ void GLGizmoRotate3D::on_dragging(const UpdateData &data)
 void GLGizmoRotate3D::on_render()
 {
     glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
+
+    // ORCA: the axis colors can change with the color set
+    for (unsigned int i = 0; i < 3; ++i)
+        m_gizmos[i].set_highlight_color(axis_color(i));
 
     if (m_hover_id == -1 || m_hover_id == 0)
         m_gizmos[X].render();

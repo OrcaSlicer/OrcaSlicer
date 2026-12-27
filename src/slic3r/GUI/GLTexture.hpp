@@ -3,14 +3,17 @@
 
 #include <atomic>
 #include <string>
+#include <utility>
 #include <vector>
 #include <array>
 #include <thread>
 
 #include <wx/colour.h>
 #include <wx/font.h>
+#include <wx/gdicmn.h>
 
-class wxImage;
+class wxFont;
+
 
 namespace Slic3r {
 namespace GUI {
@@ -98,10 +101,15 @@ namespace GUI {
         GLTexture();
         virtual ~GLTexture();
 
-        bool load_from_file(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy);
+        // An image with a side longer than max_size_px is scaled down to it before the upload; 0 sets no limit.
+        bool load_from_file(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy,
+                            unsigned int max_size_px = 0);
         bool load_from_svg_file(const std::string& filename, bool use_mipmaps, bool compress, bool apply_anisotropy, unsigned int max_size_px);
         //BBS load GLTexture from raw pixel data
-        bool load_from_raw_data(std::vector<unsigned char> data, unsigned int w, unsigned int h, bool apply_anisotropy = false);
+        // `data` is RGBA, w * h * 4 bytes. With use_mipmaps, a real box-filtered mipmap chain is
+        // built, so the texture may safely be drawn smaller than its pixel size.
+        bool load_from_raw_data(std::vector<unsigned char> data, unsigned int w, unsigned int h, bool apply_anisotropy = false,
+                                bool use_mipmaps = true);
         // meanings of states: (std::pair<int, bool>)
         // first field (int):
         // 0 -> no changes
@@ -133,12 +141,15 @@ namespace GUI {
 
         static void render_texture(unsigned int tex_id, float left, float right, float bottom, float top);
         static void render_sub_texture(unsigned int tex_id, float left, float right, float bottom, float top, const Quad_UVs& uvs);
-        // Copies the bound read framebuffer into an RGBA texture, creating it on first use and
-        // reallocating it when the size changes.
-        static void copy_from_framebuffer(unsigned int& tex_id, std::array<unsigned int, 2>& tex_size, unsigned int width, unsigned int height, int filter);
+        // Copies the window framebuffer, bound for reading and drawing, into an RGBA texture, creating it on first use and
+        // reallocating it when the size changes. Where a copy can't resolve the window's samples, a blit through
+        // framebuffer_id does, a framebuffer object created on first use; the caller deletes both.
+        static void copy_from_framebuffer(unsigned int& tex_id, unsigned int& framebuffer_id, std::array<unsigned int, 2>& tex_size,
+                                          unsigned int width, unsigned int height, int filter);
 
     private:
-        bool load_from_png(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy);
+        bool load_from_image(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy,
+                             unsigned int max_size_px, wxBitmapType bitmap_type);
         bool load_from_svg(const std::string& filename, bool use_mipmaps, bool compress, bool apply_anisotropy, unsigned int max_size_px);
 
         friend class Compressor;

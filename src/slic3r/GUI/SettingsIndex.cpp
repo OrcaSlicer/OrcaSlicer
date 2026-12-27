@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/Config.hpp"
 #include <string>
 #include <vector>
 
 #include <boost/nowide/convert.hpp>
+#include <wx/string.h>
 
 #include "GUI.hpp"
 #include "I18N.hpp"
@@ -60,7 +63,7 @@ static Option make_option(const std::string &key, Preset::Type type, const wxStr
                   GUI::Tab::translate_category(category, type).ToStdWstring(), false, mode, tooltip, gc.path,
                   // The settings page draws Line::label; carrying it lets the Speed Dial name a setting
                   // the way the page does. `label`/`label_local` stay the search-oriented name.
-                  into_u8(gc.line_label)};
+                  into_u8(gc.line_label), into_u8(gc.line_label_en)};
     return option;
 }
 
@@ -72,7 +75,9 @@ void SettingsIndex::append_options(DynamicPrintConfig *config, Preset::Type type
 
         int cnt = 0;
 
-        if ((type == Preset::TYPE_SLA_MATERIAL || type == Preset::TYPE_PRINTER || type == Preset::TYPE_PRINT) && opt_key != "printable_area")
+        // A vector edited as one value is one setting, registered under its base key
+        // rather than one key per entry.
+        if ((type == Preset::TYPE_SLA_MATERIAL || type == Preset::TYPE_PRINTER || type == Preset::TYPE_PRINT) && !is_edited_as_whole_list(config->def(), opt_key))
             switch (config->option(opt_key)->type()) {
             case coInts: change_opt_key<ConfigOptionInts>(opt_key, config, cnt); break;
             case coBools: change_opt_key<ConfigOptionBools>(opt_key, config, cnt); break;
@@ -89,7 +94,7 @@ void SettingsIndex::append_options(DynamicPrintConfig *config, Preset::Type type
         if (type == Preset::TYPE_FILAMENT && filament_options_with_variant.find(opt_key) != filament_options_with_variant.end())
             opt_key += "#0";
 
-        wxString label = opt.full_label.empty() ? opt.label : opt.full_label;
+        const wxString label = GUI::from_u8(opt.full_label.empty() ? opt.label : opt.full_label);
 
         std::string key = get_key(opt_key, type);
         auto add = [&](const std::string &k) {
@@ -230,6 +235,12 @@ Option SettingsIndex::get_option(const std::string &opt_key, const wxString &lab
     return create_option(opt_key, label, type, gc);
 }
 
+GroupAndCategory SettingsIndex::get_group_and_category(const std::string &opt_key, Preset::Type type) const
+{
+    auto it = m_groups_and_categories.find(get_key(opt_key, type));
+    return it == m_groups_and_categories.end() ? GroupAndCategory{} : it->second;
+}
+
 void SettingsIndex::add_key(const std::string &opt_key, Preset::Type type, const wxString &group, const wxString &category, const wxString &icon)
 {
     // Update fields in place so a page rebuild (get_option after set_path) doesn't drop the
@@ -240,6 +251,18 @@ void SettingsIndex::add_key(const std::string &opt_key, Preset::Type type, const
     gc.icon     = icon;
 }
 
+void SettingsIndex::remove_indexed_keys(const std::string &opt_key, Preset::Type type, size_t first)
+{
+    const std::string prefix = get_key(opt_key + "#", type);
+    for (auto it = m_groups_and_categories.lower_bound(prefix);
+         it != m_groups_and_categories.end() && it->first.compare(0, prefix.size(), prefix) == 0;) {
+        if (std::strtoul(it->first.c_str() + prefix.size(), nullptr, 10) >= first)
+            it = m_groups_and_categories.erase(it);
+        else
+            ++it;
+    }
+}
+
 void SettingsIndex::set_path(const std::string &opt_key, Preset::Type type, const std::string &path)
 {
     if (path.empty())
@@ -247,11 +270,13 @@ void SettingsIndex::set_path(const std::string &opt_key, Preset::Type type, cons
     m_groups_and_categories[get_key(opt_key, type)].path = path;
 }
 
-void SettingsIndex::set_line_label(const std::string &opt_key, Preset::Type type, const wxString &label)
+void SettingsIndex::set_line_label(const std::string &opt_key, Preset::Type type, const wxString &label, const wxString &label_en)
 {
     if (label.IsEmpty())
         return;
-    m_groups_and_categories[get_key(opt_key, type)].line_label = label;
+    GroupAndCategory &gc = m_groups_and_categories[get_key(opt_key, type)];
+    gc.line_label        = label;
+    gc.line_label_en     = label_en;
 }
 
 } // namespace Search

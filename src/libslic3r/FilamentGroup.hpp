@@ -2,14 +2,21 @@
 #define FILAMENT_GROUP_HPP
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <map>
+#include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 #include <queue>
 #include "GCode/ToolOrderUtils.hpp"
 #include "FilamentGroupUtils.hpp"
+#include "PrintConfig.hpp"
+#include "MultiNozzleUtils.hpp"
 
 const static int DEFAULT_CLUSTER_SIZE = 16;
 
@@ -65,7 +72,7 @@ namespace Slic3r
 
         using MemoryedGroupHeap = std::priority_queue<MemoryedGroup, std::vector<MemoryedGroup>, std::greater<MemoryedGroup>>;
 
-        void update_memoryed_groups(const MemoryedGroup& item,const double gap_threshold, MemoryedGroupHeap& groups);
+        void update_memoryed_groups(const MemoryedGroup& item, const double one_change_budget, const double gap_threshold, MemoryedGroupHeap& groups);
     }
 
     struct FilamentGroupContext
@@ -77,6 +84,9 @@ namespace Slic3r
             std::vector<std::string> filament_ids;
             std::vector<std::set<int>> unprintable_filaments;
             std::map<int, std::set<NozzleVolumeType>> unprintable_volumes;
+            // Multi nozzle diameter mode: per-filament chosen nozzle diameter ("" = any), from
+            // filament_diameter_map. A filament may only land on a nozzle of that diameter.
+            std::vector<std::string> selected_nozzle_diameters;
         } model_info;
 
         struct GroupInfo {
@@ -94,6 +104,9 @@ namespace Slic3r
             std::vector<std::vector<FilamentGroupUtils::MachineFilamentInfo>> machine_filament_info;
             std::vector<bool> prefer_non_model_filament;
             int master_extruder_id;
+            // What the printer reports loaded at each rack hotend, with nozzle_id set to the hotend's group_id in
+            // nozzle_list. Only the Auto For Match mode on a hotend rack reads it.
+            std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> nozzle_loaded_filaments;
         } machine_info;
 
         struct SpeedInfo{
@@ -109,6 +122,10 @@ namespace Slic3r
             std::map<int, std::vector<int>> extruder_nozzle_list;
             std::vector<MultiNozzleUtils::NozzleInfo> nozzle_list;
             std::unordered_map<int, int> nozzle_status;
+            // Hotend rack printers: how many filaments each nozzle (by group_id) can hold; the AMS-fed hotend
+            // holds the AMS trays, every other hotend one filament. Empty for other printers, which keep the
+            // per-extruder max_group_size. Ported from BambuStudio.
+            std::vector<int> per_nozzle_capacity;
         } nozzle_info;
     };
 
@@ -152,6 +169,10 @@ namespace Slic3r
         int max_restarts = 30;
     };
 
+    // The k-medoids budget every FilamentGroup starts with, which only a G-code comparison changes, and only while no
+    // slice is running.
+    ClusteringBudget& default_clustering_budget();
+
     class FilamentGroup
     {
         using MemoryedGroup = FilamentGroupUtils::MemoryedGroup;
@@ -176,7 +197,12 @@ namespace Slic3r
         std::vector<int> calc_group_by_kmedoids(int k, const std::vector<unsigned int>& used_filaments,
             const std::unordered_map<int, std::vector<int>>& unplaceable_limits, int* cost = nullptr);
 
-        std::map<int, int> rebuild_unprintables(const std::vector<unsigned int>& used_filaments, const std::map<int,int>& extruder_unprintables);
+        // The cost of one typical filament change, on the evaluate_score scale; sizes the candidate pool
+        double calc_one_change_budget(const std::vector<unsigned int>& used_filaments) const;
+
+        // Adds the extruders whose nozzles a filament's volume limits rule out, and drops the limits of a filament
+        // they leave no extruder.
+        std::unordered_map<int, std::vector<int>> rebuild_unprintables(const std::vector<unsigned int>& used_filaments, const std::unordered_map<int, std::vector<int>>& extruder_unprintables);
         std::unordered_map<int, std::vector<int>> rebuild_nozzle_unprintables(const std::vector<unsigned int>& used_filaments, const std::unordered_map<int, std::vector<int>>& extruder_unprintables, const std::vector<int>& filament_volume_map);
 
         std::unordered_map<int, std::vector<int>> try_merge_filaments();
@@ -187,7 +213,7 @@ namespace Slic3r
         FilamentGroupContext ctx;
         MemoryedGroupHeap m_memoryed_heap;
         std::vector<std::vector<int>> m_memoryed_groups;
-        ClusteringBudget m_clustering_budget;
+        ClusteringBudget m_clustering_budget = default_clustering_budget();
     public:
         std::optional<std::function<bool(int, std::vector<int>&)>> get_custom_seq;
     };
@@ -196,6 +222,16 @@ namespace Slic3r
     std::vector<int> calc_filament_group_for_manual_multi_nozzle(const std::vector<int>& filament_map_manual,const FilamentGroupContext& ctx);
 
     std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx);
+
+    // Whether an installed nozzle of the list has a filament the printer reports loaded at it.
+    bool has_installed_loaded_nozzle(const FilamentGroupContext& ctx);
+
+    // Auto For Match on a hotend rack: each used filament goes to the nozzle whose loaded filament matches it
+    // (same type and support flag, a nozzle that prints it, then the nearest colour and the same sub-type), and the
+    // rest to free nozzles, adding a nozzle of the same kind when every compatible one is taken. Without any loaded
+    // nozzle it groups for least flushing. Returns the nozzle group_id per filament and may append nozzles to
+    // ctx.nozzle_info.nozzle_list. Ported from Bambu Studio.
+    std::vector<int> calc_filament_group_for_nozzle_match(FilamentGroupContext& ctx);
 
     struct FilamentPlanRes
     {
@@ -231,6 +267,7 @@ namespace Slic3r
         void set_unplacable_limits(const std::unordered_map<int, std::vector<int>>& unplacable_limits) { m_unplaceable_limits = unplacable_limits; }
 
         void set_memory_threshold(double threshold) { memory_threshold = threshold; }
+        void set_one_change_budget(double budget) { m_one_change_budget = budget; }
         MemoryedGroupHeap get_memoryed_groups()const { return memoryed_groups; }
 
         void do_clustering(const FilamentGroupContext& context, const ClusteringBudget& budget);
@@ -261,6 +298,7 @@ namespace Slic3r
         int m_elem_count;
         int m_default_group_id{ 0 };
         double memory_threshold{ 0 };
+        double m_one_change_budget{ 0 };
     };
 }
 #endif // !FILAMENT_GROUP_HPP
