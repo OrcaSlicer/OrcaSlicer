@@ -470,9 +470,8 @@ else ()
     if (CMAKE_MACOSX_BUNDLE)
         # Sparkle is linked by libslic3r_gui and loaded through the rpath
         # @executable_path/../Frameworks, so the framework has to sit inside the bundle.
-        # build_release_macos.sh copies it too; this keeps a plain "cmake --build" tree
-        # launchable. ditto, not copy_directory: the framework is a versioned bundle
-        # whose symlinks and signature must survive the copy.
+        # build_release_macos.sh packages this copy. ditto, not copy_directory: the
+        # framework is a versioned bundle whose symlinks and signature must survive the copy.
         orca_find_sparkle_framework()
         if (ORCA_SPARKLE_FRAMEWORK)
             add_custom_command(TARGET OrcaSlicer POST_BUILD
@@ -480,6 +479,8 @@ else ()
                 COMMAND ditto "${ORCA_SPARKLE_FRAMEWORK}" "$<TARGET_BUNDLE_CONTENT_DIR:OrcaSlicer>/Frameworks/Sparkle.framework"
                 COMMENT "Copying Sparkle.framework into the app bundle"
                 VERBATIM)
+            # The copy runs after linking, so a new Sparkle in the deps has to relink the app.
+            set_property(TARGET OrcaSlicer APPEND PROPERTY LINK_DEPENDS "${ORCA_SPARKLE_FRAMEWORK}/Sparkle")
         endif ()
     endif ()
 endif ()

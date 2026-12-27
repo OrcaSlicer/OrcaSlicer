@@ -64,15 +64,28 @@ static bool printer_has_multi_nozzle_extruder()
     return has_multi_nozzle_extruder(max_nozzle_counts(*wxGetApp().preset_bundle));
 }
 
+static bool groups_filaments_onto_nozzles(PresetBundle &preset_bundle)
+{
+    return Machine::from_bambu_flag(preset_bundle.is_bbl_vendor()).groups_filaments_onto_nozzles();
+}
+
+static bool takes_filament_mapping()
+{
+    Plater *plater = wxGetApp().plater();
+    return plater != nullptr && plater->get_partplate_list().get_current_fff_print().takes_filament_mapping();
+}
+
 bool selected_printer_assigns_tools()
 {
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-    Plater       *plater        = wxGetApp().plater();
-    if (preset_bundle == nullptr)
-        return false;
-    const bool groups_onto_nozzles = Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles();
-    const bool takes_mapping = plater != nullptr && plater->get_partplate_list().get_current_fff_print().takes_filament_mapping();
-    return filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, groups_onto_nozzles, takes_mapping);
+    return preset_bundle != nullptr &&
+           filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, groups_filaments_onto_nozzles(*preset_bundle), takes_filament_mapping());
+}
+
+std::vector<LaneFeed> selected_printer_default_lane_feeds()
+{
+    PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
+    return default_lane_feeds(preset_bundle.printers.get_edited_preset().config, groups_filaments_onto_nozzles(preset_bundle), takes_filament_mapping());
 }
 
 bool selected_printer_groups_filaments()

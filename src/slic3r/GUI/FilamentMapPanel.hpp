@@ -37,6 +37,8 @@ NozzleInventory nozzle_inventory(const PresetBundle& preset_bundle);
 // Whether the filament map of the selected printer decides which tool or nozzle prints each filament, the question the
 // slicing asks. Reads the selected printer, since a print has the previous printer's settings until its next apply().
 bool selected_printer_assigns_tools();
+// The lanes an empty lane_feeds stands for on the selected printer, from default_lane_feeds().
+std::vector<LaneFeed> selected_printer_default_lane_feeds();
 // Whether the slicer or the user can choose the tool of each filament on the selected printer: its map assigns tools, and
 // its lanes do not already fix them (lane_feeds).
 bool selected_printer_groups_filaments();

@@ -3346,9 +3346,11 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     for (auto& item : maps_without_group)
         item = 0;
 
-    // A toolhead that flushes when it changes between its own filaments orders the filaments it prints, but only
-    // when every used filament has a nozzle, as the reorder drops a filament without one from its layer.
-    const bool orders_by_toolhead = !dynamic_reorder && m_print->flushes_per_toolhead() &&
+    // A toolhead that flushes when it changes between its own filaments orders the filaments it prints, and so does
+    // a toolhead that swaps hotends from a rack: a hotend swap flushes from the filament the incoming hotend holds,
+    // so the order goes hotend by hotend. Only when every used filament has a nozzle, as the reorder drops a
+    // filament without one from its layer.
+    const bool orders_by_toolhead = !dynamic_reorder && (m_print->flushes_per_toolhead() || m_print->topology()->has_nozzle_rack()) &&
                                     std::all_of(used_filaments.begin(), used_filaments.end(), [&grouping_result](unsigned int filament) {
                                         return grouping_result.get_nozzle_for_filament(int(filament), -1).has_value();
                                     });

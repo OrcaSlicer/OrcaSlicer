@@ -359,6 +359,23 @@ TEST_CASE("A printer config that no print has applied answers from the topology 
     CHECK(filament_map_assigns_tools(rack, false, false));
 }
 
+TEST_CASE("An empty lane_feeds stands for a lane per toolhead only where filament N prints on toolhead N", "[MachineTopology]")
+{
+    const DynamicPrintConfig toolchanger = dynamic_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2"}});
+    const std::vector<LaneFeed> one_lane_each{{1, 0}, {2, 0}, {3, 0}, {4, 0}};
+    CHECK(default_lane_feeds(toolchanger, false, false) == one_lane_each);
+    CHECK(default_lane_feeds(toolchanger, true, false).empty());
+    CHECK(default_lane_feeds(toolchanger, false, true).empty());
+
+    const DynamicPrintConfig one_toolhead_rack = dynamic_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "9"}});
+    CHECK(default_lane_feeds(one_toolhead_rack, false, false).empty());
+
+    const DynamicPrintConfig two_toolheads_one_rack = dynamic_config({{"nozzle_diameter", "0.4,0.4"}, {"extruder_max_nozzle_count", "1,6"}, {"single_extruder_multi_material", "0"}});
+    CHECK(default_lane_feeds(two_toolheads_one_rack, false, false) == std::vector<LaneFeed>{{1, 0}, {2, 0}});
+    CHECK(default_lane_feeds(two_toolheads_one_rack, true, false).empty());
+    CHECK(toolhead_positions(two_toolheads_one_rack) == std::vector<int>{1, 6});
+}
+
 TEST_CASE("A printer config answers as the topology it describes does, for each kind of printer", "[MachineTopology]")
 {
     // The config version leaves out the topology where it cannot change the answer, which has to stay true of the rule.

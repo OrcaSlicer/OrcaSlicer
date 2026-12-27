@@ -24,6 +24,7 @@ add_executable(${_TEST_NAME}_tests
     test_filament_color_picker.cpp
     test_ams_materials_setting.cpp
     test_gcode_preview_colors.cpp
+    test_gcode_text_view.cpp
     # The stops and colours of libvgcode's colour ranges, and the Overhang view's colours.
     test_libvgcode_color_range.cpp
     # The reduced toolpath set's end bands, from libvgcode's layer table.
@@ -105,6 +106,8 @@ add_executable(${_TEST_NAME}_tests
     test_geometry_import.cpp
     test_multi_nozzle_sync.cpp
     test_wipe_tower_dialog.cpp
+    test_connection_lines.cpp
+    test_lane_feeds_model.cpp
     ../fff_print/test_helpers.cpp
     )
 

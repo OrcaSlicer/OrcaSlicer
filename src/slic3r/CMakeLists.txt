@@ -474,6 +474,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/KBShortcutsDialog.hpp
     GUI/KeyChord.cpp
     GUI/KeyChord.hpp
+    GUI/LaneFeedsDialog.cpp
+    GUI/LaneFeedsDialog.hpp
+    GUI/LaneFeedsModel.cpp
+    GUI/LaneFeedsModel.hpp
     GUI/Lazy.cpp
     GUI/Lazy.hpp
     GUI/LazyPage.cpp
@@ -722,6 +726,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/CheckList.hpp
     GUI/Widgets/ComboBox.cpp
     GUI/Widgets/ComboBox.hpp
+    GUI/Widgets/ConnectionLines.cpp
+    GUI/Widgets/ConnectionLines.hpp
     GUI/Widgets/DialogButtons.cpp
     GUI/Widgets/DialogButtons.hpp
     GUI/Widgets/DropDown.cpp

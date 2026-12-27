@@ -121,6 +121,9 @@
 #include "libslic3r/GCode/Thumbnails.hpp"
 #include "WipeTowerDialog.hpp"
 #include "SmallAreaInfillFlowCompensationDialog.hpp"
+#include "FilamentMapPanel.hpp"
+#include "LaneFeedsDialog.hpp"
+#include "LaneFeedsModel.hpp"
 
 
 #ifdef WIN32
@@ -6685,7 +6688,10 @@ if (is_marlin_flavor)
                 }
             });
         };
-        optgroup->append_single_option_line("lane_feeds", "printer_multimaterial_setup#toolhead-each-lane-feeds");
+        create_line_with_widget(optgroup.get(), "lane_feeds", "printer_multimaterial_setup#toolhead-each-lane-feeds",
+                                [this, optgroup_wk = ConfigOptionsGroupWkp(optgroup)](wxWindow* parent) {
+                                    return create_lane_feeds_widget(parent, optgroup_wk);
+                                });
         optgroup->append_single_option_line("manual_filament_change", "printer_multimaterial_setup#manual-filament-change");
         optgroup->append_single_option_line("bed_temperature_formula", "printer_basic_information_advanced#bed-temperature-type");
 
@@ -7178,6 +7184,7 @@ void TabPrinter::clear_pages()
     Tab::clear_pages();
     m_reset_to_filament_color = nullptr;
     m_imex_modes_ctrl   = nullptr;
+    m_lane_feeds_summary = nullptr;
 }
 
 std::vector<InputShaperType> input_shaper_types_for_flavor(GCodeFlavor flavor)
@@ -7490,6 +7497,7 @@ void TabPrinter::toggle_options()
         printer_config.apply(*m_config, true);
         toggle_line("lane_feeds", reads_lane_feeds(printer_config, nullptr), -1,
                     _L("Use multiple extruders and disable single extruder multimaterial mode."));
+        update_lane_feeds_summary();
     }
     if (m_active_page->title() == L("Extruder") && m_extruders_count > 0)
     {
@@ -9380,6 +9388,48 @@ void TabPrinter::set_extruder_volume_type(int extruder_id, NozzleVolumeType type
         wxGetApp().app_config->save_nozzle_volume_types_to_config(m_base_preset_name, nozzle_volume_type_str);
     }
 
+}
+
+wxSizer* TabPrinter::create_lane_feeds_widget(wxWindow* parent, std::weak_ptr<ConfigOptionsGroup> optgroup)
+{
+    Button* btn = new Button(parent, _L("Set") + " " + dots);
+    btn->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    btn->Bind(wxEVT_BUTTON, [this, optgroup](wxCommandEvent&) {
+        const std::string old_text = m_config->opt_string("lane_feeds");
+        LaneFeedsDialog   dlg(this, LaneFeedsModel(old_text, toolhead_positions(*m_config), selected_printer_default_lane_feeds()));
+        if (dlg.ShowModal() != wxID_OK || dlg.text() == old_text)
+            return;
+        // Changes the setting as an edit in a text field does, which updates the undo state.
+        if (const auto group = optgroup.lock())
+            group->on_change_OG("lane_feeds", dlg.text());
+    });
+
+    m_lane_feeds_summary = new Label(parent);
+    m_lane_feeds_summary->SetForegroundColour("#6B6A6A");
+    m_lane_feeds_summary->Bind(wxEVT_DPI_CHANGED, [summary = m_lane_feeds_summary](wxDPIChangedEvent& event) {
+        summary->SetSize(summary->GetBestSize());
+        event.Skip();
+    });
+    update_lane_feeds_summary();
+
+    auto sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->Add(btn, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(m_lane_feeds_summary, 0, wxALIGN_CENTER_VERTICAL);
+    return sizer;
+}
+
+void TabPrinter::update_lane_feeds_summary()
+{
+    if (m_lane_feeds_summary == nullptr)
+        return;
+    // A settings row ignores sizer borders, so a space widens the gap to the button.
+    const wxString summary = " " + lane_feeds_summary(m_config->opt_string("lane_feeds"), toolhead_positions(*m_config));
+    if (m_lane_feeds_summary->GetLabel() == summary)
+        return;
+    m_lane_feeds_summary->SetLabel(summary);
+    m_lane_feeds_summary->SetSize(m_lane_feeds_summary->GetBestSize());
+    // Moves the row's reset arrow, which is drawn after the summary.
+    m_lane_feeds_summary->GetParent()->Refresh();
 }
 
 // Return a callback to create a TabPrinter widget to edit bed shape
