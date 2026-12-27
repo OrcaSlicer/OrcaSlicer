@@ -7049,6 +7049,7 @@ void PrintConfigDef::init_fff_params()
                      "and even layers print a 0.4 mm outer wall and 0.8 mm inner walls.\n\n"
                      "This needs at least two walls and different line widths for the outer and inner walls. The joints are offset by the difference "
                      "between the two widths, so inner walls about twice as wide as the outer wall interlock best.\n\n"
+                     "The outer wall's width changes on every other layer, which can make its surface less even.\n\n"
                      "With the Classic wall generator, parts with areas too narrow for two of the wider walls keep their normal line widths.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
