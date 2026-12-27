@@ -70,6 +70,8 @@
 #include "slic3r/Utils/CrealityPrint.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/SnapmakerPrinterAgent.hpp"
+#include "slic3r/Utils/QidiPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "test_utils.hpp"
 
@@ -1950,15 +1952,18 @@ TEST_CASE("Lanes keyed by name are numbered by their tool", "[MoonrakerPrinterAg
     CHECK(agent.lane_feeds(2) == "1,2");
 }
 
+TEST_CASE("Printers reached through Moonraker get no test upload before a LAN send", "[MoonrakerPrinterAgent][Upload]")
+{
+    CHECK_FALSE(MoonrakerPrinterAgent("").requires_upload_check());
+    CHECK_FALSE(QidiPrinterAgent("").requires_upload_check());
+    CHECK_FALSE(SnapmakerPrinterAgent("").requires_upload_check());
+    CHECK_FALSE(CrealityPrintAgent("").requires_upload_check());
+}
+
 TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
 {
     CrealityPrintAgent   creality("");
     MoonrakerPrinterAgent moonraker("");
-
-    // The K2 validates the access code on the real /upload transfer, so the dummy
-    // "verify_job" upload would only leave a file on the printer.
-    CHECK_FALSE(creality.requires_upload_check());
-    CHECK(moonraker.requires_upload_check());
 
     // Its status only exists once the agent asks for it.
     CHECK(creality.needs_status_pull_before_ready());

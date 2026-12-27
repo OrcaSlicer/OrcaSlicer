@@ -86,6 +86,8 @@ public:
 
     // Print Job Operations
     bool supports_upload_directories() const override { return true; }
+    // The real upload goes over HTTP and reports a wrong address or API key itself
+    bool requires_upload_check() const override { return false; }
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
