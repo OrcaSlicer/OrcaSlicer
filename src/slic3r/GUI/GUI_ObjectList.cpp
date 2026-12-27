@@ -1380,8 +1380,9 @@ static std::optional<ClipboardProcessSettings::Level> clipboard_settings_level(I
 
 bool ObjectList::has_clipboard_selection() const
 {
-    const wxDataViewItem item = GetSelection();
-    return item && (m_objects_model->GetItemType(item) & (itSettings | itLayer | itLayerRoot));
+    wxDataViewItemArray items;
+    GetSelections(items);
+    return !items.empty() && (m_objects_model->GetItemType(items.front()) & (itSettings | itLayer | itLayerRoot));
 }
 
 SelectionClipboard ObjectList::capture_list_selection(bool settings_only) const
@@ -1403,7 +1404,7 @@ SelectionClipboard ObjectList::capture_list_selection(bool settings_only) const
             result.ranges = source.layer_config_ranges;
         else
             for (const auto& row : items)
-                if (m_objects_model->GetItemType(row) & itLayer) {
+                if ((m_objects_model->GetItemType(row) & itLayer) && m_objects_model->GetObjectIdByItem(row) == index) {
                     const auto it = source.layer_config_ranges.find(m_objects_model->GetLayerRangeByItem(row));
                     if (it != source.layer_config_ranges.end())
                         result.ranges.emplace(*it);

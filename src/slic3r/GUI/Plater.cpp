@@ -7542,6 +7542,8 @@ struct Plater::priv
 
     MenuFactory menus;
     std::optional<PublishedSelectionClipboard> selection_clipboard;
+    std::optional<ReceivedSelectionClipboard> received_clipboard;
+    std::optional<SelectionClipboardOffer> received_clipboard_offer;
     bool publish_selection(SelectionClipboard selection);
     bool can_apply_clipboard_offer(const SelectionClipboardOffer& offer, bool settings_only) const;
 
@@ -23931,6 +23933,8 @@ bool Plater::priv::publish_selection(SelectionClipboard selection)
         return false;
     }
     selection_clipboard = std::move(published);
+    received_clipboard.reset();
+    received_clipboard_offer.reset();
     return true;
 }
 
@@ -24001,6 +24005,11 @@ void Plater::paste_from_clipboard(bool settings_only)
     if (!IsShown() || !p->is_view3D_shown())
         return;
     const auto offer = read_selection_clipboard_offer();
+    if (!offer || !p->received_clipboard_offer || p->received_clipboard_offer->id != offer->id ||
+        p->received_clipboard_offer->kind != offer->kind) {
+        p->received_clipboard.reset();
+        p->received_clipboard_offer.reset();
+    }
     if (!offer || !p->can_apply_clipboard_offer(*offer, settings_only))
         return;
 
@@ -24014,16 +24023,22 @@ void Plater::paste_from_clipboard(bool settings_only)
         local = p->selection_clipboard->selection;
         data = local.get();
     } else {
-        remote = read_selection_clipboard(*offer);
-        if (!remote) {
+        if (!p->received_clipboard) {
+            p->received_clipboard = read_selection_clipboard(*offer);
+            if (p->received_clipboard)
+                p->received_clipboard_offer = offer;
+        }
+        if (!p->received_clipboard) {
             show_error(this, _L("OrcaSlicer could not read the copied selection. Copy it again in the source window."));
             return;
         }
-        if (const auto* geometry = std::get_if<ClipboardGeometry>(&remote->selection);
+        if (const auto* geometry = std::get_if<ClipboardGeometry>(&p->received_clipboard->selection);
             geometry && !selection.can_paste_geometry(*geometry)) {
             show_error(this, _L("The copied geometry is incompatible with the current project or selection."));
             return;
         }
+        // Each target applies its own filament mapping. Keep the decoded snapshot intact.
+        remote = p->received_clipboard;
         if (!map_received_selection_filaments(this, *remote, *wxGetApp().preset_bundle))
             return;
         data = &remote->selection;

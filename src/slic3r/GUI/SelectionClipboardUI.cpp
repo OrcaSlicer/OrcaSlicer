@@ -87,8 +87,8 @@ std::optional<std::string> encode_offer(const std::string& id, const SelectionCl
     std::string prefix = id + encode_clipboard_filaments(filaments) + '\n';
     if (prefix.size() > max_filament_header)
         return {};
-    prefix.append(*data);
-    return prefix;
+    data->insert(0, prefix);
+    return data;
 }
 
 wxString slot_label(size_t index, const ClipboardFilament& slot)
