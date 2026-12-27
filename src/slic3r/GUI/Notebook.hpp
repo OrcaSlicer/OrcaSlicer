@@ -22,7 +22,7 @@
 #include <wx/notebook.h>
 
 class wxObject;
-
+class wxPanel;
 class Button;
 
 // custom message the ButtonsListCtrl sends to its parent (Notebook) to notify a selection change:
@@ -70,6 +70,7 @@ private:
     std::vector<wxString>           m_pageLabels; // ORCA
     std::vector<std::string>        m_pageIcons;  // ORCA: resource icon name per page, plugin pages empty
     wxWindow*                       m_overflow_button{nullptr}; // ORCA
+    wxPanel*                        m_bottom_border{nullptr}; // ORCA
 };
 
 class Notebook : public wxBookCtrlBase
@@ -490,17 +491,28 @@ protected:
             page->SetSize(GetPageRect());
     }
 
+    virtual int DoSetSelection(size_t n, int flags = 0) override
+    {
+        m_target_page = GetPage(n);
+        const int ret = wxBookCtrlBase::DoSetSelection(n, flags);
+        m_target_page = nullptr;
+        return ret;
+    }
+
     virtual void DoShowPage(wxWindow * page, bool show) override
     {
         if (show)
             page->ShowWithEffect(m_showEffect, m_showTimeout);
-        else
+        // Tabs may share one page window (Prepare/Preview -> m_plater). Hiding it just to re-show it
+        // unmaps and remaps its GL canvases, which triggers a mutter subsurface bug on Wayland.
+        else if (page != m_target_page)
             page->HideWithEffect(m_hideEffect, m_hideTimeout);
     }
 
 private:
     void Init();
 
+    wxWindow* m_target_page{nullptr}; // page being selected; DoShowPage must not hide it
     std::vector<wxString> m_pageNames; // index-parallel to wxBookCtrlBase::m_pages
 
     wxShowEffect m_showEffect,

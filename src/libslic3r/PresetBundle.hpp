@@ -469,8 +469,9 @@ public:
     void reset_default_nozzle_volume_type();
 
     std::vector<int> get_used_tpu_filaments(const std::vector<int> &used_filaments);
-    // Orca: update selected filament and print
-    void           update_selections(AppConfig &config);
+    // Orca: update selected filament and print. keep_project_filaments keeps the project's filaments
+    // and their colors instead of the printer's remembered ones.
+    void           update_selections(AppConfig &config, bool keep_project_filaments = false);
     void set_calibrate_printer(std::string name);
 
     void set_is_validation_mode(bool mode) { validation_mode = mode; }
@@ -486,6 +487,9 @@ public:
     std::vector<Preset *> get_filament_presets_for_machine(const std::string &printer_type,
                                                            const std::string &nozzle_diameter_str,
                                                            bool               include_user_presets);
+    // Orca: the same filaments for one printer preset, which the profile library export
+    // (ProfileLibrary.hpp) applies to every system printer preset.
+    std::vector<Preset *> get_filament_presets_for_printer(const Preset &printer, bool include_user_presets);
     // Orca: the variant index of a filament preset's per-variant options on extruder extruder_id of a printer
     // preset, with the nozzle volume type the machine reports; 0 when the filament has no such variant.
     static int            get_filament_variant_index(const DynamicPrintConfig &filament_config,
@@ -503,6 +507,11 @@ public:
                                                                                                int                extruder_id,
                                                                                                NozzleVolumeType   nozzle_volume_type);
     Preset *                    get_similar_printer_preset(std::string printer_model, std::string printer_variant);
+    // ORCA: the variant a printer preset stands for where a nozzle is picked: its printer_variant, or its nozzle
+    // diameter when it is a user preset that changed the nozzle and kept the variant of the preset it is based on.
+    static std::string          printer_preset_variant(const Preset &preset);
+    // ORCA: the preset of the selected printer's variant `printer_variant` a pick of the nozzle switches to.
+    Preset *                    get_printer_preset_of_variant(const std::string &printer_variant);
 
     PresetCollection            prints;
     PresetCollection            sla_prints;
@@ -574,10 +583,10 @@ public:
     int get_printer_extruder_count() const;
     bool support_different_extruders() const;
 
-    // Orca: Ensure filament_presets has at least min_filament_count() slots on FFF printers.
-    // Called from (load|update)_selections before the parallel project_config arrays
-    // (filament_colour/colour_type/map) are sized off filament_presets.size(), so a
-    // short saved filament list doesn't truncate the loaded colors.
+    // Orca: Ensure filament_presets is not empty on FFF printers. The slot count is independent
+    // of the extruder count, so this only seeds a safe default when nothing is selected; a saved
+    // or imported list of any positive length is left as it is. Called from (load|update)_selections
+    // before the parallel project_config arrays are sized off filament_presets.size().
     void update_filament_count();
 
     // Load user configuration and store it into the user profiles.
@@ -651,6 +660,34 @@ public:
     // Read out the number of extruders from an active printer preset,
     // update size and content of filament_presets.
     void                        update_multi_material_filament_presets(size_t to_delete_filament_id = size_t(-1));
+
+    // Call when the edited printer has other lanes than previous_lane_feeds, the configured_lane_feeds() before the
+    // change. When lanes start to pick its toolheads, every toolhead gets the flush multiplier of the first one, unless
+    // one of the others has a value other than the 1 that resize_flush_volumes_matrix() gives a new toolhead without lanes.
+    // When the lanes no longer pick them, the others go back to 1, unless one of them differs from the first one.
+    void                        update_flush_multipliers_on_lane_change(const std::vector<int> &previous_lane_feeds);
+
+    // Multi nozzle diameter mode (mixed nozzle sizes on one plate), a project setting.
+    // Supported by printers with a hotend rack (handle_hotend_as_extruder, several rack slots).
+    bool                        supports_multi_nozzle_diameter_mode() const;
+    bool                        multi_nozzle_diameter_mode() const;
+    void                        set_multi_nozzle_diameter_mode(bool enabled);
+    // Nozzle size a filament is printed with in the mode; 0 when it follows the printer's nozzle.
+    double                      filament_nozzle_diameter(size_t filament_idx) const;
+    void                        set_filament_nozzle_diameter(size_t filament_idx, double diameter);
+    // Rebuild the project's per-slot rack (extruder_nozzle_*) from the filament sizes, see
+    // build_multi_nozzle_rack_for_filaments(). Clears the per-slot keys when the mode is off.
+    void                        update_multi_nozzle_rack();
+    // The rack read from a synced printer: the hotends actually installed. While it is set, the mode
+    // uses it instead of a rack built from the filament sizes. An empty rack clears it.
+    void                        set_synced_multi_nozzle_rack(MultiNozzleRackSlots rack);
+    bool                        has_synced_multi_nozzle_rack() const { return m_synced_multi_nozzle_rack.has_value(); }
+    // The distinct sizes of the installed hotends, smallest first; empty without a synced rack.
+    std::vector<double>         synced_multi_nozzle_diameters() const;
+    // Sizes a filament can be given: those its presets (same filament_id) were made for on this printer model,
+    // limited to a synced rack's sizes. Without such presets every size of the model is offered. Empty for a
+    // mixed slot, whose size follows its components.
+    std::vector<double>         filament_nozzle_size_options(size_t filament_idx) const;
     // Mixed-color filament slots: virtual slots realized from 2-3 physical filaments.
     bool                        is_mixed_filament(size_t idx) const;
     std::vector<size_t>         physical_filament_config_indices() const;
@@ -679,6 +716,9 @@ public:
     // based on the user configuration.
     // If the "vendor" section is missing, enable all models and variants of the particular vendor.
     void                        load_installed_printers(const AppConfig &config);
+    // Set the is_visible flag for filaments from the user configuration's filaments section,
+    // first adding there the default filaments of each installed printer that no installed filament fits.
+    void                        load_installed_filaments(AppConfig &config);
 
     const std::string&          get_preset_name_by_alias(const Preset::Type& preset_type, const std::string& alias) const;
 
@@ -741,11 +781,7 @@ public:
         const std::atomic<bool>* cancel = nullptr, std::vector<std::string>* failed = nullptr);
 
 private:
-    // Orca: The fewest filaments the selected FFF printer runs with. A tool changer carries one
-    // filament per tool, so it needs one per nozzle. A printer feeding filaments through shared
-    // nozzles (single_extruder_multi_material, e.g. a Bambu Lab H2D) maps any number of them onto
-    // its nozzles, so one is enough, and the user may delete down to it.
-    size_t min_filament_count() const;
+    std::optional<MultiNozzleRackSlots> m_synced_multi_nozzle_rack;
 
     // Move the presets and vendor profiles of `others` into this bundle, in one pass
     // over each collection. A preset whose name this bundle or an earlier one of
@@ -937,9 +973,8 @@ private:
     // Update renamed_from and alias maps of system profiles.
     void 						update_system_maps();
 
-    // Set the is_visible flag for filaments and sla materials,
-    // apply defaults based on enabled printers when no filaments/materials are installed.
-    void                        load_installed_filaments(AppConfig &config);
+    // Set the is_visible flag for sla materials,
+    // apply defaults based on enabled printers when no materials are installed.
     void                        load_installed_sla_materials(AppConfig &config);
 
     // Load print, filament & printer presets from a config. If it is an external config, then the name is extracted from the external path.
@@ -968,6 +1003,12 @@ private:
 };
 
 ENABLE_ENUM_BITMASK_OPERATORS(PresetBundle::LoadConfigBundleAttribute)
+
+// GUI overload of effective_physical_extruder_map() (PrintConfig.hpp): resolves the effective pem
+// from a live PresetBundle using the project_config → printer preset fallback. Use this instead of
+// open-coding the lookup at ghost-color, tooltip, click-gate and cache-key call sites so they all
+// agree with what the slicer sees.
+ConfigOptionInts effective_physical_extruder_map(const PresetBundle& pb);
 
 } // namespace Slic3r
 

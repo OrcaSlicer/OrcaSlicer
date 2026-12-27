@@ -8,7 +8,9 @@
 	"instantiation": "true",
 	"nozzle_temperature": "255",
 	"hot_plate_temp_initial_layer": "100",
+	"textured_plate_temp_initial_layer": "100",
 	"hot_plate_temp": "105",
+	"textured_plate_temp": "105",
 	"slow_down_min_speed": "15",
 	"filament_flow_ratio": [
 		"1"

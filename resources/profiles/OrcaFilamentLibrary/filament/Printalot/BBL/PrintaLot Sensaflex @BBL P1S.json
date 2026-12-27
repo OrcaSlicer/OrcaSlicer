@@ -1,0 +1,13 @@
+{
+	"type": "filament",
+	"name": "PrintaLot Sensaflex @BBL P1S",
+	"inherits": "PrintaLot Sensaflex @base",
+	"from": "system",
+	"setting_id": "5B01zb43z1LEKkHh",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Bambu Lab P1S 0.4 nozzle",
+		"Bambu Lab P1S 0.6 nozzle",
+		"Bambu Lab P1S 0.8 nozzle"
+	]
+}

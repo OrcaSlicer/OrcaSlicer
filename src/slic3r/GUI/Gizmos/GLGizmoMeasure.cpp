@@ -1,4 +1,5 @@
 #include "GLGizmoMeasure.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -46,6 +47,7 @@
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/GLShader.hpp"
 #include "slic3r/GUI/OpenGLManager.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/GUI_Geometry.hpp"
 #include <tbb/parallel_for.h>
 
@@ -68,6 +70,7 @@
 
 namespace Slic3r {
 namespace GUI {
+
 std::string GLGizmoMeasure::format_double(double value)
 {
     char buf[1024];
@@ -294,7 +297,8 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
                     case EMode::FeatureSelection: { item = { false, m_curr_feature, m_curr_feature }; break; }
                     case EMode::PointSelection:   {
                        item = { false, m_curr_feature, Measure::SurfaceFeature(*m_curr_point_on_feature_position)};
-                       auto local_pt = m_curr_feature->world_tran.inverse() * (*m_curr_point_on_feature_position);
+                       const auto &base = m_mesh_measure_transform.at(static_cast<GLVolume *>(m_curr_feature->volume));
+                       auto local_pt = base * m_curr_feature->world_tran.inverse() * (*m_curr_point_on_feature_position);
                        item.feature->origin_surface_feature = std::make_shared<Measure::SurfaceFeature>(local_pt);
                        item.feature->world_tran             = m_curr_feature->world_tran;
                        item.feature->volume                 = m_curr_feature->volume;
@@ -519,6 +523,12 @@ void GLGizmoMeasure::on_set_state()
         m_editing_distance = false;
         m_is_editing_distance_first_frame = true;
         std::map<GLVolume *, std::shared_ptr<Measure::Measuring>>().swap(m_mesh_measure_map);
+        m_mesh_measure_transform.clear();
+        // The raycasters point into the scene's volumes, which a reload frees while the gizmo is
+        // closed; the next open rebuilds them in data_changed(), which must not take the path kept
+        // for the gizmo's own pending transform.
+        reset_all_pick();
+        m_pending_scale = 0;
     }
     else {
         m_mode = EMode::FeatureSelection;
@@ -711,9 +721,10 @@ void GLGizmoMeasure::on_render()
         else {
             std::optional<Measure::SurfaceFeature> curr_feature = std::nullopt;
             if (m_curr_measuring) {
-                curr_feature = wxGetMouseState().LeftIsDown() ? m_curr_feature :
-                               mouse_on_object                ? m_curr_measuring->get_feature(model_facet_idx, position_on_model,
-                                                                               m_mesh_raycaster_map[m_last_hit_volume]->get_transform(), m_only_select_plane) :
+                curr_feature = Slic3r::GUI::get_mouse_state().LeftIsDown() ? m_curr_feature :
+                               mouse_on_object                ? m_curr_measuring->get_feature(model_facet_idx,
+                                                                               m_mesh_measure_transform.at(m_last_hit_volume) * position_on_model,
+                                                                               m_mesh_raycaster_map[m_last_hit_volume]->get_transform() * m_mesh_measure_transform.at(m_last_hit_volume).inverse(), m_only_select_plane) :
                                                               std::nullopt;
             }
             if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY && curr_feature.has_value()) {
@@ -961,11 +972,12 @@ void GLGizmoMeasure::on_render()
     auto hover_selection_color = [this]() {
       return ((m_mode == EMode::PointSelection && !m_selected_features.first.feature.has_value()) ||
               (m_mode != EMode::PointSelection && (!m_selected_features.first.feature.has_value() || *m_curr_feature == *m_selected_features.first.feature))) ?
-          SELECTED_1ST_COLOR : SELECTED_2ND_COLOR;
+          selected_1st_color() : selected_2nd_color();
     };
 
     auto hovering_color = [this, hover_selection_color]() {
-        return (m_mode == EMode::PointSelection) ? HOVER_COLOR : hover_selection_color();
+        // ORCA: brighter version of the selection color
+        return (m_mode == EMode::PointSelection) ? lerp(hover_selection_color(), ColorRGBA::WHITE(), 0.6f) : hover_selection_color();
     };
 
     if (m_curr_feature.has_value()) {
@@ -1006,9 +1018,9 @@ void GLGizmoMeasure::on_render()
             case Measure::SurfaceFeatureType::Circle:
             {
                 if (m_selected_features.first.is_center && m_curr_feature == m_selected_features.first.source)
-                    colors = { SELECTED_1ST_COLOR, NEUTRAL_COLOR };
+                    colors = { selected_1st_color(), NEUTRAL_COLOR };
                 else if (m_selected_features.second.is_center && m_curr_feature == m_selected_features.second.source)
-                    colors = { SELECTED_2ND_COLOR, NEUTRAL_COLOR };
+                    colors = { selected_2nd_color(), NEUTRAL_COLOR };
                 else
                     colors = { hovering_color(), hovering_color() };
                 break;
@@ -1033,18 +1045,18 @@ void GLGizmoMeasure::on_render()
         if (m_hover_id == SEL_SPHERE_1_ID && (m_selected_features.first.is_center || is_feature_with_center(*m_selected_features.first.feature))) {
             // hovering over a center
             feature_to_render = m_selected_features.first.source;
-            colors = { NEUTRAL_COLOR, SELECTED_1ST_COLOR };
+            colors = { NEUTRAL_COLOR, selected_1st_color() };
             requires_raycaster_update = true;
         }
         else if (is_feature_with_center(*m_selected_features.first.feature)) {
             // hovering over a feature with center
             feature_to_render = m_selected_features.first.feature;
-            colors = { SELECTED_1ST_COLOR, NEUTRAL_COLOR };
+            colors = { selected_1st_color(), NEUTRAL_COLOR };
             requires_raycaster_update = true;
         }
         else {
             feature_to_render = m_selected_features.first.feature;
-            colors = { SELECTED_1ST_COLOR };
+            colors = { selected_1st_color() };
             requires_raycaster_update = m_selected_features.first.feature->get_type() == Measure::SurfaceFeatureType::Point;
         }
 
@@ -1067,18 +1079,18 @@ void GLGizmoMeasure::on_render()
         if (m_hover_id == SEL_SPHERE_2_ID && (m_selected_features.second.is_center || is_feature_with_center(*m_selected_features.second.feature))) {
             // hovering over a center
             feature_to_render = m_selected_features.second.source;
-            colors = { NEUTRAL_COLOR, SELECTED_2ND_COLOR };
+            colors = { NEUTRAL_COLOR, selected_2nd_color() };
             requires_raycaster_update = true;
         }
         else if (is_feature_with_center(*m_selected_features.second.feature)) {
             // hovering over a feature with center
             feature_to_render = m_selected_features.second.feature;
-            colors = { SELECTED_2ND_COLOR, NEUTRAL_COLOR };
+            colors = { selected_2nd_color(), NEUTRAL_COLOR };
             requires_raycaster_update = true;
         }
         else {
             feature_to_render = m_selected_features.second.feature;
-            colors = { SELECTED_2ND_COLOR };
+            colors = { selected_2nd_color() };
             requires_raycaster_update = m_selected_features.second.feature->get_type() == Measure::SurfaceFeatureType::Point;
         }
 
@@ -1296,7 +1308,7 @@ void GLGizmoMeasure::render_dimensioning()
             m_imgui->text(txt);
             if (m_hit_different_volumes.size() < 2 && wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasView3D) {
                 ImGui::SameLine();
-                if (m_imgui->image_button(ImGui::SliderFloatEditBtnIcon, _L("Edit to scale"))) {
+                if (m_imgui->image_button(ImGui::SliderFloatEditBtnIcon, _L("Edit to scale"), "Edit to scale")) {
                     m_editing_distance = true;
                     edit_value         = curr_value;
                     m_imgui->requires_extra_frame();
@@ -1709,11 +1721,11 @@ void GLGizmoMeasure::render_dimensioning()
             !(m_measure_mode == EMeasureMode::ONLY_ASSEMBLY && m_assembly_mode == AssemblyMode::FACE_FACE)) {
             auto x_to = dap.from;
             x_to[0]   = dap.to[0];
-            point_point(dap.from, x_to, x_to[0] - dap.from[0], ColorRGBA::RED(), false, false);
+            point_point(dap.from, x_to, x_to[0] - dap.from[0], ui_colors().axes[X], false, false); // ORCA match axis color
             auto y_to = x_to;
             y_to[1]   = dap.to[1];
-            point_point(x_to, y_to, y_to[1] - x_to[1], ColorRGBA::GREEN(), false, false);
-            point_point(y_to, dap.to, dap.to[2] - y_to[2], ColorRGBA::BLUE(), false, false);
+            point_point(x_to, y_to, y_to[1] - x_to[1], ui_colors().axes[Y], false, false);         // ORCA match axis color
+            point_point(y_to, dap.to, dap.to[2] - y_to[2], ui_colors().axes[Z], false, false);     // ORCA match axis color
         }
 
         point_point(dap.from, dap.to, dap.dist, ColorRGBA::WHITE());
@@ -1878,7 +1890,7 @@ void GLGizmoMeasure::show_selection_ui()
                 m_imgui->text(_u8L("Select 2 points or circles on objects and\nspecify distance between them.")); // tip
             }
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(SELECTED_1ST_COLOR));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(selected_1st_color()));
         if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY) {
             if (m_assembly_mode == AssemblyMode::FACE_FACE) {
                 m_imgui->text(_u8L("Face 1 (Fixed)"));
@@ -1896,7 +1908,7 @@ void GLGizmoMeasure::show_selection_ui()
             ImGui::SameLine(selection_cap_length + feature_first_text_length + space_size * 2);
             ImGui::PushItemWidth(space_size * 2);
             ImGui::PushID("Reset1"); // for image_button
-            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, _L("Reset"))) { reset_feature1(); }
+            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, _L("Reset"), "Reset feature 1")) { reset_feature1(); }
             ImGui::PopID();
         }
         ImGui::PopStyleColor();
@@ -1904,7 +1916,7 @@ void GLGizmoMeasure::show_selection_ui()
         auto        feature_second_text        = format_item_text(m_selected_features.second);
         const float feature_second_text_length = ImGui::CalcTextSize((_u8L(feature_second_text)).c_str()).x;
         ImGui::AlignTextToFramePadding();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(SELECTED_2ND_COLOR));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(selected_2nd_color()));
         if (m_measure_mode == EMeasureMode::ONLY_ASSEMBLY) {
             if (m_assembly_mode == AssemblyMode::FACE_FACE) {
                 m_imgui->text(_u8L("Face 2 (Moving)"));
@@ -1922,7 +1934,7 @@ void GLGizmoMeasure::show_selection_ui()
             ImGui::SameLine(selection_cap_length + feature_second_text_length + space_size * 2);
             ImGui::PushItemWidth(space_size * 2);
             ImGui::PushID("Reset2");
-            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, _L("Reset"))) { reset_feature2(); }
+            if (m_imgui->image_button(m_is_dark_mode ? ImGui::RevertBtn : ImGui::RevertBtn, _L("Reset"), "Reset feature 2")) { reset_feature2(); }
             ImGui::PopID();
         }
         ImGui::PopStyleColor();
@@ -1952,7 +1964,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
         ImGui::TableSetColumnIndex(1);
         m_imgui->text_colored(col_2_color, col_2);
         ImGui::TableSetColumnIndex(2);
-        if (m_imgui->image_button(m_is_dark_mode ? ImGui::ClipboardBtnDarkIcon : ImGui::ClipboardBtnIcon, _L("Copy to clipboard"))) {
+        if (m_imgui->image_button(m_is_dark_mode ? ImGui::ClipboardBtnDarkIcon : ImGui::ClipboardBtnIcon, _L("Copy to clipboard"), "Copy to clipboard")) {
             wxTheClipboard->Open();
             wxTheClipboard->SetData(new wxTextDataObject(wxString((col_1 + ": " + col_2).c_str(), wxConvUTF8)));
             wxTheClipboard->Close();
@@ -1967,7 +1979,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
             bool volume = m_hit_different_volumes.size() == 1;
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()), "X:"); // ORCA match axis color
+            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]), "X:"); // ORCA match axis color
             ImGui::TableSetColumnIndex(1);
             ImGui::PushItemWidth(m_input_size_max);
             m_imgui->disabled_begin(volume || !m_can_set_xyz_distance); // ORCA disable only input box othervise axis colors rendered dimmed
@@ -1976,7 +1988,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
 
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()), "Y:"); // ORCA match axis color
+            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]), "Y:"); // ORCA match axis color
             ImGui::TableSetColumnIndex(1);
             m_imgui->disabled_begin(volume || !m_can_set_xyz_distance); // ORCA disable only input box othervise axis colors rendered dimmed
             ImGui::BBLInputDouble("##measure_distance_y", &m_buffered_distance[1], 0.0f, 0.0f, "%.2f");
@@ -1984,7 +1996,7 @@ void GLGizmoMeasure::show_distance_xyz_ui()
 
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()), "Z:"); // ORCA match axis color
+            m_imgui->text_colored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]), "Z:"); // ORCA match axis color
             ImGui::TableSetColumnIndex(1);
             m_imgui->disabled_begin(volume || !(m_same_model_object && m_can_set_xyz_distance)); // ORCA disable only input box othervise axis colors rendered dimmed
             ImGui::BBLInputDouble("##measure_distance_z", &m_buffered_distance[2], 0.0f, 0.0f, "%.2f");
@@ -2346,10 +2358,17 @@ void GLGizmoMeasure::register_single_mesh_pick()
             } else {
                 const ModelObject*   obj  = selection.get_model()->objects[v->object_idx()];
                 const ModelVolume*   vol  = obj->volumes[v->volume_idx()];
-                auto                 mesh = vol->mesh_ptr();
+                indexed_triangle_set mesh = vol->mesh_ptr()->its;
+                Transform3d base = Transform3d::Identity();
+                base.linear() = world_tran.get_matrix().linear();
+                for (Vec3f &vertex : mesh.vertices)
+                    vertex = (base * vertex.cast<double>()).cast<float>();
+                if (base.linear().determinant() < 0.0)
+                    its_flip_triangles(mesh);
+                m_mesh_measure_transform[v] = base;
                 m_mesh_raycaster_map[v] = std::make_shared<PickRaycaster>(-1, *v->mesh_raycaster, world_tran.get_matrix());
                 m_mesh_raycaster_map[v]->set_transform(world_tran.get_matrix());
-                m_mesh_measure_map[v] = std::make_shared<Measure::Measuring>(mesh->its);
+                m_mesh_measure_map[v] = std::make_shared<Measure::Measuring>(mesh);
             }
         }
     }
@@ -2479,7 +2498,7 @@ void GLGizmoMeasure::update_world_plane_features(Measure::Measuring *cur_measuri
             feautre.world_plane_features->clear(); // resize(cur_plane_features->size());
             for (size_t i = 0; i < cur_plane_features->size(); i++) {
                 Measure::SurfaceFeature temp(cur_plane_features->at(i));
-                temp.translate(feautre.world_tran);
+                temp.translate(feautre.world_tran * m_mesh_measure_transform.at(static_cast<GLVolume *>(feautre.volume)).inverse());
                 feautre.world_plane_features->push_back(std::move(temp));
             }
         }
@@ -2497,7 +2516,7 @@ void GLGizmoMeasure::update_feature_by_tran(Measure::SurfaceFeature &feature)
     case Measure::SurfaceFeatureType::Circle:
     case Measure::SurfaceFeatureType::Plane: {
         feature.clone(*feature.origin_surface_feature);
-        feature.translate(feature.world_tran);
+        feature.translate(feature.world_tran * m_mesh_measure_transform.at(volume).inverse());
         if (feature.get_type() == Measure::SurfaceFeatureType::Circle) {
             m_feature_circle_first.last_circle_feature.reset();
             m_feature_circle_first.inv_zoom             = 0;
@@ -2572,12 +2591,13 @@ void GLGizmoMeasure::set_to_parallel(bool same_model_object, bool take_shot, boo
                 v->set_instance_rotation(rotation);
                 selection->rotate(v->object_idx(), v->instance_idx(), v->get_instance_transformation().get_matrix());
             } else {
-                Geometry::Transformation world_tran(v->world_matrix());
-                auto        new_tran         = r_m * world_tran.get_rotation_matrix();
-                Transform3d volume_rotation_tran = v->get_instance_transformation().get_rotation_matrix().inverse() * new_tran;
-                Vec3d       rotation             = Geometry::extract_euler_angles(volume_rotation_tran);
-                v->set_volume_rotation(rotation);
-                selection->rotate(v->object_idx(), v->instance_idx(), v->volume_idx(), v->get_volume_transformation().get_matrix());
+                const Transform3d &instance = v->get_instance_transformation().get_matrix();
+                Transform3d rotated_world = instance * v->get_volume_transformation().get_matrix();
+                // Rotate about the part origin while retaining its position and full affine transform.
+                rotated_world.linear() = rotation_matrix * rotated_world.linear().eval();
+                const Transform3d volume_tran = instance.inverse() * rotated_world;
+                v->set_volume_transformation(volume_tran);
+                selection->rotate(v->object_idx(), v->instance_idx(), v->volume_idx(), volume_tran);
             }
             wxGetApp().plater()->canvas3D()->do_rotate("");
             register_single_mesh_pick();

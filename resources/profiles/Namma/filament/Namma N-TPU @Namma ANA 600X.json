@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-TPU @Namma ANA 600X",
+  "renamed_from": "Namma N-TPU @Namma ANA 600",
+  "inherits": "fdm_filament_tpu",
+  "from": "system",
+  "setting_id": "eU9Jd0WCRQG2WKUi",
+  "filament_id": "OFMw1kUo",
+  "instantiation": "true",
+  "filament_max_volumetric_speed": ["5"],
+  "compatible_printers": ["Namma ANA 600X 0.8 nozzle", "Namma ANA 600X 0.8 nozzle - COPY MODE", "Namma ANA 600X 0.8 nozzle - MIRROR MODE", "Namma ANA 600X 1.0 nozzle", "Namma ANA 600X 1.0 nozzle - COPY MODE", "Namma ANA 600X 1.0 nozzle - MIRROR MODE"]
+}

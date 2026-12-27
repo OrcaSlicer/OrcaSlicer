@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-ESD @Namma ANA 600X",
+  "renamed_from": "Namma N-PETG-ESD @Namma ANA 600",
+  "inherits": "Namma N-PETG-ESD @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "RrODjsCXo94pnQ6H",
+  "filament_id": "OF0fnvGC",
+  "instantiation": "true",
+  "pressure_advance": ["0.033"],
+  "compatible_printers": ["Namma ANA 600X 0.8 nozzle", "Namma ANA 600X 0.8 nozzle - COPY MODE", "Namma ANA 600X 0.8 nozzle - MIRROR MODE", "Namma ANA 600X 1.0 nozzle", "Namma ANA 600X 1.0 nozzle - COPY MODE", "Namma ANA 600X 1.0 nozzle - MIRROR MODE"]
+}

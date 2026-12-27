@@ -853,6 +853,13 @@ CaliPageSendingPanel::CaliPageSendingPanel(wxWindow* parent, wxWindowID id, cons
         });
 }
 
+CaliPageSendingPanel::~CaliPageSendingPanel()
+{
+    // The worker reports into m_send_progress_bar, whose controls are children of this panel, and
+    // wxWindow destroys them only after this body returns.
+    CalibUtils::stop_print_worker();
+}
+
 void CaliPageSendingPanel::create(wxWindow* parent)
 {
     auto panel_sizer = new wxBoxSizer(wxVERTICAL);
@@ -957,6 +964,9 @@ void CaliPageSendingPanel::show_send_failed_info(bool show, int code, wxString d
             m_st_txt_error_code->Wrap(FromDIP(260));
             m_st_txt_error_desc->Wrap(FromDIP(260));
             m_st_txt_extra_info->Wrap(FromDIP(260));
+
+            // Lays out the fixed-size panel, which gets no size event on macOS
+            m_sw_print_failed_info->FitInside();
         }
         else {
             m_sw_print_failed_info->Show(false);

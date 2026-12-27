@@ -1,0 +1,10 @@
+{
+  "type": "process",
+  "name": "0.24mm Standard @Namma ANA 300X V2 0.6 nozzle",
+  "renamed_from": "0.24mm Standard @Namma ANA 300 V2 0.6 nozzle",
+  "inherits": "fdm_process_single_0.24_nozzle_0.6",
+  "from": "system",
+  "setting_id": "TXLIHDSrUui99kCa",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300X V2 0.6 nozzle", "Namma ANA 300X V2 0.6 nozzle - COPY MODE", "Namma ANA 300X V2 0.6 nozzle - MIRROR MODE"]
+}

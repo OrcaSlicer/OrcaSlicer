@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "EXO42 IDRE",
-	"model_id": "V420I",
+	"model_id": "volumic-exo42-idre",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

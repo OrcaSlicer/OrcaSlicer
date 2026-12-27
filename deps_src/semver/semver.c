@@ -213,6 +213,77 @@ semver_parse_version (const char *str, semver_t *ver) {
   return (index == 2 || index == 3 || index == 4) ? 0 : -1;
 }
 
+/* Number of decimal digits `str` ends with. */
+static size_t
+trailing_digits (const char *str, size_t len) {
+  size_t digits = 0;
+  while (digits < len && str[len - digits - 1] >= '0' && str[len - digits - 1] <= '9')
+    digits++;
+  return digits;
+}
+
+static int
+is_alphabetic (const char *str, size_t len) {
+  size_t i;
+  for (i = 0; i < len; i++)
+    if ((str[i] < 'a' || str[i] > 'z') && (str[i] < 'A' || str[i] > 'Z'))
+      return 0;
+  return 1;
+}
+
+/*
+ * Orca: compare two prerelease identifiers that differ only in the number they end
+ * with, such as the rc2 and rc10 of Orca's -rcN release tags, by that number.
+ * Semver compares identifiers as strings, which puts rc10 below rc2.
+ *
+ * Only an identifier pair that is the same all-alphabetic prefix plus a trailing
+ * decimal number is compared here. Everything else returns 0 and keeps the plain
+ * lexicographic compare: pure numbers and dotted identifiers are ordered by the
+ * caller's own rules, and identifiers with a different or a non-alphabetic prefix
+ * have no shared number to compare.
+ *
+ * The numbers are compared without parsing them: leading zeros are stripped, the
+ * longer digit string is the larger number, and equal lengths compare lexically, so
+ * no overflow can follow a suffix longer than an int.
+ *
+ * Returns 1 when it compared the identifiers, storing -1, 0 or 1 in res.
+ *
+ * This file is a vendored copy of upstream semver.c; an upstream refresh must carry
+ * this Orca patch (and the 'dev' ranking in compare_prerelease) over.
+ */
+static int
+compare_prerelease_number (const char *x, size_t xlen, const char *y, size_t ylen, int *res) {
+  const char *xnum, *ynum;
+  size_t xdigits, ydigits, xprefix;
+  int cmp;
+
+  xdigits = trailing_digits(x, xlen);
+  ydigits = trailing_digits(y, ylen);
+  if (xdigits == 0 || ydigits == 0 || xdigits == xlen || ydigits == ylen)
+    return 0;
+  xprefix = xlen - xdigits;
+  if (xprefix != ylen - ydigits || memcmp(x, y, xprefix) != 0 || !is_alphabetic(x, xprefix))
+    return 0;
+
+  xnum = x + xprefix;
+  ynum = y + (ylen - ydigits);
+  while (xdigits > 1 && *xnum == '0') {
+    xnum++;
+    xdigits--;
+  }
+  while (ydigits > 1 && *ynum == '0') {
+    ynum++;
+    ydigits--;
+  }
+  if (xdigits != ydigits) {
+    *res = xdigits < ydigits ? -1 : 1;
+    return 1;
+  }
+  cmp = memcmp(xnum, ynum, xdigits);
+  *res = cmp == 0 ? 0 : (cmp < 0 ? -1 : 1);
+  return 1;
+}
+
 static int
 compare_prerelease (char *x, char *y) {
   char *lastx, *lasty, *xptr, *yptr, *endptr;
@@ -259,9 +330,14 @@ compare_prerelease (char *x, char *y) {
       /* String comparison */
       xn = xptr - lastx;
       yn = yptr - lasty;
-      min = xn < yn ? xn : yn;
-      if ((res = strncmp(lastx, lasty, min))) return res < 0 ? -1 : 1;
-      if (xn != yn) return xn < yn ? -1 : 1;
+      // Orca: rc2 and rc10 share a prefix and are ordered by their number.
+      if (compare_prerelease_number(lastx, xn, lasty, yn, &res)) {
+        if (res != 0) return res;
+      } else {
+        min = xn < yn ? xn : yn;
+        if ((res = strncmp(lastx, lasty, min))) return res < 0 ? -1 : 1;
+        if (xn != yn) return xn < yn ? -1 : 1;
+      }
     }
 
     lastx = xptr + 1;

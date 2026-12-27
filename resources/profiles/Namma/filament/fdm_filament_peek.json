@@ -1,0 +1,67 @@
+{
+	"type": "filament",
+	"name": "fdm_filament_peek",
+	"inherits": "fdm_filament_common",
+	"from": "system",
+	"instantiation": "false",
+	"default_filament_colour": [
+		"#A1887F"
+	],
+	"filament_notes": [
+		"N-PEEK"
+	],
+	"filament_type": [
+		"PEEK"
+	],
+	"filament_max_volumetric_speed": [
+		"10"
+	],
+	"filament_density": [
+		"1.28"
+	],
+	"temperature_vitrification": [
+		"200"
+	],
+	"chamber_temperature": [
+		"90"
+	],
+	"chamber_minimal_temperature": [
+		"90"
+	],
+	"idle_temperature": [
+		"375"
+	],
+	"nozzle_temperature_range_low": [
+		"380"
+	],
+	"nozzle_temperature_range_high": [
+		"420"
+	],
+	"nozzle_temperature_initial_layer": [
+		"400"
+	],
+	"nozzle_temperature": [
+		"400"
+	],
+	"hot_plate_temp_initial_layer": [
+		"150"
+	],
+	"hot_plate_temp": [
+		"150"
+	],
+	"fan_min_speed": [
+		"10"
+	],
+	"fan_max_speed": [
+		"20"
+	],
+	"overhang_fan_speed": [
+		"40"
+	],
+	"additional_cooling_fan_speed": [
+		"70"
+	],
+	"filament_flow_ratio": [
+		"0.99"
+	]
+}

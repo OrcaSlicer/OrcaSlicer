@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Rolohaun Delta Flyer Refit",
-	"model_id": "RDFR1_1",
+	"model_id": "rolohaundesign-rolohaun-delta-flyer-refit",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "RolohaunDesign",

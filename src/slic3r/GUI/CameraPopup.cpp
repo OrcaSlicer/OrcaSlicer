@@ -12,6 +12,7 @@
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include <cstddef>
+#include <slic3r/GUI/Widgets/StateColor.hpp>
 #include "slic3r/GUI/Widgets/RadioBox.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
@@ -58,7 +59,7 @@ wxDEFINE_EVENT(EVT_CAM_SOURCE_CHANGE, wxCommandEvent);
 
 #define CAMERAPOPUP_CLICK_INTERVAL 20
 
-const wxColour TEXT_COL = wxColour(43, 52, 54);
+const wxColour TEXT_COL = wxColour(54, 54, 54); // #363636 label color
 
 CameraPopup::CameraPopup(wxWindow *parent)
    : PopupWindow(parent, wxBORDER_NONE | wxPU_CONTAINS_CONTROLS)
@@ -66,10 +67,33 @@ CameraPopup::CameraPopup(wxWindow *parent)
 #ifdef __WINDOWS__
     SetDoubleBuffered(true);
 #endif
-    m_panel = new wxScrolledWindow(this, wxID_ANY);
+    m_panel = new wxScrolledWindow(this, wxID_ANY, wxPoint(0, 0));
     m_panel->SetBackgroundColour(*wxWHITE);
     m_panel->SetMinSize(wxSize(FromDIP(180),-1));
     m_panel->Bind(wxEVT_MOTION, &CameraPopup::OnMouse, this);
+
+    // ORCA add border for popups. it required to add this controls because it covers all background
+    m_panel->Bind(wxEVT_PAINT, [this](wxPaintEvent& evt) {
+        if(!m_panel)
+            return;
+
+        wxPaintDC dc(m_panel);
+        int pen_w = std::max(2, m_panel->FromDIP(2));
+        if (pen_w % 2 != 0)
+            pen_w++; // Prevent 1px asymmetry on 125%/150% DPI scaling
+
+        int half_pen = pen_w / 2;
+        wxSize sz = m_panel->GetClientSize();
+
+        if (sz.x <= pen_w || sz.y <= pen_w)
+            return;
+
+        dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#009688")), pen_w));
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+
+        // +1 accounts for wxDC's exclusive right/bottom boundary
+        dc.DrawRoundedRectangle(half_pen, half_pen, sz.x - pen_w + 1, sz.y - pen_w + 1, 0);
+    });
 
     main_sizer = new wxBoxSizer(wxVERTICAL);
     wxFlexGridSizer* top_sizer = new wxFlexGridSizer(0, 2, 0, FromDIP(50));
@@ -80,14 +104,14 @@ CameraPopup::CameraPopup(wxWindow *parent)
     //recording
     m_text_recording = new wxStaticText(m_panel, wxID_ANY, _L("Auto-record Monitoring"));
     m_text_recording->Wrap(-1);
-    m_text_recording->SetFont(Label::Head_14);
+    m_text_recording->SetFont(Label::Body_14);
     m_text_recording->SetForegroundColour(TEXT_COL);
     m_switch_recording = new SwitchButton(m_panel);
 
     //vcamera
     m_text_vcamera = new wxStaticText(m_panel, wxID_ANY, _L("Go Live"));
     m_text_vcamera->Wrap(-1);
-    m_text_vcamera->SetFont(Label::Head_14);
+    m_text_vcamera->SetFont(Label::Body_14);
     m_text_vcamera->SetForegroundColour(TEXT_COL);
     m_switch_vcamera = new SwitchButton(m_panel);
 
@@ -99,7 +123,7 @@ CameraPopup::CameraPopup(wxWindow *parent)
 #if !BBL_RELEASE_TO_PUBLIC
     m_text_liveview_retry = new wxStaticText(m_panel, wxID_ANY, _L("Liveview Retry"));
     m_text_liveview_retry->Wrap(-1);
-    m_text_liveview_retry->SetFont(Label::Head_14);
+    m_text_liveview_retry->SetFont(Label::Body_14);
     m_text_liveview_retry->SetForegroundColour(TEXT_COL);
     m_switch_liveview_retry = new SwitchButton(m_panel);
     bool auto_retry         = wxGetApp().app_config->get("liveview", "auto_retry") != "false";
@@ -117,7 +141,7 @@ CameraPopup::CameraPopup(wxWindow *parent)
     //resolution
     m_text_resolution = new wxStaticText(m_panel, wxID_ANY, _L("Resolution"));
     m_text_resolution->Wrap(-1);
-    m_text_resolution->SetFont(Label::Head_14);
+    m_text_resolution->SetFont(Label::Body_14);
     m_text_resolution->SetForegroundColour(TEXT_COL);
     top_sizer->Add(m_text_resolution, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL, FromDIP(5));
     top_sizer->Add(0, 0, wxALL, 0);
@@ -131,17 +155,16 @@ CameraPopup::CameraPopup(wxWindow *parent)
     // Custom camera source: show any camera URL in the Device tab instead of the printer's own stream
     m_custom_camera_hint = new wxStaticText(m_panel, wxID_ANY, _L("Custom camera source"));
     m_custom_camera_hint->Wrap(-1);
-    m_custom_camera_hint->SetFont(Label::Head_14);
+    m_custom_camera_hint->SetFont(Label::Body_14);
     m_custom_camera_hint->SetForegroundColour(TEXT_COL);
     m_custom_camera_input = new TextInput(m_panel, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition, wxDefaultSize);
     m_custom_camera_input->GetTextCtrl()->SetHint(_L("Camera stream URL"));
     m_custom_camera_input->GetTextCtrl()->SetFont(Label::Body_14);
+    m_custom_camera_input->SetMinSize(wxSize(-1, FromDIP(26)));
     m_custom_camera_input->SetToolTip(_L("URL of an MJPEG stream or of a web page that shows the camera, for example http://192.168.1.10:8080/?action=stream"));
+
     m_custom_camera_input_confirm = new Button(m_panel, _L("Enable"));
-    m_custom_camera_input_confirm->SetTextColor(wxColour(0xFFFFFE));
-    m_custom_camera_input_confirm->SetFont(Label::Body_14);
-    m_custom_camera_input_confirm->SetMinSize(wxSize(FromDIP(90), FromDIP(30)));
-    m_custom_camera_input_confirm->SetCornerRadius(FromDIP(12));
+    m_custom_camera_input_confirm->SetStyle(ButtonStyle::Confirm, ButtonType::Parameter);
     m_custom_camera_input_confirm->Bind(wxEVT_BUTTON, &CameraPopup::on_camera_source_changed, this);
 
     const std::string custom_source = wxGetApp().app_config->get("camera", "custom_source");
@@ -155,27 +178,16 @@ CameraPopup::CameraPopup(wxWindow *parent)
 
     main_sizer->Add(top_sizer, 0, wxALL, FromDIP(10));
 
-    auto url = wxString(L"https://www.orcaslicer.com/wiki/"); // Orca: neutral wiki link (vendor URL removed)
-    auto text = _L("Show \"Live Video\" guide page.");
+    auto wiki_btn = new Button(m_panel, "", "toolbar_wiki", 0, 15);
+    auto wiki_url = "https://www.orcaslicer.com/wiki/"; // Orca: neutral wiki link (vendor URL removed)
+    wiki_btn->SetToolTip(_L("Wiki Guide") + "\n" + wiki_url);
+    wiki_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Circle);
+    wiki_btn->SetCanFocus(false);
 
-    wxBoxSizer* link_sizer = new wxBoxSizer(wxVERTICAL);
-    vcamera_guide_link = new Label(m_panel, text);
-    vcamera_guide_link->Wrap(-1);
-    vcamera_guide_link->SetForegroundColour(wxColour(0x1F, 0x8E, 0xEA));
-    auto text_size = vcamera_guide_link->GetTextExtent(text);
-    vcamera_guide_link->Bind(wxEVT_LEFT_DOWN, [url](wxMouseEvent& e) {wxLaunchDefaultBrowser(url); });
-
-    link_underline = new wxPanel(m_panel, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    link_underline->SetBackgroundColour(wxColour(0x1F, 0x8E, 0xEA));
-    link_underline->SetSize(wxSize(text_size.x, 1));
-    link_underline->SetMinSize(wxSize(text_size.x, 1));
-
+    vcamera_guide_link = wiki_btn; 
     vcamera_guide_link->Hide();
-    link_underline->Hide();
-    link_sizer->Add(vcamera_guide_link, 0, wxALL, 0);
-    link_sizer->Add(link_underline, 0, wxALL, 0);
 
-    main_sizer->Add(link_sizer, 0, wxALL, FromDIP(15));
+    main_sizer->Add(vcamera_guide_link, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
 
     m_panel->SetSizer(main_sizer);
     m_panel->Layout();
@@ -262,6 +274,7 @@ void CameraPopup::set_custom_cam_button_state(bool state)
     m_custom_camera_enabled = state;
     m_custom_camera_input->Enable(!state);
     const wxColour colour = state ? wxColour(170, 0, 0) : wxColour(38, 166, 154);
+    m_custom_camera_input_confirm->SetStyle(ButtonStyle::Confirm, ButtonType::Parameter);
     m_custom_camera_input_confirm->SetBackgroundColor(colour);
     m_custom_camera_input_confirm->SetBorderColor(colour);
     m_custom_camera_input_confirm->SetLabel(state ? _L("Disable") : _L("Enable"));
@@ -366,12 +379,10 @@ void CameraPopup::sync_vcamera_state(bool show_vcamera)
     if (is_vcamera_show) {
         m_switch_vcamera->SetValue(true);
         vcamera_guide_link->Show();
-        link_underline->Show();
     }
     else {
         m_switch_vcamera->SetValue(false);
         vcamera_guide_link->Hide();
-        link_underline->Hide();
     }
 
     rescale();
@@ -396,13 +407,11 @@ void CameraPopup::check_func_supported(MachineObject *obj2)
         m_switch_vcamera->Show();
         if (is_vcamera_show) {
             vcamera_guide_link->Show();
-            link_underline->Show();
         }
     } else {
         m_text_vcamera->Hide();
         m_switch_vcamera->Hide();
         vcamera_guide_link->Hide();
-        link_underline->Hide();
     }
 
     const bool custom_source = custom_source_supported();
@@ -478,6 +487,12 @@ std::string CameraPopup::to_resolution_msg_string(CameraResolution resolution) {
 
 void CameraPopup::rescale()
 {
+    m_switch_recording->Rescale();
+    m_switch_vcamera->Rescale();
+    m_custom_camera_input->Rescale();
+    m_custom_camera_input->SetMinSize(wxSize(-1, FromDIP(26)));
+    set_custom_cam_button_state(m_custom_camera_enabled);
+    vcamera_guide_link->Rescale();
     m_panel->Layout();
     main_sizer->Fit(m_panel);
     SetClientSize(m_panel->GetSize());

@@ -9,6 +9,7 @@
 #include <utility>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/wx.h>
+#include <functional>
 #include <wx/gdicmn.h>
 #include <wx/toplevel.h>
 #include <wx/scrolwin.h>
@@ -38,8 +39,10 @@
 #include "DeviceCore/DevPrintOptions.h"
 
 static const wxColour STATIC_BOX_LINE_COL = wxColour(238, 238, 238);
-static const wxColour STATIC_TEXT_CAPTION_COL = wxColour(100, 100, 100);
+static const wxColour STATIC_TEXT_CAPTION_COL = wxColour(54, 54, 54); // #363636
 static const wxColour STATIC_TEXT_EXPLAIN_COL = wxColour(100, 100, 100);
+
+#define PRINT_OPTIONS_WRAP_WIDTH FromDIP(410)
 
 namespace Slic3r { namespace GUI {
 
@@ -313,6 +316,29 @@ PrintOptionsDialog::~PrintOptionsDialog()
 
 void PrintOptionsDialog::on_dpi_changed(const wxRect& suggested_rect)
 {
+    std::function<void(wxWindow*, int)> WalkControls;
+    WalkControls = [&](wxWindow* parent, int depth) -> void {
+        if (!parent) return;
+
+        for (auto* child : parent->GetChildren()) {
+            if (!child)
+                continue;
+            else if (auto* lcb = dynamic_cast<LabeledCheckBox*>(child))
+                lcb->Rescale();
+            else if (auto* cmb = dynamic_cast<ComboBox*>(child))
+                cmb->Rescale();
+            WalkControls(child, depth + 1);
+        }
+    };
+    WalkControls(this, 0);
+
+    m_scrollwindow->SetMinSize(wxSize(FromDIP(480), wxDefaultCoord));
+    m_scrollwindow->SetMaxSize(wxSize(FromDIP(480), wxDefaultCoord));
+    m_scrollwindow->GetSizer()->SetMinSize(wxSize(FromDIP(460), wxDefaultCoord));
+    m_scrollwindow->FitInside();
+
+    this->Layout();
+    GetSizer()->SetMinSize(wxDefaultCoord, FromDIP(520));
     Fit();
 }
 
@@ -372,205 +398,111 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
         ai_refine_panel->Show();
         text_ai_detections->Show();
         text_ai_detections_caption->Show();
-        m_line->Show();
     } else {
         ai_refine_panel->Hide();
         text_ai_detections->Hide();
         text_ai_detections_caption->Hide();
-        m_line->Hide();
     }
 
     if (obj_->GetConfig()->SupportAIMonitor() && !obj_->xcam_disable_ai_detection_display) {
-        text_ai_monitoring->Show();
-        m_cb_ai_monitoring->Show();
-        text_ai_monitoring_caption->Show();
-        ai_monitoring_level_list->Show();
-        ai_monitoring_bottom_space->Show(true);
-        // line1->Show();
+        m_ai_monitoring_sizer->Show(true);
     } else {
-        text_ai_monitoring->Hide();
-        m_cb_ai_monitoring->Hide();
-        text_ai_monitoring_caption->Hide();
-        ai_monitoring_level_list->Hide();
-        ai_monitoring_bottom_space->Show(false);
-        //line1->Hide();
+        m_ai_monitoring_sizer->Show(false);
     }
 
    //refine printer function options
     if (obj_->is_support_spaghetti_detection) {
-        text_spaghetti_detection->Show();
-        m_cb_spaghetti_detection->Show();
-        text_spaghetti_detection_caption0->Show();
-        text_spaghetti_detection_caption1->Show();
-        spaghetti_detection_level_list->Show();
-        spaghetti_bottom_space->Show(true);
-
-        //line1->Show();
+        m_spaghetti_detection_sizer->Show(true);
     } else {
-        text_spaghetti_detection->Hide();
-        m_cb_spaghetti_detection->Hide();
-        text_spaghetti_detection_caption0->Hide();
-        text_spaghetti_detection_caption1->Hide();
-        spaghetti_detection_level_list->Hide();
-        spaghetti_bottom_space->Show(false);
-        //line1->Hide();
+        m_spaghetti_detection_sizer->Show(false);
     }
 
 
     if (obj_->is_support_purgechutepileup_detection) {
-        text_purgechutepileup_detection->Show();
-        m_cb_purgechutepileup_detection->Show();
-        text_purgechutepileup_detection_caption0->Show();
-        text_purgechutepileup_detection_caption1->Show();
-        purgechutepileup_detection_level_list->Show();
-        purgechutepileup_bottom_space->Show(true);
-     // line1->Show();
+        m_purgechutepileup_detection_sizer->Show(true);
     } else {
-        text_purgechutepileup_detection->Hide();
-        m_cb_purgechutepileup_detection->Hide();
-        text_purgechutepileup_detection_caption0->Hide();
-        text_purgechutepileup_detection_caption1->Hide();
-        purgechutepileup_detection_level_list->Hide();
-        purgechutepileup_bottom_space->Show(false);
-       // line1->Hide();
+        m_purgechutepileup_detection_sizer->Show(false);
     }
 
 
     if (obj_->is_support_nozzleclumping_detection) {
-        text_nozzleclumping_detection->Show();
-        m_cb_nozzleclumping_detection->Show();
-        text_nozzleclumping_detection_caption0->Show();
-        text_nozzleclumping_detection_caption1->Show();
-        nozzleclumping_detection_level_list->Show();
-        nozzleclumping_bottom_space->Show(true);
-
-        // line1->Show();
+        m_nozzleclumping_detection_sizer->Show(true);
     } else {
-        text_nozzleclumping_detection->Hide();
-        m_cb_nozzleclumping_detection->Hide();
-        text_nozzleclumping_detection_caption0->Hide();
-        text_nozzleclumping_detection_caption1->Hide();
-        nozzleclumping_detection_level_list->Hide();
-        nozzleclumping_bottom_space->Show(false);
-       // line1->Hide();
+        m_nozzleclumping_detection_sizer->Show(false);
     }
 
     if (obj_->is_support_airprinting_detection) {
-        text_airprinting_detection->Show();
-        m_cb_airprinting_detection->Show();
-        text_airprinting_detection_caption0->Show();
-        text_airprinting_detection_caption1->Show();
-        airprinting_detection_level_list->Show();
-        airprinting_bottom_space->Show(true);
-    //    line1->Show();
+        m_airprinting_detection_sizer->Show(true);
     } else {
-        text_airprinting_detection->Hide();
-        m_cb_airprinting_detection->Hide();
-        text_airprinting_detection_caption0->Hide();
-        text_airprinting_detection_caption1->Hide();
-        airprinting_detection_level_list->Hide();
-       // line1->Hide();
-        airprinting_bottom_space->Show(false);
+        m_airprinting_detection_sizer->Show(false);
     }
 
 
 
     if (obj_->is_support_build_plate_marker_detect) {
-        if (obj_->m_plate_maker_detect_type == MachineObject::POS_CHECK && (text_plate_mark->GetLabel() != _L("Enable detection of build plate position"))) {
-            text_plate_mark->SetLabel(_L("Enable detection of build plate position"));
+        if (obj_->m_plate_maker_detect_type == MachineObject::POS_CHECK && (m_cb_plate_mark->GetLabel() != _L("Enable detection of build plate position"))) {
+            m_cb_plate_mark->SetLabel(_L("Enable detection of build plate position"));
             text_plate_mark_caption->SetLabel(_L("The localization tag of the build plate will be detected, and printing will be paused if the tag is not in predefined range."));
-            text_plate_mark_caption->Wrap(FromDIP(400));
-        } else if (obj_->m_plate_maker_detect_type == MachineObject::TYPE_POS_CHECK && (text_plate_mark->GetLabel() != _L("Build Plate Detection"))) {
-            text_plate_mark->SetLabel(_L("Build Plate Detection"));
+            text_plate_mark_caption->Wrap(PRINT_OPTIONS_WRAP_WIDTH);
+        } else if (obj_->m_plate_maker_detect_type == MachineObject::TYPE_POS_CHECK && (m_cb_plate_mark->GetLabel() != _L("Build Plate Detection"))) {
+            m_cb_plate_mark->SetLabel(_L("Build Plate Detection"));
             text_plate_mark_caption->SetLabel(_L("Identifies the type and position of the build plate on the heatbed. Pausing printing if a mismatch is detected."));
-            text_plate_mark_caption->Wrap(FromDIP(400));
+            text_plate_mark_caption->Wrap(PRINT_OPTIONS_WRAP_WIDTH);
         }
 
-        text_plate_mark->Show();
-        m_cb_plate_mark->Show();
-        text_plate_mark_caption->Show();
-      //  line2->Show();
+        m_plate_mark_sizer->Show(true);
     }
     else {
-        text_plate_mark->Hide();
-        m_cb_plate_mark->Hide();
-        text_plate_mark_caption->Hide();
-        line2->Hide();
+        m_plate_mark_sizer->Show(false);
     }
 
     if (obj_->GetConfig()->SupportFirstLayerInspect()) {
-        text_first_layer->Show();
-        m_cb_first_layer->Show();
-       // line3->Show();
+        m_first_layer_sizer->Show(true);
     }
     else {
-        text_first_layer->Hide();
-        m_cb_first_layer->Hide();
-        line3->Hide();
+        m_first_layer_sizer->Show(false);
     }
 
     if (obj_->is_support_auto_recovery_step_loss) {
-        text_auto_recovery->Show();
-        m_cb_auto_recovery->Show();
-        //line4->Show();
+        m_auto_recovery_sizer->Show(true);
     }
     else {
-        text_auto_recovery->Hide();
-        m_cb_auto_recovery->Hide();
-        line4->Hide();
+        m_auto_recovery_sizer->Show(false);
     }
     if (obj_->is_support_prompt_sound) {
-        text_sup_sound->Show();
-        m_cb_sup_sound->Show();
-      //  line5->Show();
+        m_sup_sound_sizer->Show(true);
     }
     else {
-        text_sup_sound->Hide();
-        m_cb_sup_sound->Hide();
-        line5->Hide();
+        m_sup_sound_sizer->Show(false);
     }
     if (obj_->is_support_filament_tangle_detect) {
-        text_filament_tangle->Show();
-        m_cb_filament_tangle->Show();
-       // line6->Show();
+        m_filament_tangle_sizer->Show(true);
     }
     else {
-        text_filament_tangle->Hide();
-        m_cb_filament_tangle->Hide();
-        line6->Hide();
+        m_filament_tangle_sizer->Show(false);
     }
     if (false/*obj_->is_support_nozzle_blob_detection*/) {
-        text_nozzle_blob->Show();
-        m_cb_nozzle_blob->Show();
-        text_nozzle_blob_caption->Show();
-       // line7->Show();
+        m_nozzle_blob_sizer->Show(true);
     }
     else {
-        text_nozzle_blob->Hide();
-        m_cb_nozzle_blob->Hide();
-        text_nozzle_blob_caption->Hide();
-        line7->Hide();
+        m_nozzle_blob_sizer->Show(false);
     }
 
     // Orca: firmware print-option toggles, each shown only when its fun2 capability bit is
     //       reported. A printer reporting none of these bits renders the dialog as before.
     auto* print_opts = obj_->GetPrintOptions();
-    auto  show_row = [](bool support, std::initializer_list<wxWindow*> widgets, wxSizerItem* bottom_space) {
-        for (auto* w : widgets) { if (w) w->Show(support); }
-        if (bottom_space) bottom_space->Show(support);
-    };
 
     auto* plate_align_opt = print_opts ? print_opts->GetDetectionOption(PrintOptionEnum::Buildplate_Align_Detection) : nullptr;
-    show_row(plate_align_opt && plate_align_opt->is_support_detect, {m_cb_plate_align, text_plate_align, text_plate_align_caption}, plate_align_bottom_space);
+    m_plate_align_sizer->Show(plate_align_opt && plate_align_opt->is_support_detect);
 
     auto* fod_opt = print_opts ? print_opts->GetDetectionOption(PrintOptionEnum::FOD_Check_Detection) : nullptr;
-    show_row(fod_opt && fod_opt->is_support_detect, {m_cb_fod_check, text_fod_check, text_fod_check_caption}, fod_check_bottom_space);
+    m_fod_check_sizer->Show(fod_opt && fod_opt->is_support_detect);
 
     auto* displacement_opt = print_opts ? print_opts->GetDetectionOption(PrintOptionEnum::Displacement_Detection) : nullptr;
-    show_row(displacement_opt && displacement_opt->is_support_detect, {m_cb_displacement_detection, text_displacement_detection, text_displacement_detection_caption}, displacement_bottom_space);
+    m_displacement_detection_sizer->Show(displacement_opt && displacement_opt->is_support_detect);
 
     auto* smart_blob_opt = print_opts ? print_opts->GetDetectionOption(PrintOptionEnum::Smart_Nozzle_Blob_Detection) : nullptr;
-    show_row(smart_blob_opt && smart_blob_opt->is_support_detect, {m_smart_nozzle_blob_mode_switch, text_smart_nozzle_blob, text_smart_nozzle_blob_mode_desc}, smart_nozzle_blob_bottom_space);
+    m_smartnozzle_sizer->Show(smart_blob_opt && smart_blob_opt->is_support_detect);
 
     UpdateOptionSavePrintFileToStorage(obj_);
     UpdateOptionOpenDoorCheck(obj_);
@@ -662,18 +594,14 @@ void PrintOptionsDialog::UpdateOptionSavePrintFileToStorage(MachineObject *obj)
     }
     else
     {
-        m_cb_save_remote_print_file_to_storage->Hide();
-        text_save_remote_print_file_to_storage->Hide();
-        text_save_remote_print_file_to_storage_explain->Hide();
+        m_save_remote_print_file_sizer->Show(false);
     }
 }
 
 void PrintOptionsDialog::UpdateOptionOpenDoorCheck(MachineObject *obj)
 {
     if (!obj || !obj->support_door_open_check()) {
-        m_cb_open_door->Hide();
-        text_open_door->Hide();
-        open_door_switch_board->Hide();
+        m_opendoor_sizer->Show(false);
         return;
     }
 
@@ -683,9 +611,7 @@ void PrintOptionsDialog::UpdateOptionOpenDoorCheck(MachineObject *obj)
 
     // Hide door open check for printers that support safety options
     if (supports_safety) {
-        m_cb_open_door->Hide();
-        text_open_door->Hide();
-        open_door_switch_board->Hide();
+        m_opendoor_sizer->Show(false);
         return;
     }
 
@@ -706,9 +632,7 @@ void PrintOptionsDialog::UpdateOptionOpenDoorCheck(MachineObject *obj)
         open_door_switch_board->Disable();
     }
 
-    m_cb_open_door->Show();
-    text_open_door->Show();
-    open_door_switch_board->Show();
+    m_opendoor_sizer->Show(true);
 }
 
 void PrintOptionsDialog::update_purify_air_at_print_end(MachineObject *obj_)
@@ -718,21 +642,13 @@ void PrintOptionsDialog::update_purify_air_at_print_end(MachineObject *obj_)
     auto* opt = obj_->GetPrintOptions()->GetDetectionOption(PrintOptionEnum::Purify_Air_At_Print_End);
     if (!opt || !opt->is_support_detect) {
         purify_air_switch_board->Disable();
-        m_cb_purify_air_at_print_end->Hide();
-        text_purify_air->Hide();
-        text_purify_air_context->Hide();
-        purify_air_switch_board->Hide();
-        if (purify_air_bottom_space) purify_air_bottom_space->Show(false);
+        m_purify_air_at_print_end_sizer->Show(false);
         return;
     }
 
-    if (purify_air_bottom_space) purify_air_bottom_space->Show(true);
-    m_cb_purify_air_at_print_end->Show();
-    text_purify_air->Show();
+    m_purify_air_at_print_end_sizer->Show(true);
     m_cb_purify_air_at_print_end->Enable();
     purify_air_switch_board->Enable();
-    text_purify_air_context->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_purify_air->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#262E30")));
 
     // Orca: this codebase's AirDuctData has no IsExaustFanExit() helper, so the exhaust/chamber
     //       fan is detected inline by scanning the air-duct parts for the chamber-fan id.
@@ -757,16 +673,13 @@ void PrintOptionsDialog::update_purify_air_at_print_end(MachineObject *obj_)
         purify_air_switch_board->Hide();
         m_cb_purify_air_at_print_end->SetValue(opt->current_detect_value != 0);
     }
-    text_purify_air_context->Show();
-    text_purify_air_context->Wrap(FromDIP(400));
+    text_purify_air_context->Wrap(PRINT_OPTIONS_WRAP_WIDTH);
 
     // Orca: disabled while a print is running (matches the reference); the reference's
     //       "unavailable during the task" toast is not ported.
     if (obj_->is_in_printing()) {
         m_cb_purify_air_at_print_end->Disable();
         purify_air_switch_board->Disable();
-        text_purify_air_context->SetForegroundColour(wxColour(170, 170, 170));
-        text_purify_air->SetForegroundColour(wxColour(170, 170, 170));
     }
 }
 
@@ -797,14 +710,12 @@ void PrintOptionsDialog::UpdateOptionSnapshot(MachineObject *obj)
 
     auto* opt = (obj && obj->GetPrintOptions()) ? obj->GetPrintOptions()->GetDetectionOption(PrintOptionEnum::Snapshot_Detection) : nullptr;
     if (!opt || !opt->is_support_detect) {
-        m_cb_snapshot_enable->Show(false);
         m_snapshot_sizer->Show(false);
         Layout();
         return;
     }
 
     if (!m_cb_snapshot_enable->IsShown()) {
-        m_cb_snapshot_enable->Show(true);
         m_snapshot_sizer->Show(true);
         Layout();
     }
@@ -831,532 +742,244 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     wxBoxSizer *ai_refine_sizer = new wxBoxSizer(wxVERTICAL);
     ai_refine_panel->SetBackgroundColour(*wxWHITE);
 
-    // ai detections
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    text_ai_detections = new Label(ai_refine_panel, _L("AI Detections"));
-    text_ai_detections->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(text_ai_detections, 0, wxLEFT | wxRIGHT | wxDOWN | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-    ai_refine_sizer->Add(0, 0, 0, wxTOP, FromDIP(20));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
+    const int caption_left = 24;
+    const int v_spacing    = 18;
 
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
+    auto add_checkbox = [](wxWindow* ctrl_parent, wxBoxSizer* sizer, const wxString& label){
+        auto cb = new LabeledCheckBox(ctrl_parent, label);
+        cb->SetFont(Label::Head_14);
+        sizer->Add(cb, 0, wxEXPAND | wxBOTTOM, ctrl_parent->FromDIP(5));
+        return cb;
+    };
+
+    auto add_caption = [this](wxWindow* ctrl_parent, wxBoxSizer* sizer, const wxString& label){
+        auto lbl = new Label(ctrl_parent, label);
+        lbl->SetFont(Label::Body_13);
+        lbl->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
+        lbl->Wrap(PRINT_OPTIONS_WRAP_WIDTH);
+        sizer->Add(lbl, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, ctrl_parent->FromDIP(caption_left));
+        return lbl;
+    };
+
+    auto add_separator = [](wxWindow* ctrl_parent, wxBoxSizer* sizer, bool before_spacing){
+        auto sep = new wxPanel(ctrl_parent, wxID_ANY, wxDefaultPosition, wxSize(-1, ctrl_parent->FromDIP(1)));
+        sep->SetBackgroundColour(wxColour("#EEEEEE"));
+        sizer->Add(sep, 0, wxEXPAND | (before_spacing ? (wxBOTTOM | wxTOP ) : wxBOTTOM), ctrl_parent->FromDIP(v_spacing));
+        return sep;
+    };
+
+    auto add_sensitivity_combo = [this](wxWindow* ctrl_parent){
+        auto combo = new ComboBox(ctrl_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(ctrl_parent->FromDIP(100), -1), 0, NULL, wxCB_READONLY);
+        for (auto i = AiMonitorSensitivityLevel::LOW; i < LEVELS_NUM; i = (AiMonitorSensitivityLevel) (i + 1)) {
+            wxString level_option = sensitivity_level_to_label_string(i);
+            combo->Append(level_option);
+        }
+        if (combo->GetCount() > 0)
+            combo->SetSelection(0);
+        return combo;
+    };
+
+    sizer->AddSpacer(FromDIP(15));
+
+    // ai detections
+    m_ai_detections_sizer = new wxBoxSizer(wxVERTICAL);
+    text_ai_detections = new Label(ai_refine_panel, _L("AI Detections"));
+    text_ai_detections->SetFont(Label::Head_14);
+    m_ai_detections_sizer->Add(text_ai_detections, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
+
     text_ai_detections_caption = new Label(ai_refine_panel, _L("Printer will send assistant message or pause printing if any of the following problem is detected."));
-    text_ai_detections_caption->SetFont(Label::Body_12);
+    text_ai_detections_caption->SetFont(Label::Body_13);
     text_ai_detections_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_ai_detections_caption->Wrap(FromDIP(400));
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(text_ai_detections_caption, 0,wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    ai_detections_bottom_space = ai_refine_sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
+    text_ai_detections_caption->Wrap(FromDIP(420));
+    m_ai_detections_sizer->Add(text_ai_detections_caption, 0, wxEXPAND);
+
+    ai_refine_sizer->Add(m_ai_detections_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
+
 
      // ai monitoring with levels
-    line_sizer         = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_ai_monitoring = new CheckBox(parent);
-    text_ai_monitoring = new Label(parent, _L("Enable AI monitoring of printing"));
-    text_ai_monitoring->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_ai_monitoring, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_ai_monitoring, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
+    m_ai_monitoring_sizer = new wxBoxSizer(wxVERTICAL);
+    m_cb_ai_monitoring    = add_checkbox(parent, m_ai_monitoring_sizer, _L("Enable AI monitoring of printing"));
+
     line_sizer                 = new wxBoxSizer(wxHORIZONTAL);
-    text_ai_monitoring_caption = new Label(parent, _L("Pausing Sensitivity:"));
-    text_ai_monitoring_caption->SetFont(Label::Body_12);
-    text_ai_monitoring_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_ai_monitoring_caption->Wrap(-1);
+    text_ai_monitoring_caption = add_caption(parent, line_sizer, _L("Pausing Sensitivity:"));
+    ai_monitoring_level_list   = add_sensitivity_combo(parent);
+    line_sizer->Add(ai_monitoring_level_list, 0, wxEXPAND | wxLEFT, FromDIP(5));
+    m_ai_monitoring_sizer->Add(line_sizer, 0, wxEXPAND | wxTOP, FromDIP(5));
 
-    ai_monitoring_level_list = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(100), -1), 0, NULL, wxCB_READONLY);
-    for (auto i = AiMonitorSensitivityLevel::LOW; i < LEVELS_NUM; i = (AiMonitorSensitivityLevel) (i + 1)) {
-        wxString level_option = sensitivity_level_to_label_string(i);
-        ai_monitoring_level_list->Append(level_option);
-    }
+    sizer->Add(m_ai_monitoring_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
 
-    if (ai_monitoring_level_list->GetCount() > 0) { ai_monitoring_level_list->SetSelection(0); }
-
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_ai_monitoring_caption, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(ai_monitoring_level_list, 0, wxEXPAND | wxALL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    ai_monitoring_bottom_space = sizer->Add(0, 0, 0, wxTOP, FromDIP(12));
 
     //spaghetti detection  with levels
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_spaghetti_detection = new CheckBox(ai_refine_panel);
-    text_spaghetti_detection = new Label(ai_refine_panel, _L("Spaghetti Detection"));
-    text_spaghetti_detection->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_spaghetti_detection, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-    line_sizer->Add(text_spaghetti_detection, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
+    m_spaghetti_detection_sizer       = new wxBoxSizer(wxVERTICAL);
+    m_cb_spaghetti_detection          = add_checkbox(ai_refine_panel, m_spaghetti_detection_sizer, _L("Spaghetti Detection"));
+    text_spaghetti_detection_caption0 = add_caption(ai_refine_panel, m_spaghetti_detection_sizer, _L("Detect spaghetti failures (scattered lose filament)."));
 
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    text_spaghetti_detection_caption0 = new Label(ai_refine_panel, _L("Detect spaghetti failures (scattered lose filament)."));
-    text_spaghetti_detection_caption0->SetFont(Label::Body_12);
-    text_spaghetti_detection_caption0->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_spaghetti_detection_caption0->Wrap(-1);
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_spaghetti_detection_caption0, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
+    line_sizer                        = new wxBoxSizer(wxHORIZONTAL);
+    text_spaghetti_detection_caption1 = add_caption(ai_refine_panel, line_sizer, _L("Pausing Sensitivity:"));
+    spaghetti_detection_level_list    = add_sensitivity_combo(ai_refine_panel);
+    line_sizer->Add(spaghetti_detection_level_list, 0, wxEXPAND | wxLEFT, FromDIP(5));
+    m_spaghetti_detection_sizer->Add(line_sizer, 0, wxEXPAND | wxTOP, FromDIP(5));
 
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    text_spaghetti_detection_caption1 = new Label(ai_refine_panel, _L("Pausing Sensitivity:"));
-    text_spaghetti_detection_caption1->SetFont(Label::Body_12);
-    text_spaghetti_detection_caption1->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_spaghetti_detection_caption1->Wrap(-1);
+    ai_refine_sizer->Add(m_spaghetti_detection_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
 
-    spaghetti_detection_level_list = new ComboBox(ai_refine_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(100), -1), 0, NULL, wxCB_READONLY);
-    for (auto i = AiMonitorSensitivityLevel::LOW; i < LEVELS_NUM; i = (AiMonitorSensitivityLevel) (i + 1)) {
-        wxString level_option = sensitivity_level_to_label_string(i);
-        spaghetti_detection_level_list->Append(level_option);
-    }
-    if (spaghetti_detection_level_list->GetCount() > 0) {
-        spaghetti_detection_level_list->SetSelection(0);
-    }
-
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_spaghetti_detection_caption1, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add( spaghetti_detection_level_list, 0, wxEXPAND|wxALL, FromDIP(5) );
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-
-   /* line1 = new StaticLine(parent, false);
-    line1->SetLineColour(STATIC_BOX_LINE_COL);
-    sizer->Add(line1, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));*/
-    spaghetti_bottom_space = ai_refine_sizer->Add(0, 0, 0, wxTOP, FromDIP(12));
 
     //purge chute pile-up detection
-    line_sizer               = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_purgechutepileup_detection = new CheckBox(ai_refine_panel);
-    text_purgechutepileup_detection = new Label(ai_refine_panel, _L("Purge Chute Pile-Up Detection"));
-    text_purgechutepileup_detection->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_purgechutepileup_detection, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-    line_sizer->Add(text_purgechutepileup_detection, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
+    m_purgechutepileup_detection_sizer       = new wxBoxSizer(wxVERTICAL);
+    m_cb_purgechutepileup_detection          = add_checkbox(ai_refine_panel, m_purgechutepileup_detection_sizer, _L("Purge Chute Pile-Up Detection"));
+    text_purgechutepileup_detection_caption0 = add_caption(ai_refine_panel, m_purgechutepileup_detection_sizer, _L("Monitor if the waste is piled up in the purge chute."));
 
-    line_sizer                        = new wxBoxSizer(wxHORIZONTAL);
-    text_purgechutepileup_detection_caption0 = new Label(ai_refine_panel, _L("Monitor if the waste is piled up in the purge chute."));
-    text_purgechutepileup_detection_caption0->SetFont(Label::Body_12);
-    text_purgechutepileup_detection_caption0->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_purgechutepileup_detection_caption0->Wrap(-1);
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_purgechutepileup_detection_caption0, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
+    line_sizer                               = new wxBoxSizer(wxHORIZONTAL);
+    text_purgechutepileup_detection_caption1 = add_caption(ai_refine_panel, line_sizer, _L("Pausing Sensitivity:"));
+    purgechutepileup_detection_level_list    = add_sensitivity_combo(ai_refine_panel);
+    line_sizer->Add(purgechutepileup_detection_level_list, 0, wxEXPAND | wxLEFT, FromDIP(5));
+    m_purgechutepileup_detection_sizer->Add(line_sizer, 0, wxEXPAND | wxTOP, FromDIP(5));
 
-    line_sizer                        = new wxBoxSizer(wxHORIZONTAL);
-    text_purgechutepileup_detection_caption1 = new Label(ai_refine_panel, _L("Pausing Sensitivity:"));
-    text_purgechutepileup_detection_caption1->SetFont(Label::Body_12);
-    text_purgechutepileup_detection_caption1->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_purgechutepileup_detection_caption1->Wrap(-1);
-
-    purgechutepileup_detection_level_list = new ComboBox(ai_refine_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(100), -1), 0, NULL, wxCB_READONLY);
-    for (auto i = AiMonitorSensitivityLevel::LOW; i < LEVELS_NUM; i = (AiMonitorSensitivityLevel) (i + 1)) {
-        wxString level_option = sensitivity_level_to_label_string(i);
-        purgechutepileup_detection_level_list->Append(level_option);
-    }
-    if (purgechutepileup_detection_level_list->GetCount() > 0) { purgechutepileup_detection_level_list->SetSelection(0); }
-
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_purgechutepileup_detection_caption1, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(purgechutepileup_detection_level_list, 0, wxEXPAND | wxALL, FromDIP(5));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    purgechutepileup_bottom_space = ai_refine_sizer->Add(0, 0, 0, wxTOP, FromDIP(12));
+    ai_refine_sizer->Add(m_purgechutepileup_detection_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
 
 
     //nozzle clumping detection
-    line_sizer                      = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_nozzleclumping_detection = new CheckBox(ai_refine_panel);
-    text_nozzleclumping_detection = new Label(ai_refine_panel, _L("Nozzle Clumping Detection"));
-    text_nozzleclumping_detection->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_nozzleclumping_detection, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-    line_sizer->Add(text_nozzleclumping_detection, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-   /* sizer->Add(0, 0, 0, wxTOP, FromDIP(10));*/
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-
-    line_sizer                               = new wxBoxSizer(wxHORIZONTAL);
-    text_nozzleclumping_detection_caption0 = new Label(ai_refine_panel, _L("Check if the nozzle is clumping by filaments or other foreign objects."));
-    text_nozzleclumping_detection_caption0->SetFont(Label::Body_12);
-    text_nozzleclumping_detection_caption0->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_nozzleclumping_detection_caption0->Wrap(-1);
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_nozzleclumping_detection_caption0, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-
+    m_nozzleclumping_detection_sizer       = new wxBoxSizer(wxVERTICAL);
+    m_cb_nozzleclumping_detection          = add_checkbox(ai_refine_panel, m_nozzleclumping_detection_sizer, _L("Nozzle Clumping Detection"));
+    text_nozzleclumping_detection_caption0 = add_caption(ai_refine_panel, m_nozzleclumping_detection_sizer, _L("Check if the nozzle is clumping by filaments or other foreign objects."));
 
     line_sizer                             = new wxBoxSizer(wxHORIZONTAL);
-    text_nozzleclumping_detection_caption1 = new Label(ai_refine_panel, _L("Pausing Sensitivity:"));
-    text_nozzleclumping_detection_caption1->SetFont(Label::Body_12);
-    text_nozzleclumping_detection_caption1->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_nozzleclumping_detection_caption1->Wrap(-1);
+    text_nozzleclumping_detection_caption1 = add_caption(ai_refine_panel, line_sizer, _L("Pausing Sensitivity:"));
+    nozzleclumping_detection_level_list    = add_sensitivity_combo(ai_refine_panel);
+    line_sizer->Add(nozzleclumping_detection_level_list, 0, wxEXPAND | wxLEFT, FromDIP(5));
+    m_nozzleclumping_detection_sizer->Add(line_sizer, 0, wxEXPAND | wxTOP, FromDIP(5));
 
-    nozzleclumping_detection_level_list = new ComboBox(ai_refine_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(100), -1), 0, NULL, wxCB_READONLY);
-    for (auto i = AiMonitorSensitivityLevel::LOW; i < LEVELS_NUM; i = (AiMonitorSensitivityLevel) (i + 1)) {
-        wxString level_option = sensitivity_level_to_label_string(i);
-        nozzleclumping_detection_level_list->Append(level_option);
-    }
-    if (nozzleclumping_detection_level_list->GetCount() > 0) { nozzleclumping_detection_level_list->SetSelection(0); }
-
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_nozzleclumping_detection_caption1, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(nozzleclumping_detection_level_list, 0, wxEXPAND | wxALL, FromDIP(5));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    nozzleclumping_bottom_space = ai_refine_sizer->Add(0, 0, 0, wxTOP, FromDIP(12));
-
+    ai_refine_sizer->Add(m_nozzleclumping_detection_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
 
     //air printing detection
-    line_sizer                      = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_airprinting_detection = new CheckBox(ai_refine_panel);
-    text_airprinting_detection = new Label(ai_refine_panel, _L("Air Printing Detection"));
-    text_airprinting_detection->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_airprinting_detection, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-    line_sizer->Add(text_airprinting_detection, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
-   /* sizer->Add(0, 0, 0, wxTOP, FromDIP(12));*/
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
+    m_airprinting_detection_sizer       = new wxBoxSizer(wxVERTICAL);
+    m_cb_airprinting_detection          = add_checkbox(ai_refine_panel, m_airprinting_detection_sizer, _L("Air Printing Detection"));
+    text_airprinting_detection_caption0 = add_caption(ai_refine_panel, m_airprinting_detection_sizer, _L("Detects air printing caused by nozzle clogging or filament grinding."));
 
-    line_sizer                               = new wxBoxSizer(wxHORIZONTAL);
-    text_airprinting_detection_caption0 = new Label(ai_refine_panel, _L("Detects air printing caused by nozzle clogging or filament grinding."));
-    text_airprinting_detection_caption0->SetFont(Label::Body_12);
-    text_airprinting_detection_caption0->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_airprinting_detection_caption0->Wrap(-1);
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_airprinting_detection_caption0, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
+    line_sizer                          = new wxBoxSizer(wxHORIZONTAL);
+    text_airprinting_detection_caption1 = add_caption(ai_refine_panel, line_sizer, _L("Pausing Sensitivity:"));
+    airprinting_detection_level_list    = add_sensitivity_combo(ai_refine_panel);
+    line_sizer->Add(airprinting_detection_level_list, 0, wxEXPAND | wxLEFT, FromDIP(5));
+    m_airprinting_detection_sizer->Add(line_sizer, 0, wxEXPAND);
 
-    line_sizer                               = new wxBoxSizer(wxHORIZONTAL);
-    text_airprinting_detection_caption1 = new Label(ai_refine_panel, _L("Pausing Sensitivity:"));
-    text_airprinting_detection_caption1->SetFont(Label::Body_12);
-    text_airprinting_detection_caption1->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    text_airprinting_detection_caption1->Wrap(-1);
+    ai_refine_sizer->Add(m_airprinting_detection_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
 
-    airprinting_detection_level_list = new ComboBox(ai_refine_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(100), -1), 0, NULL, wxCB_READONLY);
-    for (auto i = AiMonitorSensitivityLevel::LOW; i < LEVELS_NUM; i = (AiMonitorSensitivityLevel) (i + 1)) {
-        wxString level_option = sensitivity_level_to_label_string(i);
-        airprinting_detection_level_list->Append(level_option);
-    }
-    if (airprinting_detection_level_list->GetCount() > 0) { airprinting_detection_level_list->SetSelection(0); }
+    ai_refine_panel->SetSizer(ai_refine_sizer);
+    sizer->Add(ai_refine_panel, 0, wxEXPAND);
 
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_airprinting_detection_caption1, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(airprinting_detection_level_list, 0, wxEXPAND | wxALL, FromDIP(5));
-    ai_refine_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    airprinting_bottom_space = ai_refine_sizer->Add(0, 0, 0, wxTOP, FromDIP(12));
-
-      ai_refine_panel->SetSizer(ai_refine_sizer);
-    sizer->Add(ai_refine_panel, 0, wxEXPAND | wxRIGHT, FromDIP(18));
-
-    //    sizer->Add(line1, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-
-    m_line = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(400), FromDIP(1)));
-    m_line->SetBackgroundColour(wxColour("#A6A9AA"));
-    sizer->Add(m_line, 0, wxLEFT | wxBOTTOM, FromDIP(20));
+    add_separator(ai_refine_panel, ai_refine_sizer, false);
 
     // detection of build plate position
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_plate_mark = new CheckBox(parent);
-    text_plate_mark = new Label(parent, _L("Enable detection of build plate position"));
-    text_plate_mark->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_plate_mark, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_plate_mark, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    wxString caption_text = _L("The localization tag of the build plate will be detected, and printing will be paused if the tag is not in predefined range.");
-    text_plate_mark_caption = new Label(parent, caption_text);
-    text_plate_mark_caption->Wrap(FromDIP(400));
-    text_plate_mark_caption->SetFont(Label::Body_12);
-    text_plate_mark_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    line_sizer->Add(FromDIP(38), 0, 0, 0);
-    line_sizer->Add(text_plate_mark_caption, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(0));
-
-    //m_line = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(-1, FromDIP(1)), wxTAB_TRAVERSAL);
-    //m_line->SetBackgroundColour(wxColour(166, 169, 170));
-    //sizer->Add(m_line, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
-
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-
-    line2 = new StaticLine(parent, false);
-    line2->SetLineColour(STATIC_BOX_LINE_COL);
-    sizer->Add(line2, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
-    line2->Hide();
-    sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
+    m_plate_mark_sizer      = new wxBoxSizer(wxVERTICAL);
+    m_cb_plate_mark         = add_checkbox(parent, m_plate_mark_sizer, _L("Enable detection of build plate position"));
+    text_plate_mark_caption = add_caption(parent, m_plate_mark_sizer, _L("The localization tag of the build plate will be detected, and printing will be paused if the tag is not in predefined range."));
+    add_separator(parent, m_plate_mark_sizer, true);
+    sizer->Add(m_plate_mark_sizer, 0, wxEXPAND);
+    m_plate_mark_sizer->Show(false);
 
     // detection of first layer
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_first_layer = new CheckBox(parent);
-    text_first_layer = new Label(parent, _L("First Layer Inspection"));
-    text_first_layer->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_first_layer, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_first_layer, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-
-    line3 = new StaticLine(parent, false);
-    line3->SetLineColour(STATIC_BOX_LINE_COL);
-    sizer->Add(line3, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
-    line3->Hide();
-    sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
+    m_first_layer_sizer = new wxBoxSizer(wxVERTICAL);
+    m_cb_first_layer    = add_checkbox(parent, m_first_layer_sizer, _L("First Layer Inspection"));
+    add_separator(parent, m_first_layer_sizer, true);
+    sizer->Add(m_first_layer_sizer, 0, wxEXPAND);
+    m_first_layer_sizer->Show(false);
 
     // auto-recovery from step loss
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_auto_recovery = new CheckBox(parent);
-    text_auto_recovery = new Label(parent, _L("Auto-recover from step loss"));
-    text_auto_recovery->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_auto_recovery, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_auto_recovery, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer->Add(FromDIP(10), 0, 0, 0);
-
-    line4 = new StaticLine(parent, false);
-    line4->SetLineColour(wxColour("#FFFFFF"));
-    sizer->Add(line4, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
-    line4->Hide();
-    sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
+    m_auto_recovery_sizer = new wxBoxSizer(wxVERTICAL);
+    m_cb_auto_recovery    = add_checkbox(parent, m_auto_recovery_sizer, _L("Auto-recover from step loss"));
+    add_separator(parent, m_auto_recovery_sizer, true);
+    sizer->Add(m_auto_recovery_sizer, 0, wxEXPAND);
+    m_auto_recovery_sizer->Show(false);
 
      //Save remote file to local storage
-    line_sizer     = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_save_remote_print_file_to_storage = new CheckBox(parent);
-    text_save_remote_print_file_to_storage = new Label(parent, _L("Store Sent Files on External Storage"));
-    text_save_remote_print_file_to_storage->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_save_remote_print_file_to_storage, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_save_remote_print_file_to_storage, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    text_save_remote_print_file_to_storage_explain = new Label(parent, _L("Save the printing files sent from the slicer and other apps on External Storage")); // Orca: neutral wording (vendor app names removed)
-    text_save_remote_print_file_to_storage_explain->SetForegroundColour(STATIC_TEXT_EXPLAIN_COL);
-    text_save_remote_print_file_to_storage_explain->SetFont(Label::Body_12);
-    text_save_remote_print_file_to_storage_explain->Wrap(FromDIP(400));
+    m_save_remote_print_file_sizer                 = new wxBoxSizer(wxVERTICAL);
+    m_cb_save_remote_print_file_to_storage         = add_checkbox(parent, m_save_remote_print_file_sizer, _L("Store Sent Files on External Storage"));
+    text_save_remote_print_file_to_storage_explain = add_caption(parent, m_save_remote_print_file_sizer, _L("Save the printing files sent from the slicer and other apps on External Storage")); // Orca: neutral wording (vendor app names removed)
+    sizer->Add(m_save_remote_print_file_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
 
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    sizer->Add(text_save_remote_print_file_to_storage_explain, 0, wxLEFT, FromDIP(58));
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
     //Allow prompt sound
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_sup_sound = new CheckBox(parent);
-    text_sup_sound = new Label(parent, _L("Allow Prompt Sound"));
-    text_sup_sound->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_sup_sound, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_sup_sound, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
+    m_sup_sound_sizer = new wxBoxSizer(wxVERTICAL);
+    m_cb_sup_sound    = add_checkbox(parent, m_sup_sound_sizer, _L("Allow Prompt Sound"));
+    add_separator(parent, m_sup_sound_sizer, true);
+    sizer->Add(m_cb_sup_sound, 0, wxEXPAND);
+    m_cb_sup_sound->Show(false);
 
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-
-    line5 = new StaticLine(parent, false);
-    line5->SetLineColour(STATIC_BOX_LINE_COL);
-    sizer->Add(line5, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
-    line5->Hide();
-    /*sizer->Add(0, 0, 0, wxTOP, FromDIP(20));*/
-    sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
     //filament tangle detect
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_filament_tangle = new CheckBox(parent);
-    text_filament_tangle = new Label(parent, _L("Filament Tangle Detection"));
-    text_filament_tangle->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_filament_tangle, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_filament_tangle, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
+    m_filament_tangle_sizer = new wxBoxSizer(wxVERTICAL);
+    m_cb_filament_tangle    = add_checkbox(parent, m_filament_tangle_sizer, _L("Filament Tangle Detection"));
+    add_separator(parent, m_filament_tangle_sizer, true);
+    sizer->Add(m_filament_tangle_sizer, 0, wxEXPAND);
+    m_filament_tangle_sizer->Show(false);
 
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-
-    line6 = new StaticLine(parent, false);
-    line6->SetLineColour(STATIC_BOX_LINE_COL);
-    sizer->Add(line6, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
-    line6->Hide();
-    //sizer->Add(0, 0, 0, wxTOP, FromDIP(20));
-    sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
     //nozzle blob detect
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_nozzle_blob = new CheckBox(parent);
-    text_nozzle_blob = new Label(parent, _L("Nozzle Clumping Detection"));
-    text_nozzle_blob->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_nozzle_blob, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_nozzle_blob, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    wxString nozzle_blob_caption_text = _L("Check if the nozzle is clumping by filament or other foreign objects.");
-    text_nozzle_blob_caption = new Label(parent, nozzle_blob_caption_text);
-    text_nozzle_blob_caption->SetFont(Label::Body_12);
-    text_nozzle_blob_caption->Wrap(-1);
-    text_nozzle_blob_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    line_sizer->Add(FromDIP(30), 0, 0, 0);
-    line_sizer->Add(text_nozzle_blob_caption, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(0));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-
-    line7 = new StaticLine(parent, false);
-    line7->SetLineColour(STATIC_BOX_LINE_COL);
-    sizer->Add(line7, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
-
-    text_nozzle_blob->Hide();
-    m_cb_nozzle_blob->Hide();
-    text_nozzle_blob_caption->Hide();
-    line7->Hide();
+    m_nozzle_blob_sizer      = new wxBoxSizer(wxVERTICAL);
+    m_cb_nozzle_blob         = add_checkbox(parent, m_nozzle_blob_sizer, _L("Nozzle Clumping Detection"));
+    text_nozzle_blob_caption = add_caption(parent, m_nozzle_blob_sizer, _L("Check if the nozzle is clumping by filament or other foreign objects."));
+    add_separator(parent, m_nozzle_blob_sizer, true);
+    sizer->Add(m_nozzle_blob_sizer, 0, wxEXPAND);
+    m_nozzle_blob_sizer->Show(false);
 
     // ---- Firmware print-option toggles (hidden until their fun2 capability bit is reported) ----
 
     // Purify Air at Print End (tri-state: internal circulation / exhaust)
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_purify_air_at_print_end = new CheckBox(parent);
-    text_purify_air = new Label(parent, _L("Purify Air at Print End"));
-    text_purify_air->SetFont(Label::Body_14);
-    text_purify_air_context = new Label(parent, wxEmptyString);
-    text_purify_air_context->SetFont(Label::Body_12);
-    text_purify_air_context->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
+    m_purify_air_at_print_end_sizer = new wxBoxSizer(wxVERTICAL);
+    m_cb_purify_air_at_print_end    = add_checkbox(parent, m_purify_air_at_print_end_sizer, _L("Purify Air at Print End"));
+    text_purify_air_context         = add_caption(parent, m_purify_air_at_print_end_sizer, _L(""));
     purify_air_switch_board = new SwitchBoard(parent, _L("Internal Circulation"), _L("Exhaust"), wxSize(FromDIP(300), FromDIP(26)));
     purify_air_switch_board->Disable();
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_purify_air_at_print_end, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_purify_air, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    sizer->Add(text_purify_air_context, 0, wxLEFT, FromDIP(58));
-    sizer->Add(purify_air_switch_board, 0, wxLEFT, FromDIP(58));
-    purify_air_bottom_space = sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    m_cb_purify_air_at_print_end->Hide();
-    text_purify_air->Hide();
-    text_purify_air_context->Hide();
-    purify_air_switch_board->Hide();
-    purify_air_bottom_space->Show(false);
+    m_purify_air_at_print_end_sizer->AddSpacer(FromDIP(5));
+    m_purify_air_at_print_end_sizer->Add(purify_air_switch_board, 0, wxLEFT, FromDIP(caption_left));
+    sizer->Add(m_purify_air_at_print_end_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
+    m_purify_air_at_print_end_sizer->Show(false);
 
     // Build plate alignment detection
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_plate_align = new CheckBox(parent);
-    text_plate_align = new Label(parent, _L("Alignment Detection"));
-    text_plate_align->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_plate_align, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_plate_align, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    text_plate_align_caption = new Label(parent, _L("Pauses printing when build plate misalignment is detected."));
-    text_plate_align_caption->Wrap(FromDIP(400));
-    text_plate_align_caption->SetFont(Label::Body_12);
-    text_plate_align_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    line_sizer->Add(FromDIP(38), 0, 0, 0);
-    line_sizer->Add(text_plate_align_caption, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(0));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    plate_align_bottom_space = sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    m_cb_plate_align->Hide();
-    text_plate_align->Hide();
-    text_plate_align_caption->Hide();
-    plate_align_bottom_space->Show(false);
+    m_plate_align_sizer      = new wxBoxSizer(wxVERTICAL);
+    m_cb_plate_align         = add_checkbox(parent, m_plate_align_sizer, _L("Alignment Detection"));
+    text_plate_align_caption = add_caption(parent, m_plate_align_sizer, _L("Pauses printing when build plate misalignment is detected."));
+    sizer->Add(m_plate_align_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
+    m_plate_align_sizer->Show(false);
 
     // Foreign Object Detection
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_fod_check = new CheckBox(parent);
-    text_fod_check = new Label(parent, _L("Foreign Object Detection"));
-    text_fod_check->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_fod_check, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_fod_check, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    text_fod_check_caption = new Label(parent, _L("Checks for any objects on the build plate at the start of a print to avoid collisions."));
-    text_fod_check_caption->Wrap(FromDIP(400));
-    text_fod_check_caption->SetFont(Label::Body_12);
-    text_fod_check_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    line_sizer->Add(FromDIP(38), 0, 0, 0);
-    line_sizer->Add(text_fod_check_caption, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(0));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    fod_check_bottom_space = sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    m_cb_fod_check->Hide();
-    text_fod_check->Hide();
-    text_fod_check_caption->Hide();
-    fod_check_bottom_space->Show(false);
+    m_fod_check_sizer      = new wxBoxSizer(wxVERTICAL);
+    m_cb_fod_check         = add_checkbox(parent, m_fod_check_sizer, _L("Foreign Object Detection"));
+    text_fod_check_caption = add_caption(parent, m_fod_check_sizer, _L("Checks for any objects on the build plate at the start of a print to avoid collisions."));
+    sizer->Add(m_fod_check_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
+    m_fod_check_sizer->Show(false);
 
     // Printed Part Displacement Detection
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_displacement_detection = new CheckBox(parent);
-    text_displacement_detection = new Label(parent, _L("Printed Part Displacement Detection"));
-    text_displacement_detection->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_displacement_detection, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_displacement_detection, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    text_displacement_detection_caption = new Label(parent, _L("Monitors the printed part during printing and alerts immediately if it shifts or collapses."));
-    text_displacement_detection_caption->Wrap(FromDIP(400));
-    text_displacement_detection_caption->SetFont(Label::Body_12);
-    text_displacement_detection_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    line_sizer->Add(FromDIP(38), 0, 0, 0);
-    line_sizer->Add(text_displacement_detection_caption, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(0));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    displacement_bottom_space = sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    m_cb_displacement_detection->Hide();
-    text_displacement_detection->Hide();
-    text_displacement_detection_caption->Hide();
-    displacement_bottom_space->Show(false);
+    m_displacement_detection_sizer      = new wxBoxSizer(wxVERTICAL);
+    m_cb_displacement_detection         = add_checkbox(parent, m_displacement_detection_sizer, _L("Printed Part Displacement Detection"));
+    text_displacement_detection_caption = add_caption(parent, m_displacement_detection_sizer, _L("Monitors the printed part during printing and alerts immediately if it shifts or collapses."));
+    sizer->Add(m_displacement_detection_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
+    m_displacement_detection_sizer->Show(false);
 
     // Smart nozzle clumping detection (tri-mode: Auto / On / Off)
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_smartnozzle_sizer = new wxBoxSizer(wxVERTICAL);
     text_smart_nozzle_blob = new Label(parent, _L("Nozzle Clumping Detection"));
-    text_smart_nozzle_blob->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(text_smart_nozzle_blob, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    text_smart_nozzle_blob_mode_desc = new Label(parent, _L("Checks if the nozzle is clumping by filament or other foreign objects."));
-    text_smart_nozzle_blob_mode_desc->SetFont(Label::Body_12);
-    text_smart_nozzle_blob_mode_desc->Wrap(FromDIP(400));
-    text_smart_nozzle_blob_mode_desc->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(text_smart_nozzle_blob_mode_desc, 1, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
+    text_smart_nozzle_blob->SetFont(Label::Head_14);
+    m_smartnozzle_sizer->Add(text_smart_nozzle_blob, 0, wxBOTTOM | wxALIGN_CENTER_VERTICAL, FromDIP(5));
+
+    text_smart_nozzle_blob_mode_desc = add_caption(parent, m_smartnozzle_sizer, _L("Checks if the nozzle is clumping by filament or other foreign objects."));
+    m_smartnozzle_sizer->AddSpacer(FromDIP(5));
     m_smart_nozzle_blob_mode_switch = new MultiSwitchButton(parent);
     m_smart_nozzle_blob_mode_switch->SetOptions({_L("Auto"), _L("On"), _L("Off")});
     m_smart_nozzle_blob_mode_switch->SetSelection(0);
-    sizer->Add(m_smart_nozzle_blob_mode_switch, 0, wxLEFT, FromDIP(30));
-    smart_nozzle_blob_bottom_space = sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
-    text_smart_nozzle_blob->Hide();
-    m_smart_nozzle_blob_mode_switch->Hide();
-    text_smart_nozzle_blob_mode_desc->Hide();
-    smart_nozzle_blob_bottom_space->Show(false);
+    m_smartnozzle_sizer->Add(m_smart_nozzle_blob_mode_switch, 0, wxLEFT, FromDIP(caption_left));
+    sizer->Add(m_smartnozzle_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
+    m_smartnozzle_sizer->Show(false);
 
     //Open Door Detection
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_open_door = new CheckBox(parent);
-    text_open_door = new Label(parent, _L("Open Door Detection"));
-    text_open_door->SetFont(Label::Body_14);
+    m_opendoor_sizer       = new wxBoxSizer(wxVERTICAL);
+    m_cb_open_door         = add_checkbox(parent, m_opendoor_sizer, _L("Open Door Detection"));
     open_door_switch_board = new SwitchBoard(parent, _L("Notification"), _L("Pause printing"), wxSize(FromDIP(200), FromDIP(26)));
     open_door_switch_board->Disable();
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_open_door, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_open_door, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-
-    sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    sizer->Add(open_door_switch_board, 0, wxLEFT, FromDIP(58));
-    sizer->Add(0, 0, 0, wxTOP, FromDIP(15));
+    m_opendoor_sizer->Add(open_door_switch_board, 0, wxLEFT, FromDIP(caption_left));
+    sizer->Add(m_opendoor_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
 
     // Print status snapshot (enable path shows a confirm prompt; hidden until supported)
-    m_snapshot_sizer = new wxBoxSizer(wxVERTICAL);
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_cb_snapshot_enable = new CheckBox(parent);
-    Label* text_snapshot = new Label(parent, _L("Print Status Snapshot"));
-    text_snapshot->SetFont(Label::Body_14);
-    line_sizer->Add(FromDIP(5), 0, 0, 0);
-    line_sizer->Add(m_cb_snapshot_enable, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    line_sizer->Add(text_snapshot, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(5));
-    m_snapshot_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    line_sizer = new wxBoxSizer(wxHORIZONTAL);
-    Label* text_snapshot_caption = new Label(parent, _L("Automatically capture and upload print photos, showing defects during printing and the final result for remote viewing."));
-    text_snapshot_caption->Wrap(FromDIP(400));
-    text_snapshot_caption->SetFont(Label::Body_12);
-    text_snapshot_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
-    line_sizer->Add(FromDIP(38), 0, 0, 0);
-    line_sizer->Add(text_snapshot_caption, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(0));
-    m_snapshot_sizer->Add(line_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(18));
-    sizer->Add(m_snapshot_sizer, 0, wxEXPAND | wxRIGHT, FromDIP(18));
-    m_cb_snapshot_enable->Hide();
+    m_snapshot_sizer     = new wxBoxSizer(wxVERTICAL);
+    m_cb_snapshot_enable = add_checkbox(parent, m_snapshot_sizer, _L("Print Status Snapshot"));
+    add_caption(parent, m_snapshot_sizer, _L("Automatically capture and upload print photos, showing defects during printing and the final result for remote viewing."));
+    sizer->Add(m_snapshot_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
     m_snapshot_sizer->Show(false);
 
       ai_monitoring_level_list->Connect(wxEVT_COMBOBOX, wxCommandEventHandler(PrintOptionsDialog::set_ai_monitor_sensitivity), NULL, this);
@@ -1367,7 +990,10 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     nozzleclumping_detection_level_list->Connect(wxEVT_COMBOBOX, wxCommandEventHandler(PrintOptionsDialog::set_nozzleclumping_detection_sensitivity), NULL, this);
     airprinting_detection_level_list->Connect(wxEVT_COMBOBOX, wxCommandEventHandler(PrintOptionsDialog::set_airprinting_detection_sensitivity), NULL, this);
 
-    return sizer;
+    //ORCA apply frame margins at once
+    line_sizer = new wxBoxSizer(wxHORIZONTAL);
+    line_sizer->Add(sizer, 0, wxLEFT | wxRIGHT, FromDIP(15));
+    return line_sizer;
 }
 
 wxString PrintOptionsDialog::sensitivity_level_to_label_string(enum AiMonitorSensitivityLevel level) {

@@ -10,11 +10,9 @@
 #include "clipper2/clipper.h"
 #include "clipper2/clipper.rectclip.h"
 
-#ifdef USINGZ
-namespace Clipper2Lib_Z {
-#else
+CLIPPER2_NO_FP_CONTRACT
+
 namespace Clipper2Lib {
-#endif
 
   //------------------------------------------------------------------------------
   // Miscellaneous methods

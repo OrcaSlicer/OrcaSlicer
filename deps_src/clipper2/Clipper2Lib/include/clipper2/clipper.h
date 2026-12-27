@@ -15,14 +15,9 @@
 #include "clipper2/clipper.offset.h"
 #include "clipper2/clipper.rectclip.h"
 #include "clipper2/clipper.minkowski.h"
-#include "clipper2/clipper.triangulation.h"
 #include <type_traits>
 
-#ifdef USINGZ
-namespace Clipper2Lib_Z {
-#else
 namespace Clipper2Lib {
-#endif
 
   inline Paths64 BooleanOp(ClipType cliptype, FillRule fillrule,
     const Paths64& subjects, const Paths64& clips)
@@ -138,7 +133,6 @@ namespace Clipper2Lib {
     JoinType jt, EndType et, double miter_limit = 2.0,
     double arc_tolerance = 0.0)
   {
-    if (!delta) return paths;
     ClipperOffset clip_offset(miter_limit, arc_tolerance);
     clip_offset.AddPaths(paths, jt, et);
     Paths64 solution;
@@ -152,7 +146,6 @@ namespace Clipper2Lib {
   {
     int error_code = 0;
     CheckPrecisionRange(precision, error_code);
-    if (!delta) return paths;
     if (error_code) return PathsD();
     const double scale = std::pow(10, precision);
     ClipperOffset clip_offset(miter_limit, arc_tolerance * scale);
@@ -618,24 +611,56 @@ namespace Clipper2Lib {
   inline Path<T> Ellipse(const Point<T>& center,
     double radiusX, double radiusY = 0, size_t steps = 0)
   {
-    if (radiusX <= 0) return Path<T>();
+    CLIPPER2_NO_FP_CONTRACT
     if (radiusY <= 0) radiusY = radiusX;
+
+    // as with a radius of zero, a radius that isn't finite gives no ellipse
+    if (!(radiusX > 0 && std::isfinite(radiusX) && std::isfinite(radiusY))) return Path<T>();
+
     if (steps <= 2)
-      steps = static_cast<size_t>(PI * sqrt((radiusX + radiusY) / 2));
+    {
+      // a half unit of accuracy needs this many steps, and a circle needing more than an int holds can't be built
+      const double needed = PI * sqrt((radiusX + radiusY) / 2);
+
+      if (!(needed < (std::numeric_limits<int>::max)() + 1.0)) return Path<T>();
+
+      // one step keeps a tiny radius's single point without dividing by zero
+      steps = (std::max)(size_t{ 1 }, static_cast<size_t>(needed));
+    }
 
     double si = std::sin(2 * PI / steps);
     double co = std::cos(2 * PI / steps);
     double dx = co, dy = si;
     Path<T> result;
     result.reserve(steps);
-    result.emplace_back(center.x + radiusX, static_cast<double>(center.y));
+
+    const auto add = [&result](double x, double y)
+    {
+      if constexpr (std::is_integral_v<T>)
+      {
+        // an integral point must fit T, and as for any Path64, lie within the coordinate range
+        constexpr double lo = (std::max)(-0x1p61, (std::numeric_limits<T>::lowest)() - 1.0);
+        constexpr double hi = (std::min)(0x1p61, (std::numeric_limits<T>::max)() + 1.0);
+        const double rx = std::round(x), ry = std::round(y);
+
+        if (!(rx > lo && rx < hi && ry > lo && ry < hi)) return false;
+      }
+
+      result.emplace_back(x, y);
+      return true;
+    };
+
+    if (!add(center.x + radiusX, static_cast<double>(center.y))) return Path<T>();
+
     for (size_t i = 1; i < steps; ++i)
     {
-      result.emplace_back(center.x + radiusX * dx, center.y + radiusY * dy);
+      if (!add(center.x + radiusX * dx, center.y + radiusY * dy)) return Path<T>();
+
       double x = dx * co - dy * si;
       dy = dy * co + dx * si;
       dx = x;
     }
+
     return result;
   }
 

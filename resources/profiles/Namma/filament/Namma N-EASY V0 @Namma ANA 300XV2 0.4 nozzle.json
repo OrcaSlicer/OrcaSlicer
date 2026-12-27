@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-EASY V0 @Namma ANA 300XV2 0.4 nozzle",
+  "renamed_from": "Namma N-EASY V0 @Namma ANA 300V2 0.4 nozzle",
+  "inherits": "Namma N-EASY V0 @Namma ANA 300XV2",
+  "from": "system",
+  "setting_id": "7rj2f3jdor56Sv9i",
+  "filament_id": "OFzVpDS5",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300X V2 0.4 nozzle", "Namma ANA 300X V2 0.4 nozzle - COPY MODE", "Namma ANA 300X V2 0.4 nozzle - MIRROR MODE"],
+  "pressure_advance": ["0.03"],
+  "filament_max_volumetric_speed": ["15"]
+}

@@ -1,0 +1,17 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PP @BBL A2L 0.4 nozzle",
+	"inherits": "PrintaLot PP @base",
+	"from": "system",
+	"setting_id": "bi5nV34RwkSMOtVt",
+	"instantiation": "true",
+	"filament_cooling_before_tower": [
+		"0"
+	],
+	"filament_start_gcode": [
+		""
+	],
+	"compatible_printers": [
+		"Bambu Lab A2L 0.4 nozzle"
+	]
+}

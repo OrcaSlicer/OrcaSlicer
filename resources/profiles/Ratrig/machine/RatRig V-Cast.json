@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "RatRig V-Cast",
-	"model_id": "V-Cast",
+	"model_id": "ratrig-ratrig-v-cast",
 	"nozzle_diameter": "0.4;0.6",
 	"machine_tech": "FFF",
 	"family": "RatRig_V-Cast",

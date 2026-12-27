@@ -117,6 +117,14 @@ public:
     //
     EViewType get_view_type() const;
     void set_view_type(EViewType type);
+    // Orca: Select percentage coloring and legend units for Overhang; false uses angles from vertical.
+    bool is_overhang_percentage() const;
+    void set_overhang_percentage(bool value);
+    // Orca: Apply a zero-safe logarithmic scale to Overhang colors and legend stops in either unit mode.
+    bool is_overhang_logarithmic() const;
+    void set_overhang_logarithmic(bool value);
+    bool hides_overhang_supports() const;
+    void set_hide_overhang_supports(bool value);
     //
     // Time mode
     // See: ETimeMode
@@ -175,6 +183,9 @@ public:
     // Returns true if the given extrusion role is visible.
     //
     bool is_extrusion_role_visible(EGCodeExtrusionRole role) const;
+    // Orca: Returns true if the given extrusion role is drawn: visible, and not filtered out of the Overhang view by
+    // Hide supports, which leaves the visibility state alone.
+    bool is_extrusion_role_drawn(EGCodeExtrusionRole role) const;
     //
     // Toggle the visibility state of the given extrusion role.
     //
@@ -238,6 +249,7 @@ public:
     // Valid view types are:
     // EViewType::Height
     // EViewType::Width
+    // Orca: EViewType::Overhang returns the fixed range for the selected units.
     // EViewType::Speed
     // EViewType::ActualSpeed
     // EViewType::FanSpeed
@@ -260,6 +272,7 @@ public:
     // Valid view types are:
     // EViewType::Height
     // EViewType::Width
+    // Orca: EViewType::Overhang applies the palette to both angular and percentage ranges.
     // EViewType::Speed
     // EViewType::ActualSpeed
     // EViewType::FanSpeed

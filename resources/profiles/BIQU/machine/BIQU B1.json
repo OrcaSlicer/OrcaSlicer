@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "BIQU B1",
-	"model_id": "B1",
+	"model_id": "biqu-biqu-b1",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "BIQU",

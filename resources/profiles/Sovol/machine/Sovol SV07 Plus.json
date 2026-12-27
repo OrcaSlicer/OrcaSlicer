@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Sovol SV07 Plus",
-	"model_id": "Sovol-SV07Plus",
+	"model_id": "sovol-sovol-sv07-plus",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Sovol",

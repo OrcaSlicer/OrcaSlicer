@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Anycubic i3 Mega S",
-	"model_id": "Anycubic-i3-Mega-S",
+	"model_id": "anycubic-anycubic-i3-mega-s",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Anycubic",

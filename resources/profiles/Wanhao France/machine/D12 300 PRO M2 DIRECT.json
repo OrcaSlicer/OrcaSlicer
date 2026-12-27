@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "D12 300 PRO M2 DIRECT",
-	"model_id": "D12 300 PRO M2 DIRECT",
+	"model_id": "wanhao-france-d12-300-pro-m2-direct",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Wanhao France",

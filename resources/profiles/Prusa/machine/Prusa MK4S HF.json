@@ -7,6 +7,6 @@
 	"family": "Prusa",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "MK4S HF",
+	"model_id": "prusa-prusa-mk4s-hf",
 	"nozzle_diameter": "0.4;0.5;0.6;0.8"
 }

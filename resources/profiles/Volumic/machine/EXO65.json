@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "EXO65",
-	"model_id": "V650",
+	"model_id": "volumic-exo65",
 	"nozzle_diameter": "0.6",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

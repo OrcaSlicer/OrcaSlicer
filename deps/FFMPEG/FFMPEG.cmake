@@ -14,10 +14,10 @@ endif()
 if (MSVC)
     set(_source_dir "${CMAKE_BINARY_DIR}/dep_FFMPEG-prefix/src/dep_FFMPEG")
 
-    set(PREBUILD_URL_arm64 "https://github.com/Noisyfox/FFmpeg-Builds-Orca/releases/download/autobuild-2026-09-18-16-50/ffmpeg-n7.0.3-33-g887d4b4919-winarm64-orca-shared-7.0.zip")
-    set(PREBUILD_HASH_arm64 "da480cbb39680056de824c57ec4dc3bd577b479ebbc310ff1f9dc55cf014b4c1")
-    set(PREBUILD_URL_x64 "https://github.com/Noisyfox/FFmpeg-Builds-Orca/releases/download/autobuild-2026-09-18-16-50/ffmpeg-n7.0.3-33-g887d4b4919-win64-orca-shared-7.0.zip")
-    set(PREBUILD_HASH_x64 "85da19daf198f5548259d8aabb349db84997a3f6e6886d8d7764114add9c6dae")
+    set(PREBUILD_URL_arm64 "https://github.com/Noisyfox/FFmpeg-Builds-Orca/releases/download/autobuild-2026-12-12-14-40/ffmpeg-n7.0.3-42-g6cecfeb192-winarm64-orca-shared-7.0.zip")
+    set(PREBUILD_HASH_arm64 "83090e6c3ceac5ddc27af151f563a02ff803cd439326b5f0c6a6fbc501f2115d")
+    set(PREBUILD_URL_x64 "https://github.com/Noisyfox/FFmpeg-Builds-Orca/releases/download/autobuild-2026-12-12-14-40/ffmpeg-n7.0.3-42-g6cecfeb192-win64-orca-shared-7.0.zip")
+    set(PREBUILD_HASH_x64 "dc92ad5e70b4c6e28b25366f1b8c9fad6b74e952e06278b83cdcf76d9fc7004b")
 
     ExternalProject_Add(dep_FFMPEG
         ${_ffmpeg_depends}
@@ -34,6 +34,7 @@ if (MSVC)
 
 else ()
     set(_openssl_cmd --enable-openssl)
+    set(_cc_cmd "--cc=${DEP_CC}")
 
     if (APPLE)
         set(_minos_cmd
@@ -50,10 +51,10 @@ else ()
             set(_pic_cmd --enable-pic)
             if (${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64")
                 set(_arch_cmd --arch=arm64)
-                set(_cc_cmd "--cc=clang -arch arm64")
+                set(_cc_cmd "--cc=${DEP_CC} -arch arm64")
             else()
                 set(_arch_cmd --arch=x86_64)
-                set(_cc_cmd "--cc=clang -arch x86_64")
+                set(_cc_cmd "--cc=${DEP_CC} -arch x86_64")
             endif()
         endif()
     else ()
@@ -92,7 +93,7 @@ else ()
             --disable-decoders
             --enable-decoder=*aac*,h264*,mp3*,mjpeg,rv*
             --disable-demuxers
-            --enable-demuxer=h264,mp3,mov,mpjpeg,rtsp,sdp
+            --enable-demuxer=flv,h264,mp3,mov,mpjpeg,rtsp,sdp
             --disable-zlib
             --disable-avdevice
         BUILD_IN_SOURCE ON

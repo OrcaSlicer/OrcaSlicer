@@ -63,7 +63,7 @@ void DeviceItem::sync_state()
             state_printable = 4;
         }
 
-        state_enable_ams = obj_->ams_exist_bits;
+        state_enable_ams = obj_->ams_exist_bits != 0 ? 1 : 0; // 0-no ams 1-enabled ams (ams_exist_bits is 64-bit)
 
 
         //device

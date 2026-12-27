@@ -8,6 +8,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <mutex>
+#include <unordered_map>
 #include <string>
 #include <vector>
 #include <utility>
@@ -26,6 +28,26 @@ bool is_cfs_capable(const std::string& code)
 std::string model_name_for(const std::string& code)
 {
     return CrealityPrint::model_display_name(code);
+}
+
+// Model codes reported by the last scan, kept so the printer record created when the
+// discovered host is saved can carry the firmware's own identifier.
+std::mutex                                  g_model_codes_mutex;
+std::unordered_map<std::string, std::string> g_model_codes;
+
+void remember_model_code(const std::string& ip, const std::string& code)
+{
+    if (ip.empty() || code.empty())
+        return;
+    std::lock_guard<std::mutex> lock(g_model_codes_mutex);
+    g_model_codes[ip] = code;
+}
+
+std::string cached_model_code_for_ip(const std::string& ip)
+{
+    std::lock_guard<std::mutex> lock(g_model_codes_mutex);
+    auto it = g_model_codes.find(ip);
+    return it == g_model_codes.end() ? std::string{} : it->second;
 }
 
 // Extract the device suffix from a service name like
@@ -110,6 +132,7 @@ std::vector<CrealityHost> CrealityHostDiscovery::scan(bool probe)
 
         if (probe) {
             probe_info(h);
+            remember_model_code(h.ip, h.model_code);
         }
 
         hosts.push_back(std::move(h));
@@ -119,6 +142,11 @@ std::vector<CrealityHost> CrealityHostDiscovery::scan(bool probe)
         << "CrealityHostDiscovery: " << hosts.size() << " unique host(s) after dedup";
 
     return hosts;
+}
+
+std::string CrealityHostDiscovery::model_code_for_ip(const std::string& ip)
+{
+    return cached_model_code_for_ip(ip);
 }
 
 } // namespace Slic3r

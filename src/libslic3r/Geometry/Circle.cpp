@@ -1,6 +1,7 @@
 #include "Circle.hpp"
 
 #include "libslic3r/Point.hpp"
+#include "libslic3r/PortableRandom.hpp"
 #include "libslic3r/libslic3r.h"
 
 #include <cstddef>
@@ -127,7 +128,7 @@ Circled circle_ransac(const Vec2ds& input, size_t iterations, double* min_error)
     double  err_min = std::numeric_limits<double>::max();
     for (size_t iter = 0; iter < iterations; ++ iter) {
         samples.clear();
-        std::sample(input.begin(), input.end(), std::back_inserter(samples), 3, rng);
+        portable::sample(input.begin(), input.end(), std::back_inserter(samples), 3, rng);
         Circled c;
         c.center = Geometry::circle_center(samples[0], samples[1], samples[2], EPSILON);
         c.radius = std::accumulate(input.begin(), input.end(), 0., [&c](double acc, const Vec2d& pt) { return (pt - c.center).norm() + acc; });

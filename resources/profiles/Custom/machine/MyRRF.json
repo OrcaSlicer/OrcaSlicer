@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Generic RRF Printer",
-	"model_id": "my_rrf_01",
+	"model_id": "custom-generic-rrf-printer",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "MyPrinter",

@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-TPU @Namma ANA 300X 0.4 nozzle",
+  "renamed_from": "Namma N-TPU @Namma ANA 300 0.4 nozzle",
+  "inherits": "Namma N-TPU @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "uvzj1fStnxgTGRXC",
+  "filament_id": "OFMw1kUo",
+  "instantiation": "true",
+  "filament_max_volumetric_speed": ["3"],
+  "compatible_printers": ["Namma ANA 300X 0.4 nozzle", "Namma ANA 300G 0.4 nozzle", "Namma Lucy 300Y 0.4 nozzle", "Namma ANA 300X 0.4 nozzle - COPY MODE", "Namma ANA 300X 0.4 nozzle - MIRROR MODE"]
+}

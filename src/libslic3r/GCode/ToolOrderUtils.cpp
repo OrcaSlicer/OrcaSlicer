@@ -1151,17 +1151,24 @@ namespace Slic3r
         //only when layer filament num <= 5,we do forcast
         constexpr int max_n_with_forcast = 5;
         int cost = 0;
-        std::vector<std::unordered_set<unsigned int>>groups(2); //save the grouped filaments
-        std::vector<std::vector<std::vector<unsigned int>>> layer_sequences(2); //save the reordered filament sequence by group
+        // One group per extruder, at least two; a filament mapped past the groups is left out.
+        const size_t group_count = std::max<size_t>(flush_matrix.size(), 2);
+        std::vector<std::unordered_set<unsigned int>>groups(group_count); //save the grouped filaments
+        std::vector<std::vector<std::vector<unsigned int>>> layer_sequences(group_count); //save the reordered filament sequence by group
         std::map<size_t, std::vector<unsigned int>> custom_layer_sequence_map; // save the filament sequences of custom layer
 
         // group the filament
         for (int i = 0; i < filament_maps.size(); ++i) {
-            if (filament_maps[i] == 0)
-                groups[0].insert(filament_lists[i]);
-            if (filament_maps[i] == 1)
-                groups[1].insert(filament_lists[i]);
+            if (filament_maps[i] >= 0 && filament_maps[i] < (int)group_count)
+                groups[filament_maps[i]].insert(filament_lists[i]);
         }
+        // The group holding a filament; a filament in no group counts as the last group's.
+        auto group_of = [&groups](unsigned int filament) {
+            for (size_t idx = 0; idx + 1 < groups.size(); ++idx)
+                if (groups[idx].count(filament))
+                    return (int)idx;
+            return (int)groups.size() - 1;
+        };
 
         // store custom layer sequence
         for (size_t layer = 0; layer < layer_filaments.size(); ++layer) {
@@ -1284,8 +1291,9 @@ namespace Slic3r
                 const auto& first_layer_filaments = custom_layer_sequence_map.begin()->second;
                 assert(!first_layer_filaments.empty());
 
-                bool first_group = groups[0].count(first_layer_filaments.front()) ? 0 : 1;
-                last_group_id = (first_layer & 1) ? !first_group : first_group;
+                // With two groups the start alternates each layer, so step back to layer 0.
+                int first_group = group_of(first_layer_filaments.front());
+                last_group_id = (group_count == 2 && (first_layer & 1)) ? 1 - first_group : first_group;
             }
 
             for (size_t layer = 0; layer < layer_filaments.size(); ++layer) {
@@ -1293,26 +1301,19 @@ namespace Slic3r
                 if (custom_layer_sequence_map.find(layer) != custom_layer_sequence_map.end()) {
                     curr_layer_seq = custom_layer_sequence_map[layer];
                     if (!curr_layer_seq.empty()) {
-                        last_group_id = groups[0].count(curr_layer_seq.back()) ? 0 : 1;
+                        last_group_id = group_of(curr_layer_seq.back());
                     }
                     continue;
                 }
-                if (last_group_id == 1) {
-                    // try reuse the last group
-                    if (!layer_sequences[1].empty() && !layer_sequences[1][layer].empty())
-                        curr_layer_seq.insert(curr_layer_seq.end(), layer_sequences[1][layer].begin(), layer_sequences[1][layer].end());
-                    if (!layer_sequences[0].empty() && !layer_sequences[0][layer].empty()) {
-                        curr_layer_seq.insert(curr_layer_seq.end(), layer_sequences[0][layer].begin(), layer_sequences[0][layer].end());
-                        last_group_id = 0; // update last group id
-                    }
-                }
-                else if(last_group_id == 0) {
-                    if (!layer_sequences[0].empty() && !layer_sequences[0][layer].empty()) {
-                        curr_layer_seq.insert(curr_layer_seq.end(), layer_sequences[0][layer].begin(), layer_sequences[0][layer].end());
-                    }
-                    if (!layer_sequences[1].empty() && !layer_sequences[1][layer].empty()) {
-                        curr_layer_seq.insert(curr_layer_seq.end(), layer_sequences[1][layer].begin(), layer_sequences[1][layer].end());
-                        last_group_id = 1; // update last group id
+                // Reuse the group the last layer ended on, then the others in order.
+                std::vector<int> group_order{last_group_id};
+                for (int idx = 0; idx < (int)group_count; ++idx)
+                    if (idx != last_group_id)
+                        group_order.emplace_back(idx);
+                for (int idx : group_order) {
+                    if (!layer_sequences[idx].empty() && !layer_sequences[idx][layer].empty()) {
+                        curr_layer_seq.insert(curr_layer_seq.end(), layer_sequences[idx][layer].begin(), layer_sequences[idx][layer].end());
+                        last_group_id = idx;
                     }
                 }
             }
@@ -1431,8 +1432,13 @@ namespace Slic3r
             return std::find(nozzles_per_extruder.at(nozzle->extruder_id).begin(), nozzles_per_extruder.at(nozzle->extruder_id).end(), nozzle->group_id) - nozzles_per_extruder.at(nozzle->extruder_id).begin();
             };
 
-        int initial_extruder = initial_status.get_current_extruder_id();
-        int last_extruder_idx = (initial_extruder >= 0 && initial_extruder < extruders.size())? initial_extruder : 0;
+        // The position of an extruder id in extruders, 0 when it has none.
+        auto get_idx_in_extruders = [&extruders](int extruder_id) -> int {
+            auto it = std::find(extruders.begin(), extruders.end(), extruder_id);
+            return it == extruders.end() ? 0 : static_cast<int>(std::distance(extruders.begin(), it));
+            };
+
+        int last_extruder_idx = get_idx_in_extruders(initial_status.get_current_extruder_id());
         // set size to max extruder_id in case extruder_id is not continuous
         std::vector<int> last_nozzle_idx(*std::max_element(extruders.begin(),extruders.end()) + 1,0);
         for (int ext_id = 0; ext_id < static_cast<int>(last_nozzle_idx.size()); ext_id++) {
@@ -1449,7 +1455,7 @@ namespace Slic3r
             if (custom_layer_sequence_map.find(layer) != custom_layer_sequence_map.end()) {
                 out_seq = custom_layer_sequence_map[layer];
                 if (!out_seq.empty()) {
-                    last_extruder_idx = get_extruder_for_filament(out_seq.back());
+                    last_extruder_idx = get_idx_in_extruders(get_extruder_for_filament(out_seq.back()));
                     for (auto filament : out_seq) {
                         int cur_ext_id = get_extruder_for_filament(filament);
                         last_nozzle_idx[cur_ext_id] = get_nozzle_idx_for_filament(filament);
@@ -1458,13 +1464,11 @@ namespace Slic3r
                 continue;
             }
 
-            if (last_extruder_idx == -1)
-                last_extruder_idx = 0;
-
             int curr_last_extruder_idx = last_extruder_idx;
             auto curr_last_nozzle_idx = last_nozzle_idx;
             for (int i = 0; i < extruders.size(); ++i) {
-                int extruder_id = extruders[(last_extruder_idx + i) % extruders.size()];
+                int extruder_idx = (last_extruder_idx + i) % extruders.size();
+                int extruder_id = extruders[extruder_idx];
                 auto& base_nozzles = nozzles_per_extruder[extruder_id];
 
                 bool has_seq = false;
@@ -1483,7 +1487,7 @@ namespace Slic3r
                 }
 
                 if (has_seq)
-                    curr_last_extruder_idx = extruder_id;
+                    curr_last_extruder_idx = extruder_idx;
             }
             last_extruder_idx = curr_last_extruder_idx;
             last_nozzle_idx = curr_last_nozzle_idx;

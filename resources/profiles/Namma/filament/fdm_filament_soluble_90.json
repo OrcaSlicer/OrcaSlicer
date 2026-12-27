@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "fdm_filament_soluble_90",
+  "inherits": "fdm_filament_soluble",
+  "from": "system",
+  "instantiation": "false",
+  "temperature_vitrification": ["90"],
+  "hot_plate_temp_initial_layer": ["70"],
+  "hot_plate_temp": ["70"],
+  "fan_min_speed": ["80"],
+  "fan_max_speed": ["80"],
+  "filament_notes": ["N-Soluble 90"]
+}

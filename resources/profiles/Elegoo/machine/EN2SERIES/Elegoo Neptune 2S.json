@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Elegoo Neptune 2S",
-	"model_id": "Elegoo-N2S",
+	"model_id": "elegoo-elegoo-neptune-2s",
 	"nozzle_diameter": "0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Elegoo",

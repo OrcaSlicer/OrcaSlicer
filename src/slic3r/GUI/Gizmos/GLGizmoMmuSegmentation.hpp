@@ -123,7 +123,6 @@ protected:
 
     // BBS
     wchar_t                           m_current_tool = 0;
-    bool                              m_detect_geometry_edge = true;
     
     // Filament remap feature
     std::vector<size_t>               m_extruder_remap;      // index → target extruder index
@@ -178,6 +177,8 @@ private:
     std::vector<std::pair<wxString, wxString>> m_shortcuts_brush;
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_bucket_fill;
+    std::vector<std::pair<wxString, wxString>> m_shortcuts_planar_fill; // ORCA
+    std::vector<std::pair<wxString, wxString>> m_shortcuts_connected_fill; // ORCA no Ctrl + mouse wheel line
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_gap_fill;
 };

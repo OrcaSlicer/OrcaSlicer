@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Qidi X-Max 3",
-	"model_id": "Qidi-XMax-3",
+	"model_id": "qidi-qidi-x-max-3",
 	"nozzle_diameter": "0.4;0.2;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Qidi",

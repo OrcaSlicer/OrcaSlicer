@@ -99,6 +99,36 @@ void Viewer::set_view_type(EViewType type)
     m_impl->set_view_type(type);
 }
 
+bool Viewer::hides_overhang_supports() const
+{
+    return m_impl->hides_overhang_supports();
+}
+
+void Viewer::set_hide_overhang_supports(bool value)
+{
+    m_impl->set_hide_overhang_supports(value);
+}
+
+bool Viewer::is_overhang_percentage() const
+{
+    return m_impl->is_overhang_percentage();
+}
+
+void Viewer::set_overhang_percentage(bool value)
+{
+    m_impl->set_overhang_percentage(value);
+}
+
+bool Viewer::is_overhang_logarithmic() const
+{
+    return m_impl->is_overhang_logarithmic();
+}
+
+void Viewer::set_overhang_logarithmic(bool value)
+{
+    m_impl->set_overhang_logarithmic(value);
+}
+
 ETimeMode Viewer::get_time_mode() const
 {
     return m_impl->get_time_mode();
@@ -187,6 +217,11 @@ void Viewer::toggle_option_visibility(EOptionType type)
 bool Viewer::is_extrusion_role_visible(EGCodeExtrusionRole role) const
 {
     return m_impl->is_extrusion_role_visible(role);
+}
+
+bool Viewer::is_extrusion_role_drawn(EGCodeExtrusionRole role) const
+{
+    return m_impl->is_extrusion_role_drawn(role);
 }
 
 void Viewer::toggle_extrusion_role_visibility(EGCodeExtrusionRole role)

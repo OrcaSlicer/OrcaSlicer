@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "BLOCKS RD50 V2",
-	"model_id": "BLOCKS RD50 V2",
+	"model_id": "blocks-blocks-rd50-v2",
 	"nozzle_diameter": "0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Blocks",

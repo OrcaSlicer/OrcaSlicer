@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Artillery M1 Pro",
-	"model_id": "Artillery-M1-Pro",
+	"model_id": "artillery-artillery-m1-pro",
 	"nozzle_diameter": "0.2;0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Artillery",

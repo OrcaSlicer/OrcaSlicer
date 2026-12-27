@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Peopoly Magneto X",
-	"model_id": "Peopoly-Magneto-X",
+	"model_id": "peopoly-peopoly-magneto-x",
 	"nozzle_diameter": "0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Peopoly",

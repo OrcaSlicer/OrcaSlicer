@@ -3,7 +3,7 @@
 	"name": "Anycubic Kobra X",
 	"machine_tech": "FFF",
 	"family": "Anycubic",
-	"model_id": "Anycubic Kobra X",
+	"model_id": "anycubic-anycubic-kobra-x",
 	"nozzle_diameter": "0.4",
 	"bed_model": "Anycubic Kobra X_buildplate_model.stl",
 	"bed_texture": "Anycubic Kobra X_buildplate_texture.svg",

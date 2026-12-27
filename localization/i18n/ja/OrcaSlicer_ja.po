@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-06 11:06-0600\n"
+"POT-Creation-Date: 2026-11-17 13:42+0100\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6699,6 +6699,10 @@ msgstr "積層ピッチ"
 
 msgid "Line Width"
 msgstr "押出線幅"
+
+# AI Translated
+msgid "Overhang"
+msgstr "オーバーハング"
 
 msgid "Actual Speed"
 msgstr "実速度"
@@ -13647,8 +13651,10 @@ msgstr "他の層の速度"
 msgid "Overhang speed"
 msgstr "オーバーハング速度"
 
-msgid "This is the speed for various overhang degrees. Overhang degrees are expressed as a percentage of line width. 0 speed means no slowing down for the overhang degree range and wall speed is used"
-msgstr "オーバーハングを造形時の速度です。オーバーハングの角度が線幅に対する割合で表示します。0は減速無しで壁面の速度が使用されます"
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhang is the unsupported fraction of the wall line width. Speeds are interpolated between targets at 10%, 25%, 50%, 75% and 87%. The reference speed is the outer or inner wall speed after volumetric and scarf-seam limits; percentage values use this reference. Targets above it print faster only with Allow overhang speeds above wall speed enabled; other targets retain existing path-speed limits. Setting the first target to 0 disables interpolation below 10%. For the remaining targets, 0 uses wall speed at that point; neighboring targets can still change speed in between."
+msgstr "オーバーハングとは、壁の線幅のうち支持されていない部分の割合です。速度は、10%、25%、50%、75%、87%に設定された目標速度の間で補間されます。基準速度は、体積速度とスカーフ継ぎ目による制限を適用した後の外壁または内壁の速度で、%で指定した値はこの基準速度に対して計算されます。基準速度を超える目標速度で速く印刷されるのは、「壁の速度を超えるオーバーハング速度を許可」が有効な場合のみです。それ以外の目標速度には、既存のパス速度の制限がそのまま適用されます。最初の目標速度を0にすると、10%未満での補間が無効になります。残りの目標速度では、0にするとその制御点で壁の速度が使用されますが、その間の速度は隣接する目標速度によって変わることがあります。"
 
 msgid "Set speed for external and internal bridges"
 msgstr "外部および内部ブリッジの速度を設定"
@@ -15808,13 +15814,13 @@ msgstr "「%3%」の %1% モディファイア「%2%」(合計%4%個) は外周�
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "「%2%」のモディファイア「%1%」は継ぎ目に影響しませんでした (印刷される外周の中心線に届いていない可能性があります)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "「%2%」のモディファイア「%1%」は継ぎ目に影響しませんでした"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "「%2%」のモディファイア「%1%」(合計%3%個) は継ぎ目に影響しませんでした (印刷される外周の中心線に届いていない可能性があります)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "「%2%」のモディファイア「%1%」(合計%3%個) は継ぎ目に影響しませんでした"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -16091,9 +16097,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "推奨ノズル温度範囲が無効です。下限は上限より低くする必要があります。"
 
 # AI Translated
-# Needs human review: The section title "Slicing" shares its msgid with the status "Slicing" (スライス中); this quotes it as スライス.
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "それでも印刷する場合は、「設定 / コントロール / スライス / 混合温度制限を解除」のオプションを有効にできます。"
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "それでも印刷する場合は、「設定 / 動作 / 準備 / 混合温度制限を解除」のオプションを有効にできます。"
 
 msgid "No extrusions under current settings."
 msgstr "現在の設定では造形しません。"
@@ -17353,7 +17358,7 @@ msgid ""
 "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n"
 "\n"
 "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is applied even if the overhanging perimeter is part of a bridge.\n"
-"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75% overhang speed will be applied, limited by the bridge speed."
+"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed."
 msgstr ""
 "外周が上向きにカールしている可能性がある領域で、印刷を減速させる場合にこのオプションを有効にします。\n"
 "例えば、Benchyの船首のような鋭角部のオーバーハングを印刷する際に追加の減速が適用され、複数の層にわたって蓄積するカールを抑えられます。\n"
@@ -17368,12 +17373,74 @@ msgstr ""
 "3. それでもアーティファクトが出る場合は、押出レートスムージング (ERS) を有効にして流量の遷移をさらに滑らかにします。\n"
 "\n"
 "注意: このオプションを有効にすると、オーバーハング外周はオーバーハングとして扱われるため、オーバーハングする外周がブリッジの一部であってもオーバーハング速度が適用されます。\n"
-"例えば、外周が100%オーバーハングで下に支える壁がない場合、75%のオーバーハング速度が適用され、ブリッジ速度で制限されます。"
+"例えば、外周が100%オーバーハングで下に支える壁がない場合、75–100%のオーバーハング速度が適用され、ブリッジ速度で制限されます。"
+
+# AI Translated
+msgid "Allow overhang speeds above wall speed"
+msgstr "壁の速度を超えるオーバーハング速度を許可"
+
+# AI Translated
+msgid ""
+"Print overhanging outer and inner walls faster when their overhang speed is set above the wall speed, up to the maximum volumetric speed of the filament. When disabled, overhang speeds never make a wall print faster than it would without the overhang.\n"
+"Bridges, overhang walls, fully unsupported walls, scarf seams and walls whose speed other settings change, such as small perimeters or resonance avoidance, are never sped up."
+msgstr ""
+"オーバーハング速度が壁の速度より高く設定されている場合、オーバーハングしている外壁と内壁を、フィラメントの最大体積速度を上限として速く印刷します。無効にすると、オーバーハング速度によって壁がオーバーハングのないときより速く印刷されることはありません。\n"
+"ブリッジ、オーバーハング壁、完全に支持されていない壁、スカーフ継ぎ目のほか、「小さな外周」や「共振回避」など他の設定で速度が変わる壁は、速くなることはありません。"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "壁の線幅の10%が支持されていないときの目標速度です。「分解能」+0.0025 mm以下のオーバーハングはスライスの誤差とみなされ、実際の壁の速度のままになります。Arachne壁面生成器では、「最大壁偏差」の方が大きい場合、「分解能」の代わりにそれが使われます。そこから10%までは、実際の壁の速度からこの値まで速度が線形補間されます。誤差が10%に達する場合は、10%の位置でこの値に切り替わります。0にすると、この最初の区間での補間が無効になります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: 或は for または.
 msgid "mm/s or %"
 msgstr "mm/s または %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "壁の線幅の25%が支持されていないときの目標速度です。10%から25%の間では、前の制御点からこの値まで速度が線形補間されます。0にすると、この制御点では壁の速度が使用され、既存の速度制限が適用されます。ただし、制御点の間の速度は隣接する目標速度によって変わることがあります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "壁の線幅の50%が支持されていないときの目標速度です。25%から50%の間では、前の制御点からこの値まで速度が線形補間されます。0にすると、この制御点では壁の速度が使用され、既存の速度制限が適用されます。ただし、制御点の間の速度は隣接する目標速度によって変わることがあります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "壁の線幅の75%が支持されていないときの目標速度です。50%から75%の間では、前の制御点からこの値まで速度が線形補間されます。0にすると、この制御点では壁の速度が使用され、既存の速度制限が適用されます。ただし、制御点の間の速度は隣接する目標速度によって変わることがあります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "壁の線幅の87%が支持されていないときの目標速度です。75%から87%の間では、前の制御点からこの値まで速度が線形補間されます。「カールした外周のスローダウン」が無効な場合、速度は87%でのこの値から100%での外部ブリッジの速度まで補間されます。このブリッジの目標速度は、元のパス速度を上限とします。有効な場合は、87%から100%の範囲全体でこの値が使用されますが、壁の速度を超える値は100%で元のパス速度に戻ります。0にすると、この制御点では壁の速度が使用され、既存の速度制限が適用されます。ただし、制御点の間の速度は隣接する目標速度によって変わることがあります。%で指定した場合、壁の基準速度に対して計算されます。基準速度を超える目標速度は、「壁の速度を超えるオーバーハング速度を許可」が有効な場合にのみ速く印刷され、体積速度、冷却、「カールした外周のスローダウン」による制限を受けます。"
 
 # AI Translated
 msgid ""
@@ -17386,8 +17453,15 @@ msgstr ""
 "さらに、「カールした外周のスローダウン」が無効な場合、ブリッジかオーバーハングかに関わらず、支持率13%未満のオーバーハング壁の印刷速度になります。"
 
 # AI Translated
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "内部ブリッジの速度です。値を%で指定した場合、bridge_speedを基準に計算されます。デフォルト値は150%です。"
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"内部ブリッジの速度です。値を%で指定した場合、bridge_speedを基準に計算されます。\n"
+"\n"
+"結果の速度は、フィラメントの「最大体積速度」によって制限されます。"
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: Ungrammatical.
@@ -17991,24 +18065,30 @@ msgid "Small perimeters threshold"
 msgstr "小さな外周のしきい値"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "小さな外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "どの壁を小さな外周とみなすかを設定します。閉じた壁ループの長さがこの半径の円周 (2π × この値) 以下であれば、「小さな外周」の速度で造形されます。たとえば 1 mm の場合、直径 2 mm までの円形ループが対象です。0 にすると無効になります。"
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "小さなサポート外周"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "「小さな外周」と同様ですが、サポート用です。この個別の設定は、`small_support_perimeter_threshold`以下の領域のサポート速度に影響します。パーセント (例: 80%) で指定した場合、上のサポートまたはサポート接触面の速度設定を基準に計算されます。"
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"「小さな外周」と同様ですが、サポート用です。この個別の設定は、「小さなサポート外周のしきい値」で小さいとみなされるサポートとサポート接触面の押出に適用されます。そのため、このしきい値がデフォルト値の 0 の場合は効果がありません。パーセント (例: 80%) で指定した場合、上のサポートまたはサポート接触面の速度設定を基準に計算されます。\n"
+"\n"
+"最終的な速度はフィラメントの「最大体積速度」で制限されます。"
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "小さなサポート外周のしきい値"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "小さなサポート外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "どのサポートの線を小さいとみなすかを設定します。サポートの線またはループの長さがこの半径の円周 (2π × この値) 以下であれば、「小さなサポート外周」の速度で造形されます。たとえば 1 mm の場合、長さ 6.28 mm までの線が対象です。0 にすると無効になります。"
 
 msgid "Walls printing order"
 msgstr "壁の印刷順序"
@@ -20183,8 +20263,8 @@ msgid "Flow Compensation Model"
 msgstr "流量補正モデル"
 
 # AI Translated
-msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is expressed as a comma separated pair of values for extrusion length and flow correction factor. Each pair is on a separate line, followed by a semicolon, in the following format: \"1.234, 5.678;\""
-msgstr "小さなインフィル領域の流量を調整するために使用する流量補正モデルです。モデルは、押出長さと流量補正係数のペアをカンマで区切って表します。各ペアは1行ずつ記述し、末尾にセミコロンを付けます。書式: \"1.234, 5.678;\""
+msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is a curve through points, each a pair of an extrusion length in mm and a flow correction factor. An extrusion gets the factor the curve gives for its length. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "小さなインフィル領域の流量を調整するために使用する流量補正モデルです。モデルは複数の点を通る曲線で、各点はmm単位の押出長さと流量補正係数の組です。各押出には、その長さに対して曲線が示す係数が適用されます。点は、ボタンで開くエディターのグラフまたは表で編集します。"
 
 msgid "Maximum speed X"
 msgstr "最大速度 X"
@@ -20511,18 +20591,15 @@ msgid "Smoothing segment length"
 msgstr "スムージングセグメント長"
 
 # AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "値を小さくすると押出レートの移行がより滑らかになります。ただし、G-codeファイルが大幅に大きくなり、プリンターが処理する命令も増えます。\n"
 "\n"
-"デフォルト値の3は多くの場合うまく機能します。プリンターがカクつく場合は、この値を大きくして調整回数を減らしてください。\n"
-"\n"
-"設定できる値: 0.5〜5"
+"3は多くの場合うまく機能します。プリンターがカクつく場合は、この値を大きくして調整回数を減らしてください。"
 
 # AI Translated
 msgid "Apply only on external features"
@@ -21115,10 +21192,10 @@ msgstr "継ぎ目ギャップ"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "閉ループ押出における継ぎ目を目立たなくするため、ループを途中で止めて指定した量だけ短くします。\n"
-"この量はミリメートル、またはノズル径に対するパーセントで指定できます。このパラメータのデフォルト値は10%です。"
+"この量はミリメートル、またはノズル径に対するパーセントで指定できます。"
 
 # AI Translated
 msgid "Scarf joint seam (beta)"
@@ -21144,19 +21221,20 @@ msgstr "条件付き角度しきい値"
 # AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "このオプションは、条件付きスカーフ継ぎ目を適用する際のしきい値角度を設定します。\n"
-"外周ループ内の最大角度がこの値を超える場合 (鋭角がないことを示します)、スカーフ継ぎ目が使用されます。デフォルト値は155°です。"
+"外周ループ内の最大角度がこの値を超える場合 (鋭角がないことを示します)、スカーフ継ぎ目が使用されます。"
 
 # AI Translated
 msgid "Conditional overhang threshold"
 msgstr "条件付きオーバーハングしきい値"
 
 # AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "このオプションは、スカーフ継ぎ目を適用する際のオーバーハングのしきい値を決定します。外周のうち支持されていない部分がこのしきい値未満の場合、スカーフ継ぎ目が適用されます。デフォルトのしきい値は外壁幅の40%です。パフォーマンス上の理由から、オーバーハングの度合いは推定値です。"
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "このオプションは、スカーフ継ぎ目を適用する際のオーバーハングのしきい値を決定します。外周のうち支持されていない部分がこのしきい値未満の場合、スカーフ継ぎ目が適用されます。しきい値は外壁幅に対するパーセントで指定します。パフォーマンス上の理由から、オーバーハングの度合いは推定値です。"
 
 # AI Translated
 msgid "Scarf joint speed"
@@ -21166,11 +21244,11 @@ msgstr "スカーフ継ぎ目の速度"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "このオプションはスカーフ継ぎ目の印刷速度を設定します。スカーフ継ぎ目は低速 (100 mm/s未満) で印刷することをおすすめします。設定した速度が外壁や内壁の速度と大きく異なる場合は、「押出レートスムージング」の有効化もおすすめします。\n"
 "\n"
-"ここで指定した速度が外壁や内壁の速度より高い場合、プリンターは2つのうち遅い方の速度を使用します。パーセント (例: 80%) で指定した場合、速度はそれぞれの外壁または内壁の速度を基準に計算されます。デフォルト値は100%です。"
+"ここで指定した速度が外壁や内壁の速度より高い場合、プリンターは2つのうち遅い方の速度を使用します。パーセント (例: 80%) で指定した場合、速度はそれぞれの外壁または内壁の速度を基準に計算されます。"
 
 # AI Translated
 msgid "Scarf joint flow ratio"
@@ -21186,10 +21264,10 @@ msgstr "スカーフ開始高さ"
 # AI Translated
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "スカーフの開始高さです。\n"
-"この量はミリメートル、または現在の積層ピッチに対するパーセントで指定できます。このパラメータのデフォルト値は0です。"
+"この量はミリメートル、または現在の積層ピッチに対するパーセントで指定できます。"
 
 msgid "Scarf around entire wall"
 msgstr "壁全体にスカーフを巻く"
@@ -21294,8 +21372,8 @@ msgid "Wipe speed"
 msgstr "拭き上げ速度"
 
 # AI Translated
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "拭き上げ速度はこの設定で指定した速度によって決まります。値をパーセント (例: 80%) で指定した場合、上の移動速度設定を基準に計算されます。このパラメータのデフォルト値は80%です。"
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "拭き上げ速度はこの設定で指定した速度によって決まります。値をパーセント (例: 80%) で指定した場合、上の移動速度設定を基準に計算されます。"
 
 msgid "Skirt distance"
 msgstr "スカート距離"
@@ -21944,8 +22022,8 @@ msgstr "サポートの線幅です。%で指定した場合、ノズル径に�
 msgid "Loop pattern interface"
 msgstr "接触面は同心パターンにする"
 
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "これにより、サポートの上部接触層がループで覆われます。デフォルトでは無効になっています。"
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "これにより、サポートの上部接触層がループで覆われます。"
 
 # AI Translated
 # Needs human review: Rewrote a person's translation: used インターフェース; glossary Support interface is サポート接触面
@@ -22325,8 +22403,8 @@ msgstr "枝の直径が、下に向かって徐々に太くなっていくとき
 msgid "Support wall loops"
 msgstr "サポートの壁面層数"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "サポートの壁面（ウォール）層数を0から2の範囲で指定します。0は自動。"
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "サポートの壁面（ウォール）層数を指定します。0は自動。"
 
 msgid "Tree support with infill"
 msgstr "ツリーサポートインフィル使用"
@@ -22919,14 +22997,15 @@ msgid "Minimum wall length"
 msgstr "最小壁長さ"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "短く閉じていない壁が印刷されて印刷時間が増えるのを防ぐため、この値を調整します。値は壁幅の倍数です。値を大きくすると、より多くの、より長い壁が取り除かれます。\n"
 "\n"
-"注意: モデル外側に視覚的な隙間が生じるのを防ぐため、底面と上面はこの値の影響を受けません。上面と見なす判定の感度は、下の「壁と表面」の設定にある「1壁しきい値」で調整してください。「1壁しきい値」は、この設定がデフォルト値の0.5より大きい場合、または「上面は壁1本のみ」が有効な場合にのみ表示されます。"
+"注意: モデル外側に視覚的な隙間が生じるのを防ぐため、底面と上面はこの値の影響を受けません。上面と見なす判定の感度は、下の「壁と表面」の設定にある「1壁しきい値」で調整してください。「1壁しきい値」は、この設定が0.5より大きい場合、または「上面は壁1本のみ」が有効な場合にのみ表示されます。"
 
 # AI Translated
 msgid "Maximum wall resolution"
@@ -40098,6 +40177,226 @@ msgid "Remaining time:"
 msgstr "残り時間:"
 
 # AI Translated
+msgid "Visible range"
+msgstr "表示範囲"
+
+# AI Translated
+msgid "Minimum"
+msgstr "最小"
+
+# AI Translated
+msgid "Maximum"
+msgstr "最大"
+
+# AI Translated
+msgid "Show range"
+msgstr "範囲を表示"
+
+# AI Translated
+msgid "Show table"
+msgstr "表を表示"
+
+msgid ""
+"Touchpad: two-finger scroll moves the graph in both directions.\n"
+"Pinch zooms both axes around the pointer."
+msgstr ""
+"タッチパッド：2本指でグラフを上下左右に移動。\n"
+"ピンチでポインターを中心に両軸を拡大・縮小します。"
+
+# AI Translated
+#. TRN The four %s are names of modifier keys, in this order: Shift (move vertically), Ctrl (zoom horizontally),
+#. then Ctrl and Shift (zoom vertically). Ctrl is the Command key on macOS. Keep the placeholders in this order.
+#, c-format, boost-format
+msgid ""
+"Drag a point to move it, or edit its values in the table.\n"
+"\n"
+"Mouse wheel: move horizontally.\n"
+"%s + mouse wheel: move vertically.\n"
+"%s + mouse wheel: zoom horizontally.\n"
+"%s + %s + mouse wheel: zoom vertically.\n"
+"\n"
+"Show range: enter exact bounds and press Enter or Apply.\n"
+"Show table: show or hide the point values.\n"
+"Reset View: show the full curve.\n"
+"Reset to defaults: restore the model's default points."
+msgstr ""
+"点をドラッグするか、表で値を編集します。\n"
+"\n"
+"マウスホイール：横に移動。\n"
+"%s + ホイール：縦に移動。\n"
+"%s + ホイール：横方向に拡大・縮小。\n"
+"%s + %s + ホイール：縦方向に拡大・縮小。\n"
+"\n"
+"範囲を表示：境界値を入力し、Enter または「適用」で更新。\n"
+"表を表示：点の値の表示・非表示を切り替え。\n"
+"表示をリセット：曲線全体を表示。\n"
+"初期値に戻す：モデルの点を初期値に戻す。"
+
+# AI Translated
+msgid "Middle mouse button: drag to pan both axes."
+msgstr "マウスの中ボタン：ドラッグで両軸を移動。"
+
+# AI Translated
+msgid "Graph controls"
+msgstr "グラフの操作"
+
+# AI Translated
+msgid "Reset View"
+msgstr "表示をリセット"
+
+# AI Translated
+msgid "Show the full curve."
+msgstr "曲線全体を表示します。"
+
+# AI Translated
+msgid "Export CSV"
+msgstr "CSV出力"
+
+# AI Translated
+msgid "Export the current points to CSV. This does not save changes to the preset."
+msgstr "現在の点をCSVに出力します。プリセットの変更は保存しません。"
+
+msgid "Import CSV"
+msgstr "CSV読込"
+
+# AI Translated
+#, c-format, boost-format
+msgid "Maximum number of points: %d."
+msgstr "最大点数：%d。"
+
+# AI Translated
+msgid "Import points from two CSV columns in table order. Comma or semicolon separators are supported."
+msgstr "表と同じ順のCSV 2列から点を読み込みます。区切りはカンマまたはセミコロンです。"
+
+# AI Translated
+msgid "Add point"
+msgstr "点を追加"
+
+# AI Translated
+msgid "Remove point"
+msgstr "点を削除"
+
+# AI Translated
+msgid "Reset to defaults"
+msgstr "初期値に戻す"
+
+# AI Translated
+msgid "CSV files (*.csv)|*.csv"
+msgstr "CSVファイル (*.csv)|*.csv"
+
+# AI Translated
+msgid "Could not read the CSV file."
+msgstr "CSVファイルを読めません。"
+
+# AI Translated
+#. TRN %d is a one-based line number of the CSV text, %s is the error found in that line.
+#, c-format, boost-format
+msgid "CSV line %d: %s"
+msgstr "CSV %d行目: %s"
+
+# AI Translated
+msgid "Could not write the CSV file."
+msgstr "CSVファイルを書けません。"
+
+# AI Translated
+#. TRN %d is a one-based table row number, %s is the validation message for that row.
+#, c-format, boost-format
+msgid "Table row %d: %s"
+msgstr "表の行 %d: %s"
+
+# AI Translated
+#. TRN A line of the tooltip of a graph point. %1% is the name of an axis, e.g. "Extrusion length (mm)", %2% is the point's value on that axis.
+#, boost-format
+msgid "%1%: %2%"
+msgstr "%1%: %2%"
+
+# AI Translated
+msgid "Changes only the visible range of the graph, not the model values. Press Enter or Apply to update."
+msgstr "グラフの表示範囲のみ変更します。モデルの値は変わりません。Enter または「適用」で更新します。"
+
+# AI Translated
+#, c-format, boost-format
+msgid "Allowed range: %s to %s."
+msgstr "許容範囲：%s ～ %s。"
+
+# AI Translated
+msgid ""
+"Drag points on the graph or edit their extrusion length and flow correction factor in the table.\n"
+"Lengths and factors must strictly increase. The first length must be 0 and the last factor must be 1."
+msgstr ""
+"グラフの点をドラッグするか、表で押出長と流量補正係数を編集します。\n"
+"長さと係数は必ず前の値より大きくしてください。最初の長さは0、最後の係数は1にします。"
+
+# AI Translated
+msgid "Extrusion length (mm)"
+msgstr "押出長(mm)"
+
+# AI Translated
+msgid "Flow correction factor"
+msgstr "流量補正係数"
+
+# AI Translated
+msgid "CSV must contain exactly two columns per line."
+msgstr "CSVの各行には2列が必要です。"
+
+# AI Translated
+msgid "The curve contains too many points."
+msgstr "曲線の点が多すぎます。"
+
+# AI Translated
+msgid "The CSV file contains no points."
+msgstr "CSVファイルに点がありません。"
+
+# AI Translated
+msgid "Enter finite bounds with minimum less than maximum."
+msgstr "有限の境界値を入力し、最小値を最大値より小さくしてください。"
+
+# AI Translated
+msgid "Visible range bounds are outside the allowed limits."
+msgstr "表示範囲が許容範囲を超えています。"
+
+# AI Translated
+msgid "The visible range is too small."
+msgstr "表示範囲が小さすぎます。"
+
+# AI Translated
+msgid "Enter a finite number in each cell."
+msgstr "各セルに有限の数値を入力してください。"
+
+# AI Translated
+msgid "The model must contain at least two points."
+msgstr "モデルには少なくとも2点が必要です。"
+
+# AI Translated
+msgid "The first extrusion length must be 0."
+msgstr "最初の押出長は0である必要があります。"
+
+# AI Translated
+msgid "Extrusion lengths must strictly increase."
+msgstr "押出長は必ず前の値より大きくしてください。"
+
+# AI Translated
+msgid "Flow correction factors must strictly increase."
+msgstr "流量補正係数は必ず前の値より大きくしてください。"
+
+# AI Translated
+msgid "The last flow correction factor must be 1."
+msgstr "最後の流量補正係数は1である必要があります。"
+
+# AI Translated
+msgid "The extrusion length limit depends on the current printer's bed size and model points."
+msgstr "押出長さの上限は、現在のプリンターのベッドサイズとモデルの点で決まります。"
+
+# AI Translated
+msgid "The model is empty. No flow compensation will be applied."
+msgstr "モデルが空です。流量補正は適用されません。"
+
+#. TRN %s is the reason the small area flow compensation model is invalid.
+#, c-format, boost-format
+msgid "Flow Compensation Model: %s"
+msgstr "流量補正モデル: %s"
+
+# AI Translated
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
 "Precise wall\n"
@@ -40485,3 +40784,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "SVGのインポートに失敗しました: インポートしたSVGデータを解析できませんでした。"
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "オーバーハングのメタデータ"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "壁、上面、底面、外部ブリッジのオーバーハングのデータだけを G-code に書き込みます。これにより、プレビューでオーバーハング表示を利用できます。プリンターへのコマンドは変わりませんが、スライスに時間がかかり、G-code のサイズが大きくなることがあります。"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "オーバーハング: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "オーバーハング: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "オーバーハング: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "オーバーハング (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "オーバーハング (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "オーバーハングのデータがあるのは壁、上面、底面、外部ブリッジだけです。"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "パーセントで表示"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "対数スケールで表示"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "サポートを非表示"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"オン: 各線の幅のうち、下に材料がない部分の割合です。線幅全体を超えて張り出す壁では、最大の割合を表示します。\n"
+"オフ: 角度を表示します。外壁ではその表面の角度、内壁ではそれぞれの外側の縁の角度を表示します。上面、底面、外部ブリッジでは換算した角度を表示し、下に材料がまったくなくなると 90° になります。"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "小さい値に多くの色を割り当てて軽度のオーバーハングを目立たせます。大きなオーバーハングでは末端の色を共用します。"

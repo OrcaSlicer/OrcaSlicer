@@ -438,10 +438,10 @@ void ComboBox::keyDown(wxKeyEvent& event)
         case WXK_DOWN:
         case WXK_LEFT:
         case WXK_RIGHT: {
-            // Step over disabled rows: the mouse cannot select them either.
+            // ORCA: skip disabled rows and headings; preset lists revert a picked heading, which trapped the keys
             const int step = (event.GetKeyCode() == WXK_UP || event.GetKeyCode() == WXK_LEFT) ? -1 : 1;
             int       n    = GetSelection() + step;
-            while (n >= 0 && n < int(items.size()) && (items[n].style & DD_ITEM_STYLE_DISABLED))
+            while (n >= 0 && n < int(items.size()) && (items[n].style & (DD_ITEM_STYLE_DISABLED | DD_ITEM_STYLE_SPLIT_ITEM)))
                 n += step;
             if (n < 0 || n >= int(items.size()))
                 break;

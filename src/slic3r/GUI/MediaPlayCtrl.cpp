@@ -17,6 +17,7 @@
 #include "MsgDialog.hpp"
 #include "DownloadProgressDialog.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
+#include "libslic3r/PresetBundle.hpp"
 
 
 #include <algorithm>
@@ -203,6 +204,12 @@ void MediaPlayCtrl::SetWebMediaController(IMediaController *ctrl)
     set_active_media_controller(current_mode());
 }
 
+bool plays_agent_camera_url(CameraStreamMode mode)
+{
+    return mode == CameraStreamMode::http || mode == CameraStreamMode::https || mode == CameraStreamMode::http_snapshot ||
+           mode == CameraStreamMode::rtsp;
+}
+
 void MediaPlayCtrl::set_active_media_controller(CameraStreamMode mode)
 {
     switch (mode) {
@@ -235,8 +242,18 @@ CameraStreamMode MediaPlayCtrl::current_mode() const
     return agent ? agent->get_camera_stream_mode() : CameraStreamMode::none;
 }
 
+void MediaPlayCtrl::update_idle_image()
+{
+    if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor())
+        m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_bambu.png"));
+    else
+        m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_default.png"));
+}
+
 void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
 {
+    update_idle_image();
+
     const CameraStreamMode mode = current_mode();
     if (mode != m_last_mode) {
         if (m_last_state != MEDIASTATE_IDLE) {
@@ -247,8 +264,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     }
     set_active_media_controller(mode);
 
-    const bool uses_local_camera_url = mode == CameraStreamMode::http || mode == CameraStreamMode::https ||
-                                       mode == CameraStreamMode::http_snapshot || mode == CameraStreamMode::rtsp;
+    const bool uses_local_camera_url = plays_agent_camera_url(mode);
     const bool uses_webrtc = mode == CameraStreamMode::webrtc;
     const std::string machine = obj ? obj->get_dev_id() : "";
     bool changed = false;
@@ -256,10 +272,14 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     if (uses_local_camera_url) {
         auto agent = wxGetApp().getAgent();
         std::string url = agent ? agent->get_local_camera_stream_url() : "";
+        auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+        const CameraOrientation orientation = printer_agent ? printer_agent->get_camera_orientation() : CameraOrientation{};
         m_camera_exists = !url.empty();
         Enable(obj && m_camera_exists);
-        changed = machine != m_machine || url != m_agent_camera_url;
+        // Another camera of the same printer can differ only in its orientation
+        changed = machine != m_machine || url != m_agent_camera_url || orientation != m_agent_camera_orientation;
         m_agent_camera_url = url;
+        m_agent_camera_orientation = orientation;
         m_url = from_u8(url);
     } else if (uses_webrtc) {
         m_camera_exists = obj != nullptr;
@@ -269,6 +289,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
                                 << " last_state=" << m_last_state << " web_user_stopped=" << m_web_user_stopped;
         m_url.clear();
         m_agent_camera_url.clear();
+        m_agent_camera_orientation = {};
     } else {
         if (obj) {
             m_camera_exists  = obj->has_ipcam;
@@ -395,6 +416,10 @@ void MediaPlayCtrl::Play()
 
     auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
     const bool is_bbl = (printer_agent ? printer_agent->get_agent_info().id : "") == BBL_PRINTER_AGENT_ID;
+    const CameraOrientation orientation = printer_agent ? printer_agent->get_camera_orientation() : CameraOrientation{};
+    m_media_ctrl->SetOrientation(orientation);
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl))
+        web_ctrl->set_orientation(orientation);
 
     if (!is_bbl) {
         const bool is_webrtc = mode == CameraStreamMode::webrtc;
@@ -433,6 +458,22 @@ void MediaPlayCtrl::Play()
         } else if (is_snapshot) {
             m_last_state = wxMEDIASTATE_PLAYING;
             SetStatus(_L("Playing..."), false);
+        }
+
+        // Some printers serve their stream only once asked to start it. Bambu Lab printers never get here. The request
+        // goes ahead of the stream's load on the media thread, so a slow printer does not hold up the UI.
+        if (!is_webrtc && printer_agent) {
+            boost::unique_lock lock(m_mutex);
+            m_tasks.push_back({"<run>", nullptr, [printer_agent, dev_id = m_machine] {
+                                   const int ret = printer_agent->command_start_camera(dev_id);
+                                   if (ret == 0)
+                                       BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: the printer started its camera";
+                                   else if (ret == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED)
+                                       BOOST_LOG_TRIVIAL(trace) << "MediaPlayCtrl: the printer agent needs no camera start";
+                                   else
+                                       BOOST_LOG_TRIVIAL(warning) << "MediaPlayCtrl: the printer did not start its camera: " << ret;
+                               }});
+            m_cond.notify_all();
         }
 
         m_button_play->SetIcon("media_stop");
@@ -599,17 +640,15 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
         m_active_media_controller->Stop();
         m_media_ctrl->EndExternalStream();
     }
-    switch (m_last_mode) {
-    case CameraStreamMode::http:
-    case CameraStreamMode::https:
-    case CameraStreamMode::http_snapshot: {
+    // The Bambu Lab path below clears m_url and reads a tunnel from its path, which an agent's camera URL has not
+    if (plays_agent_camera_url(m_last_mode)) {
         const bool snapshot = m_last_mode == CameraStreamMode::http_snapshot;
         if (m_last_state != MEDIASTATE_IDLE) {
             if (snapshot) {
                 if (m_active_media_controller)
                     m_active_media_controller->Stop();
             } else {
-                // http/https mode plays through the ffmpeg backend (m_media_ctrl), not
+                // http, https and rtsp play through the ffmpeg backend (m_media_ctrl), not
                 // the webview - tear its read thread down too, otherwise it keeps
                 // pulling and painting frames after the UI says "Video Stopped".
                 boost::unique_lock lock(m_mutex);
@@ -636,9 +675,6 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
             SetStatus(msg, false);
         }
         return;
-    }
-    default:
-        break;
     }
 
     int last_state = m_last_state;
@@ -878,6 +914,12 @@ void MediaPlayCtrl::onStateChanged(wxMediaEvent &event)
     auto last_state = m_last_state;
     if (m_active_media_controller != m_media_ctrl)
         return;
+    // Posted for a stream since replaced, such as the stopped event of the Stop() before a camera switch's Load():
+    // handled while the next camera loads, it would read as that camera failing to open
+    if (event.GetEventObject() == m_media_ctrl && !m_media_ctrl->IsCurrentStream(event.GetInt())) {
+        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::onStateChanged: skip event of a replaced stream";
+        return;
+    }
     auto state      = m_active_media_controller->GetState();
     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::onStateChanged: " << state << ", last_state: " << last_state;
     if ((int) state < 0) return;
@@ -898,7 +940,8 @@ void MediaPlayCtrl::onStateChanged(wxMediaEvent &event)
         wxSize size = m_active_media_controller->GetVideoSize();
         BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::onStateChanged: size: " << size.x << "x" << size.y;
         m_failed_code = m_active_media_controller->GetLastError();
-        if (size.GetWidth() >= 320) {
+        // The width the camera sends: a camera turned a quarter shows a 320x240 stream 240 wide
+        if (m_media_ctrl->GetUnrotatedVideoSize().GetWidth() >= 320) {
             m_last_state = state;
             m_failed_code = 0;
             SetStatus(_L("Playing..."), false);
@@ -973,6 +1016,8 @@ void MediaPlayCtrl::on_show_hide(wxShowEvent &evt)
     m_failed_retry = 0;
     if (!IsShownOnScreen())
         Stop();
+    else
+        update_idle_image(); // before the first refresh, which waits for the printer to connect
 }
 
 void MediaPlayCtrl::media_proc()
@@ -999,6 +1044,13 @@ void MediaPlayCtrl::media_proc()
         }
         else if (task.command == "<exit>") {
             break;
+        }
+        else if (task.command == "<run>") {
+            task.run();
+            // Changes no media state, so no state event
+            lock.lock();
+            m_tasks.pop_front();
+            continue;
         }
         else if (task.command == "<play>") {
             BOOST_LOG_TRIVIAL(info) <<  "MediaPlayCtrl: start play";

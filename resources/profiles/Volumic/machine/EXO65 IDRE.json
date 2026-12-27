@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "EXO65 IDRE",
-	"model_id": "V650I",
+	"model_id": "volumic-exo65-idre",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

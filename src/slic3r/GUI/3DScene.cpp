@@ -7,6 +7,7 @@
 #include "3DScene.hpp"
 #include "GLShader.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "GUI_Colors.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
@@ -402,6 +403,9 @@ void GLVolume::set_render_color()
     if (!visible) {
         render_color = MODEL_HIDDEN_COL;
     }
+
+    if (color_override)
+        render_color = ColorRGBA(color_override->r(), color_override->g(), color_override->b(), render_color.a());
 }
 
 ColorRGBA color_from_model_volume(const ModelVolume& model_volume)
@@ -547,7 +551,7 @@ void GLVolume::render()
     ModelObjectPtrs &model_objects = GUI::wxGetApp().model().objects;
     std::vector<ColorRGBA> colors = GUI::wxGetApp().plater()->get_extruders_colors();
 
-    simple_render(shader, model_objects, colors);
+    simple_render(shader, model_objects, colors, false, color_override.has_value());
 }
 
 //BBS add render for simple case
@@ -700,6 +704,13 @@ void GLWipeTowerVolume::render()
     glsafe(::glCullFace(GL_BACK));
 
     for (int i = 0; i < m_colors.size(); i++) {
+        bool brimModel = i == m_colors.size() - 1 && m_bShowBrim;
+        if (brimModel)
+        {
+            glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+            glsafe(::glPolygonOffset(0.25f, 8.0f));
+        }
+
         if (!picking) {
             ColorRGBA new_color = adjust_color_for_rendering(m_colors[i]);
             this->model_per_colors[i].set_color(new_color);
@@ -707,6 +718,9 @@ void GLWipeTowerVolume::render()
             this->model_per_colors[i].set_color(model.get_color());
         }
         this->model_per_colors[i].render();
+
+        if (brimModel)
+            glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
     }
     
     if (this->is_left_handed())
@@ -884,7 +898,10 @@ int GLVolumeCollection::load_wipe_tower_preview(
         v.model_per_colors[i].init_from(color_part);
     }
     if (show_brim && !colors.empty())
+    {
+        v.setShowBrim(true);
         v.model_per_colors[slab_count].init_from(brim_slab);
+    }
     v.model.init_from(wipe_tower_shell);
     v.mesh_raycaster = std::make_unique<GUI::MeshRaycaster>(std::make_shared<const TriangleMesh>(wipe_tower_shell));
     v.set_convex_hull(wipe_tower_shell);
@@ -1130,6 +1147,15 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         shader->set_uniform("color_clip_plane", m_color_clip_plane);
         shader->set_uniform("uniform_color_clip_plane_1", m_color_clip_plane_colors[0]);
         shader->set_uniform("uniform_color_clip_plane_2", m_color_clip_plane_colors[1]);
+        const unsigned int volume_id = volume.second.first;
+        const FlatFaces* flat_faces = volume_id < m_flat_faces.size() ? &m_flat_faces[volume_id] : nullptr;
+        const bool flat_face_colors = flat_faces != nullptr && (flat_faces->colors[0].has_value() || flat_faces->colors[1].has_value());
+        shader->set_uniform("use_flat_face_colors", flat_face_colors);
+        if (flat_face_colors) {
+            shader->set_uniform("up_face_color", flat_faces->colors[0].value_or(volume.first->render_color));
+            shader->set_uniform("down_face_color", flat_faces->colors[1].value_or(volume.first->render_color));
+            shader->set_uniform("flat_face_normal_z", flat_faces->normal_z);
+        }
         //BOOST_LOG_TRIVIAL(info) << boost::format("set uniform_color to {%1%, %2%, %3%, %4%}, with_outline=%5%, selected %6%")
         //    %volume.first->render_color[0]%volume.first->render_color[1]%volume.first->render_color[2]%volume.first->render_color[3]
         //    %with_outline%volume.first->selected;
@@ -1169,17 +1195,11 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
 
         shader->set_uniform("volume_world_matrix", volume.first->world_matrix());
         shader->set_uniform("slope.actived", m_slope.isGlobalActive && !volume.first->is_modifier && !volume.first->is_wipe_tower);
+        shader->set_uniform("overhang_color", GUI::ui_colors().overhang);
         shader->set_uniform("slope.volume_world_normal_matrix", static_cast<Matrix3f>(volume.first->world_matrix().matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>()));
         shader->set_uniform("slope.normal_z", support_normal_z);
         shader->set_uniform("slope.up_direction", up_direction);
 
-#if ENABLE_ENVIRONMENT_MAP
-        unsigned int environment_texture_id = GUI::wxGetApp().plater()->get_environment_texture_id();
-        bool use_environment_texture = environment_texture_id > 0 && GUI::wxGetApp().app_config->get("use_environment_map") == "1";
-        shader->set_uniform("use_environment_tex", use_environment_texture);
-        if (use_environment_texture)
-            glsafe(::glBindTexture(GL_TEXTURE_2D, environment_texture_id));
-#endif // ENABLE_ENVIRONMENT_MAP
         glcheck();
 
 		auto red_color = ColorRGBA{1.0f, 0.0f, 0.0f, 1.0f};//slice_error
@@ -1215,11 +1235,6 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         }
         if (volume.first->depth_bias)
             glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
-
-#if ENABLE_ENVIRONMENT_MAP
-        if (use_environment_texture)
-            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
-#endif // ENABLE_ENVIRONMENT_MAP
 
         glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
@@ -1322,6 +1337,7 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     GUI::PartPlate* curr_plate = GUI::wxGetApp().plater()->get_partplate_list().get_selected_plate();
     const Pointfs& pp_bed_shape = curr_plate->get_shape();
     BuildVolume plate_build_volume(pp_bed_shape, build_volume.printable_height(), build_volume.extruder_areas(), build_volume.extruder_heights());
+    plate_build_volume.set_open_edge(curr_plate->belt_open_edge());
     const std::vector<BoundingBoxf3>& exclude_areas = curr_plate->get_exclude_areas();
 
     const DynamicPrintConfig *plater_config = GUI::wxGetApp().plater()->config();
@@ -1517,8 +1533,8 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     if (object_results && (extruder_count > 1))
     {
         object_results->mode = curr_plate->get_real_filament_map_mode(plate_project_config);
-        // Only Bambu printers regroup filaments; check the others against the map they print with.
-        const bool supports_filament_grouping = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+        // Only some printers regroup filaments; check the others against the map they print with.
+        const bool supports_filament_grouping = GUI::selected_printer_groups_filaments();
         if (!supports_filament_grouping && object_results->mode < FilamentMapMode::fmmManual)
             object_results->mode = FilamentMapMode::fmmManual;
         if (object_results->mode < FilamentMapMode::fmmManual)

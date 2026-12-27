@@ -11,6 +11,9 @@ function FoldChar(ch) {
   //      no-ops. This skip is the hot cost in the Speed Dial search (thousands of settings per keystroke).
   if (ch.length === 1 && ch.charCodeAt(0) < 0x80)
     return ch;
+  // why: labels use typographic dashes ("10–25%"), while a keyboard usually types a hyphen.
+  if (ch >= "\u2010" && ch <= "\u2015")
+    return "-";
   return ch.normalize("NFD").replace(/\p{Diacritic}/gu, ""); // accents always folded
 }
 

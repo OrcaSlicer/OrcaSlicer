@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PAHT CF @Namma ANA 300XV2 0.4 nozzle",
+  "renamed_from": "Namma N-PAHT CF @Namma ANA 300V2 0.4 nozzle",
+  "inherits": "Namma N-PAHT CF @Namma ANA 300XV2",
+  "from": "system",
+  "setting_id": "AERfb5XKfc3P7HUq",
+  "filament_id": "OFOSJVkq",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300X V2 0.4 nozzle", "Namma ANA 300X V2 0.4 nozzle - COPY MODE", "Namma ANA 300X V2 0.4 nozzle - MIRROR MODE"],
+  "pressure_advance": ["0.025"]
+}

@@ -2,7 +2,7 @@
 	"type": "machine_model",
 	"name": "Ginger G1",
 	"renamed_from": "ginger G1",
-	"model_id": "Ginger_G1",
+	"model_id": "ginger-additive-ginger-g1",
 	"nozzle_diameter": "1.2;3.0;5.0;8.0",
 	"machine_tech": "FGF",
 	"family": "Ginger",

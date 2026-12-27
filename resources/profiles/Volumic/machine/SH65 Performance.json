@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "SH65 Performance",
-	"model_id": "V650300K",
+	"model_id": "volumic-sh65-performance",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

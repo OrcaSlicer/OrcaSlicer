@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "LH Stinger MMU",
-	"model_id": "LHS_M_mmu",
+	"model_id": "lh-lh-stinger-mmu",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "LH",
