@@ -1,4 +1,5 @@
 #include "GLGizmoLocalSubdivision.hpp"
+#include <boost/nowide/convert.hpp>
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMeshDeal.hpp"
