@@ -1,4 +1,5 @@
 #include "GLGizmoFdmSupports.hpp"
+#include <boost/nowide/convert.hpp>
 
 #include "libslic3r/Model.hpp"
 //BBS

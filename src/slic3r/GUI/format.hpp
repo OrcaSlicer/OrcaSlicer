@@ -8,6 +8,7 @@
 // This wrapper also manages implicit conversion from wxString to UTF8 and format_wxstr() variants are provided to format into wxString.
 
 #include <libslic3r/format.hpp>
+#include <boost/format.hpp>
 
 #include <string>
 #include <ostream>

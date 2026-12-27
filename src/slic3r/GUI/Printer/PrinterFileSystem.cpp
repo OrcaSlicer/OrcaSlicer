@@ -1,4 +1,5 @@
 #include "PrinterFileSystem.h"
+#include <boost/format.hpp>
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"

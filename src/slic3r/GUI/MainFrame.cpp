@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include <boost/format.hpp>
 #include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 

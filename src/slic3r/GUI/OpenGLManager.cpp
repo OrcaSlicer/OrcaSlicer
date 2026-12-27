@@ -1,4 +1,5 @@
 #include "libslic3r/libslic3r.h"
+#include <boost/format.hpp>
 #include "OpenGLManager.hpp"
 
 #include "GUI.hpp"

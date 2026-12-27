@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <boost/format.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <exception>

@@ -1,4 +1,5 @@
 #include "HMS.hpp"
+#include <boost/format.hpp>
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"

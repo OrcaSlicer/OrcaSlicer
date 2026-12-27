@@ -1,4 +1,5 @@
 #include "PythonInterpreter.hpp"
+#include <boost/nowide/filesystem.hpp>
 #include "GeneratedConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "PluginAuditManager.hpp"

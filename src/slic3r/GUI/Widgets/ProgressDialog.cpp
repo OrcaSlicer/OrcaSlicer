@@ -1,4 +1,5 @@
 #include "wx/wxprec.h"
+#include <boost/format.hpp>
 #include <cstddef>
 #include <wx/time.h>
 #include <wx/dialog.h>

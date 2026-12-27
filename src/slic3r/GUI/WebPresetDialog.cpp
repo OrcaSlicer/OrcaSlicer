@@ -1,4 +1,5 @@
 #include "WebPresetDialog.hpp"
+#include <boost/format.hpp>
 #include "ConfigWizard.hpp"
 
 #include <string.h>

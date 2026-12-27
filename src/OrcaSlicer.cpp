@@ -21,6 +21,7 @@
 #endif /* WIN32 */
 
 #include <map>
+#include <boost/format.hpp>
 #include <vector>
 #include "libslic3r/PrintBase.hpp"
 #include <boost/date_time/posix_time/posix_time_duration.hpp>

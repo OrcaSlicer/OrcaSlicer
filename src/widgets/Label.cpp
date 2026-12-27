@@ -1,4 +1,5 @@
 #include "libslic3r/Utils.hpp"
+#include <boost/format.hpp>
 #include "Label.hpp"
 #include "StaticBox.hpp"
 #include <wx/intl.h> // For wxLocale

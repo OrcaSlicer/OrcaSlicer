@@ -1,4 +1,5 @@
 #include "WebViewDialog.hpp"
+#include <boost/format.hpp>
 
 #include "CloudProvider.hpp"
 #include "I18N.hpp"

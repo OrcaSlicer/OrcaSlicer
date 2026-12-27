@@ -1,4 +1,5 @@
 #include "ExPolygon.hpp"
+#include <boost/format.hpp>
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "Line.hpp"

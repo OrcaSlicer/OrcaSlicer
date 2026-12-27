@@ -1,4 +1,5 @@
 #include "PresetComboBoxes.hpp"
+#include <boost/format.hpp>
 
 #include <climits>
 #include <boost/log/trivial.hpp>

@@ -1,4 +1,5 @@
 #include "GUI_ObjectSettings.hpp"
+#include <boost/format.hpp>
 #include "GUI_ObjectList.hpp"
 #include "Tab.hpp"
 #include "MainFrame.hpp"

@@ -1,4 +1,5 @@
 #include "SendJob.hpp"
+#include <boost/format.hpp>
 #include <nlohmann/json.hpp>
 #include "bambu_networking.hpp"
 #include "libslic3r/LifecycleEvents.hpp"

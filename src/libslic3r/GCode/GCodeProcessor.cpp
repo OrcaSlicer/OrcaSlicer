@@ -1,4 +1,5 @@
 #include "libslic3r/ArcFitter.hpp"
+#include <boost/format.hpp>
 #include "ExclusionVolumePathCheck.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"

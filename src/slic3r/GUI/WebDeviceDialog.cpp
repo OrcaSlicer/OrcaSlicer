@@ -1,4 +1,5 @@
 #include "WebDeviceDialog.hpp"
+#include <boost/format.hpp>
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"

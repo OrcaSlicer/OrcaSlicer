@@ -1,4 +1,5 @@
 #include "HttpServer.hpp"
+#include <boost/format.hpp>
 #include <boost/asio/socket_base.hpp>
 #include <boost/beast/core/error.hpp>
 #include <boost/asio/error.hpp>

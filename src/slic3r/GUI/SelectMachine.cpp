@@ -1,4 +1,5 @@
 #include "SelectMachine.hpp"
+#include <boost/format.hpp>
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"

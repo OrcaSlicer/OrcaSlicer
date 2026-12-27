@@ -1,4 +1,5 @@
 #include "FillBedJob.hpp"
+#include <boost/format.hpp>
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ClipperUtils.hpp"

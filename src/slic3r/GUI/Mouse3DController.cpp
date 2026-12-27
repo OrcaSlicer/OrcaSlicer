@@ -1,4 +1,5 @@
 #include "libslic3r/libslic3r.h"
+#include <boost/format.hpp>
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "Mouse3DController.hpp"

@@ -1,4 +1,5 @@
 #include "BaseException.h"
+#include <boost/nowide/fstream.hpp>
 #include <algorithm>
 #include <iomanip>
 #include <string>

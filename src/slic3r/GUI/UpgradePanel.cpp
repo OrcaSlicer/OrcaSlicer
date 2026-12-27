@@ -1,4 +1,5 @@
 #include "UpgradePanel.hpp"
+#include <boost/format.hpp>
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/ProgressBar.hpp"
 #include <slic3r/GUI/Widgets/HyperLink.hpp>

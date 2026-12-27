@@ -1,4 +1,5 @@
 #include "AMSMaterialsSetting.hpp"
+#include <boost/format.hpp>
 #include "ColorPickerDialog.hpp"
 #include "FilamentBitmapUtils.hpp"
 #include "libslic3r/Color.hpp"

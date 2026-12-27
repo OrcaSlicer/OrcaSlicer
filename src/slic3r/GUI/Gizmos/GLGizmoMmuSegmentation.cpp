@@ -1,4 +1,5 @@
 #include "GLGizmoMmuSegmentation.hpp"
+#include <boost/nowide/convert.hpp>
 
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"

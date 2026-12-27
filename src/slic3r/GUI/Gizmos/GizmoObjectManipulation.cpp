@@ -1,4 +1,5 @@
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include <boost/format.hpp>
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>

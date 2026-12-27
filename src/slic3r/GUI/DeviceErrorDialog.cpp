@@ -1,4 +1,5 @@
 #include "DeviceErrorDialog.hpp"
+#include <boost/format.hpp>
 #include "HMS.hpp"
 
 #include "Widgets/Button.hpp"

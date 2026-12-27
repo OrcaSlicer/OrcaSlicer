@@ -1,4 +1,5 @@
 #include "CreatePresetsDialog.hpp"
+#include <boost/format.hpp>
 #include <algorithm>
 #include <any>
 #include <boost/algorithm/string/trim.hpp>

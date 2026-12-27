@@ -1,4 +1,5 @@
 #include "DevManager.h"
+#include <boost/format.hpp>
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
 #include <mutex>

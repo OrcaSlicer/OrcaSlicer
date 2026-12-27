@@ -18,6 +18,7 @@
 #endif /* WIN32 */
 
 #include <cstdio>
+#include <boost/format.hpp>
 #include <string>
 #include <cstring>
 #include <iostream>

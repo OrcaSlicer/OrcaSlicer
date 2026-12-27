@@ -1,4 +1,5 @@
 #include "SMPhysicalPrinterDialog.hpp"
+#include <boost/format.hpp>
 #include "PresetComboBoxes.hpp"
 #include "PrinterCloudAuthDialog.hpp"
 

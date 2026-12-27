@@ -1,4 +1,5 @@
 #include "wxMediaCtrl2.h"
+#include <boost/format.hpp>
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include <wx/log.h>

@@ -1,4 +1,5 @@
 #include "AMSDryControl.hpp"
+#include <boost/format.hpp>
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "GUI_App.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"

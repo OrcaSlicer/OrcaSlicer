@@ -1,4 +1,5 @@
 #include "SimplyPrint.hpp"
+#include <boost/format.hpp>
 
 #include <boost/asio/ip/basic_endpoint.hpp>
 #include <cstdint>

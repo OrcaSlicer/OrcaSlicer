@@ -1,4 +1,5 @@
 #include "GUI.hpp"
+#include <boost/format.hpp>
 #include "format.hpp"
 #include "wxExtensions.hpp"
 #include "BitmapCache.hpp"
