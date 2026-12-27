@@ -3346,7 +3346,7 @@ void PrintObject::bridge_over_infill()
                                                    diff(unsupported_area, expand(lower_layer_solids, reach));
                 
                 for (const LayerRegion *region : layer->regions()) {
-                    SurfacesPtr region_internal_solids = region->fill_surfaces.filter_by_type(stInternalSolid);
+                    SurfacesPtr region_internal_solids = region->fill_surfaces.filter_by_types({stInternalSolid, stSubTop});
                     for (const Surface *s : region_internal_solids) {
                         Polygons unsupported         = intersection(to_polygons(s->expolygon), unsupported_area);
                         
@@ -3486,7 +3486,7 @@ void PrintObject::bridge_over_infill()
 
                 for (LayerRegion *region : layer->regions()) {
                     ExPolygons sparse_infill = to_expolygons(region->fill_surfaces.filter_by_type(stInternal));
-                    ExPolygons solid_infill  = to_expolygons(region->fill_surfaces.filter_by_type(stInternalSolid));
+                    ExPolygons solid_infill  = to_expolygons(region->fill_surfaces.filter_by_types({stInternalSolid, stSubTop}));
 
                     if (sparse_infill.empty()) {
                         break;
@@ -3501,7 +3501,7 @@ void PrintObject::bridge_over_infill()
                     solid_infill  = union_safety_offset_ex(solid_infill);
                     sparse_infill = diff_ex(sparse_infill, solid_infill);
 
-                    region->fill_surfaces.remove_types({stInternalSolid, stInternal});
+                    region->fill_surfaces.remove_types({stInternalSolid, stInternal, stSubTop});
                     for (const ExPolygon &ep : solid_infill) {
                         region->fill_surfaces.surfaces.emplace_back(stInternalSolid, ep);
                     }
@@ -3997,7 +3997,7 @@ void PrintObject::bridge_over_infill()
                 for (const LayerRegion *region : layer->regions()) {
                     Polygons top_polys = to_polygons(region->fill_surfaces.filter_by_types({stTop}));
                     total_top_area.insert(total_top_area.end(), top_polys.begin(), top_polys.end());
-                    Polygons internal_polys = to_polygons(region->fill_surfaces.filter_by_types({stInternal, stInternalSolid}));
+                    Polygons internal_polys = to_polygons(region->fill_surfaces.filter_by_types({stInternal, stInternalSolid, stSubTop}));
                     expansion_area.insert(expansion_area.end(), internal_polys.begin(), internal_polys.end());
                     Polygons fill_polys = to_polygons(region->fill_expolygons);
                     total_fill_area.insert(total_fill_area.end(), fill_polys.begin(), fill_polys.end());
@@ -4259,7 +4259,7 @@ void PrintObject::bridge_over_infill()
                     new_surfaces.emplace_back(stInternal, ep);
                 }
 
-                SurfacesPtr internal_solids = region->fill_surfaces.filter_by_type(stInternalSolid);
+                SurfacesPtr internal_solids = region->fill_surfaces.filter_by_types({stInternalSolid, stSubTop});
                 if (surfaces_by_layer.find(lidx) != surfaces_by_layer.end()) {
                     for (const CandidateSurface &cs : surfaces_by_layer.at(lidx)) {
                         for (const Surface *surface : internal_solids) {
@@ -4292,7 +4292,7 @@ void PrintObject::bridge_over_infill()
                            to_polylines(to_polygons(new_internal_solids)));
 #endif
 
-                region->fill_surfaces.remove_types({stInternalSolid, stInternal});
+                region->fill_surfaces.remove_types({stInternalSolid, stInternal, stSubTop});
                 region->fill_surfaces.append(new_surfaces);
             }
         }
@@ -4375,16 +4375,16 @@ void PrintObject::bridge_over_infill()
                         Surfaces next_new_surfaces;
                         Surfaces keep_surfaces;
                         
-                        // 1) Do not modify (keep) anything that isn't stInternal or stInternalSolid
+                        // 1) Do not modify (keep) anything that isn't stInternal or stInternalSolid (stSubTop)
                         for (const Surface &s : next_region->fill_surfaces.surfaces) {
-                            if ( (s.surface_type != stInternal) &&  (s.surface_type != stInternalSolid)) {
+                            if ( (s.surface_type != stInternal) && (s.surface_type != stInternalSolid) && (s.surface_type != stSubTop)) {
                                 keep_surfaces.push_back(s);
                             }
                         }
                         
-                        // 2) For stInternal & stInternalSolid surfaces, check if they overlap bridging_union
+                        // 2) For stInternal & stInternalSolid (stSubTop) surfaces, check if they overlap bridging_union
                         // 2a) Gather the next internal stInternalSolid surfaces first
-                        SurfacesPtr next_internals = next_region->fill_surfaces.filter_by_types({ stInternal, stInternalSolid });
+                        SurfacesPtr next_internals = next_region->fill_surfaces.filter_by_types({ stInternal, stInternalSolid, stSubTop });
                         
                         // 2b) For every collected next stInternalSolid surface
                         for (const Surface *s : next_internals) {
@@ -4402,7 +4402,7 @@ void PrintObject::bridge_over_infill()
                                 leftover = offset_ex(shrink_ex(leftover, offset_distance), offset_distance);
                                 // ORCA: solid infill that neither opening keeps would leave a hole. Pieces sharing more than
                                 // half a line of edge with the second bridge join it, and the rest are still dropped.
-                                if (s->surface_type == stInternalSolid) {
+                                if (s->surface_type == stInternalSolid || s->surface_type == stSubTop) {
                                     const ExPolygons bridge_grown = offset_ex(overlap, 2.f * float(SCALED_EPSILON));
                                     const double     min_contact  = 0.5 * double(offset_distance) * 2. * SCALED_EPSILON;
                                     for (ExPolygon &ep : diff_ex(diff_ex(s->expolygon, overlap), leftover))
