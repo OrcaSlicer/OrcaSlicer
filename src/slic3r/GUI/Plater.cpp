@@ -6298,8 +6298,13 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     };
 
     if (obj->ams_support_virtual_tray) {
+        // A printer with an external spool per hotend syncs only the spools a hotend is fed from, as Bambu Studio
+        // does; a spool that feeds no hotend is not a filament the printer can print with. Others keep main/deputy.
+        const auto mappable_ext = obj->GetFilaSystem()->GetMappableExtSpoolIds();
         int extruder = 0x10000; // Main (first) extruder at right
         for (auto & vt_tray : obj->vt_slot) {
+            if (mappable_ext && std::find(mappable_ext->begin(), mappable_ext->end(), vt_tray.id) == mappable_ext->end())
+                continue;
             filament_ams_list.emplace(extruder + stoi(vt_tray.id), build_tray_config(vt_tray, "Ext",vt_tray.id, "0"));//254 or 255
             extruder = 0;
         }

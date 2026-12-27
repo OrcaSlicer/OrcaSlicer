@@ -42,8 +42,10 @@ namespace Slic3r
                 auto ams_item = obj->GetFilaSystem()->GetAmsById(result[i].ams_id);
                 if (ams_item == nullptr)
                 {
+                    // an external spool: main/deputy, or any other the printer reports (one per rack hotend)
                     if ((result[i].ams_id != std::to_string(VIRTUAL_TRAY_MAIN_ID)) &&
-                        (result[i].ams_id != std::to_string(VIRTUAL_TRAY_DEPUTY_ID)))
+                        (result[i].ams_id != std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) &&
+                        obj->get_vt_slot(result[i].ams_id) == nullptr)
                     {
                         result[i].tray_id = -1;
                         return false;

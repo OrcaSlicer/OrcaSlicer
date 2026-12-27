@@ -66,6 +66,10 @@ public:
     static bool load_filaments_blacklist_config();
     static CheckResult check_filaments_in_blacklist(const CheckFilamentInfo& info);
 
+    // Whether a filament mapped to ams_id comes from an external spool: main/deputy, or any other external spool
+    // the printer reports (one per rack hotend, e.g. 247 to 255). Bambu Studio checks DevFilaSystem::IsVirtualTrayId.
+    static bool IsExternalSpool(const MachineObject* obj, int ams_id);
+
 public:
     static nlohmann::json filaments_blacklist;
 };// class DevFilaBlacklist

@@ -88,6 +88,12 @@ static std::string _get_filament_name_from_ams(int ams_id, int slot_id)
     return name;
 }
 
+bool DevFilaBlacklist::IsExternalSpool(const MachineObject* obj, int ams_id)
+{
+    if (devPrinterUtil::IsVirtualSlot(ams_id)) { return true; }
+    return obj && ams_id >= 0 && obj->get_vt_slot(std::to_string(ams_id)) != nullptr;
+}
+
 // moved from tao.wang and zhimin.zeng
 // Struct-in / struct-out, accumulate-all parser: every matching rule is pushed into
 // result.action_items[action] and scanning continues (rather than stopping at the first match).
@@ -216,7 +222,9 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
             // check loc
             if (!slot.empty())
             {
-                bool is_virtual_slot = devPrinterUtil::IsVirtualSlot(check_info.ams_id);
+                DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
+                const MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+                bool is_virtual_slot = DevFilaBlacklist::IsExternalSpool(obj, check_info.ams_id);
                 bool check_virtual_slot = (slot == "ext");
                 bool check_ams_slot = (slot == "ams");
                 if (is_virtual_slot && !check_virtual_slot)
