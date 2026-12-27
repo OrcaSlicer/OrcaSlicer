@@ -3,11 +3,20 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cstddef>
+#include <initializer_list>
+#include <memory>
 #include <string>
+#include <vector>
 #include <string_view>
 #include <variant>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/EmbossShape.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/SLA/SupportPoint.hpp"
+#include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SelectionClipboard.hpp"
 #include "libslic3r/SelectionClipboardCodec.hpp"
@@ -68,4 +77,93 @@ TEST_CASE("A selection clipboard rejects incomplete or invalid data", "[Selectio
     auto invalid_count = *encoded;
     invalid_count.replace(10, 4, 4, static_cast<char>(0xff));
     CHECK_FALSE(decode_selection_clipboard(invalid_count));
+}
+
+TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted hosts", "[SelectionClipboard]")
+{
+    ClipboardGeometry source{ClipboardGeometry::Mode::Objects, {}, {}};
+    auto& object = *source.model.add_object();
+    object.name = "Assembly";
+    object.auto_drop = false;
+    object.layer_height_profile.set({0., 0.1, 10., 0.2});
+    object.sla_points_status = sla::PointsStatus::UserModified;
+    object.sla_support_points.emplace_back(Vec3f(1.f, 2.f, 3.f), 0.5f, true);
+    object.brim_points.emplace_back(Vec3f(2.f, 3.f, 0.f), 2.f);
+    object.add_instance()->set_offset({15., 25., 3.});
+    object.add_instance()->set_offset({45., 20., 3.});
+    auto* host = object.add_volume(TriangleMesh(its_make_cube(4., 6., 10.)));
+    host->name = "Host";
+    host->seam_facets.set_triangle_from_string(0, "4");
+    host->texture_uv.assign(host->mesh().its.indices.size() * 3, Vec2f(0.25f, 0.75f));
+    TextureDisplacementLayer layer;
+    layer.slot = 2;
+    layer.name = "Embedded texture";
+    layer.image_data = std::make_shared<std::vector<unsigned char>>(std::initializer_list<unsigned char>{0, 1, 255});
+    host->texture_displacement_layers.push_back(layer);
+    host->texture_displacement_facet(2).set_triangle_from_string(0, "4");
+
+    auto* paint = object.add_volume_with_shared_mesh(*host, ModelVolumeType::PAINTED_MODIFIER);
+    paint->painted_modifier_host = host->id();
+    paint->painted_modifier_facets.set_triangle_from_string(1, "8");
+    paint->config.set_key_value("wall_loops", new ConfigOptionInt(7));
+
+    auto* text = object.add_volume(TriangleMesh(its_make_cube(1., 2., 1.)));
+    text->text_configuration.emplace().text = "Editable label";
+    text->text_configuration->style.prop.arc_radius = 32.f;
+    auto& shape = text->emboss_shape.emplace();
+    shape.final_shape.is_healed = true;
+    shape.svg_file.emplace().file_data = std::make_shared<std::string>("<svg/>");
+
+    const auto encoded = encode_selection_clipboard(source);
+    REQUIRE(encoded);
+    const auto decoded = decode_selection_clipboard(*encoded);
+    REQUIRE(decoded);
+    const auto& geometry = std::get<ClipboardGeometry>(*decoded);
+    REQUIRE(geometry.model.objects.size() == 1);
+    const auto& paste = *geometry.model.objects.front();
+    REQUIRE(paste.instances.size() == 2);
+    REQUIRE(paste.volumes.size() == 3);
+    CHECK(paste.id() != object.id());
+    CHECK(paste.name == object.name);
+    CHECK_FALSE(paste.auto_drop);
+    CHECK(paste.instances[1]->get_offset().isApprox(object.instances[1]->get_offset()));
+    CHECK(paste.layer_height_profile.get() == object.layer_height_profile.get());
+    CHECK(paste.sla_support_points == object.sla_support_points);
+    CHECK(paste.brim_points == object.brim_points);
+    const auto& placed_host = *paste.volumes[0];
+    const auto& placed_paint = *paste.volumes[1];
+    const auto& placed_text = *paste.volumes[2];
+    CHECK(placed_host.id() != host->id());
+    CHECK(placed_paint.painted_modifier_host == placed_host.id());
+    CHECK(placed_paint.mesh_ptr() == placed_host.mesh_ptr());
+    CHECK(placed_host.mesh().its.indices == host->mesh().its.indices);
+    CHECK(placed_host.seam_facets.equals(host->seam_facets));
+    CHECK(placed_paint.painted_modifier_facets.equals(paint->painted_modifier_facets));
+    CHECK(placed_host.texture_uv == host->texture_uv);
+    REQUIRE(placed_host.texture_displacement_layers.size() == 1);
+    CHECK(placed_host.texture_displacement_layers.front().slot == 2);
+    CHECK(*placed_host.texture_displacement_layers.front().image_data == *layer.image_data);
+    REQUIRE(placed_text.text_configuration);
+    CHECK(placed_text.text_configuration->text == text->text_configuration->text);
+    CHECK(placed_text.text_configuration->style.prop.arc_radius.has_value());
+    REQUIRE(placed_text.emboss_shape);
+    REQUIRE(placed_text.emboss_shape->svg_file);
+    CHECK(*placed_text.emboss_shape->svg_file->file_data == "<svg/>");
+    CHECK_FALSE(decode_selection_clipboard(std::string_view(*encoded).substr(0, encoded->size() - 1)));
+}
+
+TEST_CASE("A part selection cannot link to a source object's local identity", "[SelectionClipboard]")
+{
+    ClipboardGeometry source{ClipboardGeometry::Mode::Parts, {}, {}};
+    auto* object = source.model.add_object();
+    source.local_part_source = object->id();
+    object->add_instance();
+    object->add_volume(TriangleMesh(its_make_cube(2., 2., 2.)));
+    const auto encoded = encode_selection_clipboard(source);
+    REQUIRE(encoded);
+    const auto decoded = decode_selection_clipboard(*encoded);
+    REQUIRE(decoded);
+    const auto& result = std::get<ClipboardGeometry>(*decoded);
+    CHECK(result.mode == ClipboardGeometry::Mode::Parts);
+    CHECK(result.local_part_source.invalid());
 }
