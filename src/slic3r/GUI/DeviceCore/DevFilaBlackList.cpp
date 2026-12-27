@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <wx/app.h>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 
 #include "DevFilaBlackList.h"
