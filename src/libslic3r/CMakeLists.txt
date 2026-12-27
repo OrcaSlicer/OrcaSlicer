@@ -520,6 +520,8 @@ set(lisbslic3r_sources
     SlicingAdaptive.hpp
     SelectionClipboardCodec.cpp
     SelectionClipboardCodec.hpp
+    SelectionClipboardFilaments.cpp
+    SelectionClipboardFilaments.hpp
     Slicing.cpp
     Slicing.hpp
     SourceDateEpoch.cpp
