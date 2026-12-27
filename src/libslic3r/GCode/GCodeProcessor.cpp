@@ -3280,9 +3280,9 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_result.filament_costs[i]      = static_cast<float>(config.filament_cost.get_at(i));
     }
 
-    if (m_flavor == gcfMarlinLegacy || m_flavor == gcfMarlinFirmware || m_flavor == gcfKlipper || m_flavor == gcfRepRapFirmware) {
+    if (m_flavor == gcfMarlinLegacy || m_flavor == gcfMarlinFirmware || is_klipper_gcode_flavor(m_flavor) || m_flavor == gcfRepRapFirmware) {
         m_time_processor.machine_limits = reinterpret_cast<const MachineEnvelopeConfig&>(config);
-        if (m_flavor == gcfMarlinLegacy || m_flavor == gcfKlipper) {
+        if (m_flavor == gcfMarlinLegacy || is_klipper_gcode_flavor(m_flavor)) {
             // Legacy Marlin does not have separate travel acceleration, it uses the 'extruding' value instead.
             m_time_processor.machine_limits.machine_max_acceleration_travel = m_time_processor.machine_limits.machine_max_acceleration_extruding;
         }
@@ -3685,7 +3685,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (machine_tool_change_time != nullptr)
         m_time_processor.machine_tool_change_time = static_cast<float>(machine_tool_change_time->value);
 
-    if (m_flavor == gcfMarlinLegacy || m_flavor == gcfMarlinFirmware || m_flavor == gcfKlipper) {
+    if (m_flavor == gcfMarlinLegacy || m_flavor == gcfMarlinFirmware || is_klipper_gcode_flavor(m_flavor)) {
         const ConfigOptionFloats* machine_max_acceleration_x = config.option<ConfigOptionFloats>("machine_max_acceleration_x");
         if (machine_max_acceleration_x != nullptr)
             m_time_processor.machine_limits.machine_max_acceleration_x.values = machine_max_acceleration_x->values;
@@ -3748,7 +3748,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 
 
         // Legacy Marlin does not have separate travel acceleration, it uses the 'extruding' value instead.
-        const ConfigOptionFloats* machine_max_acceleration_travel = config.option<ConfigOptionFloats>(m_flavor == gcfMarlinLegacy || m_flavor == gcfKlipper
+        const ConfigOptionFloats* machine_max_acceleration_travel = config.option<ConfigOptionFloats>(m_flavor == gcfMarlinLegacy || is_klipper_gcode_flavor(m_flavor)
                                                                                                     ? "machine_max_acceleration_extruding"
                                                                                                     : "machine_max_acceleration_travel");
         if (machine_max_acceleration_travel != nullptr)
@@ -4311,7 +4311,7 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
     m_start_position = m_end_position;
 
     const std::string_view cmd = line.cmd();
-    if (m_flavor == gcfKlipper)
+    if (is_klipper_gcode_flavor(m_flavor))
     {
         if (ascii_iequals(cmd, "SET_VELOCITY_LIMIT"))
         {
@@ -5441,7 +5441,7 @@ void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line, const std::o
     if (line.has_e()) g1_axes[E] = (double)line.e();
     std::optional<double> g1_feedrate = std::nullopt;
     if (line.has_f()) g1_feedrate = (double)line.f();
-    if (m_flavor == gcfKlipper) {
+    if (is_klipper_gcode_flavor(m_flavor)) {
         // Preserve decimal coordinates for short segments without parsing twice.
         for (unsigned char axis = X; axis <= E; ++axis)
             if (line.has(static_cast<Axis>(axis)))
@@ -5751,7 +5751,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         // move into the arc's first chord as its curvature.
         if (m_smooth_arc)
             curr.feedrate = std::min(curr.feedrate, std::sqrt(get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) * m_smooth_arc->radius));
-        else if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
+        else if (!is_klipper_gcode_flavor(m_flavor) && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
             (curr.enter_direction(0) != 0.0f || curr.enter_direction(1) != 0.0f)) {
             Vec3f v1 = prev.exit_direction;
             v1(2, 0) = 0.0f;
@@ -5775,14 +5775,14 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             }
         }
 
-        if (m_flavor == gcfKlipper && !is_extrusion_only_move(delta_pos)) {
+        if (is_klipper_gcode_flavor(m_flavor) && !is_extrusion_only_move(delta_pos)) {
             const float max_velocity = get_axis_max_feedrate(static_cast<PrintEstimatedStatistics::ETimeMode>(i), X, m_machine_config_idx);
             if (max_velocity > 0.0f)
                 curr.feedrate = std::min(curr.feedrate, max_velocity);
         }
         // Klipper applies E limits to retractions and moves without XY motion,
         // not to positive extrusion along a printing path.
-        const bool limit_extruder = m_flavor != gcfKlipper || delta_pos[E] < 0.0 ||
+        const bool limit_extruder = !is_klipper_gcode_flavor(m_flavor) || delta_pos[E] < 0.0 ||
                                     (delta_pos[X] == 0.0 && delta_pos[Y] == 0.0);
         // calculates block cruise feedrate
         float min_feedrate_factor = 1.0f;
@@ -5793,7 +5793,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
             curr.abs_axis_feedrate[a] = std::abs(curr.axis_feedrate[a]);
             if (curr.abs_axis_feedrate[a] != 0.0f && (a != E || limit_extruder) &&
-                (m_flavor != gcfKlipper || a == Z || a == E)) {
+                (!is_klipper_gcode_flavor(m_flavor) || a == Z || a == E)) {
                 float axis_max_feedrate = get_axis_max_feedrate(static_cast<PrintEstimatedStatistics::ETimeMode>(i), static_cast<Axis>(a), m_machine_config_idx);
                 if (axis_max_feedrate != 0.0f) min_feedrate_factor = std::min<float>(min_feedrate_factor, axis_max_feedrate / curr.abs_axis_feedrate[a]);
             }
@@ -5811,7 +5811,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         // calculates block acceleration
         float acceleration;
-        if (m_flavor == gcfKlipper && is_extrusion_only_move(delta_pos)) {
+        if (is_klipper_gcode_flavor(m_flavor) && is_extrusion_only_move(delta_pos)) {
             // Klipper's max_extrude_only_accel. machine_max_acceleration_e is optional and some
             // shipped profiles leave it at 0, so keep the non-zero retract fallback.
             acceleration = get_axis_max_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i), E, m_machine_config_idx);
@@ -5819,7 +5819,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
                 acceleration = get_retract_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i));
         } else
             acceleration =
-                (m_flavor == gcfKlipper) ? get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) :
+                (is_klipper_gcode_flavor(m_flavor)) ? get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) :
                 (type == EMoveType::Travel) ? get_travel_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) :
                 (is_extrusion_only_move(delta_pos) ?
                     get_retract_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) :
@@ -5827,19 +5827,19 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         //BBS
         for (unsigned char a = X; a <= E; ++a) {
-            if ((a == E && !limit_extruder) || (m_flavor == gcfKlipper && (a == X || a == Y)))
+            if ((a == E && !limit_extruder) || (is_klipper_gcode_flavor(m_flavor) && (a == X || a == Y)))
                 continue;
             float axis_max_acceleration = get_axis_max_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i), static_cast<Axis>(a), m_machine_config_idx);
             // An unset (0) limit means "no limit", as in the feedrate loop above. Only the Klipper
             // planner divides by the block acceleration, so leave the Marlin path as it was.
-            if (m_flavor == gcfKlipper && axis_max_acceleration <= 0.0f)
+            if (is_klipper_gcode_flavor(m_flavor) && axis_max_acceleration <= 0.0f)
                 continue;
             if (acceleration * std::abs(delta_pos[a]) * inv_distance > axis_max_acceleration)
                 acceleration = axis_max_acceleration / (std::abs(delta_pos[a]) * inv_distance);
         }
 
         block.acceleration = acceleration;
-        if (m_flavor == gcfKlipper) {
+        if (is_klipper_gcode_flavor(m_flavor)) {
             block.junction_deviation = get_junction_deviation(static_cast<PrintEstimatedStatistics::ETimeMode>(i), acceleration);
             const float cruise_acceleration = machine.requested_accel_to_decel >= 0.0f ?
                 std::min(machine.acceleration, machine.requested_accel_to_decel) :
@@ -5959,7 +5959,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         block.feedrate_profile.entry = std::min(vmax_junction, v_allowable);
 
         block.max_entry_speed = vmax_junction;
-        if (m_flavor == gcfKlipper && has_prev_move) {
+        if (is_klipper_gcode_flavor(m_flavor) && has_prev_move) {
             const TimeBlock& previous = blocks.back();
             block.max_entry_speed = std::min(block.max_entry_speed,
                                              std::sqrt(sqr(previous.max_entry_speed) + 2.0f * previous.distance * previous.acceleration));
@@ -5976,11 +5976,11 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         prev = curr;
 
         blocks.push_back(block);
-        if (m_flavor == gcfKlipper && blocks.size() > 1)
+        if (is_klipper_gcode_flavor(m_flavor) && blocks.size() > 1)
             machine.klipper_junction_flush -= distance / curr.feedrate;
     }
 
-    if (m_flavor == gcfKlipper ? m_time_processor.machines[0].klipper_junction_flush <= 0.0f :
+    if (is_klipper_gcode_flavor(m_flavor) ? m_time_processor.machines[0].klipper_junction_flush <= 0.0f :
         m_time_processor.machines[0].blocks.size() > TimeProcessor::Planner::refresh_threshold)
         calculate_time(m_result, TimeProcessor::Planner::queue_size);
 
@@ -6579,7 +6579,7 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
     };
 
     // Orca: see m_smooth_arc. Other firmware splits an arc into segments it plans like any other moves.
-    if (m_machine.is_bambu() && m_flavor != gcfKlipper) {
+    if (m_machine.is_bambu() && !is_klipper_gcode_flavor(m_flavor)) {
         const auto tangent = [clockwise](const Vec3d& radial) {
             return Vec3f(clockwise ? Vec3f(radial.y(), -radial.x(), 0.0f) : Vec3f(-radial.y(), radial.x(), 0.0f)).normalized();
         };
@@ -7171,7 +7171,7 @@ void GCodeProcessor::process_M108(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::process_M109(const GCodeReader::GCodeLine& line)
 {
-    if (m_flavor == gcfKlipper)
+    if (is_klipper_gcode_flavor(m_flavor))
         simulate_st_synchronize();
     float new_temp;
     if (line.has_value('R', new_temp) || line.has_value('S', new_temp))
@@ -7224,7 +7224,7 @@ void GCodeProcessor::process_M140(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::process_M190(const GCodeReader::GCodeLine& line)
 {
-    if (m_flavor == gcfKlipper)
+    if (is_klipper_gcode_flavor(m_flavor))
         simulate_st_synchronize();
     float new_temp;
     if (line.has_value('S', new_temp))
@@ -7275,7 +7275,7 @@ void GCodeProcessor::process_M203(const GCodeReader::GCodeLine& line)
 
     // see http://reprap.org/wiki/G-code#M203:_Set_maximum_feedrate
     // http://smoothieware.org/supported-g-codes
-    float factor = (m_flavor == gcfMarlinLegacy || m_flavor == gcfMarlinFirmware || m_flavor == gcfSmoothie || m_flavor == gcfKlipper) ? 1.0f : MMMIN_TO_MMSEC;
+    float factor = (m_flavor == gcfMarlinLegacy || m_flavor == gcfMarlinFirmware || m_flavor == gcfSmoothie || is_klipper_gcode_flavor(m_flavor)) ? 1.0f : MMMIN_TO_MMSEC;
 
     // Slot-major arrays; a firmware M203 changes the live limits globally — write every slot's
     // mode entry (see process_M201). Per-mode gating unchanged.
@@ -7303,7 +7303,7 @@ void GCodeProcessor::process_M203(const GCodeReader::GCodeLine& line)
 void GCodeProcessor::process_M204(const GCodeReader::GCodeLine& line)
 {
     float value;
-    if (m_flavor == gcfKlipper) {
+    if (is_klipper_gcode_flavor(m_flavor)) {
         if (!line.has_value('S', value)) {
             float travel;
             if (!line.has_value('P', value) || !line.has_value('T', travel))
@@ -7460,7 +7460,7 @@ void GCodeProcessor::process_M400(const GCodeReader::GCodeLine& line)
     float value_s = 0.0;
     float value_p = 0.0;
     const bool has_delay = line.has_value('S', value_s) || line.has_value('P', value_p);
-    if (m_flavor != gcfKlipper && !has_delay)
+    if (!is_klipper_gcode_flavor(m_flavor) && !has_delay)
         return;
     value_s += value_p * 0.001;
     // Skip post-print end-gcode dwells so they don't inflate the M73 estimate (see
@@ -8349,7 +8349,7 @@ float GCodeProcessor::get_junction_deviation(PrintEstimatedStatistics::ETimeMode
 
     // Klipper derives junction deviation from the live toolhead acceleration,
     // before a move is constrained by Z or extruder limits.
-    if (m_flavor == gcfKlipper) {
+    if (is_klipper_gcode_flavor(m_flavor)) {
         // machine_max_jerk_x holds the square corner velocity; process_SET_VELOCITY_LIMIT() writes it.
         const float scv = get_option_value(m_time_processor.machine_limits.machine_max_jerk_x, id);
         acceleration = m_time_processor.machines[id].acceleration;
@@ -8384,7 +8384,7 @@ float GCodeProcessor::calc_vmax_junction_deviation(const TimeBlock& block, const
                                                    const TimeMachine::State& curr, bool has_prev_move,
                                                    PrintEstimatedStatistics::ETimeMode mode) const
 {
-    if (m_flavor == gcfKlipper) {
+    if (is_klipper_gcode_flavor(m_flavor)) {
         if (!has_prev_move || curr.enter_direction.isZero() || prev.exit_direction.isZero())
             return 0.0f;
         const TimeBlock& previous = m_time_processor.machines[static_cast<size_t>(mode)].blocks.back();
@@ -8616,7 +8616,7 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
     std::vector<TimeMachine::ActualSpeedMove> actual_speed_moves;
     for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
         TimeMachine& machine = m_time_processor.machines[i];
-        machine.klipper = m_flavor == gcfKlipper;
+        machine.klipper = is_klipper_gcode_flavor(m_flavor);
         machine.calculate_time(m_result, static_cast<PrintEstimatedStatistics::ETimeMode>(i), keep_last_n_blocks, additional_time, target_move_type, is_final);
         if (static_cast<PrintEstimatedStatistics::ETimeMode>(i) == PrintEstimatedStatistics::ETimeMode::Normal)
             actual_speed_moves = std::move(machine.actual_speed_moves);
@@ -8696,7 +8696,7 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
 void GCodeProcessor::simulate_st_synchronize(float additional_time, EMoveType target_move_type)
 {
     calculate_time(m_result, 0, additional_time, target_move_type);
-    if (m_flavor == gcfKlipper) {
+    if (is_klipper_gcode_flavor(m_flavor)) {
         // ToolHead overrides the normal look-ahead window with BUFFER_TIME_HIGH
         // at startup and after synchronization: 2 s on legacy, 1 s on modern Klipper.
         for (TimeMachine& machine : m_time_processor.machines) {

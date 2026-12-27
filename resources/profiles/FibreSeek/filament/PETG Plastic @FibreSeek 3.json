@@ -2,7 +2,9 @@
 	"type": "filament",
 	"name": "PETG Plastic @FibreSeek 3",
 	"from": "system",
-	"instantiation": "false",
+	"setting_id": "GkjoEbl2GZGMNxp5",
+	"filament_id": "OF98gMaA",
+	"instantiation": "true",
 	"filament_type": [
 		"PETG"
 	],
@@ -42,5 +44,16 @@
 	"filament_cooling_initial_speed": [
 		"10"
 	],
-	"compatible_printers_condition": "printer_model =~ /FibreSeek/"
+	"compatible_printers": [
+		"FibreSeek 3 (0.4 nozzle)"
+	],
+	"nozzle_temperature_initial_layer": [
+		"240"
+	],
+	"hot_plate_temp": [
+		"75"
+	],
+	"hot_plate_temp_initial_layer": [
+		"75"
+	]
 }

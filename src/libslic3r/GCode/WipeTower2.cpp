@@ -399,7 +399,7 @@ public:
     WipeTowerWriter2&            disable_linear_advance() {
         if (m_gcode_flavor == gcfRepRapSprinter || m_gcode_flavor == gcfRepRapFirmware)
             m_gcode += (std::string("M572 D") + std::to_string(m_current_tool) + " S0\n");
-        else if (m_gcode_flavor == gcfKlipper)
+        else if (is_klipper_gcode_flavor(m_gcode_flavor))
             m_gcode += "SET_PRESSURE_ADVANCE ADVANCE=0\n";
         else
             m_gcode += "M900 K0\n";
@@ -693,7 +693,7 @@ public:
 	// Set digital trimpot motor
 	WipeTowerWriter2& set_extruder_trimpot(int current)
 	{
-        if (m_gcode_flavor == gcfKlipper)
+        if (is_klipper_gcode_flavor(m_gcode_flavor))
             return *this;
         if (m_gcode_flavor == gcfRepRapSprinter || m_gcode_flavor == gcfRepRapFirmware)
             m_gcode += "M906 E";
@@ -706,7 +706,7 @@ public:
 	WipeTowerWriter2& flush_planner_queue()
 	{
 		// Toolchange boundaries: on Klipper M400 here only stalls the toolhead over the tower.
-		if (m_gcode_flavor != gcfKlipper)
+		if (!is_klipper_gcode_flavor(m_gcode_flavor))
 			m_gcode += flush_planner_queue_command(m_gcode_flavor);
 		return *this;
 	}
@@ -1431,7 +1431,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
             if (interface_temp > 0 && interface_temp != base_temp && !m_wait_for_temp_on_wipe_tower)
                 writer.set_extruder_temp(interface_temp, true);
             if (m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // a cooldown back to base isn't timing-critical
+                writer.set_extruder_temp(base_temp, false, {}, !is_klipper_gcode_flavor(m_gcode_flavor)); // a cooldown back to base isn't timing-critical
             float pre_dist = m_filpar[tool].tower_interface_pre_extrusion_dist;
             float pre_len = m_filpar[tool].tower_interface_pre_extrusion_length;
             if (pre_dist > 0.f && pre_len > 0.f) {
@@ -1444,7 +1444,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
         if (interface_layer) {
             int interface_temp = m_filpar[tool].interface_print_temperature;
             if (!m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // on Klipper M400 would stall the head over the tower
+                writer.set_extruder_temp(base_temp, false, {}, !is_klipper_gcode_flavor(m_gcode_flavor)); // on Klipper M400 would stall the head over the tower
         }
         writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, m_bbl_tags) + "\n");
         ++ m_num_tool_changes;

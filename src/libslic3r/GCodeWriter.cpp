@@ -140,13 +140,13 @@ void GCodeWriter::apply_print_config(const PrintConfig &print_config)
 
     m_single_extruder_multi_material = print_config.single_extruder_multi_material.value;
     bool use_mach_limits = print_config.gcode_flavor.value == gcfMarlinLegacy || print_config.gcode_flavor.value == gcfMarlinFirmware ||
-                           print_config.gcode_flavor.value == gcfKlipper || print_config.gcode_flavor.value == gcfRepRapFirmware;
+                           is_klipper_gcode_flavor(print_config.gcode_flavor.value) || print_config.gcode_flavor.value == gcfRepRapFirmware;
     if (use_mach_limits) {
         // For Klipper, SET_VELOCITY_LIMIT ACCEL= applies to all moves, so the effective cap
         // is the minimum of the extruding limit and the per-axis X/Y limits.
         // This ensures user-configured Motion Ability limits are honoured (#12244).
         auto extruding_limit = LIMITS_UINT(machine_max_acceleration_extruding);
-        if (print_config.gcode_flavor.value == gcfKlipper) {
+        if (is_klipper_gcode_flavor(print_config.gcode_flavor.value)) {
             auto x_limit = LIMITS_UINT(machine_max_acceleration_x);
             auto y_limit = LIMITS_UINT(machine_max_acceleration_y);
 
@@ -293,7 +293,7 @@ std::string GCodeWriter::preamble()
         FLAVOR_IS(gcfTeacup) ||
         FLAVOR_IS(gcfRepetier) ||
         FLAVOR_IS(gcfSmoothie) ||
-        FLAVOR_IS(gcfKlipper))
+        (FLAVOR_IS(gcfKlipper) || FLAVOR_IS(gcfFibreSeek)))
     {
         if (this->config.use_relative_e_distances) {
             gcode << "M83 ; use relative distances for extrusion\n";
@@ -452,7 +452,7 @@ std::string GCodeWriter::set_acceleration_internal(Acceleration type, unsigned i
     } else if (FLAVOR_IS(gcfRepRapFirmware) || FLAVOR_IS(gcfMarlinFirmware)) {
         gcode += separate_travel ? "M204 T" : "M204 P";
         gcode += value;
-    } else if (FLAVOR_IS(gcfKlipper)) {
+    } else if ((FLAVOR_IS(gcfKlipper) || FLAVOR_IS(gcfFibreSeek))) {
         gcode.reserve(128);
         gcode += "SET_VELOCITY_LIMIT ACCEL=";
         gcode += value;
@@ -488,7 +488,7 @@ std::string GCodeWriter::set_jerk_xy(double jerk)
     m_last_jerk = jerk;
 
     std::ostringstream gcode;
-    if (FLAVOR_IS(gcfKlipper)) {
+    if ((FLAVOR_IS(gcfKlipper) || FLAVOR_IS(gcfFibreSeek))) {
         // Clamp the jerk to the allowed maximum.
         if (EXTRUDER_LIMIT(m_max_jerk_x) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_x))
             jerk = EXTRUDER_LIMIT(m_max_jerk_x);
@@ -536,7 +536,7 @@ std::string GCodeWriter::set_jerk_xy(double jerk)
 std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double jerk)
 {
     // Only Klipper supports setting acceleration and jerk at the same time. Throw an error if we try to do this on other flavours.
-    if(FLAVOR_IS_NOT(gcfKlipper))
+    if(!(FLAVOR_IS(gcfKlipper) || FLAVOR_IS(gcfFibreSeek)))
         throw std::runtime_error(_u8L("set_accel_and_jerk() is only supported by Klipper"));
 
     // Clamp the acceleration to the allowed maximum.
@@ -604,7 +604,7 @@ std::string GCodeWriter::set_pressure_advance(double pa, int tool) const
     if (m_is_bbl_printers) {
         // SoftFever: set L1000 to use linear model
         gcode << "M900 K" << std::setprecision(4) << pa << " L1000 M10 ; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfKlipper)) {
+    } else if ((FLAVOR_IS(gcfKlipper) || FLAVOR_IS(gcfFibreSeek))) {
         // Klipper routes PA by extruder name, not active tool.
         // Convention: first extruder is "extruder", subsequent are "extruder1", "extruder2", etc.
         gcode << "SET_PRESSURE_ADVANCE ADVANCE=" << std::setprecision(4) << pa;
@@ -654,7 +654,8 @@ std::string GCodeWriter::set_input_shaping(char axis, float damp, float freq, st
     std::ostringstream gcode;
     std::ostringstream params;
     switch (this->config.gcode_flavor) {
-    case gcfKlipper: {
+    case GCodeFlavor::gcfKlipper:
+        case GCodeFlavor::gcfFibreSeek: {
         if (!type.empty() && type != "Default") {
             params << " SHAPER_TYPE=" << type;
         }

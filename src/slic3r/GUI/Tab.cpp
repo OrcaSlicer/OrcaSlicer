@@ -6570,7 +6570,7 @@ void TabPrinter::build_unregular_pages(bool from_initial_build/* = false*/)
 {
     size_t		n_before_extruders = 2;			//	Count of pages before Extruder pages
     auto        flavor = m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value;
-    bool		is_marlin_flavor = (flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfKlipper || flavor == gcfRepRapFirmware || flavor == gcfRepetier);
+    bool		is_marlin_flavor = (flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || is_klipper_gcode_flavor(flavor) || flavor == gcfRepRapFirmware || flavor == gcfRepetier);
 
     /* ! Freeze/Thaw in this function is needed to avoid call OnPaint() for erased pages
      * and be cause of application crash, when try to change Preset in moment,
@@ -7191,6 +7191,7 @@ std::vector<InputShaperType> input_shaper_types_for_flavor(GCodeFlavor flavor)
 {
     switch (flavor) {
     case GCodeFlavor::gcfKlipper:
+    case GCodeFlavor::gcfFibreSeek:
         return {
             InputShaperType::Default,
             InputShaperType::ZV,
@@ -7614,7 +7615,7 @@ void TabPrinter::toggle_options()
         const bool gcf_is_marlin_legacy = gcf == GCodeFlavor::gcfMarlinLegacy;
         const bool gcf_is_marlin_firmware = gcf == GCodeFlavor::gcfMarlinFirmware;
         const wxString marlin_firmware_reason = _L("This setting requires the Marlin firmware G-code flavor.");
-        const bool gcf_is_klipper = gcf == GCodeFlavor::gcfKlipper;
+        const bool gcf_is_klipper = is_klipper_gcode_flavor(gcf);
         const bool gcf_is_reprap_firmware = gcf == GCodeFlavor::gcfRepRapFirmware;
 
         const wxString travel_acceleration_reason = _L("Travel acceleration limits are unavailable for the Marlin legacy and Klipper G-code flavors.");

@@ -8935,7 +8935,7 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 // BambuLab printers keep the raw object name.
                 const GCodeFlavor slice_gcode_flavor    = config.opt_enum<GCodeFlavor>("gcode_flavor");
                 const bool        use_gcode_object_name  = !m_machine.is_bambu() &&
-                    (slice_gcode_flavor == gcfKlipper || slice_gcode_flavor == gcfMarlinLegacy ||
+                    (is_klipper_gcode_flavor(slice_gcode_flavor) || slice_gcode_flavor == gcfMarlinLegacy ||
                      slice_gcode_flavor == gcfMarlinFirmware || slice_gcode_flavor == gcfRepRapFirmware);
                 int gcode_object_index = -1;
                 int gcode_copy_index   = 0;

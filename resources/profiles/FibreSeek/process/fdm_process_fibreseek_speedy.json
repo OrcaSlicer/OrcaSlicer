@@ -2,7 +2,8 @@
 	"type": "process",
 	"name": "fdm_process_fibreseek_speedy",
 	"from": "system",
-	"instantiation": "false",
+	"setting_id": "c1CqTmN8dLLhPPfG",
+	"instantiation": "true",
 	"print_sequence": "by layer",
 	"default_acceleration": "5000",
 	"outer_wall_line_width": "0.42",
@@ -10,6 +11,8 @@
 	"line_width": "0.45",
 	"sparse_infill_density": "10%",
 	"sparse_infill_pattern": "crosshatch",
+	"sparse_infill_line_width": "0.8",
+	"sparse_infill_speed": "15",
 	"initial_layer_line_width": "0.42",
 	"initial_layer_print_height": "0.2",
 	"wall_loops": "2",
@@ -19,6 +22,7 @@
 	"skirt_height": "2",
 	"bridge_flow": "0.95",
 	"bridge_speed": "25",
+	"bridge_line_width": "0.4",
 	"elefant_foot_compensation": "0.1",
 	"reduce_crossing_wall": "0",
 	"detect_overhang_wall": "0",
@@ -27,5 +31,15 @@
 	"raft_layers": "0",
 	"support_filament": "0",
 	"enable_support": "0",
-	"filename_format": "{input_filename_base}.gcode"
+	"filename_format": "{input_filename_base}.gcode",
+	"compatible_printers": [
+		"FibreSeek 3 (0.4 nozzle)"
+	],
+	"sparse_infill_filament_id": "1",
+	"outer_wall_filament_id": "2",
+	"inner_wall_filament_id": "2",
+	"internal_solid_filament_id": "2",
+	"top_surface_filament_id": "2",
+	"bottom_surface_filament_id": "2",
+	"brim_filament_id": "2"
 }

@@ -62,8 +62,16 @@ enum GCodeFlavor : unsigned char {
     gcfMach3, 
     gcfMachinekit,
     gcfSmoothie, 
-    gcfNoExtrusion
+    gcfNoExtrusion,
+    // FibreSeek: Klipper-flavored dialect with U/V extrusion axes and custom fiber macros.
+    gcfFibreSeek
 };
+
+// FiberSeek flavor shares Klipper's command syntax and preprocessing palette.
+inline constexpr bool is_klipper_gcode_flavor(GCodeFlavor flavor)
+{
+    return flavor == gcfKlipper || flavor == gcfFibreSeek;
+}
 
 // How a filament is used across the model.
 enum FilamentUsageType {
@@ -1974,6 +1982,16 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                bbl_bed_temperature_gcode))
     ((ConfigOptionEnum<GCodeFlavor>,   gcode_flavor))
     ((ConfigOptionBool,                gcode_skip_config_block))
+    // FibreSeek 3 fiber-head dialect parameters (printer-level).
+    ((ConfigOptionInt,                  fibreseek_fiber_tool))
+    ((ConfigOptionFloat,                fibreseek_fiber_per_mm))
+    ((ConfigOptionFloat,                fibreseek_matrix_ratio))
+    ((ConfigOptionFloat,                fibreseek_tail_length))
+    ((ConfigOptionFloat,                fibreseek_restart_feed))
+    ((ConfigOptionFloat,                fibreseek_retract_length))
+    ((ConfigOptionFloat,                fibreseek_toolchange_retract_length))
+    ((ConfigOptionFloat,                fibreseek_matrix_prime))
+    ((ConfigOptionInt,                  fibreseek_part_fan_port))
     ((ConfigOptionFloat,               time_cost)) 
     ((ConfigOptionString,              layer_change_gcode))
     ((ConfigOptionString,              time_lapse_gcode))

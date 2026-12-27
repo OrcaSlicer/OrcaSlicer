@@ -774,12 +774,12 @@ Polygon generate_rectange_polygon(const Vec2f &wt_box_min ,const Vec2f & wt_box_
 
 const char* flush_planner_queue_command(GCodeFlavor flavor)
 {
-    return flavor == gcfKlipper ? "M400\n" : "G4 S0\n";
+    return is_klipper_gcode_flavor(flavor) ? "M400\n" : "G4 S0\n";
 }
 
 std::string wait_command(GCodeFlavor flavor, float seconds)
 {
-    if (flavor == gcfKlipper)
+    if (is_klipper_gcode_flavor(flavor))
         return "G4 P" + std::to_string(std::lround(seconds * 1000.f)) + "\n";
     return "G4 S" + Slic3r::float_to_string_decimal_point(seconds, 3) + "\n";
 }
@@ -871,7 +871,7 @@ public:
 	float                            y_shift() const { return m_y_shift; }
 
     WipeTowerWriter&            disable_linear_advance() {
-        if (m_gcode_flavor == gcfKlipper)
+        if (is_klipper_gcode_flavor(m_gcode_flavor))
             m_gcode += "SET_PRESSURE_ADVANCE ADVANCE=0\n";
         else if (m_gcode_flavor == gcfRepRapFirmware)
             m_gcode += std::string("M572 D") + std::to_string(m_current_tool) + " S0\n";
@@ -1412,7 +1412,7 @@ public:
 	{
 		// Only called at toolchange boundaries; format_line_M104 syncs temperature changes itself.
 		// On Klipper M400 here only stalls the toolhead over the tower.
-		if (m_gcode_flavor != gcfKlipper)
+		if (!is_klipper_gcode_flavor(m_gcode_flavor))
 			m_gcode += flush_planner_queue_command(m_gcode_flavor);
 		return *this;
 	}
@@ -1663,7 +1663,7 @@ private:
             // Use M204 P, we don't want to override travel acc by M204 S (which is deprecated anyway).
             gcode << "M204 P" << acceleration;
         }
-        else if (m_gcode_flavor == gcfKlipper && m_accel_to_decel_enable) {
+        else if (is_klipper_gcode_flavor(m_gcode_flavor) && m_accel_to_decel_enable) {
             // One line, so Klipper derives the limit from this acceleration rather than the previous one.
             std::string limits = "SET_VELOCITY_LIMIT ACCEL=" + std::to_string(acceleration);
             GCodeWriter::append_klipper_accel_to_decel(limits, acceleration, m_accel_to_decel_factor);

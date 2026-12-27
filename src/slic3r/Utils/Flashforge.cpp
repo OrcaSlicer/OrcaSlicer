@@ -387,7 +387,7 @@ bool Flashforge::connect(wxString& msg) const
     client.enqueue_cmd(controlCommand);
     client.enqueue_cmd(deviceInfoCommand);
 
-    if (m_gcFlavor == gcfKlipper)
+    if (is_klipper_gcode_flavor(m_gcFlavor))
         client.enqueue_cmd(connectKlipperCommand);
     else {
         client.enqueue_cmd(connectLegacyCommand);

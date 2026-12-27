@@ -304,6 +304,7 @@ std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)
 {
     switch (flavor) {
     case GCodeFlavor::gcfKlipper:
+    case GCodeFlavor::gcfFibreSeek:
         return {"Default", "MZV", "ZV", "ZVD", "EI", "2HUMP_EI", "3HUMP_EI"};
     case GCodeFlavor::gcfRepRapFirmware:
         return {"Default", "MZV", "ZV", "ZVD", "ZVDD", "ZVDDD", "EI2", "EI3", "DAA"};
@@ -368,6 +369,7 @@ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(AuthorizationType)
 static t_config_enum_values s_keys_map_GCodeFlavor {
     { "marlin",         gcfMarlinLegacy },
     { "klipper",        gcfKlipper },
+    { "fibreseek",      gcfFibreSeek },
     { "reprapfirmware", gcfRepRapFirmware },
     { "repetier",       gcfRepetier },
     { "marlin2",        gcfMarlinFirmware },
@@ -5738,6 +5740,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_keys_map = &ConfigOptionEnum<GCodeFlavor>::get_enum_values();
     def->enum_values.push_back("marlin");
     def->enum_values.push_back("klipper");
+    def->enum_values.push_back("fibreseek");
     def->enum_values.push_back("reprapfirmware");
     def->enum_values.push_back("repetier");
     def->enum_values.push_back("marlin2");
@@ -5751,6 +5754,7 @@ void PrintConfigDef::init_fff_params()
     //def->enum_values.push_back("no-extrusion");
     def->enum_labels.push_back(L("Marlin (legacy)"));
     def->enum_labels.push_back(L("Klipper"));
+    def->enum_labels.push_back(L("FibreSeek (Klipper)"));
     def->enum_labels.push_back("RepRapFirmware");
     def->enum_labels.push_back("Repetier");
     def->enum_labels.push_back("Marlin 2");
@@ -5774,6 +5778,61 @@ void PrintConfigDef::init_fff_params()
                    "so importing it back into OrcaSlicer will not restore the configuration.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // FibreSeek 3 continuous-fiber printer dialect.
+    def = this->add("fibreseek_fiber_tool", coInt);
+    def->label = L("FibreSeek fiber tool index");
+    def->tooltip = L("Extruder index of the continuous-fiber (CFC) toolhead. Its extrusion moves are emitted with U/V instead of E.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("fibreseek_fiber_per_mm", coFloat);
+    def->label = L("FibreSeek fiber feed per mm");
+    def->tooltip = L("Millimeters of fiber fed per millimeter of toolpath (U per path length).");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.0));
+
+    def = this->add("fibreseek_matrix_ratio", coFloat);
+    def->label = L("FibreSeek matrix ratio (P)");
+    def->tooltip = L("Matrix feed per fiber feed (the P word on fiber moves). V = U * P.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.034));
+
+    def = this->add("fibreseek_tail_length", coFloat);
+    def->label = L("FibreSeek cut tail length");
+    def->tooltip = L("Length reported by the CUT DISTANCE comment after the cutter fires.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(54.8));
+
+    def = this->add("fibreseek_restart_feed", coFloat);
+    def->label = L("FibreSeek restart feed");
+    def->tooltip = L("Fiber length (U) fed at the start of every fiber segment to push the tail through.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(55.0));
+
+    def = this->add("fibreseek_retract_length", coFloat);
+    def->label = L("FibreSeek retract (V)");
+    def->tooltip = L("Matrix-axis retract emitted at the end of a fiber segment.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.0));
+
+    def = this->add("fibreseek_toolchange_retract_length", coFloat);
+    def->label = L("FibreSeek tool-change retract (V)");
+    def->tooltip = L("Matrix-axis retract emitted when switching away from the fiber tool.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(4.0));
+
+    def = this->add("fibreseek_matrix_prime", coFloat);
+    def->label = L("FibreSeek matrix prime (V)");
+    def->tooltip = L("Matrix feed emitted at the start of a fiber segment before the first deposit move.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(4.0));
+
+    def = this->add("fibreseek_part_fan_port", coInt);
+    def->label = L("FibreSeek part fan port");
+    def->tooltip = L("P value for the part-cooling fan in M106 P<n> S<speed> commands.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(1));
 
     def          = this->add("pellet_modded_printer", coBool);
     def->label   = L("Pellet Modded Printer");
@@ -14011,6 +14070,7 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
 
     if (cfg.use_firmware_retraction.value &&
         cfg.gcode_flavor.value != gcfKlipper &&
+        cfg.gcode_flavor.value != gcfFibreSeek &&
         cfg.gcode_flavor.value != gcfSmoothie &&
         cfg.gcode_flavor.value != gcfRepRapSprinter &&
         cfg.gcode_flavor.value != gcfRepRapFirmware &&
