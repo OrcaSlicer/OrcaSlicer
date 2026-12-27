@@ -52,6 +52,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Utils.hpp"
 #include "UiRefs.hpp"
 #include "WebPages.hpp"
 #ifdef SLIC3R_CAD
@@ -437,6 +438,14 @@ std::string label_of(wxWindow* w)
         if (std::string l = row_label(w); !l.empty())
             return l;
     }
+    // A text field with neither takes its hint less the closing dots, before a text control's GetLabel() (its text on
+    // Windows) and its tooltip, after a TextInput's own label (a unit); a TextInput's inner field takes none.
+    const bool own_label = dynamic_cast<::TextInput*>(w) != nullptr && !w->GetLabel().Trim().empty();
+    if (kind == "text" && !own_label && dynamic_cast<::TextInput*>(w->GetParent()) == nullptr)
+        if (wxTextEntry* te = text_entry(w); te != nullptr && !te->GetHint().Trim().empty()) {
+            wxString hint = te->GetHint().Trim(), bare;
+            return into_u8(hint.EndsWith("...", &bare) || hint.EndsWith(wxString::FromUTF8("\xE2\x80\xA6"), &bare) ? bare : hint);
+        }
     wxString label = w->GetLabel();
     if (label.Trim().Trim(false).empty() && dynamic_cast<wxStaticText*>(w) == nullptr) {
         // Icon buttons say what they do in their tooltip.
@@ -794,11 +803,26 @@ struct HeldKeys
     explicit HeldKeys(const std::vector<int>& keys)
     {
         for (int k : keys)
-            SyntheticInput::press_key(k);
+            if (!SyntheticInput::is_key_down(k)) {
+                SyntheticInput::press_key(k);
+                m_pressed.push_back(k);
+            }
+        m_view_only = SyntheticInput::set_view_only(false);
     }
-    ~HeldKeys() { SyntheticInput::clear(); }
+    ~HeldKeys()
+    {
+        for (int k : m_pressed)
+            SyntheticInput::release_key(k);
+        SyntheticInput::release_mouse();
+        SyntheticInput::set_view_only(m_view_only);
+    }
     HeldKeys(const HeldKeys&)            = delete;
     HeldKeys& operator=(const HeldKeys&) = delete;
+
+private:
+    // Leaves out the keys an earlier gesture still holds, which outlast this input.
+    std::vector<int> m_pressed;
+    bool             m_view_only = false;
 };
 
 // A mouse click on a plain window, at its centre or at the point the options give: down, up, and the
@@ -832,23 +856,160 @@ void click_window(wxWindow* w, const ClickOptions& o)
 #endif
 }
 
+// Where CanvasMouse queues its events during UiInspector::start_natural(), else null.
+UiInspector::GestureSteps* s_queued_steps = nullptr;
+
+bool is_live_canvas(GLCanvas3D* canvas);
+
+// The synthesized mouse or key event being sent, else null.
+const wxEvent* s_sent_event = nullptr;
+
+struct SentEvent
+{
+    explicit SentEvent(const wxEvent& evt) : outer(std::exchange(s_sent_event, &evt)) {}
+    ~SentEvent() { s_sent_event = outer; }
+    SentEvent(const SentEvent&)            = delete;
+    SentEvent& operator=(const SentEvent&) = delete;
+
+    const wxEvent* const outer;
+};
+
+// What a person does while a natural gesture runs and the filters below keep from its canvas, since it would end the
+// gesture's drag. The canvas gets a press with its release or neither, so what was dropped stays dropped until it is
+// let go, also once the gesture has ended.
+struct RealInput
+{
+    bool                  ignore     = false;
+    bool                  lost_focus = false; // the canvas lost the focus while ignored
+    std::set<int>         buttons;            // pressed while ignored, and not let go yet
+    std::set<wxEventType> touch;              // the touchpad gestures begun or continued while ignored
+    std::set<int>         keys;               // pressed while ignored, and not let go yet
+    std::set<int>         canvas_keys;        // a person's, down in the canvas since before the gesture
+
+    bool waits_for_release() const { return !buttons.empty() || !touch.empty() || !keys.empty(); }
+} s_real_input;
+
+void filter_real_mouse(wxMouseEvent& evt)
+{
+    if (&evt == s_sent_event) {
+        evt.Skip();
+        return;
+    }
+    std::set<int>& buttons = s_real_input.buttons;
+    const int      button  = evt.GetButton();
+    bool           drop    = false;
+    if (button == wxMOUSE_BTN_NONE) {
+        // A button let go outside the canvas sends no release here.
+        const wxMouseState now = wxGetMouseState();
+        for (auto it = buttons.begin(); it != buttons.end();) {
+            const auto b = wxMouseButton(*it);
+            it           = evt.ButtonIsDown(b) || now.ButtonIsDown(b) ? std::next(it) : buttons.erase(it);
+        }
+        drop = s_real_input.ignore || !buttons.empty();
+    } else if (evt.ButtonUp()) {
+        drop = buttons.erase(button) > 0;
+    } else if (s_real_input.ignore || !buttons.empty()) {
+        buttons.insert(button);
+        drop = true;
+    }
+    if (!drop)
+        evt.Skip();
+}
+
+void filter_real_touch(wxGestureEvent& evt)
+{
+    std::set<wxEventType>& touch = s_real_input.touch;
+    if (evt.IsGestureStart())
+        touch.erase(evt.GetEventType());
+    if (s_real_input.ignore)
+        touch.insert(evt.GetEventType());
+    const bool drop = touch.count(evt.GetEventType()) != 0;
+    if (evt.IsGestureEnd())
+        touch.erase(evt.GetEventType());
+    if (!drop)
+        evt.Skip();
+}
+
+void filter_real_key(wxKeyEvent& evt)
+{
+    const int  key  = evt.GetKeyCode();
+    const bool up   = evt.GetEventType() == wxEVT_KEY_UP;
+    bool       drop = false;
+    if (&evt != s_sent_event) {
+        if (up) {
+            drop = s_real_input.keys.erase(key) > 0 || s_real_input.ignore;
+        } else {
+            if (s_real_input.ignore && s_real_input.canvas_keys.count(key) == 0)
+                s_real_input.keys.insert(key);
+            drop = s_real_input.ignore || s_real_input.keys.count(key) != 0;
+        }
+    }
+    if (!drop)
+        evt.Skip();
+}
+
+void filter_lost_focus(wxFocusEvent& evt)
+{
+    // The window that takes the focus gets the key-ups.
+    s_real_input.keys.clear();
+    if (s_real_input.ignore)
+        s_real_input.lost_focus = true;
+    else
+        evt.Skip();
+}
+
+// The canvas takes the capture again at the next event of a drag.
+void filter_lost_capture(wxMouseCaptureLostEvent& evt)
+{
+    if (!s_real_input.ignore)
+        evt.Skip();
+}
+
+void filter_real_input(wxGLCanvas& canvas, bool on)
+{
+    const auto filter = [&canvas, on](const auto& type, auto handler) {
+        if (on)
+            canvas.Bind(type, handler);
+        else
+            canvas.Unbind(type, handler);
+    };
+    for (const wxEventTypeTag<wxMouseEvent>& type :
+         {wxEVT_LEFT_DOWN, wxEVT_LEFT_UP, wxEVT_LEFT_DCLICK, wxEVT_MIDDLE_DOWN, wxEVT_MIDDLE_UP, wxEVT_MIDDLE_DCLICK, wxEVT_RIGHT_DOWN,
+          wxEVT_RIGHT_UP, wxEVT_RIGHT_DCLICK, wxEVT_MOTION, wxEVT_ENTER_WINDOW, wxEVT_LEAVE_WINDOW, wxEVT_MOUSEWHEEL})
+        filter(type, &filter_real_mouse);
+    filter(wxEVT_GESTURE_PAN, &filter_real_touch);
+    filter(wxEVT_GESTURE_ZOOM, &filter_real_touch);
+    filter(wxEVT_GESTURE_ROTATE, &filter_real_touch);
+    filter(wxEVT_KEY_DOWN, &filter_real_key);
+    filter(wxEVT_KEY_UP, &filter_real_key);
+    filter(wxEVT_KILL_FOCUS, &filter_lost_focus);
+    filter(wxEVT_MOUSE_CAPTURE_LOST, &filter_lost_capture);
+}
+
 // Delivers synthesized mouse events to a 3D canvas, drawing a frame after each so ImGui sees the
 // hover, the press and the release on separate frames, as with a real mouse. Its modifiers are
 // pressed as a keyboard does, with a key-down event each before the gesture and a key-up after it,
 // so gizmos that switch modes on the key (Measure's Shift point picking) see them.
+// While s_queued_steps is set, it queues each event there instead and draws no frame.
 class CanvasMouse
 {
 public:
     // `keys_down`: the modifiers' keys are already down, held by an earlier gesture.
-    CanvasMouse(GLCanvas3D& canvas, int mods, bool keys_down = false) : m_canvas(canvas), m_mods(mods)
+    CanvasMouse(GLCanvas3D& canvas, int mods, bool keys_down = false)
+        : m_canvas(&canvas), m_mods(mods), m_queued(s_queued_steps != nullptr)
     {
+        if (!m_queued)
+            SyntheticInput::set_view_only(false);
         if (keys_down)
             return;
         int down = wxMOD_NONE;
         for (int k : modifier_keys(m_mods)) {
-            SyntheticInput::press_key(k);
             down |= modifier_of(k);
-            key_event(wxEVT_KEY_DOWN, k, down);
+            run([queued = m_queued, k, down](GLCanvas3D* canvas) {
+                SyntheticInput::press_key(k);
+                if (canvas != nullptr)
+                    key_event(*canvas, queued, wxEVT_KEY_DOWN, k, down);
+            });
         }
     }
     ~CanvasMouse()
@@ -856,34 +1017,61 @@ public:
         if (!m_keep_held) {
             int down = m_mods;
             for (int k : modifier_keys(m_mods)) {
-                SyntheticInput::release_key(k);
                 down &= ~modifier_of(k);
-                key_event(wxEVT_KEY_UP, k, down);
+                run(
+                    [queued = m_queued, k, down](GLCanvas3D* canvas) {
+                        SyntheticInput::release_key(k);
+                        if (canvas != nullptr)
+                            key_event(*canvas, queued, wxEVT_KEY_UP, k, down);
+                    },
+                    true);
             }
-            SyntheticInput::clear();
+            run([](GLCanvas3D*) { SyntheticInput::clear(); }, true);
         }
-        m_canvas.set_as_dirty();
+        if (!m_queued) {
+            SyntheticInput::set_view_only(m_keep_held);
+            m_canvas->set_as_dirty();
+        }
     }
     // A press that a later call releases: the button and the modifier keys stay down for code that
     // asks for their state, until UiInspector::release_held() ends the gesture.
     void keep_held() { m_keep_held = true; }
     void event(wxEventType type, const wxPoint& pos, bool left, bool right, bool middle, int wheel = 0)
     {
-        wxGLCanvas*  glc = m_canvas.get_wxglcanvas();
-        wxMouseEvent evt = mouse_event(type, pos, left, right, middle, m_mods);
-        if (type == wxEVT_MOUSEWHEEL) {
-            evt.m_wheelRotation = wheel;
-            evt.m_wheelDelta    = 120;
-            evt.m_wheelAxis     = wxMOUSE_WHEEL_VERTICAL;
-        }
-        wxMouseState state;
-        state.SetPosition(glc->ClientToScreen(pos));
-        state.SetLeftDown(left);
-        state.SetRightDown(right);
-        state.SetMiddleDown(middle);
-        SyntheticInput::set_mouse(state);
-        send(glc, evt);
-        m_canvas.render();
+        const bool up    = type == wxEVT_LEFT_UP || type == wxEVT_RIGHT_UP || type == wxEVT_MIDDLE_UP;
+        const bool press = type == wxEVT_LEFT_DOWN || type == wxEVT_RIGHT_DOWN || type == wxEVT_MIDDLE_DOWN || type == wxEVT_LEFT_DCLICK;
+        run([queued = m_queued, mods = m_mods, type, pos, left, right, middle, wheel](GLCanvas3D* canvas) {
+            if (canvas == nullptr)
+                return;
+            wxGLCanvas*  glc = canvas->get_wxglcanvas();
+            wxMouseEvent evt = mouse_event(type, pos, left, right, middle, mods);
+            if (type == wxEVT_MOUSEWHEEL) {
+                evt.m_wheelRotation = wheel;
+                evt.m_wheelDelta    = 120;
+                evt.m_wheelAxis     = wxMOUSE_WHEEL_VERTICAL;
+            }
+            wxMouseState state;
+            state.SetPosition(glc->ClientToScreen(pos));
+            state.SetLeftDown(left);
+            state.SetRightDown(right);
+            state.SetMiddleDown(middle);
+            SyntheticInput::set_mouse(state);
+#ifdef __WXMSW__
+            // After the real pointer has left, GLCanvas3D::on_mouse() resets the position after every event until a pointer
+            // enters, and a frame finds nothing under the gesture. The enter event can move the keyboard focus to the view.
+            if (type == wxEVT_MOTION && !left && !right && !middle && glc->HasFocus() && canvas->get_local_mouse_position().x() == -1.) {
+                wxMouseEvent    enter = mouse_event(wxEVT_ENTER_WINDOW, pos, false, false, false, mods);
+                const SentEvent sent(enter);
+                send(glc, enter);
+            }
+#endif
+            {
+                const SentEvent sent(evt);
+                send(glc, evt);
+            }
+            if (!queued)
+                canvas->render();
+        }, up, press ? 1 : up ? -1 : 0);
     }
 
 private:
@@ -899,18 +1087,33 @@ private:
         default: return wxMOD_NONE;
         }
     }
+    // Runs `step` now, or queues it to run later with null for a canvas closed by then, so a step copies what it reads
+    // instead of using this object.
+    template<class Step> void run(Step step, bool release = false, int button = 0) const
+    {
+        if (!m_queued) {
+            step(m_canvas);
+            return;
+        }
+        s_queued_steps->push_back({[canvas = m_canvas, step] { step(is_live_canvas(canvas) ? canvas : nullptr); }, release, button});
+    }
     // A modifier key's own event, carrying the modifiers down once it has happened.
-    void key_event(wxEventType type, int key, int down)
+    static void key_event(GLCanvas3D& canvas, bool queued, wxEventType type, int key, int down)
     {
         wxKeyEvent evt(type);
         evt.m_keyCode = key;
         set_modifiers(evt, down);
-        send(m_canvas.get_wxglcanvas(), evt);
-        m_canvas.render();
+        {
+            const SentEvent sent(evt);
+            send(canvas.get_wxglcanvas(), evt);
+        }
+        if (!queued)
+            canvas.render();
     }
 
-    GLCanvas3D& m_canvas;
+    GLCanvas3D* m_canvas;
     int         m_mods;
+    bool        m_queued;
     bool        m_keep_held = false;
 };
 
@@ -992,14 +1195,17 @@ bool in_popup(const ImGuiWrapper::RecordedItem& item)
 // a reason: the ImGui window over the pixel, unless it is `own` (the window of the ImGui item the
 // click is for) or one of `own`'s children; for a click on the scene (no `own`), also an open popup,
 // which takes any click to close itself. Empty when the click reaches its target. Judged on a frame
-// drawn now, whose windows ImGui hands the click's events to.
+// drawn now, whose windows ImGui hands the click's events to, or on the last one drawn while events are
+// queued, since a natural gesture draws none.
 std::string covered_by(GLCanvas3D& canvas, const wxPoint& pixel, const std::string& own = {})
 {
     ImGuiWrapper* imgui = wxGetApp().imgui();
     if (imgui == nullptr || ImGui::GetCurrentContext() == nullptr)
         return {};
-    canvas.set_as_dirty();
-    canvas.render();
+    if (s_queued_steps == nullptr) {
+        canvas.set_as_dirty();
+        canvas.render();
+    }
     const float  scale = canvas.get_scale();
     ImGuiWindow* hit   = imgui_window_at(ImVec2(float(pixel.x) * scale, float(pixel.y) * scale));
     ImGuiWindow* mine  = own.empty() ? nullptr : ImGui::FindWindowByName(own.c_str());
@@ -1195,6 +1401,15 @@ bool is_live_canvas(GLCanvas3D* canvas)
     const auto canvases = ui_canvases();
     return canvas != nullptr && std::find(canvases.begin(), canvases.end(), canvas) != canvases.end();
 }
+
+} // namespace
+
+bool canvas_idle(GLCanvas3D* canvas)
+{
+    return !is_live_canvas(canvas) || (!canvas->has_frame_pending() && (wxTheApp == nullptr || !wxTheApp->HasPendingEvents()));
+}
+
+namespace {
 
 static_assert(kPlateIconCount == int(PartPlate::GRABBER_COUNT), "plate icon names follow PartPlate's picking actions");
 
@@ -3395,9 +3610,29 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
         book->SetSelection(size_t(t.page)); // sends the page-changing and page-changed events
         return {{"clicked", t.name}, {"page", t.page}};
     }
+    if (o.at_point && dynamic_cast<wxGLCanvas*>(w) == nullptr && is_native_control(w))
+        throw ToolFailure("x/y clicks a point of a custom-drawn widget; this is a native control, so use widget_click without x/y");
+    struct KeepPointer
+    {
+        const UiInspector* ui = nullptr;
+        ~KeepPointer()
+        {
+            if (ui != nullptr)
+                ui->keep_click_pointer();
+        }
+    } keep_pointer;
+#ifdef __WXMSW__
+    // on_idle(), bound only while menus are captured, releases the pointer; a 3D view's click moves its own.
+    if (m_capturing_menus && dynamic_cast<wxGLCanvas*>(w) == nullptr) {
+        const wxSize size = w->GetClientSize();
+        hold_click_pointer(w->ClientToScreen(o.at_point ? wxPoint(o.x, o.y) : wxPoint(size.x / 2, size.y / 2)));
+        keep_pointer.ui = this;
+    }
+#endif
+    // A person's press focuses a text field, and a synthesized one does not.
+    if (auto* field = dynamic_cast<wxWindow*>(text_entry(w)))
+        field->SetFocus();
     if (o.at_point && dynamic_cast<wxGLCanvas*>(w) == nullptr) {
-        if (is_native_control(w))
-            throw ToolFailure("x/y clicks a point of a custom-drawn widget; this is a native control, so use widget_click without x/y");
         click_window(w, o);
         return {{"clicked", label_of(w)}, {"at", {o.x, o.y}}};
     }
@@ -3748,8 +3983,9 @@ json UiInspector::key(const UiTarget* t, const std::string& chord_text, const st
             handled         = target->GetEventHandler()->ProcessEvent(hook) && !hook.IsNextEventAllowed();
         }
         if (!handled && key_code != 0) {
-            wxKeyEvent down = make(wxEVT_KEY_DOWN);
-            handled         = target->GetEventHandler()->ProcessEvent(down);
+            wxKeyEvent      down = make(wxEVT_KEY_DOWN);
+            const SentEvent sent(down);
+            handled = target->GetEventHandler()->ProcessEvent(down);
         }
         if (!handled && uni != WXK_NONE) {
             wxKeyEvent ch = make(wxEVT_CHAR);
@@ -3759,7 +3995,8 @@ json UiInspector::key(const UiTarget* t, const std::string& chord_text, const st
             canvas->render();
         SyntheticInput::release_key(key_code);
         if (key_code != 0) {
-            wxKeyEvent up = make(wxEVT_KEY_UP);
+            wxKeyEvent      up = make(wxEVT_KEY_UP);
+            const SentEvent sent(up);
             target->GetEventHandler()->ProcessEvent(up);
         }
         if (canvas != nullptr)
@@ -3886,7 +4123,7 @@ json UiInspector::mouse(GLCanvas3D& canvas, const json& g, const std::string& ow
         m.event(wxEVT_MOTION, from, false, false, false);
     } else if (action == "down") {
         m.keep_held();
-        m_held = HeldGesture{&canvas, from, mods, left, right, middle, owner};
+        m_held = HeldGesture{&canvas, from, mods, left, right, middle, owner, s_queued_steps == nullptr};
         m.event(wxEVT_MOTION, from, false, false, false);
         m.event(down, from, left, right, middle);
         out["held"] = true;
@@ -3904,10 +4141,102 @@ json UiInspector::mouse(GLCanvas3D& canvas, const json& g, const std::string& ow
         }
         m.event(up, at, false, false, false);
     } else { // wheel
-        m.event(wxEVT_MOTION, from, false, false, false);
+        // A person turns the wheel where the pointer is, without moving it first. ImGui's pointer is shared by the
+        // canvases, so it has to be there too.
+        const Vec2d  at    = Vec2d(from.x, from.y) * canvas.get_scale();
+        const ImVec2 imgui = ImGui::GetCurrentContext() != nullptr ? ImGui::GetIO().MousePos : ImVec2(-FLT_MAX, -FLT_MAX);
+        const bool   there = (canvas.get_local_mouse_position() - at).norm() <= 0.5 && (Vec2d(imgui.x, imgui.y) - at).norm() <= 0.5;
+        if (s_queued_steps == nullptr || !there)
+            m.event(wxEVT_MOTION, from, false, false, false);
         m.event(wxEVT_MOUSEWHEEL, from, false, false, false, g.value("delta", 1) * 120);
     }
     return out;
+}
+
+json UiInspector::start_natural(GLCanvas3D& canvas, const json& g, const std::string& owner)
+{
+    wxGLCanvas&        window = *canvas.get_wxglcanvas();
+    const wxMouseState real   = wxGetMouseState();
+    if ((!m_held && canvas.has_mouse_capture()) ||
+        (real.ButtonIsDown(wxMOUSE_BTN_ANY) && window.GetScreenRect().Contains(real.GetPosition())))
+        throw ToolFailure("A person is holding a mouse button in that 3D view; try again once they have let go");
+    NaturalGesture gesture;
+    gesture.id      = ++m_natural_ids;
+    gesture.canvas  = &canvas;
+    gesture.pressed = m_held ? 1 : 0;
+    json out;
+    {
+        s_queued_steps = &gesture.steps;
+        Slic3r::ScopeGuard restore([] { s_queued_steps = nullptr; });
+        out = mouse(canvas, g, owner);
+    }
+    m_natural = std::move(gesture);
+    // The last gesture's filter is still on when it waits for a release.
+    filter_real_input(window, false);
+    filter_real_input(window, true);
+    s_real_input.ignore      = true;
+    s_real_input.lost_focus  = false;
+    s_real_input.canvas_keys.clear();
+    for (const int key : GLCanvas3D::keys_down())
+        if (!SyntheticInput::is_key_down(key))
+            s_real_input.canvas_keys.insert(key);
+    return out;
+}
+
+void UiInspector::deliver_next()
+{
+    if (!m_natural || m_natural->next == m_natural->steps.size())
+        return;
+    // Counted before it runs, since the view has had the event even when its handler throws.
+    const GestureStep step = m_natural->steps[m_natural->next++];
+    m_natural->pressed += step.button;
+    if (step.button > 0 && m_held)
+        m_held->pressed = true;
+    SyntheticInput::set_view_only(false);
+    Slic3r::ScopeGuard view_only([] { SyntheticInput::set_view_only(true); });
+    step.run();
+}
+
+void UiInspector::end_natural(uint64_t id, bool completed)
+{
+    if (!m_natural || m_natural->id != id)
+        return;
+    NaturalGesture gesture = std::move(*m_natural);
+    m_natural.reset();
+    s_real_input.ignore = false;
+    // macOS sends no key-up for a key let go while Command is held.
+    for (auto it = s_real_input.keys.begin(); it != s_real_input.keys.end();)
+        it = wxGetKeyState(wxKeyCode(*it)) ? std::next(it) : s_real_input.keys.erase(it);
+    if (is_live_canvas(gesture.canvas) && !s_real_input.waits_for_release())
+        filter_real_input(*gesture.canvas->get_wxglcanvas(), false);
+    SyntheticInput::set_view_only(completed && m_held);
+    if (!completed) {
+        // A right button let go here can open the view's menu, which no call reads.
+        ui_activity("mouse_gesture", true);
+        Slic3r::ScopeGuard acted([this] { ui_activity("mouse_gesture", false); });
+        for (; gesture.next < gesture.steps.size(); ++gesture.next) {
+            const GestureStep& step = gesture.steps[gesture.next];
+            if (!step.release || (step.button < 0 && gesture.pressed <= 0))
+                continue;
+            gesture.pressed += step.button;
+            step.run();
+        }
+        release_held(nullptr);
+    }
+    // get_key_state() also counts a key a held press has down, which gets its key-up when the press ends.
+    for (const int key : std::exchange(s_real_input.canvas_keys, {}))
+        if (is_live_canvas(gesture.canvas) && !get_key_state(wxKeyCode(key))) {
+            wxKeyEvent up(wxEVT_KEY_UP);
+            up.m_keyCode = key;
+            const SentEvent sent(up);
+            send(gesture.canvas->get_wxglcanvas(), up);
+        }
+    if (!s_real_input.lost_focus || !is_live_canvas(gesture.canvas))
+        return;
+    if (wxGLCanvas* window = gesture.canvas->get_wxglcanvas(); !window->HasFocus()) {
+        wxFocusEvent lost(wxEVT_KILL_FOCUS, window->GetId());
+        send(window, lost);
+    }
 }
 
 void UiInspector::release_held(const std::string* owner)
@@ -3920,8 +4249,57 @@ void UiInspector::release_held(const std::string* owner)
         SyntheticInput::clear();
         return;
     }
+    // A right button let go can open the view's menu, which would show on the screen when no closure is running or the
+    // one running has called leave_menus(). A queued button-up runs in a closure of its own.
+    const bool acts = s_queued_steps == nullptr;
+    if (acts)
+        ui_activity("mouse_gesture", true);
+    Slic3r::ScopeGuard acted([this, acts] {
+        if (acts)
+            ui_activity("mouse_gesture", false);
+    });
     CanvasMouse m(*h.canvas, h.mods, true);
-    m.event(h.left ? wxEVT_LEFT_UP : h.right ? wxEVT_RIGHT_UP : wxEVT_MIDDLE_UP, h.pos, false, false, false);
+    if (h.pressed)
+        m.event(h.left ? wxEVT_LEFT_UP : h.right ? wxEVT_RIGHT_UP : wxEVT_MIDDLE_UP, h.pos, false, false, false);
+}
+
+void UiInspector::hold_click_pointer(const wxPoint& screen_pos)
+{
+    // A click while the last one's pointer is still held keeps what was held before that one.
+    std::optional<wxMouseState> before = click_pointer_held()              ? m_click_pointer->before :
+                                         SyntheticInput::is_mouse_held() ? std::optional<wxMouseState>(get_mouse_state()) :
+                                                                           std::nullopt;
+    m_click_pointer = ClickPointer{screen_pos, std::move(before), std::chrono::steady_clock::now()};
+    keep_click_pointer();
+}
+
+bool UiInspector::click_pointer_held() const
+{
+    if (!m_click_pointer || !SyntheticInput::is_mouse_held())
+        return false;
+    const wxMouseState held = get_mouse_state();
+    return held.GetPosition() == m_click_pointer->pos && !held.ButtonIsDown(wxMOUSE_BTN_ANY);
+}
+
+void UiInspector::release_click_pointer()
+{
+    // A gesture that set the pointer since the click keeps it.
+    if (click_pointer_held()) {
+        if (m_click_pointer->before)
+            SyntheticInput::set_mouse(*m_click_pointer->before);
+        else
+            SyntheticInput::release_mouse();
+    }
+    m_click_pointer.reset();
+}
+
+void UiInspector::keep_click_pointer() const
+{
+    if (!m_click_pointer)
+        return;
+    wxMouseState pointer;
+    pointer.SetPosition(m_click_pointer->pos);
+    SyntheticInput::set_mouse(pointer);
 }
 
 // ---- popup and context menus ------------------------------------------------------------------
@@ -3935,30 +4313,48 @@ void UiInspector::capture_menus(bool on)
                                           nullptr);
     if (wxTheApp == nullptr)
         return;
-    if (on)
+    if (on) {
         wxTheApp->Bind(wxEVT_IDLE, &UiInspector::on_idle, this);
-    else
+    } else {
         wxTheApp->Unbind(wxEVT_IDLE, &UiInspector::on_idle, this);
+        release_click_pointer();
+    }
 }
 
 void UiInspector::ui_activity(const std::string& tool, bool running)
 {
     if (running) {
-        wxEventLoopBase* const loop = wxEventLoopBase::GetActive();
-        // The new window covers what an ended one in this loop still waited for.
-        m_menu_windows.erase(std::remove_if(m_menu_windows.begin(), m_menu_windows.end(),
-                                            [loop](const MenuWindow& w) { return !w.running && w.loop == loop; }),
-                             m_menu_windows.end());
-        m_menu_windows.push_back({loop, tool, true, {}});
+        m_menu_windows.push_back({wxEventLoopBase::GetActive(), tool});
         return;
     }
     // Closures end in the reverse order they start, so the newest one running is ending.
-    for (auto it = m_menu_windows.rbegin(); it != m_menu_windows.rend(); ++it)
-        if (it->running) {
-            it->running = false;
-            it->ended   = std::chrono::steady_clock::now();
-            return;
-        }
+    const auto it = std::find_if(m_menu_windows.rbegin(), m_menu_windows.rend(), [](const MenuWindow& w) { return w.running; });
+    if (it == m_menu_windows.rend())
+        return;
+    MenuWindow ended = std::move(*it);
+    m_menu_windows.erase(std::next(it).base());
+    if (!ended.acts)
+        return;
+    ended.running    = false;
+    ended.ended      = std::chrono::steady_clock::now();
+    ended.menus_open = shown_menus().size();
+    // It covers what an earlier one in its loop still waited for.
+    m_menu_windows.erase(std::remove_if(m_menu_windows.begin(), m_menu_windows.end(),
+                                        [&ended](const MenuWindow& w) { return !w.running && w.loop == ended.loop; }),
+                         m_menu_windows.end());
+    m_menu_windows.push_back(std::move(ended));
+}
+
+void UiInspector::leave_menus()
+{
+    const auto it = std::find_if(m_menu_windows.rbegin(), m_menu_windows.rend(), [](const MenuWindow& w) { return w.running; });
+    if (it != m_menu_windows.rend())
+        it->acts = false;
+    if (wxTheApp != nullptr && wxTheApp->HasPendingEvents())
+        return;
+    m_menu_windows.erase(std::remove_if(m_menu_windows.begin(), m_menu_windows.end(),
+                                        [loop = wxEventLoopBase::GetActive()](const MenuWindow& w) { return !w.running && w.loop == loop; }),
+                         m_menu_windows.end());
 }
 
 void UiInspector::on_idle(wxIdleEvent& event)
@@ -3973,6 +4369,11 @@ void UiInspector::on_idle(wxIdleEvent& event)
     m_menu_windows.erase(std::remove_if(m_menu_windows.begin(), m_menu_windows.end(),
                                         [&](const MenuWindow& w) { return !w.running && (!queued || now - w.ended > kMenuWindowGrace); }),
                          m_menu_windows.end());
+    if (m_click_pointer && (!queued || now - m_click_pointer->at > kMenuWindowGrace))
+        release_click_pointer();
+    // Without more idle, a held pointer would wait for the next event, which may be a person's.
+    if (m_click_pointer)
+        event.RequestMore();
 }
 
 int UiInspector::arm_menu(const std::string& path)
@@ -4040,7 +4441,8 @@ bool UiInspector::on_menu(wxMenu& menu, wxWindow& owner)
     wxEventLoopBase* const loop   = wxEventLoopBase::GetActive();
     const auto             now    = std::chrono::steady_clock::now();
     const auto             window = std::find_if(m_menu_windows.rbegin(), m_menu_windows.rend(), [&](const MenuWindow& w) {
-        return w.loop == loop && (w.running || now - w.ended <= kMenuWindowGrace);
+        return w.acts && w.loop == loop &&
+               (w.running || (now - w.ended <= kMenuWindowGrace && shown_menus().size() >= w.menus_open));
     });
     const auto capture = std::find_if(m_menu_captures.rbegin(), m_menu_captures.rend(), [loop](const MenuCapture& c) { return c.loop == loop; });
     // A capture still waiting for its input's menu takes it however late the input's events run: on a

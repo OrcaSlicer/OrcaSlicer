@@ -155,7 +155,8 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     // added to a path can therefore only change the G-code where it prints at a different speed or fan state from the
     // points either side of it, and the passes below add points there and nowhere else.
     const float width_inv = 1.f / flow_width;
-    // Whether an overhang distance turns the overhang fan on. The overlap test check_overhang_fan applies in GCode.cpp.
+    // Whether an overhang distance turns the overhang fan on. The overlap test that overhang_fan_active() applies in
+    // GCode.cpp.
     auto fan_on = [fan_overlap_threshold, width_inv](float distance) {
         return fan_overlap_threshold >= 0.f && 1.f - distance * width_inv <= fan_overlap_threshold;
     };
