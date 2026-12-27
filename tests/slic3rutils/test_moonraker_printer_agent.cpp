@@ -2175,36 +2175,48 @@ TEST_CASE("The Device tab sets a Qidi printer's chamber and Box heaters up to 65
     CHECK(printer.script() == script + "0");
 }
 
-TEST_CASE("Status reports show the Qidi Box's heater only while the printer reports it", "[QidiPrinterAgent][Status]")
+TEST_CASE("Status reports show the Qidi Box's heater only while the printer has it", "[QidiPrinterAgent][Status]")
 {
-    const auto report = [](const nlohmann::json& status) {
-        return MoonrakerPrinterAgent::filament_box_report(status, QidiPrinterAgent::qidi_box_heater());
+    const auto report = [](const nlohmann::json& status, const std::set<std::string>& objects) {
+        return MoonrakerPrinterAgent::filament_box_report(status, objects, QidiPrinterAgent::qidi_box_heater());
     };
+    const std::string    box      = "heater_generic heater_box1";
+    const nlohmann::json status   = {{box, {{"temperature", 27.6}, {"target", 50.0}, {"power", 0.4}}}};
     const nlohmann::json expected = {{"temp", 28}, {"target", 50}, {"max", 65}};
-    CHECK(report({{"heater_generic heater_box1", {{"temperature", 27.6}, {"target", 50.0}, {"power", 0.4}}}}) == expected);
+    CHECK(report(status, {"heater_bed", box}) == expected);
+    // The object list could not be read
+    CHECK(report(status, {}) == expected);
+    // The Box was unplugged: the status keeps its last temperatures, but the printer no longer lists it
+    CHECK(report(status, {"heater_bed"}).is_null());
 
-    CHECK(report(nlohmann::json::object()).is_null());
-    CHECK(report({{"heater_generic heater_box1", {{"temperature", nullptr}, {"target", 50.0}}}}).is_null());
-    CHECK(MoonrakerPrinterAgent::filament_box_report({{"heater_generic heater_box1", {{"temperature", 27.6}, {"target", 0.0}}}}, {}).is_null());
+    // Not reported yet
+    CHECK(report(nlohmann::json::object(), {box}).is_null());
+    CHECK(report({{box, {{"temperature", nullptr}, {"target", 50.0}}}}, {box}).is_null());
+    // An agent without a Box
+    CHECK(MoonrakerPrinterAgent::filament_box_report(status, {box}, {}).is_null());
 }
 
-TEST_CASE("A Qidi printer's chamber temperature can be set only while the printer reports its heater", "[QidiPrinterAgent][Status]")
+TEST_CASE("A Qidi printer's chamber temperature can be set only while the printer has its heater", "[QidiPrinterAgent][Status]")
 {
-    const auto apply = [](DevConfig& config, const nlohmann::json& status) {
-        const nlohmann::json report = MoonrakerPrinterAgent::chamber_heater_report(status, QidiPrinterAgent::qidi_chamber_heater());
+    const std::string    chamber = "heater_generic chamber";
+    const nlohmann::json status  = {{chamber, {{"temperature", 31.2}, {"target", 55.0}}}};
+    DevConfig            config(nullptr);
+    const auto           apply = [&](const std::set<std::string>& objects) {
+        const nlohmann::json report = MoonrakerPrinterAgent::chamber_heater_report(status, objects, QidiPrinterAgent::qidi_chamber_heater());
         config.ParseConfig(report);
         return report;
     };
-    DevConfig config(nullptr);
-    CHECK(apply(config, {{"heater_generic chamber", {{"temperature", 31.2}, {"target", 55.0}}}}).at("ctt") == 55);
+    CHECK(apply({chamber}).at("ctt") == 55);
     CHECK(config.SupportChamberEdit());
     CHECK(config.GetChamberTempEditMin() == 0);
     CHECK(config.GetChamberTempEditMax() == 65);
 
-    // A sensor without a heater only shows its temperature
-    DevConfig no_heater(nullptr);
-    CHECK(apply(no_heater, {{"temperature_sensor chamber", {{"temperature", 31.2}}}}).empty());
-    CHECK_FALSE(no_heater.SupportChamberEdit());
+    // The heater is gone after a reconnect, while the status keeps its last temperatures
+    CHECK_FALSE(apply({"temperature_sensor chamber"}).contains("ctt"));
+    CHECK_FALSE(config.SupportChamberEdit());
+
+    // An agent without a chamber heater says nothing about it
+    CHECK(MoonrakerPrinterAgent::chamber_heater_report(status, {chamber}, {}).empty());
 }
 
 TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",

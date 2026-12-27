@@ -2937,7 +2937,7 @@ void StatusPanel::wire_controls()
                 m_tempCtrl_chamber->ReSetOnChanging();
             }
         } else if (id == m_tempCtrl_filament_box->GetType()) {
-            on_set_filament_box_temp();
+            on_set_filament_box_temp(e.GetExtraLong());
         }
     });
 
@@ -5040,17 +5040,16 @@ void StatusPanel::on_set_nozzle_temp(int nozzle_id)
     }
 }
 
-void StatusPanel::on_set_filament_box_temp()
+void StatusPanel::on_set_filament_box_temp(long temp)
 {
-    long temp = 0;
-    if (!obj || !m_tempCtrl_filament_box->GetTextCtrl()->GetValue().ToLong(&temp))
+    if (!obj || temp < 0)
         return;
     set_hold_count(m_temp_filament_box_timeout);
     if (temp > m_tempCtrl_filament_box->get_max_temp()) {
         temp = m_tempCtrl_filament_box->get_max_temp();
-        m_tempCtrl_filament_box->SetTagTemp(static_cast<int>(temp));
         m_tempCtrl_filament_box->Warning(false);
     }
+    m_tempCtrl_filament_box->SetTagTemp(static_cast<int>(temp));
     obj->command_set_filament_box(static_cast<int>(temp));
 }
 

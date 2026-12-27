@@ -2501,10 +2501,10 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
                                                  find_chamber_sensor(available_objects, chamber_sensor()), &tool_select_tracker,
                                                  job_estimated_time);
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
-    if (auto box = filament_box_report(status_cache, filament_box_heater()); !box.is_null()) {
+    if (auto box = filament_box_report(status_cache, available_objects, filament_box_heater()); !box.is_null()) {
         payload["print"]["filament_box_heater"] = std::move(box);
     }
-    payload["print"].update(chamber_heater_report(status_cache, chamber_heater()));
+    payload["print"].update(chamber_heater_report(status_cache, available_objects, chamber_heater()));
     // Every push also sets the filament level display from home_flag bit 7, so it has to stay on here.
     if (reports_filament_level.load()) {
         payload["print"]["home_flag"] = payload["print"]["home_flag"].get<int>() | (1 << 7);
@@ -2512,30 +2512,40 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     return payload;
 }
 
-// A temperature field of a cached Klipper heater in whole degrees, or empty while it is not reported
-static std::optional<int> heater_degrees(const nlohmann::json& status, const std::string& object, const char* field)
+// A temperature field of a cached Klipper heater in whole degrees, or empty while the printer does not have or report it
+static std::optional<int> heater_degrees(const nlohmann::json&        status,
+                                         const std::set<std::string>& objects,
+                                         const std::string&           object,
+                                         const char*                  field)
 {
+    if (!objects.empty() && objects.count(object) == 0) {
+        return std::nullopt;
+    }
     if (!status.contains(object) || !status[object].contains(field) || !status[object][field].is_number()) {
         return std::nullopt;
     }
     return static_cast<int>(std::lround(status[object][field].get<double>()));
 }
 
-nlohmann::json MoonrakerPrinterAgent::filament_box_report(const nlohmann::json& status, const DeviceHeater& heater)
+nlohmann::json MoonrakerPrinterAgent::filament_box_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater)
 {
-    const std::optional<int> temp   = heater_degrees(status, heater.object, "temperature");
-    const std::optional<int> target = heater_degrees(status, heater.object, "target");
+    const std::optional<int> temp   = heater_degrees(status, objects, heater.object, "temperature");
+    const std::optional<int> target = heater_degrees(status, objects, heater.object, "target");
     if (!temp || !target) {
         return nullptr;
     }
     return {{"temp", *temp}, {"target", *target}, {"max", heater.max_temp}};
 }
 
-nlohmann::json MoonrakerPrinterAgent::chamber_heater_report(const nlohmann::json& status, const DeviceHeater& heater)
+nlohmann::json MoonrakerPrinterAgent::chamber_heater_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater)
 {
-    const std::optional<int> target = heater_degrees(status, heater.object, "target");
-    if (!target) {
+    if (heater.object.empty()) {
         return nlohmann::json::object();
+    }
+    const std::optional<int> target = heater_degrees(status, objects, heater.object, "target");
+    if (!target) {
+        // Said, not left out: the Device tab keeps the last value of a capability that is not reported
+        return {{"support_chamber_temp_edit", false}};
     }
     return {{"ctt", *target},
             {"support_chamber_temp_edit", true},

@@ -143,11 +143,13 @@ public:
         std::string object;       // Klipper object (full name, "heater_generic chamber"), or empty for none
         int         max_temp = 0; // the highest target it takes
     };
-    // The status report's "filament_box_heater" from the cached Klipper heater, or null while it is not reported
-    static nlohmann::json filament_box_report(const nlohmann::json& status, const DeviceHeater& heater);
-    // The status report's fields that show the chamber's target temperature and let the Device tab set it, or an empty
-    // object while the heater is not reported
-    static nlohmann::json chamber_heater_report(const nlohmann::json& status, const DeviceHeater& heater);
+    // The status report's "filament_box_heater" from the cached Klipper heater, or null while the printer does not have it.
+    // `status` keeps the last values of a heater that is gone, so `objects`, the printer's current ones, decides; an empty
+    // `objects` (the object list could not be read) leaves it to `status`.
+    static nlohmann::json filament_box_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater);
+    // The status report's fields that show the chamber's target temperature and let the Device tab set it, or that stop it
+    // while the printer does not have the heater. Empty for an agent without one.
+    static nlohmann::json chamber_heater_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater);
     // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
     static int speed_percent_for_level(int level);
     // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has

@@ -241,7 +241,8 @@ slots remain available in either case.
 An agent whose printer has a chamber heater can make the chamber temperature editable: while it reports the
 boolean `print.support_chamber_temp_edit`, the range `print.support_chamber_temp_edit_range`
 (`[min, max]`) and the target `print.ctt`, the Device tab sends
-`{ "print": { "command": "set_ctt", "ctt_val": <target> } }`, where 0 turns the heater off.
+`{ "print": { "command": "set_ctt", "ctt_val": <target> } }`, where 0 turns the heater off. The agent
+reports the boolean as false once the printer no longer has the heater.
 
 An agent for a printer with a heated filament box whose target temperature is set directly, such as the
 Qidi Box, can report it in the optional `print.filament_box_heater` object

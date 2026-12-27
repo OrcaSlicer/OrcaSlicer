@@ -805,7 +805,7 @@ protected:
     void on_nozzle_temp_set_focus(wxFocusEvent &event);
     void on_set_nozzle_temp(int nozzle_id);
     void on_set_chamber_temp();
-    void on_set_filament_box_temp();
+    void on_set_filament_box_temp(long temp);
 
     /* extruder apis */
     void on_ams_load(SimpleEvent &event);

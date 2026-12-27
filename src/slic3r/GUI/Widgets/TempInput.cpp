@@ -189,6 +189,9 @@ void TempInput::SetFinish()
     m_settled_text = text_ctrl->GetValue();
     wxCommandEvent event(wxCUSTOMEVT_SET_TEMP_FINISH);
     event.SetInt(temp_type);
+    // The target itself, as a status update may replace the text before the event is handled; -1 when there is none
+    long target = -1;
+    event.SetExtraLong(m_settled_text.ToLong(&target) ? target : -1);
     event.SetString(wxString::Format("%d", m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE ? m_extruder_id : int(m_input_type)));
     wxPostEvent(this->GetParent(), event);
 }
