@@ -5925,9 +5925,6 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 // Integration branch: vendor model library entries on the homepage nav column.
                 CallAfter([this] { show_model_mall_browser(SNAPMAKER_CLOUD_PROVIDER); });
             }
-            else if (command_str.compare("homepage_makerworld") == 0) {
-                CallAfter([this] { show_model_mall_browser(BBL_CLOUD_PROVIDER); });
-            }
             else if (command_str.compare("get_snapmaker_space_url") == 0) {
                 // Integration branch: answer the homepage's inline Snapmaker Space request.
                 const wxString url = gateway_web_url("home_page");

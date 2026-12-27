@@ -131,29 +131,9 @@ namespace GUI {
             return;
         }
 
-#ifdef __linux__
-        // Integration branch: share the cloud pane's persistent cookie store so a Bambu Cloud
-        // session made elsewhere in the app carries into the MakerWorld browser (and the mall
-        // keeps its own login across restarts). Mirrors WebViewPanel::create_cloud_browser.
-        if (m_provider == Slic3r::BBL_CLOUD_PROVIDER) {
-            if (auto* wv = static_cast<WebKitWebView*>(m_browser->GetNativeBackend())) {
-                const auto cookies_path = boost::filesystem::path(data_dir() + "/cache/cloud_cookies.db");
-                auto*    cookie_manager = webkit_web_context_get_cookie_manager(webkit_web_view_get_context(wv));
-                webkit_cookie_manager_set_persistent_storage(cookie_manager, cookies_path.c_str(),
-                                                             WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
-            }
-        }
-#endif
-
         m_browser->SetSize(MODEL_MALL_PAGE_WEB_SIZE);
         m_browser->SetMinSize(MODEL_MALL_PAGE_WEB_SIZE);
         m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &ModelMallDialog::OnScriptMessage, this, m_browser->GetId());
-
-        if (m_provider == Slic3r::BBL_CLOUD_PROVIDER) {
-            // MakerWorld model links are intercepted here and routed into Plater's import
-            // pipeline (the same path Downloader uses for makerworld URLs opened externally).
-            m_browser->Bind(wxEVT_WEBVIEW_NAVIGATING, &ModelMallDialog::on_navigating, this, m_browser->GetId());
-        }
 
         m_sizer_main->Add(m_web_control_panel, 0, wxEXPAND, 0);
         m_sizer_main->Add(m_browser, 1, wxEXPAND, 0);
@@ -172,8 +152,6 @@ namespace GUI {
         if (m_provider == Slic3r::SNAPMAKER_CLOUD_PROVIDER) {
             wxString url = wxGetApp().gateway_web_url("home_page");
             go_to_url(url.empty() ? wxString(_T("https://space.snapmaker.com/")) : url);
-        } else if (m_provider == Slic3r::BBL_CLOUD_PROVIDER) {
-            go_to_mall(wxString(_T("https://makerworld.com/en/")));
         }
     }
 
@@ -225,24 +203,6 @@ namespace GUI {
         catch (std::exception&) {
             // wxMessageBox(e.what(), "json Exception", MB_OK);
         }
-    }
-
-    void ModelMallDialog::on_navigating(wxWebViewEvent& evt)
-    {
-        const std::string url_s = evt.GetURL().utf8_string();
-        if (Slic3r::is_makerworld_link(url_s)) {
-            // Only real model detail pages are downloads. Everything else on
-            // makerworld.com (category tabs, feeds, search) must navigate normally.
-            static boost::regex re("//makerworld\\.com(/[a-zA-Z]{2}/(models|model)/[0-9]+[^\\s\"']*)");
-            boost::smatch results;
-            if (boost::regex_search(url_s, results, re)) {
-                evt.Veto();
-                const std::string escaped_url = FileGet::escape_url(results[1].str());
-                wxGetApp().plater()->request_model_download(wxString::FromUTF8(escaped_url));
-                return;
-            }
-        }
-        evt.Skip();
     }
 
     void ModelMallDialog::on_dpi_changed(const wxRect& suggested_rect)

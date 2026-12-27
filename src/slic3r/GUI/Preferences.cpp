@@ -2450,12 +2450,6 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
             _L("Allow logging into Bambu Cloud alongside Orca Cloud. When enabled, a Bambu login section appears on the homepage."));
         g_sizer->Add(item_bambu_cloud);
 
-        auto item_mall_makerworld = create_item_button(_L("Browse MakerWorld models"),
-            _L("Open the MakerWorld browser. Clicking a model downloads it straight into your project."), "", _L("Open"), []() {
-                wxGetApp().show_model_mall_browser(Slic3r::BBL_CLOUD_PROVIDER);
-            });
-        g_sizer->Add(item_mall_makerworld);
-
         auto item_mall_snapmaker  = create_item_button(_L("Browse Snapmaker Space"),
             _L("Open Snapmaker's online model library, served by the connection gateway."), "", _L("Open"), []() {
                 wxGetApp().show_model_mall_browser(Slic3r::SNAPMAKER_CLOUD_PROVIDER);
