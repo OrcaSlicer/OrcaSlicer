@@ -421,7 +421,7 @@ private:
             return;
         }
         if (cmd.letter == 'M' && cmd.number == 107) {
-            const auto& knobs = m_opt.knobs_for_layer(m_layer_index);
+            const auto& knobs = m_opt.knobs_for_z(m_cur_z);
             const int port = knobs.part_fan_port >= 0 ? knobs.part_fan_port : m_opt.part_fan_port;
             emit_line("M106 P" + std::to_string(port) + " S0");
             return;
@@ -449,7 +449,7 @@ private:
         }
         const GWord *s = find_word(cmd, 'S');
         const double speed = s != nullptr ? s->value : 0.0;
-        const auto& knobs = m_opt.knobs_for_layer(m_layer_index);
+        const auto& knobs = m_opt.knobs_for_z(m_cur_z);
         const int port = knobs.part_fan_port >= 0 ? knobs.part_fan_port : m_opt.part_fan_port;
         std::string out = "M106 P" + std::to_string(port) + " S" + format_number(speed, 0);
         if (! comment.empty())
@@ -561,7 +561,7 @@ private:
             }
             if (m_seg_moves.empty())
                 ensure_section_open();
-            const auto& knobs = m_opt.knobs_for_layer(m_layer_index);
+            const auto& knobs = m_opt.knobs_for_z(m_cur_z);
             const double ratio       = knobs.matrix_ratio > 0 ? knobs.matrix_ratio : m_opt.matrix_ratio;
             const double feed_per_mm = knobs.fiber_per_mm   > 0 ? knobs.fiber_per_mm   : m_opt.fiber_per_mm;
             const double u = dist * feed_per_mm;

@@ -44,23 +44,29 @@ struct FibreSeekOptions
     // (F300 to F900 in the reference files); faster toolpath speeds are clamped.
     double max_fiber_feedrate = 900.0;
 
-    // Per-layer overrides of the knobs above, keyed by 1-based layer index.
+    // Per-band overrides of the knobs above, keyed by absolute Z range.
     // Populated from PrintObjectRegions::LayerRangeRegions.config (the resolved
-    // per-range DynamicPrintConfig that Setting Overrides produce); absent keys
+    // per-range DynamicPrintConfig that Setting Overrides produce); bands are
+    // matched against the current Z of each move, and moves outside every band
     // fall back to the global values so a missing entry never breaks slicing.
     struct LayerKnobs {
         double matrix_ratio   = 0.0;   // 0 = use global
         double fiber_per_mm   = 0.0;   // 0 = use global
         int    part_fan_port  = -1;    // -1 = use global
     };
-    std::unordered_map<int, LayerKnobs> layer_knobs;
+    struct LayerBand {
+        double      z_min = 0.0;
+        double      z_max = 0.0;
+        LayerKnobs  knobs;
+    };
+    std::vector<LayerBand> layer_bands;
 
-    const LayerKnobs& knobs_for_layer(int layer_index) const {
+    const LayerKnobs& knobs_for_z(double z) const {
         static const LayerKnobs kGlobal{};
-        auto it = layer_knobs.find(layer_index);
-        if (it == layer_knobs.end())
-            return kGlobal;
-        return it->second;
+        for (const LayerBand &band : layer_bands)
+            if (z >= band.z_min && z <= band.z_max)
+                return band.knobs;
+        return kGlobal;
     }
 };
 

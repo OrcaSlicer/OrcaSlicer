@@ -3204,6 +3204,54 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         options.toolchange_retract_length     = print->config().fibreseek_toolchange_retract_length.value;
         options.matrix_prime                  = print->config().fibreseek_matrix_prime.value;
         options.part_fan_port                 = print->config().fibreseek_part_fan_port.value;
+        // Setting Overrides resolve into per-layer-range DynamicPrintConfigs; carry their
+        // fibreseek knob values into Z-keyed bands so the writer applies them while
+        // emitting U/V/P words. Bands outside every override fall back to globals.
+        {
+            const auto &base_cfg = print->config();
+            std::vector<FibreSeekOptions::LayerBand> bands;
+            for (const PrintObject *obj : print->objects()) {
+                if (obj == nullptr)
+                    continue;
+                const PrintObjectRegions *regions = obj->shared_regions();
+                if (regions == nullptr)
+                    continue;
+                for (const auto &lr : regions->layer_ranges) {
+                    if (lr.config == nullptr)
+                        continue;
+                    FibreSeekOptions::LayerKnobs knobs;
+                    bool any = false;
+                    if (const ConfigOptionFloat *o = lr.config->option<ConfigOptionFloat>("fibreseek_matrix_ratio")) {
+                        if (std::abs(o->value - base_cfg.fibreseek_matrix_ratio.value) > 1e-9) {
+                            knobs.matrix_ratio = o->value;
+                            any = true;
+                        }
+                    }
+                    if (const ConfigOptionFloat *o = lr.config->option<ConfigOptionFloat>("fibreseek_fiber_per_mm")) {
+                        if (std::abs(o->value - base_cfg.fibreseek_fiber_per_mm.value) > 1e-9) {
+                            knobs.fiber_per_mm = o->value;
+                            any = true;
+                        }
+                    }
+                    if (const ConfigOptionInt *o = lr.config->option<ConfigOptionInt>("fibreseek_part_fan_port")) {
+                        if (o->value != base_cfg.fibreseek_part_fan_port.value) {
+                            knobs.part_fan_port = o->value;
+                            any = true;
+                        }
+                    }
+                    if (!any)
+                        continue;
+                    bands.push_back({static_cast<double>(lr.layer_height_range.first),
+                                     static_cast<double>(lr.layer_height_range.second),
+                                     knobs});
+                }
+            }
+            std::sort(bands.begin(), bands.end(),
+                      [](const auto &a, const auto &b) { return a.z_min < b.z_min; });
+            if (bands.size() > 64)
+                bands.resize(64);
+            options.layer_bands = std::move(bands);
+        }
         const ConfigOptionInts &nozzle_temps = print->config().nozzle_temperature;
         auto tool_temperature = [&](int tool) -> int {
             if (tool < 0)
