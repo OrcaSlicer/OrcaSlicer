@@ -9414,21 +9414,39 @@ void GUI_App::stop_automation()
 
 void GUI_App::destroy_automation()
 {
+    // Teardown runs outside any event loop while subsystem destructors can still
+    // throw; an uncaught exception here terminates the process (SIGABRT core).
+    // Guard each step so a throwing destructor degrades to a logged warning.
+    auto guarded = [](const char* what, const std::function<void()>& fn) {
+        try {
+            fn();
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(warning) << "destroy_automation: " << what << " threw: " << e.what();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(warning) << "destroy_automation: " << what << " threw an unknown exception";
+        }
+    };
+
     // The Run Script panel's session is a job of the runtime, and the Agent Activity pane listens to its log: they go first.
-    m_run_script_panel.reset();
-    m_agent_activity_panel.reset();
-    stop_automation();
+    guarded("run_script_panel", [this] { m_run_script_panel.reset(); });
+    guarded("agent_activity_panel", [this] { m_agent_activity_panel.reset(); });
+    guarded("stop_automation", [this] { stop_automation(); });
+    bool drained = true;
+    guarded("mcp_endpoint_drain", [&drained, this] {
+        if (m_mcp_endpoint && !m_mcp_endpoint->drain(std::chrono::seconds(10)))
+            drained = false;
+    });
     // Outside any event loop, so nothing the waits hold up can be running. A request thread still inside the
     // protocol reaches the runtime's core through it: then neither is freed.
-    if (m_mcp_endpoint && !m_mcp_endpoint->drain(std::chrono::seconds(10))) {
+    if (!drained) {
         BOOST_LOG_TRIVIAL(error) << "MCP server: a request did not return; leaving the endpoint and the automation runtime in place";
         (void) m_mcp_endpoint.release();
         (void) m_automation.release();
         return;
     }
-    m_mcp_endpoint.reset();
+    guarded("mcp_endpoint_reset", [this] { m_mcp_endpoint.reset(); });
     // Its deleter waits for running calls, and leaves in place a runtime whose calls never return.
-    m_automation.reset();
+    guarded("automation_runtime_reset", [this] { m_automation.reset(); });
 }
 
 RunScriptPanel& GUI_App::run_script_panel()
