@@ -457,7 +457,10 @@ function SendSimpleCommand(command) {
 function SendMsg_GetOrcaLoginInfo() { SendSimpleCommand("get_orca_login_info"); }
 
 // Integration branch: vendor model library entries in the nav column.
-function OpenSnapmakerSpace() { SendSimpleCommand("get_snapmaker_space_url"); }
+// Snapmaker Space opens as a titled browser window (ModelMallDialog); the inline
+// iframe attempt failed because WebKitGTK will not render an http:// gateway frame
+// inside a file:// homepage shell. MakerWorld does the same via homepage_makerworld.
+function OpenSnapmakerSpace() { SendSimpleCommand("homepage_snapmaker_space"); }
 function OpenMakerWorld()     { SendSimpleCommand("homepage_makerworld"); }
 
 function CloseSnapmakerEmbed() {
