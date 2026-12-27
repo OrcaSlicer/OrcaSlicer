@@ -2162,7 +2162,7 @@ bool Selection::can_paste_geometry(const ClipboardGeometry& geometry) const
     if (geometry.mode == ClipboardGeometry::Mode::Parts)
         return !sla && is_from_single_instance();
 
-    if (m_mode != Instance)
+    if (m_mode != Instance && !is_empty())
         return false;
 
     return !sla || std::none_of(geometry.model.objects.begin(), geometry.model.objects.end(), [](const ModelObject* object) {

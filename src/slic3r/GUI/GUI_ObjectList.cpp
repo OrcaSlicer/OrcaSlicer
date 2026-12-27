@@ -1449,17 +1449,17 @@ void ObjectList::paste_ranges(const ClipboardHeightRanges& clipboard)
 #endif
 }
 
-bool ObjectList::can_paste_settings(const ClipboardProcessSettings& settings, bool same_level) const
+bool ObjectList::can_paste_settings(ClipboardProcessSettings::Level source, bool same_level) const
 {
     wxDataViewItemArray items;
     GetSelections(items);
-    if (items.empty() || settings.config.empty())
+    if (items.empty())
         return false;
     return std::all_of(items.begin(), items.end(), [&](wxDataViewItem item) {
         if (m_objects_model->GetItemType(item) & itSettings)
             item = m_objects_model->GetParent(item);
         const auto level = clipboard_settings_level(m_objects_model->GetItemType(item));
-        return level && (!same_level || *level == settings.source);
+        return level && (!same_level || *level == source);
     });
 }
 

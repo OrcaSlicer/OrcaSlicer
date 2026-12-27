@@ -536,7 +536,7 @@ public:
 
     bool has_clipboard_selection() const;
     SelectionClipboard capture_list_selection(bool settings_only) const;
-    bool can_paste_settings(const ClipboardProcessSettings& settings, bool same_level) const;
+    bool can_paste_settings(ClipboardProcessSettings::Level source, bool same_level) const;
     bool can_paste_ranges() const;
     void paste_settings(const ClipboardProcessSettings& settings);
     void paste_ranges(const ClipboardHeightRanges& ranges);

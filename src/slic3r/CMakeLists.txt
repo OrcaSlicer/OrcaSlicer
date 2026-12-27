@@ -644,6 +644,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SelectionClipboardTransport.cpp
     GUI/SelectionClipboardTransport.hpp
     GUI/SelectionClipboardTransportInternal.hpp
+    GUI/SelectionClipboardUI.cpp
+    GUI/SelectionClipboardUI.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
     GUI/PrePrintChecker.hpp
