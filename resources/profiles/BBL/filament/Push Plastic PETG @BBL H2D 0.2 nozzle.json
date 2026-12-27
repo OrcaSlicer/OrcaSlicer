@@ -3,7 +3,7 @@
 	"name": "Push Plastic PETG @BBL H2D 0.2 nozzle",
 	"inherits": "Generic PETG @BBL H2D 0.2 nozzle",
 	"from": "system",
-	"setting_id": "PPS01_H2D_02",
+	"setting_id": "3PEGNUkCffHZxt7x",
 	"filament_id": "OFAC57mK",
 	"instantiation": "true",
 	"filament_vendor": [

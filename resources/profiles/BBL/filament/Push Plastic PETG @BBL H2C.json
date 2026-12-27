@@ -3,7 +3,7 @@
 	"name": "Push Plastic PETG @BBL H2C",
 	"inherits": "Generic PETG @BBL H2C",
 	"from": "system",
-	"setting_id": "PPS01_H2C_06",
+	"setting_id": "mPLTbEz9an0lZakF",
 	"filament_id": "OFAC57mK",
 	"instantiation": "true",
 	"filament_vendor": [

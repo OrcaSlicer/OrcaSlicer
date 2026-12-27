@@ -3,7 +3,7 @@
 	"name": "0.20mm Push Plastic PETG @BBL H2C",
 	"inherits": "0.20mm Standard @BBL H2C",
 	"from": "system",
-	"setting_id": "PPP01_H2C",
+	"setting_id": "BBcTTxnDrIK6fRFJ",
 	"instantiation": "true",
 	"outer_wall_speed": [
 		"70",
