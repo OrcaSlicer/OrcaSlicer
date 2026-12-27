@@ -17,7 +17,7 @@ namespace Slic3r {
 
 class PresetCollection;
 
-class QidiPrinterAgent final : public MoonrakerPrinterAgent
+class QidiPrinterAgent : public MoonrakerPrinterAgent
 {
 public:
     explicit QidiPrinterAgent(std::string log_dir);
@@ -76,14 +76,14 @@ public:
 
 protected:
     // Sends build_print_script() and the timelapse choice, then starts the print through Moonraker
-    bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+    bool print_uploaded_file(const PrintParams& params, const std::string& filename, const WasCancelledFn& cancel_fn) override;
     void add_print_capabilities(nlohmann::json& print) const override;
     void on_proc_stats(const nlohmann::json& stats) override;
     std::string chamber_light() const override { return "output_pin caselight"; }
     std::string ams_unit_name(int ams_id) const override { return "Qidi Box " + std::to_string(ams_id + 1); }
 
 private:
-    bool set_timelapse_enabled(bool enabled, std::string& error) const;
+    bool set_timelapse_enabled(bool enabled, std::string& error, const WasCancelledFn& cancel_fn) const;
 
     // The printer's polar cooler setting, refreshed by the status stream and read from the UI thread. The cooler is an
     // accessory the firmware can't detect, so this setting is the only sign of whether to offer it

@@ -576,8 +576,8 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     if (update_fn)
         update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
     const std::string remote_path = directory.empty() ? upload_filename : directory + '/' + upload_filename;
-    if (!print_uploaded_file(params, remote_path)) {
-        return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
+    if (!print_uploaded_file(params, remote_path, cancel_fn)) {
+        return cancel_fn && cancel_fn() ? BAMBU_NETWORK_ERR_CANCELED : BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
 
     if (update_fn)
@@ -585,7 +585,7 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     return BAMBU_NETWORK_SUCCESS;
 }
 
-bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
+bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename, const WasCancelledFn& /*cancel_fn*/)
 {
     // Let Moonraker handle print startup, including printer-specific preparation.
     std::string response;
@@ -1723,7 +1723,7 @@ void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const st
         .perform();
 }
 
-bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std::string& gcode) const
+bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std::string& gcode, const std::function<bool()>& cancelled) const
 {
     nlohmann::json payload;
     payload["script"]       = gcode;
@@ -1741,6 +1741,7 @@ bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std
         .set_post_body(payload_str)
         .timeout_connect(5)
         .timeout_max(10)
+        .on_progress(cancel_when(cancelled))
         .on_complete([&](std::string body, unsigned status_code) {
             if (status_code == 200) {
                 response_body = body;
@@ -2446,6 +2447,7 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     if (reports_filament_level.load()) {
         payload["print"]["home_flag"] = payload["print"]["home_flag"].get<int>() | (1 << 7);
     }
+    add_print_capabilities(payload["print"]);
     return payload;
 }
 
@@ -2930,8 +2932,6 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
     const auto now_ms = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
     payload["t_utc"] = now_ms;
-
-    add_print_capabilities(payload["print"]);
 
     return payload;
 }

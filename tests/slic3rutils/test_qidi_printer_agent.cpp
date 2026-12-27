@@ -2,9 +2,29 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
+
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/asio/buffer.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/address.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
+#include <boost/beast/core/flat_buffer.hpp>
+#include <boost/beast/http/message.hpp>
+#include <boost/beast/http/read.hpp>
+#include <boost/beast/http/status.hpp>
+#include <boost/beast/http/string_body.hpp>
+#include <boost/beast/http/write.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <boost/system/error_code.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -12,8 +32,10 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/QidiPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
+#include "test_utils.hpp"
 
 using namespace Slic3r;
 
@@ -22,6 +44,123 @@ static const std::string no_choice     = R"({"ams_id": 255, "slot_id": 255})";
 static const std::string external_main = R"({"ams_id": 255, "slot_id": 0})";
 
 static std::string box_slot(int box, int slot) { return R"({"ams_id": )" + std::to_string(box) + R"(, "slot_id": )" + std::to_string(slot) + "}"; }
+
+namespace {
+
+namespace http = boost::beast::http;
+using tcp      = boost::asio::ip::tcp;
+
+// Answers like an idle QIDI printer, except for requests to the path starting with `stalled`, which get no answer
+class StallingPrinter
+{
+public:
+    explicit StallingPrinter(std::string stalled) : m_stalled(std::move(stalled)), m_thread([this] { accept_loop(); }) {}
+    ~StallingPrinter()
+    {
+        m_stopping = true;
+        boost::system::error_code ec;
+        tcp::socket               wake(m_ioc);
+        wake.connect(m_acceptor.local_endpoint(), ec);
+        m_thread.join();
+        for (std::thread& connection : m_connections)
+            connection.join();
+    }
+
+    std::string base_url() const { return "http://127.0.0.1:" + std::to_string(m_acceptor.local_endpoint().port()); }
+    bool        wait_for_stall() { return m_stall.get_future().wait_for(std::chrono::seconds(10)) == std::future_status::ready; }
+    bool        print_started() const { return m_print_started; }
+
+private:
+    void accept_loop()
+    {
+        while (true) {
+            tcp::socket               socket(m_ioc);
+            boost::system::error_code ec;
+            m_acceptor.accept(socket, ec);
+            if (m_stopping || ec)
+                return;
+            m_connections.emplace_back([this, socket = std::move(socket)]() mutable { serve(socket); });
+        }
+    }
+
+    void serve(tcp::socket& socket)
+    {
+        boost::system::error_code        ec;
+        boost::beast::flat_buffer        buffer;
+        http::request<http::string_body> request;
+        http::read(socket, buffer, request, ec);
+        if (ec)
+            return;
+        const std::string target(request.target().data(), request.target().size());
+        if (boost::starts_with(target, m_stalled)) {
+            m_stall.set_value();
+            char byte = 0;
+            boost::asio::read(socket, boost::asio::buffer(&byte, 1), ec); // Returns once the agent hangs up
+            return;
+        }
+        if (boost::starts_with(target, "/printer/print/start"))
+            m_print_started = true;
+
+        http::response<http::string_body> response(http::status::ok, request.version());
+        response.body() = boost::starts_with(target, "/printer/objects/query") ?
+                              R"({"result": {"status": {"print_stats": {"state": "standby"}}}})" :
+                              R"({"result": {"components": ["timelapse"]}})";
+        response.keep_alive(false);
+        response.prepare_payload();
+        http::write(socket, response, ec);
+        socket.shutdown(tcp::socket::shutdown_both, ec);
+    }
+
+    const std::string        m_stalled;
+    std::atomic<bool>        m_stopping{false};
+    std::atomic<bool>        m_print_started{false};
+    std::promise<void>       m_stall;
+    boost::asio::io_context  m_ioc;
+    tcp::acceptor            m_acceptor{m_ioc, {boost::asio::ip::make_address("127.0.0.1"), 0}};
+    std::vector<std::thread> m_connections;
+    std::thread              m_thread;
+};
+
+class SendingAgent : public QidiPrinterAgent
+{
+public:
+    explicit SendingAgent(const std::string& base_url) : QidiPrinterAgent("") { device_info.base_url = base_url; }
+
+protected:
+    bool accepts_3mf() const override { return false; }
+};
+
+} // namespace
+
+TEST_CASE("Cancelling a send does not wait for a QIDI printer that stopped answering", "[QidiPrinterAgent]")
+{
+    const std::string stalled = GENERATE(as<std::string>{}, "/printer/objects/query?print_stats", "/printer/gcode/script",
+                                         "/machine/timelapse/settings");
+    CAPTURE(stalled);
+    StallingPrinter printer(stalled);
+    SendingAgent    agent(printer.base_url());
+    agent.fetch_filament_info("", FilamentSyncMode::pull); // Finds the timelapse component
+
+    ScopedTemporaryFile gcode(".gcode");
+    boost::nowide::ofstream(gcode.string()) << "G28\n";
+    PrintParams params{};
+    params.filename    = gcode.string();
+    params.ams_mapping = "[0]";
+
+    std::atomic<bool> cancelled{false};
+    auto              sending = std::async(std::launch::async, [&] {
+        return agent.start_local_print(params, nullptr, [&cancelled] { return cancelled.load(); });
+    });
+    const bool        reached = printer.wait_for_stall();
+    cancelled                 = true;
+    // Well under the requests' 10 s limit
+    const bool returned = sending.wait_for(std::chrono::seconds(4)) == std::future_status::ready;
+
+    CHECK(reached);
+    CHECK(returned);
+    CHECK(sending.get() == BAMBU_NETWORK_ERR_CANCELED);
+    CHECK_FALSE(printer.print_started());
+}
 
 TEST_CASE("A filament mapped to a Box slot turns the Box on and saves that slot in its tool variable", "[QidiPrinterAgent]")
 {

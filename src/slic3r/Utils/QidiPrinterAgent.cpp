@@ -227,7 +227,9 @@ int QidiPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn upd
     nlohmann::json status;
     std::string    error;
     std::string    message;
-    if (!query_printer_status(device_info.base_url, device_info.api_key, status, error, {})) {
+    if (!query_printer_status(device_info.base_url, device_info.api_key, status, error, cancel_fn)) {
+        if (cancel_fn && cancel_fn())
+            return BAMBU_NETWORK_ERR_CANCELED;
         message = (boost::format(_u8L("Failed to read the printer state: %1%")) % error).str();
     } else {
         const std::string state = status.contains("print_stats") && status["print_stats"].is_object() ?
@@ -277,7 +279,7 @@ void QidiPrinterAgent::on_proc_stats(const nlohmann::json& stats)
         m_polar_cooler_enabled = *enabled;
 }
 
-bool QidiPrinterAgent::set_timelapse_enabled(bool enabled, std::string& error) const
+bool QidiPrinterAgent::set_timelapse_enabled(bool enabled, std::string& error, const WasCancelledFn& cancel_fn) const
 {
     bool success = false;
     auto http    = Http::post(join_url(device_info.base_url, std::string("/machine/timelapse/settings?enabled=") + (enabled ? "true" : "false")));
@@ -287,6 +289,7 @@ bool QidiPrinterAgent::set_timelapse_enabled(bool enabled, std::string& error) c
         .set_post_body(std::string("{}"))
         .timeout_connect(5)
         .timeout_max(10)
+        .on_progress([&cancel_fn](Http::Progress, bool& cancel) { cancel = cancel_fn && cancel_fn(); })
         .on_complete([&](std::string, unsigned status) {
             success = status == 200;
             if (!success)
@@ -297,18 +300,21 @@ bool QidiPrinterAgent::set_timelapse_enabled(bool enabled, std::string& error) c
     return success;
 }
 
-bool QidiPrinterAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
+bool QidiPrinterAgent::print_uploaded_file(const PrintParams& params, const std::string& filename, const WasCancelledFn& cancel_fn)
 {
     const std::string script = build_print_script(params, m_leveling_macros, m_polar_cooler);
-    if (!script.empty() && !send_gcode_sync(device_info.dev_id, script)) {
+    if (!script.empty() && !send_gcode_sync(device_info.dev_id, script, cancel_fn)) {
         return false;
     }
 
     std::string error;
-    if (m_timelapse && !set_timelapse_enabled(params.task_record_timelapse, error)) {
+    if (m_timelapse && !set_timelapse_enabled(params.task_record_timelapse, error, cancel_fn)) {
         BOOST_LOG_TRIVIAL(error) << "QidiPrinterAgent::print_uploaded_file: Failed to set timelapse: " << error;
         return false;
     }
+
+    if (cancel_fn && cancel_fn())
+        return false;
 
     // On the X-Max 4 and Q2, Klipper only opens the copy Moonraker's print start makes, so SDCARD_PRINT_FILE can't find the upload
     std::string response;

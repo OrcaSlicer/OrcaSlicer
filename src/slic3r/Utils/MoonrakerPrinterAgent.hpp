@@ -242,7 +242,8 @@ protected:
     // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
     virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
     // Starts the print of a file already uploaded to the gcodes root
-    virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
+    // An override that prepares the printer first must stop, without starting the print, once cancel_fn returns true
+    virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename, const WasCancelledFn& cancel_fn);
     // Whether the printer prints a .gcode.3mf bundle as is (its use_3mf option)
     virtual bool accepts_3mf() const;
     void start_status_stream(const std::string& dev_id, const std::string& base_url, const std::string& api_key);
@@ -268,7 +269,7 @@ protected:
     std::string normalize_base_url(bool use_ssl, const std::string& host, const std::string& port);
     std::string sanitize_filename(const std::string& filename);
     std::string join_url(const std::string& base_url, const std::string& path) const;
-    bool send_gcode_sync(const std::string& dev_id, const std::string& gcode) const;
+    bool send_gcode_sync(const std::string& dev_id, const std::string& gcode, const std::function<bool()>& cancelled = {}) const;
     // Posts the request to /printer/print/start
     bool send_jsonrpc_command(const std::string& base_url, const std::string& api_key,
                               const nlohmann::json& request, std::string& response) const;

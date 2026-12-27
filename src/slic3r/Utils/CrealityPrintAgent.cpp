@@ -433,7 +433,7 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
     return true;
 }
 
-bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
+bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const std::string& filename, const WasCancelledFn& /*cancel_fn*/)
 {
     if (device_info.dev_ip.empty()) {
         BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent::print_uploaded_file: no device IP";
