@@ -1,3 +1,4 @@
+#include <admesh/stl.h>
 #include <catch2/catch_all.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -255,6 +256,26 @@ static TriangleSelector::TriangleSplittingData brush_paint(const TriangleMesh &m
         selector.select_patch(facet, std::move(cursor), EnforcerBlockerType(1 + i % int(EnforcerBlockerType::ExtruderMax)), Transform3d::Identity(), true);
     }
     return selector.serialize();
+}
+
+TEST_CASE("Batched paint extraction preserves strict facet order for each requested state", "[TriangleSelector]")
+{
+    const TriangleMesh mesh = make_sphere(20., 2 * PI / 48);
+    TriangleSelector selector(mesh);
+    selector.deserialize(brush_paint(mesh, 64), false);
+
+    // Include unpainted facets. A shorter palette must safely ignore higher paint states.
+    const size_t count = GENERATE(1, 5, int(EnforcerBlockerType::ExtruderMax) + 1);
+    std::vector<stl_vertex> vertices;
+    std::vector<std::vector<stl_triangle_vertex_indices>> by_state(count);
+    selector.get_facets_strict_by_state(vertices, by_state);
+
+    for (size_t i = 0; i < count; ++i) {
+        CAPTURE(count, i);
+        const auto expected = selector.get_facets_strict(EnforcerBlockerType(i));
+        REQUIRE(vertices == expected.vertices);
+        REQUIRE(by_state[i] == expected.indices);
+    }
 }
 
 TEST_CASE("Remapping paint onto an unchanged mesh copies it exactly", "[TriangleSelector]")

@@ -19,9 +19,11 @@
 #include "Utils.hpp"
 #include "PrintConfig.hpp"
 #include "TriangleMeshSlicer.hpp"
+#include "TriangleSelector.hpp"
 #include "Surface.hpp"
 #include "libslic3r.h"
 
+#include <admesh/stl.h>
 #include <numeric>
 #include <cmath>
 #include <cstddef>
@@ -1276,8 +1278,17 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
         for (const ModelVolume *mv : print_object.model_object()->volumes)
             if (mv->is_model_part()) {
                 const Transform3d volume_trafo = object_trafo * mv->get_matrix();
+                indexed_triangle_set painted;
+                std::vector<std::vector<stl_triangle_vertex_indices>> by_state(num_facets_states);
+                {
+                    TriangleSelector selector(mv->mesh());
+                    selector.deserialize(extract_facets_info(*mv).facets_annotation.get_data(), false);
+                    selector.get_facets_strict_by_state(painted.vertices, by_state);
+                }
+                const bool sinking = !zs.empty() && is_volume_sinking(painted, volume_trafo);
                 for (size_t extruder_idx = 0; extruder_idx < num_facets_states; ++extruder_idx) {
-                    const indexed_triangle_set painted = extract_facets_info(*mv).facets_annotation.get_facets_strict(*mv, EnforcerBlockerType(extruder_idx));
+                    throw_on_cancel_callback();
+                    painted.indices = std::move(by_state[extruder_idx]);
 #ifdef MM_SEGMENTATION_DEBUG_TOP_BOTTOM
                     {
                         static int iRun = 0;
@@ -1286,7 +1297,7 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
 #endif // MM_SEGMENTATION_DEBUG_TOP_BOTTOM
                     if (! painted.indices.empty()) {
                         std::vector<Polygons> top, bottom;
-                        if (!zs.empty() && is_volume_sinking(painted, volume_trafo)) {
+                        if (sinking) {
                             std::vector<float> zs_sinking = {0.f};
                             Slic3r::append(zs_sinking, zs);
                             slice_mesh_slabs(painted, zs_sinking, volume_trafo, max_top_layers > 0 ? &top : nullptr, max_bottom_layers > 0 ? &bottom : nullptr, nullptr, throw_on_cancel_callback);
