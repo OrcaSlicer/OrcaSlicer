@@ -1,8 +1,10 @@
-#include <catch2/catch_all.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -13,6 +15,8 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <TopAbs_Orientation.hxx>
+#include <TopAbs_ShapeEnum.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -638,6 +642,7 @@ TEST_CASE("Wall pattern: a second wall of a ring takes a pattern after the first
 }
 
 #include "libslic3r/CAD/CadDocument.hpp"
+#include "libslic3r/CAD/SketchEngine.hpp"
 
 // The feature in a document: it measures the wall at every rebuild, its dimensions follow variables, and it survives
 // a save.
