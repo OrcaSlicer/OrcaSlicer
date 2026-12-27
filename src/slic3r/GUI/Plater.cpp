@@ -6326,8 +6326,8 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
             int  slot_id = std::stoi(tray.first);
             // A four-slot stride overlaps adjacent rack units. Use their reported tray addresses.
             const int index = ams.second->GetSidebarTrayId(slot_id);
-            const auto name = ams.second->IsRackAms() ? into_u8(wxGetApp().transition_tridid(index, obj))
-                                                      : get_ams_name(ams_id, slot_id);
+            const auto name = ams.second->IsRackConnected() ? into_u8(wxGetApp().transition_tridid(index, obj))
+                                                            : get_ams_name(ams_id, slot_id);
             filament_ams_list.emplace(extruder + index, build_tray_config(*tray.second, name, ams.first, tray.first));
         }
     }
