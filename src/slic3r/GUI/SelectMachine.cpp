@@ -3433,11 +3433,19 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
     wxString error_messgae;
     const bool can_timelapse = obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae);
 
+    // Orca: a filament of this print that the printer can't calibrate automatically (the filament blacklist's
+    // calib_mode "auto_pa" prohibitions, e.g. TPU on the H3C) locks Flow Dynamics Calibration Off.
+    const wxString flow_cali_lock = get_auto_flow_cali_prohibition(obj);
+
     for (auto item : m_checkbox_list) {
         PrintOption       *opt = item.second;
         // ORCA set the forced value only. Setting the saved value first, then "off", repainted it on every timer tick
         if (item.first == "timelapse" && !can_timelapse) {
             opt->setValue("off");
+            continue;
+        }
+        if (item.first == "flow_cali" && !flow_cali_lock.empty()) {
+            if (opt->getValue() != "off") opt->setValue("off");
             continue;
         }
         const std::string &val = config->get(obj->printer_type, item.first);
@@ -3449,6 +3457,21 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
             opt->setValue("on");
         }
     }
+
+    PrintOption* flow_cali  = m_checkbox_list["flow_cali"];
+    const bool   was_locked = m_flow_cali_locked;
+    m_flow_cali_locked      = !flow_cali_lock.empty();
+    if (m_flow_cali_locked) {
+        flow_cali->enable(false);
+        flow_cali->update_tooltip(flow_cali_lock);
+    } else if (was_locked) {
+        // the saved choice was loaded above; give back the tooltip update_option_opts set
+        flow_cali->enable(true);
+        flow_cali->update_tooltip(flow_cali->contain_opt("auto") ?
+                                      _L("This process determines the dynamic flow values to improve overall print quality.\n*Automatic mode: Skip if the filament was calibrated recently.") :
+                                      _L("This process determines the dynamic flow values to improve overall print quality."));
+    }
+    if (was_locked != m_flow_cali_locked) { on_flow_cali_option_changed(); }
 
     if (can_timelapse) {
         m_checkbox_list["timelapse"]->enable(true);
@@ -3473,6 +3496,7 @@ void SelectMachineDialog::save_option_vals(MachineObject *obj) {
     if (!config) return;
     if (!obj) return;
     for (auto item : m_checkbox_list) {
+        if (item.first == "flow_cali" && m_flow_cali_locked) { continue; } // Orca: keep the user's own choice for later
         config->set(obj->printer_type, item.first, item.second->getValue());
     }
 }
@@ -5787,6 +5811,21 @@ bool SelectMachineDialog::can_support_pa_auto_cali()
         return iter == m_filaments.end();
     }
     return true;
+}
+
+wxString SelectMachineDialog::get_auto_flow_cali_prohibition(MachineObject* obj) const
+{
+    if (!obj || !obj->is_support_pa_calibration) { return wxString(); }
+
+    for (const FilamentInfo& fila : m_filaments) {
+        std::string fila_name;
+        if (wxGetApp().preset_bundle) {
+            if (auto info = wxGetApp().preset_bundle->get_filament_by_filament_id(fila.filament_id)) { fila_name = info->filament_name; }
+        }
+        const wxString reason = DevFilaBlacklist::GetAutoFlowCaliProhibition(obj->printer_type, boost::to_upper_copy(fila.type), fila_name, fila.brand);
+        if (!reason.empty()) { return reason; }
+    }
+    return wxString();
 }
 
 void SelectMachineDialog::reset_ams_material()

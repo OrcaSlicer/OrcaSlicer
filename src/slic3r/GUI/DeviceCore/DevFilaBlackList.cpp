@@ -136,6 +136,8 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
             // check model id
             if (!model_ids.empty() && std::find(model_ids.begin(), model_ids.end(), check_info.model_id) == model_ids.end()) { continue; }
 
+            if (check_info.calib_mode_rules_only && calib_mode.empty()) { continue; }
+
             // A rule keyed on nozzle_flows/nozzle_diameters only matches when check_info carries real
             // per-nozzle context (threaded by the print-send consumer). Consumers that leave
             // nozzle_flow/nozzle_diameter unset (AMS edit, calibration, and the no-nozzle-context
@@ -428,6 +430,35 @@ DevFilaBlacklist::CheckResult DevFilaBlacklist::check_filaments_in_blacklist(con
     }
 
     return result;
+}
+
+wxString DevFilaBlacklist::GetAutoFlowCaliProhibition(const std::string& model_id,
+                                                      const std::string& fila_type,
+                                                      const std::string& fila_name,
+                                                      const std::string& fila_vendor)
+{
+    // As in check_filaments_in_blacklist: with "skip AMS blacklist check" on, a prohibition is only a warning
+    const auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp); // null in a test that runs without Orca's app
+    if (app && app->app_config && app->app_config->get("skip_ams_blacklist_check") == "true") { return wxString(); }
+
+    CheckFilamentInfo info;
+    info.model_id              = model_id;
+    info.fila_type             = fila_type;
+    info.fila_name             = fila_name.empty() ? fila_type : fila_name; // a name keeps the AMS lookup out of it
+    info.fila_vendor           = fila_vendor;
+    info.calib_mode            = "auto_pa";
+    info.calib_mode_rules_only = true;
+    info.ams_id                = -1; // not about a slot: the rules checked here name none
+    info.slot_id               = -1;
+
+    // check_filaments directly: check_filaments_in_blacklist returns nothing without a slot, and its preset check
+    // is about the slot's filament
+    CheckResult result;
+    check_filaments(info, result);
+    for (const auto& item : result.get_items_by_action("prohibition")) {
+        if (!item.info_msg.empty()) { return item.info_msg; }
+    }
+    return wxString();
 }
 
 }
