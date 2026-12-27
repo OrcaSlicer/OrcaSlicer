@@ -2159,11 +2159,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
     std::string WipeTowerIntegration::prime(GCode &gcodegen)
     {
         std::string gcode;
-        if (gcodegen.purge_tower().primes_every_extruder()) {
-            for (const WipeTower::ToolChangeResult &tcr : m_priming) {
-                if (!tcr.extrusions.empty())
-                    gcode += append_tcr2(gcodegen, tcr, tcr.new_tool);
-            }
+        for (const WipeTower::ToolChangeResult &tcr : m_priming) {
+            if (!tcr.extrusions.empty())
+                gcode += append_tcr2(gcodegen, tcr, tcr.new_tool);
         }
         return gcode;
     }
@@ -2787,12 +2785,7 @@ WipeTowerType GCode::wipe_tower_type()
     return WipeTowerType::Type2;
 }
 
-const PurgeTower &GCode::purge_tower()
-{
-    if (m_curr_print)
-        return m_curr_print->purge_tower();
-    return Slic3r::purge_tower(WipeTowerType::Type2);
-}
+const PurgeTower &GCode::purge_tower() { return Slic3r::purge_tower(wipe_tower_type()); }
 
 // Numbers the object instances and the connected bodies of the instances of several, for the processor to find those an
 // extrusion lies in.

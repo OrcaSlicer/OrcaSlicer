@@ -9,7 +9,6 @@ struct FakeWipeTower;
 struct WipeTowerData;
 
 // What differs between the two purge tower designs for the code that plans, places and prints one.
-// The defaults answer for a Type 1 tower.
 class PurgeTower
 {
 public:
@@ -21,13 +20,13 @@ public:
     // Whether the tool ordering counts a priming extrusion for every filament at the start of the print.
     virtual bool primes_every_extruder() const = 0;
     // Whether the priming towers are printed before the first layer.
-    virtual bool primes_at_print_start(const PrintConfig &config) const;
+    virtual bool primes_at_print_start(const PrintConfig &config) const = 0;
     // Whether the print ends with the last filament unloaded over the tower.
-    virtual bool has_final_purge() const;
+    virtual bool has_final_purge() const = 0;
     // Whether the tower's rib offset is applied before the tower is rotated.
-    virtual bool offsets_ribs_before_rotating() const;
+    virtual bool offsets_ribs_before_rotating() const = 0;
     // Whether the tower prints a stabilization cone with a cone wall.
-    virtual bool supports_cone_wall() const;
+    virtual bool supports_cone_wall() const = 0;
 };
 
 const PurgeTower &purge_tower(WipeTowerType type);

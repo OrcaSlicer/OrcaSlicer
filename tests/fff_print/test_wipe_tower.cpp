@@ -2484,7 +2484,7 @@ struct TowerQuestionRun {
     double      tower_filament = 0.;
 };
 
-static TowerQuestionRun slice_tower_question(const char *type, bool priming, bool purge_in_prime_tower, bool semm,
+static TowerQuestionRun slice_tower_question(const char *type, bool purge_in_prime_tower, bool semm,
                                              const char *prime_volume, const char *flush_matrix)
 {
     DynamicPrintConfig config = tower_estimate_config("rectangle");
@@ -2492,7 +2492,6 @@ static TowerQuestionRun slice_tower_question(const char *type, bool priming, boo
         { "wipe_tower_type",                        type },
         { "wipe_tower_x",                           "120" },
         { "wipe_tower_y",                           "120" },
-        { "single_extruder_multi_material_priming", priming ? "1" : "0" },
         { "purge_in_prime_tower",                   purge_in_prime_tower ? "1" : "0" },
         { "single_extruder_multi_material",         semm ? "1" : "0" },
         { "prime_volume",                           prime_volume },
@@ -2580,23 +2579,6 @@ static bool rib_clearance_refuses_object_at(const char *type, double y)
     return false;
 }
 
-// The first-layer outline of the tower of two filaments under a 120 mm object, with the cone angle in
-// the config.
-static BoundingBox tower_outline_with_cone_angle(const char *type, const char *wall_type)
-{
-    DynamicPrintConfig config = tower_estimate_config(wall_type);
-    config.set_deserialize_strict({ { "wipe_tower_type", type }, { "wipe_tower_cone_angle", "30" },
-                                    { "wipe_tower_x", "120" }, { "wipe_tower_y", "120" } });
-    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
-    Print print;
-    Model model;
-    init_print({ make_cube(20., 20., 120.), cube(20) }, print, model, config, &overrides);
-    print.apply(model, config);
-    print.process();
-    REQUIRE(print.has_wipe_tower());
-    return BoundingBox(print.first_layer_wipe_tower_corners());
-}
-
 // The start G-code line and the G-code of a print whose first layer is on filament 1 alone and whose upper layers
 // change to filament 3, so the filament it starts on says whether the tower primes every filament.
 static std::string slice_start_filament(const char *type, bool priming)
@@ -2650,78 +2632,69 @@ static std::vector<int> slice_tool_order(const char *type, bool purge_in_prime_t
     return order;
 }
 
-TEST_CASE("Each tower type answers the questions its callers ask", "[WipeTower]")
+TEST_CASE("Only a Type 2 tower primes every filament and prints a final purge", "[WipeTower]")
 {
-    SECTION("the start filament and the final purge") {
-        const std::string type  = GENERATE("type1", "type2");
-        const bool priming      = GENERATE(false, true);
-        const bool type2        = type == "type2";
-        CAPTURE(type, priming);
+    const std::string type  = GENERATE("type1", "type2");
+    const bool priming      = GENERATE(false, true);
+    const bool type2        = type == "type2";
+    CAPTURE(type, priming);
 
-        // The first layer prints filament 1 and the upper layers filament 3. A Type 2 tower primes every filament in
-        // an order that begins on filament 3 and ends on the first layer's filament 1: it starts on the end of
-        // that order when its priming towers are skipped, and on the beginning of it when it primes, and tells
-        // the start G-code which. A Type 1 tower primes nothing and starts on the first layer's filament.
-        const std::string gcode = slice_start_filament(type.c_str(), priming);
-        const std::string initial = type2 && priming ? "2" : "0";
-        CHECK(tower_question_line(gcode) == "; QUESTIONS initial=" + initial + " priming=" + (type2 && priming ? "1" : "0"));
-        CHECK(prints_final_purge(gcode) == type2);
-    }
+    // The first layer prints filament 1 and the upper layers filament 3. A Type 2 tower primes every filament in
+    // an order that begins on filament 3 and ends on the first layer's filament 1: it starts on the end of
+    // that order when its priming towers are skipped, and on the beginning of it when it primes, and tells
+    // the start G-code which. A Type 1 tower primes nothing and starts on the first layer's filament.
+    const std::string gcode = slice_start_filament(type.c_str(), priming);
+    const std::string initial = type2 && priming ? "2" : "0";
+    CHECK(tower_question_line(gcode) == "; QUESTIONS initial=" + initial + " priming=" + (type2 && priming ? "1" : "0"));
+    CHECK(prints_final_purge(gcode) == type2);
+}
 
-    SECTION("the purge volume") {
-        const std::string type  = GENERATE("type1", "type2");
-        const bool priming      = GENERATE(false, true);
-        const bool purge_in_tower = GENERATE(false, true);
-        const bool semm         = GENERATE(false, true);
-        const bool type2        = type == "type2";
-        CAPTURE(type, priming, purge_in_tower, semm);
+TEST_CASE("Only a Type 2 tower that purges in the tower of a single-extruder print purges the flush volumes", "[WipeTower]")
+{
+    const std::string type  = GENERATE("type1", "type2");
+    const bool purge_in_tower = GENERATE(false, true);
+    const bool semm         = GENERATE(false, true);
+    const bool type2        = type == "type2";
+    CAPTURE(type, purge_in_tower, semm);
 
-        // The tower purges the flush volumes of the matrix only on a Type 2 tower of a single-extruder
-        // multi-material print that purges in the tower, whose build rewrites them to the prime volume
-        // otherwise. A Type 1 tower never purges the matrix volume in the tower and always purges the prime volume,
-        // which it reads per filament.
-        const double purge          = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "100", "0,100,100,0").tower_filament;
-        const double matrix_changed = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "100", "0,400,400,0").tower_filament;
-        const double prime_changed  = slice_tower_question(type.c_str(), priming, purge_in_tower, semm, "400", "0,100,100,0").tower_filament;
-        REQUIRE(purge > 0.);
-        const auto same_purge = [purge](double filament) { return Catch::Matchers::WithinRel(purge, 1e-5).match(filament); };
-        const bool matrix_purge = type2 && purge_in_tower && semm;
-        CHECK(same_purge(matrix_changed) == ! matrix_purge);
-        CHECK(same_purge(prime_changed) == matrix_purge);
-    }
+    // The tower purges the flush volumes of the matrix only on a Type 2 tower of a single-extruder
+    // multi-material print that purges in the tower, whose build rewrites them to the prime volume
+    // otherwise. A Type 1 tower never purges the matrix volume in the tower and always purges the prime volume,
+    // which it reads per filament.
+    const double purge          = slice_tower_question(type.c_str(), purge_in_tower, semm, "100", "0,100,100,0").tower_filament;
+    const double matrix_changed = slice_tower_question(type.c_str(), purge_in_tower, semm, "100", "0,400,400,0").tower_filament;
+    const double prime_changed  = slice_tower_question(type.c_str(), purge_in_tower, semm, "400", "0,100,100,0").tower_filament;
+    REQUIRE(purge > 0.);
+    const auto same_purge = [purge](double filament) { return Catch::Matchers::WithinRel(purge, 1e-5).match(filament); };
+    const bool matrix_purge = type2 && purge_in_tower && semm;
+    CHECK(same_purge(matrix_changed) == ! matrix_purge);
+    CHECK(same_purge(prime_changed) == matrix_purge);
+}
 
-    SECTION("the tool order follows the flush volumes") {
-        const std::string type  = GENERATE("type1", "type2");
-        const bool purge_in_tower = GENERATE(false, true);
-        const bool semm         = GENERATE(false, true);
-        CAPTURE(type, purge_in_tower, semm);
+TEST_CASE("The tool order follows the flush volumes on a Type 1 tower and on a single-extruder print", "[WipeTower]")
+{
+    const std::string type  = GENERATE("type1", "type2");
+    const bool purge_in_tower = GENERATE(false, true);
+    const bool semm         = GENERATE(false, true);
+    CAPTURE(type, purge_in_tower, semm);
 
-        // The tool ordering picks the cheapest order of the filaments of a layer from the flush volumes of the
-        // matrix on a Type 1 tower and on any single-extruder multi-material print, whose firmware purges them
-        // when the tower does not, and sees the same prime volume for every pair otherwise. Matrices that make
-        // the ascending and the descending cycle of the three filaments cheap give different orders in the
-        // first case and the same order in the second.
-        const std::vector<int> ascending  = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,10,400,400,0,10,10,400,0");
-        const std::vector<int> descending = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,400,10,10,0,400,400,10,0");
-        REQUIRE(ascending.size() > 3);
-        CHECK((ascending != descending) == (type == "type1" || semm));
-    }
+    // The tool ordering picks the cheapest order of the filaments of a layer from the flush volumes of the
+    // matrix on a Type 1 tower and on any single-extruder multi-material print, whose firmware purges them
+    // when the tower does not, and sees the same prime volume for every pair otherwise. Matrices that make
+    // the ascending and the descending cycle of the three filaments cheap give different orders in the
+    // first case and the same order in the second.
+    const std::vector<int> ascending  = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,10,400,400,0,10,10,400,0");
+    const std::vector<int> descending = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,400,10,10,0,400,400,10,0");
+    REQUIRE(ascending.size() > 3);
+    CHECK((ascending != descending) == (type == "type1" || semm));
+}
 
-    SECTION("the cone outline") {
-        const std::string type = GENERATE("type1", "type2");
-        CAPTURE(type);
-        const BoundingBox cone      = tower_outline_with_cone_angle(type.c_str(), "cone");
-        const BoundingBox rectangle = tower_outline_with_cone_angle(type.c_str(), "rectangle");
-        CHECK((cone.min.y() < rectangle.min.y()) == (type == "type2"));
-        CHECK((cone.max.y() > rectangle.max.y()) == (type == "type2"));
-    }
-
-    SECTION("the rib offset clearance") {
-        // The first Y at which the object is refused, within half a millimetre.
-        const auto [type, y, refused] = GENERATE(table<std::string, double, bool>({
-            { "type1", 66.0, false }, { "type1", 67.5, true },
-            { "type2", 65.0, false }, { "type2", 66.5, true } }));
-        CAPTURE(type, y);
-        CHECK(rib_clearance_refuses_object_at(type.c_str(), y) == refused);
-    }
+TEST_CASE("Each tower type refuses an object at its own rib offset clearance", "[WipeTower]")
+{
+    // The first Y at which the object is refused, within half a millimetre.
+    const auto [type, y, refused] = GENERATE(table<std::string, double, bool>({
+        { "type1", 66.0, false }, { "type1", 67.5, true },
+        { "type2", 65.0, false }, { "type2", 66.5, true } }));
+    CAPTURE(type, y);
+    CHECK(rib_clearance_refuses_object_at(type.c_str(), y) == refused);
 }

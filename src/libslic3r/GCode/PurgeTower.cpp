@@ -21,14 +21,6 @@
 
 namespace Slic3r {
 
-bool PurgeTower::primes_at_print_start(const PrintConfig & /*config*/) const { return false; }
-
-bool PurgeTower::has_final_purge() const { return false; }
-
-bool PurgeTower::offsets_ribs_before_rotating() const { return false; }
-
-bool PurgeTower::supports_cone_wall() const { return false; }
-
 namespace {
 
 class Type1PurgeTower : public PurgeTower
@@ -36,6 +28,10 @@ class Type1PurgeTower : public PurgeTower
 public:
     void build(const Print &print, WipeTowerData &data, FakeWipeTower &fake) const override;
     bool primes_every_extruder() const override { return false; }
+    bool primes_at_print_start(const PrintConfig & /*config*/) const override { return false; }
+    bool has_final_purge() const override { return false; }
+    bool offsets_ribs_before_rotating() const override { return false; }
+    bool supports_cone_wall() const override { return false; }
 };
 
 class Type2PurgeTower : public PurgeTower
