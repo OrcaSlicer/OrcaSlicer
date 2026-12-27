@@ -1,7 +1,7 @@
 // Presentation ported from FullSpectrum main (cc152a84dde):
 // MixedFilamentBatchDialog, MFDBatchRecommendedAccordion and FilamentCardMixed.
 #include "MixedFilamentManageWidgets.hpp"
-#include <wx/memory.h>
+#include <wx/dc.h>
 #include "GUI_App.hpp"
 #include "MFDTheme.hpp"
 #include "MixedFilamentBadge.hpp"
