@@ -175,6 +175,11 @@ DevFirmwareVersionInfo DevNozzle::GetFirmwareInfo() const
     return DevFirmwareVersionInfo();
 }
 
+std::string DevNozzle::GetSerialNumber() const
+{
+    return m_sn.empty() ? GetFirmwareInfo().sn : m_sn;
+}
+
 // ---- DevNozzle: location ----------------------------------------------------------------------------
 
 int DevNozzle::GetLogicExtruderId() const
@@ -670,6 +675,9 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_current_temp = DevUtil::get_flag_bits(temp, 0, 16);
                 nozzle_obj.m_target_temp  = DevUtil::get_flag_bits(temp, 16, 16);
             }
+            if (njon.contains("sn") && njon["sn"].is_string()) {
+                nozzle_obj.m_sn = njon["sn"].get<std::string>();
+            }
             if (njon.contains("c_t") && njon["c_t"].is_number_integer()) {
                 nozzle_obj.m_nozzle_switch_count = njon["c_t"].get<int>();
             }
@@ -710,6 +718,15 @@ std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
         if (nozzle.GetAddrId().has_value() && nozzle.GetAddrId().value() == addr_id) { return nozzle; }
     }
     return std::nullopt;
+}
+
+DevNozzle DevNozzleSystem::GetNozzleByIdCode(int id_code) const
+{
+    if (id_code >= RACK_NOZZLE_POS_BASE && m_nozzle_rack->IsDirectConnectedRack()) {
+        // a hotend the toolhead picked up keeps its address but leaves the rack map
+        return GetNozzleByAddrId(id_code - RACK_NOZZLE_POS_BASE).value_or(DevNozzle());
+    }
+    return GetNozzleByPosId(id_code);
 }
 
 std::optional<int> DevNozzleSystem::GetMountedNozzleAddrId(int ext_id) const
