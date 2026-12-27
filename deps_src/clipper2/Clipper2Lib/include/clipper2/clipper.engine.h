@@ -139,16 +139,18 @@ namespace Clipper2Lib {
 	//displays, which is the orientation used in Clipper's development.
 	///////////////////////////////////////////////////////////////////
 
-	//Every scanbeam walks the whole AEL, so ClipperBase starts each Active on a
-	//64-byte boundary. On 64-bit builds next_in_ael and the inputs to TopX fit
-	//in the first 64 bytes, and next_at_top follows them.
+	//Many scanbeams walk the whole AEL, and the others walk parts of it, so ClipperBase starts each
+	//Active on a 64-byte boundary. On 64-bit builds next_in_ael and the inputs to TopX fit in the first
+	//64 bytes, and next_at_top follows them.
 	struct Active {
 		//AEL: 'active edge list' (Vatti's AET - active edge table)
 		//     a linked list of all edges (from left to right) that are present
 		//     (or 'active') within the current scanbeam (a horizontal 'beam' that
 		//     sweeps from bottom to top over the paths in the clipping operation).
 		Active* next_in_ael = nullptr;
-		int64_t curr_x = 0;		//current (updated at every new scanline)
+		//current (updated at every new scanline). Orca: tracked meetings. While ClipperBase tracks them,
+		//only for horizontals and near a crossing: read it through ClipperBase::CurrX() then.
+		int64_t curr_x = 0;
 		double dx = 0.0;
 		Point64 bot;
 		Point64 top;
@@ -165,6 +167,22 @@ namespace Clipper2Lib {
 		OutRec* outrec = nullptr;
 		Vertex* vertex_top = nullptr;
 		LocalMinima* local_min = nullptr;  // the bottom of an edge 'bound' (also Vatti)
+		// Orca: tracked meetings. While ClipperBase tracks them: the next scanline at which this edge
+		// and the next one in the AEL may be found out of order,
+		int64_t meet_y = (std::numeric_limits<int64_t>::min)();
+		// whether that scanline is to be worked out, being in changed_edges_,
+		bool is_changed = false;
+		// whether the two are out of order at the scanline reached, being in crossed_edges_,
+		bool is_crossed = false;
+		// and whether the edge lies in the part of the AEL around a crossing that is sorted.
+		bool is_near = false;
+	};
+
+	// Orca: tracked meetings. An edge and a scanline that concerns it.
+	struct EdgeEvent {
+		int64_t y;
+		Active* edge;
+		bool operator<(const EdgeEvent& other) const { return y < other.y; }
 	};
 
 	struct LocalMinima {
@@ -197,6 +215,25 @@ namespace Clipper2Lib {
 		OutPt* op2 = nullptr;
 		HorzJoin() {}
 		explicit HorzJoin(OutPt* ltr, OutPt* rtl) : op1(ltr), op2(rtl) { }
+	};
+
+	// Orca: edge runs. Some edges in a row of an input path or an output ring, from node to node,
+	// starting at first.
+	template <typename Node>
+	struct EdgeRun {
+		const Node* first;
+		size_t count;
+		Rect64 bounds;
+		PathType polytype;  // of an input path
+	};
+
+	// Orca: edge runs. Where those of an output ring lie in a list, and what's known about its points.
+	struct RingRuns {
+		Rect64 bounds = InvalidRect64;
+		size_t first = 0;
+		size_t count = 0;
+		bool is_known = false;
+		bool is_in_range = true;
 	};
 
 	// a y range of input that the sweep crosses without the active edge list emptying
@@ -330,8 +367,33 @@ namespace Clipper2Lib {
 		Active* free_actives_ = nullptr;
 		LocalMinimaList minima_list_;		//Actives point into this, so it mustn't grow during Execute
 		LocalMinimaList::iterator current_locmin_iter_;
+		// Orca: scanline list. The y of the local minima at current_locmin_iter_, if there is one.
+		bool has_locmin_ = false;
+		int64_t locmin_y_ = 0;
 		std::vector<Vertex*> vertex_lists_;
-		std::priority_queue<int64_t> scanline_list_;
+		// Orca: scanline list. The scanlines at the tops of the active edges, the next one last, but for
+		// those still to be merged in.
+		std::vector<int64_t> scanline_list_;
+		std::vector<int64_t> new_scanlines_;
+		// Orca: tracked meetings. With many active edges the sweep walks them all only where that is cheaper
+		// (see DoIntersections). Otherwise it keeps for each pair of neighbours the next scanline at which they
+		// may be out of order, and works out positions where they are read (see CurrX). The solution is the
+		// same, point by point.
+		bool is_tracking_ = false;
+		size_t active_count_ = 0;
+		int64_t scan_y_ = 0;  // the scanline at which CurrX() gives positions
+		// what tracking cost of late, less what it saved, in walks of one edge, and no less than 0
+		int64_t tracking_loss_ = 0;
+		// how many edges more to walk before tracking again, and for how many scanbeams to walk the next time
+		int64_t edges_to_walk_ = 0;
+		int64_t beams_to_walk_ = 0;
+		// the tops of the active edges, in place of scanline_list_
+		std::priority_queue<EdgeEvent> edge_tops_;
+		// the edges ending at the scanline popped last, in no order until SortEndingEdges
+		std::vector<Active*> ending_edges_;
+		std::priority_queue<EdgeEvent> meetings_;
+		std::vector<Active*> changed_edges_;
+		std::vector<Active*> crossed_edges_;
 		IntersectNodeList intersect_nodes_;
 		//AEL positions [lo, hi), starting at edge 'first', whose curr_x order is broken. Edges outside
 		//every window are already in place.
@@ -344,14 +406,40 @@ namespace Clipper2Lib {
         HorzSegmentList horz_seg_list_;
 		std::vector<HorzJoin> horz_join_list_;
 		void Reset();
-		inline void InsertScanline(int64_t y);
-		inline bool PeekLocMinY(int64_t &y) const;
+		inline void InsertScanline(Active& e);
+		inline int64_t CurrX(const Active& e) const;  // Orca: tracked meetings
+		inline bool IsValidAelOrder(const Active& resident, const Active& newcomer) const;
+		inline void InsertRightEdge(Active& e, Active& e2);
+		// Orca: tracked meetings and scanline list, down to SetLocalMinima()
+		inline void MarkChanged(Active* e);
+		void AddChangedEdge(Active& e);
+		void InsertEdgeTop(Active& e);
+		int64_t TrackedX(const Active& e) const;
+		void MergeNewScanlines();
+		bool PopEdgeTops(int64_t& y);
+		void SetMeeting(Active& e, int64_t y);
+		void StartTracking(int64_t top_y);
+		void StopTracking();
+		void ResetTracking();
+		bool FindCrossedEdges(int64_t top_y);
+		bool BuildNearIntersectList(int64_t top_y);
+		void SortEndingEdges(int64_t y);
+		inline void SetLocalMinima(LocalMinimaList::iterator iter);
 		// A y that comes from a local minima isn't consumed here. It stays pending
 		// until PopLocalMinima, so InsertLocalMinimaIntoAEL must run before the next pop.
 		inline bool PopScanline(int64_t &y);
 		inline bool PopLocalMinima(int64_t y, LocalMinima*& local_minima);
 		void DisposeAllOutRecs();
 		void DisposeVerticesAndLocalMinima();
+		// Orca: set by IsTwistARegion on its first use, since it asks again and again about the few edges
+		// near one loop or another. A ring's entry in ring_runs_, by OutRec::idx, lasts until
+		// CleanCollinear changes the ring.
+		std::vector<EdgeRun<Vertex>> input_runs_;
+		std::vector<EdgeRun<OutPt>> output_runs_;
+		std::vector<RingRuns> ring_runs_;
+		bool is_input_in_range_ = true;
+		void FindInputRuns();
+		const RingRuns& GetRingRuns(const OutRec* ring);
 		inline Active* NewActive();
 		inline OutPt* NewOutPt(const Point64& pt, OutRec* outrec);
 		inline OutPt* DuplicateOp(OutPt* op, bool insert_after);
@@ -389,7 +477,7 @@ namespace Clipper2Lib {
 		Active *DoMaxima(Active &e);
 		void JoinOutrecPaths(Active &e1, Active &e2);
 		void FixSelfIntersects(OutRec* outrec);
-		bool IsTwistARegion(OutRec* twist, OutRec** waits_for = nullptr) const;
+		bool IsTwistARegion(OutRec* twist, OutRec** waits_for = nullptr);
 		void DoSplitOp(OutRec* outRec, OutPt* splitOp);
 
 		inline void AddTrialHorzJoin(OutPt* op);

@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <optional>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_approx.hpp>
@@ -802,6 +803,85 @@ TEST_CASE("Rounding leaves no clockwise sliver beside a boolean result", "[Clipp
     CHECK(result.front().contour.is_counter_clockwise());
     CHECK(result.front().holes.empty());
     CHECK_THAT(area(result), Catch::Matchers::WithinRel(area(diff(subject, clip)), 1e-9));
+}
+
+TEST_CASE("Copies of a figure clip as the figure does alone", "[ClipperUtils]") {
+    // Where a scanline crosses 32 edges or more, Clipper2 looks for crossings only where neighbours may cross, or
+    // goes over all the edges where there are too many of these. Either way it finds the same as in a figure alone,
+    // which has few edges. The copies lie apart along the scanlines, a few of them or many: with three, the edges
+    // become few again while each copy still has some that end at different heights. Many rows of copies let
+    // Clipper2 change between the two ways. The figures are large enough that no two crossings round to one point:
+    // Clipper2 orders those by their places among all the edges, so that copies would differ.
+    std::mt19937 rng(1);
+    // The heights of the vertices are multiples of step.
+    const auto   figure = [&rng](size_t count, size_t vertices, unsigned step) {
+        Polygons polygons(count);
+        for (Polygon &polygon : polygons)
+            for (size_t i = 0; i < vertices; ++ i) {
+                const coord_t x = coord_t(rng() % 3000);
+                polygon.points.emplace_back(x, coord_t(rng() % (3000 / step) * step));
+            }
+        return polygons;
+    };
+    const size_t  columns = GENERATE(3, 7, 40, 10);
+    const size_t  rows    = columns == 10 ? 80 : 1;
+    const size_t  figures = rows == 1 ? 200 : 10;
+    const coord_t apart   = 10000;
+    const auto    copies_of = [&](const Polygons &polygons) {
+        Polygons out;
+        for (size_t copy = 0; copy < columns * rows; ++ copy)
+            for (Polygon polygon : polygons) {
+                polygon.translate(Point(coord_t(copy % columns) * apart, coord_t(copy / columns) * apart));
+                out.push_back(std::move(polygon));
+            }
+        return out;
+    };
+    const auto    sorted = [](Polygons polygons) {
+        polygons = start_at_min(std::move(polygons));
+        std::sort(polygons.begin(), polygons.end(),
+            [](const Polygon &a, const Polygon &b) { return a.points < b.points; });
+        return polygons;
+    };
+    const auto    operation = GENERATE(0, 1, 2, 3, 4);
+    const auto    clip = [operation](const Polygons &a, const Polygons &b) {
+        switch (operation) {
+        case 0: return diff(a, b);
+        case 1: return intersection(a, b);
+        case 2: return union_(a, b);
+        case 3: return to_polygons(diff_ex(a, b));
+        default: break;
+        }
+        // The first polygons as open lines, and the pieces of them as polygons again.
+        Polylines lines;
+        for (const Polygon &polygon : a) lines.emplace_back(polygon.points);
+        Polygons out;
+        for (Polyline &piece : intersection_pl(lines, b)) out.emplace_back(std::move(piece.points));
+        return out;
+    };
+    CAPTURE(columns, rows, operation);
+    size_t pieces = 0;
+    for (size_t k = 0; k < figures; ++ k) {
+        // Every other figure has several vertices at a height, and edges lying along a scanline.
+        const unsigned step = k % 2 == 0 ? 1 : 500;
+        const Polygons subject = figure(2, 6, step), other = figure(1, 6, step);
+        const Polygons alone = clip(subject, other);
+        pieces += alone.size();
+        CAPTURE(k);
+        REQUIRE(sorted(clip(copies_of(subject), copies_of(other))) == sorted(copies_of(alone)));
+    }
+    CHECK(pieces > figures / 2);
+}
+
+TEST_CASE("A union keeps a gap whose narrow neck rounds shut", "[ClipperUtils]") {
+    // The neck of the gap is narrower than a unit and twists as it is rounded, which leaves the gap as a loop of
+    // its own. Whether it is a gap is told by the winding of all the edges beside it, those of the first polygon
+    // far to the right too.
+    const Polygons polygons{
+        Polygon({ { 755, 536 }, { 718, 441 }, { 343, 936 }, { 101, 686 }, { 138, 781 }, { 103, 526 } }),
+        Polygon({ { 161, 664 }, { 136, 791 }, { 131, 661 }, { 136, 851 } }) };
+    const Polygons result = union_(polygons);
+    CHECK(std::count_if(result.begin(), result.end(),
+        [](const Polygon &ring) { return ring.is_clockwise() && ring.contains(Point(136, 782)); }) == 1);
 }
 
 static ExPolygon circle(const Vec2d &centre, double radius)
