@@ -4685,6 +4685,83 @@ TEST_CASE("Organic bodies merged going up keep the sharp corners the walls of th
     }
 }
 
+TEST_CASE("Organic hollow bodies limited in growing and shrinking side by side come out as limited one after another", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rect = [](double x0, double y0, double x1, double y1) {
+        return Polygon({ Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1),
+            Point::new_scale(x0, y1) });
+    };
+    // Two trunks merging on layer 10 into a body kept whole down over them; two more leaning apart going down faster
+    // than the body over them narrows, so that what is kept of it ends in the air between them and is dropped; a body
+    // widening on layer 5 and narrowing on layer 13, both by more than a step, and one narrow on layer 2 alone. Over
+    // the top of a model 3 layers high the support may not rest on, with islands there: one up to layer 6, which is
+    // dropped, and one up to a roof over layer 7, which is kept, so that the layers from it up are limited in growth
+    // once more, as they were before anything narrowed them.
+    const bool    islands    = GENERATE(false, true);
+    // What the branch angle moves a wall by, less than half a line or more.
+    const double  move_mm    = GENERATE(0.05, 0.15);
+    CAPTURE(islands, move_mm);
+    const size_t  num_layers = 18;
+    const coord_t width      = scaled<coord_t>(0.22);
+    const coord_t move       = scaled<coord_t>(move_mm);
+    const coord_t step       = scaled<coord_t>(0.08);
+    std::vector<Polygons> roofs(num_layers + 1), model(num_layers + 1);
+    for (size_t i = 0; i < 3; ++ i)
+        model[i] = { rect(20., 0., 24., 3.) };
+    roofs[8] = { rect(22.5, 0.5, 23.5, 1.5) };
+    const auto limited = [&](const std::function<void(SupportGeneratorLayersPtr &)> &limit) {
+        std::vector<SupportGeneratorLayer> storage(num_layers);
+        SupportGeneratorLayersPtr          bodies(num_layers + 1, nullptr);
+        for (size_t i = 0; i < num_layers; ++ i) {
+            SupportGeneratorLayer &layer = storage[i];
+            layer.bottom_z = 0.02 * double(i);
+            layer.print_z  = layer.bottom_z + 0.02;
+            layer.height   = 0.02;
+            layer.polygons = i < 10 ? Polygons{ rect(0., 0., 2., 2.), rect(3., 0., 5., 2.) } :
+                Polygons{ rect(0., 0., 5., 2.) };
+            const double apart = i < 10 ? 0.3 * double(10 - i) : 0.;
+            append(layer.polygons, i < 10 ? Polygons{ rect(- apart, 5., 2. - apart, 7.),
+                rect(3. + apart, 5., 5. + apart, 7.) } : Polygons{ rect(0., 5., 5., 7.) });
+            layer.polygons.push_back(i < 5 || i >= 13 ? rect(10., 0., 12., 2.) : rect(10., 0., 14., 2.));
+            layer.polygons.push_back(i == 2 ? rect(30., 0., 31., 2.) : rect(30., 0., 32., 2.));
+            if (islands && i >= 3 && i <= 6)
+                layer.polygons.push_back(rect(20.5, 0.5, 21.5, 1.5));
+            if (islands && i >= 3 && i <= 7)
+                layer.polygons.push_back(rect(22.5, 0.5, 23.5, 1.5));
+            bodies[i] = &layer;
+        }
+        limit(bodies);
+        std::vector<Polygons> out;
+        for (SupportGeneratorLayer &layer : storage)
+            out.push_back(std::move(layer.polygons));
+        return out;
+    };
+    // One after another, without the one of them named by skipped.
+    const auto in_turn = [&](const size_t skipped) {
+        return limited([&](SupportGeneratorLayersPtr &bodies) {
+            if (skipped != 1)
+                organic_keep_merged_bodies_whole(bodies, model, std::min(move, width / 2), width, 0);
+            if (skipped != 2)
+                organic_limit_body_growth(bodies, roofs, model, false, width, move);
+            if (skipped != 3)
+                organic_limit_body_shrink(bodies, roofs, model, step, width);
+        });
+    };
+    const std::vector<Polygons> side_by_side = limited([&](SupportGeneratorLayersPtr &bodies) {
+        organic_limit_hollow_bodies(bodies, roofs, model, false, width, move, step, 0);
+    });
+    CHECK(side_by_side == in_turn(0));
+    // Each of them tells here.
+    for (const size_t skipped : { 1, 2, 3 }) {
+        CAPTURE(skipped);
+        CHECK(side_by_side != in_turn(skipped));
+    }
+    CHECK_FALSE(contains(side_by_side[5], Point::new_scale(21., 1.)));
+    CHECK(contains(side_by_side[5], Point::new_scale(23., 1.)) == islands);
+}
+
 TEST_CASE("Organic passes over the bodies stop at the next layer when the slicing is cancelled",
     "[TreeSupport][Regression]")
 {
@@ -4719,6 +4796,9 @@ TEST_CASE("Organic passes over the bodies stop at the next layer when the slicin
         { "limit body shrink", num_layers,
             [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
                 organic_limit_body_shrink(bodies, none, none, width / 2, width, cancel); } },
+        { "limit hollow bodies", 3 * num_layers,
+            [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
+                organic_limit_hollow_bodies(bodies, none, none, false, width, move, width / 2, 0, {}, cancel); } },
         // It goes over all the layers at once, then down from a top wider than the layer below it, and up again over
         // the layers it adds to, all but that.
         { "reach tops", 3 * num_layers - 1,

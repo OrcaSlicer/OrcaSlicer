@@ -41,6 +41,7 @@
 #include <tbb/parallel_for_each.h>
 #include <tbb/parallel_invoke.h>
 #include <tbb/partitioner.h>
+#include <tbb/task_arena.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1010,6 +1011,18 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         return intersection_pl(Polylines{ axis },
             organic_outlines_into_box(area, get_extents(axis).inflated(SCALED_EPSILON)));
     };
+    // The beads along the axes, each found on its own, united.
+    using Loads         = std::vector<Load>;
+    const auto beads_of = [](const Loads &axes) {
+        std::vector<Polygons> beads(axes.size());
+        tbb::parallel_for(size_t(0), axes.size(), [&](const size_t i) {
+            beads[i] = organic_bead(axes[i].axis, axes[i].width);
+        });
+        Polygons all;
+        for (Polygons &bead : beads)
+            polygons_append(all, std::move(bead));
+        return union_(all);
+    };
     // Leaves out the loads of a plane that lie beside its interfaces, and finds what of the others hangs.
     const auto prepare = [&](Plane &plane) -> LoadCheck {
         // Only the loads over the interfaces of the plane can be anchored on them: the rest stand on what the bodies
@@ -1066,24 +1079,25 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
         LoadCheck   check;
         BoundingBox around;
         check.plane = &plane;
+        Loads printed;
         for (const Load &load : plane.loads) {
-            if (hanging || plane.bottom)
-                polygons_append(check.loaded, organic_bead(load.axis, load.width));
             const BoundingBox extents = get_extents(load.axis);
             around.merge(BoundingBox(extents.min - Point(1, 1), extents.max + Point(1, 1)));
         }
-        check.loaded = union_(check.loaded);
         // Anchors and the runs they hold lie within a few widths of the loads, and a line spacing.
         around = around.inflated(scaled<coord_t>(2.) +
             scale_(std::max(support_params.bottom_interface_spacing, support_params.top_interface_spacing)));
-        {
-            Polygons beads;
+        if (hanging)
             for_each_extrusion_path(plane.layer->support_fills, [&](const ExtrusionPath &path) {
-                if (hanging && get_extents(path.as_polyline()).overlap(around))
-                    polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
+                if (Polyline axis = path.as_polyline(); get_extents(axis).overlap(around))
+                    printed.push_back({ std::move(axis), scale_(path.width) });
             });
-            check.printed.append(union_(beads));
-        }
+        tbb::parallel_invoke(
+            [&] {
+                if (hanging || plane.bottom)
+                    check.loaded = beads_of(plane.loads);
+            },
+            [&] { check.printed.append(beads_of(printed)); });
         if (! hanging)
             return check;
         check.loads = union_ex(check.loaded);
@@ -1430,20 +1444,40 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
     // of its own, or on the model through a bottom interface of its layer. What of it would hang itself is left out,
     // the lowest first, and the load over it hangs as it did: over the hollow inside of a body, a stack of roofs whose
     // lines lie far apart gives a whole chain of anchors nothing to stand on.
-    for (auto &at : planes) {
-        Plane &plane = at.second;
-        if (plane.roof_anchors == 0)
-            continue;
-        throw_if_canceled(*plane.layer->object());
-        const auto          layer = std::find(layers.begin(), layers.end(), plane.layer);
-        const SupportLayer *under = layer == layers.begin() ? nullptr : *std::prev(layer);
-        Polygons            beads = plane.bottom_area;
-        if (under != nullptr && std::abs(under->print_z - (plane.layer->print_z - plane.layer->height)) < EPSILON)
-            for_each_extrusion_path(under->support_fills, [&beads](const ExtrusionPath &path) {
+    struct Anchored {
+        Plane              *plane;
+        const SupportLayer *under   = nullptr;
+        Polygons            footing = {};
+    };
+    std::vector<Anchored> anchored;
+    for (auto &at : planes)
+        if (at.second.roof_anchors > 0) {
+            const Plane &plane = at.second;
+            const auto   layer = std::find(layers.begin(), layers.end(), plane.layer);
+            anchored.push_back({ &at.second });
+            if (layer != layers.begin() &&
+                std::abs((*std::prev(layer))->print_z - (plane.layer->print_z - plane.layer->height)) < EPSILON)
+                anchored.back().under = *std::prev(layer);
+        }
+    const auto find_footing = [](Anchored &at) {
+        throw_if_canceled(*at.plane->layer->object());
+        Polygons beads = at.plane->bottom_area;
+        if (at.under != nullptr)
+            for_each_extrusion_path(at.under->support_fills, [&beads](const ExtrusionPath &path) {
                 polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
             });
+        at.footing = offset(union_(beads), float(scaled<double>(0.01)));
+    };
+    tbb::parallel_for(size_t(0), anchored.size(), [&](const size_t i) { find_footing(anchored[i]); });
+    const SupportLayer *changed = nullptr;
+    for (Anchored &at : anchored) {
+        Plane &plane = *at.plane;
+        throw_if_canceled(*plane.layer->object());
+        // The anchors of the layer below may have changed since.
+        if (changed != nullptr && at.under == changed)
+            find_footing(at);
         NearPolygons footing;
-        footing.append(offset(union_(beads), float(scaled<double>(0.01))));
+        footing.append(std::move(at.footing));
         // It lies on a bead below where the bead takes more than a third of its width, not where they only touch, and
         // bridges a gap as wide as anywhere in the support, or over a roof as wide as the loads over it do above.
         const PrintObject &object    = *plane.layer->object();
@@ -1472,6 +1506,7 @@ void organic_anchor_interfaces(const std::vector<SupportLayer*> &layers,
                 extrusion_entities_append_paths(anchors, std::move(kept), path.role(), path.mm3_per_mm, path.width,
                     path.height);
                 plane.layer->support_fills.remove(k);
+                changed = plane.layer;
             });
     }
 }
@@ -4009,7 +4044,11 @@ std::vector<PrintBase::SlicingStatus> organic_support_warning_statuses(const Pri
 // goes with the contact most of its axis runs over.
 static bool remove_extrusions_in(ExtrusionEntityCollection &collection, const Polygons &region)
 {
-    return remove_extrusions_if(collection, [&region](const ExtrusionEntity &entity) {
+    std::vector<BoundingBox> boxes;
+    boxes.reserve(region.size());
+    for (const Polygon &polygon : region)
+        boxes.emplace_back(get_extents(polygon));
+    return remove_extrusions_if(collection, [&region, &boxes](const ExtrusionEntity &entity) {
         if (entity.role() == erIroning) {
             Polylines axes;
             for_each_extrusion_path(entity, [&axes](const ExtrusionPath &path) {
@@ -4017,6 +4056,17 @@ static bool remove_extrusions_in(ExtrusionEntityCollection &collection, const Po
             });
             return 2. * total_length(intersection_pl(axes, region)) > total_length(axes);
         }
+        // Most beads lie nowhere near it. The box is made point by point: that of a path along an axis has no area.
+        BoundingBox box;
+        double      width = 0.;
+        for_each_extrusion_path(entity, [&box, &width](const ExtrusionPath &path) {
+            for (const Point &point : path.as_polyline().points)
+                box.merge(point);
+            width = std::max(width, double(path.width));
+        });
+        box.offset(scale_(width) + SCALED_EPSILON);
+        if (std::none_of(boxes.begin(), boxes.end(), [&box](const BoundingBox &other) { return box.overlap(other); }))
+            return false;
         const Polygons material = support_material(entity);
         return 2. * area(intersection(material, region)) > area(material); }) > 0;
 }
@@ -4385,6 +4435,65 @@ static void append_chain(ExtrusionEntityCollection &collection, ExtrusionPaths &
     }
 }
 
+// What the axis of a base path of each width is trimmed by, see trim_unsupported_base(): the part of region that cuts
+// it, where it stands on the footing, and where it stays within legal, if there is one.
+class BaseClips {
+public:
+    struct Clip {
+        Polygons cut;
+        Polygons footing;
+        Polygons legal;
+    };
+
+    BaseClips(const Polygons &region, const Polygons &footing, const Polygons *legal) :
+        m_region(region), m_footing(footing), m_legal(legal), m_bounds(get_extents(region))
+    {}
+    // Whether region may cut the axis of the path.
+    bool may_cut(const ExtrusionPath &path, const Polyline &axis) const
+    {
+        return path.role() == erSupportMaterial && ! path.z_contoured && get_extents(axis).overlap(m_bounds);
+    }
+    bool        has_legal() const { return m_legal != nullptr; }
+    const Clip &of(const coord_t width)
+    {
+        auto [it, inserted] = m_clips.try_emplace(width);
+        if (inserted)
+            for (size_t part = 0; part < 3; ++ part)
+                make(it->first, it->second, part);
+        return it->second;
+    }
+    // Makes the clips of the paths region may cut, in parallel, for of().
+    void prepare(const ExtrusionEntityCollection &fills)
+    {
+        std::vector<std::pair<const coord_t, Clip> *> missing;
+        for_each_extrusion_path(fills, [&](const ExtrusionPath &path) {
+            if (may_cut(path, path.as_polyline()))
+                if (auto [it, inserted] = m_clips.try_emplace(coord_t(scale_(path.width))); inserted)
+                    missing.emplace_back(&*it);
+        });
+        tbb::parallel_for(size_t(0), 3 * missing.size(), [&](const size_t i) {
+            make(missing[i / 3]->first, missing[i / 3]->second, i % 3);
+        });
+    }
+
+private:
+    void make(const coord_t width, Clip &clip, const size_t part) const
+    {
+        if (part == 0)
+            clip.cut = diff(m_region, offset(m_footing, .5 * double(width), jtRound, SCALED_EPSILON));
+        else if (part == 1)
+            clip.footing = offset(m_footing, .5 * double(width) + SCALED_EPSILON, jtRound, SCALED_EPSILON);
+        else if (m_legal != nullptr)
+            clip.legal = offset(*m_legal, -.5 * double(width) + SCALED_EPSILON, jtRound, SCALED_EPSILON);
+    }
+
+    const Polygons         &m_region;
+    const Polygons         &m_footing;
+    const Polygons         *m_legal;
+    const BoundingBox       m_bounds;
+    std::map<coord_t, Clip> m_clips;
+};
+
 // Shorten unsupported base axes while preserving the rooted wall and its closure, bridging no farther than
 // free_span(), or with support on the build plate only, which prints no bottom interface, than a line across the gap
 // of the base, routes round kept off the beads the repair leaves untouched near them, see WallNeighbours::avoid().
@@ -4394,31 +4503,13 @@ static void append_chain(ExtrusionEntityCollection &collection, ExtrusionPaths &
 // only, bridging as far as free_span().
 // Kept whole, the path would hang more. A bead of several paths, each shortened on its own, is cut across the ends of
 // its paths too: see join_chains below.
-static size_t trim_unsupported_base(ExtrusionEntityCollection &collection, const Polygons &region,
-    const Polygons &footing, const Polygons *legal, const WallNeighbours &neighbours, const PrintObjectConfig &config,
-    const coord_t base_span)
+static size_t trim_unsupported_base(ExtrusionEntityCollection &collection, BaseClips &clips,
+    const WallNeighbours &neighbours, const PrintObjectConfig &config, const coord_t base_span)
 {
     ExtrusionEntityCollection original;
     collection.entities.swap(original.entities);
     ExtrusionEntityCollection result;
     size_t trimmed = 0;
-    struct Clip {
-        Polygons cut;
-        Polygons footing;
-        Polygons legal;
-    };
-    std::map<coord_t, Clip> clips_by_width;
-    const auto clip_of = [&](const coord_t width) -> const Clip & {
-        auto [it, inserted] = clips_by_width.try_emplace(width);
-        Clip &clip = it->second;
-        if (inserted) {
-            clip.cut = diff(region, offset(footing, .5 * double(width), jtRound, SCALED_EPSILON));
-            clip.footing = offset(footing, .5 * double(width) + SCALED_EPSILON, jtRound, SCALED_EPSILON);
-            if (legal != nullptr)
-                clip.legal = offset(*legal, -.5 * double(width) + SCALED_EPSILON, jtRound, SCALED_EPSILON);
-        }
-        return clip;
-    };
     // The bearings on both sides of each stretch a cut takes out of a bead of several paths across the ends of its
     // paths, which each path shortened on its own leaves apart, connected as shorten_wall_axis() connects those of one
     // path, as wide as the narrower of the paths they end: bridging no farther than at first and kept off the beads
@@ -4446,7 +4537,7 @@ static size_t trim_unsupported_base(ExtrusionEntityCollection &collection, const
                 continue;
             const ExtrusionPath &narrow = joined.back().width <= next.width ? joined.back() : next;
             const coord_t        width  = scale_(narrow.width);
-            const Clip          &clip   = clip_of(width);
+            const BaseClips::Clip &clip = clips.of(width);
             // The point of the edge of what holds the narrower path nearest a bearing out of it, a rounding within it.
             const auto onto_edge = [&clip](const Point &bearing) {
                 if (contains(clip.footing, bearing))
@@ -4485,12 +4576,12 @@ static size_t trim_unsupported_base(ExtrusionEntityCollection &collection, const
                 steps.emplace_back(on_b, b);
             const auto too_long = [span](const Polyline &step) { return step.length() > span; };
             if (std::any_of(steps.begin(), steps.end(), too_long) ||
-                (legal != nullptr && ! diff_pl(steps, clip.legal).empty()))
+                (clips.has_legal() && ! diff_pl(steps, clip.legal).empty()))
                 return false;
             Polyline connection;
-            if (! connect_wall_bearings(on_a, on_b, clip.footing, clip.legal, &keep_off, legal != nullptr, first, reach,
-                    connection) &&
-                ! connect_wall_bearings(on_a, on_b, clip.footing, clip.legal, nullptr, legal != nullptr, span, reach,
+            if (! connect_wall_bearings(on_a, on_b, clip.footing, clip.legal, &keep_off, clips.has_legal(), first,
+                    reach, connection) &&
+                ! connect_wall_bearings(on_a, on_b, clip.footing, clip.legal, nullptr, clips.has_legal(), span, reach,
                     connection))
                 return false;
             if (on_a != a)
@@ -4508,11 +4599,10 @@ static size_t trim_unsupported_base(ExtrusionEntityCollection &collection, const
             chains.push_back(std::move(joined));
         return true;
     };
-    const BoundingBox bounds = get_extents(region);
     for (ExtrusionEntity *&entity : original.entities) {
         if (entity->is_collection()) {
             auto &nested = *static_cast<ExtrusionEntityCollection*>(entity);
-            trimmed += trim_unsupported_base(nested, region, footing, legal, neighbours, config, base_span);
+            trimmed += trim_unsupported_base(nested, clips, neighbours, config, base_span);
             if (!nested.empty())
                 result.entities.push_back(entity);
             else
@@ -4530,17 +4620,13 @@ static size_t trim_unsupported_base(ExtrusionEntityCollection &collection, const
             if (paths ++ == 0)
                 front = back;
             length += path.length();
-            if (path.role() != erSupportMaterial || path.z_contoured) {
-                parts.append(path);
-                return;
-            }
             const Polyline axis = path.as_polyline();
-            if (!get_extents(axis).overlap(bounds)) {
+            if (! clips.may_cut(path, axis)) {
                 parts.append(path);
                 return;
             }
-            const coord_t width = scale_(path.width);
-            const Clip   &clip  = clip_of(width);
+            const coord_t          width = scale_(path.width);
+            const BaseClips::Clip &clip  = clips.of(width);
             if (intersection_pl(Polylines{axis}, clip.cut).empty()) {
                 parts.append(path);
                 return;
@@ -4586,7 +4672,7 @@ static size_t trim_unsupported_base(ExtrusionEntityCollection &collection, const
                 return over > double(width);
             };
             const auto shortened = [&](const double max_bridge, const AvoidNear *avoid, Polyline &joined) {
-                return shorten_wall_axis(axis, clip.cut, clip.footing, clip.legal, avoid, legal != nullptr, max_bridge,
+                return shorten_wall_axis(axis, clip.cut, clip.footing, clip.legal, avoid, clips.has_legal(), max_bridge,
                            double(width), reach, joined) &&
                     axis.length() - joined.length() > SCALED_EPSILON;
             };
@@ -5151,7 +5237,9 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
     std::vector<Under> unders(layers.size());
     for (size_t i = 0; i < layers.size(); ++ i)
         unders[i].asked = asked[i];
-    const auto stays = [&](const Judged &at) {
+    // How many stubs are being judged: few where they wait for one another.
+    std::atomic<int> judging{ 0 };
+    const auto       stays = [&](const Judged &at) {
         const size_t      i     = at.layer;
         const FlatBead   &stub  = *at.stub;
         const BoundingBox near  = at.near;
@@ -5182,19 +5270,23 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
         };
         // What of the support below each layer above lies near the stub, cut there once.
         std::map<size_t, Polygons> support_near;
-        const auto        footing_below = [&](const size_t j, const bool with_model, const FlatBead *kept) {
-            Under &lies = unders[j];
+        const auto        support_below = [&](const size_t j) -> const Polygons & {
             auto [support, inserted] = support_near.try_emplace(j);
             if (inserted)
-                support->second = cut_near(support_under(j, lies), near);
-            return footing_near(j, near, support->second,
-                with_model && model_near(j, near) ? &model_under(j, lies) : nullptr, kept, &stub);
+                support->second = cut_near(support_under(j, unders[j]), near);
+            return support->second;
+        };
+        const auto        footing_below = [&](const size_t j, const Polygons &support, const bool with_model,
+                                       const FlatBead *kept) {
+            return footing_near(j, near, support,
+                with_model && model_near(j, near) ? &model_under(j, unders[j]) : nullptr, kept, &stub);
         };
         const auto        needs = [&](const size_t j, const bool with_model, double &added) {
+            const Polygons         *support = nullptr;
             std::optional<Polygons> without, with_stub;
             const auto with = [&]() -> const Polygons & {
                 if (! with_stub)
-                    with_stub = footing_below(j, with_model, &stub);
+                    with_stub = footing_below(j, *support, with_model, &stub);
                 return *with_stub;
             };
             for (const FlatBead &bead : beads[j]) {
@@ -5202,8 +5294,17 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
                     continue;
                 if (! bead.stub() && ! comes(bead))
                     continue;
-                if (! without)
-                    without = footing_below(j, with_model, nullptr);
+                if (! without) {
+                    support = &support_below(j);
+                    // Set in any case: once the slicing is cancelled, no task starts, and none of this counts.
+                    Polygons   &found = without.emplace();
+                    const auto  find  = [&]() { found = footing_below(j, *support, with_model, nullptr); };
+                    // Mostly the footing with the stub is asked for too: threads with no stub to judge find it now.
+                    if (2 * judging.load(std::memory_order_relaxed) < tbb::this_task_arena::max_concurrency())
+                        tbb::this_task_arena::isolate([&]() { tbb::parallel_invoke(find, with); });
+                    else
+                        find();
+                }
                 if (bead.stub() && ! bead.stands(*without) && bead.stands(with()))
                     return true;
                 const double run = longest(bead, *without);
@@ -5241,8 +5342,10 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
     parallel_in_order(before, [&](const size_t k) {
         throw_if_canceled(object);
         const Judged &at = judged[k];
+        judging.fetch_add(1, std::memory_order_relaxed);
         if (stays(at))
             at.stub->dropped = false;
+        judging.fetch_sub(1, std::memory_order_relaxed);
         for (const size_t j : above[at.layer])
             done_with(unders[j]);
     });
@@ -5673,20 +5776,26 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         return tongues;
     };
     // The widths the tongues of a layer are most likely looked for by, see find_tongues(): that of the narrowest path
-    // of its base, and the commonest of the others.
+    // of its base, and the commonest other one of the beads one width wide.
     const auto tongue_widths = [&config](const ExtrusionEntityCollection &fills) {
-        std::map<coord_t, size_t> paths;
-        for_each_extrusion_path(fills, [&](const ExtrusionPath &path) {
-            if (path.role() == erSupportMaterial && flat_support(config, path) && path.size() > 1)
-                ++ paths[coord_t(scale_(path.width))];
+        const auto base = [&config](const ExtrusionPath &path) {
+            return path.role() == erSupportMaterial && flat_support(config, path);
+        };
+        coord_t                   narrowest = std::numeric_limits<coord_t>::max();
+        std::map<coord_t, size_t> beads;
+        for_each_bead_pieces(fills, base, [&](const std::vector<BeadPiece> &pieces, const Polyline &) {
+            const auto [low, high] = std::minmax_element(pieces.begin(), pieces.end(),
+                [](const BeadPiece &a, const BeadPiece &b) { return a.width < b.width; });
+            narrowest = std::min(narrowest, low->width);
+            if (low->width == high->width)
+                ++ beads[low->width];
         });
         std::vector<coord_t> widths;
-        if (! paths.empty()) {
-            widths.push_back(paths.begin()->first);
-            paths.erase(paths.begin());
-        }
-        if (! paths.empty())
-            widths.push_back(std::max_element(paths.begin(), paths.end(),
+        if (narrowest != std::numeric_limits<coord_t>::max())
+            widths.push_back(narrowest);
+        beads.erase(narrowest);
+        if (! beads.empty())
+            widths.push_back(std::max_element(beads.begin(), beads.end(),
                 [](const auto &a, const auto &b) { return a.second < b.second; })->first);
         return widths;
     };
@@ -5792,13 +5901,12 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             kept.clear();
             Polygons   crumbs;
             ExPolygons islands;
-            // A pass that looks for tongues needs the reach of the footing, which takes about as long to grow as the
-            // islands take to find. Later passes mostly find it grown.
+            // A pass that looks for tongues or dots needs the footing.
             tbb::parallel_invoke([&]() { islands = floating_islands(object, covered, i, model, nullptr,
                                              floating != nullptr ? &grazing : nullptr); },
                 [&]() {
                     if (cuts && trim_walls && layer.bottom_z() >= EPSILON)
-                        footing.find_reaches(false, tongue_widths(fills));
+                        footing.near_polygons(false);
                 });
             for (ExPolygon &island : islands)
                 if (no_use(i, island) || unused_appendage(i, island, {})) {
@@ -5848,8 +5956,13 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                 };
                 bool     with_model = false;
                 Polygons tongues;
-                // Mostly a layer changed so far has no tongue, and what is left of it is its material.
-                tbb::parallel_invoke([&]() { tongues = find_tongues(fills, footing, with_model, cut); },
+                // Mostly a layer changed so far has no tongue, and what is left of it is its material. The reaches of
+                // the footing are grown for the beads left: a dot may have been the narrowest.
+                tbb::parallel_invoke(
+                    [&]() {
+                        footing.find_reaches(false, tongue_widths(fills));
+                        tongues = find_tongues(fills, footing, with_model, cut);
+                    },
                     [&]() {
                         if (changed)
                             left = material();
@@ -5892,8 +6005,10 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                     // looks for it near, see ModelFootprints::near_model.
                     if (with_model)
                         model.near_model.store(true, std::memory_order_relaxed);
-                    const size_t trimmed = trim_unsupported_base(fills, region, footing.polygons(with_model),
-                        layer.support_islands.empty() ? nullptr : &legal, neighbours, config, base_span);
+                    BaseClips clips(region, footing.polygons(with_model),
+                        layer.support_islands.empty() ? nullptr : &legal);
+                    clips.prepare(fills);
+                    const size_t trimmed = trim_unsupported_base(fills, clips, neighbours, config, base_span);
                     removed += trimmed;
                     changed = changed || trimmed != 0;
                 }

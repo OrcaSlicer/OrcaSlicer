@@ -72,6 +72,7 @@
 #include <tbb/parallel_invoke.h>
 #include <tbb/partitioner.h>
 #include <tbb/spin_mutex.h>
+#include <tbb/task_arena.h>
 #include <vector>
 #include <utility>
 #include <unordered_map>
@@ -1698,35 +1699,28 @@ void sample_overhang_area(
     }
 }
 
-struct InitialOverhangAreas {
-    Polygons forbidden;
-    Polygons regular;
-};
-
-// Calculate the contact regions for one candidate layer.
-static InitialOverhangAreas calculate_initial_overhang_areas(
-    const Polygons &overhang_raw, size_t layer_idx, const TreeModelVolumes &volumes,
-    const TreeSupportSettings &config, coord_t support_offset, coord_t extra_outset,
-    coord_t circle_length_to_half_linewidth_change)
+// The region of a layer closed to contacts.
+static Polygons forbidden_contact_area(
+    size_t layer_idx, const TreeModelVolumes &volumes, const TreeSupportSettings &config)
 {
     using AvoidanceType = TreeModelVolumes::AvoidanceType;
     const bool min_xy_dist = config.xy_distance > config.xy_min_distance;
-    InitialOverhangAreas areas;
     const Polygons &relevant_forbidden_raw = config.support_rests_on_model ?
         volumes.getCollision(config.getRadius(0), layer_idx, min_xy_dist) :
         volumes.getAvoidance(config.getRadius(0), layer_idx, AvoidanceType::Fast, false, min_xy_dist);
     // Keep placed points away from rounding at the forbidden boundary.
-    areas.forbidden = offset(union_ex(relevant_forbidden_raw), scaled<float>(0.005), jtMiter, 1.2);
+    return offset(union_ex(relevant_forbidden_raw), scaled<float>(0.005), jtMiter, 1.2);
+}
 
-    areas.regular = safe_offset_inc(overhang_raw, support_offset, areas.forbidden, config.min_radius * 1.75 + config.xy_min_distance, 0, 1);
-
+// Grows the part of an overhang open to contacts towards what the tips there can't reach.
+static Polygons grow_contact_area(
+    Polygons regular, const Polygons &overhang_raw, const Polygons &forbidden, size_t layer_idx,
+    const TreeModelVolumes &volumes, const TreeSupportSettings &config, coord_t extra_outset,
+    coord_t circle_length_to_half_linewidth_change)
+{
     // Do not grow portions already within half a line of the admissible region.
     Polygons remaining_overhang = intersection(
-        diff(support_offset == 0 ?
-                overhang_raw :
-                offset(union_ex(overhang_raw), support_offset, jtMiter, 1.2),
-             offset(union_ex(areas.regular), config.support_line_width * 0.5, jtMiter, 1.2)),
-        areas.forbidden);
+        diff(overhang_raw, offset(union_ex(regular), config.support_line_width * 0.5, jtMiter, 1.2)), forbidden);
 
     // Compensate for the tip radius in steps while retaining collision clearance.
     for (coord_t extra_total_offset_acc = 0; ! remaining_overhang.empty() && extra_total_offset_acc + config.support_line_width / 8 < extra_outset; ) {
@@ -1740,11 +1734,13 @@ static InitialOverhangAreas calculate_initial_overhang_areas(
         const coord_t   offset_step   = config.xy_min_distance + config.support_line_width;
         // Reducing the remaining overhang by the areas already supported.
         //FIXME 1.5 * extra_total_offset_acc seems to be too much, it may remove some remaining overhang without being supported at all.
-        remaining_overhang = diff(remaining_overhang, safe_offset_inc(areas.regular, 1.5 * extra_total_offset_acc, raw_collision, offset_step, 0, 1));
+        remaining_overhang = diff(remaining_overhang,
+            safe_offset_inc(regular, 1.5 * extra_total_offset_acc, raw_collision, offset_step, 0, 1));
         // Extending the overhangs by the inflated remaining overhangs.
-        areas.regular = union_(areas.regular, diff(safe_offset_inc(remaining_overhang, extra_total_offset_acc, raw_collision, offset_step, 0, 1), areas.forbidden));
+        regular = union_(regular, diff(
+            safe_offset_inc(remaining_overhang, extra_total_offset_acc, raw_collision, offset_step, 0, 1), forbidden));
     }
-    return areas;
+    return regular;
 }
 
 /*!
@@ -1875,52 +1871,81 @@ static void generate_initial_areas(
             for (size_t raw_overhang_idx = range.begin(); raw_overhang_idx < range.end(); ++ raw_overhang_idx) {
                 const size_t source_layer = raw_overhangs[raw_overhang_idx].first;
                 RichInterfacePlacer::Placement &placement = placements[raw_overhang_idx];
+                // A single layer may hold most of the overhangs, so its independent steps run side by side.
                 const auto place = [&](const Polygons &overhang_raw) {
-                    size_t               layer_idx = source_layer;
-                    InitialOverhangAreas areas;
-                    for (size_t lag = 0;; ++lag) {
-                        areas = calculate_initial_overhang_areas(overhang_raw, layer_idx, volumes, config,
-                            mesh_group_settings.support_offset, extra_outset, circle_length_to_half_linewidth_change);
-                        if (!recover_contacts || !areas.regular.empty() || lag >= max_overhang_insert_lag || layer_idx <= 1 ||
-                            !diff(overhang_raw, areas.forbidden).empty())
-                            break;
-                        --layer_idx;
-                    }
-                    if (! recover_contacts)
-                        for (ExPolygon &part : union_ex(overhang_raw))
-                            if (Polygons polygons = to_polygons(std::move(part));
-                                diff_clipped(polygons, areas.forbidden).empty())
-                                append(blocked[raw_overhang_idx], std::move(polygons));
-                    const Polygons &relevant_forbidden = areas.forbidden;
-                    Polygons &overhang_regular = areas.regular;
-
-                    throw_on_cancel();
-
-                    if (roof_enabled) {
-                        // Try to support the overhangs by dense interfaces for num_support_roof_layers, cover the bottom most interface with tree tips.
-                        static constexpr const coord_t support_roof_offset = 0;
-                        Polygons overhang_roofs = safe_offset_inc(overhang_raw, support_roof_offset, relevant_forbidden, config.min_radius * 2 + config.xy_min_distance, 0, 1);
+                    size_t   layer_idx = source_layer;
+                    Polygons forbidden;
+                    // The part of the overhang open to contacts, and the same grown.
+                    Polygons inside;
+                    Polygons overhang_regular;
+                    const auto find_inside = [&]() {
+                        inside = safe_offset_inc(overhang_raw, 0, forbidden,
+                            config.min_radius * 1.75 + config.xy_min_distance, 0, 1);
+                    };
+                    const auto grow = [&]() {
+                        overhang_regular = grow_contact_area(inside, overhang_raw, forbidden, layer_idx, volumes,
+                            config, extra_outset, circle_length_to_half_linewidth_change);
+                    };
+                    // Appends the contacts of the parts in the order of the parts.
+                    const auto sample = [&](const Polygons &overhang, bool is_roof) {
+                        ExPolygons                                  parts = union_ex(overhang);
+                        std::vector<RichInterfacePlacer::Placement> placed(parts.size());
+                        tbb::parallel_for(size_t(0), parts.size(), [&](size_t i) {
+                            sample_overhang_area(to_polygons(std::move(parts[i])), is_roof, layer_idx,
+                                num_support_roof_layers, connect_length, mesh_group_settings, rich_interface_placer,
+                                placed[i], is_roof ? &roof_targets[source_layer + z_distance_delta] : nullptr);
+                            throw_on_cancel();
+                        });
+                        for (RichInterfacePlacer::Placement &part : placed) {
+                            append(placement.roofs, std::move(part.roofs));
+                            append(placement.tips, std::move(part.tips));
+                            append(placement.bed_roofs, std::move(part.bed_roofs));
+                        }
+                    };
+                    // Tries to support the overhang by dense interfaces for num_support_roof_layers, covering the
+                    // bottom most one with tree tips.
+                    Polygons   overhang_roofs;
+                    const auto place_roofs = [&]() {
+                        if (! roof_enabled)
+                            return;
+                        overhang_roofs = inside;
                         if (mesh_group_settings.minimum_support_area > 0)
                             remove_small(overhang_roofs, mesh_group_settings.minimum_roof_area);
-                        overhang_regular = diff(overhang_regular, overhang_roofs, ApplySafetyOffset::Yes);
-                        //check_self_intersections(overhang_regular, "overhang_regular3");
-                        for (ExPolygon &roof_part : union_ex(overhang_roofs)) {
-                            sample_overhang_area(to_polygons(std::move(roof_part)), true, layer_idx, num_support_roof_layers, connect_length,
-                                mesh_group_settings, rich_interface_placer, placement, &roof_targets[source_layer + z_distance_delta]);
-                            throw_on_cancel();
+                        sample(overhang_roofs, true);
+                    };
+                    if (recover_contacts) {
+                        for (size_t lag = 0;; ++ lag, -- layer_idx) {
+                            forbidden = forbidden_contact_area(layer_idx, volumes, config);
+                            find_inside();
+                            grow();
+                            if (! overhang_regular.empty() || lag >= max_overhang_insert_lag || layer_idx <= 1 ||
+                                ! diff(overhang_raw, forbidden).empty())
+                                break;
                         }
+                        throw_on_cancel();
+                        place_roofs();
+                    } else {
+                        forbidden = forbidden_contact_area(layer_idx, volumes, config);
+                        tbb::parallel_invoke(
+                            [&]() {
+                                for (ExPolygon &part : union_ex(overhang_raw))
+                                    if (Polygons polygons = to_polygons(std::move(part));
+                                        diff_clipped(polygons, forbidden).empty())
+                                        append(blocked[raw_overhang_idx], std::move(polygons));
+                            },
+                            [&]() {
+                                find_inside();
+                                throw_on_cancel();
+                                tbb::parallel_invoke(grow, place_roofs);
+                            });
                     }
                     // Either the roof is not enabled, then these are all the overhangs to be supported,
                     // or roof is enabled and these are the thin overhangs at object slopes (not horizontal overhangs).
+                    if (roof_enabled)
+                        overhang_regular = diff(overhang_regular, overhang_roofs, ApplySafetyOffset::Yes);
                     if (mesh_group_settings.minimum_support_area > 0)
                         remove_small(overhang_regular, mesh_group_settings.minimum_support_area);
-
-                    for (ExPolygon &support_part : union_ex(overhang_regular)) {
-                        sample_overhang_area(to_polygons(std::move(support_part)),
-                            false, layer_idx, num_support_roof_layers, connect_length,
-                            mesh_group_settings, rich_interface_placer, placement);
-                        throw_on_cancel();
-                    }
+                    sample(overhang_regular, false);
                 };
                 if (! recover_contacts)
                     place(*raw_overhangs[raw_overhang_idx].second);
@@ -3900,17 +3925,14 @@ void organic_remove_roofs_inside_branches(SupportGeneratorLayersPtr &top_contact
                 level.roofs.push_back(layer);
                 append(level.bottom_interfaces, layer->bottom_interface_polygons);
             }
-    for (auto above = levels.rbegin(), level = levels.empty() ? levels.rend() : std::next(above); level != levels.rend(); above = level ++) {
-        if (level->second.roofs.empty() || level->second.body == nullptr || above->second.body == nullptr ||
-            std::abs(above->second.bottom_z - unscaled(level->first)) > EPSILON)
-            continue;
+    const auto remove_roofs = [&](const Level &above, const Level &level) {
         Polygons roofs_above;
-        for (const SupportGeneratorLayer *roof : above->second.roofs)
+        for (const SupportGeneratorLayer *roof : above.roofs)
             append(roofs_above, roof->polygons);
-        const Polygons inside_branch = offset(intersection(level->second.body->polygons,
-            diff(above->second.body->polygons, roofs_above)), float(SCALED_EPSILON));
+        const Polygons inside_branch = offset(intersection(level.body->polygons,
+            diff(above.body->polygons, roofs_above)), float(SCALED_EPSILON));
         if (inside_branch.empty())
-            continue;
+            return;
         // Of a dense roof only fully covered parts go, allowing the clipping tolerance. Even a thin outside tail may
         // print a long interface line; opening it by a line's radius would erase that load-bearing part.
         // Cutting a roof that the branch covers in part would break it into unprintable shreds, and a dense one carries
@@ -3924,17 +3946,13 @@ void organic_remove_roofs_inside_branches(SupportGeneratorLayersPtr &top_contact
         Polygons roofs_here;
         // The contacts, where the base prints with another filament and would stick to the model in their place.
         Polygons contacts_apart;
-        for (const SupportGeneratorLayer *roof : level->second.roofs) {
+        for (const SupportGeneratorLayer *roof : level.roofs) {
             append(roofs_here, roof->polygons);
             if (own_filament && roof->layer_type == SupporLayerType::TopContact)
                 append(contacts_apart, roof->polygons);
         }
-        const Polygons &body_here  = level->second.body->polygons;
-        const Polygons &body_above = above->second.body->polygons;
-        Polygons walls_here;
-        // The strip a line wide the walls of the layer above run in.
-        Polygons wall_strip_above;
-        Polygons inside;
+        const Polygons &body_here  = level.body->polygons;
+        const Polygons &body_above = above.body->polygons;
         // Each part of the roofs, what of it the branch covers, nothing where it stays, and the rest.
         struct RoofPart {
             Polygons polygons, rest;
@@ -3945,12 +3963,12 @@ void organic_remove_roofs_inside_branches(SupportGeneratorLayersPtr &top_contact
         tbb::parallel_for(size_t(0), roof_parts.size(), [&](const size_t k) {
             auto &[polygons, rest] = roof_parts[k];
             // A bottom interface stays. A dense part holding one stays whole, as one the branch covers in part does.
-            if (! intersection(polygons, level->second.bottom_interfaces).empty()) {
+            if (! intersection(polygons, level.bottom_interfaces).empty()) {
                 if (! sparse && ! own_filament) {
                     polygons.clear();
                     return;
                 }
-                polygons = diff(polygons, level->second.bottom_interfaces);
+                polygons = diff(polygons, level.bottom_interfaces);
             }
             rest = diff(polygons, inside_branch);
             if (! rest.empty()) {
@@ -3960,11 +3978,22 @@ void organic_remove_roofs_inside_branches(SupportGeneratorLayersPtr &top_contact
                     polygons = intersection(polygons, inside_branch);
             }
         });
-        for (auto &[polygons, rest] : roof_parts) {
+        const auto goes = [](const RoofPart &part) { return ! part.polygons.empty(); };
+        if (std::none_of(roof_parts.begin(), roof_parts.end(), goes))
+            return;
+        // The walls of this layer, and the strip a line wide the walls of the layer above run in.
+        Polygons walls_here, wall_strip_above;
+        tbb::parallel_invoke(
+            [&] { walls_here = diff(offset(body_here, float(line_width)), offset(body_here, - float(line_width))); },
+            [&] {
+                if (std::any_of(roof_parts.begin(), roof_parts.end(),
+                        [&goes](const RoofPart &part) { return goes(part) && ! part.rest.empty(); }))
+                    wall_strip_above = diff(body_above, offset(body_above, - float(line_width)));
+            });
+        tbb::parallel_for(size_t(0), roof_parts.size(), [&](const size_t k) {
+            auto &[polygons, rest] = roof_parts[k];
             if (polygons.empty())
-                continue;
-            if (walls_here.empty())
-                walls_here = diff(offset(body_here, float(line_width)), offset(body_here, - float(line_width)));
+                return;
             if (! rest.empty()) {
                 const float half_line = 0.5f * float(line_width);
                 // What of the rest is narrower than a line.
@@ -3979,9 +4008,7 @@ void organic_remove_roofs_inside_branches(SupportGeneratorLayersPtr &top_contact
                 }
                 // What stays of the covered area: a line of the roof beside each shred of the rest, and one under each
                 // wall of the layer above that only the roof carries, unless the wall is a crumb no longer than 1 mm.
-                Polygons kept = offset(shreds, float(line_width));
-                if (wall_strip_above.empty())
-                    wall_strip_above = diff(body_above, offset(body_above, - float(line_width)));
+                Polygons       kept    = offset(shreds, float(line_width));
                 const Polygons carried = diff(intersection(polygons, wall_strip_above), walls_here);
                 // Where the roof ends under the wall, the line may be too narrow to be printed. It is not widened: the
                 // base prints its wall along it, which carries the wall above, and would print it further away.
@@ -3989,19 +4016,40 @@ void organic_remove_roofs_inside_branches(SupportGeneratorLayersPtr &top_contact
                     if (wall.area() > scaled<double>(1.) * double(line_width))
                         append(kept, offset(wall, float(SCALED_EPSILON)));
                 polygons = intersection(opening(diff(polygons, kept), half_line), polygons);
-                if (polygons.empty())
-                    continue;
             } else if (const Polylines walls_above =
                            intersection_pl(body_above, offset(polygons, -0.5f * float(line_width)));
                        total_length(diff_pl(walls_above, walls_here)) > double(line_width))
-                continue;
-            append(inside, std::move(polygons));
-        }
+                polygons.clear();
+        });
+        Polygons inside;
+        for (RoofPart &part : roof_parts)
+            append(inside, std::move(part.polygons));
         if (inside.empty())
-            continue;
-        for (SupportGeneratorLayer *roof : level->second.roofs)
+            return;
+        for (SupportGeneratorLayer *roof : level.roofs)
             roof->polygons = diff(roof->polygons, inside);
+    };
+    // The levels with a roof under a body, each with the one above it, in runs of such levels next to each other: what
+    // goes of a level depends on what is left of the roofs of the one above, so each run goes down.
+    std::vector<std::vector<std::pair<const Level*, const Level*>>> runs;
+    bool in_run = false;
+    const Level *above = nullptr;
+    for (auto it = levels.rbegin(); it != levels.rend(); ++ it) {
+        const Level &level = it->second;
+        const bool   under = above != nullptr && ! level.roofs.empty() && level.body != nullptr &&
+            above->body != nullptr && std::abs(above->bottom_z - unscaled(it->first)) <= EPSILON;
+        if (under) {
+            if (! in_run)
+                runs.emplace_back();
+            runs.back().emplace_back(above, &level);
+        }
+        in_run = under;
+        above  = &level;
     }
+    tbb::parallel_for(size_t(0), runs.size(), [&](const size_t i) {
+        for (const auto &[above, level] : runs[i])
+            remove_roofs(*above, *level);
+    });
     for (SupportGeneratorLayersPtr *roofs : { &top_contacts, &interface_layers, &base_interface_layers })
         roofs->erase(std::remove_if(roofs->begin(), roofs->end(), [](const SupportGeneratorLayer *layer) { return layer == nullptr || layer->polygons.empty(); }), roofs->end());
     // A base interface prints as the body does, over a bottom interface too. Its layer keeps no record of one from
@@ -4369,8 +4417,17 @@ static Polygons organic_whole_added(const Polygons &whole, const Polygons &trunk
 // it is not kept, though a corner of 39 degrees or more may be, see organic_whole_added(). Going up, what is kept
 // grows out of what the walls of the layer below go round, by the branch angle, as the branches lean: a corner the
 // walls turn into at once would hang over nothing, and one growing by the half a line a bead is held for would curl up.
-void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &model,
-    const coord_t move, const coord_t line_width, const coord_t first_layer_expansion,
+// organic_whole_bodies() finds what is kept going down, and organic_ground_whole_body() leaves out of it on a layer,
+// going up from the lowest, what stands on nothing.
+struct OrganicWholeBodies
+{
+    // Of each layer what it adds and the bodies it was added to.
+    std::vector<Polygons> added, trunks_of;
+    size_t                lowest = 0;
+};
+
+static OrganicWholeBodies organic_whole_bodies(const SupportGeneratorLayersPtr &bodies,
+    const std::vector<Polygons> &model, const coord_t move, const coord_t line_width,
     const std::function<void()> &throw_on_cancel)
 {
     assert(bodies.size() == model.size());
@@ -4380,10 +4437,11 @@ void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const s
             throw_on_cancel();
         model_below[i] = i == 0 ? model[i] : union_(model_below[i - 1], model[i]);
     }
-    // The bodies kept whole on the layer above, which go on down narrowing whatever the bodies below them do, and of
-    // each layer what it adds and the bodies it was added to.
-    Polygons              whole;
-    std::vector<Polygons> added(bodies.size()), trunks_of(bodies.size());
+    // The bodies kept whole on the layer above, which go on down narrowing whatever the bodies below them do.
+    Polygons           whole;
+    OrganicWholeBodies kept;
+    kept.added.resize(bodies.size());
+    kept.trunks_of.resize(bodies.size());
     for (size_t above = bodies.size(); above -- > 1;) {
         if (throw_on_cancel)
             throw_on_cancel();
@@ -4414,47 +4472,64 @@ void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const s
                 append(whole, std::move(shapes[i]));
         if (whole.empty())
             continue;
-        whole                = diff(offset(union_(whole), - float(move)), model_below[above - 1]);
-        trunks_of[above - 1] = below->polygons;
-        added[above - 1]     = organic_whole_added(whole, below->polygons, line_width);
-        below->polygons      = union_(below->polygons, added[above - 1]);
+        whole                     = diff(offset(union_(whole), - float(move)), model_below[above - 1]);
+        kept.trunks_of[above - 1] = below->polygons;
+        kept.added[above - 1]     = organic_whole_added(whole, below->polygons, line_width);
+        below->polygons           = union_(below->polygons, kept.added[above - 1]);
     }
-    // Going up, a part kept whole that touches no trunk of its layer and stands on nothing of the layer below, the end
-    // of a body narrowing in the air between trunks leaning apart, is not kept, and so in turn what stood on it alone.
-    // The lowest layer of bodies stands on the bed or the raft. On the bed the first layer grows by its expansion, kept
-    // off the model and the gap round it, and holds what lies over it as it grows.
-    const size_t lowest = size_t(std::find_if(bodies.begin(), bodies.end(),
+    // The lowest layer of bodies stands on the bed or the raft.
+    kept.lowest = size_t(std::find_if(bodies.begin(), bodies.end(),
         [](const SupportGeneratorLayer *layer) { return layer != nullptr; }) - bodies.begin());
-    for (size_t i = lowest + 1; i < bodies.size(); ++ i) {
+    return kept;
+}
+
+// A part kept whole on layer i that touches no trunk of its layer and stands on nothing of the layer below, the end of
+// a body narrowing in the air between trunks leaning apart, is not kept, and so in turn what stood on it alone. On the
+// bed the first layer grows by its expansion, kept off the model and the gap round it, and holds what lies over it as
+// it grows.
+static void organic_ground_whole_body(OrganicWholeBodies &kept, const SupportGeneratorLayersPtr &bodies,
+    const std::vector<Polygons> &model, const coord_t move, const coord_t line_width,
+    const coord_t first_layer_expansion, const size_t i)
+{
+    Polygons &added = kept.added[i];
+    if (i <= kept.lowest || added.empty())
+        return;
+    SupportGeneratorLayer       *layer = bodies[i];
+    const SupportGeneratorLayer *below = bodies[i - 1];
+    const bool                   on    = below != nullptr && std::abs(layer->bottom_z - below->print_z) <= EPSILON;
+    const bool                   grown = on && below->bottom_z < EPSILON && first_layer_expansion > 0;
+    NearPolygons                 trunks, under;
+    trunks.append(kept.trunks_of[i]);
+    if (on)
+        under.append(grown ?
+            diff(offset(below->polygons, float(first_layer_expansion), jtRound, scaled<double>(0.005)), model[i - 1]) :
+            below->polygons);
+    if (on) {
+        const Polygons walled = grown ? under.polygons : organic_walled(
+            ClipperUtils::clip_clipper_polygons_with_subject_bbox(below->polygons,
+                get_extents(added).inflated(6 * line_width)), line_width);
+        // Mitred, as the bodies narrow, for the corners of 39 degrees or more to keep up with them. One cut off on the
+        // layer below grows blunt, by the move a layer, and may not come out to its point before the merge.
+        added = intersection(added, offset(walled, float(move) + float(SCALED_EPSILON)));
+    }
+    Polygons dropped;
+    for (ExPolygon &part : union_ex(added))
+        if (Polygons shape = to_polygons(std::move(part)); ! trunks.touch(shape) && ! under.touch(shape))
+            append(dropped, std::move(shape));
+    if (! dropped.empty())
+        added = diff(added, dropped);
+    layer->polygons = union_(kept.trunks_of[i], added);
+}
+
+void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &model,
+    const coord_t move, const coord_t line_width, const coord_t first_layer_expansion,
+    const std::function<void()> &throw_on_cancel)
+{
+    OrganicWholeBodies kept = organic_whole_bodies(bodies, model, move, line_width, throw_on_cancel);
+    for (size_t i = kept.lowest + 1; i < bodies.size(); ++ i) {
         if (throw_on_cancel)
             throw_on_cancel();
-        if (added[i].empty())
-            continue;
-        SupportGeneratorLayer       *layer = bodies[i];
-        const SupportGeneratorLayer *below = bodies[i - 1];
-        const bool                   on    = below != nullptr && std::abs(layer->bottom_z - below->print_z) <= EPSILON;
-        const bool                   grown = on && below->bottom_z < EPSILON && first_layer_expansion > 0;
-        NearPolygons                 trunks, under;
-        trunks.append(trunks_of[i]);
-        if (on)
-            under.append(grown ?
-                diff(offset(below->polygons, float(first_layer_expansion), jtRound, scaled<double>(0.005)), model[i - 1]) :
-                below->polygons);
-        if (on) {
-            const Polygons walled = grown ? under.polygons : organic_walled(
-                ClipperUtils::clip_clipper_polygons_with_subject_bbox(below->polygons,
-                    get_extents(added[i]).inflated(6 * line_width)), line_width);
-            // Mitred, as the bodies narrow, for the corners of 39 degrees or more to keep up with them. One cut off on
-            // the layer below grows blunt, by the move a layer, and may not come out to its point before the merge.
-            added[i] = intersection(added[i], offset(walled, float(move) + float(SCALED_EPSILON)));
-        }
-        Polygons dropped;
-        for (ExPolygon &part : union_ex(added[i]))
-            if (Polygons shape = to_polygons(std::move(part)); ! trunks.touch(shape) && ! under.touch(shape))
-                append(dropped, std::move(shape));
-        if (! dropped.empty())
-            added[i] = diff(added[i], dropped);
-        layer->polygons = union_(trunks_of[i], added[i]);
+        organic_ground_whole_body(kept, bodies, model, move, line_width, first_layer_expansion, i);
     }
 }
 
@@ -4578,7 +4653,8 @@ static Polygons organic_close_cracks(Polygons parts, const Polygons &standing, c
 void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, const bool on_model, const coord_t line_width, const coord_t move,
     const bool hollow, const std::vector<Polygons> &model_near, const std::function<void()> &throw_on_cancel,
-    const std::function<Polygons(size_t, const BoundingBox &)> &model_under)
+    const std::function<Polygons(size_t, const BoundingBox &)> &model_under, const std::function<void(size_t)> &before,
+    const std::function<void(size_t)> &after)
 {
     assert(bodies.size() == roofs.size() && bodies.size() == model.size());
     assert(model_near.empty() || model_near.size() == model.size());
@@ -4606,7 +4682,7 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
             for (size_t i = 0; i + 1 < start; ++ i)
                 if (! model[i].empty())
                     shadow = union_(shadow, model[i]);
-        for (size_t i = start; i < bodies.size(); ++ i) {
+        const auto limit_layer = [&](const size_t i) {
             if (throw_on_cancel)
                 throw_on_cancel();
             closed[i].clear();
@@ -4617,33 +4693,51 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
             Polygons                     under_floating = std::move(floating_under);
             floating_under.clear();
             if (layer == nullptr || below == nullptr || std::abs(layer->bottom_z - below->print_z) > EPSILON)
-                continue;
+                return;
             if (kept == nullptr && first_original != bodies.size())
                 original[i] = layer->polygons;
-            Polygons footing = organic_printed(below->polygons, 0.5f * float(line_width));
-            append(footing, roofs[i - 1]);
-            if (on_model) {
-                // The model under a layer takes time to find: only where a body leans out farther than the step over
-                // the rest is it asked for.
-                if (! model_under)
-                    append(footing, model[i - 1]);
-                else if (! diff(layer->polygons,
-                             offset(union_(footing), float(step), jtRound, scaled<double>(0.005))).empty())
-                    append(footing, model_under(i - 1, get_extents(layer->polygons).inflated(step + SCALED_EPSILON)));
+            Polygons   footing;
+            ExPolygons islands;
+            tbb::parallel_invoke(
+                [&] {
+                    footing = organic_printed(below->polygons, 0.5f * float(line_width));
+                    append(footing, roofs[i - 1]);
+                },
+                [&] { islands = union_ex(layer->polygons); });
+            if (on_model && ! model_under)
+                append(footing, model[i - 1]);
+            Polygons ground = union_(footing);
+            // How far the ground reaches a step up.
+            const auto              step_out = [step](const Polygons &from) {
+                return offset(from, float(step), jtRound, scaled<double>(0.005));
+            };
+            std::optional<Polygons> ground_reach;
+            // The model under a layer takes time to find: only where a body leans out farther than the step over the
+            // rest is it asked for.
+            if (on_model && model_under) {
+                ground_reach = step_out(ground);
+                if (! diff(layer->polygons, *ground_reach).empty())
+                    if (Polygons under = model_under(i - 1,
+                            get_extents(layer->polygons).inflated(step + SCALED_EPSILON)); ! under.empty()) {
+                        append(footing, std::move(under));
+                        ground = union_(footing);
+                        ground_reach.reset();
+                    }
             }
             NearPolygons near;
-            near.append(union_(footing));
+            near.append(std::move(ground));
             // Round: a mitered corner would reach out by up to three steps. A body standing on a column kept, or on a
             // part standing on nothing and a strip, reaches from what of the layer below prints a bead as well: a strip
             // at least half a line wide in a hollow body, see organic_body_middles(), which the footing leaves out with
             // what prints no wall, and nothing more in a filled one, whose fill keeps half a line in from its outline.
             const auto limit = [&](const Polygons &parts, const bool strips) {
-                const Polygons from = strips && hollow ?
+                const bool     wider = strips && hollow;
+                const Polygons from  = wider ?
                     union_(near.polygons, organic_printed(below->polygons, 0.25f * float(line_width))) : near.polygons;
                 const Polygons over = move < step ?
                     ClipperUtils::clip_clipper_polygons_with_subject_bbox(shadow, get_extents(parts)) : Polygons();
                 Polygons       reach, too_far;
-                tbb::parallel_invoke([&] { reach = offset(from, float(step), jtRound, scaled<double>(0.005)); },
+                tbb::parallel_invoke([&] { reach = ground_reach && ! wider ? *ground_reach : step_out(from); },
                     [&] {
                         if (! over.empty())
                             too_far = diff(over, offset(from, float(move), jtRound, scaled<double>(0.005)));
@@ -4655,9 +4749,15 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
             Polygons                    standing, apart;
             const size_t                first   = floating.size();
             bool                        changed = false;
-            for (ExPolygon &body : union_ex(layer->polygons)) {
-                Polygons shape = to_polygons(std::move(body));
-                if (near.touch(shape)) {
+            std::vector<Polygons>       shapes(islands.size());
+            std::vector<char>           stands(islands.size(), 0);
+            tbb::parallel_for(size_t(0), islands.size(), [&](const size_t k) {
+                shapes[k] = to_polygons(std::move(islands[k]));
+                stands[k] = near.touch(shapes[k]);
+            });
+            for (size_t body = 0; body < shapes.size(); ++ body) {
+                Polygons &shape = shapes[body];
+                if (stands[body]) {
                     append(standing, std::move(shape));
                     continue;
                 }
@@ -4704,7 +4804,7 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
             if (standing.empty()) {
                 if (changed || floating.size() > first)
                     layer->polygons = std::move(apart);
-                continue;
+                return;
             }
             Polygons limited;
             if (kept != nullptr && ! (*kept)[i - 1].empty()) {
@@ -4725,8 +4825,29 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
                     roofs[i], line_width, closed[i]);
             append(limited, std::move(apart));
             layer->polygons = std::move(limited);
-        }
+        };
+        // Limiting a layer reads the layer below it only, so meanwhile the layer after the next may be made ready, and
+        // what follows the limit may go on with the layer two below, unless the layers from the first original up are
+        // limited again, reading the one below that as it is.
+        for (size_t i = start; i < bodies.size(); ++ i)
+            if (kept != nullptr)
+                limit_layer(i);
+            else {
+                const bool done = after && i > 2 && i - 1 < first_original;
+                tbb::parallel_invoke([&] { limit_layer(i); },
+                    [&] {
+                        if (before && i + 2 < bodies.size())
+                            before(i + 2);
+                    },
+                    [&] {
+                        if (done)
+                            after(i - 2);
+                    });
+            }
     };
+    if (before)
+        for (size_t i = 1; i < std::min<size_t>(3, bodies.size()); ++ i)
+            before(i);
     limit_layers(1, Polygons(), nullptr);
     if (floating.empty())
         return;
@@ -4839,6 +4960,87 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
 // half lines. So does a hole in it clear of the model, the roofs and the other bodies, a gap where branches merged
 // round it, which would show from above as a tube: the dome closes over it as over the inside. A hole round any of them
 // stays: a dome over it would start its walls over nothing, round the model or cut off from the body.
+//
+// Layer i only, those below it done.
+static void organic_limit_shrink_of_layer(const SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
+    const std::vector<Polygons> &model, const coord_t step, const coord_t line_width, const size_t i)
+{
+    SupportGeneratorLayer       *layer = bodies[i];
+    const SupportGeneratorLayer *below = bodies[i - 1];
+    if (layer == nullptr || below == nullptr || std::abs(layer->bottom_z - below->print_z) > EPSILON)
+        return;
+    const BoundingBox box     = get_extents(layer->polygons);
+    const Polygons    blocked = union_(model[i], roofs[i]);
+    Polygons          kept;
+    for (ExPolygon &part : union_ex(offset(below->polygons, - float(step)))) {
+        Polygons          shape  = to_polygons(std::move(part));
+        const BoundingBox extent = get_extents(shape);
+        // Each part is checked only against what of the layer lies within its box, see intersection_clipped():
+        // checked against the whole layer, the many parts of a layer of many bodies took almost all of the time of
+        // the pass.
+        if (extent.overlap(box) && ! intersection_clipped(shape, layer->polygons).empty()) {
+            append(kept, std::move(shape));
+            continue;
+        }
+        // A body ending: its walls go on where an inside is left between them, as the trees inside it see it, but
+        // not up to the model of a layer it rises to where it is still left by then, narrowed by the step a layer:
+        // there it would touch the model with no interface, under a face that asked for no support or a blocker.
+        // Where it has closed before the model comes in, as at fine layers along a slope of the model, it goes on.
+        // The model is known on a layer of bodies only, so a dome goes on only under one: over the top of the
+        // bodies it would not see the model over it. Within a line of another body of its layer, which would take
+        // it in going up, it ends: kept a line off it, its walls would start over its inside. A cut its wall still
+        // reaches the wall below over, no deeper than half a line less the step, or a tenth of a line where that is
+        // more, as a corner grazed, is lost in the bead.
+        const SupportGeneratorLayer *over = i + 1 < bodies.size() ? bodies[i + 1] : nullptr;
+        if (over == nullptr || std::abs(over->bottom_z - layer->print_z) > EPSILON)
+            continue;
+        const BoundingBox around = extent.inflated(SCALED_EPSILON + line_width);
+        Polygons          clear  = offset(ClipperUtils::clip_clipper_polygons_with_subject_bbox(layer->polygons,
+            around), float(line_width));
+        const float deep = std::max(0.5f * float(line_width) - float(step), 0.1f * float(line_width));
+        if (! intersection(offset(shape, - deep), clear).empty())
+            continue;
+        append(clear, ClipperUtils::clip_clipper_polygons_with_subject_bbox(blocked, around));
+        const size_t rise = size_t(std::min(extent.size().x(), extent.size().y()) /
+            std::max(coord_t(1), 2 * step)) + 1;
+        Polygons outline;
+        for (const Polygon &contour : shape)
+            if (contour.is_counter_clockwise())
+                outline.push_back(contour);
+        // The model of a layer stands over the dome of the layer below it, a step a layer narrower from there.
+        // A part of it coming in over that keeps the dome off all of it: off only what it covers of it, the dome
+        // would ring it with walls over the inside of the body.
+        for (size_t j = i + 1; j < std::min(model.size(), i + 1 + rise) && bodies[j] != nullptr; ++ j) {
+            // Cut to the box itself: clipped to its edges only, two parts of the model would join along them.
+            const Polygons over_model = intersection(ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[j],
+                around), Polygons{ around.polygon() });
+            if (over_model.empty())
+                continue;
+            const Polygons left = offset(outline, - float(step) * float(j - i - 1));
+            if (left.empty())
+                break;
+            for (ExPolygon &part_of_model : union_ex(over_model))
+                if (! intersection(to_polygons(part_of_model), left).empty())
+                    append(clear, to_polygons(std::move(part_of_model)));
+        }
+        clear = union_(clear);
+        // Over its holes clear of all that as well, the dome leaning in over them as over its inside.
+        Polygons domed;
+        for (const Polygon &contour : shape) {
+            Polygon hole = contour;
+            hole.reverse();
+            if (contour.is_counter_clockwise() || ! intersection(Polygons{ std::move(hole) }, clear).empty())
+                domed.push_back(contour);
+        }
+        Polygons dome = diff(domed, clear);
+        // What of it is narrower than half a line prints no bead; opened, a corner keeps clear as well.
+        if (! offset(dome, - 0.75f * float(line_width)).empty())
+            append(kept, diff(opening(dome, 0.25f * float(line_width)), clear));
+    }
+    if (! kept.empty() && ! (kept = diff(kept, blocked)).empty())
+        layer->polygons = union_(layer->polygons, kept);
+}
+
 void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, const coord_t step, const coord_t line_width,
     const std::function<void()> &throw_on_cancel)
@@ -4847,80 +5049,34 @@ void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vec
     for (size_t i = 1; i < bodies.size(); ++ i) {
         if (throw_on_cancel)
             throw_on_cancel();
-        SupportGeneratorLayer       *layer = bodies[i];
-        const SupportGeneratorLayer *below = bodies[i - 1];
-        if (layer == nullptr || below == nullptr || std::abs(layer->bottom_z - below->print_z) > EPSILON)
-            continue;
-        const BoundingBox box     = get_extents(layer->polygons);
-        const Polygons    blocked = union_(model[i], roofs[i]);
-        Polygons          kept;
-        for (ExPolygon &part : union_ex(offset(below->polygons, - float(step)))) {
-            Polygons          shape  = to_polygons(std::move(part));
-            const BoundingBox extent = get_extents(shape);
-            // Each part is checked only against what of the layer lies within its box, see intersection_clipped():
-            // checked against the whole layer, the many parts of a layer of many bodies took almost all of the time of
-            // the pass.
-            if (extent.overlap(box) && ! intersection_clipped(shape, layer->polygons).empty()) {
-                append(kept, std::move(shape));
-                continue;
-            }
-            // A body ending: its walls go on where an inside is left between them, as the trees inside it see it, but
-            // not up to the model of a layer it rises to where it is still left by then, narrowed by the step a layer:
-            // there it would touch the model with no interface, under a face that asked for no support or a blocker.
-            // Where it has closed before the model comes in, as at fine layers along a slope of the model, it goes on.
-            // The model is known on a layer of bodies only, so a dome goes on only under one: over the top of the
-            // bodies it would not see the model over it. Within a line of another body of its layer, which would take
-            // it in going up, it ends: kept a line off it, its walls would start over its inside. A cut its wall still
-            // reaches the wall below over, no deeper than half a line less the step, or a tenth of a line where that is
-            // more, as a corner grazed, is lost in the bead.
-            const SupportGeneratorLayer *over = i + 1 < bodies.size() ? bodies[i + 1] : nullptr;
-            if (over == nullptr || std::abs(over->bottom_z - layer->print_z) > EPSILON)
-                continue;
-            const BoundingBox around = extent.inflated(SCALED_EPSILON + line_width);
-            Polygons          clear  = offset(ClipperUtils::clip_clipper_polygons_with_subject_bbox(layer->polygons,
-                around), float(line_width));
-            const float deep = std::max(0.5f * float(line_width) - float(step), 0.1f * float(line_width));
-            if (! intersection(offset(shape, - deep), clear).empty())
-                continue;
-            append(clear, ClipperUtils::clip_clipper_polygons_with_subject_bbox(blocked, around));
-            const size_t rise = size_t(std::min(extent.size().x(), extent.size().y()) /
-                std::max(coord_t(1), 2 * step)) + 1;
-            Polygons outline;
-            for (const Polygon &contour : shape)
-                if (contour.is_counter_clockwise())
-                    outline.push_back(contour);
-            // The model of a layer stands over the dome of the layer below it, a step a layer narrower from there.
-            // A part of it coming in over that keeps the dome off all of it: off only what it covers of it, the dome
-            // would ring it with walls over the inside of the body.
-            for (size_t j = i + 1; j < std::min(model.size(), i + 1 + rise) && bodies[j] != nullptr; ++ j) {
-                // Cut to the box itself: clipped to its edges only, two parts of the model would join along them.
-                const Polygons over_model = intersection(ClipperUtils::clip_clipper_polygons_with_subject_bbox(model[j],
-                    around), Polygons{ around.polygon() });
-                if (over_model.empty())
-                    continue;
-                const Polygons left = offset(outline, - float(step) * float(j - i - 1));
-                if (left.empty())
-                    break;
-                for (ExPolygon &part_of_model : union_ex(over_model))
-                    if (! intersection(to_polygons(part_of_model), left).empty())
-                        append(clear, to_polygons(std::move(part_of_model)));
-            }
-            clear = union_(clear);
-            // Over its holes clear of all that as well, the dome leaning in over them as over its inside.
-            Polygons domed;
-            for (const Polygon &contour : shape) {
-                Polygon hole = contour;
-                hole.reverse();
-                if (contour.is_counter_clockwise() || ! intersection(Polygons{ std::move(hole) }, clear).empty())
-                    domed.push_back(contour);
-            }
-            Polygons dome = diff(domed, clear);
-            // What of it is narrower than half a line prints no bead; opened, a corner keeps clear as well.
-            if (! offset(dome, - 0.75f * float(line_width)).empty())
-                append(kept, diff(opening(dome, 0.25f * float(line_width)), clear));
-        }
-        if (! kept.empty() && ! (kept = diff(kept, blocked)).empty())
-            layer->polygons = union_(layer->polygons, kept);
+        organic_limit_shrink_of_layer(bodies, roofs, model, step, line_width, i);
+    }
+}
+
+void organic_limit_hollow_bodies(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
+    const std::vector<Polygons> &model, const bool on_model, const coord_t line_width, const coord_t move,
+    const coord_t step, const coord_t first_layer_expansion, const std::vector<Polygons> &model_near,
+    const std::function<void()> &throw_on_cancel,
+    const std::function<Polygons(size_t, const BoundingBox &)> &model_under)
+{
+    const coord_t      whole_move = std::min(move, line_width / 2);
+    OrganicWholeBodies kept       = organic_whole_bodies(bodies, model, whole_move, line_width, throw_on_cancel);
+    const auto         ground     = [&](const size_t i) {
+        organic_ground_whole_body(kept, bodies, model, whole_move, line_width, first_layer_expansion, i);
+    };
+    // The next layer to narrow.
+    size_t     next   = 1;
+    const auto narrow = [&](const size_t i) {
+        assert(i == next);
+        organic_limit_shrink_of_layer(bodies, roofs, model, step, line_width, i);
+        next = i + 1;
+    };
+    organic_limit_body_growth(bodies, roofs, model, on_model, line_width, move, true, model_near, throw_on_cancel,
+        model_under, ground, narrow);
+    while (next < bodies.size()) {
+        if (throw_on_cancel)
+            throw_on_cancel();
+        narrow(next);
     }
 }
 
@@ -5863,12 +6019,8 @@ Polygons organic_model_under(const PrintObject &object, const TreeModelVolumes &
             }
         return intersection(widen_near(near), slices);
     }
-    if (cache->islands.size() < object.layer_count()) {
-        cache->islands.resize(object.layer_count());
-        cache->island_known.resize(object.layer_count());
-        cache->island_far_counted.resize(object.layer_count());
-        cache->island_whole_drops.resize(object.layer_count());
-    }
+    if (cache->islands.size() < object.layer_count())
+        cache->resize(cache->layers.size(), object.layer_count());
     std::vector<Polygons> &reach       = cache->islands[top];
     std::vector<bool>     &known       = cache->island_known[top];
     std::vector<bool>     &far_counted = cache->island_far_counted[top];
@@ -6070,12 +6222,10 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
     const double touch  = 0.5 * (double(line_width) - pitch);
     const double bridge = 2. * (double(reach) - touch);
     const double end    = std::min(0.5 * double(line_width), double(reach) - touch);
-    for (size_t above = bodies.size(); above -- > 1;) {
+    const auto   widen_under = [&](const size_t above) {
         const Polygons        &roof  = roofs[above];
         const size_t           below = above - 1;
         SupportGeneratorLayer *layer = bodies[below];
-        if (roof.empty() || layer == nullptr)
-            continue;
         if (throw_on_cancel)
             throw_on_cancel();
         BoundingBox where = get_extents(roof);
@@ -6155,7 +6305,7 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
                 hanging = hanging_over(union_(bodies_near, roofs_below));
             }
         if (hanging.empty())
-            continue;
+            return;
         // The bodies near the hanging interface widen, the others stay as they are.
         const Polygons        near = offset(hanging, margin);
         std::vector<Polygons> shapes;
@@ -6180,7 +6330,7 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
                 shapes.emplace_back(std::move(islands[i]));
             }
         if (shapes.empty())
-            continue;
+            return;
         const float    apart = float(line_width) + half;
         const Polygons room  = diff(offset(roof, half), union_(model[below], offset(fixed, apart)));
         std::vector<std::vector<Polygons>> steps{ shapes };
@@ -6555,7 +6705,31 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
             tbb::parallel_invoke([&] { target->polygons = union_(target->polygons, added[m]); },
                 [&] { target->solid_polygons = union_(target->solid_polygons, solid); });
         });
-    }
+    };
+    // The layers below a roof that its flares may lie on, see dry_run above. The flares stand on the layer below those,
+    // and what is asked of the model there may look a layer farther down.
+    const auto lean_steps = [lean, step](const size_t m) {
+        return step > lean ? size_t(double(m) * lean / step) : m;
+    };
+    size_t num_layers = 1;
+    while (num_layers < bodies.size() && lean_steps(num_layers) < max_steps)
+        ++ num_layers;
+    // Roofs so far apart that none of them reads or widens what another widens go side by side, those nearer to each
+    // other from the top down.
+    std::vector<std::vector<size_t>> groups;
+    for (size_t above = bodies.size(); above -- > 1;)
+        if (! roofs[above].empty() && bodies[above - 1] != nullptr) {
+            if (groups.empty() || groups.back().back() - above > num_layers + 2)
+                groups.emplace_back();
+            groups.back().push_back(above);
+        }
+    tbb::parallel_for(size_t(0), groups.size(), [&](const size_t i) {
+        // A thread waiting for others within a group takes up no other group meanwhile.
+        tbb::this_task_arena::isolate([&] {
+            for (const size_t above : groups[i])
+                widen_under(above);
+        });
+    });
 }
 
 void organic_end_bodies_at_sparse_roofs(const SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
@@ -6567,15 +6741,20 @@ void organic_end_bodies_at_sparse_roofs(const SupportGeneratorLayersPtr &bodies,
     // A body going on up is to stand on a wall of its own, not on the edge of a roof.
     const float roof_step = .65f * float(line_width);
     const float body_step = .1f * float(line_width);
-    // Going down, as what a layer needs of the one below depends on what it keeps itself.
-    for (size_t l = bodies.size(); l -- > 0;) {
-        SupportGeneratorLayer *layer = bodies[l];
+    // What of a layer lies beside its roof, what the contacts and the roof above need of it, and where the body above
+    // needs nothing of it.
+    struct Cut {
+        Polygons beside, needs, held;
+    };
+    std::vector<Cut> cuts(bodies.size());
+    tbb::parallel_for(size_t(0), bodies.size(), [&](const size_t l) {
+        const SupportGeneratorLayer *layer = bodies[l];
         if (layer == nullptr || layer->bottom_z < EPSILON || roofs[l].empty())
-            continue;
+            return;
         if (throw_on_cancel)
             throw_on_cancel();
-        const Polygons roof = offset(union_(roofs[l]), float(SCALED_EPSILON));
-        Polygons       beside;
+        Polygons      &beside = cuts[l].beside;
+        const Polygons roof   = offset(union_(roofs[l]), float(SCALED_EPSILON));
         ExPolygons     parts  = diff_ex(layer->polygons, roof);
         std::vector<char> meets(parts.size(), 0);
         tbb::parallel_for(size_t(0), parts.size(), [&](const size_t i) {
@@ -6585,23 +6764,41 @@ void organic_end_bodies_at_sparse_roofs(const SupportGeneratorLayersPtr &bodies,
             if (meets[i])
                 append(beside, to_polygons(std::move(parts[i])));
         if (beside.empty())
-            continue;
+            return;
         // A sliver of a contact a tenth of a line wide or less holds nothing of the model.
-        Polygons needs = opening(in_contacts[l], .5f * body_step);
+        Polygons &needs = cuts[l].needs;
+        needs = opening(in_contacts[l], .5f * body_step);
         if (l + 1 < bodies.size()) {
             const Polygons rest = diff(layer->polygons, beside);
             const Polygons held = union_(rest, roof);
             append(needs, diff(roofs[l + 1], offset(held, roof_step)));
-            if (const SupportGeneratorLayer *above = bodies[l + 1]; above != nullptr)
-                append(needs, diff(diff(above->polygons, roofs[l + 1]),
-                    offset(own_filament ? diff(rest, roof) : held, body_step)));
+            if (bodies[l + 1] != nullptr)
+                cuts[l].held = offset(own_filament ? diff(rest, roof) : held, body_step);
         }
-        // The hairs clipping leaves along an outline two layers share need nothing.
-        needs  = opening(union_(needs), float(SCALED_EPSILON));
-        beside = diff(beside, offset(needs, float(line_width)));
-        layer->polygons       = diff(layer->polygons, beside);
-        layer->solid_polygons = diff(layer->solid_polygons, beside);
-    }
+    });
+    // The runs of layers to cut, each from its lowest layer to the one over it. What a layer needs of the one below
+    // depends on what it keeps itself, so each run goes down.
+    std::vector<std::pair<size_t, size_t>> runs;
+    for (size_t l = bodies.size(); l -- > 0;)
+        if (! cuts[l].beside.empty()) {
+            if (runs.empty() || runs.back().first != l + 1)
+                runs.emplace_back(l, l + 1);
+            runs.back().first = l;
+        }
+    tbb::parallel_for(size_t(0), runs.size(), [&](const size_t run) {
+        for (size_t l = runs[run].second; l -- > runs[run].first;) {
+            Polygons              &beside = cuts[l].beside;
+            Polygons              &needs  = cuts[l].needs;
+            SupportGeneratorLayer *layer  = bodies[l];
+            if (l + 1 < bodies.size() && bodies[l + 1] != nullptr)
+                append(needs, diff(diff(bodies[l + 1]->polygons, roofs[l + 1]), cuts[l].held));
+            // The hairs clipping leaves along an outline two layers share need nothing.
+            needs  = opening(union_(needs), float(SCALED_EPSILON));
+            beside = diff(beside, offset(needs, float(line_width)));
+            tbb::parallel_invoke([&] { layer->polygons = diff(layer->polygons, beside); },
+                [&] { layer->solid_polygons = diff(layer->solid_polygons, beside); });
+        }
+    });
 }
 
 void organic_cut_base_interface_on_bed(SupportGeneratorLayer &base, SupportGeneratorLayer *interface,
@@ -7535,11 +7732,18 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
             // mitered corner reaching DefaultMiterLimit times cover, and only near each part, as all of it grows there,
             // see organic_footing_near_box(). Most parts lie within cover of the outline of what offset() grows or
             // inside it, as the distances from it show: those are left out, a few units off the edge of its growth.
-            // Grown whole for each load, what holds a layer of many bodies took most of the time of the trees.
-            const auto unheld = [&held, &grown_in](const Polygons &load, const float cover) {
+            // Grown whole for each load, what holds a layer of many bodies took most of the time of the trees. sure
+            // tells whether all parts were left out so, whatever tree grows beside those of grown.
+            struct Hanging {
+                Polygons polygons;
+                bool     sure = false;
+            };
+            const auto unheld = [&held](const Polygons &load, const float cover, const Polygons &grown) -> Hanging {
+                if (load.empty())
+                    return { {}, true };
                 NearPolygons holding;
                 holding.append(held);
-                holding.append(grown_in);
+                holding.append(grown);
                 ExPolygons               parts = union_ex(load);
                 std::vector<BoundingBox> near;
                 const auto               find_near = [&parts, cover]() {
@@ -7596,7 +7800,7 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
                 }
                 leave_out_held(std::move(own), left_out, double(cover) * (1. - slack) - 10.);
                 if (parts.empty())
-                    return Polygons();
+                    return { {}, true };
                 NearPolygons holding_near;
                 holding_near.append(union_(holding.around(near)));
                 near = find_near();
@@ -7612,6 +7816,8 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
                 if (! as_it_is)
                     taken = union_(taken, pftPositive);
                 leave_out_held(std::move(taken), {}, double(cover) * (as_it_is ? 1. - slack : 1.) - 10.);
+                if (parts.empty())
+                    return { {}, true };
                 near = find_near();
                 std::vector<Polygons> hanging(parts.size());
                 tbb::parallel_for(Range(0, parts.size()), [&](const Range &range) {
@@ -7619,14 +7825,31 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
                         hanging[i] = diff(to_polygons(parts[i]),
                             offset(organic_footing_near_box(holding_near, near[i], cover, jtMiter), cover));
                 });
-                Polygons out;
+                Hanging out;
                 for (Polygons &part : hanging)
-                    append(out, std::move(part));
+                    append(out.polygons, std::move(part));
                 return out;
             };
+            // On most layers no tip grows, so what hangs of each load is found for all of them at once, and again only
+            // where a tip grown for a load before it may hold some of it.
+            const Polygons     grown_before = grown_in;
+            const float        tree_cover   = float(double(width) + move);
+            Hanging            roof_hangs, wall_hangs, solid_hangs, tree_hangs;
+            tbb::parallel_invoke(
+                [&] {
+                    if (! roof_load.empty())
+                        hold_roof_lines(roof_load);
+                },
+                [&] { roof_hangs = unheld(roof_load, float(reach), grown_before); },
+                [&] { wall_hangs = unheld(wall_load, float(width), grown_before); },
+                [&] { solid_hangs = unheld(solid_load, half, grown_before); },
+                [&] { tree_hangs = unheld(tree_load, tree_cover, grown_before); });
+            const auto still_hangs = [&](Hanging &found, const Polygons &load, const float cover) {
+                return found.sure || grown_in.size() == grown_before.size() ? std::move(found.polygons) :
+                                                                              unheld(load, cover, grown_in).polygons;
+            };
             if (! roof_load.empty()) {
-                hold_roof_lines(roof_load);
-                Polygons hanging = unheld(roof_load, float(reach));
+                Polygons hanging = still_hangs(roof_hangs, roof_load, float(reach));
                 // No tree holds what of a roof printed in loops the fill prints nothing of, see organic_roof_silent(),
                 // but where a roof of the layer above lies within reach of it: it holds that roof there, as the trees
                 // keep out of the roofs of their layer, and is held as every point of a roof is. Found of the islands
@@ -7649,9 +7872,9 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
                 grow_tips(hanging, float(reach));
             }
             if (! wall_load.empty())
-                grow_tips(unheld(wall_load, float(width)), float(width));
+                grow_tips(still_hangs(wall_hangs, wall_load, float(width)), float(width));
             if (! solid_load.empty())
-                grow_tips(unheld(solid_load, half), half);
+                grow_tips(still_hangs(solid_hangs, solid_load, half), half);
             if (! tree_load.empty()) {
                 // A part of a tree touching nothing that holds it stands on nothing, however near it lies: a tree going into
                 // a wall whose way the model or a roof bars ends short of the wall, its last bead beside nothing. The paths
@@ -7680,7 +7903,7 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
                 NearPolygons trees_held;
                 trees_held.append(grown_in);
                 trees_held.grow = float(SCALED_EPSILON);
-                Polygons          hanging = unheld(tree_load, float(double(width) + move));
+                Polygons          hanging = still_hangs(tree_hangs, tree_load, tree_cover);
                 // The wall holds what a tree that went into it printed beside it on the layer above, see place_next.
                 // Unlike a tree on this layer, what it printed there holds no other part within reach of it.
                 if (! into_walls.empty())
@@ -7701,18 +7924,17 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
                             }
                 });
                 // Each of them gets its own, but where one grown for another reaches under the middle of its bead.
-                const float  cover = float(double(width) + move);
                 NearPolygons grown;
                 for (const std::vector<TreeLoop> &loops : loose)
                     for (const TreeLoop &loop : loops)
                         if (! grown.touch(loop.middle)) {
                             const size_t before = grown_in.size();
-                            grow_tips(loop.shape, cover);
+                            grow_tips(loop.shape, tree_cover);
                             grown.append(Polygons(grown_in.begin() + before, grown_in.end()));
                         }
                 if (! grown.polygons.empty())
-                    hanging = diff(hanging, offset(grown.polygons, cover));
-                grow_tips(hanging, cover);
+                    hanging = diff(hanging, offset(grown.polygons, tree_cover));
+                grow_tips(hanging, tree_cover);
             }
         }
         // On the first layer the trees coming down onto it end in feet in its flange, and the tips grown on it start no
@@ -8210,34 +8432,38 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                 const coord_t first_layer_expansion = volumes.m_belt_floor.empty() &&
                         print_object.slicing_parameters().raft_layers() == 0 ?
                     std::max(coord_t(0), scaled<coord_t>(print_object.config().raft_first_layer_expansion.value)) : 0;
-                // On a belt the floor slopes, and a body kept whole straight down would stand over it.
-                if (hollow && volumes.m_belt_floor.empty())
-                    organic_keep_merged_bodies_whole(bodies, model_of,
-                        std::min(config.maximum_move_distance, config.support_line_width / 2),
-                        config.support_line_width, first_layer_expansion, throw_on_cancel);
                 // The model a body stands on, see organic_model_under(). The limit of the growth asks for it by layer,
                 // the flares near their bodies, a layer after another and a dry run after another, and what it is found
-                // from is kept, see OrganicModelUnderCache.
+                // from is kept, see OrganicModelUnderCache: for all layers from the start, as roofs far apart ask for
+                // it side by side, never for the same layer, see organic_widen_bodies_under_roofs().
                 std::function<Polygons(size_t, const BoundingBox &)> model_under;
                 OrganicModelUnderCache                                model_under_cache;
-                if (config.support_rests_on_model)
+                if (config.support_rests_on_model) {
+                    model_under_cache.resize(bodies.size(), print_object.layer_count());
                     model_under = [&print_object, &volumes, &config, &model_under_cache](const size_t layer_idx,
                                       const BoundingBox &box) {
                         return organic_model_under(print_object, volumes, config, layer_idx, box, &model_under_cache);
                     };
+                }
                 // A branch angle steeper than half a line a layer moves the walls by more, as it is set to, and so does
                 // one steeper than a layer height a layer where a hollow body narrows at fine layers, see
                 // organic_wall_step(). The angle is clamped just short of 90 degrees, so the move is finite but may be
-                // very large.
+                // very large. A hollow body is kept whole over its trunks as well, which on a belt, where the floor
+                // slopes, would stand it over the floor, and narrows by a step a layer at most, a layer height at fine
+                // layers.
                 if (volumes.m_belt_floor.empty()) {
-                    organic_limit_body_growth(bodies, roofs, model_of, config.support_rests_on_model, config.support_line_width,
-                        config.maximum_move_distance, hollow,
-                        config.support_rests_on_model ? no_model_near : model_near_of, throw_on_cancel, model_under);
-                    // A hollow body narrows by a step a layer at most as well, a layer height at fine layers.
+                    const std::vector<Polygons> &near_model =
+                        config.support_rests_on_model ? no_model_near : model_near_of;
                     if (hollow)
-                        organic_limit_body_shrink(bodies, roofs, model_of, organic_wall_step(config.layer_height,
-                            config.support_line_width, config.maximum_move_distance), config.support_line_width,
-                            throw_on_cancel);
+                        organic_limit_hollow_bodies(bodies, roofs, model_of, config.support_rests_on_model,
+                            config.support_line_width, config.maximum_move_distance,
+                            organic_wall_step(config.layer_height, config.support_line_width,
+                                config.maximum_move_distance),
+                            first_layer_expansion, near_model, throw_on_cancel, model_under);
+                    else
+                        organic_limit_body_growth(bodies, roofs, model_of, config.support_rests_on_model,
+                            config.support_line_width, config.maximum_move_distance, false, near_model,
+                            throw_on_cancel, model_under);
                 }
                 throw_on_cancel();
                 // Where the bodies print in the place of the contacts.

@@ -225,9 +225,6 @@ struct TreeSupportMeshGroupSettings {
     // Minimum Support Floor Area
     // Minimum area size for the floors of the support. Polygons which have an area smaller than this value will be printed as normal support.
     coord_t                         minimum_bottom_area                     { scaled<coord_t>(1.0) };
-    // Support Horizontal Expansion
-    // Amount of offset applied to all support polygons in each layer. Positive values can smooth out the support areas and result in more sturdy support.
-    coord_t                         support_offset                          { scaled<coord_t>(0.) };
 
 /*********************************************************************/
 /* Parameters for the Cura tree supports implementation:             */

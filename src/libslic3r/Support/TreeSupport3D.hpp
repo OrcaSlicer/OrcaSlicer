@@ -479,11 +479,15 @@ void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const s
 // one side of it alone is closed, see organic_close_cracks(). bodies, roofs and model hold their layers as for
 // organic_widen_bodies_under_roofs().
 // model_near holds them as model does, with the least gap the branches keep from it, which tells a ledge over a part
-// from the wall below it; empty, model does. throw_on_cancel, if set, is called at each layer.
+// from the wall below it; empty, model does. throw_on_cancel, if set, is called at each layer. before, if set, is
+// called for each layer from 1 up in turn, to make its body ready, reading no body but it and the one below, and after
+// for layers from 1 up in turn, once nothing here reads or changes them any more: not for the last ones. Both run
+// beside the limit.
 void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, bool on_model, coord_t line_width, coord_t move, bool hollow = true,
     const std::vector<Polygons> &model_near = {}, const std::function<void()> &throw_on_cancel = {},
-    const std::function<Polygons(size_t, const BoundingBox &)> &model_under = {});
+    const std::function<Polygons(size_t, const BoundingBox &)> &model_under = {},
+    const std::function<void(size_t)> &before = {}, const std::function<void(size_t)> &after = {});
 
 // Keep each hollow body that goes on over a body of the layer below whole there but for a band of step along its outline,
 // away from the model and the roofs of its own layer. A body ending with an inside, wider than one and a half lines of
@@ -492,6 +496,14 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
 void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, coord_t step, coord_t line_width,
     const std::function<void()> &throw_on_cancel = {});
+
+// The three above on hollow bodies in turn: kept whole by move, or half a line_width where that is less, limited in
+// growth, and limited in shrinking by step. Going up, each follows a few layers after the one before it, side by side.
+void organic_limit_hollow_bodies(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
+    const std::vector<Polygons> &model, bool on_model, coord_t line_width, coord_t move, coord_t step,
+    coord_t first_layer_expansion, const std::vector<Polygons> &model_near = {},
+    const std::function<void()> &throw_on_cancel = {},
+    const std::function<Polygons(size_t, const BoundingBox &)> &model_under = {});
 
 // Whether layers of layer_height are fine for walls of line_width: lower than a sixth of a line, where a wall over the
 // wall below by half a line leans out over nothing by far more than 45 degrees, 80 degrees at 0.02 mm layers and
@@ -546,7 +558,8 @@ std::optional<Polygons> organic_widen_part(const ExPolygon &island, const Boundi
     const BoundingBox &box, float delta, size_t *points = nullptr);
 
 // What organic_model_under() finds the model from, kept from call to call: of one object and its settings, while its
-// slices stay as they are, asked from one thread. It takes up as much as it keeps until let go.
+// slices stay as they are. Once resized for all its layers, it may be asked from several threads, but for one layer
+// from one at a time. It takes up as much as it keeps until let go.
 struct OrganicModelUnderCache
 {
     // The model under all the areas a branch of a layer may rest on, found once finding it near the boxes asked for has
@@ -576,6 +589,15 @@ struct OrganicModelUnderCache
     std::vector<std::vector<bool>>     island_known;
     std::vector<std::vector<bool>>     island_far_counted;
     std::vector<std::vector<bool>>     island_whole_drops;
+
+    void resize(size_t support_layers, size_t object_layers)
+    {
+        layers.resize(support_layers);
+        islands.resize(object_layers);
+        island_known.resize(object_layers);
+        island_far_counted.resize(object_layers);
+        island_whole_drops.resize(object_layers);
+    }
 };
 
 // The model a body on the layer above layer_idx stands on where the support may rest on it, within box: the areas a
