@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "PETG Plastic @FibreSeek 3",
+	"from": "system",
+	"instantiation": "false",
+	"filament_type": ["PETG"],
+	"filament_vendor": "Generic",
+	"nozzle_temperature": [240],
+	"nozzle_temperature_range_high": [260],
+	"nozzle_temperature_range_low": [220],
+	"bed_temperature": [80],
+	"filament_diameter": [1.75],
+	"filament_max_volumetric_speed": [20],
+	"filament_retraction_length": [0.8],
+	"filament_retraction_speed": [40],
+	"filament_z_hop": [0.4],
+	"cooling_plate_fan_speed": [100],
+	"filament_cooling_final_speed": [30],
+	"filament_cooling_initial_speed": [10],
+	"compatible_printers_condition": "printer_model =~ /FibreSeek/"
+}

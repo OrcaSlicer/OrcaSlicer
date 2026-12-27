@@ -1,0 +1,41 @@
+{
+	"name": "FibreSeek",
+	"url": "",
+	"version": "01.00.00.01",
+	"force_update": "0",
+	"description": "FibreSeek 3 continuous fiber composite printer configurations",
+	"machine_model_list": [
+		{
+			"name": "FibreSeek 3",
+			"sub_path": "machine/FibreSeek 3.json"
+		}
+	],
+	"process_list": [
+		{
+			"name": "fdm_process_fibreseek_speedy",
+			"sub_path": "process/fdm_process_fibreseek_speedy.json"
+		},
+		{
+			"name": "fdm_process_fibreseek_reinforced",
+			"sub_path": "process/fdm_process_fibreseek_reinforced.json"
+		},
+		{
+			"name": "fdm_process_fibreseek_fortified",
+			"sub_path": "process/fdm_process_fibreseek_fortified.json"
+		},
+		{
+			"name": "fdm_process_fibreseek_plastic_only",
+			"sub_path": "process/fdm_process_fibreseek_plastic_only.json"
+		}
+	],
+	"filament_list": [
+		{
+			"name": "CFC PETG @FibreSeek 3",
+			"sub_path": "filament/CFC PETG @FibreSeek 3.json"
+		},
+		{
+			"name": "PETG Plastic @FibreSeek 3",
+			"sub_path": "filament/PETG Plastic @FibreSeek 3.json"
+		}
+	]
+}

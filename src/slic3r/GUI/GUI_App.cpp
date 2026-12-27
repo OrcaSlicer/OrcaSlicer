@@ -11573,8 +11573,14 @@ void GUI_App::sync_cloud_providers_from_presets()
         return;
     }
 
-    bool snapmaker_seen = false;
-    bool bbl_seen       = false;
+    bool snapmaker_seen  = false;
+    bool bbl_seen        = false;
+
+    // Network-bound Bambu printers never become printer presets; they live in the
+    // last_selected_machine config section keyed by agent id. Honor those too.
+    if (!app_config->get("last_selected_machine", BBL_PRINTER_AGENT_ID).empty())
+        bbl_seen = true;
+    bool fibreseek_seen  = false;
 
     // The saved machine selection reflects what the user actually has set up,
     // even before any preset dialog is opened or edited.
@@ -11583,12 +11589,15 @@ void GUI_App::sync_cloud_providers_from_presets()
         snapmaker_seen = true;
     if (boost::icontains(saved_machine, "bambu"))
         bbl_seen = true;
+    if (boost::icontains(saved_machine, "fibreseek"))
+        fibreseek_seen = true;
 
     // The currently edited printer may be a SYSTEM profile (e.g. "Snapmaker U1"),
     // which get_presets() does not enumerate; use the vendor-table detection instead.
     switch (preset_bundle->get_current_vendor_type()) {
         case VendorType::Marlin_Snapmaker: snapmaker_seen = true; break;
         case VendorType::Marlin_BBL:       bbl_seen       = true; break;
+        case VendorType::Marlin_FibreSeek: fibreseek_seen = true; break;
         default: break;
     }
 
@@ -11604,8 +11613,10 @@ void GUI_App::sync_cloud_providers_from_presets()
             snapmaker_seen = true;
         if (agent == BBL_PRINTER_AGENT_ID || boost::icontains(model, "bambu"))
             bbl_seen = true;
+        if (boost::icontains(model, "fibreseek"))
+            fibreseek_seen = true;
     }
-    BOOST_LOG_TRIVIAL(info) << "[cloud] scanned " << total << " user printer presets + saved machine '" << saved_machine << "' snapmaker=" << snapmaker_seen << " bbl=" << bbl_seen;
+    BOOST_LOG_TRIVIAL(info) << "[cloud] scanned " << total << " user printer presets + saved machine '" << saved_machine << "' snapmaker=" << snapmaker_seen << " bbl=" << bbl_seen << " fibreseek=" << fibreseek_seen;
 
     if (snapmaker_seen && !app_config->has_cloud_provider(SNAPMAKER_CLOUD_PROVIDER)) {
         app_config->add_cloud_provider(SNAPMAKER_CLOUD_PROVIDER);
@@ -11615,7 +11626,11 @@ void GUI_App::sync_cloud_providers_from_presets()
         app_config->add_cloud_provider(BBL_CLOUD_PROVIDER);
         BOOST_LOG_TRIVIAL(info) << "[cloud] auto-enabled bambu cloud provider: a Bambu printer preset exists";
     }
-    if (snapmaker_seen || bbl_seen)
+    if (fibreseek_seen && !app_config->has_cloud_provider(FIBRESEEK_CLOUD_PROVIDER)) {
+        app_config->add_cloud_provider(FIBRESEEK_CLOUD_PROVIDER);
+        BOOST_LOG_TRIVIAL(info) << "[cloud] auto-enabled fibreseek cloud provider: a FibreSeek printer preset exists";
+    }
+    if (snapmaker_seen || bbl_seen || fibreseek_seen)
         app_config->save();
 }
 

@@ -46,7 +46,8 @@ enum class VendorType {
     Marlin,
     Marlin_BBL,
     Klipper_Qidi,
-    Marlin_Snapmaker
+    Marlin_Snapmaker,
+    Marlin_FibreSeek
 };
 struct ConnectMachineInfo
 {
