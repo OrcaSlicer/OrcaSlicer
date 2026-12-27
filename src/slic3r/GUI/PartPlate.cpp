@@ -5919,6 +5919,12 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
         std::vector<int> f_map = wxGetApp().plater()->get_global_filament_map();
         std::fill(f_map.begin(), f_map.end(), 1);
         wxGetApp().plater()->set_global_filament_map(f_map);
+        // A project's plates load before its printer is selected, so a map per rack hotend, with every filament on the one
+        // tool, can already be the new printer's own.
+        const std::vector<int> plate_map = get_filament_maps();
+        if (get_filament_map_mode() == fmmNozzleManual && selected_printer_has_one_tool_rack() &&
+            std::all_of(plate_map.begin(), plate_map.end(), [](int tool) { return tool == 1; }))
+            return;
         // clear filament map and mode in single extruder mode
         clear_filament_map();
         //clear_filament_map_mode();

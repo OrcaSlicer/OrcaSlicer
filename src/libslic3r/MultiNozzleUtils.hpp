@@ -308,6 +308,18 @@ std::vector<int> nozzle_addr_ids(const MachineTopology &topology, const std::vec
 std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> rack_loaded_filaments_by_group(
     const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list,
     const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded_by_addr);
+// Hotend racks: raises each hotend's capacity to its own lane plus each tray the printer reports in a unit bound to it
+// alone, which the topology doesn't know. loaded_by_group comes from rack_loaded_filaments_by_group().
+void add_reported_rack_places(std::vector<int> &capacities, const std::vector<NozzleInfo> &nozzle_list,
+                              const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded_by_group);
+// Hotend racks: the hotend of each filament a custom map starts with, as its index in nozzle_list. A filament keeps its
+// hotend in nozzle_map while that one has room and suits it. Otherwise it takes the first hotend with room that it can
+// print with, else the first it can print with, else the first installed one. The used filaments choose first; the others
+// get a hotend too, so that no entry is left on one the rack doesn't have. nozzle_map is returned as it is when no
+// hotend is installed.
+std::vector<int> place_filaments_on_rack(const std::vector<NozzleInfo> &nozzle_list, const std::vector<int> &capacities,
+                                         const std::vector<int> &nozzle_map, const std::vector<unsigned int> &used_filaments,
+                                         const std::map<int, std::set<NozzleVolumeType>> &unprintable_flow);
 // Hotend racks: adds virtual hotends (copies of a real hotend of the size a filament needs, Standard ones of
 // default_diameter for filaments with no size) to nozzle_list until the used filaments fit, and returns each
 // hotend's capacity by group_id. A virtual hotend holds one filament. selected_nozzle_diameters is indexed by

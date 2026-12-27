@@ -1722,13 +1722,7 @@ static FilamentGroupContext build_filament_group_context(
             // the printer reports bound to it alone, by the same rule. The report gives a
             // unit's trays a place of their own on one hotend only, so two hotends never count the same trays.
             std::vector<int> capacities = MultiNozzleUtils::rack_hotend_capacities(topology, nozzle_list);
-            std::map<int, int> own_places;
-            for (const FilamentGroupUtils::NozzleLoadedFilamentInfo &loaded : context.machine_info.nozzle_loaded_filaments)
-                if (loaded.valid && loaded.own_place)
-                    ++own_places[loaded.nozzle_id];
-            for (const auto &[group_id, places] : own_places)
-                if (group_id >= 0 && size_t(group_id) < capacities.size() && nozzle_list[size_t(group_id)].installed)
-                    capacities[size_t(group_id)] = std::max(capacities[size_t(group_id)], 1 + places);
+            MultiNozzleUtils::add_reported_rack_places(capacities, nozzle_list, context.machine_info.nozzle_loaded_filaments);
             context.nozzle_info.per_nozzle_capacity = std::move(capacities);
         } else {
             const std::string default_diameter = print_config.nozzle_diameter.values.empty() ? std::string() :

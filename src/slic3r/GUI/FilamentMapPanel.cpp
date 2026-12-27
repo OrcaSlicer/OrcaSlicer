@@ -16,7 +16,9 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <map>
+#include <numeric>
 #include <optional>
+#include <set>
 #include <vector>
 #include <cstddef>
 #include <string>
@@ -120,7 +122,56 @@ RackHotends selected_printer_rack_hotends()
     RackHotends           rack;
     rack.hotends    = MultiNozzleUtils::build_nozzle_list(topology);
     rack.capacities = MultiNozzleUtils::rack_hotend_capacities(topology, rack.hotends);
+    if (Plater *plater = wxGetApp().plater(); plater != nullptr && plater->get_machine_sync_status())
+        MultiNozzleUtils::add_reported_rack_places(rack.capacities, rack.hotends,
+                                                   MultiNozzleUtils::rack_loaded_filaments_by_group(topology, rack.hotends, plater->get_nozzle_loaded_filament_info()));
     return rack;
+}
+
+// The flow types each filament of the project has no settings for, as slicing checks it. Slicing keeps only the tool's flow
+// types of the printer's variant list; each hotend of a rack has its own flow type, so the whole list is kept.
+static std::map<int, std::set<NozzleVolumeType>> rack_unprintable_flow(size_t filament_count)
+{
+    const DynamicPrintConfig full_config = wxGetApp().preset_bundle->full_config(false);
+    const auto              *variants    = full_config.option<ConfigOptionStrings>("printer_extruder_variant");
+    if (variants == nullptr)
+        return {};
+    std::vector<unsigned int> filaments(filament_count);
+    std::iota(filaments.begin(), filaments.end(), 0u);
+    return filament_unprintable_flow(full_config, variants->values, filaments);
+}
+
+static std::vector<unsigned int> zero_based(const std::vector<int> &filament_ids)
+{
+    std::vector<unsigned int> filaments;
+    for (int filament_id : filament_ids)
+        if (filament_id >= 1)
+            filaments.push_back(unsigned(filament_id - 1));
+    return filaments;
+}
+
+static std::vector<int> rack_volume_map(const RackHotends &rack, const std::vector<int> &nozzle_map, std::vector<int> volume_map)
+{
+    for (size_t idx = 0; idx < nozzle_map.size(); ++idx)
+        if (nozzle_map[idx] >= 0 && size_t(nozzle_map[idx]) < rack.hotends.size())
+            volume_map[idx] = int(rack.hotends[size_t(nozzle_map[idx])].volume_type);
+    return volume_map;
+}
+
+void start_custom_rack_map(PartPlate &plate)
+{
+    const RackHotends rack = selected_printer_rack_hotends();
+    if (std::none_of(rack.hotends.begin(), rack.hotends.end(), [](const MultiNozzleUtils::NozzleInfo &hotend) { return hotend.installed; }))
+        return;
+    const DynamicPrintConfig &project_config = wxGetApp().preset_bundle->project_config;
+    const size_t              filament_count = project_config.option<ConfigOptionStrings>("filament_colour")->values.size();
+    std::vector<int>          nozzle_map     = plate.get_filament_nozzle_maps();
+    nozzle_map.resize(filament_count, 0);
+    nozzle_map = MultiNozzleUtils::place_filaments_on_rack(rack.hotends, rack.capacities, nozzle_map, zero_based(plate.get_extruders()),
+                                                           rack_unprintable_flow(filament_count));
+    plate.set_filament_maps(std::vector<int>(filament_count, 1));
+    plate.set_filament_nozzle_maps(nozzle_map);
+    plate.set_filament_volume_maps(rack_volume_map(rack, nozzle_map, std::vector<int>(filament_count, int(nvtStandard))));
 }
 
 bool selected_printer_shows_filament_map()
@@ -147,15 +198,11 @@ FilamentMapRackPanel::FilamentMapRackPanel(wxWindow                       *paren
     m_filament_nozzle_map.resize(color.size(), 0);
     m_filament_volume_map.resize(color.size(), 0);
 
-    std::vector<unsigned int> used_filaments;
-    for (int filament_id : filament_list)
-        if (filament_id >= 1)
-            used_filaments.push_back(unsigned(filament_id - 1));
-    // Each filament's variants as slicing reads them. Slicing keeps only the tool's flow types of the printer's variant
-    // list; each hotend here has its own flow type, so the whole list is kept.
-    const DynamicPrintConfig full_config = wxGetApp().preset_bundle->full_config(false);
-    if (const auto *variants = full_config.option<ConfigOptionStrings>("printer_extruder_variant"))
-        m_unprintable_flow = filament_unprintable_flow(full_config, variants->values, used_filaments);
+    const std::vector<unsigned int> used_filaments = zero_based(filament_list);
+    m_unprintable_flow                             = rack_unprintable_flow(color.size());
+    // A map from an earlier slice or the project's default of the first hotend for all is a starting point.
+    m_filament_nozzle_map = MultiNozzleUtils::place_filaments_on_rack(m_rack.hotends, m_rack.capacities, m_filament_nozzle_map,
+                                                                      used_filaments, m_unprintable_flow);
 
     auto top_sizer   = new wxBoxSizer(wxVERTICAL);
     auto description = new Label(this, _L("We will slice according to this grouping method:"));
@@ -180,27 +227,9 @@ FilamentMapRackPanel::FilamentMapRackPanel(wxWindow                       *paren
         zone_sizer->Add(m_zones[idx], 0, wxEXPAND);
     }
 
-    // A filament keeps its hotend while that hotend has room and suits it, so a map from an earlier slice or the
-    // project's default of the first hotend for all is a starting point. Otherwise it takes the first hotend with room
-    // that it can print with, else the first it can print with, else the first hotend.
-    std::vector<int> filaments_on(m_zones.size(), 0);
-    for (unsigned int filament : used_filaments) {
-        if (filament >= color.size())
-            continue;
-        int hotend = m_filament_nozzle_map[filament];
-        if (!installed(hotend) || filaments_on[size_t(hotend)] >= m_rack.capacities[size_t(hotend)] || !prints_with(filament, hotend)) {
-            hotend = -1;
-            for (int pass = 0; pass < 3 && hotend < 0; ++pass)
-                for (size_t idx = 0; idx < m_zones.size() && hotend < 0; ++idx)
-                    if (m_zones[idx] != nullptr && (pass == 2 || prints_with(filament, int(idx))) &&
-                        (pass > 0 || filaments_on[idx] < m_rack.capacities[idx]))
-                        hotend = int(idx);
-            if (hotend < 0)
-                continue;
-        }
-        ++filaments_on[size_t(hotend)];
-        m_zones[size_t(hotend)]->AddColorBlock(Hex2Color(color[filament]), type[filament], int(filament) + 1);
-    }
+    for (unsigned int filament : used_filaments)
+        if (filament < color.size() && installed(m_filament_nozzle_map[filament]))
+            m_zones[size_t(m_filament_nozzle_map[filament])]->AddColorBlock(Hex2Color(color[filament]), type[filament], int(filament) + 1);
     top_sizer->Add(zone_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(15));
 
     auto tips = new Label(this, _L("Tip: You can drag the filaments to reassign them to different nozzles."));
@@ -306,12 +335,7 @@ std::vector<int> FilamentMapRackPanel::GetFilamentNozzleMaps() const
 
 std::vector<int> FilamentMapRackPanel::GetFilamentVolumeMaps() const
 {
-    std::vector<int>       volume_map = m_filament_volume_map;
-    const std::vector<int> nozzle_map = GetFilamentNozzleMaps();
-    for (size_t idx = 0; idx < nozzle_map.size(); ++idx)
-        if (nozzle_map[idx] >= 0 && size_t(nozzle_map[idx]) < m_rack.hotends.size())
-            volume_map[idx] = int(m_rack.hotends[size_t(nozzle_map[idx])].volume_type);
-    return volume_map;
+    return rack_volume_map(m_rack, GetFilamentNozzleMaps(), m_filament_volume_map);
 }
 
 NozzleInventory nozzle_inventory(const PresetBundle &preset_bundle)

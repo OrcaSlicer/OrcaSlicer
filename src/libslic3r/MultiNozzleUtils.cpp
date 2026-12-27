@@ -86,6 +86,57 @@ std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> rack_loaded_filaments_
     return loaded;
 }
 
+void add_reported_rack_places(std::vector<int> &capacities, const std::vector<NozzleInfo> &nozzle_list,
+                              const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded_by_group)
+{
+    std::map<int, int> own_places;
+    for (const FilamentGroupUtils::NozzleLoadedFilamentInfo &loaded : loaded_by_group)
+        if (loaded.valid && loaded.own_place)
+            ++own_places[loaded.nozzle_id];
+    for (const auto &[group_id, places] : own_places)
+        if (group_id >= 0 && size_t(group_id) < capacities.size() && nozzle_list[size_t(group_id)].installed)
+            capacities[size_t(group_id)] = std::max(capacities[size_t(group_id)], 1 + places);
+}
+
+std::vector<int> place_filaments_on_rack(const std::vector<NozzleInfo> &nozzle_list, const std::vector<int> &capacities,
+                                         const std::vector<int> &nozzle_map, const std::vector<unsigned int> &used_filaments,
+                                         const std::map<int, std::set<NozzleVolumeType>> &unprintable_flow)
+{
+    std::vector<int> placed = nozzle_map;
+    std::vector<int> filaments_on(nozzle_list.size(), 0);
+    const auto has_room = [&](size_t hotend) { return filaments_on[hotend] < capacities[hotend]; };
+    const auto suits    = [&](size_t filament, size_t hotend) {
+        const auto unprintable = unprintable_flow.find(int(filament));
+        return unprintable == unprintable_flow.end() || unprintable->second.count(nozzle_list[hotend].volume_type) == 0;
+    };
+    const auto place = [&](size_t filament) {
+        const int current = nozzle_map[filament];
+        if (current >= 0 && size_t(current) < nozzle_list.size() && nozzle_list[size_t(current)].installed &&
+            has_room(size_t(current)) && suits(filament, size_t(current))) {
+            ++filaments_on[size_t(current)];
+            return;
+        }
+        for (int pass = 0; pass < 3; ++pass)
+            for (size_t hotend = 0; hotend < nozzle_list.size(); ++hotend)
+                if (nozzle_list[hotend].installed && (pass == 2 || suits(filament, hotend)) && (pass > 0 || has_room(hotend))) {
+                    placed[filament] = int(hotend);
+                    ++filaments_on[hotend];
+                    return;
+                }
+    };
+
+    std::vector<bool> is_used(nozzle_map.size(), false);
+    for (unsigned int filament : used_filaments)
+        if (filament < is_used.size() && !is_used[filament]) {
+            is_used[filament] = true;
+            place(filament);
+        }
+    for (size_t filament = 0; filament < is_used.size(); ++filament)
+        if (!is_used[filament])
+            place(filament);
+    return placed;
+}
+
 std::vector<int> add_virtual_rack_hotends(const MachineTopology           &topology,
                                           std::vector<NozzleInfo>         &nozzle_list,
                                           const std::vector<unsigned int> &used_filaments,

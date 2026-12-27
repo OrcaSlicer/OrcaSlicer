@@ -318,15 +318,23 @@ void FilamentGroupPopup::SetFilamentMapMode(const FilamentMapMode shown_mode)
             return shown_mode;
         return current == fmmManual || current == fmmNozzleManual ? current : selected_printer_custom_map_mode();
     };
+    const auto set_plate_mode = [&mode_for](PartPlate *plate) {
+        const FilamentMapMode old_mode = plate->get_filament_map_mode();
+        const FilamentMapMode mode     = mode_for(old_mode);
+        // The map goes after the mode, since a change of mode clears it.
+        plate->set_filament_map_mode(mode);
+        if (mode == fmmNozzleManual && old_mode != fmmNozzleManual)
+            start_custom_rack_map(*plate);
+    };
     if (m_sync_plate) {
         if (m_slice_all) {
             auto plate_list = plater_ref->get_partplate_list().get_plate_list();
             for (int i = 0; i < plate_list.size(); ++i) {
-                plate_list[i]->set_filament_map_mode(mode_for(plate_list[i]->get_filament_map_mode()));
+                set_plate_mode(plate_list[i]);
             }
         }
         else {
-            partplate_ref->set_filament_map_mode(mode_for(partplate_ref->get_filament_map_mode()));
+            set_plate_mode(partplate_ref);
         }
         return;
     }

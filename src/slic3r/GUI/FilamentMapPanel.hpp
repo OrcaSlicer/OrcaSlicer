@@ -22,6 +22,7 @@ namespace Slic3r {
 class PresetBundle;
 
 namespace GUI {
+class PartPlate;
 
 // The nozzles a printer's extruders carry, per extruder: the most nozzles it can hold (the printer's
 // extruder_max_nozzle_count), its nozzle volume type (the project's nozzle_volume_type) and how many nozzles of each
@@ -48,7 +49,7 @@ bool selected_printer_groups_filaments();
 // plate icons can ask on every frame.
 bool selected_printer_has_one_tool_rack();
 // The hotends of a rack, in the order of the nozzle list a filament_nozzle_map indexes, with how many filaments each
-// can hold in one print.
+// can hold in one print. That counts the units a linked printer of the selected model reports bound to it.
 struct RackHotends
 {
     std::vector<MultiNozzleUtils::NozzleInfo> hotends;
@@ -60,6 +61,9 @@ RackHotends selected_printer_rack_hotends();
 // plate's filament map icon: it groups filaments, and the dialog has a zone for each of its two tools or each hotend of
 // its rack.
 bool selected_printer_shows_filament_map();
+// Gives the plate the per-hotend map that the dialog's Custom page starts with, so that it can be sliced without opening
+// the dialog. Leaves the plate alone when the rack has no hotend installed.
+void start_custom_rack_map(PartPlate &plate);
 // The mode a custom map is stored with: per rack hotend on a one-tool rack, per tool otherwise.
 FilamentMapMode selected_printer_custom_map_mode();
 

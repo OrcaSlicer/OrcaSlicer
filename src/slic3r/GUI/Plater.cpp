@@ -11984,9 +11984,9 @@ std::vector<std::vector<DynamicPrintConfig>> Plater::priv::get_extruder_filament
     return filament_infos;
 }
 
-// What the selected printer reports ready at each hotend of its rack, for the Auto For Match grouping: one entry per
-// slot that can feed the hotend, with the hotend's address as nozzle_id. Empty when no printer is selected or it has
-// no direct-connected rack.
+// What the selected printer reports ready at each hotend of its rack, for the Auto For Match grouping and the hotends'
+// capacities on the filament map dialog's Custom page: one entry per slot that can feed the hotend, with the hotend's
+// address as nozzle_id. Empty when no printer is selected or it has no direct-connected rack.
 std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> Plater::priv::get_nozzle_loaded_filament_info()
 {
     std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> filament_infos;
@@ -25447,6 +25447,11 @@ void Plater::update_machine_sync_status()
     }
     MachineObject *obj = wxGetApp().getDeviceManager()->get_selected_machine();
     GUI::wxGetApp().sidebar().update_sync_status(obj);
+}
+
+std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> Plater::get_nozzle_loaded_filament_info()
+{
+    return p->get_nozzle_loaded_filament_info();
 }
 
 bool Plater::get_machine_sync_status()
