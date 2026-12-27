@@ -1435,6 +1435,99 @@ TEST_CASE("A rejected Moonraker print start is reported as a failure", "[Moonrak
     CHECK(printer.script().empty());
 }
 
+TEST_CASE("A native Kiln IFS job carries the dialog's selected slots in the uploaded G-code", "[MoonrakerPrinterAgent][Upload][Regression]")
+{
+    const bool bundle = GENERATE(false, true);
+    ScopedTemporaryDir dir("moonraker-kiln-ifs");
+    const auto path = dir.path() / (bundle ? "source.gcode.3mf" : "source.gcode");
+    if (bundle)
+        write_bundle(path.string(), {"1", "2"});
+    else
+        boost::filesystem::ofstream(path, std::ios::binary) << "; source\r\nPRINT_START TOOL=3\r\nT0\r\n";
+
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.set_initial_status({{"ifs", {{"channel_count", 4}, {"tool_map", nlohmann::json::object()},
+                                         {"loaded_channels", {1, 2, 3, 4}}}}, {"AFC", nlohmann::json::object()}});
+    UploadAgent agent(printer);
+    agent.takes_3mf = true;
+    PrintParams params{};
+    params.filename     = path.string();
+    params.plate_index  = 2;
+    params.project_name = "Palette";
+    params.task_use_ams = true;
+    params.ams_mapping  = "[2,1,0,3,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]";
+
+    REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+    const std::string upload = printer.upload();
+    const std::string expected = "IFS_MAP_TOOL TOOL=0 SLOT=3\nIFS_MAP_TOOL TOOL=1 SLOT=2\n"
+                                 "IFS_MAP_TOOL TOOL=2 SLOT=1\nIFS_MAP_TOOL TOOL=3 SLOT=4\n";
+    CHECK(upload.find("filename=\"Palette.gcode\"") != std::string::npos);
+    CHECK(upload.find((bundle ? "; plate 2\n" : "; source\r\n") + expected) != std::string::npos);
+    if (!bundle)
+        CHECK(upload.find(expected + "PRINT_START TOOL=3\r\nT0\r\n") != std::string::npos);
+    CHECK(printer.print_start() == nlohmann::json{{"filename", "Palette.gcode"}});
+    CHECK(printer.script().empty());
+}
+
+TEST_CASE("Moonraker does not add a Kiln mapping to other filament systems", "[MoonrakerPrinterAgent][Upload]")
+{
+    const bool afc = GENERATE(false, true);
+    ScopedTemporaryDir dir("moonraker-without-native-ifs");
+    const auto path = dir.path() / "source.gcode";
+    boost::filesystem::ofstream(path, std::ios::binary) << "PRINT_START\nT0\n";
+    FakePrinter printer(Behavior::AnswersPings);
+    if (afc) {
+        printer.set_initial_status({{"ifs", {{"channel_count", 4}, {"tool_map", nlohmann::json::object()},
+                                             {"loaded_channels", {1, 2, 3, 4}}}}, {"AFC", {{"current_lane", "lane1"}}}});
+    } else {
+        printer.set_initial_status({{"ifs", nlohmann::json::object()}, {"AFC", nlohmann::json::object()}});
+    }
+    UploadAgent agent(printer);
+    PrintParams params{};
+    params.filename = path.string();
+    params.task_use_ams = true;
+    params.ams_mapping = "[2]";
+
+    REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.upload().find("IFS_MAP_TOOL") == std::string::npos);
+    CHECK(printer.upload().find("PRINT_START\nT0\n") != std::string::npos);
+}
+
+TEST_CASE("Moonraker does not start a mapped Kiln IFS job with an empty selected slot", "[MoonrakerPrinterAgent][Upload]")
+{
+    ScopedTemporaryDir dir("moonraker-empty-kiln-slot");
+    const auto path = dir.path() / "source.gcode";
+    boost::filesystem::ofstream(path, std::ios::binary) << "PRINT_START\nT0\n";
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.set_initial_status({{"ifs", {{"channel_count", 4}, {"tool_map", nlohmann::json::object()},
+                                         {"loaded_channels", {1, 2, 4}}}}});
+    UploadAgent agent(printer);
+    PrintParams params{};
+    params.filename = path.string();
+    params.task_use_ams = true;
+    params.ams_mapping = "[2]";
+
+    CHECK(agent.start_local_print(params, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.upload().empty());
+    CHECK(printer.print_start().is_null());
+}
+
+TEST_CASE("Sending a file without starting it does not change the selected mapping", "[MoonrakerPrinterAgent][Upload]")
+{
+    ScopedTemporaryDir dir("moonraker-kiln-storage");
+    const auto path = dir.path() / "source.gcode";
+    boost::filesystem::ofstream(path, std::ios::binary) << "PRINT_START\nT0\n";
+    FakePrinter printer(Behavior::AnswersPings);
+    UploadAgent agent(printer);
+    PrintParams params{};
+    params.filename = path.string();
+    params.task_use_ams = true;
+    params.ams_mapping = "[2]";
+    REQUIRE(agent.start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.upload().find("IFS_MAP_TOOL") == std::string::npos);
+    CHECK(printer.print_start().is_null());
+}
+
 TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job when there is one", "[MoonrakerPrinterAgent][Upload]")
 {
     auto [job_name, file_name] = GENERATE(table<std::string, std::string>({

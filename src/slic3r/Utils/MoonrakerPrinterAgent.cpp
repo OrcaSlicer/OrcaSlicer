@@ -4,6 +4,7 @@
 #include "CrealityCfs.hpp"
 #include "Http.hpp"
 #include "IPrinterAgent.hpp"
+#include "KilnIfsPrintMapping.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -55,6 +56,7 @@
 #include <boost/beast/websocket/rfc6455.hpp>
 #include <boost/beast/websocket/error.hpp>
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/fstream.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/format.hpp>
@@ -236,6 +238,10 @@ public:
     }
     ~UploadFile()
     {
+        if (!m_mapped.empty()) {
+            boost::system::error_code ec;
+            boost::filesystem::remove(m_mapped, ec);
+        }
         if (!m_extracted.empty()) {
             boost::system::error_code ec;
             boost::filesystem::remove(m_extracted, ec);
@@ -247,6 +253,28 @@ public:
     // ok() is false when a bundle's plate G-code could not be extracted.
     bool               ok() const { return !m_failed; }
     const std::string& path() const { return m_path; }
+
+    bool add_kiln_ifs_mapping(const std::string& script)
+    {
+        boost::system::error_code ec;
+        const auto dir = boost::filesystem::temp_directory_path(ec);
+        if (ec)
+            return false;
+        const auto name = boost::filesystem::unique_path("orca-ifs-%%%%-%%%%-%%%%.gcode", ec);
+        if (ec)
+            return false;
+
+        m_mapped = dir / name;
+        boost::filesystem::ifstream source(boost::filesystem::path(m_path), std::ios::binary);
+        boost::filesystem::ofstream destination(m_mapped, std::ios::binary);
+        if (!Slic3r::write_kiln_ifs_mapped_gcode(source, destination, script))
+            return false;
+        destination.close();
+        if (!destination)
+            return false;
+        m_path = m_mapped.string();
+        return true;
+    }
 
     std::string upload_name(std::string name) const
     {
@@ -281,6 +309,7 @@ private:
     std::string             m_source;
     std::string             m_path;
     boost::filesystem::path m_extracted;
+    boost::filesystem::path m_mapped;
     bool                    m_sends_bundle = false;
     bool                    m_failed       = false;
 };
@@ -553,9 +582,45 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
     }
 
-    UploadFile file(gcode_path, params, accepts_3mf());
+    std::string mapping_script;
+    if (params.task_use_ams && !params.ams_mapping.empty() && get_agent_info().id == MOONRAKER_PRINTER_AGENT_ID) {
+        nlohmann::json reply;
+        std::string error;
+        if (!get_json(join_url(device_info.base_url, "/printer/objects/query?ifs&AFC"),
+                      device_info.api_key, cancel_fn, reply, error)) {
+            if (cancel_fn && cancel_fn())
+                return BAMBU_NETWORK_ERR_CANCELED;
+            BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: could not check filament mapping support: " << error;
+            return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
+        }
+        const auto result = reply.find("result");
+        if (result == reply.end() || !result->is_object())
+            return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
+        const auto status = result->find("status");
+        if (status == result->end() || !status->is_object())
+            return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
+        const auto& ifs = status->value("ifs", nlohmann::json::object());
+        if (ifs.contains("tool_map") && ifs.contains("channel_count") &&
+            status->value("AFC", nlohmann::json::object()).empty()) {
+            const auto script = kiln_ifs_mapping_script(ifs, params.ams_mapping);
+            if (!script) {
+                BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: the selected IFS map names an invalid or empty slot";
+                if (update_fn)
+                    update_fn(PrintingStageCreate, 0, _u8L("The selected IFS mapping is invalid or a slot is empty. Refresh the filament slots."));
+                return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
+            }
+            mapping_script = *script;
+        }
+    }
+
+    // Attach the map to this job, rather than setting global state before Moonraker starts the file.
+    UploadFile file(gcode_path, params, mapping_script.empty() && accepts_3mf());
     if (!file.ok()) {
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+    }
+    if (!mapping_script.empty() && !file.add_kiln_ifs_mapping(mapping_script)) {
+        BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: could not write mapped IFS G-code";
+        return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
     }
 
     const std::string upload_filename = file.upload_name(params.project_name);
