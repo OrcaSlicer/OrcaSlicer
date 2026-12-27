@@ -2,6 +2,7 @@
 #define slic3r_TreeSupportLandingCache_hpp_
 
 #include "../ClipperUtils.hpp"
+#include "ExPolygon.hpp"
 
 #include <map>
 #include <utility>

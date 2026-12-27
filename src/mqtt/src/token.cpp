@@ -22,7 +22,13 @@
 #include <cstring>
 #include <iostream>
 
+#include "MQTTAsync.h"
 #include "mqtt/async_client.h"
+#include "mqtt/string_collection.h"
+#include "mqtt/reason_code.h"
+#include "mqtt/iaction_listener.h"
+#include "mqtt/server_response.h"
+#include "mqtt/exception.h"
 
 namespace mqtt {
 

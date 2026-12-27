@@ -2,7 +2,11 @@
 #include "../MixedFilamentColorPrediction.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <numeric>
+#include <vector>
+#include <string>
+#include <utility>
 
 namespace Slic3r {
 

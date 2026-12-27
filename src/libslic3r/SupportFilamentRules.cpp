@@ -1,5 +1,6 @@
 #include "SupportFilamentRules.hpp"
 
+#include "Config.hpp"
 #include "libslic3r/FilamentRulesManager.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -8,7 +9,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
+#include <map>
+#include <exception>
 #include <memory>
+#include <string>
+#include <vector>
+#include <utility>
 
 namespace Slic3r {
 

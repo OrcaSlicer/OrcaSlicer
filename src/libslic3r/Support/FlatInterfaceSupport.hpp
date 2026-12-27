@@ -5,6 +5,7 @@
 #include "../Polygon.hpp"
 #include "../Point.hpp"
 
+#include <cstddef>
 #include <utility>
 #include <vector>
 

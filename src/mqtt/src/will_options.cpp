@@ -17,6 +17,9 @@
  *******************************************************************************/
 
 #include "mqtt/will_options.h"
+#include "mqtt/properties.h"
+#include "mqtt/topic.h"
+#include "mqtt/message.h"
 
 #include <cstring>
 #include <utility>

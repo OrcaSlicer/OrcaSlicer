@@ -4,6 +4,9 @@
 
 #include <array>
 #include <cmath>
+#include <optional>
+#include <string>
+#include <cstddef>
 
 namespace Slic3r::FullSpectrumICCPolynomialEstimator {
 

@@ -1,7 +1,11 @@
 #ifndef slic3r_PaintedProjection_hpp_
 #define slic3r_PaintedProjection_hpp_
 
+#include "Line.hpp"
+#include "Polygon.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include <cstddef>
+#include <vector>
 
 namespace Slic3r {
 

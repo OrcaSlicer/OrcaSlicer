@@ -2,6 +2,11 @@
 
 #include "GUI_Utils.hpp"
 
+#include <wx/panel.h>
+#include <wx/colour.h>
+#include <wx/string.h>
+#include <cstddef>
+#include <libslic3r/MixedFilament.hpp>
 #include <wx/wx.h>
 #include <wx/clrpicker.h>
 #include <wx/gauge.h>

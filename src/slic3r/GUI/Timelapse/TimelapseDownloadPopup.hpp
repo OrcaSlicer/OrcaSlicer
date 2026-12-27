@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -9,6 +10,8 @@
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include <wx/dialog.h>
+#include <wx/string.h>
+#include <wx/event.h>
 #include <wx/timer.h>
 #include <wx/scrolwin.h>
 #include <wx/panel.h>

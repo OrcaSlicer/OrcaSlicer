@@ -3,6 +3,9 @@
 
 #include "ScalableBitmap.hpp"
 
+#include <wx/panel.h>
+#include <wx/string.h>
+#include <widgets/StateColor.hpp>
 #include <wx/wx.h>
 #include <wx/dcclient.h>
 #include <wx/dcgraph.h>

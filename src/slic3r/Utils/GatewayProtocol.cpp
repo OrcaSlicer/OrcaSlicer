@@ -1,6 +1,11 @@
 #include "GatewayProtocol.hpp"
 
 #include <algorithm>
+#include <string>
+#include <cstdint>
+#include <string_view>
+#include <optional>
+#include <utility>
 
 namespace Slic3r { namespace Gateway {
 namespace {

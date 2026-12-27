@@ -15,6 +15,11 @@
  *******************************************************************************/
 
 #include "mqtt/server_response.h"
+#include "MQTTAsync.h"
+#include "mqtt/properties.h"
+#include "mqtt/types.h"
+#include "mqtt/reason_code.h"
+#include <cstddef>
 
 namespace mqtt {
 

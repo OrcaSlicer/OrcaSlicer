@@ -17,6 +17,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Semver.hpp"
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include "ConfigWizardTypes.hpp"
@@ -34,6 +35,8 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/UpdateChannel.hpp"
 
+#include <thread>
+#include <unordered_map>
 #include <vector>
 #include <utility>
 #include <wx/app.h>

@@ -4,6 +4,7 @@
 #include "AOTypes.hpp"
 
 #include <array>
+#include <libslic3r/Point.hpp>
 
 namespace Slic3r {
 class GLShaderProgram;

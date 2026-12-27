@@ -15,10 +15,18 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/MixedFilament.hpp"
 
+#include <string>
+#include <wx/colour.h>
+#include <vector>
+#include <cstddef>
+#include <libslic3r/FilamentColorLibrary.hpp>
 #include <wx/dcclient.h>
 
 #include <cmath>
 #include <algorithm>
+#include <wx/dcmemory.h>
+#include <wx/gdicmn.h>
+#include <wx/string.h>
 
 // Extruder-color icon helpers: application business (they read the plater
 // configuration and the preset bundle), deliberately kept in the GUI layer -

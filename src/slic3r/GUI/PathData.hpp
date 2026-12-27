@@ -4,7 +4,10 @@
 #include "BufferTexture.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <libslic3r/Point.hpp>
+#include <libslic3r/ExtrusionEntity.hpp>
 #include <memory>
 #include <utility>
 #include <vector>

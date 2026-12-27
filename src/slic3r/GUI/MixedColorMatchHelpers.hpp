@@ -5,6 +5,12 @@
 
 #include "libslic3r/MixedFilament.hpp"
 
+#include <cstddef>
+#include <cassert>
+#include <wx/colour.h>
+#include <wx/string.h>
+#include <wx/gdicmn.h>
+#include <utility>
 #include <wx/wx.h>
 #include <wx/bitmap.h>
 

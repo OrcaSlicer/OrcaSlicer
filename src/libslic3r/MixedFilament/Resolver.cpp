@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <vector>
+#include <optional>
 
 namespace Slic3r {
 

@@ -19,17 +19,40 @@
 
 #include "mqtt/async_client.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
+#include <variant>
+#include <utility>
+#include <vector>
 
+#include "mqtt/create_options.h"
+#include "MQTTAsync.h"
+#include "MQTTClientPersistence.h"
+#include "mqtt/callback.h"
+#include "MQTTProperties.h"
+#include "MQTTReasonCodes.h"
+#include "mqtt/connect_options.h"
+#include "mqtt/delivery_token.h"
 #include "mqtt/disconnect_options.h"
+#include "mqtt/iclient_persistence.h"
+#include "mqtt/exception.h"
+#include "mqtt/event.h"
+#include "mqtt/iaction_listener.h"
 #include "mqtt/message.h"
+#include "mqtt/properties.h"
+#include "mqtt/reason_code.h"
 #include "mqtt/response_options.h"
+#include "mqtt/subscribe_options.h"
+#include "mqtt/string_collection.h"
+#include "mqtt/thread_queue.h"
 #include "mqtt/token.h"
+#include "mqtt/types.h"
 
 #define UNUSED(x) (void)(x)
 

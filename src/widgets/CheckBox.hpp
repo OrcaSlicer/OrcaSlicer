@@ -3,6 +3,7 @@
 
 #include "ScalableBitmap.hpp"
 
+#include <wx/string.h>
 #include <wx/tglbtn.h>
 
 class CheckBox : public wxBitmapToggleButton

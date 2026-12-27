@@ -2,11 +2,24 @@
 
 #include <algorithm>
 
+#include <wx/colour.h>
+#include <slic3r/GUI/filamentsync/FilamentData.hpp>
+#include <vector>
+#include <libslic3r/FilamentColorLibrary.hpp>
+#include <memory>
+#include <slic3r/GUI/filamentsync/FilamentColorMapBox.hpp>
+#include <utility>
+#include <functional>
+#include <cstddef>
 #include <wx/dcclient.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcgraph.h>
 #include <wx/dcmemory.h>
+#include <wx/panel.h>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
 #include <wx/sizer.h>
+#include <wx/string.h>
 
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/I18N.hpp"

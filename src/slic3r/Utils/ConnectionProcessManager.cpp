@@ -1,5 +1,14 @@
 #include "ConnectionProcessManager.hpp"
 #include "macos/ConnectionCliIdentity.hpp"
+#include <string>
+#include <cstdint>
+#include <boost/filesystem/path.hpp>
+#include <linux/limits.h>
+#include <optional>
+#include <ios>
+#include <utility>
+#include <exception>
+#include <boost/asio/buffer.hpp>
 
 #undef pid_t
 

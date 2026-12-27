@@ -4,6 +4,7 @@
 
 #include <string>
 #include <vector>
+#include <wx/string.h>
 
 namespace Slic3r {
 class Preset;

@@ -1,6 +1,8 @@
 // disconnect_options.cpp
 
 #include "mqtt/disconnect_options.h"
+#include "MQTTAsync.h"
+#include "mqtt/token.h"
 
 #include <cstring>
 #include <utility>

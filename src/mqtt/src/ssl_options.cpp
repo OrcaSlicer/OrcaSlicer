@@ -17,9 +17,13 @@
  *******************************************************************************/
 
 #include "mqtt/ssl_options.h"
+#include "mqtt/types.h"
+#include "MQTTAsync.h"
 
 #include <cstring>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace mqtt {
 

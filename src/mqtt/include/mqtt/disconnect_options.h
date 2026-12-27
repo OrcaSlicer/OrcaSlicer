@@ -24,9 +24,12 @@
 #define __mqtt_disconnect_options_h
 
 #include <chrono>
+#include <utility>
 
 #include "MQTTAsync.h"
+#include "MQTTReasonCodes.h"
 #include "mqtt/properties.h"
+#include "mqtt/reason_code.h"
 #include "mqtt/token.h"
 #include "mqtt/types.h"
 

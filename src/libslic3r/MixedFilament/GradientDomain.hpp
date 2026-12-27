@@ -1,6 +1,11 @@
 #pragma once
 #include "../Model.hpp"
+#include "BoundingBox.hpp"
+#include "Point.hpp"
+#include <algorithm>
+#include <cstddef>
 #include <map>
+#include <vector>
 
 namespace Slic3r {
 

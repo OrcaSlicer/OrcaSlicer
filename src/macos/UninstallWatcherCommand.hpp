@@ -1,6 +1,10 @@
 ﻿#pragma once
 
 #include <chrono>
+#include <signal.h>
+#include <cstddef>
+#include <time.h>
+#include <stdlib.h>
 
 #ifndef _WIN32
 #include <algorithm>

@@ -3,10 +3,15 @@
 // Manage presentation widgets ported from Hanno Witzleb (Xipit)'s FullSpectrum UI
 // at main cc152a84dde. See doc/Mixed-Filament-Manage.md for source commits.
 // Selection is owned by the dialog's staged recommendation catalog.
+#include <wx/colour.h>
+#include <cstddef>
+#include <wx/gdicmn.h>
+#include <wx/event.h>
 #include <wx/panel.h>
 #include <wx/stattext.h>
 #include <functional>
 #include <vector>
+#include <wx/string.h>
 
 namespace Slic3r::GUI {
 

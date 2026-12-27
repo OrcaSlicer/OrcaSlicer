@@ -3,6 +3,7 @@
 
 #include <Eigen/Core>
 #include <array>
+#include <cmath>
 #include <igl/loop.h>
 #include <assert.h>
 #include <atomic>

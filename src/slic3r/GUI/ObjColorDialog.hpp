@@ -3,6 +3,12 @@
 
 #include "GUI_Utils.hpp"
 #include "libslic3r/Color.hpp"
+#include <wx/panel.h>
+#include <vector>
+#include <string>
+#include <wx/colour.h>
+#include <wx/dialog.h>
+#include <unordered_map>
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
 #include <wx/stattext.h>

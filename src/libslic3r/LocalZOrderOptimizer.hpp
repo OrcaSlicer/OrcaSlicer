@@ -2,6 +2,7 @@
 #define slic3r_LocalZOrderOptimizer_hpp_
 
 #include <algorithm>
+#include <cstddef>
 #include <numeric>
 #include <vector>
 

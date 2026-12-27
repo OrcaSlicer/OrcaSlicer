@@ -1,6 +1,14 @@
 #include "Serialization.hpp"
 #include "../PrintConfig.hpp"
+#include "MixedFilament.hpp"
+#include "Config.hpp"
 
+#include <cmath>
+#include <cstddef>
+#include <algorithm>
+#include <cstdlib>
+#include <cstdint>
+#include <exception>
 #include <nlohmann/json.hpp>
 
 #include <charconv>
@@ -8,6 +16,10 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <vector>
+#include <system_error>
+#include <utility>
 
 namespace Slic3r {
 namespace {

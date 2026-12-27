@@ -4,6 +4,7 @@
 #include "GCodeArena.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstring>

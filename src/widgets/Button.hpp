@@ -3,6 +3,12 @@
 
 #include "ScalableBitmap.hpp"
 #include "StaticBox.hpp"
+#include <wx/gdicmn.h>
+#include <widgets/StateColor.hpp>
+#include <wx/string.h>
+#include <wx/colour.h>
+#include <wx/event.h>
+#include <wx/bitmap.h>
 
 class ButtonProps
 {

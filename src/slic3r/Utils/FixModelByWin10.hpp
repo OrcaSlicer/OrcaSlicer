@@ -2,6 +2,7 @@
 #define slic3r_GUI_Utils_FixModelByWin10_hpp_
 
 #include <string>
+#include <wx/string.h>
 #include "../GUI/Widgets/ProgressDialog.hpp"
 
 class ProgressDialog;

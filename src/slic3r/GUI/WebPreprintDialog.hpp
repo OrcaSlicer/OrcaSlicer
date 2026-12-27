@@ -1,7 +1,10 @@
 #ifndef slic3r_WebPreprintDialog_hpp_
 #define slic3r_WebPreprintDialog_hpp_
 
+#include <string>
 #include <wx/dialog.h>
+#include <wx/string.h>
+#include <wx/event.h>
 #include <wx/webview.h>
 #include <wx/timer.h>
 

@@ -1,6 +1,7 @@
 #ifndef slic3r_TimeSyncManager_hpp_
 #define slic3r_TimeSyncManager_hpp_
 
+#include <cstdint>
 #include <shared_mutex>
 #include <chrono>
 #include <nlohmann/json.hpp>

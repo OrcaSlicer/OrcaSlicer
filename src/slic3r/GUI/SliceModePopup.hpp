@@ -1,6 +1,8 @@
 #ifndef slic3r_GUI_SliceModePopup_hpp_
 #define slic3r_GUI_SliceModePopup_hpp_
 
+#include <wx/event.h>
+#include <wx/gdicmn.h>
 #include <wx/popupwin.h>
 #include <wx/timer.h>
 

@@ -4,9 +4,13 @@
 #include "UninstallWatcherLifecycle.hpp"
 #include "UninstallWatcherNames.hpp"
 
+#include <filesystem>
+#include <cstddef>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <string>
+#include <system_error>
 
 #ifndef _WIN32
 #include <sys/stat.h>

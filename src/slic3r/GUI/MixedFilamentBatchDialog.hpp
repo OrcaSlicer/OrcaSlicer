@@ -6,6 +6,13 @@
 #include "libslic3r/FilamentColorLibrary.hpp" // FullSpectrumPaletteEntry (m_recommended_palette)
 #include "libslic3r/MixedFilament.hpp"
 
+#include <wx/sizer.h>
+#include <wx/event.h>
+#include <wx/string.h>
+#include <wx/panel.h>
+#include <cstddef>
+#include <libslic3r/Color.hpp>
+#include <wx/scrolwin.h>
 #include <wx/wx.h>
 
 #include <array>

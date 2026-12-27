@@ -3,16 +3,22 @@
 #include "Utils.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/fstream.hpp>
+#include <cstddef>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <optional>
 #include <sstream>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace Slic3r
 {

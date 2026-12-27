@@ -4,6 +4,7 @@
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/libslic3r.h"
 
+#include <cstddef>
 #include <string>
 #include <tuple>
 #include <vector>

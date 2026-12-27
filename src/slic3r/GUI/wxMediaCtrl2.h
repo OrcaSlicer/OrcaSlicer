@@ -10,6 +10,9 @@
 
 #include "wx/uri.h"
 #include "wx/mediactrl.h"
+#include <wx/event.h>
+#include <wx/gdicmn.h>
+#include <wx/string.h>
 
 wxDECLARE_EVENT(EVT_MEDIA_CTRL_STAT, wxCommandEvent);
 

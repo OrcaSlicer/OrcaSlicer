@@ -4,6 +4,8 @@
 #include "slic3r/Utils/CloudProvider.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/DownloaderFileGet.hpp"
+#include <wx/chartype.h>
+#include <boost/log/trivial.hpp>
 
 #ifdef __linux__
 #include <wx/webview.h>

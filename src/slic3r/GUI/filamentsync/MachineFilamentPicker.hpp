@@ -3,6 +3,7 @@
 #include <functional>
 #include <vector>
 
+#include <wx/gdicmn.h>
 #include <wx/panel.h>
 #include <wx/popupwin.h>
 

@@ -1,11 +1,24 @@
 #include "MachineFilamentPicker.hpp"
 
+#include <algorithm>
 #include <cmath>
 
+#include <wx/colour.h>
+#include <slic3r/GUI/filamentsync/FilamentData.hpp>
+#include <vector>
+#include <functional>
+#include <utility>
+#include <wx/dc.h>
 #include <wx/dcclient.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcmemory.h>
 #include <wx/dcgraph.h>
+#include <wx/panel.h>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
+#include <wx/string.h>
+#include <wx/font.h>
+#include <wx/popupwin.h>
 
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/MixedFilamentBadge.hpp"

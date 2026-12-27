@@ -1,6 +1,7 @@
 #ifndef slic3r_TimeoutMap_hpp_
 #define slic3r_TimeoutMap_hpp_
 
+#include <cstddef>
 #include <map>
 #include <mutex>
 #include <chrono>
@@ -9,6 +10,8 @@
 #include <atomic>
 #include <functional>
 #include <type_traits>
+#include <vector>
+#include <utility>
 
 namespace Slic3r {
 

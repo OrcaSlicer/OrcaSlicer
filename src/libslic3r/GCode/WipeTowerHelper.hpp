@@ -1,8 +1,11 @@
 #ifndef WipeTowerHelper_
 #define WipeTowerHelper_
 
+#include "Point.hpp"
+#include "BoundingBox.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include <map>
 
 namespace Slic3r
 {

@@ -5,6 +5,7 @@
 #include "slic3r/Utils/CloudProvider.hpp"
 
 #include "slic3r/GUI/GUI_Utils.hpp"
+#include <string>
 #include <wx/event.h>
 #include <wx/font.h>
 #include <wx/colour.h>

@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <boost/filesystem/path.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <deque>

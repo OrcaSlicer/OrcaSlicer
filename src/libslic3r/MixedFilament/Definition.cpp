@@ -3,8 +3,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <iterator>
 #include <numeric>
+#include <optional>
 #include <sstream>
+#include <vector>
+#include <utility>
 
 namespace Slic3r {
 

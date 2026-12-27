@@ -19,8 +19,17 @@
 #include "mqtt/topic.h"
 
 #include <algorithm>
+#include <vector>
+#include <string>
+#include <cstddef>
+#include <utility>
 
 #include "mqtt/async_client.h"
+#include "mqtt/types.h"
+#include "mqtt/delivery_token.h"
+#include "mqtt/buffer_ref.h"
+#include "mqtt/token.h"
+#include "mqtt/subscribe_options.h"
 
 namespace mqtt {
 

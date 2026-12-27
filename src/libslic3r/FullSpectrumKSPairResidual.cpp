@@ -11,6 +11,10 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <utility>
 
 namespace Slic3r {
 

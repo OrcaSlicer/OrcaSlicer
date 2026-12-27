@@ -3,6 +3,8 @@
 
 #include "AOTypes.hpp"
 
+#include <slic3r/GUI/AO/AOConfig.hpp>
+#include <array>
 #include <string>
 #include <variant>
 

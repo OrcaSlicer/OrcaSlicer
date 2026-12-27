@@ -1,9 +1,14 @@
 #include "SSWCPProtocol.hpp"
+#include "PrintConfig.hpp"
+#include "Config.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <string>
+#include <cstddef>
 #include <utility>
+#include <vector>
 
 namespace Slic3r { namespace SSWCPProtocol {
 

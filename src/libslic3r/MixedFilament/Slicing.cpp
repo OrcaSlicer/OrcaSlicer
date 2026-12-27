@@ -2,9 +2,16 @@
 #include "../PrintConfig.hpp"
 #include "../Layer.hpp"
 #include "../ClipperUtils.hpp"
+#include "Config.hpp"
+#include "libslic3r.h"
+#include "MixedFilament.hpp"
+#include <algorithm>
+#include "Surface.hpp"
 #include <numeric>
 #include <cmath>
 #include <cstdlib>
+#include <vector>
+#include <utility>
 namespace Slic3r { namespace MixedFilamentSlicing {
 bool bool_from_full_config(const DynamicPrintConfig& full_cfg, const char* key, bool fallback)
 {

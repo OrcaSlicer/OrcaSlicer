@@ -3,6 +3,7 @@
 #include "ConnectionProcessManager.hpp"
 #include "GatewayProtocol.hpp"
 
+#include <chrono>
 #include <nlohmann/json.hpp>
 
 #include <atomic>

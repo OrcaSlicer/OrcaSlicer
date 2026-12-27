@@ -8,6 +8,7 @@
  */
 
 #include "app_common/SentryWrapper.hpp"
+#include <string>
 
 #ifndef SLIC3R_SENTRY
 namespace Slic3r {

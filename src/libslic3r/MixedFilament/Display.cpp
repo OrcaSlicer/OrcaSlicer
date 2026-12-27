@@ -5,11 +5,16 @@
 #include "Internal.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <iomanip>
 #include <locale>
+#include <string>
 #include <unordered_set>
+#include <vector>
+#include <utility>
 
 namespace Slic3r {
 using namespace MixedFilamentInternal;

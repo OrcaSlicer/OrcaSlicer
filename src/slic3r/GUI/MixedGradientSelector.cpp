@@ -1,4 +1,13 @@
 #include "MixedColorMatchHelpers.hpp"
+#include <wx/colour.h>
+#include <algorithm>
+#include <wx/gdicmn.h>
+#include <wx/event.h>
+#include <wx/dcbuffer.h>
+#include <slic3r/GUI/GUI_App.hpp>
+#include <slic3r/GUI/Widgets/Label.hpp>
+#include <wx/string.h>
+#include <wx/image.h>
 #include "MixedGradientSelector.hpp"
 
 namespace Slic3r { namespace GUI {

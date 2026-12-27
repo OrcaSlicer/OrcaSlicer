@@ -18,9 +18,23 @@
  *******************************************************************************/
 
 #include "mqtt/client.h"
+#include "mqtt/export.h"
+#include "mqtt/types.h"
+#include "mqtt/iclient_persistence.h"
+#include "mqtt/create_options.h"
+#include "mqtt/callback.h"
+#include "mqtt/server_response.h"
+#include "mqtt/connect_options.h"
+#include "mqtt/subscribe_options.h"
+#include "mqtt/properties.h"
+#include "mqtt/string_collection.h"
 
+#include <chrono>
+#include <cstddef>
 #include <iostream>
 #include <memory>
+#include <utility>
+#include <vector>
 
 namespace mqtt {
 

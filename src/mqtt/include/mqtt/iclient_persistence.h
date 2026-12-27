@@ -24,6 +24,8 @@
 #ifndef __mqtt_iclient_persistence_h
 #define __mqtt_iclient_persistence_h
 
+#include <cstddef>
+#include <memory>
 #include <vector>
 
 #include "MQTTAsync.h"

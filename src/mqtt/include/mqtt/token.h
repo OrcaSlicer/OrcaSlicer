@@ -27,6 +27,8 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <memory>
+#include <cstddef>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -36,6 +38,7 @@
 #include "mqtt/exception.h"
 #include "mqtt/iaction_listener.h"
 #include "mqtt/properties.h"
+#include "mqtt/reason_code.h"
 #include "mqtt/server_response.h"
 #include "mqtt/string_collection.h"
 #include "mqtt/types.h"

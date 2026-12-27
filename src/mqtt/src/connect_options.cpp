@@ -19,8 +19,14 @@
  *******************************************************************************/
 
 #include "mqtt/connect_options.h"
+#include "mqtt/buffer_ref.h"
+#include "MQTTProperties.h"
+#include "mqtt/token.h"
+#include "mqtt/types.h"
+#include "MQTTAsync.h"
 
 #include <cstring>
+#include <utility>
 
 namespace mqtt {
 

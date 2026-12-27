@@ -2,6 +2,7 @@
 #define slic3r_SSWCPProtocol_hpp_
 
 #include "libslic3r/PrintConfig.hpp"
+#include <cstddef>
 #include <nlohmann/json.hpp>
 
 #include <string>

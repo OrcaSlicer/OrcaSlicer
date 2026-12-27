@@ -8,6 +8,10 @@
 
 #include "Button.hpp"
 #include "Label.hpp"
+#include <wx/panel.h>
+#include <vector>
+#include <wx/string.h>
+#include <wx/event.h>
 
 
 namespace Slic3r { namespace GUI {

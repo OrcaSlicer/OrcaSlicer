@@ -2,6 +2,9 @@
 
 #include "libslic3r/filament_mixer.h"
 
+#include <wx/colour.h>
+#include <wx/gdicmn.h>
+#include <wx/event.h>
 #include <wx/panel.h>
 #include <wx/dcbuffer.h>
 #include <wx/timer.h>

@@ -5,12 +5,21 @@
 #include <algorithm>
 #include <atomic>
 #include <boost/log/trivial.hpp>
+#include <cstdint>
+#include <cassert>
+#include <cerrno>
 #include <cstdlib>
+#include <iterator>
+#include <ios>
 #include <locale>
 #include <iomanip>
+#include <optional>
 #include <sstream>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
+#include <utility>
 
 namespace Slic3r {
 

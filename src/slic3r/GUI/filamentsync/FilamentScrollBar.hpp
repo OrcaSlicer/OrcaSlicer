@@ -2,6 +2,9 @@
 
 #include <functional>
 
+#include <wx/colour.h>
+#include <wx/event.h>
+#include <utility>
 #include <wx/panel.h>
 
 class wxMouseEvent;

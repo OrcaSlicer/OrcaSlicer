@@ -15,8 +15,10 @@
  *******************************************************************************/
 
 #include "mqtt/create_options.h"
+#include "mqtt/types.h"
 
 #include <cstring>
+#include <utility>
 
 namespace mqtt {
 

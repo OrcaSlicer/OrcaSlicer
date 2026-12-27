@@ -1,6 +1,22 @@
 #include "MixedFilamentColorMapPanel.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
 #include <numeric>
+#include <wx/colour.h>
+#include <vector>
+#include <wx/gdicmn.h>
+#include <wx/panel.h>
+#include <wx/event.h>
+#include <wx/timer.h>
+#include <wx/image.h>
+#include <wx/dcbuffer.h>
+#include <wx/dcmemory.h>
+#include <wx/peninfobase.h>
 #include "MixedColorMatchHelpers.hpp"
 
 namespace Slic3r { namespace GUI {

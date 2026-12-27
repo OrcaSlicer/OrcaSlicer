@@ -24,9 +24,28 @@
 #ifndef __mqtt_client_h
 #define __mqtt_client_h
 
+#include <chrono>
+#include <cstddef>
 #include <future>
+#include <memory>
+#include <utility>
+#include <vector>
 
 #include "mqtt/async_client.h"
+#include "mqtt/callback.h"
+#include "mqtt/export.h"
+#include "mqtt/types.h"
+#include "mqtt/message.h"
+#include "mqtt/delivery_token.h"
+#include "mqtt/iclient_persistence.h"
+#include "mqtt/create_options.h"
+#include "mqtt/server_response.h"
+#include "mqtt/connect_options.h"
+#include "mqtt/topic.h"
+#include "mqtt/buffer_ref.h"
+#include "mqtt/subscribe_options.h"
+#include "mqtt/properties.h"
+#include "mqtt/string_collection.h"
 
 namespace mqtt {
 

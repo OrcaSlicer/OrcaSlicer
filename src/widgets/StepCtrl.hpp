@@ -3,6 +3,12 @@
 
 #include "StaticBox.hpp"
 #include "ScalableBitmap.hpp"
+#include <wx/event.h>
+#include <widgets/StateColor.hpp>
+#include <vector>
+#include <wx/string.h>
+#include <wx/gdicmn.h>
+#include <wx/bitmap.h>
 
 wxDECLARE_EVENT( EVT_STEP_CHANGING, wxCommandEvent );
 wxDECLARE_EVENT( EVT_STEP_CHANGED, wxCommandEvent );

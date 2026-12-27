@@ -22,6 +22,11 @@
 //    do NOT accidentally collapse/expand the section.
 //  - Callers are notified of toggle events via set_on_toggle().
 
+#include <wx/panel.h>
+#include <wx/string.h>
+#include <wx/sizer.h>
+#include <utility>
+#include <wx/event.h>
 #include <wx/wx.h>
 #include <wx/statbmp.h>
 #include <functional>

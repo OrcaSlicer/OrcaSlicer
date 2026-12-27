@@ -3,6 +3,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 

@@ -4,6 +4,8 @@
 #include "../wxExtensions.hpp"
 
 #include "LabeledStaticBox.hpp"
+#include <wx/anybutton.h>
+#include <wx/string.h>
 
 class StaticGroup : public LabeledStaticBox
 {

@@ -4,6 +4,7 @@
 #include "AOTypes.hpp"
 
 #include <array>
+#include <cstdint>
 
 namespace Slic3r {
 class GLShaderProgram;

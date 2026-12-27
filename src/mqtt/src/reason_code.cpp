@@ -16,7 +16,11 @@
  *    Frank Pagliughi - initial implementation and documentation
  *******************************************************************************/
 
+#include "mqtt/reason_code.h"
+#include "MQTTReasonCodes.h"
 #include "mqtt/properties.h"
+#include <string>
+#include <ostream>
 
 namespace mqtt {
 

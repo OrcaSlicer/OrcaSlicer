@@ -4,6 +4,8 @@
 #include "ScalableBitmap.hpp"
 #include "StateColor.hpp"
 
+#include <cstddef>
+#include <wx/string.h>
 #include <wx/tglbtn.h>
 
 class SwitchButton : public wxBitmapToggleButton

@@ -24,8 +24,11 @@
 #ifndef __mqtt_string_collection_h
 #define __mqtt_string_collection_h
 
+#include <initializer_list>
+#include <cstddef>
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "MQTTAsync.h"

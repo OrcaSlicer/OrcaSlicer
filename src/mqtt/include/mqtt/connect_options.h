@@ -26,11 +26,16 @@
 
 #include <chrono>
 #include <map>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "MQTTAsync.h"
+#include "mqtt/buffer_ref.h"
+#include "mqtt/export.h"
 #include "mqtt/message.h"
 #include "mqtt/platform.h"
+#include "mqtt/properties.h"
 #include "mqtt/ssl_options.h"
 #include "mqtt/string_collection.h"
 #include "mqtt/token.h"

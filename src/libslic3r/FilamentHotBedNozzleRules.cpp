@@ -1,8 +1,23 @@
 #include "FilamentHotBedNozzleRules.hpp"
+#include "CommonDefs.hpp"
 #include "Config.hpp"
 #include "Preset.hpp"
 #include "PresetBundle.hpp"
+#include "PrintConfig.hpp"
 #include "Utils.hpp"
+#include <string>
+#include <boost/filesystem/path.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <unordered_set>
+#include <boost/algorithm/string/trim.hpp>
+#include <boost/algorithm/string/case_conv.hpp>
+#include <utility>
+#include <boost/property_tree/exceptions.hpp>
+#include <unordered_map>
+#include <vector>
+#include <ios>
+#include <mutex>
+#include <exception>
 // Vendor bundle name used by the hot-bed nozzle rules (fork had it as PresetBundle::SM_BUNDLE).
 constexpr const char* FilamentRuleVendorBundle = "Snapmaker";
 

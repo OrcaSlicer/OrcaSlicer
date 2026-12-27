@@ -6,8 +6,19 @@
 #include "libslic3r/FilamentColorLibrary.hpp"
 #include "libslic3r/MixedFilament.hpp"
 
+#include <wx/colour.h>
+#include <vector>
+#include <algorithm>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
+#include <wx/dcclient.h>
+#include <wx/debug.h>
+#include <string>
+#include <wx/dcmemory.h>
 #include <wx/image.h>
 #include <cstring>
+#include <wx/panel.h>
+#include <wx/string.h>
 
 namespace Slic3r { namespace GUI {
 

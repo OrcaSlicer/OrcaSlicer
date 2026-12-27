@@ -1,6 +1,9 @@
 #pragma once
 
 #include "TriangleMesh.hpp"
+#include <vector>
+#include <cstdint>
+#include <cstddef>
 
 namespace Slic3r {
 class TriangleMeshDeal

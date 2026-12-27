@@ -24,10 +24,14 @@
 #ifndef __mqtt_server_response_h
 #define __mqtt_server_response_h
 
+#include <cstddef>
 #include <iostream>
+#include <utility>
+#include <vector>
 
 #include "MQTTAsync.h"
 #include "mqtt/properties.h"
+#include "mqtt/reason_code.h"
 #include "mqtt/types.h"
 
 namespace mqtt {

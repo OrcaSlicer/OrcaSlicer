@@ -24,9 +24,14 @@
 #define __mqtt_response_options_h
 
 #include "MQTTAsync.h"
+#include "MQTTSubscribeOpts.h"
 #include "mqtt/delivery_token.h"
+#include "mqtt/properties.h"
+#include "mqtt/message.h"
 #include "mqtt/token.h"
 #include "subscribe_options.h"
+#include <vector>
+#include <utility>
 
 namespace mqtt {
 

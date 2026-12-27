@@ -24,6 +24,11 @@
 #ifndef __mqtt_properties_h
 #define __mqtt_properties_h
 
+#include "mqtt/export.h"
+#include <cstdint>
+#include <cstring>
+#include <utility>
+#include <cstddef>
 extern "C" {
 #include "MQTTProperties.h"
 }

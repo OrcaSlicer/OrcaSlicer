@@ -17,6 +17,13 @@
  *******************************************************************************/
 
 #include "mqtt/response_options.h"
+#include "mqtt/token.h"
+#include <utility>
+#include "MQTTSubscribeOpts.h"
+#include "MQTTAsync.h"
+#include "mqtt/subscribe_options.h"
+#include <vector>
+#include "mqtt/delivery_token.h"
 
 namespace mqtt {
 

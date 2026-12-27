@@ -27,10 +27,15 @@
 #define __mqtt_will_options_h
 
 #include "MQTTAsync.h"
+#include "mqtt/buffer_ref.h"
 #include "mqtt/message.h"
 #include "mqtt/platform.h"
+#include "mqtt/properties.h"
 #include "mqtt/topic.h"
 #include "mqtt/types.h"
+#include <memory>
+#include <cstddef>
+#include <utility>
 
 namespace mqtt {
 

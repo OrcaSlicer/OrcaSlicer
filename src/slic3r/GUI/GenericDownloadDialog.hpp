@@ -1,6 +1,7 @@
 #ifndef slic3r_GenericDownloadDialog_hpp_
 #define slic3r_GenericDownloadDialog_hpp_
 
+#include <cstddef>
 #include <string>
 #include <functional>
 #include <memory>
@@ -8,6 +9,7 @@
 
 #include "GUI_Utils.hpp"
 #include <wx/dialog.h>
+#include <wx/event.h>
 #include <wx/simplebook.h>
 #include "BBLStatusBar.hpp"
 #include "BBLStatusBarSend.hpp"

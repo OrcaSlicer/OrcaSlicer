@@ -1,7 +1,9 @@
 #ifndef slic3r_PaintedOutlineContacts_hpp_
 #define slic3r_PaintedOutlineContacts_hpp_
 
+#include "libslic3r.h"
 #include "libslic3r/ExPolygon.hpp"
+#include <cstddef>
 
 namespace Slic3r {
 

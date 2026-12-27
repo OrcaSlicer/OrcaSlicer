@@ -4,6 +4,8 @@
 #include "libslic3r/Model.hpp"
 
 #include <functional>
+#include <libslic3r/Geometry.hpp>
+#include <libslic3r/Config.hpp>
 #include <set>
 #include <utility>
 

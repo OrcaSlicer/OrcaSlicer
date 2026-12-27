@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include <wx/event.h>
 #include <wx/panel.h>
 #include <wx/bitmap.h>
 #include <wx/string.h>

@@ -2,6 +2,9 @@
 #define slic3r_MixedFilament_Serialization_hpp_
 
 #include "../MixedFilament.hpp"
+#include <string>
+#include <vector>
+#include <cstddef>
 
 namespace Slic3r {
 

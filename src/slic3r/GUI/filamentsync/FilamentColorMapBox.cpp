@@ -1,10 +1,19 @@
 #include "FilamentColorMapBox.hpp"
 
+#include <wx/colour.h>
+#include <slic3r/GUI/filamentsync/FilamentData.hpp>
+#include <utility>
+#include <vector>
+#include <wx/dc.h>
 #include <wx/dcclient.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcgraph.h>
 #include <wx/dcmemory.h>
+#include <wx/panel.h>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
 #include <wx/settings.h>
+#include <wx/string.h>
 
 #include "slic3r/GUI/BitmapCache.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"

@@ -12,13 +12,23 @@
 #include "Widgets/Label.hpp"
 #include "Widgets/StaticBox.hpp"
 
+#include <wx/colour.h>
+#include <string>
+#include <vector>
+#include <slic3r/GUI/GUI_Utils.hpp>
+#include <algorithm>
+#include <slic3r/GUI/wxExtensions.hpp>
+#include <libslic3r/Config.hpp>
 #include <wx/display.h>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
 #include <wx/scrolwin.h>
 #include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/statbmp.h>
 #include <wx/stattext.h>
 #include <wx/panel.h>
+#include <wx/toplevel.h>
 #include <wx/utils.h>
 
 #include <boost/algorithm/string/predicate.hpp>

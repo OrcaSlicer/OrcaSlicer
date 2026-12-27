@@ -8,6 +8,7 @@
 #include "GLAOProgramCatalog.hpp"
 
 #include <array>
+#include <slic3r/GUI/AO/AOTypes.hpp>
 #include <string>
 
 namespace Slic3r {

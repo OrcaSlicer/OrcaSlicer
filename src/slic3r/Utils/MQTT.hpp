@@ -1,6 +1,14 @@
 #ifndef MQTT_H
 #define MQTT_H
 
+#include "mqtt/iaction_listener.h"
+#include "mqtt/token.h"
+#include "mqtt/callback.h"
+#include <cstddef>
+#include "mqtt/message.h"
+#include "mqtt/delivery_token.h"
+#include "mqtt/connect_options.h"
+#include <boost/filesystem/path.hpp>
 #include <functional>
 #include <string>
 #include <map>

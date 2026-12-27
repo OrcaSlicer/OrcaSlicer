@@ -8,6 +8,9 @@
 #include <fstream>
 
 #include <boost/log/trivial.hpp>
+#include <string>
+#include <mutex>
+#include <utility>
 
 namespace Slic3r {
 namespace {

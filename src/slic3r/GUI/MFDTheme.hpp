@@ -2,6 +2,7 @@
 #define slic3r_GUI_MFDTheme_hpp_
 
 #include <wx/colour.h>
+#include <wx/gdicmn.h>
 #include <wx/window.h>
 
 #include "Widgets/StateColor.hpp"

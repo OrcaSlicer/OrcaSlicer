@@ -3,6 +3,7 @@
 
 #include "../ExPolygon.hpp"
 #include <algorithm>
+#include <cstddef>
 #include <vector>
 
 namespace Slic3r {

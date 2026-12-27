@@ -1,6 +1,7 @@
 #ifndef _common_func_hppp_
 #define _common_func_hppp_
 #include <iostream>
+#include <string>
 
 
 #define SLIC3R_APP_NAME "Snapmaker Orca"

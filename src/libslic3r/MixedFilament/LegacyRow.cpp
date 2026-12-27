@@ -1,12 +1,16 @@
 #include "Internal.hpp"
+#include "MixedFilament.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <sstream>
 #include <locale>
 #include <cstdlib>
 #include <cerrno>
+#include <string>
+#include <vector>
 
 namespace Slic3r { namespace MixedFilamentInternal {
 

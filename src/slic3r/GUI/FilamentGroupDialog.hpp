@@ -4,8 +4,12 @@
 #include "GUI_Utils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <cstddef>
 #include <string>
 #include <vector>
+#include <wx/colour.h>
+#include <wx/string.h>
+#include <wx/sizer.h>
 
 class Button;
 class StaticBox;

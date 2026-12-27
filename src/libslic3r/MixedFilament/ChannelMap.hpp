@@ -2,6 +2,7 @@
 #define slic3r_MixedFilamentChannelMap_hpp_
 
 #include "../MixedFilament.hpp"
+#include <cstddef>
 #include <vector>
 
 namespace Slic3r {

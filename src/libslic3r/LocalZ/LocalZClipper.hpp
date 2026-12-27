@@ -3,8 +3,12 @@
 
 #include "../BoundingBox.hpp"
 #include "../ExPolygon.hpp"
+#include <cstddef>
+#include "Polyline.hpp"
+#include "Point.hpp"
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace Slic3r {
 

@@ -1,7 +1,10 @@
 #ifndef slic3r_LocalZMaskPreparation_hpp_
 #define slic3r_LocalZMaskPreparation_hpp_
 
+#include "ExPolygon.hpp"
 #include "LocalZPlan.hpp"
+#include <vector>
+#include <cstddef>
 
 namespace Slic3r {
 

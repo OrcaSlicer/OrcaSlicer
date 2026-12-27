@@ -6,6 +6,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <wx/event.h>
+#include <wx/string.h>
+#include <wx/gdicmn.h>
 
 class wxStaticBitmap;
 class wxStaticText;

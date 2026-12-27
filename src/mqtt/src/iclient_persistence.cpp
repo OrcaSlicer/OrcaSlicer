@@ -22,6 +22,9 @@
 #include <cstring>
 #include <vector>
 
+#include "MQTTClientPersistence.h"
+#include "mqtt/buffer_view.h"
+#include "MQTTAsync.h"
 #include "mqtt/types.h"
 
 using namespace std;

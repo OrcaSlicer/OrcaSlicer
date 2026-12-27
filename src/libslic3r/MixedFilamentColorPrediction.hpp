@@ -2,6 +2,9 @@
 
 #include "MixedFilament.hpp"
 #include "FullSpectrumKSPairResidual.hpp"
+#include <string>
+#include <vector>
+#include <optional>
 
 namespace Slic3r {
 

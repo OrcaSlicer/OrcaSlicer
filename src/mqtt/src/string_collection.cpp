@@ -17,6 +17,10 @@
  *******************************************************************************/
 
 #include "mqtt/string_collection.h"
+#include "mqtt/types.h"
+#include <utility>
+#include <initializer_list>
+#include "MQTTAsync.h"
 
 namespace mqtt {
 

@@ -34,15 +34,25 @@
 #ifndef __mqtt_async_client_h
 #define __mqtt_async_client_h
 
+#include <cstdint>
+#include <chrono>
+#include <cstddef>
 #include <functional>
 #include <list>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "MQTTAsync.h"
+#include "MQTTClientPersistence.h"
+#include "MQTTProperties.h"
+#include "MQTTReasonCodes.h"
+#include "mqtt/buffer_ref.h"
 #include "mqtt/callback.h"
+#include "mqtt/connect_options.h"
 #include "mqtt/create_options.h"
 #include "mqtt/delivery_token.h"
 #include "mqtt/event.h"
@@ -52,7 +62,9 @@
 #include "mqtt/iclient_persistence.h"
 #include "mqtt/message.h"
 #include "mqtt/properties.h"
+#include "mqtt/reason_code.h"
 #include "mqtt/string_collection.h"
+#include "mqtt/subscribe_options.h"
 #include "mqtt/thread_queue.h"
 #include "mqtt/token.h"
 #include "mqtt/types.h"

@@ -2,6 +2,8 @@
 #define slic3r_WebDeviceDialog_hpp_
 
 #include <wx/dialog.h>
+#include <wx/string.h>
+#include <wx/event.h>
 #include <wx/webview.h>
 #include <wx/timer.h>
 

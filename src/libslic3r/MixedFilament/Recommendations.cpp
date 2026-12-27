@@ -1,13 +1,18 @@
 #include "Recommendations.hpp"
+#include "MixedFilament.hpp"
 #include "libslic3r/libslic3r.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <vector>
+#include <utility>
 
 namespace Slic3r {
 namespace {

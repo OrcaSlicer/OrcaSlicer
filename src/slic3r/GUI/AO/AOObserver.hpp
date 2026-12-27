@@ -4,6 +4,7 @@
 #include "AOTypes.hpp"
 #include "AOPlan.hpp"
 #include "AOFullscreenPass.hpp"
+#include <string>
 
 namespace Slic3r { namespace GUI { namespace AO {
 

@@ -1,14 +1,23 @@
 #include "Internal.hpp"
 #include "../LocalesUtils.hpp"
 #include "../libslic3r.h"
+#include "MixedFilament.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <numeric>
+#include <string>
+#include <string_view>
+#include <optional>
 #include <system_error>
 
 #include <fast_float/fast_float.h>
+#include <utility>
+#include <vector>
 
 namespace Slic3r {
 

@@ -17,6 +17,10 @@
  *******************************************************************************/
 
 #include "mqtt/message.h"
+#include "mqtt/types.h"
+#include "mqtt/buffer_ref.h"
+#include "mqtt/properties.h"
+#include "MQTTAsync.h"
 
 #include <cstring>
 #include <utility>

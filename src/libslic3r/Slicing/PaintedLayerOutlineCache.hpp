@@ -2,8 +2,12 @@
 #define slic3r_PaintedLayerOutlineCache_hpp_
 
 #include "../ClipperUtils.hpp"
+#include "ExPolygon.hpp"
 #include <array>
 #include <cassert>
+#include <vector>
+#include <cstddef>
+#include <utility>
 
 namespace Slic3r {
 

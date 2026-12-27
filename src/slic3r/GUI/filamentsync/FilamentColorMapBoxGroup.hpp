@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include <wx/event.h>
 #include <wx/panel.h>
 
 #include "FilamentData.hpp"

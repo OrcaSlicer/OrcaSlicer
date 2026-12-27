@@ -4,14 +4,21 @@
 #include "../FullSpectrumKSPairResidual.hpp"
 #include "../filament_mixer.h"
 #include "../libslic3r.h"
+#include "Config.hpp"
 #include "Internal.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstddef>
+#include <cstdlib>
 #include <numeric>
 #include <sstream>
 #include <iomanip>
 #include <locale>
+#include <string>
 #include <unordered_set>
+#include <vector>
+#include <utility>
 
 namespace Slic3r { namespace MixedFilamentInternal {
 unsigned int decode_manual_pattern_preview_token(const std::string& token,

@@ -27,12 +27,16 @@
 #ifndef __mqtt_ssl_options_h
 #define __mqtt_ssl_options_h
 
+#include <cstddef>
 #include <functional>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include "MQTTAsync.h"
 #include "mqtt/message.h"
 #include "mqtt/platform.h"
+#include "mqtt/token.h"
 #include "mqtt/topic.h"
 #include "mqtt/types.h"
 

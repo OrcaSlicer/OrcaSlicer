@@ -1,26 +1,48 @@
 #include "GatewayService.hpp"
 
+#include "GatewayProtocol.hpp"
+#include "ConnectionProcessManager.hpp"
 #include "Http.hpp"
 
 #include "app_common/SentryWrapper.hpp"
 
+#include <app_common/bury_point.hpp>
 #include <boost/asio/bind_executor.hpp>
+#include <boost/asio/buffer.hpp>
+#include <boost/asio/error.hpp>
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/beast/core.hpp>
+#include <boost/beast/core/role.hpp>
+#include <boost/beast/http/field.hpp>
+#include <boost/beast/core/buffers_to_string.hpp>
 #include <boost/beast/websocket.hpp>
+#include <boost/beast/websocket/stream_base.hpp>
+#include <boost/beast/websocket/rfc6455.hpp>
+#include <boost/beast/websocket/stream.hpp>
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
+#include <cstdint>
+#include <cstddef>
 #include <deque>
 #include <exception>
+#include <functional>
 #include <future>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <map>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <thread>
 #include <utility>
 
 namespace asio      = boost::asio;

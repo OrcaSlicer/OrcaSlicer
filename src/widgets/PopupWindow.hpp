@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_PopupWindow_hpp_
 #define slic3r_GUI_PopupWindow_hpp_
 
+#include <wx/event.h>
 #include <wx/popupwin.h>
 
 class PopupWindow : public wxPopupTransientWindow

@@ -24,12 +24,17 @@
 #ifndef __mqtt_topic_h
 #define __mqtt_topic_h
 
+#include <memory>
+#include <string>
+#include <cstddef>
 #include <vector>
 
 #include "MQTTAsync.h"
+#include "mqtt/buffer_ref.h"
 #include "mqtt/delivery_token.h"
 #include "mqtt/message.h"
 #include "mqtt/subscribe_options.h"
+#include "mqtt/token.h"
 #include "mqtt/types.h"
 
 namespace mqtt {

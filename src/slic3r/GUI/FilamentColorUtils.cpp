@@ -2,6 +2,12 @@
 
 #include "MixedFilamentBadge.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include <vector>
+#include <string>
+#include <wx/colour.h>
+#include <libslic3r/FilamentColorLibrary.hpp>
+#include <cstddef>
+#include <libslic3r/Config.hpp>
 
 namespace Slic3r
 {

@@ -2,6 +2,9 @@
 #define slic3r_MixedFilamentSlicing_hpp_
 #include "../MixedFilament.hpp"
 #include "../ExPolygon.hpp"
+#include "libslic3r.h"
+#include <cstddef>
+#include <vector>
 namespace Slic3r {
 class DynamicPrintConfig;
 class Layer;

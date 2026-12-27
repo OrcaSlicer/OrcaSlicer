@@ -17,6 +17,20 @@
  *******************************************************************************/
 
 #include "mqtt/properties.h"
+#include "mqtt/export.h"
+#include <map>
+#include <string_view>
+#include <cstdint>
+#include "MQTTProperties.h"
+#include "mqtt/buffer_ref.h"
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <typeinfo>
+#include "mqtt/types.h"
+#include <ostream>
+#include <ios>
+#include <initializer_list>
 
 namespace mqtt {
 

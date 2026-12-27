@@ -1,7 +1,10 @@
 #include "GatewayAccount.hpp"
 
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace Slic3r { namespace Gateway {
 

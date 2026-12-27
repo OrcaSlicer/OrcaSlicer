@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+#include <wx/gdicmn.h>
 
 namespace Slic3r
 {

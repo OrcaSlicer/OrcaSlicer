@@ -1,4 +1,18 @@
 #pragma once
+#include <slic3r/GUI/Gizmos/GLGizmoBase.hpp>
+#include <string>
+#include <libslic3r/Point.hpp>
+#include <wx/string.h>
+#include <libslic3r/TriangleSelector.hpp>
+#include <libslic3r/Color.hpp>
+#include <libslic3r/ObjectID.hpp>
+#include <libslic3r/Model.hpp>
+#include <memory>
+#include <cstddef>
+#include <vector>
+#include <cstdint>
+#include <slic3r/GUI/3DScene.hpp>
+#include <map>
 #ifndef slic3r_GLGizmoLocalSubdivision_hpp_
 #define slic3r_GLGizmoLocalSubdivision_hpp_
 

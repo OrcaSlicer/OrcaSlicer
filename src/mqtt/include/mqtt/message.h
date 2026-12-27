@@ -25,13 +25,16 @@
 #ifndef __mqtt_message_h
 #define __mqtt_message_h
 
+#include <cstddef>
 #include <memory>
+#include <utility>
 
 #include "MQTTAsync.h"
 #include "mqtt/buffer_ref.h"
 #include "mqtt/exception.h"
 #include "mqtt/platform.h"
 #include "mqtt/properties.h"
+#include "mqtt/types.h"
 
 namespace mqtt {
 

@@ -24,6 +24,8 @@
 #ifndef __mqtt_create_options_h
 #define __mqtt_create_options_h
 
+#include <memory>
+#include <utility>
 #include <variant>
 
 #include "MQTTAsync.h"

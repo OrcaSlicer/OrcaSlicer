@@ -3,6 +3,10 @@
 
 #include "StateHandler.hpp"
 
+#include <wx/event.h>
+#include <wx/gdicmn.h>
+#include <widgets/StateColor.hpp>
+#include <wx/colour.h>
 #include <wx/window.h>
 
 class StaticBox : public wxWindow
