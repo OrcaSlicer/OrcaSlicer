@@ -9936,6 +9936,45 @@ TEST_CASE("Organic flanges print as one only where the bed gets the same of both
     }
 }
 
+TEST_CASE("Supports are searched for flanges to join only where there are two and one is Organic", "[TreeSupport][Organic][Interface]")
+{
+    // None of the two is Organic, the second one or both. The filament a layer flushes into a support is asked for only
+    // for the supports looked at.
+    const int organic = GENERATE(0, 1, 2);
+    CAPTURE(organic);
+    DynamicPrintConfig settings = flange_settings("90%");
+    settings.set_deserialize_strict({{"support_type", organic == 2 ? "tree(auto)" : "normal(auto)"},
+        {"support_style", organic == 2 ? "organic" : "default"}, {"support_filament", 0}});
+    Model model;
+    Print print;
+    init_print(plates_with_flanges(), print, model, settings, nullptr, false);
+    if (organic == 1) {
+        ModelConfigObject &config = model.objects.back()->config;
+        config.set_key_value("support_type", new ConfigOptionEnum<SupportType>(stTreeAuto));
+        config.set_key_value("support_style", new ConfigOptionEnum<SupportMaterialStyle>(smsTreeOrganic));
+    }
+    print.apply(model, settings);
+    print.set_status_silent();
+    print.process();
+    std::vector<const PrintInstance*> ordering;
+    for (const PrintObject *object : print.objects()) {
+        REQUIRE_FALSE(object->support_layers().empty());
+        REQUIRE(object->support_layers().front()->print_z < .2 + EPSILON);
+        REQUIRE_FALSE(object->support_layers().front()->support_fills.empty());
+        ordering.push_back(&object->instances().front());
+    }
+    REQUIRE(ordering.size() == 2);
+    size_t asked = 0;
+    const OrganicFlushedFilament flushed = [&asked](const PrintObject &, ExtrusionRole) {
+        ++ asked;
+        return -1;
+    };
+    CHECK(organic_join_flanges({ ordering.front() }, false, flushed).empty());
+    CHECK(asked == 0);
+    CHECK(organic_join_flanges(ordering, false, flushed).empty() == (organic == 0));
+    CHECK((asked > 0) == (organic > 0));
+}
+
 TEST_CASE("An Organic flange giving way to another support keeps a closed outline", "[TreeSupport][Organic][Interface][Regression]")
 {
     // The second of two supports whose flanges overlap is of another filament, or prints when the first one stands

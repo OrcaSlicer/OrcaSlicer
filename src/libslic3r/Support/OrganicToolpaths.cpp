@@ -3920,6 +3920,11 @@ static bool append_outside(ExtrusionEntitiesPtr &out, const ExtrusionEntity &ent
 OrganicJoinedFlanges organic_join_flanges(const std::vector<const PrintInstance*> &ordering, const bool by_object,
     const OrganicFlushedFilament &flushed)
 {
+    // Only an Organic support changes, and only beside the support of another instance, of any style.
+    if (ordering.size() < 2 || std::none_of(ordering.begin(), ordering.end(), [](const PrintInstance *instance) {
+            return ! instance->print_object->support_layers().empty() && organic(instance->print_object->config());
+        }))
+        return {};
     std::map<const PrintObject*, std::shared_ptr<const SupportOnBed>> supports;
     std::vector<InstanceOnBed>                                        printed;
     for (const PrintInstance *instance : ordering) {
