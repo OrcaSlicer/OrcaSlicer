@@ -483,6 +483,12 @@ private:
             m_out.push_back("M109 S" + std::to_string(new_temp) + " T" + std::to_string(new_tool));
         m_out.push_back("T" + std::to_string(new_tool) + " ; switch extruder type to:" +
                         (new_is_fiber ? "FIBER" : "PLASTIC"));
+        // The T0/T1 macros both activate plastic extruders (ACTIVATE_EXTRUDER
+        // EXTRUDER=extruder / extruder1); the fiber motor (extruder2) is selected
+        // only via SET_EXTRUDER_MODE. Mode 1 is direct-drive UV co-extrusion
+        // (resin and tow through the same nozzle); mode 2 restores plastic-only
+        // motion so the tow queue does not keep feeding during resin passes.
+        m_out.push_back(std::string("SET_EXTRUDER_MODE S=") + (new_is_fiber ? "1" : "2"));
         m_out.push_back("MOVE_TO_BRUSH_STATION");
         m_out.push_back("CLEAN_NOZZLE");
         m_out.push_back("MOVE_OUT_BRUSH_STATION");
