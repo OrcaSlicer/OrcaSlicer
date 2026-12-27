@@ -270,6 +270,30 @@ const char* window_state(const wxTopLevelWindow& window)
     return window.IsIconized() ? "minimized" : window.IsMaximized() ? "maximized" : "normal";
 }
 
+bool shown_windows_on_screen()
+{
+#ifdef wxHAVE_GDK_X11
+    for (wxWindow* w : wxTopLevelWindows) {
+        const auto* window = dynamic_cast<const wxTopLevelWindow*>(w);
+        // X11 unmaps a minimized window as well.
+        if (window == nullptr || !window->IsShown() || std::string(window_state(*window)) == "minimized")
+            continue;
+        GtkWidget* widget = gtk_window_of(*window);
+        GdkWindow* gdk    = widget != nullptr ? gtk_widget_get_window(widget) : nullptr;
+        if (gdk == nullptr || !GDK_IS_X11_WINDOW(gdk))
+            continue;
+        GdkDisplay*       display = gdk_window_get_display(gdk);
+        XWindowAttributes attr;
+        gdk_x11_display_error_trap_push(display);
+        const bool read = XGetWindowAttributes(GDK_DISPLAY_XDISPLAY(display), GDK_WINDOW_XID(gdk), &attr) != 0;
+        gdk_x11_display_error_trap_pop_ignored(display);
+        if (read && attr.map_state != IsViewable)
+            return false;
+    }
+#endif
+    return true;
+}
+
 wxSize window_size(wxTopLevelWindow& window)
 {
 #if defined(__WXGTK__)

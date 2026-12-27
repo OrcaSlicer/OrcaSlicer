@@ -249,12 +249,7 @@ void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bo
     const int vertical_idx   = show_vertical ? 1 : -1;
     const int horizontal_idx = show_horizontal ? int(labels.size()) - 1 : -1;
 
-    ImGui::PushStyleColor(ImGuiCol_FrameBg        , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
-    ImGui::PushStyleColor(ImGuiCol_Button         , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered  , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
-    ImGui::PushStyleColor(ImGuiCol_Text           , m_is_dark_mode ? ImVec4(1.f, 1.f, 1.f, .55f) : ImVec4(0.f, 0.f, 0.f, .55f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
-
+    m_imgui->push_multi_switch_style(scale);
     int ortho_mode = m_vertical_only ? vertical_idx : m_horizontal_only ? horizontal_idx : 0;
     if (m_imgui->multi_switch("##ortho", labels, ortho_mode)) {
         m_vertical_only   = ortho_mode == vertical_idx;
@@ -266,8 +261,7 @@ void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bo
         if (show_horizontal) tip += "\n" + _u8L("Horizontal: keep the stroke on a horizontal line.");
         m_imgui->tooltip(tip, ImGui::GetFontSize() * 20.0f);
     }
-    ImGui::PopStyleColor(4);
-    ImGui::PopStyleVar(1);
+    m_imgui->pop_multi_switch_style();
 }
 
 // ORCA: Connected / Smart / Planar switch of the fill tools. Connected needs bucket fill, so only its gizmo shows it.
@@ -280,12 +274,7 @@ void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connecte
     labels.emplace_back(_u8L_CONTEXT("Planar", "Fill mode"));
     const int first_mode = show_connected ? 0 : 1;
 
-    ImGui::PushStyleColor(ImGuiCol_FrameBg        , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
-    ImGui::PushStyleColor(ImGuiCol_Button         , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered  , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
-    ImGui::PushStyleColor(ImGuiCol_Text           , m_is_dark_mode ? ImVec4(1.f, 1.f, 1.f, .55f) : ImVec4(0.f, 0.f, 0.f, .55f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
-
+    m_imgui->push_multi_switch_style(scale);
     int fill_mode = int(m_fill_mode) - first_mode;
     if (m_imgui->multi_switch("##fill_mode", labels, fill_mode)) {
         m_fill_mode = FillMode(fill_mode + first_mode);
@@ -302,8 +291,7 @@ void GLGizmoPainterBase::render_fill_mode_switch(float scale, bool show_connecte
         tip +=                     _u8L("Planar: fill faces on the plane of the clicked face, or up to the plane offset away from it.");
         m_imgui->tooltip(tip, ImGui::GetFontSize() * 20.0f);
     }
-    ImGui::PopStyleColor(4);
-    ImGui::PopStyleVar(1);
+    m_imgui->pop_multi_switch_style();
 }
 
 // ORCA: Planar mode settings: plane offset row and connected faces checkbox

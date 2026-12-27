@@ -41,6 +41,10 @@ namespace Slic3r
             // algorithm does not read it yet; defaulted so a default-built FilamentInfo
             // is deterministic. The nozzle-centric engine consumes it later.
             FilamentUsageType usage_type = FilamentUsageType::ModelOnly;
+            // Filament diameter in mm; 0 means unknown. Keeps 2.85mm filament on the dedicated
+            // TPU285 hotend and 1.75mm filament off it (H3C), even for custom filaments whose
+            // variant list is incomplete.
+            float diameter{0.f};
         };
 
         struct MachineFilamentInfo: public FilamentInfo {
@@ -52,6 +56,34 @@ namespace Slic3r
             // Ignores filament_id, so slots of the same type and colour but different sub-types are
             // interchangeable candidates for one filament.
             bool operator<(const MachineFilamentInfo& other) const;
+        };
+
+        // A filament the printer reports ready at one hotend of a nozzle rack: loaded in the hotend, on a lane or
+        // external spool that feeds it, or in a unit bound to it. nozzle_id is the hotend's address on the rack's
+        // tool (the topology's addr_id); the grouping looks the hotend up by it. The Auto For Match mode prints each
+        // filament on the hotend whose loaded filament matches it. Ported from Bambu Studio; any printer that reports
+        // what each hotend holds can fill it.
+        struct NozzleLoadedFilamentInfo : public FilamentInfo
+        {
+            int         nozzle_id = -1;
+            std::string filament_id;
+            bool        valid = false;
+            // Whether the filament takes a place of its own on the hotend, as each tray of a unit bound to that hotend
+            // alone does. The filament in the hotend, its lane and its external spool share the hotend's one place.
+            bool        own_place = false;
+
+            bool operator==(const NozzleLoadedFilamentInfo& other) const
+            {
+                return nozzle_id == other.nozzle_id &&
+                    filament_id == other.filament_id &&
+                    valid == other.valid &&
+                    own_place == other.own_place &&
+                    color == other.color &&
+                    type == other.type &&
+                    is_support == other.is_support &&
+                    usage_type == other.usage_type &&
+                    diameter == other.diameter;
+            }
         };
 
 

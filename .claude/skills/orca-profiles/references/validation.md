@@ -57,7 +57,7 @@ hand.
 | `version_bump` | `python3 scripts/orca_profile_tool.py version-check --base <ref>` | a bundle with a changed file (`<Vendor>.json` or anything under `<Vendor>/`, assets included) whose `version` is not newer than at the base, or not four numbers; CI's base is the branch the PR merges into, the script's is where the branch left `upstream/main` (else `origin/main`) unless `--base` says otherwise |
 | `legacy_compat` | `python3 scripts/orca_profile_tool.py legacy-compat --base <v2.4.2 profiles> --check` | `resources/info/legacy_compatible_printers.json` no longer matching what the tree implies against the 2.4.2 profiles, after a filament preset rename or a narrowed `compatible_printers` |
 | `validate_system` | `validator -p resources/profiles -l 2` | load errors, missing filament `compatible_printers`, dangling `inherits` / `compatible_*`, duplicate `filament_id` per printer (`Ambiguous AMS filament match`), printer defaults that name no compatible system filament |
-| `validate_slice` | `validator -p … -s -l 2` | custom G-code expansion and unresolvable printer defaults, by slicing |
+| `validate_slice` | `validator -p … -s --grouping -l 2` | custom G-code expansion, unresolvable printer defaults and the grouping fixtures' presets, by slicing |
 | `validate_filament_subtypes` | `validator -p … -l 2 -f` | nothing extra; see below |
 | `validate_custom` | `validator -p <tree + fixture> -l 2` | a shipped preset name that a past release offered no longer resolving |
 
@@ -103,6 +103,17 @@ default set, a bundle without a `machine/` folder is recorded as SKIP; naming `v
 explicitly for it fails (`No instantiable printer presets found for vendor OrcaFilamentLibrary`). The
 validator logs `[error]` lines that do not fail a check (such as `could not found extruder_type`); only
 each check's PASS or FAIL counts.
+
+`--grouping` then slices each multi-material grouping fixture twice. The fixtures are listed in
+`grouping_fixtures()` in `src/dev-utils/OrcaSlicer_profile_validator.cpp`; each names a shipped printer
+and slices its default process and first default filament. A fixture fails if its printer or filament
+cannot be selected, or if its two slices differ, so renaming or removing a fixture's printer or its
+defaults needs the matching change to `grouping_fixtures()`. CI leaves the fixtures out when the
+nightly validator was built from a different `OrcaSlicer_profile_validator.cpp` than the PR's tree.
+The scripts leave them out when the validator predates `--grouping`, and for a downloaded one when the
+checkout changes that file, when `upstream/main` or `origin/main` has a commit to it that the
+checkout lacks, when git or both refs are missing, or when the download is older than, or less than four hours
+newer than, the checkout's last commit to it.
 
 ## `orca_profile_tool.py check`
 
@@ -431,6 +442,8 @@ clean-install check; preserve the normal configuration and user presets.
 | `[json.exception.type_error.302] type must be string` | locate the non-string value in the index or a model; see [failure scopes](vendor-bundle.md#failure-scopes) |
 | `Printer "<p>" fell back to a default preset` | the final process or filament selection is a generic Default preset: check the named defaults, their visibility and that compatible presets exist. An incompatible default may instead be replaced without this error |
 | `Printer "<p>" sliced but the filament change never fired (no CP TOOLCHANGE START)` | `change_filament_gcode` never expanded |
+| `Grouping fixture "<f>" failed to slice: … could not be selected` / `… does not exist` / `no system TPU preset is compatible with the printer` | a fixture's printer, its defaults or the TPU it needs were renamed or removed; keep the name, or update the fixture in `grouping_fixtures()` ([`validate_slice`](#validate_slice)) |
+| `Grouping fixture "<f>" sliced differently the second time` | the slicer grouped or ordered the filaments differently on the same input, which is an engine bug |
 
 ## CI
 

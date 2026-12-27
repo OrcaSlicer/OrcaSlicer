@@ -6478,6 +6478,10 @@ msgstr "Висота шару"
 msgid "Line Width"
 msgstr "Ширина лінії"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Нависання"
+
 msgid "Actual Speed"
 msgstr "Фактична швидкість"
 
@@ -17089,8 +17093,16 @@ msgstr ""
 "\n"
 "Крім того, якщо параметр «Уповільнення для нависаючих периметрів» вимкнено, ця швидкість буде використовуватися для друку стінок з нависанням, які підтримуються менш ніж на 13%, незалежно від того, чи є вони частиною мосту або звичайного нависання."
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "Швидкість внутрішніх мостів. Якщо значення вказано у відсотках, воно буде розраховане на основі bridge_speed. Значення за замовчуванням: 150%."
+# AI Translated
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Швидкість внутрішніх мостів. Якщо значення вказано у відсотках, воно буде розраховане на основі bridge_speed.\n"
+"\n"
+"Кінцева швидкість обмежується значенням \"Максимальна обʼємна швидкість\" філамента."
 
 msgid "This is the distance from the model to the outermost brim line."
 msgstr "Відстань від моделі до останньої зовнішньої лінії кайми"
@@ -17675,16 +17687,22 @@ msgid "Small support perimeters"
 msgstr "Малі периметри підтримок"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Те саме, що й «Маленькі периметри», але для підтримок. Це окреме налаштування впливає на швидкість підтримок для областей <= `small_support_perimeter_threshold`. Якщо задано у відсотках (наприклад, 80%), воно обчислюється відносно наведеного вище налаштування швидкості підтримок або інтерфейсу підтримок."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Те саме, що й «Маленькі периметри», але для підтримок. Це окреме налаштування застосовується до екструзій підтримки та інтерфейсу підтримки, які «Поріг малих периметрів підтримок» вважає малими, тому коли цей поріг дорівнює 0 (за замовчуванням), воно не діє. Якщо задано у відсотках (наприклад, 80%), воно обчислюється відносно наведеного вище налаштування швидкості підтримки або інтерфейсу підтримки.\n"
+"\n"
+"Підсумкова швидкість обмежена значенням «Максимальна обʼємна швидкість» філаменту."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Поріг малих периметрів підтримок"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Задає поріг довжини малого периметра підтримок. Типовий поріг — 0 мм."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Визначає, які лінії підтримок вважаються малими. Лінія або контур підтримки друкується зі швидкістю «Малі периметри підтримок», якщо його довжина не перевищує довжини кола цього радіуса (2π × значення). Наприклад, 1 мм охоплює лінії довжиною до 6,28 мм. Встановіть 0, щоб вимкнути."
 
 msgid "Walls printing order"
 msgstr "Послідовність друку стінок"
@@ -20103,18 +20121,16 @@ msgstr "мм³/с²"
 msgid "Smoothing segment length"
 msgstr "Довжина сегмента згладжування"
 
+# AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "Нижче значення призводить до більш плавних переходів швидкості екструзії. Однак це значно збільшує розмір файлу G-code і кількість команд, які потрібно обробити принтеру.\n"
 "\n"
-"Типове значення 3 добре підходить для більшості випадків. Якщо ваш принтер працює ривками, збільште це значення, щоб зменшити кількість коригувань.\n"
-"\n"
-"Допустимі значення: 0.5-5"
+"3 добре підходить для більшості випадків. Якщо ваш принтер працює ривками, збільште це значення, щоб зменшити кількість коригувань."
 
 msgid "Apply only on external features"
 msgstr "Застосовувати лише до зовнішніх особливостей"
@@ -20645,10 +20661,10 @@ msgstr "Зазор шва"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "Щоб зменшити видимість шва при екструзії із замкнутим контуром, контур переривається і коротшає на задану величину.\n"
-"Ця кількість може бути вказана в міліметрах або у відсотках від діаметра сопла. Стандартне значення для цього параметра становить 10%."
+"Ця кількість може бути вказана в міліметрах або у відсотках від діаметра сопла."
 
 msgid "Scarf joint seam (beta)"
 msgstr "Шарфовий шов (бета)"
@@ -20667,17 +20683,19 @@ msgstr "Умовний поріг кута"
 
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "Ця опція встановлює поріговий кут для застосування умовного з’єднання шарфом.\n"
-"Якщо максимальний кут в межах периметрового контуру перевищує це значення (що свідчить про відсутність гострих кутів), використовується з’єднання шарфом. Значення за замовчуванням - 155°."
+"Якщо максимальний кут в межах периметрового контуру перевищує це значення (що свідчить про відсутність гострих кутів), використовується з’єднання шарфом."
 
 msgid "Conditional overhang threshold"
 msgstr "Умовний поріг нависань"
 
+# AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "Ця опція визначає поріг нависання для застосування стрічкових швів. Якщо непідтримувана частина периметра менша за цей поріг, будуть застосовані стрічкові шви. За замовчуванням поріг встановлюється на рівні 40% від ширини зовнішньої стіни. З міркувань продуктивності оцінюється ступінь нависання."
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "Ця опція визначає поріг нависання для застосування стрічкових швів. Якщо непідтримувана частина периметра менша за цей поріг, будуть застосовані стрічкові шви. Поріг задається у відсотках від ширини зовнішньої стіни. З міркувань продуктивності оцінюється ступінь нависання."
 
 msgid "Scarf joint speed"
 msgstr "Швидкість шарфового зʼєднання"
@@ -20685,11 +20703,11 @@ msgstr "Швидкість шарфового зʼєднання"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "Цей параметр задає швидкість друку швів. Рекомендується друкувати зʼєднувальні стрічки на повільній швидкості (менше 100 мм/с).  Також рекомендується ввімкнути \"Згладжування швидкості екструзії\", якщо задана швидкість значно відрізняється від швидкості зовнішньої або внутрішньої стінок.\n"
 "\n"
-"Якщо вказана тут швидкість вища за швидкість зовнішньої або внутрішньої стінок, принтер за замовчуванням працюватиме на повільнішій з двох швидкостей. Якщо значення вказано у відсотках (наприклад, 80%), швидкість розраховується на основі відповідної швидкості зовнішньої або внутрішньої стінки. За замовчуванням встановлено значення 100%."
+"Якщо вказана тут швидкість вища за швидкість зовнішньої або внутрішньої стінок, принтер за замовчуванням працюватиме на повільнішій з двох швидкостей. Якщо значення вказано у відсотках (наприклад, 80%), швидкість розраховується на основі відповідної швидкості зовнішньої або внутрішньої стінки."
 
 msgid "Scarf joint flow ratio"
 msgstr "Коефіцієнт потоку шарфового шва"
@@ -20702,10 +20720,10 @@ msgstr "Початкова висота шарфа"
 
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "Початкова висота шарфа.\n"
-"Ця величина може бути вказана в міліметрах або як відсоток від поточної висоти шару. Значення за замовчуванням для цього параметра - 0."
+"Ця величина може бути вказана в міліметрах або як відсоток від поточної висоти шару."
 
 msgid "Scarf around entire wall"
 msgstr "Шарф вздовж всієї стіни"
@@ -20796,8 +20814,8 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Швидкість протирання"
 
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "Швидкість протирання визначається налаштуванням швидкості, зазначеної в данійконфігурації. Якщо це значення виражено у відсотках (наприклад, 80%), то воно буде розраховано на основі наведеної вище установки швидкості руху. За замовчуванням для цього параметра - 80%"
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "Швидкість протирання визначається налаштуванням швидкості, зазначеної в данійконфігурації. Якщо це значення виражено у відсотках (наприклад, 80%), то воно буде розраховано на основі наведеної вище установки швидкості руху."
 
 msgid "Skirt distance"
 msgstr "Відступ спідниці"
@@ -21397,8 +21415,8 @@ msgstr "Ширина лінії підтримки. Якщо вона вираж
 msgid "Loop pattern interface"
 msgstr "Інтерфейс використовує шаблон контуру"
 
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "Накрийте петлями верхній контактний шар опор. Вимкнено за замовчуванням."
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "Накрийте петлями верхній контактний шар опор."
 
 msgid "Support/raft interface"
 msgstr "Інтерфейс підтримки/підкладки"
@@ -21769,8 +21787,8 @@ msgstr "Кут нахилу діаметра гілок, оскільки вон
 msgid "Support wall loops"
 msgstr "Опорні стінові петлі"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Ця налаштування визначає кількість опорних стінок в діапазоні [0,2]. 0 означає автоматичний режим."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Ця налаштування визначає кількість опорних стінок. 0 означає автоматичний режим."
 
 msgid "Tree support with infill"
 msgstr "Підтримка дерева із заповненням"
@@ -22325,14 +22343,15 @@ msgid "Minimum wall length"
 msgstr "Мінімальна довжина стінок"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "Налаштуйте це значення, щоб запобігти друкуванню коротких незакритих стін, що може збільшити час друку. Значення задається як множник ширини стінки. Вищі значення видаляють більше і довші стіни.\n"
 "\n"
-"ПРИМІТКА: нижні та верхні поверхні не зазнають впливу цього значення, щоб уникнути видимих прогалин зовні моделі. Налаштуйте «Поріг в одну стіну» в налаштуваннях «Стінки та поверхні» нижче, щоб змінити чутливість визначення верхньої поверхні. «Поріг в одну стіну» видимий лише тоді, коли це налаштування вище за типове значення 0.5 або коли ввімкнено «Тільки одна стінка на верхніх поверхнях»."
+"ПРИМІТКА: нижні та верхні поверхні не зазнають впливу цього значення, щоб уникнути видимих прогалин зовні моделі. Налаштуйте «Поріг в одну стіну» в налаштуваннях «Стінки та поверхні» нижче, щоб змінити чутливість визначення верхньої поверхні. «Поріг в одну стіну» видимий лише тоді, коли це налаштування вище 0.5 або коли ввімкнено «Тільки одна стінка на верхніх поверхнях»."
 
 # AI Translated
 msgid "Maximum wall resolution"
@@ -40066,3 +40085,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "помилка імпорту svg: не вдалося розібрати імпортовані дані svg."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Метадані нависання"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Записувати в G-code дані про нависання лише для стінок, верхніх і нижніх поверхонь та зовнішніх мостів. Це вмикає режим «Нависання» на вкладці «Перегляд». Команди принтера не змінюються, але нарізка може тривати довше, а файл G-code може стати більшим."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Нависання: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Нависання: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Нависання: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Нависання (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Нависання (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Дані про нависання доступні лише для стінок, верхніх і нижніх поверхонь та зовнішніх мостів."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Показувати у відсотках"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Показувати в логарифмічному масштабі"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Приховати підтримки"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Увімкнено: частка ширини кожної лінії, під якою немає матеріалу. Стінки, що виступають більш ніж на повну ширину лінії, відображаються з максимальною часткою.\n"
+"Вимкнено: кут. Зовнішні стінки показують кут своєї поверхні, внутрішні стінки — кут власного зовнішнього краю. Верхні й нижні поверхні та зовнішні мости показують еквівалентний кут, який стрибком зростає до 90°, коли вони повністю втрачають опору."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Розподіляє кольори в діапазоні малих значень, щоб невеликі нависання були помітнішими, тоді як круті нависання мають спільні останні кольори."

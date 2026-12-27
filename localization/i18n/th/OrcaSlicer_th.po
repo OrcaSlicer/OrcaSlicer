@@ -6452,6 +6452,10 @@ msgstr "ความสูงเลเยอร์"
 msgid "Line Width"
 msgstr "ความกว้างเส้น"
 
+# AI Translated
+msgid "Overhang"
+msgstr "ส่วนยื่น"
+
 msgid "Actual Speed"
 msgstr "ความเร็วจริง"
 
@@ -16794,8 +16798,16 @@ msgstr ""
 "\n"
 "นอกจากนี้ หากปิดใช้งาน \"ชะลอความเร็วลงสำหรับขอบเขตที่โค้งงอ\" จะเป็นความเร็วในการพิมพ์ของผนังส่วนยื่นที่รองรับน้อยกว่า 13% ไม่ว่าจะเป็นส่วนหนึ่งของสะพานหรือส่วนยื่นก็ตาม"
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "ความเร็วของสะพานภายใน หากค่าแสดงเป็นเปอร์เซ็นต์ ค่าดังกล่าวจะถูกคำนวณตาม bridge_speed ค่าเริ่มต้นคือ 150%"
+# AI Translated
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"ความเร็วของสะพานภายใน หากค่าแสดงเป็นเปอร์เซ็นต์ ค่าดังกล่าวจะถูกคำนวณตาม bridge_speed\n"
+"\n"
+"ความเร็วที่ได้จะถูกจำกัดด้วย \"ความเร็วปริมาตรสูงสุด\" ของเส้นใย"
 
 msgid "This is the distance from the model to the outermost brim line."
 msgstr "ระยะห่างจากแบบจำลองถึงเส้นขอบยึดชิ้นงานด้านนอกสุด"
@@ -17385,16 +17397,24 @@ msgid "Small support perimeters"
 msgstr "เส้นรอบรูปส่วนรองรับขนาดเล็ก"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "เช่นเดียวกับ \"เส้นรอบวงเล็ก\" แต่สำหรับส่วนรองรับ การตั้งค่าแยกนี้จะส่งผลต่อความเร็วของส่วนรองรับสำหรับพื้นที่ <= `small_support_perimeter_threshold` หากแสดงเป็นเปอร์เซ็นต์ (เช่น 80%) จะคำนวณจากการตั้งค่าความเร็วส่วนรองรับหรือผิวสัมผัสส่วนรองรับข้างต้น"
+# Needs human review: Check that การฉีดของส่วนรองรับ reads as a support extrusion and the sentence breaks without periods.
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"เช่นเดียวกับ \"เส้นรอบวงเล็ก\" แต่สำหรับส่วนรองรับ การตั้งค่าแยกนี้ใช้กับการฉีดของส่วนรองรับและผิวสัมผัสส่วนรองรับที่ \"เกณฑ์เส้นรอบรูปส่วนรองรับขนาดเล็ก\" นับว่าเล็ก ดังนั้นเมื่อเกณฑ์นี้เป็น 0 ซึ่งเป็นค่าเริ่มต้น การตั้งค่านี้จะไม่มีผล หากแสดงเป็นเปอร์เซ็นต์ (เช่น 80%) จะคำนวณจากการตั้งค่าความเร็วส่วนรองรับหรือผิวสัมผัสส่วนรองรับข้างต้น\n"
+"\n"
+"ความเร็วที่ได้จะถูกจำกัดด้วย \"ความเร็วปริมาตรสูงสุด\" ของเส้นพลาสติก"
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "เกณฑ์เส้นรอบรูปส่วนรองรับขนาดเล็ก"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "ตั้งค่าเกณฑ์สำหรับความยาวเส้นรอบรูปส่วนรองรับขนาดเล็ก เกณฑ์เริ่มต้นคือ 0mm"
+# Needs human review: Check that เส้นของส่วนรองรับ reads as a support line and the sentence breaks without periods.
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "กำหนดว่าเส้นของส่วนรองรับใดนับว่าเล็ก เส้นหรือวงของส่วนรองรับจะพิมพ์ด้วยความเร็ว \"เส้นรอบรูปส่วนรองรับขนาดเล็ก\" เมื่อยาวไม่เกินเส้นรอบวงของวงกลมที่มีรัศมีนี้ (2π × ค่านี้) ตัวอย่างเช่น 1 มม. ครอบคลุมเส้นที่ยาวไม่เกิน 6.28 มม. ตั้งค่าเป็น 0 เพื่อปิดใช้งาน"
 
 msgid "Walls printing order"
 msgstr "สั่งพิมพ์ผนัง"
@@ -19741,18 +19761,16 @@ msgstr "มิลลิเมตร³/วินาที²"
 msgid "Smoothing segment length"
 msgstr "ความยาวส่วนที่เรียบ"
 
+# AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "ค่าที่ต่ำกว่าส่งผลให้อัตราการอัดรีดเปลี่ยนผ่านได้เรียบขึ้น อย่างไรก็ตาม ไฟล์ G-code จะมีขนาดใหญ่ขึ้นอย่างเห็นได้ชัดและมีคำสั่งให้เครื่องพิมพ์ประมวลผลมากขึ้น\n"
 "\n"
-"ค่าเริ่มต้นของ 3 ทำงานได้ดีในกรณีส่วนใหญ่ หากเครื่องพิมพ์ของคุณกระตุก ให้เพิ่มค่านี้เพื่อลดจำนวนการปรับเปลี่ยน\n"
-"\n"
-"ค่าที่อนุญาต: 0.5-5"
+"ค่า 3 ทำงานได้ดีในกรณีส่วนใหญ่ หากเครื่องพิมพ์ของคุณกระตุก ให้เพิ่มค่านี้เพื่อลดจำนวนการปรับเปลี่ยน"
 
 msgid "Apply only on external features"
 msgstr "ใช้กับคุณสมบัติภายนอกเท่านั้น"
@@ -20289,10 +20307,10 @@ msgstr "ช่องว่างรอยตะเข็บ"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "เพื่อลดการมองเห็นรอยตะเข็บในการอัดขึ้นรูปแบบวงปิด วงจะถูกขัดจังหวะและทำให้สั้นลงตามจำนวนที่ระบุ\n"
-"ปริมาณนี้สามารถระบุได้ในหน่วยมิลลิเมตรหรือเป็นเปอร์เซ็นต์ของเส้นผ่านศูนย์กลางของหัวฉีด ค่าเริ่มต้นสำหรับพารามิเตอร์นี้คือ 10%"
+"ปริมาณนี้สามารถระบุได้ในหน่วยมิลลิเมตรหรือเป็นเปอร์เซ็นต์ของเส้นผ่านศูนย์กลางของหัวฉีด"
 
 msgid "Scarf joint seam (beta)"
 msgstr "รอยต่อ Scarf (เบต้า)"
@@ -20311,17 +20329,19 @@ msgstr "เกณฑ์มุมแบบมีเงื่อนไข"
 
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "ตัวเลือกนี้จะกำหนดมุมเกณฑ์สำหรับการใช้รอยต่อ Scarf แบบมีเงื่อนไข\n"
-"หากมุมสูงสุดภายในวงรอบปริมณฑลเกินค่านี้ (แสดงว่าไม่มีมุมแหลมคม) จะใช้รอยต่อ Scarf ค่าเริ่มต้นคือ 155°"
+"หากมุมสูงสุดภายในวงรอบปริมณฑลเกินค่านี้ (แสดงว่าไม่มีมุมแหลมคม) จะใช้รอยต่อ Scarf"
 
 msgid "Conditional overhang threshold"
 msgstr "เกณฑ์ระยะยื่นแบบมีเงื่อนไข"
 
+# AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "ตัวเลือกนี้จะกำหนดเกณฑ์ส่วนยื่นสำหรับการใช้รอยต่อ Scarf หากส่วนที่ไม่ได้รับส่วนรองรับของเส้นรอบวงน้อยกว่าเกณฑ์นี้ จะใช้รอยต่อ Scarf เกณฑ์เริ่มต้นตั้งไว้ที่ 40% ของความกว้างของผนังภายนอก เมื่อพิจารณาถึงประสิทธิภาพแล้ว ระดับของระยะยื่นจึงถูกประมาณไว้"
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "ตัวเลือกนี้จะกำหนดเกณฑ์ส่วนยื่นสำหรับการใช้รอยต่อ Scarf หากส่วนที่ไม่ได้รับส่วนรองรับของเส้นรอบวงน้อยกว่าเกณฑ์นี้ จะใช้รอยต่อ Scarf เกณฑ์เป็นเปอร์เซ็นต์ของความกว้างของผนังภายนอก เมื่อพิจารณาถึงประสิทธิภาพแล้ว ระดับของระยะยื่นจึงถูกประมาณไว้"
 
 msgid "Scarf joint speed"
 msgstr "ความเร็วรอยต่อ Scarf"
@@ -20329,11 +20349,11 @@ msgstr "ความเร็วรอยต่อ Scarf"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "ตัวเลือกนี้จะตั้งค่าความเร็วในการพิมพ์สำหรับรอยต่อ Scarf ขอแนะนำให้พิมพ์รอยต่อ Scarfด้วยความเร็วต่ำ (น้อยกว่า 100 มม./วินาที) ขอแนะนำให้เปิดใช้งาน 'การปรับอัตราการอัดรีดให้เรียบ' หากความเร็วที่ตั้งไว้แตกต่างอย่างมากจากความเร็วของผนังด้านนอกหรือด้านใน\n"
 "\n"
-"หากความเร็วที่ระบุที่นี่สูงกว่าความเร็วของผนังด้านนอกหรือด้านใน เครื่องพิมพ์จะตั้งค่าเริ่มต้นไว้ที่ความเร็วที่ช้ากว่าทั้งสอง เมื่อระบุเป็นเปอร์เซ็นต์ (เช่น 80%) ความเร็วจะคำนวณตามความเร็วผนังด้านนอกหรือด้านในตามลำดับ ค่าเริ่มต้นตั้งไว้ที่ 100%"
+"หากความเร็วที่ระบุที่นี่สูงกว่าความเร็วของผนังด้านนอกหรือด้านใน เครื่องพิมพ์จะตั้งค่าเริ่มต้นไว้ที่ความเร็วที่ช้ากว่าทั้งสอง เมื่อระบุเป็นเปอร์เซ็นต์ (เช่น 80%) ความเร็วจะคำนวณตามความเร็วผนังด้านนอกหรือด้านในตามลำดับ"
 
 msgid "Scarf joint flow ratio"
 msgstr "อัตราส่วนการไหลของรอยต่อ Scarf"
@@ -20346,10 +20366,10 @@ msgstr "ความสูงเริ่มต้นของรอยต่อ
 
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "ความสูงเริ่มต้นของรอยต่อ Scarf\n"
-"จำนวนนี้สามารถระบุได้ในหน่วยมิลลิเมตรหรือเป็นเปอร์เซ็นต์ของความสูงของเลเยอร์ปัจจุบัน ค่าเริ่มต้นสำหรับพารามิเตอร์นี้คือ 0"
+"จำนวนนี้สามารถระบุได้ในหน่วยมิลลิเมตรหรือเป็นเปอร์เซ็นต์ของความสูงของเลเยอร์ปัจจุบัน"
 
 msgid "Scarf around entire wall"
 msgstr "ใช้รอยต่อ Scarf ตลอดทั้งผนัง"
@@ -20441,8 +20461,8 @@ msgid "Wipe speed"
 msgstr "ความเร็วเช็ดหัวฉีด"
 
 # AI Translated
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "ความเร็วในการเช็ดถูกกำหนดโดยการตั้งค่าความเร็วที่ระบุในการกำหนดค่านี้ หากค่าแสดงเป็นเปอร์เซ็นต์ (เช่น 80%) ระบบจะคำนวณตามการตั้งค่าความเร็วการเดินหัวเปล่าด้านบน ค่าเริ่มต้นสำหรับพารามิเตอร์นี้คือ 80%"
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "ความเร็วในการเช็ดถูกกำหนดโดยการตั้งค่าความเร็วที่ระบุในการกำหนดค่านี้ หากค่าแสดงเป็นเปอร์เซ็นต์ (เช่น 80%) ระบบจะคำนวณตามการตั้งค่าความเร็วการเดินหัวเปล่าด้านบน"
 
 msgid "Skirt distance"
 msgstr "ระยะห่างของเส้นล้อมชิ้นงาน"
@@ -21033,8 +21053,8 @@ msgid "Loop pattern interface"
 msgstr "รูปแบบการใช้อินเทอร์เฟซแบบวนซ้ำ"
 
 # AI Translated
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "ครอบคลุมเลเยอร์สัมผัสด้านบนของส่วนรองรับด้วยลูป ปิดใช้งานตามค่าเริ่มต้น"
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "ครอบคลุมเลเยอร์สัมผัสด้านบนของส่วนรองรับด้วยลูป"
 
 msgid "Support/raft interface"
 msgstr "ส่วนต่อประสานส่วนรองรับ / ฐานรองชิ้นงาน"
@@ -21396,8 +21416,8 @@ msgstr "มุมของเส้นผ่านศูนย์กลางก
 msgid "Support wall loops"
 msgstr "รองรับห่วงติดผนัง"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "การตั้งค่านี้ระบุจำนวนผนังรองรับในช่วง [0,2] 0 หมายถึงอัตโนมัติ"
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "การตั้งค่านี้ระบุจำนวนผนังรองรับ 0 หมายถึงอัตโนมัติ"
 
 msgid "Tree support with infill"
 msgstr "ส่วนรองรับต้นไม้พร้อมไส้ใน"
@@ -21934,14 +21954,15 @@ msgid "Minimum wall length"
 msgstr "ความยาวผนังขั้นต่ำ"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "ปรับค่านี้เพื่อป้องกันการพิมพ์ผนังที่สั้นและไม่ปิด ซึ่งอาจเพิ่มเวลาในการพิมพ์ ค่านี้เป็นตัวคูณของความกว้างผนัง ค่าที่สูงขึ้นจะลบผนังได้มากขึ้นและยาวขึ้น\n"
 "\n"
-"หมายเหตุ: พื้นผิวด้านล่างและด้านบนจะไม่ได้รับผลกระทบจากค่านี้ เพื่อป้องกันช่องว่างที่มองเห็นได้ด้านนอกของโมเดล ปรับ 'เกณฑ์ผนังด้านหนึ่ง' ในการตั้งค่า 'ผนังและพื้นผิว' ด้านล่างเพื่อปรับความไวของสิ่งที่ถือเป็นพื้นผิวด้านบน 'เกณฑ์ผนังด้านหนึ่ง' จะแสดงก็ต่อเมื่อการตั้งค่านี้สูงกว่าค่าเริ่มต้นที่ 0.5 หรือเมื่อเปิดใช้งาน 'มีเพียงผนังเดียวบนพื้นผิวด้านบน'"
+"หมายเหตุ: พื้นผิวด้านล่างและด้านบนจะไม่ได้รับผลกระทบจากค่านี้ เพื่อป้องกันช่องว่างที่มองเห็นได้ด้านนอกของโมเดล ปรับ 'เกณฑ์ผนังด้านหนึ่ง' ในการตั้งค่า 'ผนังและพื้นผิว' ด้านล่างเพื่อปรับความไวของสิ่งที่ถือเป็นพื้นผิวด้านบน 'เกณฑ์ผนังด้านหนึ่ง' จะแสดงก็ต่อเมื่อการตั้งค่านี้สูงกว่า 0.5 หรือเมื่อเปิดใช้งาน 'มีเพียงผนังเดียวบนพื้นผิวด้านบน'"
 
 msgid "Maximum wall resolution"
 msgstr "ความละเอียดผนังสูงสุด"
@@ -39377,3 +39398,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "นำเข้า SVG ล้มเหลว: ไม่สามารถแยกวิเคราะห์ข้อมูล SVG ที่นำเข้าได้"
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "ข้อมูลเมตาของส่วนยื่น"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "เขียนข้อมูลส่วนยื่นลงใน G-code เฉพาะผนัง ผิวด้านบน ผิวด้านล่าง และสะพานภายนอกเท่านั้น เพื่อให้พรีวิวแสดงมุมมองส่วนยื่นได้ คำสั่งเครื่องพิมพ์ไม่เปลี่ยนแปลง แต่การสไลซ์อาจใช้เวลานานขึ้นและไฟล์ G-code อาจมีขนาดใหญ่ขึ้น"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "ส่วนยื่น: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "ส่วนยื่น: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "ส่วนยื่น: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "ส่วนยื่น (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "ส่วนยื่น (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "เฉพาะผนัง ผิวด้านบน ผิวด้านล่าง และสะพานภายนอกเท่านั้นที่มีข้อมูลส่วนยื่น"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "แสดงเป็นเปอร์เซ็นต์"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "แสดงด้วยสเกลลอการิทึม"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "ซ่อนส่วนรองรับ"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"เปิด: สัดส่วนความกว้างของแต่ละเส้นที่ไม่มีวัสดุอยู่ด้านล่าง ผนังที่ยื่นเกินความกว้างเต็มเส้นจะแสดงสัดส่วนเต็ม\n"
+"ปิด: มุม ผนังด้านนอกแสดงมุมของผิว ผนังด้านในแสดงมุมของขอบด้านนอกของตัวเอง ผิวด้านบน ผิวด้านล่าง และสะพานภายนอกจะแสดงมุมเทียบเท่า ซึ่งจะกระโดดเป็น 90° เมื่อไม่มีสิ่งรองรับเลย"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "กระจายสีให้ครอบคลุมค่าต่ำๆ เพื่อให้เห็นส่วนยื่นเล็กน้อยชัดเจนขึ้น ส่วนยื่นที่ชันจะใช้สีช่วงท้ายร่วมกัน"

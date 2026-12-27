@@ -142,6 +142,7 @@
 #include "slic3r/GUI/GuiColor.hpp"
 #include <GLFW/glfw3.h>
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Exception.hpp"
@@ -498,6 +499,19 @@ static std::vector<NozzleVolumeType> nozzle_volume_types_per_nozzle(const Dynami
     if (types != nullptr && !types->values.empty())
         for (int index = 0; index < nozzle_count; index++)
             result[index] = static_cast<NozzleVolumeType>(types->get_at(index));
+    return result;
+}
+
+// One extruder type per nozzle: the config's own types when it has any, else direct drive, the option's own
+// default. A nozzle the list leaves out takes its first entry, as a short list is read elsewhere, and extra
+// entries are dropped.
+static std::vector<ExtruderType> extruder_types_per_nozzle(const DynamicPrintConfig &config, int nozzle_count)
+{
+    const auto *types = config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    std::vector<ExtruderType> result(nozzle_count, etDirectDrive);
+    if (types != nullptr && !types->values.empty())
+        for (int index = 0; index < nozzle_count; index++)
+            result[index] = static_cast<ExtruderType>(types->get_at(index));
     return result;
 }
 
@@ -1623,7 +1637,7 @@ int CLI::run(int argc, char **argv)
     std::vector<NozzleVolumeType> current_nozzle_volume_type, new_nozzle_volume_type;
     std::string new_printer_name, current_printer_name, new_process_name, current_process_name, current_printer_system_name, current_process_system_name, new_process_system_name, new_printer_system_name, printer_model_id, current_printer_model, printer_model, new_default_process_name;
     std::vector<std::string> upward_compatible_printers, new_print_compatible_printers, current_print_compatible_printers, current_different_settings;
-    std::vector<std::string> current_filaments_name, current_filaments_system_name, current_inherits_group, current_extruder_variants, new_extruder_variants, current_print_extruder_variants, new_printer_extruder_variants;
+    std::vector<std::string> current_filaments_name, current_filaments_system_name, current_inherits_group, new_extruder_variants, current_print_extruder_variants, new_printer_extruder_variants;
     DynamicPrintConfig load_process_config, load_machine_config;
     //ORCA: full configs of the "current" (3MF-embedded) process/printer presets, kept so that
     //      compatible_printers_condition can be evaluated for them below. Previously only the
@@ -1898,20 +1912,8 @@ int CLI::run(int argc, char **argv)
                     current_printer_variant_count = config.option<ConfigOptionStrings>("printer_extruder_variant", true)->values.size();
                     current_print_variant_count = config.option<ConfigOptionStrings>("print_extruder_variant", true)->values.size();
                     current_is_multi_extruder = current_extruder_count > 1;
-                    //if (current_is_multi_extruder || (current_printer_variant_count > 1)) {
-                        auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(config.option("extruder_type"));
-                        auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(config.option("nozzle_volume_type"));
-                        // Sized by the rule the new types follow, so types the project keeps compare equal.
-                        current_nozzle_volume_type = nozzle_volume_types_per_nozzle(config, current_extruder_count);
-
-                        current_extruder_variants.resize(current_extruder_count, "");
-                        for (int e_index = 0; e_index < current_extruder_count; e_index++)
-                        {
-                            ExtruderType extruder_type = opt_extruder_type ? (ExtruderType)(opt_extruder_type->get_at(e_index)):etDirectDrive;
-                            NozzleVolumeType nozzle_volume_type = opt_nozzle_volume_type?(NozzleVolumeType)(opt_nozzle_volume_type->get_at(e_index)) : nvtStandard;
-                            current_extruder_variants[e_index] = get_extruder_variant_string(extruder_type, nozzle_volume_type);
-                        }
-                    //}
+                    // Sized by the rule the new types follow, so types the project keeps compare equal.
+                    current_nozzle_volume_type = nozzle_volume_types_per_nozzle(config, current_extruder_count);
 
                     BOOST_LOG_TRIVIAL(info) << boost::format("current_printer_name %1%, current_process_name %2%")%current_printer_name %current_process_name;
                     ConfigOptionStrings* option_strings = config.option<ConfigOptionStrings>("inherits_group");
@@ -3540,10 +3542,9 @@ int CLI::run(int argc, char **argv)
     if (cli_nozzle_volume_type != nullptr)
         cli_nozzle_volume_type->values = project_nozzle_volume_type;
     new_extruder_variants.resize(new_extruder_count, "");
-    const ConfigOptionEnumsGeneric *opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric *>(m_print_config.option("extruder_type"));
+    const std::vector<ExtruderType> new_extruder_types = extruder_types_per_nozzle(m_print_config, new_extruder_count);
     for (int e_index = 0; e_index < new_extruder_count; e_index++) {
-        ExtruderType extruder_type     = opt_extruder_type ? (ExtruderType) (opt_extruder_type->get_at(e_index)) : etDirectDrive;
-        new_extruder_variants[e_index] = get_extruder_variant_string(extruder_type, new_nozzle_volume_type[e_index]);
+        new_extruder_variants[e_index] = get_extruder_variant_string(new_extruder_types[e_index], new_nozzle_volume_type[e_index]);
     }
 
     if (current_nozzle_volume_type.empty())
@@ -4069,22 +4070,20 @@ int CLI::run(int argc, char **argv)
             std::vector<int> nozzle_flush_dataset(new_extruder_count, 0);
             {
                 std::vector<int> nozzle_flush_dataset_full = m_print_config.option<ConfigOptionIntsNullable>("nozzle_flush_dataset",true)->values;
+                // The loop below clamps its index into this vector, so it must never be empty.
                 if (m_print_config.has("printer_extruder_variant"))
-                    nozzle_flush_dataset_full.resize(new_printer_variant_count, 0);
+                    nozzle_flush_dataset_full.resize(std::max(new_printer_variant_count, 1), 0);
                 else
                     nozzle_flush_dataset_full.resize(1, 0);
-
-                std::vector<int> extruders;
-                if (m_print_config.has("extruder_type"))
-                    extruders = m_print_config.option<ConfigOptionEnumsGeneric>("extruder_type")->values;
-                else
-                    extruders.resize(1,int(ExtruderType::etDirectDrive));
 
                 // new_nozzle_volume_type holds one type per nozzle, the command-line value included.
                 for (int eidx = 0; eidx < new_extruder_count; ++eidx) {
                     int index = 0;
                     if (m_print_config.has("printer_extruder_id") && m_print_config.has("printer_extruder_variant"))
-                        index = m_print_config.get_index_for_extruder(eidx + 1, "printer_extruder_id", ExtruderType(extruders[eidx]), new_nozzle_volume_type[eidx], "printer_extruder_variant");
+                        index = m_print_config.get_index_for_extruder(eidx + 1, "printer_extruder_id", new_extruder_types[eidx], new_nozzle_volume_type[eidx], "printer_extruder_variant");
+                    // get_index_for_extruder gives -1 for a nozzle whose variant the printer does not list.
+                    if (index < 0 || index >= int(nozzle_flush_dataset_full.size()))
+                        index = 0;
                     nozzle_flush_dataset[eidx] = nozzle_flush_dataset_full[index];
                 }
             }
@@ -6685,6 +6684,7 @@ int CLI::run(int argc, char **argv)
                             % print_volume.min(2) % print_volume.max(0) % print_volume.max(1) % print_volume.max(2) << std::endl;
 #else
                         BuildVolume build_volume(part_plate->get_shape(), print_height, part_plate->get_extruder_areas(), current_extruder_print_heights);
+                        build_volume.set_open_edge(BeltTransformPipeline::infinite_axis_edge(m_print_config));
                         //model.update_print_volume_state(build_volume);
                         unsigned int count = model.update_print_volume_state(build_volume);
 

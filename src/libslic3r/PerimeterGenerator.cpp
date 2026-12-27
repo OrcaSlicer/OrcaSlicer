@@ -1,4 +1,5 @@
 #include "PerimeterGenerator.hpp"
+#include "Algorithm/RegionExpansion.hpp"
 #include "Arachne/utils/ExtrusionLine.hpp"
 #include "Arachne/utils/ExtrusionJunction.hpp"
 #include "BridgeDetector.hpp"
@@ -1170,9 +1171,12 @@ ExtrusionPaths sort_extra_perimeters(const ExtrusionPaths& extra_perims, int ind
 // #define EXTRA_PERIM_DEBUG_FILES
 // Function will generate extra perimeters clipped over nonbridgeable areas of the provided surface and returns both the new perimeters and
 // Polygons filled by those clipped perimeters
+// Orca: walls_width is the width of the walls between the edge of the island and infill_area.
 std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over_overhangs(ExPolygons               infill_area,
+                                                                                           const ExPolygon         &island,
                                                                                            const Polygons          &lower_slices_polygons,
                                                                                            int                      perimeter_count,
+                                                                                           float                    walls_width,
                                                                                            const Flow              &overhang_flow,
                                                                                            double                   scaled_resolution,
                                                                                            const PrintObjectConfig &object_config,
@@ -1203,6 +1207,9 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over
     }
 #endif
 
+    const Polygons lower_slices_below_walls = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_slices_polygons,
+                                                                                                    infill_area_bb.inflated(2. * walls_width));
+
     Polygons inset_overhang_area_left_unfilled;
 
     std::vector<ExtrusionPaths> extra_perims; // overhang region -> extrusion paths
@@ -1223,10 +1230,21 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over
         Polygons perimeter_polygon = offset(union_(expand(overhang_to_cover, 0.1 * overhang_flow.scaled_spacing()), anchoring),
                                             -overhang_flow.scaled_spacing() * 0.6);
 
-        Polygon anchoring_convex_hull = Geometry::convex_hull(anchoring);
-        double  unbridgeable_area     = area(diff(real_overhang, {anchoring_convex_hull}));
+        // Orca: Measure what holds the overhang from below its walls too. Over a thin support the infill area has little or no
+        // anchor of its own, and a bridge between two of them would look like an overhang that nothing holds.
+        // Grow the overhang in small steps inside the island, so that a support across a slot or a gap does not count.
+        const ExPolygons real_overhang_ex   = union_ex(real_overhang);
+        Polygons         overhang_and_walls = real_overhang;
+        for (Polygons &walls : Algorithm::expand_expolygons(real_overhang_ex, diff_ex(ExPolygons{island}, real_overhang_ex), walls_width,
+                                                            scaled<float>(0.2), std::numeric_limits<size_t>::max()))
+            append(overhang_and_walls, std::move(walls));
+        overhang_and_walls = union_(overhang_and_walls);
 
-        auto [dir, unsupp_dist] = detect_bridging_direction(real_overhang, anchors);
+        Polygons hanging               = diff(overhang_and_walls, lower_slices_below_walls);
+        Polygon  anchoring_convex_hull = Geometry::convex_hull(intersection(overhang_and_walls, lower_slices_below_walls));
+        double   unbridgeable_area     = area(diff(hanging, {anchoring_convex_hull}));
+
+        auto [dir, unsupp_dist] = detect_bridging_direction(hanging, lower_slices_below_walls);
 
 #ifdef EXTRA_PERIM_DEBUG_FILES
         {
@@ -1244,7 +1262,7 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over
         }
 #endif
 
-        if (unbridgeable_area < 0.2 * area(real_overhang) && unsupp_dist < total_length(real_overhang) * 0.2) {
+        if (unbridgeable_area < 0.2 * area(hanging) && unsupp_dist < total_length(hanging) * 0.2) {
             inset_overhang_area_left_unfilled.insert(inset_overhang_area_left_unfilled.end(),overhang_to_cover.begin(),overhang_to_cover.end());
             perimeter_polygon.clear();
         } else {
@@ -1372,13 +1390,14 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over
     return {extra_perims, diff(inset_overhang_area, inset_overhang_area_left_unfilled)};
 }
 
-void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area)
+void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const ExPolygon &island)
 {
     if (!m_spiral_vase && this->lower_slices != nullptr && this->config->detect_overhang_wall && this->config->extra_perimeters_on_overhangs &&
         this->config->wall_loops > 0 && this->layer_id > this->object_config->raft_layers) {
         // Generate extra perimeters on overhang areas, and cut them to these parts only, to save print time and material
-        auto [extra_perimeters, filled_area] = generate_extra_perimeters_over_overhangs(infill_area, this->lower_slices_polygons(),
-                                                                                        this->config->wall_loops, this->overhang_flow,
+        const float walls_width = float(this->ext_perimeter_flow.scaled_width() + (this->config->wall_loops - 1) * this->perimeter_flow.scaled_width());
+        auto [extra_perimeters, filled_area] = generate_extra_perimeters_over_overhangs(infill_area, island, this->lower_slices_polygons(),
+                                                                                        this->config->wall_loops, walls_width, this->overhang_flow,
                                                                                         this->m_scaled_resolution, *this->object_config,
                                                                                         *this->print_config);
         if (!extra_perimeters.empty()) {
@@ -2145,7 +2164,7 @@ void PerimeterGenerator::process_classic()
             infill_exp = union_ex(infill_exp, one_wall_reclaimed);
         this->fill_surfaces->append(infill_exp, stInternal);
 
-        apply_extra_perimeters(infill_exp);
+        apply_extra_perimeters(infill_exp, surface.expolygon);
 
         // BBS: get the no-overlap infill expolygons
         {
@@ -3291,12 +3310,13 @@ void PerimeterGenerator::process_arachne()
             }
       }
     });
-    for (ArachneSurfaceResult &result : results) {
+    for (size_t surface_idx = 0; surface_idx < results.size(); ++surface_idx) {
+        ArachneSurfaceResult &result = results[surface_idx];
         if (result.has_loops)
             // Moved, not copied: append(const ExtrusionEntity &) clones the whole wall tree of the island.
             this->loops->append(std::move(result.loops));
         this->fill_surfaces->append(result.infill, stInternal);
-        apply_extra_perimeters(result.infill);
+        apply_extra_perimeters(result.infill, all_surfaces[surface_idx].expolygon);
         append(*this->fill_no_overlap, std::move(result.no_overlap));
     }
 }

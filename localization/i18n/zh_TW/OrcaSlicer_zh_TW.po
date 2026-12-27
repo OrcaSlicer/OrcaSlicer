@@ -6743,6 +6743,10 @@ msgstr "層高"
 msgid "Line Width"
 msgstr "線寬"
 
+# AI Translated
+msgid "Overhang"
+msgstr "懸空"
+
 msgid "Actual Speed"
 msgstr "實際速度"
 
@@ -17540,8 +17544,15 @@ msgstr ""
 "此外，如果停用了「翹邊處降速」，則對支撐率低於 13% 的懸空牆（無論是橋接的一部分還是懸空結構）將使用該列印速度。"
 
 # AI Translated
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "內部橋接的速度。如果以百分比表示，將以 bridge_speed 為基準計算。預設值為 150%。"
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"內部橋接的速度。如果以百分比表示，將以 bridge_speed 為基準計算。\n"
+"\n"
+"最終速度會受線材的「最大體積流量」限制。"
 
 # AI Translated
 msgid "This is the distance from the model to the outermost brim line."
@@ -18162,16 +18173,22 @@ msgid "Small support perimeters"
 msgstr "支撐微小部位"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "與「微小部位」相同，但用於支撐。此獨立設定會影響面積 <= `small_support_perimeter_threshold` 的支撐速度。如果以百分比表示（例如：80%），將以上方的支撐或支撐面速度設定為基準計算。"
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"與「微小部位」相同，但用於支撐。此獨立設定用於被「支撐微小部位臨界值」判定為微小的支撐與支撐面擠出，因此當該臨界值為預設值 0 時不起作用。如果以百分比表示（例如：80%），將以上方的支撐或支撐面速度設定為基準計算。\n"
+"\n"
+"最終速度受線材的「最大體積流量」限制。"
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "支撐微小部位臨界值"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "設定支撐微小部位周長的臨界值。預設臨界值為 0mm。"
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "設定哪些支撐線條視為支撐微小部位。支撐線條或環的長度不超過以此值為半徑之圓的圓周長（2π × 此值）時，會以「支撐微小部位」速度列印。例如，1 mm 涵蓋長度不超過 6.28 mm 的線條。設為 0 以停用。"
 
 msgid "Walls printing order"
 msgstr "牆列印順序"
@@ -20648,18 +20665,16 @@ msgstr "mm³/s²"
 msgid "Smoothing segment length"
 msgstr "平滑段長度"
 
+# AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "較低的設定值能讓擠出速率變化更平滑，但會導致 G-code 檔案變大，並增加列印裝置的運算負擔。\n"
 "\n"
-"預設值為 3，適用於大多數情況。如果您的列印裝置在列印時出現停頓或卡頓，請提高此數值，以減少擠出速率的頻繁調整。\n"
-"\n"
-"可設定範圍：0.5-5"
+"值為 3，適用於大多數情況。如果您的列印裝置在列印時出現停頓或卡頓，請提高此數值，以減少擠出速率的頻繁調整。"
 
 msgid "Apply only on external features"
 msgstr "僅套用於外部結構"
@@ -21235,10 +21250,10 @@ msgstr "接縫間隔"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "為了降低閉環擠出中接縫的可見度，閉環會中斷並縮短指定的長度。\n"
-"此長度可設定為毫米或噴嘴直徑的百分比，預設值為 10%。"
+"此長度可設定為毫米或噴嘴直徑的百分比。"
 
 msgid "Scarf joint seam (beta)"
 msgstr "斜拼接縫（Beta）"
@@ -21261,19 +21276,20 @@ msgstr "條件式角度臨界值"
 # AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "此選項設定套用條件式斜拼接縫的角度臨界值。\n"
-"若牆迴圈內的最大角度超過此值（表示沒有尖角），將使用斜拼接縫。預設值為 155°。"
+"若牆迴圈內的最大角度超過此值（表示沒有尖角），將使用斜拼接縫。"
 
 # AI Translated
 msgid "Conditional overhang threshold"
 msgstr "條件式懸空臨界值"
 
 # AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "此選項設定套用斜拼接縫的懸空臨界值。若牆未受支撐的部分小於此臨界值，將套用斜拼接縫。預設臨界值為外牆寬度的 40%。基於效能考量，懸空程度為估算值。"
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "此選項設定套用斜拼接縫的懸空臨界值。若牆未受支撐的部分小於此臨界值，將套用斜拼接縫。此臨界值為外牆寬度的百分比。基於效能考量，懸空程度為估算值。"
 
 msgid "Scarf joint speed"
 msgstr "斜拼接縫速度"
@@ -21282,11 +21298,11 @@ msgstr "斜拼接縫速度"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "此選項設定斜拼接縫的列印速度。建議以較慢的速度（小於 100 mm/s）列印斜拼接縫。若設定的速度與外牆或內牆速度差異較大，也建議啟用「平滑擠出率」。\n"
 "\n"
-"若此處設定的速度高於外牆或內牆速度，列印裝置會採用兩者中較慢的速度。以百分比（例如 80%）指定時，速度將以對應的外牆或內牆速度為基準計算。預設值為 100%。"
+"若此處設定的速度高於外牆或內牆速度，列印裝置會採用兩者中較慢的速度。以百分比（例如 80%）指定時，速度將以對應的外牆或內牆速度為基準計算。"
 
 # AI Translated
 msgid "Scarf joint flow ratio"
@@ -21301,10 +21317,10 @@ msgstr "斜拼接縫起始高度"
 # AI Translated
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "斜拼接縫的起始高度。\n"
-"此值可用毫米或目前層高的百分比表示。此參數的預設值為 0。"
+"此值可用毫米或目前層高的百分比表示。"
 
 msgid "Scarf around entire wall"
 msgstr "環繞整個牆體的斜拼接縫"
@@ -21401,8 +21417,8 @@ msgid "Wipe speed"
 msgstr "擦拭速度"
 
 # AI Translated
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "擦拭速度由此處設定的速度決定。如果以百分比表示（例如 80%），將以上方的空駛速度設定為基準計算。此參數的預設值為 80%。"
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "擦拭速度由此處設定的速度決定。如果以百分比表示（例如 80%），將以上方的空駛速度設定為基準計算。"
 
 msgid "Skirt distance"
 msgstr "Skirt 距離"
@@ -22032,8 +22048,8 @@ msgid "Loop pattern interface"
 msgstr "支撐面採用圈形圖案"
 
 # AI Translated
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "使用圈形走線覆蓋支撐的頂部支撐面。預設關閉。"
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "使用圈形走線覆蓋支撐的頂部支撐面。"
 
 # AI Translated
 msgid "Support/raft interface"
@@ -22420,8 +22436,8 @@ msgid "Support wall loops"
 msgstr "支撐牆層數"
 
 # AI Translated
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "此設定指定支撐牆的層數，範圍為 [0,2]。0 表示自動。"
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "此設定指定支撐牆的層數。0 表示自動。"
 
 msgid "Tree support with infill"
 msgstr "樹狀支撐產生填充"
@@ -23002,14 +23018,15 @@ msgid "Minimum wall length"
 msgstr "最短牆長"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "調整此參數以避免列印短小且未封閉的牆體，這可能會延長列印時間。此值為牆寬的倍數。參數值越高，移除的牆體會越多且越長。\n"
 "\n"
-"注意：為避免模型外表面出現視覺裂縫，此設定不會影響頂面和底面。若需調整頂面判定的靈敏度，可修改下方「牆與表面」設定中的「單層牆臨界值」。「單層牆臨界值」僅在此設定超過預設值 0.5 或啟用了單層牆頂面功能時可用。"
+"注意：為避免模型外表面出現視覺裂縫，此設定不會影響頂面和底面。若需調整頂面判定的靈敏度，可修改下方「牆與表面」設定中的「單層牆臨界值」。「單層牆臨界值」僅在此設定超過 0.5 或啟用了單層牆頂面功能時可用。"
 
 msgid "Maximum wall resolution"
 msgstr "最大牆解析度"
@@ -40698,3 +40715,77 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？當列印容易翹曲的材料（如 ABS）時，適當提高熱床溫度可以降低翹曲的機率。"
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "懸空中繼資料"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "僅將牆體、頂面、底面和外部橋接的懸空資料寫入 G-code，以便在預覽中啟用懸空視圖。列印裝置指令維持不變，但切片可能需要更長時間，G-code 檔案也可能變大。"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "懸空：%.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "懸空：%.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "懸空：%s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "懸空 (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "懸空 (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "僅牆體、頂面、底面和外部橋接有懸空資料。"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "以百分比顯示"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "以對數刻度顯示"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "隱藏支撐"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"開啟：每條線的寬度中下方沒有材料支撐的比例。牆體懸空超過整個線寬時顯示最大比例。\n"
+"關閉：角度。外牆顯示其表面的角度，內牆顯示各自外緣的角度。頂面、底面和外部橋接顯示等效角度，完全失去支撐時該角度會躍升至 90°。"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "將色彩分布在較小的數值區間，使輕微懸空更加明顯，而陡峭的懸空共用末端的色彩。"

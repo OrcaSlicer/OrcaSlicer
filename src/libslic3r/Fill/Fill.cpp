@@ -13,6 +13,7 @@
 #include <vector>
 #include <queue>
 #include <random>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 
@@ -29,6 +30,8 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/BridgeDetector.hpp"
+#include "libslic3r/Geometry/ConvexHull.hpp"
 #include "ExtrusionEntity.hpp"
 #include "Fill.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
@@ -931,6 +934,72 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
 #endif
 }
 
+// Orca: what holds a bridge over the layer below.
+enum class BridgeHold { Everywhere, BothSides, OneSide };
+
+// walls: how far the bridge may be from the edge of the layer.
+static BridgeHold bridge_hold(const ExPolygon &bridge, const ExPolygons &lower_slices, float walls)
+{
+    const float      reach   = scaled<float>(0.5);
+    const Polygons   lower   = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_slices, get_extents(bridge).inflated(walls + reach));
+    const ExPolygons hanging = opening_ex(diff_ex(bridge, lower), scaled<float>(0.05));
+    if (area(hanging) < 0.05 * bridge.area())
+        return BridgeHold::Everywhere;
+
+    const Polygons touching    = expand(lower, scaled<float>(0.1));
+    const Polygons below_walls = expand(lower, walls);
+    // Out of reach of lines between two supports, and the ends in the air of lines in the best direction. The limits are
+    // those the extra perimeters on overhangs use to leave an area to the bridges.
+    double out_of_reach = 0., open_ends = 0., outline = 0.;
+    for (const ExPolygon &piece : hanging) {
+        Polylines held;
+        for (const Polyline &edge : to_polylines(piece)) {
+            const size_t before = held.size();
+            append(held, intersection_pl(edge, touching));
+            // A thin wall may end below the walls beside the bridge. Its ends do not hold the edges past them.
+            for (Polyline &part : intersection_pl(edge, below_walls)) {
+                // Clipping an empty polyline reads past its end.
+                part.clip_end(walls);
+                if (part.is_valid())
+                    part.clip_start(walls);
+                if (part.is_valid())
+                    held.emplace_back(std::move(part));
+            }
+            // The outline, or a hole, that nothing holds.
+            if (held.size() == before)
+                return BridgeHold::OneSide;
+        }
+        const Polygons polygons = to_polygons(piece);
+        const Polygons anchors  = offset(held, scaled<float>(0.1));
+        out_of_reach += area(diff(polygons, expand(Geometry::convex_hull(anchors), reach)));
+        open_ends    += std::get<1>(detect_bridging_direction(to_lines(diff_pl(to_polylines(polygons), anchors)), polygons));
+        outline      += total_length(polygons);
+    }
+    return out_of_reach >= 0.2 * area(hanging) || open_ends >= 0.2 * outline ? BridgeHold::OneSide : BridgeHold::BothSides;
+}
+
+// Orca: the pattern of an external bridge, with Auto resolved.
+static InfillPattern bridge_pattern(const ExPolygon &bridge, const LayerRegion &layerm)
+{
+    const Layer             &layer     = *layerm.layer();
+    const PrintRegionConfig &config    = layerm.region().config();
+    const bool          automatic = config.bridge_pattern == ipAuto;
+    const InfillPattern held      = automatic ? ipRectilinear : config.bridge_pattern.value;
+    InfillPattern       cantilever = automatic ? ipAuto : config.cantilever_bridge_pattern.value;
+    if (cantilever == ipAuto)
+        cantilever = layer.object()->config().enable_support ? held : ipWave;
+    else if (cantilever == ipSame)
+        cantilever = held;
+    if ((held == cantilever && ! is_wave_pattern(held)) || layer.lower_layer == nullptr)
+        return held;
+    switch (bridge_hold(bridge, layer.lower_layer->lslices, float(config.wall_loops * layerm.flow(frPerimeter).scaled_width()))) {
+    case BridgeHold::OneSide:   return cantilever;
+    case BridgeHold::BothSides: return held;
+    // Waves are too thick for a bridge that lies on another one.
+    default:                    return is_wave_pattern(held) ? ipRectilinear : held;
+    }
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1000,7 +1069,10 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.pattern = region_config.internal_solid_infill_pattern.value;
                         params.density = 100.f;
                     } else {
-                        if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
+                        const InfillPattern pattern = surface.is_external() ? bridge_pattern(surface.expolygon, layerm) : ipRectilinear;
+                        if (pattern != ipRectilinear || (surface.is_external() && region_config.bridge_global_fill))
+                            params.pattern = pattern;
+                        else if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
                             params.pattern = ipMonotonic;
                         else
                             params.pattern = ipRectilinear;
@@ -1030,24 +1102,31 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     params.extruder = region_config.bottom_surface_filament_id;
                 else if (params.extrusion_role == erSolidInfill)
                     params.extruder = region_config.internal_solid_filament_id;
-                // Orca: forced fill order applies only to top/bottom surfaces filled with a
+                // Orca: forced fill order applies only to top/bottom surfaces and bridges filled with a
                 // center-based pattern; everything else stays at Default to keep batching together.
+                params.fill_order  = SurfaceFillOrder::Default;
+                params.global_fill = false;
                 if (params.pattern == ipConcentric || params.pattern == ipContourConcentric || params.pattern == ipSpiralInset ||
                     params.pattern == ipArchimedeanChords || params.pattern == ipOctagramSpiral) {
                     if (params.extrusion_role == erTopSolidInfill)
                         params.fill_order = region_config.top_surface_fill_order.value;
                     else if (params.extrusion_role == erBottomSurface)
                         params.fill_order = region_config.bottom_surface_fill_order.value;
+                    else if (params.extrusion_role == erBridgeInfill)
+                        // Orca: never Default, whose shortest path may lay a loop in the air before those that hold it.
+                        params.fill_order = region_config.bridge_fill_order == SurfaceFillOrder::Outward ? SurfaceFillOrder::Outward : SurfaceFillOrder::Inward;
                 }
                 if (is_global_fill_pattern(params.pattern) &&
                     ((params.extrusion_role == erTopSolidInfill && region_config.top_surface_global_fill) ||
-                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill))) {
+                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill) ||
+                     (params.extrusion_role == erBridgeInfill && region_config.bridge_global_fill))) {
                     // Orca: a fill order already prints rings and spirals along their own path, across the holes.
                     if (params.pattern == ipMonotonicLine || params.pattern == ipRectilinear || params.pattern == ipAlignedRectilinear)
                         params.global_fill = true;
                     else if (params.fill_order == SurfaceFillOrder::Default)
                         params.fill_order = params.pattern == ipContourConcentric ? SurfaceFillOrder::Inward : SurfaceFillOrder::Outward;
-                }
+                } else if (params.pattern == ipOneWayRectilinear)
+                    params.global_fill = true;
                 // Orca: apply fill multiline only for sparse infill
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
                 // Orca: resolved, so the regions printing the same paths share a fill.
@@ -1114,7 +1193,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 				params.role_flow_ratio = 1.;
                 const size_t role_extruder_id = layer.get_extruder_id(params.extruder);
                 if (params.extrusion_role == erBridgeInfill) {
-                    params.role_speed = region_config.bridge_speed.get_at(role_extruder_id);
+                    params.role_speed = is_wave_pattern(params.pattern) ? region_config.get_abs_value_at("wave_bridge_speed", role_extruder_id) :
+                                                                          region_config.bridge_speed.get_at(role_extruder_id);
                     params.role_volumetric_flow = region_config.bridge_volumetric_flow.get_at(role_extruder_id);
                 } else if (params.extrusion_role == erInternalBridgeInfill) {
                     params.role_speed = region_config.get_abs_value_at("internal_bridge_speed", role_extruder_id);
@@ -1134,10 +1214,17 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 }
 				// Calculate flow spacing for infill pattern generation.
 		        if (surface.is_solid() || is_bridge) {
-		            params.spacing = params.flow.spacing();
+		            if (is_wave_pattern(params.pattern) && region_config.thick_wave_bridges) {
+		                // Orca: lines in the air stay round, and melt into the one beside them only when laid closer than they are
+		                // wide: 0.15 mm3/mm every 0.35 mm with a 0.4 mm nozzle, from the wave overhang research.
+		                params.flow    = Flow::bridging_flow(1.09f * layerm.bridging_flow(extrusion_role, true).width(), params.flow.nozzle_diameter());
+		                params.spacing = 0.8 * params.flow.width();
+		            } else
+		                params.spacing = params.flow.spacing();
 		            // Don't limit anchor length for solid or bridging infill.
-		            params.anchor_length = 1000.f;
-					params.anchor_length_max = 1000.f;
+		            // Orca: except for lines that print on their own.
+		            params.anchor_length = params.pattern == ipOneWayRectilinear ? 0.f : 1000.f;
+					params.anchor_length_max = params.anchor_length;
 		        } else {
 					// Internal infill. Calculating infill line spacing independent of the current layer height and 1st layer status,
 					// so that internall infill will be aligned over all layers of the current region.
@@ -1449,7 +1536,8 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         } else if (surface_fill.params.pattern == ipLightning)
             dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
         // calculate flow spacing for infill pattern generation
-        bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
+        // Orca: the lines of a wave overlap, so their flow does not follow from their spacing either.
+        bool using_internal_flow = (! surface_fill.surface.is_solid() && ! surface_fill.params.bridge) || is_wave_pattern(surface_fill.params.pattern);
         double link_max_length = 0.;
         if (! surface_fill.params.bridge) {
 #if 0
@@ -1499,6 +1587,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         params.pattern              = surface_fill.params.pattern;
         params.fill_order           = surface_fill.params.fill_order;
         params.global_fill          = surface_fill.params.global_fill;
+        params.lower_slices         = this->lower_layer != nullptr ? &this->lower_layer->lslices : nullptr;
 
         // Orca: Checking the filling of a centered surface by drawing for each model parts
         bool is_top_or_bottom = params.extrusion_role == erTopSolidInfill || params.extrusion_role == erBottomSurface;
@@ -1526,7 +1615,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         } else if (surface_fill.params.pattern == ip3DHoneycomb) {
             params.infill_complete_top = surface_fill.params.infill_complete_top;
         }
-		if (surface_fill.params.pattern == ipGrid)
+		if (surface_fill.params.pattern == ipGrid || is_wave_pattern(surface_fill.params.pattern))
 			params.can_reverse = false;
 		for (ExPolygon& expoly : surface_fill.expolygons) {
 
@@ -1625,6 +1714,8 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
 
         switch (surface_fill.params.pattern) {
         case ipCount: continue; break;
+        case ipAuto: continue; break;
+        case ipSame: continue; break;
         case ipSupportBase: continue; break;
         case ipConcentricInternal: continue; break;
         case ipLightning:
@@ -1652,6 +1743,9 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipHilbertCurve:
         case ipArchimedeanChords:
         case ipOctagramSpiral:
+        case ipWave:
+        case ipWaveZigZag:
+        case ipOneWayRectilinear:
         case ipZigZag:
         case ipCrossZag:
 		case ipLockedZag: break;
