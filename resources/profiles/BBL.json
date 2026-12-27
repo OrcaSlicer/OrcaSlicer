@@ -8708,6 +8708,10 @@
 			"sub_path": "filament/Push Plastic PETG @BBL H3C.json"
 		},
 		{
+			"name": "Push Plastic PETG @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Push Plastic PETG @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "PolyLite PETG @BBL A1M 0.2 nozzle",
 			"sub_path": "filament/PolyLite PETG @BBL A1M 0.2 nozzle.json"
 		},
