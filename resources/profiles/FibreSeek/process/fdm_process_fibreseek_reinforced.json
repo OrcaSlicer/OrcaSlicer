@@ -3,7 +3,6 @@
 	"name": "fdm_process_fibreseek_reinforced",
 	"from": "system",
 	"instantiation": "false",
-	"gcode_flavor": "klipper",
 	"print_sequence": "by layer",
 	"default_acceleration": "5000",
 	"outer_wall_line_width": "0.42",
@@ -28,7 +27,5 @@
 	"raft_layers": "0",
 	"support_filament": "0",
 	"enable_support": "0",
-	"filename_format": "{input_filename_base}.gcode",
-	"printer_model": "FibreSeek 3",
-	"printer_variant": "default"
+	"filename_format": "{input_filename_base}.gcode"
 }
