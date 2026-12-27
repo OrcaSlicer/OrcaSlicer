@@ -176,6 +176,33 @@ Findings per cluster:
 - **SSWCP cloud cluster** (WebPreprintDialog consumers, cloud login):
   deferred as a unit; shims currently satisfy the linker.
 
+## Cloud providers and model malls
+
+Three provider identifiers exist: `orca`, `bbl`, and the new `snapmaker`.
+`sync_cloud_providers_from_presets()` runs at startup and on every preset-bundle
+update; it scans the saved machine selection (`presets.machine`), the currently
+edited system preset via the VendorType table, and all user-created printer
+presets, then auto-enables the matching provider(s). Verified live: a "Snapmaker
+U1" machine setting produces `app.cloud_providers = orca;snapmaker`.
+
+The revived `ModelMallDialog` is provider-aware:
+
+- **BBL/MakerWorld**: loads `makerworld.com/en/` and intercepts every
+  makerworld.com navigation, routing it through `Plater::request_model_download()`
+  (the same import path `Downloader` uses for externally opened links) — direct
+  download into the project works today.
+- **Snapmaker**: loads the gateway's `home_page` URL (Snapmaker Space online
+  models served by the flutter bundle), falling back to `space.snapmaker.com`.
+- **Orca**: legacy blank browser (no cloud mall implemented upstream).
+
+Entry points are two buttons in Preferences → Cloud Providers ("Browse MakerWorld
+models", "Browse Snapmaker Space"). Toolbar/home-screen placement is a follow-up.
+
+Known gaps: `get_printer_cloud_provider()` still maps only orca/bbl (deliberate,
+to avoid disturbing login flows until a full Snapmaker `ICloudServiceAgent`
+exists); BBL auto-enable fires when a Bambu printer preset is edited/imported;
+MakerWorld browsing needs no auth but downloads of paid/private models would.
+
 ## Known open items
 
 - Model-station: **client side complete** — toggle UI, `model_station_notify()`,
