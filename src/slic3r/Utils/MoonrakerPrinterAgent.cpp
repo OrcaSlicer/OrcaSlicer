@@ -1392,19 +1392,31 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         if (command.is_string() && command.get<std::string>() == "get_access_code") {
             return send_access_code(dev_id);
         }
-        // The Device tab switches chamber_light and then chamber_light2; only the first is a chamber LED here
+        // The Device tab switches chamber_light and then chamber_light2; only the first is a light here
         const auto text = [&](const char* key) {
             return system.contains(key) && system[key].is_string() ? system[key].get<std::string>() : std::string();
         };
         if (command.is_string() && command.get<std::string>() == "ledctrl" && text("led_node") == "chamber_light") {
-            const std::string led  = chamber_led();
-            const std::string mode = text("led_mode");
-            if (led.empty() || (mode != "on" && mode != "off")) {
+            const std::string light = chamber_light();
+            const std::string mode  = text("led_mode");
+            const auto        space = light.find(' ');
+            if (space == std::string::npos || (mode != "on" && mode != "off")) {
                 return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
             }
-            // Every channel, so an RGB LED lights too and the report, on while any channel is lit, matches
+            {
+                std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+                if (!available_objects.empty() && available_objects.count(light) == 0) {
+                    return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+                }
+            }
+            const std::string name  = light.substr(space + 1);
             const std::string level = mode == "on" ? "1" : "0";
-            send_gcode_async(dev_id, "SET_LED LED=" + led + " RED=" + level + " GREEN=" + level + " BLUE=" + level + " WHITE=" + level);
+            if (light.compare(0, space, "output_pin") == 0) {
+                send_gcode_async(dev_id, "SET_PIN PIN=" + name + " VALUE=" + level);
+            } else {
+                // Every channel, so an RGB LED lights too and the report, on while any channel is lit, matches
+                send_gcode_async(dev_id, "SET_LED LED=" + name + " RED=" + level + " GREEN=" + level + " BLUE=" + level + " WHITE=" + level);
+            }
             return BAMBU_NETWORK_SUCCESS;
         }
     }
@@ -2133,8 +2145,8 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 if (this->available_objects.count("gcode_move") != 0) {
                     subscribe_objects.insert("gcode_move");
                 }
-                if (const std::string led = chamber_led(); !led.empty() && this->available_objects.count("led " + led) != 0) {
-                    subscribe_objects.insert("led " + led);
+                if (const std::string light = chamber_light(); this->available_objects.count(light) != 0) {
+                    subscribe_objects.insert(light);
                 }
                 if (const std::string sensor = find_chamber_sensor(this->available_objects, chamber_sensor()); !sensor.empty()) {
                     subscribe_objects.insert(sensor);
@@ -2417,7 +2429,7 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
 
 nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
 {
-    nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load() || !queries_free_space(), chamber_led(),
+    nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load() || !queries_free_space(), chamber_light(),
                                                  find_chamber_sensor(available_objects, chamber_sensor()), &tool_select_tracker,
                                                  job_estimated_time);
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
@@ -2670,7 +2682,7 @@ std::vector<std::pair<int, const nlohmann::json*>> MoonrakerPrinterAgent::collec
 nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json&        status_cache,
                                                          const std::set<std::string>& available_objects,
                                                          bool                         storage,
-                                                         const std::string&           chamber_led,
+                                                         const std::string&           chamber_light,
                                                          const std::string&           chamber_sensor,
                                                          MoonrakerToolSelectTracker*  tool_select,
                                                          std::optional<double>        estimated_time)
@@ -2892,12 +2904,12 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
         payload["print"]["spd_lvl"] = speed_level_for_factor(status_cache["gcode_move"]["speed_factor"].get<double>());
     }
 
-    // Klipper reports an LED's colour per chain element as [r, g, b, w], each 0..1: on when any is lit
-    if (!chamber_led.empty() && status_cache.contains("led " + chamber_led)) {
-        const auto& led = status_cache["led " + chamber_led];
-        bool        lit = false;
-        if (led.contains("color_data") && led["color_data"].is_array()) {
-            for (const auto& element : led["color_data"]) {
+    // Klipper reports an output pin's value, and an LED's colour per chain element as [r, g, b, w], each 0..1: on when any is lit
+    if (!chamber_light.empty() && status_cache.contains(chamber_light)) {
+        const auto& light = status_cache[chamber_light];
+        bool        lit   = light.contains("value") && light["value"].is_number() && light["value"].get<double>() > 0.0;
+        if (light.contains("color_data") && light["color_data"].is_array()) {
+            for (const auto& element : light["color_data"]) {
                 for (const auto& channel : element.is_array() ? element : nlohmann::json::array()) {
                     lit = lit || (channel.is_number() && channel.get<double>() > 0.0);
                 }

@@ -1056,6 +1056,15 @@ public:
             state.SetRightDown(right);
             state.SetMiddleDown(middle);
             SyntheticInput::set_mouse(state);
+#ifdef __WXMSW__
+            // After the real pointer has left, GLCanvas3D::on_mouse() resets the position after every event until a pointer
+            // enters, and a frame finds nothing under the gesture. The enter event can move the keyboard focus to the view.
+            if (type == wxEVT_MOTION && !left && !right && !middle && glc->HasFocus() && canvas->get_local_mouse_position().x() == -1.) {
+                wxMouseEvent    enter = mouse_event(wxEVT_ENTER_WINDOW, pos, false, false, false, mods);
+                const SentEvent sent(enter);
+                send(glc, enter);
+            }
+#endif
             {
                 const SentEvent sent(evt);
                 send(glc, evt);
