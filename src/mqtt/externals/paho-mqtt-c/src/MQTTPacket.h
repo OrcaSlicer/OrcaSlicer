@@ -18,6 +18,8 @@
  *    Ian Craggs - MQTT 5.0 support
  *******************************************************************************/
 
+#include <stddef.h>
+#include <stdint.h>
 #if !defined(MQTTPACKET_H)
 #define MQTTPACKET_H
 

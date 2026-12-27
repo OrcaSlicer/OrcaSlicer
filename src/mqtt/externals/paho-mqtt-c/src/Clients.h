@@ -19,6 +19,7 @@
  *    Ian Craggs - MQTT 5 support
  *******************************************************************************/
 
+#include <mqtt/externals/paho-mqtt-c/src/MQTTProperties.h>
 #if !defined(CLIENTS_H)
 #define CLIENTS_H
 

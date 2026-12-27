@@ -18,6 +18,9 @@
  *    Ian Craggs - add debug definition of MQTTStrdup for when needed
  *******************************************************************************/
 
+#include <mqtt/externals/paho-mqtt-c/src/Socket.h>
+#include <mqtt/externals/paho-mqtt-c/src/MQTTTime.h>
+#include <stddef.h>
 #if !defined(MQTTPROTOCOLCLIENT_H)
 #define MQTTPROTOCOLCLIENT_H
 

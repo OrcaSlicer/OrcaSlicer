@@ -15,6 +15,7 @@
  *    Ian Craggs, Allan Stockdill-Mander - SSL updates
  *******************************************************************************/
 
+#include <stddef.h>
 #if !defined(SOCKETBUFFER_H)
 #define SOCKETBUFFER_H
 

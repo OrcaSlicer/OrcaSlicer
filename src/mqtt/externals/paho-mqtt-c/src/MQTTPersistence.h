@@ -17,6 +17,10 @@
  *    Ian Craggs - MQTT V5 updates
  *******************************************************************************/
 
+#include <mqtt/externals/paho-mqtt-c/src/MQTTClientPersistence.h>
+#include <stddef.h>
+#include <mqtt/externals/paho-mqtt-c/src/LinkedList.h>
+#include <mqtt/externals/paho-mqtt-c/src/Socket.h>
 #if !defined(MQTTPERSISTENCE_H)
 #define MQTTPERSISTENCE_H
 

@@ -15,6 +15,10 @@
  *    Ian Craggs - SNI support
  *    Ian Craggs - post connect checks and CApath
  *******************************************************************************/
+#include "MQTTClient.h"
+#include <stddef.h>
+#include <openssl/crypto.h>
+#include "Socket.h"
 #if !defined(SSLSOCKET_H)
 #define SSLSOCKET_H
 

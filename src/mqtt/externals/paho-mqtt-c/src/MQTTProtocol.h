@@ -15,6 +15,7 @@
  *    Ian Craggs - MQTT 3.1.1 updates
  *******************************************************************************/
 
+#include <mqtt/externals/paho-mqtt-c/src/Socket.h>
 #if !defined(MQTTPROTOCOL_H)
 #define MQTTPROTOCOL_H
 

@@ -15,6 +15,8 @@
  *    Sven Gambel - move WebSocket proxy support to generic proxy support
  *******************************************************************************/
 
+#include <stddef.h>
+#include <mqtt/externals/paho-mqtt-c/src/Socket.h>
 #if !defined(WEBSOCKET_H)
 #define WEBSOCKET_H
 

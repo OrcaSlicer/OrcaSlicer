@@ -19,6 +19,10 @@
  *    Sven Gambel - add generic proxy support
  *******************************************************************************/
 
+#include <stddef.h>
+#include <mqtt/externals/paho-mqtt-c/src/MQTTProperties.h>
+#include <mqtt/externals/paho-mqtt-c/src/Socket.h>
+#include <mqtt/externals/paho-mqtt-c/src/MQTTSubscribeOpts.h>
 #if !defined(MQTTPROTOCOLOUT_H)
 #define MQTTPROTOCOLOUT_H
 

@@ -17,6 +17,10 @@
  *    Ian Craggs - MQTT 5.0 support
  *******************************************************************************/
 
+#include <mqtt/externals/paho-mqtt-c/src/MQTTProperties.h>
+#include <stddef.h>
+#include <mqtt/externals/paho-mqtt-c/src/LinkedList.h>
+#include <mqtt/externals/paho-mqtt-c/src/MQTTSubscribeOpts.h>
 #if !defined(MQTTPACKETOUT_H)
 #define MQTTPACKETOUT_H
 
