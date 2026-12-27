@@ -1,9 +1,16 @@
 #include "ModelMall.hpp"
 #include "GUI_App.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/DownloaderFileGet.hpp"
 
+#ifdef __linux__
+#include <wx/webview.h>
+#include <webkit2/webkit2.h>
+#endif
+#include <wx/filedlg.h>
+#include <boost/filesystem/path.hpp>
 #include <boost/regex.hpp>
 #include <string>
 
@@ -122,6 +129,20 @@ namespace GUI {
             return;
         }
 
+#ifdef __linux__
+        // Integration branch: share the cloud pane's persistent cookie store so a Bambu Cloud
+        // session made elsewhere in the app carries into the MakerWorld browser (and the mall
+        // keeps its own login across restarts). Mirrors WebViewPanel::create_cloud_browser.
+        if (m_provider == Slic3r::BBL_CLOUD_PROVIDER) {
+            if (auto* wv = static_cast<WebKitWebView*>(m_browser->GetNativeBackend())) {
+                const auto cookies_path = boost::filesystem::path(data_dir() + "/cache/cloud_cookies.db");
+                auto*    cookie_manager = webkit_web_context_get_cookie_manager(webkit_web_view_get_context(wv));
+                webkit_cookie_manager_set_persistent_storage(cookie_manager, cookies_path.c_str(),
+                                                             WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+            }
+        }
+#endif
+
         m_browser->SetSize(MODEL_MALL_PAGE_WEB_SIZE);
         m_browser->SetMinSize(MODEL_MALL_PAGE_WEB_SIZE);
         m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &ModelMallDialog::OnScriptMessage, this, m_browser->GetId());
@@ -165,12 +186,39 @@ namespace GUI {
             wxString strInput = evt.GetString();
             json     j = json::parse(strInput.utf8_string());
 
-            wxString strCmd = j["command"];
+            const std::string strCmd = into_u8(j["command"]);
 
-            if(strCmd == "request_close_publish_window") {
+            if (strCmd == "request_close_publish_window") {
                 this->Hide();
+                return;
             }
 
+            // Integration branch: flutter pages speak a sw_* bridge protocol. The full handler
+            // lives in SSWCP (not yet registered; it needs fork-era GUI_App/MainFrame/PrintHost
+            // members that main lacks). These targeted branches cover what matters today;
+            // everything else is logged as unhandled until the SSWCP cluster lands.
+            if (strCmd == "sw_OpenProject") {
+                wxFileDialog dlg(this, _L("Open Project"), wxEmptyString, wxEmptyString,
+                                _L("3MF files (*.3mf)|*.3mf|All files (*.*)|*.*"),
+                                wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+                if (dlg.ShowModal() == wxID_OK) {
+                    wxGetApp().request_open_project(into_u8(dlg.GetPath()));
+                }
+                return;
+            }
+            if (strCmd == "sw_Exit") {
+                this->Hide();
+                return;
+            }
+            if (strCmd == "sw_OpenBrowser") {
+                const std::string url = j.value("url", std::string());
+                if (!url.empty()) {
+                    wxGetApp().CallAfter([url] { desktop_open_any_folder(url); });
+                }
+                return;
+            }
+
+            BOOST_LOG_TRIVIAL(debug) << "[mall] unhandled sw command: " << strCmd;
         }
         catch (std::exception&) {
             // wxMessageBox(e.what(), "json Exception", MB_OK);
@@ -181,13 +229,13 @@ namespace GUI {
     {
         const std::string url_s = evt.GetURL().utf8_string();
         if (Slic3r::is_makerworld_link(url_s)) {
-            // Mirror Downloader::start_download's handling of makerworld URLs: strip the host,
-            // escape the remainder, hand it to Plater's model-import pipeline.
-            static boost::regex re("(http|https)://makerworld\\.com");
+            // Only real model detail pages are downloads. Everything else on
+            // makerworld.com (category tabs, feeds, search) must navigate normally.
+            static boost::regex re("//makerworld\\.com(/[a-zA-Z]{2}/(models|model)/[0-9]+[^\\s\"']*)");
             boost::smatch results;
             if (boost::regex_search(url_s, results, re)) {
                 evt.Veto();
-                const std::string escaped_url = FileGet::escape_url(results.suffix().str());
+                const std::string escaped_url = FileGet::escape_url(results[1].str());
                 wxGetApp().plater()->request_model_download(wxString::FromUTF8(escaped_url));
                 return;
             }
