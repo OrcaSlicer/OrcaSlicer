@@ -20,5 +20,5 @@
     "0.08",
     "0.08"
   ],
-  "printhost_type": "moonraker"
+  "host_type": "moonraker"
 }
