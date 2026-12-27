@@ -1,4 +1,5 @@
 #include "MixedColorMatchHelpers.hpp"
+#include <boost/filesystem.hpp>
 #include "libslic3r/FullSpectrumKSPairResidual.hpp"
 #include "libslic3r/MixedFilamentColorPrediction.hpp"
 #include "MixedGradientSelector.hpp"
