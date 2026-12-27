@@ -1,6 +1,7 @@
 #include "DesignWallPattern.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <initializer_list>
 #include <utility>
@@ -90,6 +91,8 @@ DesignWallPatternCard::DesignWallPatternCard(wxWindow           *parent,
     add_row(_L("Corner at start"), m_corner_start);
     m_corner_end = new wxCheckBox(m_parent, wxID_ANY, wxString());
     add_row(_L("Corner at end"), m_corner_end);
+    m_post = add_spin(_L("From corners"), 10, 0, 100, 1, "wp_post", nullptr);
+    m_post.spin->SetToolTip(_L("Straight length from each inner corner before the pattern starts, in mm"));
     m_advanced = new wxCheckBox(m_parent, wxID_ANY, wxString());
     m_advanced->SetValue(false);
     add_row(_L("Advanced"), m_advanced);
@@ -106,7 +109,6 @@ DesignWallPatternCard::DesignWallPatternCard(wxWindow           *parent,
     m_mouth = add_spin(_L("Mouth width"), 0, 0, 20, 0.1, "wp_mouth", &auto_box);
     m_depth = add_spin(_L("Void depth"), 0, 0, 200, 0.1, "wp_depth", &auto_box);
     m_pitch = add_spin(_L("Void pitch"), 0, 0, 200, 0.1, "wp_pitch", &auto_box);
-    m_post  = add_spin(_L("Corner post"), 10, 0, 100, 1, "wp_post", nullptr);
     m_taper = add_spin(_L("Corner taper"), 10, 0, 100, 1, "wp_taper", nullptr);
     m_ear_r = add_spin(_L("Mouse ear radius"), 8, 0, 50, 1, "wp_ear_r", nullptr);
     m_ear_h = add_spin(_L("Mouse ear height"), 0.2, 0, 5, 0.1, "wp_ear_h", nullptr);
@@ -255,7 +257,7 @@ void DesignWallPatternCard::refresh_rows()
     show_row(m_mouth, adv && !sine);
     show_row(m_depth, adv && !sine);
     show_row(m_pitch, adv && !sine);
-    show_row(m_post, adv && corners);
+    show_row(m_post, corners);
     show_row(m_taper, adv && corners);
     show_row(m_ear_r, adv && corners);
     show_row(m_ear_h, adv && corners);
