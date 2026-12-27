@@ -2683,7 +2683,8 @@ struct PiecedBead {
 // The footing of support layer i, see support_footing(), alone or with the model footing within reach below added, and
 // where a bead of each width stands on it, see bead_reach(). What lies below a layer does not change while the layer is
 // cleaned, so its checks share them, each found once and only once asked for: grown again for each check, the footing
-// of the whole layer took most of their time.
+// of the whole layer took most of their time. The reach near a few beads is grown for each of them instead, see
+// grow_shared_reaches().
 class LayerFooting {
 public:
     LayerFooting(const PrintObject &object, const std::vector<Polygons> &covered, const size_t i,
@@ -2707,7 +2708,14 @@ public:
             it->second = bead_reach(f.polygons, double(width));
         return it->second;
     }
-    // Finds the reaches of several widths at once, in parallel, for reach().
+    // The reach of a width if reach() or find_reaches() found it already.
+    const Polygons *found_reach(const bool with_model, const coord_t width)
+    {
+        const Footing &f  = footing(with_model);
+        const auto     it = f.reach.find(width);
+        return it == f.reach.end() ? nullptr : &it->second;
+    }
+    // Finds the reaches of several widths at once, in parallel, for reach() and found_reach().
     void find_reaches(const bool with_model, const std::vector<coord_t> &widths)
     {
         Footing                                     &f = footing(with_model);
@@ -2973,6 +2981,26 @@ Polygons organic_outlines_into_box(const Polygons &outlines, const BoundingBox &
     return out;
 }
 
+// Of a small part of the body around a few points of its contour first: a wide body is wide near most of them, and has
+// many points. A mitered corner pointing into the body reaches DefaultMiterLimit times inset, so what is left of the
+// part farther than that from its cut is left of the body too, but for a strip as thin as the points offset() drops may
+// leave.
+bool organic_inset_leaves_some(const Polygons &body, const float inset)
+{
+    constexpr size_t many_points = 200, places = 4;
+    const Points    &contour     = body.front().points;
+    if (contour.size() > many_points)
+        for (size_t k = 0; k < places; ++ k) {
+            const Point      &at     = contour[k * contour.size() / places];
+            const BoundingBox around = BoundingBox(at, at).inflated(DefaultMiterLimit * inset);
+            const BoundingBox cut    = around.inflated((DefaultMiterLimit + 1.) * inset);
+            const Polygons    part   = intersection(organic_outlines_into_box(body, cut), Polygons{ cut.polygon() });
+            if (area(intersection(offset(part, - inset), Polygons{ around.polygon() })) > 0.1 * inset * inset)
+                return true;
+        }
+    return ! offset(body, - inset).empty();
+}
+
 // The sides of box a point lies beyond, a bit each, as ClipperUtils::clip_clipper_polygon_with_subject_bbox() takes
 // them.
 static int sides_beyond(const BoundingBox &box, const Point &point)
@@ -3110,19 +3138,14 @@ Polygons organic_footing_near_box(const NearPolygons &footing, const BoundingBox
                 thinned.push_back(std::move(outline));
             }
         }
-    // Whether the segment ab comes within apart of an edge meeting the box. The edges whose boxes its box overlaps are
-    // tried in their order, the first near one ending the search: no more than the edges before it, as tried one by
-    // one, whichever order the tree visits them in.
-    std::vector<size_t> candidates;
-    const auto          near_edges = [&](const Point &a, const Point &b) {
-        candidates.clear();
-        overlaps(a.cwiseMin(b), a.cwiseMax(b), [&candidates](const size_t i) {
-            candidates.push_back(i);
-            return false;
+    // Whether the segment ab comes within apart of an edge meeting the box: the first near one ends the search.
+    const auto near_edges = [&](const Point &a, const Point &b) {
+        bool near = false;
+        overlaps(a.cwiseMin(b), a.cwiseMax(b), [&](const size_t i) {
+            near = segments_within(a, b, edges[i].a, edges[i].b, apart);
+            return near;
         });
-        std::sort(candidates.begin(), candidates.end());
-        return std::any_of(candidates.begin(), candidates.end(),
-            [&](const size_t i) { return segments_within(a, b, edges[i].a, edges[i].b, apart); });
+        return near;
     };
     // A point in the box, and both points of an edge within apart of an edge meeting it, are kept with the neighbours
     // that set the joins offset() places at them: the corner of a miter, and for any join the crossing of both edges
@@ -3224,9 +3247,34 @@ static Polygons bead_reach_near(const NearPolygons &footing, const coord_t width
         double(width));
 }
 
+// Grows the reach of a width for the whole layer, see LayerFooting::find_reaches(), only where the boxes of those of
+// beads that wide are as large together as the layer, or where it has many of them, each of which reads all the points
+// of the outlines near it: Arachne may lay beads of a hundred widths on a layer, most of them one bead each. For the
+// others it is to be grown near each bead, see bead_reach_near().
+static void grow_shared_reaches(LayerFooting &footing, const bool with_model,
+    const std::vector<const PiecedBead*> &beads)
+{
+    if (beads.empty())
+        return;
+    constexpr double          many  = 16.;
+    const Vec2d               size  = get_extents(footing.near_polygons(with_model).polygons).size().cast<double>();
+    const double              whole = size.x() * size.y();
+    std::map<coord_t, double> spans;
+    for (const PiecedBead *bead : beads) {
+        const coord_t width = bead->pieces.front().width;
+        const Vec2d   box   = get_extents(bead->axis).inflated(2. * double(width)).size().cast<double>();
+        spans[width] += box.x() * box.y() + whole / many;
+    }
+    std::vector<coord_t> widths;
+    for (const auto &[width, span] : spans)
+        if (span > whole)
+            widths.push_back(width);
+    footing.find_reaches(with_model, widths);
+}
+
 // The runs that hang of each of the beads of a layer from first on, see bead_hanging_runs(). Those not known yet are
-// checked each on its own, in parallel: one of a width against the reach of it, found first, and one of several widths
-// against the footing near it, read only.
+// checked each on its own, in parallel: one of a width against the reach of it, found first or grown near the bead, and
+// one of several widths against the footing near it, read only.
 static std::vector<std::vector<BeadRun>> beads_hanging_runs(const PrintObject &object,
     const std::vector<PiecedBead> &beads, const size_t first, LayerFooting &footing, const bool with_model)
 {
@@ -3239,25 +3287,30 @@ static std::vector<std::vector<BeadRun>> beads_hanging_runs(const PrintObject &o
         if (inserted)
             missing.push_back(&*it);
     }
-    std::vector<coord_t> widths;
-    const NearPolygons  *footing_near = nullptr;
+    const NearPolygons *footing_near = missing.empty() ? nullptr : &footing.near_polygons(with_model);
+    std::vector<const PiecedBead*> uniform;
     for (const auto *entry : missing)
         if (entry->first.uniform())
-            widths.emplace_back(entry->first.pieces.front().width);
-        else if (footing_near == nullptr)
-            footing_near = &footing.near_polygons(with_model);
-    footing.find_reaches(with_model, widths);
+            uniform.push_back(&entry->first);
+    grow_shared_reaches(footing, with_model, uniform);
     std::vector<const Polygons *> reaches(missing.size(), nullptr);
     for (size_t i = 0; i < missing.size(); ++ i)
         if (missing[i]->first.uniform())
-            reaches[i] = &footing.reach(with_model, missing[i]->first.pieces.front().width);
+            reaches[i] = footing.found_reach(with_model, missing[i]->first.pieces.front().width);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, missing.size()), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t i = range.begin(); i < range.end(); ++ i) {
             // The beads of one layer may take more than a second.
             throw_if_canceled(object);
             const PiecedBead &bead = missing[i]->first;
+            const Polygons   *reach = reaches[i];
+            Polygons          own;
+            if (bead.uniform() && reach == nullptr) {
+                const coord_t width = bead.pieces.front().width;
+                own   = bead_reach_near(*footing_near, width, bead.axis, width);
+                reach = &own;
+            }
             missing[i]->second = bead_hanging_runs(bead.pieces, bead.axis,
-                [&reaches, i](coord_t) -> const Polygons & { return *reaches[i]; },
+                [reach](coord_t) -> const Polygons & { return *reach; },
                 [footing_near](const coord_t width, const Polyline &path, const coord_t around) {
                     return bead_reach_near(*footing_near, width, path, around);
                 },
@@ -3311,17 +3364,28 @@ static size_t hanging_runs(const PrintObject &object, const size_t i, const ExPo
     if (first != hanging.end() && ! config.support_on_build_plate_only) {
         // An interface on the model may be a bottom one, which its paths do not tell from a roof: no model lies over it
         // for the lines of a roof to bridge as.
-        if (number_of_support_interface_bottom_layers(config) > 0)
+        if (number_of_support_interface_bottom_layers(config) > 0) {
+            std::vector<size_t>            indices;
+            std::vector<const PiecedBead*> judged;
             for (size_t k = first - hanging.begin(); k < beads.size(); ++ k)
                 if (beads[k].gap > base_span && ! hanging[k].empty()) {
-                    const auto reach = [&footing, &bead = beads[k]](const bool with_model) {
-                        const coord_t width = bead.pieces.front().width;
-                        return organic_outlines_into_box(footing.reach(with_model, width),
-                            get_extents(bead.axis).inflated(width));
-                    };
-                    if (! intersection_pl(diff_pl(Polylines{ beads[k].axis }, reach(false)), reach(true)).empty())
-                        beads[k].gap = base_span;
+                    indices.push_back(k);
+                    judged.push_back(&beads[k]);
                 }
+            for (const bool with_model : { false, true })
+                grow_shared_reaches(footing, with_model, judged);
+            for (const size_t k : indices) {
+                const auto reach = [&footing, &bead = beads[k]](const bool with_model) {
+                    const coord_t   width = bead.pieces.front().width;
+                    const Polygons *found = footing.found_reach(with_model, width);
+                    return found == nullptr ?
+                        bead_reach_near(footing.near_polygons(with_model), width, bead.axis, width) :
+                        organic_outlines_into_box(*found, get_extents(bead.axis).inflated(width));
+                };
+                if (! intersection_pl(diff_pl(Polylines{ beads[k].axis }, reach(false)), reach(true)).empty())
+                    beads[k].gap = base_span;
+            }
+        }
         hanging = beads_hanging_runs(object, beads, first - hanging.begin(), footing, true);
     }
     return std::accumulate(hanging.begin(), hanging.end(), size_t(0),
@@ -6041,8 +6105,14 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
 
 Polygons organic_solid_fill(const ExPolygon &island, const Polygons &solid, const coord_t width, bool &walled)
 {
+    // A layer may have many islands and solid parts, and most of the parts lie in other islands.
+    const BoundingBox box = get_extents(island.contour);
+    Polygons          near;
+    for (const Polygon &outline : solid)
+        if (box.overlap(get_extents(outline)))
+            near.push_back(outline);
     const Polygons island_polygons = to_polygons(island);
-    const Polygons island_solid    = intersection(island_polygons, solid);
+    const Polygons island_solid    = intersection(island_polygons, near);
     walled = island_solid.empty() || 2. * area(island_solid) <= island.area();
     if (island_solid.empty())
         return {};

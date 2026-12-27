@@ -1104,10 +1104,19 @@ TEST_CASE("Organic footing near a box keeps the points whose chord would come ne
     REQUIRE_FALSE(hole.is_counter_clockwise());
     BoundingBox box = get_extents(Polyline(Point(0, -200199), Point(1000000, -200199)));
     box.offset(scaled<double>(.5));
+    // Also among edges meeting the box far from that chord, though the boxes around them hold it.
+    const bool    among = GENERATE(false, true);
+    CAPTURE(among);
+    const Polygon rising{ {600000, -100000}, {9000000, 9000000}, {8900000, 9000000}, {500000, -100000} };
+    const Polygon falling{ {500000, 100000}, {8900000, -9000000}, {9000000, -9000000}, {600000, 100000} };
+    REQUIRE(rising.is_counter_clockwise());
+    REQUIRE(falling.is_counter_clockwise());
+    Polygons outlines{ strip, ring, hole };
+    if (among)
+        append(outlines, Polygons{ rising, falling });
     NearPolygons footing;
-    footing.append({ strip, ring, hole });
-    CHECK(count_points(organic_footing_near_box(footing, box, 200200.f, jtRound)) ==
-        strip.size() + ring.size() + hole.size());
+    footing.append(outlines);
+    CHECK(count_points(organic_footing_near_box(footing, box, 200200.f, jtRound)) == count_points(outlines));
 }
 
 TEST_CASE("Organic footing near a box adds no outline out of reach of the edges meeting it", "[TreeSupport][Regression]")
@@ -1151,6 +1160,83 @@ TEST_CASE("Organic outlines cut at a box leave out those that only pass by it", 
     outlines.push_back(crossing);
     outlines.push_back(around);
     CHECK(organic_outlines_into_box(outlines, box) == Polygons{ crossing, around });
+}
+
+TEST_CASE("Organic bodies are told to be wide as the whole of them taken in tells it", "[TreeSupport][Regression]")
+{
+    using namespace Slic3r;
+    // Strips of many points, a little narrower and a little wider than twice the inset, with notches from both sides
+    // whose mitered corners reach across what is left between them, and rings of the same widths: a small part of such
+    // a body may look wide where the whole of it is not.
+    const float  inset = scaled<float>(0.5);
+    const double d     = double(inset);
+    // A side of a strip from left to right at y, its notches going down.
+    const auto side = [d](const double y, const double pitch, const double depth, const double half_width) {
+        Points points;
+        for (double x = 0.; x < 60. * d; x += pitch) {
+            for (double at = 0.; at < pitch - 2. * half_width; at += 0.25 * d)
+                points.emplace_back(coord_t(x + at), coord_t(y));
+            points.emplace_back(coord_t(x + pitch - 2. * half_width), coord_t(y));
+            points.emplace_back(coord_t(x + pitch - half_width), coord_t(y - depth));
+        }
+        return points;
+    };
+    size_t left = 0, gone = 0;
+    for (const double half : { 0.95, 1.02, 1.1, 1.3, 1.6, 2.2 }) {
+        for (const double pitch : { 0.6, 0.8, 1.5, 3.1, 4.7, 7.9 })
+            for (const double depth : { 0.05, 0.1, 0.2, 0.5, 0.9 })
+                for (const double notch : { 0.04, 0.08, 0.12, 0.25 }) {
+                    CAPTURE(half, pitch, depth, notch);
+                    Polygon strip;
+                    strip.points = side(half * d, pitch * d, depth * half * d, notch * d);
+                    Points below = strip.points;
+                    std::reverse(below.begin(), below.end());
+                    for (const Point &point : below)
+                        strip.points.emplace_back(point.x(), - point.y());
+                    strip.make_counter_clockwise();
+                    REQUIRE(strip.size() > 200);
+                    const bool leaves = ! offset(strip, - inset).empty();
+                    CHECK(organic_inset_leaves_some({ strip }, inset) == leaves);
+                    ++ (leaves ? left : gone);
+                }
+        CAPTURE(half);
+        const Polygon outer = make_circle_num_segments(20. * d, 400);
+        Polygon       inner = make_circle_num_segments((20. - 2. * half) * d, 400);
+        inner.reverse();
+        const Polygons ring{ outer, inner };
+        CHECK(organic_inset_leaves_some(ring, inset) == ! offset(ring, - inset).empty());
+        CHECK(organic_inset_leaves_some({ outer }, inset));
+    }
+    CHECK(left > 50);
+    CHECK(gone > 50);
+}
+
+TEST_CASE("Organic islands are printed solid where the solid parts of their layer lie in them", "[TreeSupport][Solid][Regression]")
+{
+    using namespace Slic3r;
+    const auto square = [](const double x, const double y, const double size) {
+        return Polygon{ Point::new_scale(x, y), Point::new_scale(x + size, y), Point::new_scale(x + size, y + size),
+            Point::new_scale(x, y + size) };
+    };
+    // The first island lies in the hole of a solid part of a body around it, the second holds a small solid part, the
+    // third one over most of it, and the fourth none.
+    Polygon hole = square(-1., -1., 12.);
+    hole.reverse();
+    const Polygons solid{ square(-2., -2., 14.), hole, square(22., 2., 6.), square(39.5, -1., 10.) };
+    const coord_t  width = scaled<coord_t>(0.4);
+    const auto     fill  = [&](const double x, bool &walled) {
+        return organic_solid_fill(ExPolygon(square(x, 0., 10.)), solid, width, walled);
+    };
+    bool walled = false;
+    CHECK(fill(0., walled).empty());
+    CHECK(walled);
+    const Polygons part = fill(20., walled);
+    CHECK(walled);
+    CHECK_THAT(area(part) * SCALING_FACTOR * SCALING_FACTOR, Catch::Matchers::WithinAbs(36., 0.01));
+    CHECK(fill(40., walled) == Polygons{ square(40., 0., 10.) });
+    CHECK_FALSE(walled);
+    CHECK(fill(60., walled).empty());
+    CHECK(walled);
 }
 
 TEST_CASE("Organic material near a part touches it as the whole of it grown does", "[TreeSupport][Regression]")

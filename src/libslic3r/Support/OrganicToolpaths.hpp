@@ -142,6 +142,9 @@ Polygons organic_footing_near_box(const NearPolygons &footing, const BoundingBox
 // it is.
 Polygons organic_outlines_into_box(const Polygons &outlines, const BoundingBox &box);
 
+// Whether anything is left of a body, its contour first, taken in by inset.
+bool organic_inset_leaves_some(const Polygons &body, float inset);
+
 // The part of an island of a hollow Organic body printed solid, given the solid polygons of its layer: all of an island
 // mostly solid, a tip, printed with no wall, or else the solid part two lines inside its outline, where its walls lie.
 // walled tells whether the island is printed with a wall.

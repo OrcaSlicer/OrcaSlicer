@@ -7831,9 +7831,11 @@ TEST_CASE("Organic warnings hold each bead of a layer by the reach of its own wi
     // Over a bead 0.4 mm wide, a bead 0.2 mm wide on it and a bead 0.8 mm wide whose axis lies 0.3 mm beyond the edge
     // of what it stands on, within half its width of it, joined to the narrow one by a link 0.4 mm wide: one island
     // standing on the bead below, each bead within the reach of its own width, which the checks of a layer find once
-    // for each width and share. With its axis 0.45 mm beyond that edge, the wide bead hangs.
+    // for each width and share, or near each bead of the width where those take up little of the layer. With its axis
+    // 0.45 mm beyond that edge, the wide bead hangs.
     const bool wide_far = GENERATE(false, true);
-    CAPTURE(wide_far);
+    const bool large    = GENERATE(false, true);
+    CAPTURE(wide_far, large);
     Model model;
     Print print;
     init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, organic_warning_settings(), nullptr,
@@ -7848,7 +7850,10 @@ TEST_CASE("Organic warnings hold each bead of a layer by the reach of its own wi
         extrusion_entities_append_paths(layer.support_fills.entities, Polylines{axis}, erSupportMaterial,
             flow.mm3_per_mm(), flow.width(), flow.height());
     };
-    add(*object.add_support_layer(0, 0, .2, .2), Polyline({point(0., 0.), point(4., 0.)}), .4f);
+    SupportLayer &lower = *object.add_support_layer(0, 0, .2, .2);
+    add(lower, Polyline({point(0., 0.), point(4., 0.)}), .4f);
+    if (large)
+        add(lower, Polyline({point(40., 40.), point(44., 40.)}), .4f);
     SupportLayer &upper = *object.add_support_layer(1, 1, .2, .4);
     add(upper, Polyline({point(0., 0.), point(4., 0.)}), .2f);
     // The bead below ends 0.2 mm from its axis, and what it holds 0.21 mm. The link leaves the reach of its own width
