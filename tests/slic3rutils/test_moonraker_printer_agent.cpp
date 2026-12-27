@@ -64,6 +64,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
+#include "slic3r/GUI/DeviceCore/DevConfig.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/GUI/StatusPanel.hpp"
@@ -72,6 +73,7 @@
 #include "slic3r/Utils/CrealityPrint.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/QidiPrinterAgent.hpp"
 #include "slic3r/Utils/SnapmakerPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "test_utils.hpp"
@@ -2131,6 +2133,78 @@ TEST_CASE("The Snapmaker agent switches the U1's cavity LED as the chamber light
               .at("lights_report")
               .at(0)
               .at("mode") == "on");
+}
+
+// Sends G-code to a printer without connecting to it, with a Qidi printer's heaters.
+class QidiHeaterAgent : public MoonrakerPrinterAgent
+{
+public:
+    explicit QidiHeaterAgent(const FakePrinter& printer) : MoonrakerPrinterAgent("") { device_info.base_url = printer.base_url(); }
+
+protected:
+    DeviceHeater chamber_heater() const override { return QidiPrinterAgent::qidi_chamber_heater(); }
+    DeviceHeater filament_box_heater() const override { return QidiPrinterAgent::qidi_box_heater(); }
+};
+
+TEST_CASE("The Device tab sets a Qidi printer's chamber and Box heaters up to 65 degrees", "[QidiPrinterAgent][Command]")
+{
+    struct Heater { std::string command, field, name; };
+    const Heater heater = GENERATE(Heater{"set_ctt", "ctt_val", "chamber"}, Heater{"set_filament_box_temp", "temp", "heater_box1"});
+    CAPTURE(heater.name);
+
+    FakePrinter printer(Behavior::AnswersPings);
+    const auto  set = [&](MoonrakerPrinterAgent& agent, const nlohmann::json& temp) {
+        return agent.send_message("printer", nlohmann::json{{"print", {{"command", heater.command}, {heater.field, temp}}}}.dump(), 0, 0);
+    };
+    const std::string script = "SET_HEATER_TEMPERATURE HEATER=" + heater.name + " TARGET=";
+
+    QidiHeaterAgent agent(printer);
+    CHECK(set(agent, 65) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script(script + "65"));
+    CHECK(set(agent, 0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script(script + "0"));
+
+    for (const nlohmann::json& invalid : {nlohmann::json(66), nlohmann::json(-1), nlohmann::json("50"), nlohmann::json()}) {
+        CAPTURE(invalid.dump());
+        CHECK(set(agent, invalid) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    }
+    // An agent without these heaters
+    CommandAgent no_heater(printer, "");
+    CHECK(set(no_heater, 50) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    // None of the refused requests reached the printer
+    CHECK(printer.script() == script + "0");
+}
+
+TEST_CASE("Status reports show the Qidi Box's heater only while the printer reports it", "[QidiPrinterAgent][Status]")
+{
+    const auto report = [](const nlohmann::json& status) {
+        return MoonrakerPrinterAgent::filament_box_report(status, QidiPrinterAgent::qidi_box_heater());
+    };
+    const nlohmann::json expected = {{"temp", 28}, {"target", 50}, {"max", 65}};
+    CHECK(report({{"heater_generic heater_box1", {{"temperature", 27.6}, {"target", 50.0}, {"power", 0.4}}}}) == expected);
+
+    CHECK(report(nlohmann::json::object()).is_null());
+    CHECK(report({{"heater_generic heater_box1", {{"temperature", nullptr}, {"target", 50.0}}}}).is_null());
+    CHECK(MoonrakerPrinterAgent::filament_box_report({{"heater_generic heater_box1", {{"temperature", 27.6}, {"target", 0.0}}}}, {}).is_null());
+}
+
+TEST_CASE("A Qidi printer's chamber temperature can be set only while the printer reports its heater", "[QidiPrinterAgent][Status]")
+{
+    const auto apply = [](DevConfig& config, const nlohmann::json& status) {
+        const nlohmann::json report = MoonrakerPrinterAgent::chamber_heater_report(status, QidiPrinterAgent::qidi_chamber_heater());
+        config.ParseConfig(report);
+        return report;
+    };
+    DevConfig config(nullptr);
+    CHECK(apply(config, {{"heater_generic chamber", {{"temperature", 31.2}, {"target", 55.0}}}}).at("ctt") == 55);
+    CHECK(config.SupportChamberEdit());
+    CHECK(config.GetChamberTempEditMin() == 0);
+    CHECK(config.GetChamberTempEditMax() == 65);
+
+    // A sensor without a heater only shows its temperature
+    DevConfig no_heater(nullptr);
+    CHECK(apply(no_heater, {{"temperature_sensor chamber", {{"temperature", 31.2}}}}).empty());
+    CHECK_FALSE(no_heater.SupportChamberEdit());
 }
 
 TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",

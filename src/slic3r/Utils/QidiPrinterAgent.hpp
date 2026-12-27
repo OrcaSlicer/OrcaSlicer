@@ -48,6 +48,11 @@ public:
                                         const std::string&      type,
                                         const std::string&      setting_id);
 
+    // The heater M141 sets, up to the temperature that macro limits it to
+    static DeviceHeater qidi_chamber_heater() { return {"heater_generic chamber", 65}; }
+    // The first Qidi Box's heater, up to the highest temperature the Box takes
+    static DeviceHeater qidi_box_heater() { return {"heater_generic heater_box1", 65}; }
+
     // The filament newer firmware reports for the external spool
     struct ExternalSpool
     {
@@ -63,6 +68,8 @@ protected:
     // Saves the Box slot picked for each filament in the print dialog, then starts the print through Moonraker
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
     std::string chamber_light() const override { return "output_pin caselight"; }
+    DeviceHeater chamber_heater() const override { return qidi_chamber_heater(); }
+    DeviceHeater filament_box_heater() const override { return qidi_box_heater(); }
     std::string ams_unit_name(int ams_id) const override { return "Qidi Box " + std::to_string(ams_id + 1); }
 
 private:

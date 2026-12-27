@@ -238,6 +238,17 @@ external spool from the AMS panel; it defaults to true for compatibility with ex
 As with other device capabilities, partial status updates retain the last reported value. Real AMS
 slots remain available in either case.
 
+An agent whose printer has a chamber heater can make the chamber temperature editable: while it reports the
+boolean `print.support_chamber_temp_edit`, the range `print.support_chamber_temp_edit_range`
+(`[min, max]`) and the target `print.ctt`, the Device tab sends
+`{ "print": { "command": "set_ctt", "ctt_val": <target> } }`, where 0 turns the heater off.
+
+An agent for a printer with a heated filament box whose target temperature is set directly, such as the
+Qidi Box, can report it in the optional `print.filament_box_heater` object
+`{ "temp", "target", "max" }`, with integer values. While it is reported, the Device tab shows a
+temperature control for it below the chamber's and sends
+`{ "print": { "command": "set_filament_box_temp", "temp": <target> } }`, where 0 turns the heater off.
+
 An agent for a printer with several toolheads that are not a Bambu `DevExtderSystem`, such as a Klipper
 toolchanger, can report them in the optional `print.toolheads` object, which `DevAgentToolheads` parses
 separately from the Bambu extruder system:

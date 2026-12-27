@@ -137,6 +137,17 @@ public:
                                               const std::string&           chamber_sensor = {},
                                               MoonrakerToolSelectTracker*  tool_select    = nullptr,
                                               std::optional<double>        estimated_time = std::nullopt);
+    // A Klipper heater whose target temperature the Device tab sets
+    struct DeviceHeater
+    {
+        std::string object;       // Klipper object (full name, "heater_generic chamber"), or empty for none
+        int         max_temp = 0; // the highest target it takes
+    };
+    // The status report's "filament_box_heater" from the cached Klipper heater, or null while it is not reported
+    static nlohmann::json filament_box_report(const nlohmann::json& status, const DeviceHeater& heater);
+    // The status report's fields that show the chamber's target temperature and let the Device tab set it, or an empty
+    // object while the heater is not reported
+    static nlohmann::json chamber_heater_report(const nlohmann::json& status, const DeviceHeater& heater);
     // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
     static int speed_percent_for_level(int level);
     // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
@@ -265,6 +276,11 @@ protected:
     virtual std::string chamber_light() const { return {}; }
     // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
     virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
+    // The heaters of the printer's chamber and filament box, which the Device tab sets while the printer has them
+    virtual DeviceHeater chamber_heater() const { return {}; }
+    virtual DeviceHeater filament_box_heater() const { return {}; }
+    // Sets the target of a heater the Device tab controls, as SET_HEATER_TEMPERATURE; refused beyond 0..max_temp
+    int set_device_heater(const std::string& dev_id, const DeviceHeater& heater, const nlohmann::json& temp);
     // Starts the print of a file already uploaded to the gcodes root
     virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
     // Whether the printer prints a .gcode.3mf bundle as is (its use_3mf option)

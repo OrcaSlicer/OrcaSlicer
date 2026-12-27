@@ -1473,6 +1473,16 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
             }
         }
 
+        // Filament box temperature - UI sends "temp" field
+        if (cmd == "set_filament_box_temp") {
+            return set_device_heater(dev_id, filament_box_heater(), json["print"]["temp"]);
+        }
+
+        // Chamber temperature - UI sends "ctt_val" field
+        if (cmd == "set_ctt") {
+            return set_device_heater(dev_id, chamber_heater(), json["print"]["ctt_val"]);
+        }
+
         // Nozzle temperature - UI sends "target_temp" and "extruder_index" fields
         if (cmd == "set_nozzle_temp") {
             if (json["print"].contains("target_temp") && json["print"]["target_temp"].is_number()) {
@@ -1527,6 +1537,25 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         }
     }
 
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+int MoonrakerPrinterAgent::set_device_heater(const std::string& dev_id, const DeviceHeater& heater, const nlohmann::json& temp)
+{
+    const auto space = heater.object.find(' ');
+    if (space == std::string::npos) {
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    if (!temp.is_number_integer() || temp.get<long long>() < 0 || temp.get<long long>() > heater.max_temp) {
+        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+    }
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        if (!available_objects.empty() && available_objects.count(heater.object) == 0) {
+            return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+        }
+    }
+    send_gcode_async(dev_id, "SET_HEATER_TEMPERATURE HEATER=" + heater.object.substr(space + 1) + " TARGET=" + std::to_string(temp.get<int>()));
     return BAMBU_NETWORK_SUCCESS;
 }
 
@@ -2158,6 +2187,11 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                         subscribe_objects.insert(name);
                     }
                 }
+                for (const DeviceHeater& heater : {chamber_heater(), filament_box_heater()}) {
+                    if (this->available_objects.count(heater.object) != 0) {
+                        subscribe_objects.insert(heater.object);
+                    }
+                }
 
                 // Add display_status for layer info (if available)
                 if (this->available_objects.count("display_status") != 0) {
@@ -2467,11 +2501,45 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
                                                  find_chamber_sensor(available_objects, chamber_sensor()), &tool_select_tracker,
                                                  job_estimated_time);
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
+    if (auto box = filament_box_report(status_cache, filament_box_heater()); !box.is_null()) {
+        payload["print"]["filament_box_heater"] = std::move(box);
+    }
+    payload["print"].update(chamber_heater_report(status_cache, chamber_heater()));
     // Every push also sets the filament level display from home_flag bit 7, so it has to stay on here.
     if (reports_filament_level.load()) {
         payload["print"]["home_flag"] = payload["print"]["home_flag"].get<int>() | (1 << 7);
     }
     return payload;
+}
+
+// A temperature field of a cached Klipper heater in whole degrees, or empty while it is not reported
+static std::optional<int> heater_degrees(const nlohmann::json& status, const std::string& object, const char* field)
+{
+    if (!status.contains(object) || !status[object].contains(field) || !status[object][field].is_number()) {
+        return std::nullopt;
+    }
+    return static_cast<int>(std::lround(status[object][field].get<double>()));
+}
+
+nlohmann::json MoonrakerPrinterAgent::filament_box_report(const nlohmann::json& status, const DeviceHeater& heater)
+{
+    const std::optional<int> temp   = heater_degrees(status, heater.object, "temperature");
+    const std::optional<int> target = heater_degrees(status, heater.object, "target");
+    if (!temp || !target) {
+        return nullptr;
+    }
+    return {{"temp", *temp}, {"target", *target}, {"max", heater.max_temp}};
+}
+
+nlohmann::json MoonrakerPrinterAgent::chamber_heater_report(const nlohmann::json& status, const DeviceHeater& heater)
+{
+    const std::optional<int> target = heater_degrees(status, heater.object, "target");
+    if (!target) {
+        return nlohmann::json::object();
+    }
+    return {{"ctt", *target},
+            {"support_chamber_temp_edit", true},
+            {"support_chamber_temp_edit_range", nlohmann::json::array({0, heater.max_temp})}};
 }
 
 std::string MoonrakerPrinterAgent::thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename)

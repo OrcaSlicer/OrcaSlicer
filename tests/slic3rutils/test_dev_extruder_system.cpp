@@ -22,6 +22,7 @@
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
+#include "slic3r/GUI/DeviceCore/DevFilamentBoxHeater.h"
 
 #include <nlohmann/json.hpp>
 
@@ -64,6 +65,20 @@ TEST_CASE("An extruder status with filam_bak keeps its backup slots", "[DevExtde
     const std::vector<DevExtder>& extruders = obj.GetExtderSystem()->GetExtruders();
     REQUIRE(extruders.size() == 1);
     CHECK(extruders[0].GetFilamBackup() == std::vector<int>{1, 2});
+}
+
+TEST_CASE("A printer agent's filament box heater is read from the status report", "[DevFilamentBoxHeater]")
+{
+    const auto heater = DevFilamentBoxHeater::Parse({{"filament_box_heater", {{"temp", 27}, {"target", 50}, {"max", 65}}}});
+    REQUIRE(heater.has_value());
+    CHECK(heater->cur_temp == 27);
+    CHECK(heater->target_temp == 50);
+    CHECK(heater->max_temp == 65);
+
+    // No report, or one of the wrong shape, so the Device tab shows no control
+    CHECK_FALSE(DevFilamentBoxHeater::Parse(json::object()).has_value());
+    CHECK_FALSE(DevFilamentBoxHeater::Parse({{"filament_box_heater", 3}}).has_value());
+    CHECK_FALSE(DevFilamentBoxHeater::Parse({{"filament_box_heater", {{"temp", 27}, {"target", 50}}}}).has_value());
 }
 
 TEST_CASE("A printer agent's toolheads are read from the status report", "[DevExtderSystem][Toolheads]")

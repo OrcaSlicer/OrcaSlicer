@@ -1771,6 +1771,16 @@ int MachineObject::command_set_chamber(int temp)
     return this->publish_json(j, 1);
 }
 
+int MachineObject::command_set_filament_box(int temp)
+{
+    json j;
+    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+    j["print"]["command"]     = "set_filament_box_temp";
+    j["print"]["temp"]        = temp;
+
+    return this->publish_json(j, 1);
+}
+
 bool MachineObject::resume_only_at_printer() const
 {
     return jobState_ > 1;
@@ -3793,6 +3803,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
                         }
                         m_agent_toolheads = std::move(toolheads);
+                        m_filament_box_heater = DevFilamentBoxHeater::Parse(jj);
 
                         if (jj.contains("chamber_temper")) {
                             if (jj["chamber_temper"].is_number()) {

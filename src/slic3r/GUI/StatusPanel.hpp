@@ -558,6 +558,10 @@ protected:
     int             m_temp_bed_timeout {0};
     TempInput *     m_tempCtrl_chamber;
     int             m_temp_chamber_timeout {0};
+    // The filament box heater of a printer agent other than Bambu's, shown only while the printer reports one
+    StaticLine*     m_line_filament_box{nullptr};
+    TempInput*      m_tempCtrl_filament_box{nullptr};
+    int             m_temp_filament_box_timeout{0};
     FanSwitchButton *m_switch_nozzle_fan;
     int             m_switch_nozzle_fan_timeout{0};
     FanSwitchButton *m_switch_printing_fan;
@@ -801,6 +805,7 @@ protected:
     void on_nozzle_temp_set_focus(wxFocusEvent &event);
     void on_set_nozzle_temp(int nozzle_id);
     void on_set_chamber_temp();
+    void on_set_filament_box_temp();
 
     /* extruder apis */
     void on_ams_load(SimpleEvent &event);
@@ -891,6 +896,8 @@ protected:
     static bool shows_toolhead_list(const MachineObject* obj);
     // Returns whether the layout changed
     bool update_toolhead_temps(MachineObject* obj);
+    // Returns whether the layout changed
+    bool update_filament_box_temp(MachineObject* obj);
     void update_generic_nozzle_selector(MachineObject* obj);
     void clear_toolhead_controls();
     void on_set_toolhead_temp(int toolhead_id);
