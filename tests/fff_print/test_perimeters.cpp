@@ -956,6 +956,41 @@ TEST_CASE("Only one wall on bottom surfaces leaves no gap where it cuts the wall
     CHECK_THAT(uncovered_area(*roof, thin_wall), Catch::Matchers::WithinAbs(0., 0.5));
 }
 
+// Classic gives the bands of the walls it drops to the fill. On a rotated part, rounding leaves neighbouring bands a hair
+// apart, and the fill would print the area on each side of that slit on its own.
+TEST_CASE("The fill that takes the place of dropped classic walls is not split by slits", "[Perimeters][Regression]")
+{
+    const bool top = GENERATE(false, true);
+    CAPTURE(top);
+
+    DynamicPrintConfig config = base_config("classic");
+    config.set_deserialize_strict({
+        { top ? "only_one_wall_top" : "only_one_wall_bottom", true },
+        { "top_surface_expansion", 0.4 },
+        { "inner_wall_line_width", 0.45 },
+    });
+    // A block half as wide as the plate, under it or on top of it.
+    TriangleMesh block = make_cube(40., 20., 3.);
+    TriangleMesh plate = make_cube(40., 40., 3.);
+    (top ? block : plate).translate(0.f, 0.f, 3.f);
+    block.rotate_z(0.7f);
+    plate.rotate_z(0.7f);
+    Print print;
+    Model model;
+    object_of_parts(print, model, config, { std::move(block), std::move(plate) });
+
+    auto outline_length = [](const ExPolygons &area) { return unscale<double>(total_length(to_polygons(area))); };
+    size_t fills = 0;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions()) {
+            CAPTURE(layer->print_z);
+            const ExPolygons &area = region->fill_expolygons;
+            CHECK_THAT(outline_length(area), Catch::Matchers::WithinAbs(outline_length(closing_ex(area, scaled<float>(0.005))), 0.1));
+            fills += area.size();
+        }
+    CHECK(fills > 0);
+}
+
 // The bridge around the post has a hole over it, which only an inward expansion fills; the edge of the shelf's bridge
 // runs along the block, and only an outward expansion pushes it over the block. Without the expansion neither bridge
 // reaches more than its anchor into the part below.
@@ -1569,6 +1604,30 @@ TEST_CASE("Loops waiting for the infill are extruded after it", "[Perimeters]")
 
     CHECK(ceiling_roles(true)  == std::vector<std::string>{ "perimeter", "infill", "perimeter" });
     CHECK(ceiling_roles(false) == std::vector<std::string>{ "perimeter", "infill" });
+}
+
+TEST_CASE("Infill first reaches the first layer only when enabled for it", "[Perimeters]")
+{
+    const bool first_layer_infill_first = GENERATE(false, true);
+    CAPTURE(first_layer_infill_first);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "is_infill_first",            true },
+        { "first_layer_infill_first",   first_layer_infill_first },
+        { "gcode_comments",             true },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20.) }, print, model, config);
+    const std::string gc = gcode(print);
+
+    const std::vector<std::string> infill_first = { "infill", "perimeter" };
+    const std::vector<std::string> walls_first  = { "perimeter", "infill" };
+    CHECK(role_sequence(layer_gcode(gc, 0.2), { "perimeter", "infill" }) == (first_layer_infill_first ? infill_first : walls_first));
+    CHECK(role_sequence(layer_gcode(gc, 0.4), { "perimeter", "infill" }) == infill_first);
 }
 
 namespace {
@@ -2567,5 +2626,37 @@ TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters]
                 has_walls = true;
         CAPTURE(layer->print_z);
         CHECK(has_walls);
+    }
+}
+
+// The small support perimeter speed changes only the speed of supports, so a modifier that sets it and nothing else
+// leaves the walls of the part shared.
+TEST_CASE("A modifier that changes only the small support perimeter speed leaves the walls shared", "[Perimeters]")
+{
+    // A 30 x 30 x 4 mm box at 0.2 mm layers, with a modifier over x from 15 past its side at 30.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",                  0.2 },
+        { "initial_layer_print_height",    0.2 },
+        { "wall_loops",                    2 },
+        { "small_support_perimeter_speed", "20" },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(30, 30, 4) }, print, model, config, nullptr, false);
+    TriangleMesh modifier = make_cube(20, 40, 10);
+    modifier.translate(15, -5, -2);
+    DynamicPrintConfig modifier_config;
+    modifier_config.set_deserialize_strict({ { "small_support_perimeter_speed", "7" } });
+    model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+        ->config.apply(modifier_config);
+    print.apply(model, config);
+    print.process();
+
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 20);
+    for (const Layer *layer : layers) {
+        CAPTURE(layer->print_z);
+        CHECK(wall_groups(*layer) == 1);
     }
 }

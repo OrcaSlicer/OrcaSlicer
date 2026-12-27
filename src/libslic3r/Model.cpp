@@ -3792,11 +3792,16 @@ double Model::findMaxSpeed(const ModelObject* object) {
             supportSpeedObj = object->config.get().opt_float_nullable(objectKey, 0);
         if (objectKey == "outer_wall_speed")
             externalPerimeterSpeedObj = object->config.get().opt_float_nullable(objectKey, 0);
-        if (objectKey == "small_perimeter_speed")
-            smallPerimeterSpeedObj = object->config.get().opt_float_or_percent_nullable(objectKey, 0).get_abs_value(externalPerimeterSpeedObj);
-        if (objectKey == "small_support_perimeter_speed")
-            smallSupportPerimeterSpeedObj = object->config.get().opt_float_or_percent_nullable(objectKey, 0).get_abs_value(supportSpeedObj);
     }
+    // A percentage is taken of the object's own base speed, so it is resolved after the loop has read that speed:
+    // the keys come sorted, and small_support_perimeter_speed sorts before support_speed.
+    const auto small_speed = [object](const char *key, double base_speed) {
+        return object->config.get().opt_float_or_percent_nullable(key, 0).get_abs_value(base_speed);
+    };
+    if (object->config.has("small_perimeter_speed"))
+        smallPerimeterSpeedObj = small_speed("small_perimeter_speed", externalPerimeterSpeedObj);
+    if (object->config.has("small_support_perimeter_speed"))
+        smallSupportPerimeterSpeedObj = small_speed("small_support_perimeter_speed", supportSpeedObj);
     objMaxSpeed = std::max(perimeterSpeedObj, std::max(externalPerimeterSpeedObj, std::max(infillSpeedObj, std::max(solidInfillSpeedObj, std::max(topSolidInfillSpeedObj, std::max(supportSpeedObj, std::max(smallPerimeterSpeedObj, std::max(smallSupportPerimeterSpeedObj, objMaxSpeed))))))));
     if (objMaxSpeed <= 0) objMaxSpeed = 250.;
     return objMaxSpeed;

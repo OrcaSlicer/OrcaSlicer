@@ -1,0 +1,18 @@
+{
+  "type": "process",
+  "name": "0.60mm Standard @Namma EVA 1000 1.2 nozzle",
+  "inherits": "fdm_process_common_2",
+  "from": "system",
+  "setting_id": "8nm0CKND1XpgoTxi",
+  "instantiation": "true",
+  "travel_acceleration": "600",
+  "initial_layer_acceleration": "600",
+  "internal_solid_infill_acceleration": "600",
+  "sparse_infill_acceleration": "600",
+  "top_surface_acceleration": "600",
+  "inner_wall_acceleration": "600",
+  "outer_wall_acceleration": "600",
+  "layer_height": ["0.60"],
+  "initial_layer_print_height": "0.6",
+  "compatible_printers": ["Namma EVA 1000 - 3DF09 - 1.2 nozzle"]
+}

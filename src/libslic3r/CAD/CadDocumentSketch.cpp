@@ -39,6 +39,8 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include <cstddef>
+#include <utility>
 
 namespace Slic3r {
 
@@ -617,6 +619,58 @@ TopoDS_Face CadDocument::build_sketch_face(const CadFeature& sketch) const
         return SketchEngine::wires_to_face(loops, sketch.plane);
     }
     return BRepBuilderAPI_MakeFace(build_sketch_wire(sketch, true)).Face();
+}
+
+
+bool same_sketch_plane(const SketchPlane& a, const SketchPlane& b)
+{
+    return (a.origin - b.origin).norm() < 0.01 && (a.normal - b.normal).norm() < 1e-6 && (a.x_axis - b.x_axis).norm() < 1e-6;
+}
+
+namespace {
+
+// The middle of the box of some points, each grown by its radius (a circle's).
+Vec2d points_middle(const std::vector<std::pair<Vec2d, double>>& pts)
+{
+    Vec2d lo(1e300, 1e300), hi(-1e300, -1e300);
+    for (const auto& [p, r] : pts) {
+        lo = lo.cwiseMin(p - Vec2d(r, r));
+        hi = hi.cwiseMax(p + Vec2d(r, r));
+    }
+    return 0.5 * (lo + hi);
+}
+
+Vec2d entities_middle(const std::vector<SketchEntity>& ents)
+{
+    std::vector<std::pair<Vec2d, double>> pts;
+    for (const SketchEntity& e : ents) {
+        if (e.type == SketchEntity::Type::Circle || e.type == SketchEntity::Type::Arc) pts.emplace_back(e.center, e.radius);
+        else { pts.emplace_back(e.p0, 0.0); pts.emplace_back(e.p1, 0.0); }
+    }
+    return points_middle(pts);
+}
+
+} // namespace
+
+// A sketch repeats an earlier one drawn the same way (entities, a profile, or a shape) on the same plane about the same
+// centre (0.01 mm), whatever its size: the one drawn again with another value. A sketch of imported regions is not compared.
+bool repeats_sketch(const CadFeature& a, const CadFeature& b)
+{
+    if (!a.imported_regions.empty() || !b.imported_regions.empty() || !same_sketch_plane(a.plane, b.plane)) return false;
+    if (!a.entities.empty() || !b.entities.empty()) {
+        if (a.entities.size() != b.entities.size() || (entities_middle(a.entities) - entities_middle(b.entities)).norm() >= 0.01) return false;
+        for (size_t k = 0; k < a.entities.size(); ++k)
+            if (a.entities[k].type != b.entities[k].type) return false;
+        return true;
+    }
+    if (!a.profile.points.empty() || !b.profile.points.empty()) {
+        if (a.profile.points.size() != b.profile.points.size() || a.profile.points.empty()) return false;
+        std::vector<std::pair<Vec2d, double>> pa, pb;
+        for (const Vec2d& p : a.profile.points) pa.emplace_back(p, 0.0);
+        for (const Vec2d& p : b.profile.points) pb.emplace_back(p, 0.0);
+        return (points_middle(pa) - points_middle(pb)).norm() < 0.01;
+    }
+    return a.shape == b.shape;   // a shape is centred on its plane's origin, so the plane says where
 }
 
 } // namespace Slic3r

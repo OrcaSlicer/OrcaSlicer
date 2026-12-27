@@ -34,9 +34,17 @@ struct NozzleInventory
 // The inventory of the printer being edited and the project.
 NozzleInventory nozzle_inventory(const PresetBundle& preset_bundle);
 
-// Whether one of the extruders can hold several nozzles. Only such an extruder keeps an inventory worth checking: a
-// plain multi-extruder printer has none, and checking it would refuse every grouping whenever its counts are stale.
-bool has_multi_nozzle_extruder(const std::vector<int>& max_nozzle_counts);
+// Whether the filament map of the selected printer decides which tool or nozzle prints each filament, the question the
+// slicing asks. Reads the selected printer, since a print has the previous printer's settings until its next apply().
+bool selected_printer_assigns_tools();
+// The lanes an empty lane_feeds stands for on the selected printer, from default_lane_feeds().
+std::vector<LaneFeed> selected_printer_default_lane_feeds();
+// Whether the slicer or the user can choose the tool of each filament on the selected printer: its map assigns tools, and
+// its lanes do not already fix them (lane_feeds).
+bool selected_printer_groups_filaments();
+// Whether the selected printer gets the filament grouping popup, the filament map dialog, the links that open it and the
+// plate's filament map icon: it groups filaments, and the dialog has a zone for each of its two tools.
+bool selected_printer_shows_filament_map();
 
 // An extruder (0-based) that a manual filament grouping gives filaments and that has no nozzle of the volume type
 // they need.

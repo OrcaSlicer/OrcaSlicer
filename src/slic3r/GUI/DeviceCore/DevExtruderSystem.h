@@ -204,6 +204,31 @@ private:
     int m_current_loading_extder_id = INVALID_EXTRUDER_ID;
 };
 
+// Orca: the toolheads of a printer agent other than Bambu's (a Moonraker toolchanger or IDEX printer), from the
+// status report's "toolheads". The extruder system keeps one extruder for these printers, so the send dialog maps
+// filaments to a single pool; this only feeds the Device tab's toolhead temperatures and selector.
+struct DevToolheadTemp
+{
+    int id          = 0; // the agent's toolhead index, which set_nozzle_temp and select_extruder take
+    int cur_temp    = 0;
+    int target_temp = 0;
+};
+
+struct DevAgentToolheads
+{
+    // The most toolheads a report lists and the Device tab shows
+    static constexpr int MAX_TOOLHEADS = 15;
+
+    std::vector<DevToolheadTemp> list;
+    int                          active_id    = -1;
+    DevExtderSwitchState         switch_state = ES_IDLE;
+
+    // Empty when the report has no toolheads
+    static DevAgentToolheads Parse(const nlohmann::json& print_json);
+    // Whether a switch the PC asked for has ended between two reports: the toolhead changed, the switch stopped, or it failed
+    static bool SwitchEnded(const DevAgentToolheads& before, const DevAgentToolheads& after);
+};
+
 class ExtderSystemParser
 {
 public:

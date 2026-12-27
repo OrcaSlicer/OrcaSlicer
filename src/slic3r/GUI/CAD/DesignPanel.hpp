@@ -143,6 +143,7 @@ public:
     // MCP hooks: let the MCP server's Design commands (Mcp/Tools/Design*.cpp) drive and
     // perceive the SAME kernel the GUI uses. Called only on the wx main thread.
     CadDocument& mcp_doc()        { return m_doc; }            // live document (read + mutate)
+    CadUndoRun&  mcp_undo_run()   { return m_mcp_undo_run; }   // the MCP undos in a row on m_doc's history
     // Refresh tree + viewport + status after a change; `ok` false says "Edit rejected: <m_doc.error>".
     void         mcp_after_change(bool ok = true) { after_tree_edit(ok); }
     // The name a card gives the feature it adds ("Extrude 3"), numbered on from the GUI's features.
@@ -638,6 +639,7 @@ private:
     bool       sketch_plane_pick_live() const;   // may a pick made now still open the sketch?
 
     CadDocument m_doc;
+    CadUndoRun  m_mcp_undo_run;   // counts the undos in a row of m_doc's history (Mcp::cad_undo_warnings)
     // While a card edits features[f], the model as it stood just before f, rebuilt, which the viewport's solid pick
     // reads: the feature reads its body indices and face and edge ids there. Null while no card edits a feature,
     // and for a datum's card, whose references are read in the finished model (for_each_body_ref()).

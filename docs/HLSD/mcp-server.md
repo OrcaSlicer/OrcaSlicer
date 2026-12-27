@@ -334,13 +334,21 @@ commands don't reach: a dialog, a gizmo's panel, a web page, a menu item with no
 - **Seeing.** `UiInspector` turns the shown windows into a text tree: widgets, list rows, menus, the 3D toolbar and
   gizmos, the canvases' ImGui items (from ImGui's test-engine hooks, on only with the instruments) and web pages'
   elements. It reads an element as a person sees it, a field by the setting it edits or its label, so the tree is
-  enough to act on without a screenshot. A ref is never reused and goes stale with its element; a locator names an
+  enough to act on without a screenshot. ImGui knows nothing of what an Orca-drawn control means, so the drawing code
+  says it: `ImGuiWrapper::record_named_item()` names a control with no label (an icon button, a hand-drawn slider) and
+  gives it the state or value it shows, and `name_window()` names a popup, whose ImGui name is an id hash. A control
+  nobody names stays unlisted, since an item with neither label nor name gives an agent nothing to find it by. A ref is never reused and goes stale with its element; a locator names an
   element by what a person sees, so it holds across runs, and the journal records locators.
 - **Acting.** An element is activated through its owner's own dispatch (`wxEVT_MENU`, a toolbar's click action, a
   control's semantic event), and only custom-drawn widgets and the 3D views get synthesized mouse events, since a
   native control acts on what the system tells it. An element gets the state a person would see before it is listed
   or clicked. `SyntheticInput` holds the keys and buttons of a gesture for the code that reads hardware state, and a
-  press is released by whoever made it or when its owner ends. The camera is turned with `view_set`, never a drag,
+  press is released by whoever made it or when its owner ends. On Windows the settings and object searches close as
+  they open unless the pointer is over them, and wx judges that again from an event it queues when the popup loses
+  activation, after the click returns. So there a click on a widget leaves its pointer on the point clicked until the
+  app is next idle with nothing queued, or for at most a second, then gives back what was held before; a person's own
+  input handled in that time reads the click's pointer too. A click in a text field gives it the focus, as a
+  person's does, which is what opens the object list's search. The camera is turned with `view_set`, never a drag,
   since what a drag does is the user's mouse setting.
 - **Menus.** A native menu loop holds the UI thread until a person closes the menu, so a menu a call opens is
   captured instead of shown: listed in the reply, or its item dispatched as a pick from a shown menu is. Other menus

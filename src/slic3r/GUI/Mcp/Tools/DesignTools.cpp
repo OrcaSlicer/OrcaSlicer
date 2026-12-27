@@ -227,6 +227,16 @@ json plane_json(const SketchPlane& p, const Vec3d& modeling_origin)
     return j;
 }
 
+json edit_feature(DesignPanel* panel, const std::function<json()>& change, bool refresh)
+{
+    const std::vector<CadBodyStat> was_bodies = cad_body_stats(panel->mcp_doc());
+    json                           reply      = change();
+    const bool                     ok         = reply.value("ok", true);
+    if (ok) reply.update(cad_edit_effect(panel->mcp_doc(), was_bodies));   // before the panel's refresh, which may recompute again
+    if (refresh) panel->mcp_after_change(ok);
+    return reply;
+}
+
 json add_feature(DesignPanel* panel, const char* index_key, const std::function<int()>& add, bool slow)
 {
     CadDocument& doc = panel->mcp_doc();
@@ -261,7 +271,11 @@ json add_feature(DesignPanel* panel, const char* index_key, const std::function<
         throw ToolFailure(why, std::move(details));
     }
     panel->mcp_after_change();
-    return json{{"ok", true}, {index_key, idx}, {"bodies", int(doc.bodies.size())}};
+    json reply{{"ok", true}, {index_key, idx}, {"bodies", int(doc.bodies.size())}};
+    // A create that repeats a feature the design has is a recreate: said, not refused.
+    if (idx >= 0 && idx < int(doc.features.size()))
+        if (json warnings = cad_recreate_warnings(doc, idx); !warnings.empty()) reply["warnings"] = std::move(warnings);
+    return reply;
 }
 
 std::string input_path(const json& value, const std::string& what)
@@ -325,6 +339,8 @@ json describe_design(DesignPanel* panel)
             for (const auto& kv : f.expr) bound.push_back(kv.first);
             jf["bound"] = std::move(bound);
         }
+        // What feature_edit changes in place: an edit, not a delete and a new feature, is how to change any of them.
+        if (json editable = cad_feature_editable(f); !editable.empty()) jf["editable"] = std::move(editable);
         features.push_back(std::move(jf));
     }
 
@@ -495,27 +511,28 @@ json action_set_variable(DesignPanel* panel, const json& params)
     const bool remove = expr.empty();
     if (remove && doc.variables.count(name) == 0)
         throw std::runtime_error("there is no variable '" + name + "'");
-    doc.checkpoint();
-    if (remove)
-        doc.variables.erase(name);
-    else
-        doc.variables[name] = expr;
-    const bool ok = doc.recompute();
-    if (!ok) {
-        // rollback() rebuilds, which succeeds and clears doc.error; the reply and the status line
-        // need the reason. A removal fails because a binding still names the variable, as the
-        // GUI's Remove says.
-        const std::string why = doc.error;
-        doc.rollback();
-        doc.error = remove ? std::string(wxString::Format(_L("Variable '%s' could not be removed (likely still referenced "
-                                                             "by a feature expression): %s"),
-                                                          wxString::FromUTF8(name), wxString::FromUTF8(why)).ToUTF8().data())
-                           : why;
-    }
-    panel->mcp_after_change(ok);
-    json r{{"ok", ok}, {"name", name}, {"error", doc.error}};
-    if (remove) r["removed"] = ok;
-    return r;
+    return edit_feature(panel, [&] {
+        doc.checkpoint();
+        if (remove)
+            doc.variables.erase(name);
+        else
+            doc.variables[name] = expr;
+        const bool ok = doc.recompute();
+        if (!ok) {
+            // rollback() rebuilds, which succeeds and clears doc.error; the reply and the status line
+            // need the reason. A removal fails because a binding still names the variable, as the
+            // GUI's Remove says.
+            const std::string why = doc.error;
+            doc.rollback();
+            doc.error = remove ? std::string(wxString::Format(_L("Variable '%s' could not be removed (likely still referenced "
+                                                                 "by a feature expression): %s"),
+                                                              wxString::FromUTF8(name), wxString::FromUTF8(why)).ToUTF8().data())
+                               : why;
+        }
+        json r{{"ok", ok}, {"name", name}, {"error", doc.error}};
+        if (remove) r["removed"] = ok;
+        return r;
+    });
 }
 
 // design_sheet_rule: the rule the sheet-metal features after it are built with.
@@ -529,7 +546,8 @@ json action_sheet_rule(DesignPanel* panel, const json& params)
 
 // Edit > Undo / Redo with the Design tab shown: the Design history, or inside a sketch session the
 // sketch's own, which takes off or puts back the last drawn shape. The project's history is undo's
-// with history "project".
+// with history "project". A third undo of the Design history in a row is answered with a warning
+// (cad_undo_warnings()); a sketch session's undos are not counted, a sketch can be cancelled whole.
 json undo_redo(DesignPanel* panel, bool redo)
 {
     DesignCanvas* vp     = panel->mcp_viewport();
@@ -539,15 +557,25 @@ json undo_redo(DesignPanel* panel, bool redo)
         throw CadPrecondition(redo ? "Nothing to redo in the Design history (history \"project\" redoes the project's)"
                                       : "Nothing to undo in the Design history (history \"project\" undoes the project's)");
     }
-    panel->menu_undo_redo(redo);
-    if (sketch) return json{{"scope", "sketch"}, {"entities", vp->mcp_sketch_tool().entities().size()}};
-    const CadDocument& doc = panel->mcp_doc();
-    return json{{"scope", "design"},
-                {"undo_depth", doc.undo_depth()},
-                {"redo_depth", doc.redo_depth()},
-                {"features", doc.features.size()},
-                {"bodies", doc.bodies.size()},
-                {"generation", doc.topo_generation}};
+    if (sketch) {
+        panel->menu_undo_redo(redo);
+        return json{{"scope", "sketch"}, {"entities", vp->mcp_sketch_tool().entities().size()}};
+    }
+    // The panel refreshes inside menu_undo_redo(), so the wrapper does not.
+    return edit_feature(panel, [&] {
+        const CadDocument& doc = panel->mcp_doc();
+        json warnings = json::array();
+        if (redo) panel->menu_undo_redo(true);
+        else warnings = cad_undo_warnings(doc, panel->mcp_undo_run(), [panel] { panel->menu_undo_redo(false); });
+        json reply{{"scope", "design"},
+                   {"undo_depth", doc.undo_depth()},
+                   {"redo_depth", doc.redo_depth()},
+                   {"features", doc.features.size()},
+                   {"bodies", doc.bodies.size()},
+                   {"generation", doc.topo_generation}};
+        if (!warnings.empty()) reply["warnings"] = std::move(warnings);
+        return reply;
+    }, /*refresh*/ false);
 }
 
 // ---- Hand-off: Commit to Plate, New Design, Export STEP -----------------------------------------
@@ -641,7 +669,8 @@ json action_new_design(DesignPanel* panel, const json& params)
     const json cleared = {{"features", doc.features.size()}, {"bodies", doc.bodies.size()}, {"variables", doc.variables.size()}};
     if (!discard.get<bool>() && !(doc.features.empty() && doc.bodies.empty() && doc.variables.empty()))
         throw std::runtime_error("The design is not empty (" + cleared.dump() +
-                                 "); pass discard_changes: true to erase it. This also clears the Design undo history; "
+                                 "). To change a value use feature_edit, not a new design; to start a different part pass "
+                                 "discard_changes: true to erase it. This also clears the Design undo history; "
                                  "committed objects stay on the plate.");
     panel->clear_document();
     return json{{"ok", true}, {"cleared", cleared}};

@@ -399,11 +399,13 @@ public:
 
     std::vector<GUI::GLModel> model_per_colors;
     bool                              IsTransparent();
+    void setShowBrim(bool flag) { m_bShowBrim = flag; }
     const std::vector<ColorRGBA>&     colors() const { return m_colors; }
     std::vector<ColorRGBA>&           colors() { return m_colors; }
 
 private:
     std::vector<ColorRGBA> m_colors;
+    bool m_bShowBrim = false;
 };
 
 typedef std::vector<GLVolume*> GLVolumePtrs;
