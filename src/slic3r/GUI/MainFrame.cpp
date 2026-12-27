@@ -124,6 +124,7 @@
 #include "../Utils/PrintHost.hpp"
 
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "Mcp/AutomationRuntime.hpp"
 #include "ImGuiWrapper.hpp"
 #include "OpenGLManager.hpp"
@@ -2517,8 +2518,7 @@ wxBoxSizer* MainFrame::create_side_tools()
             bool slice = true;
 
             #ifdef __linux__
-                PresetBundle* preset = wxGetApp().preset_bundle;
-                bool force_show_fila_group_dlg        = (preset && preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
+                bool force_show_fila_group_dlg        = selected_printer_shows_filament_map();
                 slice = try_pop_up_before_slice(m_slice_select == eSliceAll, m_plater, curr_plate, force_show_fila_group_dlg);
             #else
                 slice = try_pop_up_before_slice(m_slice_select == eSliceAll, m_plater, curr_plate, false);

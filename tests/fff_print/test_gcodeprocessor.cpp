@@ -11,6 +11,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -338,6 +339,30 @@ TEST_CASE("A pause keeps the moves around it in order and on their own layers", 
         }
         previous = &move;
     }
+}
+
+TEST_CASE("Disabling M73 leaves none in G-code with several pauses", "[GCodeProcessor][Regression]")
+{
+    const bool disable_m73 = GENERATE(false, true);
+    CAPTURE(disable_m73);
+    DynamicPrintConfig config = Test::multifilament_config(1, {
+        { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 },
+        { "machine_pause_gcode", "M601" }, { "disable_m73", disable_m73 },
+    });
+    Print print;
+    Model model;
+    Test::init_print({ Test::cube(20) }, print, model, config);
+    CustomGCode::Info &custom = model.plates_custom_gcodes[model.curr_plate_index];
+    custom.mode = CustomGCode::SingleExtruder;
+    for (const double z : { 5., 10., 15. })
+        custom.gcodes.push_back({ z, CustomGCode::PausePrint, 1, "", "" });
+    print.apply(model, print.full_print_config());
+    const std::string gcode = Test::gcode(print);
+
+    REQUIRE_THAT(gcode, Catch::Matchers::ContainsSubstring("\nM601\n"));
+    // With M73 enabled, every pause but the last gets an M73 C with a fraction of a minute.
+    CHECK((gcode.find("\nM73 C0.") == std::string::npos) == disable_m73);
+    CHECK((gcode.find("\nM73 ") == std::string::npos) == disable_m73);
 }
 
 TEST_CASE("Line ends of the exported G-code mark every newline in the file", "[GCodeProcessor]")
