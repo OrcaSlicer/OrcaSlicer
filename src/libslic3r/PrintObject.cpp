@@ -5316,17 +5316,21 @@ void PrintObject::discover_extra_elements()
 
     auto merge_surfaces = [](SurfacesCacheRecord& cache) {
         SurfaceCollection new_surfaces;
-        ExPolygons crop_first     = union_ex(to_expolygons(cache.second.surfaces));
-        for (auto& s : cache.first->fill_surfaces.filter_by_type_except(stInternalSolid))
+        ExPolygons crop_first  = union_ex(to_expolygons(cache.second.surfaces));
+        ExPolygons crop_second = union_ex(to_expolygons(cache.first->fill_surfaces.filter_by_types({stBottomBridge, stBottom, stTop})));
+        for (auto& s : cache.first->fill_surfaces.filter_by_types_except({stInternalSolid, stBottomBridge, stBottom, stTop}))
             new_surfaces.append(diff_ex(s->expolygon, crop_first, ApplySafetyOffset::Yes), s->surface_type);
+      
         ExPolygons subtop_solid   = union_ex(to_expolygons(cache.second.filter_by_type(stSubTop)));
         ExPolygons internal_solid = diff_ex(union_ex(to_expolygons(cache.second.filter_by_type(stInternalSolid)),
                                                      to_expolygons(cache.first->fill_surfaces.filter_by_type(stInternalSolid)), true),
                                             subtop_solid, ApplySafetyOffset::Yes);
-        cache.first->fill_surfaces.clear();
-        surfaces_append(cache.first->fill_surfaces.surfaces, internal_solid, stInternalSolid);
+        cache.first->fill_surfaces.keep_types({stBottomBridge, stBottom, stTop});
         surfaces_append(cache.first->fill_surfaces.surfaces, new_surfaces.surfaces);
-        surfaces_append(cache.first->fill_surfaces.surfaces, subtop_solid, stSubTop);
+        for (auto& s : internal_solid)
+            surfaces_append(cache.first->fill_surfaces.surfaces, diff_ex(s, crop_second, ApplySafetyOffset::Yes), stInternalSolid);
+        for (auto& s : subtop_solid)
+            surfaces_append(cache.first->fill_surfaces.surfaces, diff_ex(s, crop_second, ApplySafetyOffset::Yes), stSubTop);
     };
 
     auto process_layer = [&](size_t idx_layer, std::vector<SurfacesCacheRecord>& cache_record) {
