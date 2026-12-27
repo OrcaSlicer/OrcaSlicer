@@ -1,7 +1,14 @@
-#include "wx/clipbrd.h"
 #include "wx/display.h"
 
 #include "I18N.hpp"
+#include "SelectionClipboardTransport.hpp"
+#include "SelectionClipboardUI.hpp"
+#include "libslic3r/SelectionClipboardFilaments.hpp"
+#include <cmath>
+#include <limits>
+#include <optional>
+#include <set>
+#include <string_view>
 
 #include "libslic3r/PresetBundle.hpp"
 //#include "libslic3r/Model.hpp"
@@ -27,7 +34,6 @@
 #include "libslic3r/Model.hpp"
 #include <wx/debug.h>
 #include "slic3r/GUI/wxExtensions.hpp"
-#include <wx/dataobj.h>
 #include <wx/chartype.h>
 #include <wx/log.h>
 #include <wx/dynarray.h>
@@ -931,231 +937,192 @@ void ObjectGrid::OnColHeadLeftClick(wxGridEvent& event)
         Refresh();
 }
 
-void ObjectGrid::OnKeyDown( wxKeyEvent& event )
+namespace {
+
+constexpr char table_clipboard_tag[] = "ORCA_TABLE_CELL_1";
+constexpr size_t table_cell_limit = 64U * 1024U;
+
+std::optional<wxString> paste_cell_value(ObjectGridTable::ObjectGridCol& column, int col, std::string_view bytes,
+                                        std::string_view filament_data, wxWindow* parent)
 {
-	// see include/wx/defs.h enum wxKeyCode
-	int keyCode = event.GetKeyCode();
-	int ctrlMask = wxMOD_CONTROL;
-	int shiftMask = wxMOD_SHIFT;
-	// Coordinates of the selected block to copy to clipboard.
-	wxGridBlockCoords selection;
-	wxTextDataObject text_data;
-
-	if ((event.GetModifiers() & ctrlMask) != 0) {
-		// CTRL is pressed
-		switch (keyCode) {
-		case 'c':
-		case 'C':
-		{
-			// Check if we have any selected blocks and if we don't
-			// have too many of them.
-			const wxGridBlocks blocks = GetSelectedBlocks();
-			wxGridBlocks::iterator iter = blocks.begin();
-			if (iter == blocks.end())
-			{
-				// No selection, copy just the current cell.
-				if (m_currentCellCoords == wxGridNoCellCoords)
-				{
-					// But we don't even have it -- nothing to do then.
-					event.Skip();
-					break;
-				}
-
-				selection = wxGridBlockCoords(GetGridCursorRow(),
-					GetGridCursorCol(),
-					GetGridCursorRow(),
-					GetGridCursorCol());
-			}
-			else // We do have at least one selected block.
-			{
-				selection = *blocks.begin();
-
-			}
-			m_selected_block = selection;
-
-			ObjectGridTable* table = dynamic_cast<ObjectGridTable*>(this->GetTable());
-
-			if (GetGridCursorCol() == ObjectGridTable::col_printable ||
-				GetGridCursorCol() == ObjectGridTable::col_enable_support) {
-				m_cell_data = table->GetValueAsBool(GetGridCursorRow(), GetGridCursorCol()) ? wxT("1") : wxT("0");
-			}
-            else if (GetGridCursorCol() == ObjectGridTable::col_filaments) {
-                m_cell_data = table->GetValue(GetGridCursorRow(), GetGridCursorCol());
+    wxString value = wxString::FromUTF8(bytes.data(), bytes.size());
+    if (!bytes.empty() && value.empty())
+        return {};
+    if (column.type == coBool) {
+        if (value != "0" && value != "1")
+            return {};
+    } else if (column.type == coInt || column.type == coEnum) {
+        long index;
+        if (!value.ToLong(&index) || index < 0 || index > std::numeric_limits<int>::max())
+            return {};
+        if (column.type == coEnum) {
+            if (col == ObjectGridTable::col_filaments) {
+                if (index < 1)
+                    return {};
+                auto source = decode_clipboard_filaments(filament_data);
+                if (!source || size_t(index) > source->size())
+                    return {};
+                const auto target = clipboard_project_filaments(*wxGetApp().preset_bundle);
+                const int from = static_cast<int>(index - 1);
+                const ClipboardFilamentReferences references{{from}, {}};
+                const auto mapping = clipboard_filament_mapping(parent, references, *source, target);
+                if (!mapping || !mapping->count(from))
+                    return {};
+                index = mapping->at(from);
             }
-			else {
-				m_cell_data = table->GetValue(GetGridCursorRow(), GetGridCursorCol());
-			}
-
-			break;
-		}
-
-		case 'v':
-		case 'V': {
-			wxTheClipboard->GetData(text_data);
-
-			if (!m_cell_data.empty()) {
-				text_data.SetText(m_cell_data);
-			}
-
-			paste_data(text_data);
-			break;
-		}
-		case 'f':
-		case 'F':
-			//TODO: search
-			break;
-
-		case 'z':
-		case 'Z':
-			//TODO:
-			break;
-
-		default:
-			event.Skip();
-		}
-	}
-    event.Skip();
+            if (index >= column.choice_count)
+                return {};
+            value = column.choices[index];
+        }
+    } else if (column.type == coFloat || column.type == coPercent) {
+        if (column.type == coPercent && value.EndsWith("%"))
+            value.RemoveLast();
+        double numeric;
+        if (!value.ToCDouble(&numeric) || !std::isfinite(numeric) ||
+            std::abs(numeric) > std::numeric_limits<float>::max() ||
+            (column.type == coPercent && (numeric < 0 || numeric > 100)))
+            return {};
+        value = wxString::Format("%.17g", numeric);
+    }
+    return value;
 }
 
-void ObjectGrid::paste_data( wxTextDataObject& text_data )
+} // namespace
+
+wxGridBlockCoords ObjectGrid::clipboard_block() const
 {
-    wxString buf = text_data.GetText();
-    int clip_size = buf.size();
-
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", clip_size %1%, pasted_data %2%") %clip_size %buf;
-    if (clip_size <= 0)
-        return;
-    int src_top_row = m_selected_block.GetTopRow();
-    int src_bottom_row = m_selected_block.GetBottomRow();
-    int src_left_col = m_selected_block.GetLeftCol();
-    int src_right_col = m_selected_block.GetRightCol();
-    int src_row_cnt = src_bottom_row - src_top_row + 1;
-    int src_col_cnt = src_right_col -src_left_col + 1;
-
     const wxGridBlocks blocks = GetSelectedBlocks();
-    wxGridBlocks::iterator iter = blocks.begin();
-    wxGridBlockCoords selection;
-    if (iter == blocks.end())
-    {
-        // No selection, copy just the current cell.
-        if (m_currentCellCoords == wxGridNoCellCoords)
-        {
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", no selection and no current , can not paste");
-            return;
-        }
+    if (blocks.begin() != blocks.end())
+        return *blocks.begin();
+    return {GetGridCursorRow(), GetGridCursorCol(), GetGridCursorRow(), GetGridCursorCol()};
+}
 
-        selection = wxGridBlockCoords(GetGridCursorRow(),
-            GetGridCursorCol(),
-            GetGridCursorRow(),
-            GetGridCursorCol());
+void ObjectGrid::OnKeyDown(wxKeyEvent& event)
+{
+    if (!event.CmdDown() || IsCellEditControlShown()) {
+        event.Skip();
+        return;
     }
-    else // We do have at least one selected block.
-    {
-        selection = *blocks.begin();
+    switch (event.GetKeyCode()) {
+    case 'c':
+    case 'C':
+        copy_cell_to_clipboard();
+        break;
+    case 'v':
+    case 'V':
+        paste_cell_from_clipboard();
+        break;
+    default:
+        event.Skip();
+        break;
     }
+}
 
-    int dst_top_row = selection.GetTopRow();
-    int dst_bottom_row = selection.GetBottomRow();
-    int dst_left_col = selection.GetLeftCol();
-    int dst_right_col = selection.GetRightCol();
-    int dst_row_cnt = dst_bottom_row - dst_top_row + 1;
-    int dst_col_cnt = dst_right_col - dst_left_col + 1;
-    wxArrayString string_array;
-
-    auto split = [](wxString& source, wxArrayString& array) {
-        wxString temp = source;
-        wxChar split_char1 = '\t';
-        wxChar split_char2 = '\n';
-        bool finished = false;
-        while (!finished && (temp.Length() > 0)) {
-            int pos = temp.find(split_char2);
-            if (pos == 0)
-            {
-                temp = temp.substr(1);
-                continue;
-            }
-
-            wxString temp_line;
-            if (pos == wxString::npos)
-            {
-                temp_line = temp;
-                finished = true;
-            }
-            else
-            {
-                temp_line = temp.substr(0, pos);
-                temp = temp.substr(pos+1);
-            }
-
-            while(true) {
-                pos = temp_line.find(split_char1);
-                if (pos == 0)
-                {
-                    temp_line = temp_line.substr(1);
-                    continue;
-                }
-                else if (pos == wxString::npos)
-                {
-                    if (temp_line.Length() > 0)
-                    {
-                        array.push_back(temp_line.Trim());
-                        break;
-                    }
-                }
-                else
-                {
-                    array.push_back(temp_line.substr(0, pos));
-                    temp_line = temp_line.substr(pos+1);
-                }
-            }
-        }
-    };
-
-    ObjectGridTable* grid_table = dynamic_cast <ObjectGridTable * >(GetTable());
-    if ((src_row_cnt == 1) && (src_col_cnt == 1))
-    {
-        if ((dst_col_cnt != 1) || (dst_left_col != src_left_col)) {
-            wxLogWarning(_L("One cell can only be copied to one or more cells in the same column."));
-        }
-        else {
-			split(buf, string_array);
-			wxString source_string = string_array[0];
-			if (string_array.GetCount() <= 0) {
-				BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(", can not split pasted data %1%") % buf;
-				return;
-			}
-			for (int i = 0; i < dst_row_cnt; i++)
-			{
-				if (!this->IsReadOnly(dst_top_row + i, dst_left_col)) {
-					grid_table->SetValue(dst_top_row + i, dst_left_col, source_string);
-					grid_table->OnCellValueChanged(dst_top_row + i, dst_left_col);
-				}
-			}
-        }
-		
-    }
-    else {
+void ObjectGrid::copy_cell_to_clipboard()
+{
+    const auto block = clipboard_block();
+    const int row = block.GetTopRow();
+    const int col = block.GetLeftCol();
+    if (row < 1 || row >= GetNumberRows() || col < 0 || col >= GetNumberCols())
+        return;
+    if (row != block.GetBottomRow() || col != block.GetRightCol()) {
         wxLogWarning(_L("Copying multiple cells is not supported."));
-        /*if ((src_col_cnt != 1) || (dst_left_col != src_left_col))
-            wxLogWarning(_L("Copying multiple columns is not supported."));
-        else {
-            split(buf, string_array);
-            int count = string_array.GetCount();
-            if ((count <= 0) || (count != src_row_cnt* src_col_cnt )){
-                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(", can not split pasted data %1%, count %2%, src_row_cnt %3%, src_col_cnt %4%")%buf %count %src_row_cnt %src_col_cnt;
-                return;
-            }
-            for ( int i = 0; i < src_row_cnt; i++ )
-                for ( int j = 0; j < src_col_cnt; j++ )
-                {
-                    if (!this->IsReadOnly(dst_top_row+i, dst_left_col+j)) {
-                        grid_table->SetValue(dst_top_row+i, dst_left_col+j, string_array[i*src_col_cnt+j]);
-                        grid_table->OnCellValueChanged(dst_top_row+i, dst_left_col+j);
-                    }
-                }
-        }*/
+        return;
     }
-    this->ForceRefresh();
+    const auto blocks = GetSelectedBlocks();
+    auto block_it = blocks.begin();
+    if (block_it != blocks.end() && ++block_it != blocks.end()) {
+        wxLogWarning(_L("Copying multiple cells is not supported."));
+        return;
+    }
+
+    auto* table = static_cast<ObjectGridTable*>(GetTable());
+    const auto& column = *table->get_grid_col(col);
+    if (!column.b_editable)
+        return;
+    auto& grid_row = *table->get_grid_row(row - 1);
+    if (column.b_for_object && grid_row.row_type == ObjectGridTable::row_volume)
+        return;
+    ConfigOption& option = grid_row[static_cast<ObjectGridTable::GridColType>(col)];
+    std::string value;
+    std::string filaments;
+    if (col == ObjectGridTable::col_filaments) {
+        value = std::to_string(std::max(1, option.getInt()));
+        filaments = encode_clipboard_filaments(clipboard_project_filaments(*wxGetApp().preset_bundle));
+    } else if (col == ObjectGridTable::col_brim_type) {
+        value = std::to_string(static_cast<int>(static_cast<const ConfigOptionEnum<BrimType>&>(option).value));
+    } else if (column.type == coString) {
+        value = static_cast<const ConfigOptionString&>(option).value;
+    } else if (col == ObjectGridTable::col_speed_perimeter) {
+        value = std::to_string(table->GetValueAsDouble(row, col));
+    } else {
+        value = option.serialize();
+    }
+    const std::string payload = column.key + '\n' + filaments + '\n' + value;
+    if (payload.size() <= table_cell_limit &&
+        !publish_clipboard_transfer(table_clipboard_tag, [payload] { return std::optional<std::string>(payload); }))
+        show_error(this, _L("OrcaSlicer could not write to the system clipboard."));
+}
+
+void ObjectGrid::paste_cell_from_clipboard()
+{
+    if (read_clipboard_transfer_metadata() != table_clipboard_tag)
+        return;
+    const auto payload = read_clipboard_transfer_payload();
+    if (!payload || payload->size() > table_cell_limit)
+        return;
+    const auto key_end = payload->find('\n');
+    if (key_end == std::string::npos)
+        return;
+    const auto filament_end = payload->find('\n', key_end + 1);
+    if (filament_end == std::string::npos)
+        return;
+    const std::string_view data(*payload);
+    const auto key = data.substr(0, key_end);
+    const auto filaments = data.substr(key_end + 1, filament_end - key_end - 1);
+    const auto cell = data.substr(filament_end + 1);
+
+    auto* table = static_cast<ObjectGridTable*>(GetTable());
+    const auto block = clipboard_block();
+    const int col = block.GetLeftCol();
+    if (col < 0 || col >= GetNumberCols())
+        return;
+    auto& column = *table->get_grid_col(col);
+    std::set<int> rows;
+    const auto collect = [&](const wxGridBlockCoords& range) {
+        if (range.GetLeftCol() != col || range.GetRightCol() != col || column.key != key)
+            return false;
+        for (int row = std::max(1, range.GetTopRow()); row <= range.GetBottomRow() && row < GetNumberRows(); ++row)
+            if (!IsReadOnly(row, col) &&
+                (!column.b_for_object || table->get_grid_row(row - 1)->row_type == ObjectGridTable::row_object))
+                rows.insert(row);
+        return true;
+    };
+    const auto blocks = GetSelectedBlocks();
+    bool same_column = true;
+    if (blocks.begin() == blocks.end())
+        same_column = collect(block);
+    else
+        for (const auto& range : blocks)
+            if (!collect(range)) {
+                same_column = false;
+                break;
+            }
+    if (!same_column) {
+        wxLogWarning(_L("One cell can only be copied to one or more cells in the same column."));
+        return;
+    }
+    if (rows.empty() || !column.b_editable)
+        return;
+    const auto value = paste_cell_value(column, col, cell, filaments, this);
+    if (!value)
+        return;
+    Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Paste settings"));
+    for (const int row : rows) {
+        table->SetValue(row, col, *value);
+        table->OnCellValueChanged(row, col);
+    }
+    ForceRefresh();
 }
 
 void ObjectGrid::OnKeyUp( wxKeyEvent& event )

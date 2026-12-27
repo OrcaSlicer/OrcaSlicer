@@ -84,10 +84,7 @@ std::optional<std::string> encode_offer(const std::string& id, const SelectionCl
     auto data = encode_selection_clipboard(selection);
     if (!data)
         return {};
-    Json catalog = Json::array();
-    for (const auto& filament : filaments)
-        catalog.push_back(filament_json(filament));
-    std::string prefix = id + catalog.dump() + '\n';
+    std::string prefix = id + encode_clipboard_filaments(filaments) + '\n';
     if (prefix.size() > max_filament_header)
         return {};
     prefix.append(*data);
@@ -100,6 +97,36 @@ wxString slot_label(size_t index, const ClipboardFilament& slot)
 }
 
 } // namespace
+
+std::string encode_clipboard_filaments(const std::vector<ClipboardFilament>& filaments)
+{
+    Json catalog = Json::array();
+    for (const auto& filament : filaments)
+        catalog.push_back(filament_json(filament));
+    return catalog.dump();
+}
+
+std::optional<std::vector<ClipboardFilament>> decode_clipboard_filaments(std::string_view bytes)
+{
+    if (bytes.size() > max_filament_header)
+        return {};
+    try {
+        const auto catalog = Json::parse(bytes.begin(), bytes.end(),
+            [](int depth, Json::parse_event_t, Json&) {
+                if (depth > 4)
+                    throw std::invalid_argument("Invalid clipboard filament catalogue");
+                return true;
+            });
+        if (!catalog.is_array() || catalog.size() > slot_limit)
+            return {};
+        std::vector<ClipboardFilament> filaments;
+        for (const auto& item : catalog)
+            filaments.push_back(decode_filament(item));
+        return filaments;
+    } catch (const std::exception&) {
+        return {};
+    }
+}
 
 std::vector<ClipboardFilament> clipboard_project_filaments(const PresetBundle& bundle)
 {
@@ -172,40 +199,25 @@ std::optional<ReceivedSelectionClipboard> read_selection_clipboard(const Selecti
     const auto boundary = payload->find('\n', offer.id.size());
     if (boundary == std::string::npos || boundary > max_filament_header)
         return {};
-    try {
-        const auto catalog = Json::parse(payload->begin() + offer.id.size(), payload->begin() + boundary,
-            [](int depth, Json::parse_event_t, Json&) {
-                if (depth > 4)
-                    throw std::invalid_argument("Invalid clipboard filament catalogue");
-                return true;
-            });
-        if (!catalog.is_array() || catalog.size() > slot_limit)
-            return {};
-        auto selection = decode_selection_clipboard(std::string_view(*payload).substr(boundary + 1));
-        if (!selection || get_kind(*selection) != offer.kind)
-            return {};
-        std::vector<ClipboardFilament> filaments;
-        for (const auto& item : catalog)
-            filaments.push_back(decode_filament(item));
-        return ReceivedSelectionClipboard{std::move(*selection), std::move(filaments)};
-    } catch (const std::exception&) {
+    auto filaments = decode_clipboard_filaments(std::string_view(*payload).substr(offer.id.size(), boundary - offer.id.size()));
+    if (!filaments)
         return {};
-    }
+    auto selection = decode_selection_clipboard(std::string_view(*payload).substr(boundary + 1));
+    if (!selection || get_kind(*selection) != offer.kind)
+        return {};
+    return ReceivedSelectionClipboard{std::move(*selection), std::move(*filaments)};
 }
 
-bool map_received_selection_filaments(wxWindow* parent, ReceivedSelectionClipboard& received, const PresetBundle& target)
+std::optional<std::map<int, int>> clipboard_filament_mapping(wxWindow* parent, const ClipboardFilamentReferences& references,
+    const std::vector<ClipboardFilament>& source, const std::vector<ClipboardFilament>& target_slots)
 {
-    const auto references = selection_filament_references(received.selection);
-    if (references.slots.empty())
-        return true;
-    const auto target_slots = clipboard_project_filaments(target);
-    auto mapping = match_selection_filaments(references, received.filaments, target_slots);
+    auto mapping = match_selection_filaments(references, source, target_slots);
     for (const auto from : references.slots) {
         if (mapping.count(from))
             continue;
-        if (from < 0 || size_t(from) >= received.filaments.size()) {
+        if (from < 0 || size_t(from) >= source.size()) {
             show_error(parent, _L("The copied selection refers to an unavailable filament."));
-            return false;
+            return {};
         }
         wxArrayString labels;
         std::vector<int> choices;
@@ -217,16 +229,26 @@ bool map_received_selection_filaments(wxWindow* parent, ReceivedSelectionClipboa
         }
         if (choices.empty()) {
             show_error(parent, _L("There are no eligible filament slots in this project."));
-            return false;
+            return {};
         }
         wxSingleChoiceDialog dialog(parent,
-            wxString::Format(_L("Choose a target slot for copied filament %s."), slot_label(from, received.filaments[from])),
+            wxString::Format(_L("Choose a target slot for copied filament %s."), slot_label(from, source[from])),
             _L("Map copied filaments"), labels);
         if (dialog.ShowModal() != wxID_OK || dialog.GetSelection() < 0)
-            return false;
+            return {};
         mapping.emplace(from, choices.at(dialog.GetSelection()));
     }
-    return remap_selection_filaments(received.selection, mapping, target_slots);
+    return mapping;
+}
+
+bool map_received_selection_filaments(wxWindow* parent, ReceivedSelectionClipboard& received, const PresetBundle& target)
+{
+    const auto references = selection_filament_references(received.selection);
+    if (references.slots.empty())
+        return true;
+    const auto target_slots = clipboard_project_filaments(target);
+    const auto mapping = clipboard_filament_mapping(parent, references, received.filaments, target_slots);
+    return mapping && remap_selection_filaments(received.selection, *mapping, target_slots);
 }
 
 } // namespace Slic3r::GUI

@@ -3,9 +3,11 @@
 #include "libslic3r/SelectionClipboard.hpp"
 #include "libslic3r/SelectionClipboardFilaments.hpp"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class wxWindow;
@@ -35,6 +37,10 @@ struct ReceivedSelectionClipboard
     std::vector<ClipboardFilament> filaments;
 };
 
+std::string encode_clipboard_filaments(const std::vector<ClipboardFilament>& filaments);
+std::optional<std::vector<ClipboardFilament>> decode_clipboard_filaments(std::string_view bytes);
+std::optional<std::map<int, int>> clipboard_filament_mapping(wxWindow* parent, const ClipboardFilamentReferences& references,
+    const std::vector<ClipboardFilament>& source, const std::vector<ClipboardFilament>& target);
 std::vector<ClipboardFilament> clipboard_project_filaments(const PresetBundle& bundle);
 std::optional<PublishedSelectionClipboard> publish_selection_clipboard(SelectionClipboard selection, const PresetBundle& bundle);
 std::optional<SelectionClipboardOffer> read_selection_clipboard_offer();

@@ -267,7 +267,6 @@ public:
     friend class     ObjectTablePanel;
 
     wxString  input_string;
-	wxString  m_cell_data;
 protected:
     //void OnSize( wxSizeEvent& );
     void OnKeyDown( wxKeyEvent& );
@@ -276,8 +275,9 @@ protected:
 
 private:
     wxDECLARE_EVENT_TABLE();
-    wxGridBlockCoords   m_selected_block;
-    void paste_data( wxTextDataObject& text_data );
+    wxGridBlockCoords clipboard_block() const;
+    void copy_cell_to_clipboard();
+    void paste_cell_from_clipboard();
 };
 
 class ObjectGridTable : public wxGridTableBase
