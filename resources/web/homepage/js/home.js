@@ -130,9 +130,17 @@ function HandleStudio( pVal )
 
     if (providers.indexOf("bbl") >= 0) {
       $("#BambuCloudSection").show();
+      $("#MakerWorldBtn").show();
     } else {
       SetBambuUserOffline();
       $("#BambuCloudSection").hide();
+      $("#MakerWorldBtn").hide();
+    }
+
+    if (providers.indexOf("snapmaker") >= 0) {
+      $("#SnapmakerSpaceBtn").show();
+    } else {
+      $("#SnapmakerSpaceBtn").hide();
     }
 
     if (providers.indexOf("orca") >= 0) {
@@ -436,6 +444,10 @@ function SendSimpleCommand(command) {
 }
 
 function SendMsg_GetOrcaLoginInfo() { SendSimpleCommand("get_orca_login_info"); }
+
+// Integration branch: vendor model library entries in the nav column.
+function OpenSnapmakerSpace() { SendSimpleCommand("homepage_snapmaker_space"); }
+function OpenMakerWorld()     { SendSimpleCommand("homepage_makerworld"); }
 
 
 function SendMsg_GetRecentFile()

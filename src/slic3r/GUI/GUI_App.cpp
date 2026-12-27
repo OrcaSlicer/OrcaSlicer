@@ -5921,6 +5921,13 @@ std::string GUI_App::handle_web_request(std::string cmd)
                     }
                 }
             }
+            else if (command_str.compare("homepage_snapmaker_space") == 0) {
+                // Integration branch: vendor model library entries on the homepage nav column.
+                CallAfter([this] { show_model_mall_browser(SNAPMAKER_CLOUD_PROVIDER); });
+            }
+            else if (command_str.compare("homepage_makerworld") == 0) {
+                CallAfter([this] { show_model_mall_browser(BBL_CLOUD_PROVIDER); });
+            }
             else if (command_str.compare("begin_network_plugin_download") == 0) {
                 CallAfter([] { wxGetApp().ShowDownNetPluginDlg(); });
             }
