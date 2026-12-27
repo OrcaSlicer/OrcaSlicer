@@ -79,6 +79,7 @@ protected:
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
     void add_print_capabilities(nlohmann::json& print) const override;
     void on_proc_stats(const nlohmann::json& stats) override;
+    std::string chamber_light() const override { return "output_pin caselight"; }
     std::string ams_unit_name(int ams_id) const override { return "Qidi Box " + std::to_string(ams_id + 1); }
 
 private:

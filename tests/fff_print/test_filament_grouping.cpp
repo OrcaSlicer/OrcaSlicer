@@ -399,8 +399,8 @@ TEST_CASE("A filament change on one toolhead flushes and keeps the toolhead hot"
     const std::string own_toolheads = slice("1,2", true);
     CHECK(flushes(own_toolheads) == 0);
     CHECK(cooldowns(own_toolheads) > 0);
-    // A printer that takes no map treats every change as a change of tool.
-    CHECK(cooldowns(slice("1,1", false)) > 0);
+    // The report lists the toolhead of each lane, so the lanes pick the tools and a change between two lanes of one toolhead keeps it hot.
+    CHECK(cooldowns(slice("1,1", false)) == 0);
 }
 
 TEST_CASE("An IDEX printer that takes a filament map prints each filament with its mapped head's nozzle", "[FilamentGrouping]")

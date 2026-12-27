@@ -55,7 +55,6 @@ public:
     void OnMouseLeftUp(wxMouseEvent& event);
     void OnMouseMotion(wxMouseEvent& event);
     void OnMouseCaptureLost(wxMouseCaptureLostEvent& event);
-    void OnMenuClose(wxMenuEvent& event);
     void OnOpenProject(wxAuiToolBarEvent& event);
     void OnSaveProject(wxAuiToolBarEvent& event);
     void OnUndo(wxAuiToolBarEvent& event);
@@ -114,7 +113,7 @@ private:
     wxBitmap window_bitmap;
 
     int m_toolbar_h;
-    bool m_skip_popup_file_menu;
-    bool m_skip_popup_dropdown_menu;
-    bool m_skip_popup_calib_menu;
+
+    void ProcessToolClick(wxMouseEvent& event);
+    void PopupToolMenu(int tool_id, wxMenu& menu);
 };

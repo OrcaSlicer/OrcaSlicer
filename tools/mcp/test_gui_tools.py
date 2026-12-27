@@ -3,12 +3,14 @@
 tools/mcp/test-entries/gui_tools.md designs them.
 
     tools/mcp/orca_mcp.py launch
-    tools/mcp/test_gui_tools.py [--out DIR]
+    tools/mcp/test_gui_tools.py [--out DIR] [--only SCENARIO ...]
 
-The pictures and project files it saves go to --out, else to a new temporary folder. Exits 0 when every check passes.
+The pictures and project files it saves go to --out, else to a new temporary folder. The scenario "a person's menu"
+runs only when --only names it, since its menus show over every window on the desktop. Exits 0 when every check passes.
 """
 
 import argparse
+import ctypes
 import json
 import os
 import re
@@ -34,10 +36,13 @@ FINE = "0.12mm Fine @MyKlipper"
 MARLIN = "MyMarlin 0.4 nozzle"
 
 # A right click on a point of the cube's top, away from the diagonal its two top triangles share (from the iso
-# view the ray to the middle runs along that edge), and one on empty space above the bed. The Add Cube action's cube
+# view the ray to the middle runs along that edge), and points on empty space above the bed. The Add Cube action's cube
 # is a tenth of the bed's longer side, 25 mm on the Klipper printer's 250 mm bed.
 CUBE_POINT = {"object": 0, "point": [6, -6, 12.5]}
 EMPTY = {"x": 1000, "y": 150}
+EMPTY_TOO = {"x": 900, "y": 200}
+# How long after a call the app may take a menu as the call's (UiInspector::kMenuWindowGrace).
+MENU_GRACE_S = 1
 
 OBJECT = ["Add Part>Cube", "Add Negative Part>Cylinder", "Add Modifier>Cylinder", "Add Support Blocker>Cube",
           "Add Support Enforcer>Cube", "Delete", "Printable", "Auto Drop"]
@@ -49,8 +54,8 @@ DEFAULT = ["Add Primitive>Cube", "Add Primitive>Cylinder", "Add Primitive>Sphere
            "Add Handy models>Orca String Hell", "Add Models", "Paste", "Show Labels"]
 # Merge with names the other slot by its preset's alias, the name before " @".
 FILAMENT_MENU = ["Edit", "Merge with>Generic PLA", "Decompose Color", "Delete"]
-PLATE_TYPES = ["Smooth Cool Plate", "Engineering Plate", "Smooth High Temp Plate", "Textured PEI Plate",
-               "Textured Cool Plate", "Cool Plate (SuperTack)"]
+PLATE_TYPES = ["Cool Plate (SuperTack)", "Smooth Cool Plate", "Textured Cool Plate", "Engineering Plate",
+               "Smooth High Temp Plate", "Textured PEI Plate"]
 COMPARED = f'"{KLIPPER_STD}" vs "{FINE}"'
 LAYER_ROW = "Quality>Layer height>Layer height"
 BOTTOM_ROW = "Strength>Top/bottom shells>Bottom shell layers"
@@ -65,9 +70,84 @@ def O(text, printable=True, plate=0):
     return {"object": text, "plate": plate, "printable": printable}
 
 
+class PersonMouse:
+    """Right-clicks in the 3D view as a person does, by posting Windows messages, and finds the menu that shows."""
+    WM_CANCELMODE, WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON = 0x001F, 0x0204, 0x0205, 0x0002
+
+    def __init__(self, pid):
+        from ctypes import wintypes
+        self.pid, self.types, self.user32 = pid, wintypes, ctypes.WinDLL("user32")
+        self.callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        self.user32.EnumWindows.argtypes = [self.callback, wintypes.LPARAM]
+        self.user32.EnumChildWindows.argtypes = [wintypes.HWND, self.callback, wintypes.LPARAM]
+        for send in (self.user32.PostMessageW, self.user32.SendMessageW):
+            send.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+        class GuiThreadInfo(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND),
+                        ("focus", wintypes.HWND), ("capture", wintypes.HWND), ("menu_owner", wintypes.HWND),
+                        ("move_size", wintypes.HWND), ("caret", wintypes.HWND), ("caret_rect", wintypes.RECT)]
+        self.thread_info = GuiThreadInfo
+
+    def windows(self, class_name):
+        """The app's visible windows, top-level and inside them, whose class starts with `class_name`."""
+        found = []
+
+        def visit(hwnd, _):
+            name, pid = ctypes.create_unicode_buffer(256), self.types.DWORD()
+            self.user32.GetClassNameW(hwnd, name, len(name))
+            self.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == self.pid and self.user32.IsWindowVisible(hwnd) and name.value.startswith(class_name):
+                found.append(hwnd)
+            return True
+
+        def visit_top(hwnd, _):
+            self.user32.EnumChildWindows(hwnd, self.callback(visit), 0)
+            return visit(hwnd, _)
+
+        self.user32.EnumWindows(self.callback(visit_top), 0)
+        return found
+
+    def shown(self):
+        return bool(self.windows("#32768"))
+
+    def right_click(self, x, y):
+        view, where = self.windows("wxGLCanvas")[0], y << 16 | x
+        self.user32.PostMessageW(view, self.WM_RBUTTONDOWN, self.MK_RBUTTON, where)
+        self.user32.PostMessageW(view, self.WM_RBUTTONUP, 0, where)
+
+    def menu_place(self):
+        """The screen position of the menu shown, or None."""
+        rect = self.types.RECT()
+        menus = self.windows("#32768")
+        if not menus or not self.user32.GetWindowRect(menus[0], ctypes.byref(rect)):
+            return None
+        return rect.left, rect.top
+
+    def menu_owner(self):
+        """The window showing a menu, which closes it on WM_CANCELMODE, or None."""
+        info = self.thread_info(size=ctypes.sizeof(self.thread_info))
+        view = self.windows("wxGLCanvas")[0]
+        self.user32.GetGUIThreadInfo(self.user32.GetWindowThreadProcessId(view, None), ctypes.byref(info))
+        return info.menu_owner
+
+    def right_click_elsewhere(self, x, y):
+        """Closes the open menu and right-clicks at (x, y) with no idle in between, as a click outside a menu does."""
+        self.user32.PostMessageW(self.menu_owner(), self.WM_CANCELMODE, 0, 0)
+        self.right_click(x, y)
+
+    def close(self):
+        def closed():
+            if self.shown():
+                self.user32.SendMessageW(self.menu_owner(), self.WM_CANCELMODE, 0, 0)
+            return not self.shown()
+        until(closed, "no menu shown", interval_s=0.05)
+
+
 class GuiToolsTest:
-    def __init__(self, client, folder):
+    def __init__(self, client, folder, pid):
         self.c = client
+        self.pid = pid
         self.t = Checks()
         self.folder = folder
 
@@ -384,6 +464,68 @@ class GuiToolsTest:
         self.t.equal(f"{s} 22: app_state counts no objects", state["objects"], 0)
         self.t.equal(f"{s} 22: no menu left unseen", menus_left(state, self.began), [])
         self.t.equal(f"{s} 22: no dialog", [d.get("title") for d in state["dialogs"]], [])
+
+    def person_menu(self):
+        s = "a person's menu"
+        if os.name != "nt":
+            print(f"SKIP {s}: the test clicks in one app without moving the pointer only on Windows", flush=True)
+            return
+        self.start(s)
+        self.run("view_set", camera="iso")
+        person = PersonMouse(self.pid)
+
+        def click():
+            return self.c.call("mouse_gesture", action="click", button="right", **EMPTY)
+
+        def holds_after(call):
+            """Whether a person's menu shows within MENU_GRACE_S of `call` and stays open."""
+            person.close()
+            began = time.monotonic()
+            call()
+            person.right_click(**EMPTY)
+            while not person.shown():
+                if time.monotonic() - began >= MENU_GRACE_S:
+                    return False
+                time.sleep(0.005)
+            if time.monotonic() - began >= MENU_GRACE_S:
+                return False
+            return all(self.state() and person.shown() for _ in range(3))
+
+        def holds_elsewhere():
+            """Whether a right click elsewhere shows its menu and leaves it open, after a call made under a first menu."""
+            if not person.shown():
+                time.sleep(MENU_GRACE_S)
+                person.right_click(**EMPTY)
+                until(person.shown, "a person's menu with no call before it", interval_s=0.05)
+            first = person.menu_place()
+            began = time.monotonic()
+            self.state()
+            person.right_click_elsewhere(**EMPTY_TOO)
+            while person.menu_place() in (None, first):
+                if time.monotonic() - began >= MENU_GRACE_S:
+                    person.close()
+                    return False
+                time.sleep(0.005)
+            return time.monotonic() - began < MENU_GRACE_S and bool(self.state()) and person.shown()
+
+        try:
+            self.holds(f"{s} 1: right after a call that only reads, the menu shows and stays open",
+                       lambda: holds_after(self.state), "a person's menu shown and left open")
+            self.holds(f"{s} 2: a right click elsewhere shows its menu, with a call made under the first one",
+                       holds_elsewhere, "a person's second menu shown and left open")
+            person.close()
+            self.t.check(f"{s} 3: the menu closes", not person.shown())
+            reply = click()
+            self.idle()
+            self.t.equal(f"{s} 4: the click of a call lists the menu", self.menu(reply),
+                         {"items": DEFAULT, "checked": [], "disabled": ["Paste"]})
+            self.t.check(f"{s} 4: the click of a call shows no menu", not person.shown())
+            self.holds(f"{s} 5: right after a call that took a menu, the menu shows and stays open",
+                       lambda: holds_after(click), "a person's menu shown and left open")
+        finally:
+            person.close()
+        self.t.check(f"{s} 6: the menu closes", not person.shown())
+        self.dialogs_are(f"{s} 6")
 
     def object_rows(self):
         s = "object list rows"
@@ -861,10 +1003,12 @@ class GuiToolsTest:
         self.t.equal("the start: labels are off", self.state()["view"]["labels"], False)
         self.t.equal("the start: no printer agents",
                      self.c.call("preferences_get", keys=["use_printer_agents"])["items"][0]["value"], False)
-        for name, scenario in [("menus", self.menus), ("object list rows", self.object_rows),
-                               ("dialog rows", self.dialog_rows), ("web dialogs", self.web_dialogs),
-                               ("a drop-down list", self.plate_type_list)]:
-            if not only or name in only:
+        for name, scenario in [("menus", self.menus), ("a person's menu", self.person_menu),
+                               ("object list rows", self.object_rows), ("dialog rows", self.dialog_rows),
+                               ("web dialogs", self.web_dialogs), ("a drop-down list", self.plate_type_list)]:
+            if not only and scenario == self.person_menu:
+                print(f"SKIP {name}: its menus show over every window on the desktop; run it with --only", flush=True)
+            elif not only or name in only:
                 self.t.scenario(name, scenario)
         return self.t.exit_code()
 
@@ -885,8 +1029,8 @@ def main():
     folder = args.out or tempfile.mkdtemp(prefix="orca-gui-tools-")
     os.makedirs(folder, exist_ok=True)
     print(f"output folder: {folder}", flush=True)
-    client, _ = orca_mcp.session_client()
-    return GuiToolsTest(client, folder).run_all(args.only)
+    client, session = orca_mcp.session_client()
+    return GuiToolsTest(client, folder, session["pid"]).run_all(args.only)
 
 
 if __name__ == "__main__":

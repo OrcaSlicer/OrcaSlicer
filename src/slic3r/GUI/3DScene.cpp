@@ -7,6 +7,7 @@
 #include "3DScene.hpp"
 #include "GLShader.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "GUI_Colors.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
@@ -703,6 +704,13 @@ void GLWipeTowerVolume::render()
     glsafe(::glCullFace(GL_BACK));
 
     for (int i = 0; i < m_colors.size(); i++) {
+        bool brimModel = i == m_colors.size() - 1 && m_bShowBrim;
+        if (brimModel)
+        {
+            glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+            glsafe(::glPolygonOffset(0.25f, 8.0f));
+        }
+
         if (!picking) {
             ColorRGBA new_color = adjust_color_for_rendering(m_colors[i]);
             this->model_per_colors[i].set_color(new_color);
@@ -710,6 +718,9 @@ void GLWipeTowerVolume::render()
             this->model_per_colors[i].set_color(model.get_color());
         }
         this->model_per_colors[i].render();
+
+        if (brimModel)
+            glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
     }
     
     if (this->is_left_handed())
@@ -887,7 +898,10 @@ int GLVolumeCollection::load_wipe_tower_preview(
         v.model_per_colors[i].init_from(color_part);
     }
     if (show_brim && !colors.empty())
+    {
+        v.setShowBrim(true);
         v.model_per_colors[slab_count].init_from(brim_slab);
+    }
     v.model.init_from(wipe_tower_shell);
     v.mesh_raycaster = std::make_unique<GUI::MeshRaycaster>(std::make_shared<const TriangleMesh>(wipe_tower_shell));
     v.set_convex_hull(wipe_tower_shell);
@@ -1186,13 +1200,6 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         shader->set_uniform("slope.normal_z", support_normal_z);
         shader->set_uniform("slope.up_direction", up_direction);
 
-#if ENABLE_ENVIRONMENT_MAP
-        unsigned int environment_texture_id = GUI::wxGetApp().plater()->get_environment_texture_id();
-        bool use_environment_texture = environment_texture_id > 0 && GUI::wxGetApp().app_config->get("use_environment_map") == "1";
-        shader->set_uniform("use_environment_tex", use_environment_texture);
-        if (use_environment_texture)
-            glsafe(::glBindTexture(GL_TEXTURE_2D, environment_texture_id));
-#endif // ENABLE_ENVIRONMENT_MAP
         glcheck();
 
 		auto red_color = ColorRGBA{1.0f, 0.0f, 0.0f, 1.0f};//slice_error
@@ -1228,11 +1235,6 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         }
         if (volume.first->depth_bias)
             glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
-
-#if ENABLE_ENVIRONMENT_MAP
-        if (use_environment_texture)
-            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
-#endif // ENABLE_ENVIRONMENT_MAP
 
         glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
@@ -1335,6 +1337,7 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     GUI::PartPlate* curr_plate = GUI::wxGetApp().plater()->get_partplate_list().get_selected_plate();
     const Pointfs& pp_bed_shape = curr_plate->get_shape();
     BuildVolume plate_build_volume(pp_bed_shape, build_volume.printable_height(), build_volume.extruder_areas(), build_volume.extruder_heights());
+    plate_build_volume.set_open_edge(curr_plate->belt_open_edge());
     const std::vector<BoundingBoxf3>& exclude_areas = curr_plate->get_exclude_areas();
 
     const DynamicPrintConfig *plater_config = GUI::wxGetApp().plater()->config();
@@ -1530,8 +1533,8 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     if (object_results && (extruder_count > 1))
     {
         object_results->mode = curr_plate->get_real_filament_map_mode(plate_project_config);
-        // Only Bambu printers regroup filaments; check the others against the map they print with.
-        const bool supports_filament_grouping = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+        // Only some printers regroup filaments; check the others against the map they print with.
+        const bool supports_filament_grouping = GUI::selected_printer_groups_filaments();
         if (!supports_filament_grouping && object_results->mode < FilamentMapMode::fmmManual)
             object_results->mode = FilamentMapMode::fmmManual;
         if (object_results->mode < FilamentMapMode::fmmManual)

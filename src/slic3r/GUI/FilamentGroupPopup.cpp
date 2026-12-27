@@ -1,12 +1,16 @@
 #include "FilamentGroupPopup.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "MsgDialog.hpp"
 #include "wx/dcgraph.h"
 #include "I18N.hpp"
 #include "PartPlate.hpp"
+#include "Plater.hpp"
 #include <wx/colour.h>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include <algorithm>
 #include <map>
 #include <string>
 #include <boost/log/trivial.hpp>
@@ -21,7 +25,6 @@
 #include <wx/gdicmn.h>
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/event.h>
-#include <wx/timer.h>
 #include <wx/window.h>
 #include <wx/sizer.h>
 #include "slic3r/GUI/Widgets/StaticBox.hpp"
@@ -37,14 +40,7 @@ static const wxColour LabelDisableColor = wxColour("#ACACAC");
 static const wxColour GreyColor = wxColour("#6B6B6B");
 static const wxColour BackGroundColor = wxColour("#FFFFFF");
 
-static bool should_pop_up()
-{
-    const auto &preset_bundle    = wxGetApp().preset_bundle;
-    if (!preset_bundle->is_bbl_vendor()) return false;
-    const auto &full_config      = preset_bundle->full_config();
-    const auto  nozzle_diameters = full_config.option<ConfigOptionFloats>("nozzle_diameter");
-    return nozzle_diameters->size() > 1;
-}
+static bool should_pop_up() { return selected_printer_shows_filament_map(); }
 
 static FilamentMapMode get_prefered_map_mode()
 {
@@ -169,7 +165,7 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
         button_sizer->Add(radio_btns[idx], 0, wxALIGN_CENTER);
         button_sizer->AddSpacer(ratio_spacing);
         button_sizer->Add(button_labels[idx], 0, wxALIGN_CENTER);
-        button_sizer->Add(button_desps[idx], 0, wxALIGN_CENTER);
+        button_sizer->Add(button_desps[idx], 0, wxALIGN_CENTER | wxLEFT, FromDIP(4));
         //button_sizer->AddSpacer(ratio_spacing);
         //button_sizer->Add(global_mode_tags[idx], 0, wxALIGN_CENTER);
 
@@ -230,14 +226,10 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
     SetSizerAndFit(top_sizer);
 
     m_mode  = get_prefered_map_mode();
-    m_timer = new wxTimer(this);
 
     GUI::wxGetApp().UpdateDarkUIWin(this);
 
     Bind(wxEVT_PAINT, &FilamentGroupPopup::OnPaint, this);
-    Bind(wxEVT_TIMER, &FilamentGroupPopup::OnTimer, this);
-    Bind(wxEVT_ENTER_WINDOW, &FilamentGroupPopup::OnEnterWindow, this);
-    Bind(wxEVT_LEAVE_WINDOW, &FilamentGroupPopup::OnLeaveWindow, this);
 }
 
 void FilamentGroupPopup::DrawRoundedCorner(int radius)
@@ -298,24 +290,14 @@ void FilamentGroupPopup::Init()
 void FilamentGroupPopup::tryPopup(Plater* plater,PartPlate* partplate,bool slice_all)
 {
     if (should_pop_up()) {
-        bool connect_status = plater->get_machine_sync_status();
         this->partplate_ref = partplate;
         this->plater_ref = plater;
         this->m_sync_plate = true;
         this->m_slice_all = slice_all;
-        if (m_active) {
-            if (m_connected != connect_status) { Init(); }
-            m_connected = connect_status;
-            ResetTimer();
-        }
-        else {
-            m_connected = connect_status;
-            m_active = true;
-            Init();
-            ResetTimer();
-            DrawRoundedCorner(16);
-            PopupWindow::Popup();
-        }
+        m_connected = plater->get_machine_sync_status();
+        Init();
+        DrawRoundedCorner(16);
+        PopupWindow::Popup();
     }
 }
 
@@ -346,18 +328,9 @@ void FilamentGroupPopup::SetFilamentMapMode(const FilamentMapMode mode)
 }
 
 
-void FilamentGroupPopup::tryClose() { StartTimer(); }
-
 void FilamentGroupPopup::OnPaint(wxPaintEvent&)
 {
     DrawRoundedCorner(16);
-}
-
-void FilamentGroupPopup::StartTimer() { m_timer->StartOnce(300); }
-
-void FilamentGroupPopup::ResetTimer()
-{
-    if (m_timer->IsRunning()) { m_timer->Stop(); }
 }
 
 void FilamentGroupPopup::OnRadioBtn(int idx)
@@ -370,56 +343,6 @@ void FilamentGroupPopup::OnRadioBtn(int idx)
         plater_ref->update();
         UpdateButtonStatus(m_mode);
     }
-}
-
-void FilamentGroupPopup::OnTimer(wxTimerEvent &event)
-{
-#if __APPLE__
-    // On macOS, when moving cursor from slice button to this popup window,
-    // the popup window entering event is triggered first, then the slice button
-    // leaving event got triggered. So the timer is stopped first, then started
-    // again, causing the popup being dismissed immediately.
-    // To fix this, we check if cursor is still inside the popup window before
-    // dismissing, and keep checking while it is: a leave event is not guaranteed
-    // to follow, and a popup left open keeps grabbing the mouse capture.
-    wxPoint pos = this->ScreenToClient(wxGetMousePosition());
-    if (this->GetClientRect().Contains(pos)) {
-        StartTimer();
-        return;
-    }
-#endif
-
-    Dismiss();
-}
-
-FilamentGroupPopup::~FilamentGroupPopup()
-{
-    m_timer->Stop();
-    delete m_timer;
-}
-
-void FilamentGroupPopup::Dismiss() {
-    m_active = false;
-    PopupWindow::Dismiss();
-    m_timer->Stop();
-}
-
-void FilamentGroupPopup::OnLeaveWindow(wxMouseEvent &)
-{
-    wxPoint pos = this->ScreenToClient(wxGetMousePosition());
-    if (this->GetClientRect().Contains(pos)) return;
-    StartTimer();
-}
-
-void FilamentGroupPopup::OnEnterWindow(wxMouseEvent &)
-{
-    // Ignore spurious ENTER synthesized by PopupWindow::OnMouseEvent2 on macOS.
-    wxPoint pos = this->ScreenToClient(wxGetMousePosition());
-    if (!this->GetClientRect().Contains(pos)) return;
-    // On macOS the timer keeps running instead, and OnTimer closes the popup once the cursor has left it.
-#ifndef __APPLE__
-    ResetTimer();
-#endif
 }
 
 void FilamentGroupPopup::UpdateButtonStatus(int hover_idx)
@@ -514,6 +437,43 @@ void FilamentGroupPopup::UpdateSmartFilamentSection()
         auto *dynamic_filament = dynamic_cast<ConfigOptionBool *>(config.option("enable_filament_dynamic_map"));
         if (dynamic_filament) { m_smart_filament_switch->SetValue(dynamic_filament->value); }
     }
+}
+
+// Orca: the popup opens from a button in MainFrame instead of on hovering the slice button.
+bool filament_group_popup_available() { return should_pop_up(); }
+
+void fall_back_from_convenience_mode(Plater *plater, PartPlate *plate, bool slice_all)
+{
+    if (!filament_group_popup_available() || plater->get_machine_sync_status())
+        return;
+    const auto &project = wxGetApp().preset_bundle->project_config;
+    const auto  fix     = [&project](PartPlate *p) {
+        if (p->get_real_filament_map_mode(project) == fmmAutoForMatch)
+            p->set_filament_map_mode(fmmAutoForFlush);
+    };
+    if (slice_all)
+        for (PartPlate *p : plater->get_partplate_list().get_plate_list())
+            fix(p);
+    else
+        fix(plate);
+}
+
+void FilamentGroupPopup::PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all)
+{
+    // Under the anchor, moved left only as far as it takes to stay a margin inside the window.
+    const auto place = [this, anchor] {
+        const wxWindow *frame  = wxGetTopLevelParent(anchor);
+        const int       margin = FromDIP(5);
+        const int       left   = frame->ClientToScreen(wxPoint(0, 0)).x + margin;
+        const int       right  = frame->ClientToScreen(wxPoint(frame->GetClientSize().x, 0)).x - margin;
+        const wxPoint   pos    = anchor->ClientToScreen(wxPoint(0, 0));
+        Position(wxPoint(std::max(left, std::min(pos.x, right - GetSize().x)), pos.y), wxSize(0, anchor->GetSize().y));
+    };
+    // Placed before it is shown, as GTK shows a popup the first time where it was last placed, and again after,
+    // as Init() in tryPopup() can resize it.
+    place();
+    tryPopup(plater, partplate, slice_all);
+    place();
 }
 
 }} // namespace Slic3r::GUI

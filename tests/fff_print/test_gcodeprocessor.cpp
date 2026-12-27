@@ -11,6 +11,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -21,10 +22,14 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include "libvgcode/include/PathVertex.hpp"
+
 #include "test_helpers.hpp"
 #include "test_utils.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -336,6 +341,30 @@ TEST_CASE("A pause keeps the moves around it in order and on their own layers", 
     }
 }
 
+TEST_CASE("Disabling M73 leaves none in G-code with several pauses", "[GCodeProcessor][Regression]")
+{
+    const bool disable_m73 = GENERATE(false, true);
+    CAPTURE(disable_m73);
+    DynamicPrintConfig config = Test::multifilament_config(1, {
+        { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 },
+        { "machine_pause_gcode", "M601" }, { "disable_m73", disable_m73 },
+    });
+    Print print;
+    Model model;
+    Test::init_print({ Test::cube(20) }, print, model, config);
+    CustomGCode::Info &custom = model.plates_custom_gcodes[model.curr_plate_index];
+    custom.mode = CustomGCode::SingleExtruder;
+    for (const double z : { 5., 10., 15. })
+        custom.gcodes.push_back({ z, CustomGCode::PausePrint, 1, "", "" });
+    print.apply(model, print.full_print_config());
+    const std::string gcode = Test::gcode(print);
+
+    REQUIRE_THAT(gcode, Catch::Matchers::ContainsSubstring("\nM601\n"));
+    // With M73 enabled, every pause but the last gets an M73 C with a fraction of a minute.
+    CHECK((gcode.find("\nM73 C0.") == std::string::npos) == disable_m73);
+    CHECK((gcode.find("\nM73 ") == std::string::npos) == disable_m73);
+}
+
 TEST_CASE("Line ends of the exported G-code mark every newline in the file", "[GCodeProcessor]")
 {
     struct Case
@@ -410,6 +439,59 @@ TEST_CASE("Reloaded moves name their lines in G-code a script rewrote in place",
                                           });
     INFO("first difference at move " << difference.first - exported_moves.begin());
     CHECK(difference.first == exported_moves.end());
+}
+
+TEST_CASE("Reloaded moves take the overhang metadata of the edited G-code", "[GCodeProcessor][Overhang]")
+{
+    // A script that removes every overhang metadata comment, or one that only prepends a comment.
+    const bool strip = GENERATE(true, false);
+    CAPTURE(strip);
+    Print print;
+    Model model;
+    Test::init_print({ Test::TestMesh::overhang }, print, model, { { "gcode_overhangs", 1 } });
+    GCodeProcessorResult result;
+    const std::string    gcode = Test::gcode(print, &result);
+    REQUIRE(result.has_overhang_metadata);
+    // The model overhangs, so the readings checked below are not all zero.
+    REQUIRE(std::any_of(result.moves.begin(), result.moves.end(), [](const GCodeProcessorResult::MoveVertex &move) {
+        return move.type == EMoveType::Extrude && move.overhang_percentage > 0.f;
+    }));
+    const auto exported_moves    = result.moves;
+    const auto exported_profiles = result.overhang_line_profiles;
+    // Stands in for a line profile of the exported file, which the moves of the edited file do not index.
+    result.overhang_line_profiles.push_back({ Vec3f::Zero(), Vec3f::UnitX(), { { 1, 0.f }, { 2, 100.f } } });
+
+    std::string        edited = strip ? "" : ";EDITED\n";
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);)
+        if (!strip || line.rfind(';', 0) != 0 || line.find("OVERHANG") == std::string::npos)
+            edited += line + "\n";
+    ScopedTemporaryFile temp(".gcode");
+    save_string_file(temp.path(), edited);
+    result.filename = temp.string();
+    print.reload_gcode_moves(&result);
+
+    CHECK(result.has_overhang_metadata == !strip);
+    if (strip) {
+        CHECK(result.overhang_line_profiles.empty());
+        return;
+    }
+    // The kept metadata is read again: the edited file's own profiles replace the stand-in, and every extrusion keeps
+    // its reading.
+    CHECK(result.overhang_line_profiles.size() == exported_profiles.size());
+    REQUIRE(result.moves.size() == exported_moves.size());
+    size_t extrusions = 0;
+    size_t changed    = 0;
+    for (size_t i = 0; i < exported_moves.size(); ++i) {
+        if (exported_moves[i].type != EMoveType::Extrude || exported_moves[i].internal_only)
+            continue;
+        ++extrusions;
+        if (std::abs(result.moves[i].overhang_percentage - exported_moves[i].overhang_percentage) > 1e-5f ||
+            std::abs(result.moves[i].overhang_width_ratio - exported_moves[i].overhang_width_ratio) > 1e-5f)
+            ++changed;
+    }
+    CHECK(extrusions > 0);
+    CHECK(changed == 0);
 }
 
 TEST_CASE("Rewritten G-code that cannot be re-read keeps the moves and hides the G-code window", "[GCodeProcessor]")
@@ -822,7 +904,8 @@ TEST_CASE("Exported overhang outer walls get the seams of outer walls", "[GCodeP
     INFO("seam slope " << seam_slope);
     Print print;
     Model model;
-    Test::init_print({ Test::TestMesh::sphere_50mm }, print, model,
+    TriangleMesh sphere = make_sphere(25., PI / 36.);
+    Test::init_print({ sphere }, print, model,
                      { { "detect_overhang_wall", true }, { "layer_height", 0.4 }, { "initial_layer_print_height", 0.4 },
                        { "wall_loops", 1 }, { "sparse_infill_density", "0%" }, { "top_shell_layers", 0 }, { "bottom_shell_layers", 0 },
                        { "skirt_loops", 0 }, { "brim_type", "no_brim" }, { "seam_slope_type", seam_slope }, { "seam_gap", "10%" },
@@ -985,6 +1068,27 @@ void check_path_in_nozzle_area(const Vec2ds &nozzle_1_area, const Vec2ds &path, 
     }
     processor.check_multi_extruder_gcode_valid(2, bed, 100., {}, unprintable_areas, { 100., 100. }, { filament_1_nozzle }, { {}, {} });
     result = std::move(processor.extract_result());
+}
+
+// The tag family of the overhang tests and helpers below that do not choose one, and of the machine those tests give
+// their processors.
+constexpr bool bambu_tags = true;
+
+// Orca: Attach the same standalone inline marker emitted by GCode.cpp without coupling tests to
+// comment spacing. Callers may retain an existing description before the added semicolon-delimited field.
+std::string bind_overhang_profile(std::string arc,
+    GCodeProcessor::ETags marker = GCodeProcessor::ETags::Overhang_Arc_Apply, bool bbl_tags = bambu_tags)
+{
+    assert(!arc.empty() && arc.back() == '\n');
+    arc.insert(arc.size() - 1, ";" + GCodeProcessor::reserved_tag(marker, bbl_tags));
+    return arc;
+}
+
+// Orca: The processor keeps overhang readings only for the roles GCode.cpp measures, so moves without
+// a role tag read N/A. `bbl_tags` is the tag family of the processor that reads it.
+std::string measured_role_tag(bool bbl_tags = bambu_tags)
+{
+    return ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, bbl_tags) + ExtrusionEntity::role_to_string(erPerimeter) + "\n";
 }
 
 } // namespace
@@ -1571,4 +1675,644 @@ TEST_CASE("The cooling buffer times a layer with the print's machine", "[GCodePr
     };
     // Slowed layers set lower feedrates, so the layers with a counted G29 sum to more.
     CHECK(extrusion_feedrate_sum("G29") > extrusion_feedrate_sum(";no levelling"));
+}
+
+TEST_CASE("Line overhang profiles color local spans while preserving processor moves",
+          "[GCodeProcessor][Overhang][Regression]")
+{
+    const bool bbl = GENERATE(false, true);
+    const bool reverse = GENERATE(false, true);
+    const bool interior = GENERATE(false, true);
+    const auto tag = [bbl](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bbl) + value + "\n";
+    };
+    const std::string setup = "G90\nM83\nT0\nG1 X0 Y0 Z0.2 F600\n" +
+        tag(GCodeProcessor::ETags::Role, ExtrusionEntity::role_to_string(erBridgeInfill)) +
+        tag(GCodeProcessor::ETags::Height, "0.2") + tag(GCodeProcessor::ETags::Width, "0.4") +
+        tag(GCodeProcessor::ETags::Overhang, "100");
+    const std::string line = "G1 X8 Y4 Z0.6 E1 F3600 ; external bridge\n";
+    GCodeProcessor baseline;
+    baseline.set_machine(Machine::from_bambu_flag(bbl));
+    baseline.apply_config(FullPrintConfig());
+    baseline.initialize_result_moves();
+    baseline.process_buffer(setup + "M106 S128\nG1 F1800\n" + line);
+    baseline.finalize(false);
+    GCodeProcessor profiled;
+    profiled.set_machine(Machine::from_bambu_flag(bbl));
+    profiled.apply_config(FullPrintConfig());
+    profiled.initialize_result_moves();
+    profiled.process_buffer(setup + tag(GCodeProcessor::ETags::Overhang_Line, interior ? "4,0,0,100" :
+        (reverse ? "4,0,0,0" : "4,0,100,0")));
+    profiled.process_buffer(tag(GCodeProcessor::ETags::Overhang_Line, interior ? "4,2,0,0" :
+        (reverse ? "4,2,0,100" : "4,2,0,0")) + "M106 S128\nG1 F1800\n" +
+        bind_overhang_profile(line, GCodeProcessor::ETags::Overhang_Line_Apply, bbl));
+    profiled.finalize(false);
+    const auto &result = profiled.get_result();
+    const auto &original = baseline.get_result().moves;
+    REQUIRE(result.overhang_line_profiles.size() == 1);
+    REQUIRE(result.moves.size() == original.size());
+    for (size_t i = 0; i < original.size(); ++i) {
+        CHECK_THAT((result.moves[i].position - original[i].position).norm(), Catch::Matchers::WithinAbs(0.0, 1e-6));
+        CHECK_THAT(result.moves[i].delta_extruder, Catch::Matchers::WithinAbs(original[i].delta_extruder, 1e-6));
+        CHECK_THAT(result.moves[i].feedrate, Catch::Matchers::WithinAbs(original[i].feedrate, 1e-6));
+        CHECK_THAT(result.moves[i].actual_feedrate, Catch::Matchers::WithinAbs(original[i].actual_feedrate, 1e-6));
+        CHECK_THAT(result.moves[i].fan_speed, Catch::Matchers::WithinAbs(original[i].fan_speed, 1e-6));
+        for (size_t mode = 0; mode < result.moves[i].time.size(); ++mode)
+            CHECK_THAT(result.moves[i].time[mode], Catch::Matchers::WithinAbs(original[i].time[mode], 1e-6));
+    }
+    const auto mode = PrintEstimatedStatistics::ETimeMode::Normal;
+    CHECK_THAT(profiled.get_time(mode), Catch::Matchers::WithinAbs(baseline.get_time(mode), 1e-6));
+    const size_t unsupported_cell = interior ? 1 : (reverse ? 3 : 0);
+    double covered_length = 0.0;
+    double unsupported_length = 0.0;
+    std::array<double, 2> preview_time{};
+    result.for_each_preview_move([&](const auto &prev, const auto &curr, bool) {
+        for (size_t i = 0; i < preview_time.size(); ++i)
+            preview_time[i] += curr.time[i];
+        if (curr.type != EMoveType::Extrude)
+            return;
+        const double middle = 0.5 * (prev.position.x() + curr.position.x());
+        const bool unsupported = middle >= 2.0 * unsupported_cell && middle < 2.0 * (unsupported_cell + 1);
+        CHECK_THAT(curr.overhang_percentage, Catch::Matchers::WithinAbs(unsupported ? 100.0 : 0.0, 1e-6));
+        const double length = (curr.position - prev.position).norm();
+        covered_length += length;
+        if (unsupported)
+            unsupported_length += length;
+    });
+    const double length = Vec3d(8.0, 4.0, 0.4).norm();
+    CHECK_THAT(covered_length, Catch::Matchers::WithinAbs(length, 1e-5));
+    CHECK_THAT(unsupported_length, Catch::Matchers::WithinAbs(length / 4.0, 1e-5));
+    for (size_t i = 0; i < preview_time.size(); ++i) {
+        double total = 0.0;
+        for (const auto &move : original)
+            total += move.time[i];
+        CHECK_THAT(preview_time[i], Catch::Matchers::WithinAbs(total, 1e-5));
+    }
+    GCodeProcessorResult copied;
+    copied = result;
+    REQUIRE(copied.overhang_line_profiles.size() == 1);
+    const auto &copied_runs = copied.overhang_line_profiles.front().runs;
+    const auto &runs        = result.overhang_line_profiles.front().runs;
+    REQUIRE(copied_runs.size() == runs.size());
+    for (size_t i = 0; i < runs.size(); ++i) {
+        CHECK(copied_runs[i].end_cell == runs[i].end_cell);
+        CHECK_THAT(copied_runs[i].percentage, Catch::Matchers::WithinAbs(runs[i].percentage, 1e-6));
+    }
+    copied.reset();
+    CHECK(copied.overhang_line_profiles.empty());
+}
+
+TEST_CASE("Line overhang profiles reject incomplete data and unrelated motions",
+          "[GCodeProcessor][Overhang][Regression]")
+{
+    const std::string data = GENERATE("", "4,0", "1,0,100", "65537,0,0", "4,1,0,100,0", "4,0,0,nan,0,0",
+        "4,0,0,inf,0,0", "4,0,0,1001,0,0", "4,0,0,-1,0,0", "4,0,0,100junk,0,0", "4,0,0,100,0,0,", "4,0,0,100");
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    processor.apply_config(FullPrintConfig());
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + "G1 Z0.2\n" + tag(GCodeProcessor::ETags::Overhang, "33") +
+        tag(GCodeProcessor::ETags::Overhang_Line, data) +
+        bind_overhang_profile("G1 X8 E1 F600\n", GCodeProcessor::ETags::Overhang_Line_Apply));
+    CHECK(processor.get_result().overhang_line_profiles.empty());
+    CHECK_THAT(processor.get_result().moves.back().overhang_percentage, Catch::Matchers::WithinAbs(33.0, 1e-6));
+    const std::string complete = tag(GCodeProcessor::ETags::Overhang_Line, "4,0,0,100,0,0");
+    processor.process_buffer(complete + "G1 X9 E0.1 ; mentions OVERHANG_LINE_APPLY here\n" +
+        bind_overhang_profile("G1 X10 E0.1\n", GCodeProcessor::ETags::Overhang_Line_Apply));
+    CHECK(processor.get_result().overhang_line_profiles.empty());
+    processor.process_buffer(complete + "G3 X11 Y1 I0 J1 E0.1\n" +
+        bind_overhang_profile("G1 X12 E0.1\n", GCodeProcessor::ETags::Overhang_Line_Apply));
+    CHECK(processor.get_result().overhang_line_profiles.empty());
+    processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Arc, "4,0,0,100,0,0") +
+        bind_overhang_profile("G1 X13 E0.1\n", GCodeProcessor::ETags::Overhang_Line_Apply));
+    CHECK(processor.get_result().overhang_line_profiles.empty());
+    processor.process_buffer(complete);
+    processor.reset();
+    processor.apply_config(FullPrintConfig());
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + "G1 Z0.2\n" +
+        bind_overhang_profile("G1 X8 E1 F600\n", GCodeProcessor::ETags::Overhang_Line_Apply));
+    CHECK(processor.get_result().overhang_line_profiles.empty());
+}
+
+// A complete, marked profile is overhang metadata only once it colours an extrusion the processor keeps. Bound to a
+// travel, or to an arc that extrudes nothing, it leaves the Overhang view unavailable.
+TEST_CASE("Overhang profiles make the Overhang view available only on extrusions",
+          "[GCodeProcessor][Overhang][Regression]")
+{
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    const std::string line_profile = tag(GCodeProcessor::ETags::Overhang_Line, "4,0,0,100,0,0");
+    const std::string arc_profile  = tag(GCodeProcessor::ETags::Overhang_Arc, "4,0,0,100,0,0");
+    struct Case
+    {
+        const char *name;
+        std::string motion;
+        bool        metadata;
+    };
+    const Case test = GENERATE_COPY(values<Case>({
+        {"line on a travel",
+         line_profile + bind_overhang_profile("G1 X8 F600\n", GCodeProcessor::ETags::Overhang_Line_Apply), false},
+        {"arc on a travel", arc_profile + bind_overhang_profile("G3 X0 Y10 I-10 J0 F600\n"), false},
+        {"line on an extrusion",
+         line_profile + bind_overhang_profile("G1 X8 E1 F600\n", GCodeProcessor::ETags::Overhang_Line_Apply), true},
+        {"arc on an extrusion", arc_profile + bind_overhang_profile("G3 X0 Y10 I-10 J0 E1 F600\n"), true},
+    }));
+    CAPTURE(test.name);
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    processor.apply_config(FullPrintConfig());
+    // No scalar tag: it alone would make the view available.
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + "G1 X10 Y0 Z0.2 F600\n" + test.motion);
+    CHECK(processor.get_result().has_overhang_metadata == test.metadata);
+}
+
+// The cap of a wall's profile stands for no lower edge within reach, not for a distance. A planner chord that ends
+// between a measured sample and a capped one reads the sample nearer to its end, not a blend of the two.
+TEST_CASE("Overhang arc chords read a capped wall sample without blending it", "[GCodeProcessor][Overhang][ArcFitting][Regression]")
+{
+    const auto flavor = GENERATE(gcfMarlinFirmware, gcfKlipper);
+    CAPTURE(flavor);
+    FullPrintConfig config;
+    config.gcode_flavor.value = flavor;
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    processor.apply_config(config);
+    const std::string profile =
+        ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Arc, bambu_tags) + "2,0,200,1000\n";
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + "G1 X10 Y0 Z0.2 F600\n" + profile +
+        bind_overhang_profile("G3 X0 Y10 I-10 J0 E1 F600\n"));
+    struct Chord
+    {
+        double end; // Where the chord ends along the quarter circle around the origin, from 0 to 1.
+        float  percentage;
+    };
+    std::vector<Chord> chords;
+    for (const GCodeProcessorResult::MoveVertex &move : processor.get_result().moves)
+        if (move.type == EMoveType::Extrude && !move.internal_only)
+            chords.push_back({std::atan2(double(move.position.y()), double(move.position.x())) / (0.5 * PI),
+                              move.overhang_percentage});
+    REQUIRE(chords.size() > 4);
+    using Catch::Matchers::WithinAbs;
+    // A chord ending at the middle, up to the firmware's rounding of the arc, may read either sample. The chords are
+    // more than a hundred times as long.
+    constexpr double middle_band = 1e-4;
+    // The first chord ends before the middle of the arc, nearer the measured sample, and the last one at the cap.
+    REQUIRE(chords.front().end < 0.5 - middle_band);
+    REQUIRE(chords.back().end > 0.5 + middle_band);
+    for (const Chord &chord : chords) {
+        CAPTURE(chord.end);
+        if (chord.end < 0.5 - middle_band)
+            CHECK_THAT(chord.percentage, WithinAbs(200.0, 1e-3));
+        else if (chord.end > 0.5 + middle_band)
+            CHECK_THAT(chord.percentage, WithinAbs(1000.0, 1e-3));
+        else
+            CHECK_THAT(chord.percentage, WithinAbs(200.0, 1e-3) || WithinAbs(1000.0, 1e-3));
+    }
+}
+
+// Orca: Both firmware tessellations retain their original move count and timing inputs. A monotone
+// profile has an exact local maximum at one segment endpoint, independent of its geometric direction.
+TEST_CASE("Overhang arc profiles color local segments without changing motion", "[GCodeProcessor][Overhang][ArcFitting][Regression]")
+{
+    const auto flavor = GENERATE(gcfMarlinFirmware, gcfKlipper);
+    const bool clockwise = GENERATE(false, true);
+    const bool decreasing = GENERATE(false, true);
+    FullPrintConfig config;
+    config.gcode_flavor.value = flavor;
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    const std::string setup = "G90\nM83\nT0\n" + measured_role_tag() + "G1 X10 Y0 Z0.2 F600\n" +
+        tag(GCodeProcessor::ETags::Height, "0.2") + tag(GCodeProcessor::ETags::Width, "0.4") +
+        tag(GCodeProcessor::ETags::Overhang_Z_Distance, "0.2") + tag(GCodeProcessor::ETags::Overhang, "100");
+    const std::string arc = std::string(clockwise ? "G2" : "G3") + " X0 Y10 I-10 J0 E1 F600 ; arc description\n";
+    const std::string marked_arc = bind_overhang_profile(arc);
+    // Orca: Arbitrary non-motion commands may appear between chunks and the explicitly marked arc;
+    // they require no whitelist. A lower-case Klipper command also exercises case-insensitive handling.
+    const std::string control = "M106 S128\nM73 P50\nM107\nG4 P1\nM104 S200\nM204 S1000\nM400\n;VM104 S200\n" +
+        std::string(flavor == gcfKlipper ?
+            "set_velocity_limit SQUARE_CORNER_VELOCITY=5\nSET_PRESSURE_ADVANCE ADVANCE=0.04\nRESPOND TYPE=echo MSG=preview\n" : "");
+    GCodeProcessor baseline;
+    baseline.set_machine(Machine::from_bambu_flag(bambu_tags));
+    baseline.apply_config(config);
+    baseline.process_buffer(setup + control + arc);
+    GCodeProcessor profiled;
+    profiled.set_machine(Machine::from_bambu_flag(bambu_tags));
+    profiled.apply_config(config);
+    profiled.process_buffer(setup);
+    // Orca: Chunk boundaries may coincide with streaming-buffer boundaries.
+    profiled.process_buffer(tag(GCodeProcessor::ETags::Overhang_Arc, decreasing ? "5,0,100,75,50" : "5,0,0,25,50"));
+    profiled.process_buffer(tag(GCodeProcessor::ETags::Overhang_Arc, decreasing ? "5,3,25,0" : "5,3,75,100") + control + marked_arc);
+    const auto &original = baseline.get_result().moves;
+    const auto &moves = profiled.get_result().moves;
+    REQUIRE(moves.size() == original.size());
+    // Orca: Timing may insert extra speed markers; profile progress follows the original arc segments.
+    const size_t count = std::count_if(moves.begin(), moves.end(), [](const auto &move) {
+        return move.type == EMoveType::Extrude && !move.internal_only;
+    });
+    REQUIRE(count > 2);
+    size_t segment = 0;
+    for (size_t i = 0; i < moves.size(); ++i) {
+        CHECK_THAT((moves[i].position - original[i].position).norm(), Catch::Matchers::WithinAbs(0.0, 1e-6));
+        CHECK_THAT(moves[i].delta_extruder, Catch::Matchers::WithinAbs(original[i].delta_extruder, 1e-6));
+        CHECK_THAT(moves[i].feedrate, Catch::Matchers::WithinAbs(original[i].feedrate, 1e-6));
+        if (moves[i].type == EMoveType::Extrude && !moves[i].internal_only) {
+            const double expected = 100.0 * (decreasing ? count - segment : segment + 1) / count;
+            ++segment;
+            CHECK_THAT(moves[i].overhang_percentage, Catch::Matchers::WithinAbs(expected, 1e-3));
+            CHECK_THAT(moves[i].overhang_width_ratio, Catch::Matchers::WithinAbs(0.4 / 0.2, 1e-5));
+        }
+    }
+    // Orca: Neither the next line nor the next untagged arc may inherit the local profile.
+    profiled.process_buffer("G1 X1 Y10 E1\n");
+    CHECK_THAT(profiled.get_result().moves.back().overhang_percentage, Catch::Matchers::WithinAbs(100.0, 1e-6));
+    profiled.process_buffer("G3 X11 Y0 I10 J0 E1\n");
+    CHECK_THAT(profiled.get_result().moves.back().overhang_percentage, Catch::Matchers::WithinAbs(100.0, 1e-6));
+}
+
+// Orca: A tiny arc becomes one preview segment, but an unsupported interior sample must still survive
+// even when both endpoints are fully supported. The following move keeps the independent scalar value.
+TEST_CASE("Overhang arc profiles preserve interior peaks on short arcs", "[GCodeProcessor][Overhang][ArcFitting][Regression]")
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfMarlinFirmware;
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    processor.apply_config(config);
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + "G1 X0.05 Y0 Z0.2 F600\n" + tag(GCodeProcessor::ETags::Overhang, "33") +
+        tag(GCodeProcessor::ETags::Overhang_Arc, "5,0,0,0,100,0,0") +
+        bind_overhang_profile("G3 X0 Y0.05 I-0.05 J0 E0.01\n"));
+    const auto &moves = processor.get_result().moves;
+    REQUIRE(std::count_if(moves.begin(), moves.end(), [](const auto &move) { return move.type == EMoveType::Extrude; }) == 1);
+    CHECK_THAT(moves.back().overhang_percentage, Catch::Matchers::WithinAbs(100.0, 1e-6));
+    processor.process_buffer("G1 X10 E1\n");
+    CHECK_THAT(processor.get_result().moves.back().overhang_percentage, Catch::Matchers::WithinAbs(33.0, 1e-6));
+    // Orca: Complete samples without a standalone marker must not color or leak past an unrelated arc;
+    // merely mentioning the marker inside human-readable text is intentionally insufficient.
+    processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Arc, "3,0,0,50,100") +
+        "G3 X9.95 Y0 I-0.05 J0 E0.01 ; do not apply OVERHANG_ARC_APPLY here\n");
+    CHECK_THAT(processor.get_result().moves.back().overhang_percentage, Catch::Matchers::WithinAbs(33.0, 1e-6));
+}
+
+// Orca: Corrupt, incomplete or stale chunks must fall back to the scalar tag, never partially color
+// an arc or carry a previous profile across an intervening command or a parser reset.
+TEST_CASE("Overhang arc profiles reject invalid chunks and stale associations", "[GCodeProcessor][Overhang][ArcFitting][Regression]")
+{
+    // Orca: Empty headers and samples must be invalid with both std::from_chars and the legacy
+    // floating-point backend used by older macOS standard libraries, not silently become zero.
+    const std::string data = GENERATE("", "3", "3,0", "1,0,0", "65537,0,0", "3,-1,0", "3,1,50,100", "3,0,0,nan,100", "3,0,0,inf,100",
+        "3,0,0,1001,100", "3,0,0,-1,100", "3,0,0,50,100junk", "3,0,0,50,100,", "3,0,0,50", "3,0,0,,100",
+        ",0,0,50,100", "3,,0,50,100", "3,0,,50,100",
+        "3,0,0,50,100,0", "3,0,0,50,100\nG2 X1 Y1 E1");
+    CAPTURE(data);
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    const auto setup = [&]() {
+        processor.apply_config(FullPrintConfig());
+        processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + "G1 X10 Y0 Z0.2 F600\n" + tag(GCodeProcessor::ETags::Overhang, "33"));
+    };
+    setup();
+    processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Arc, data) +
+        bind_overhang_profile("G3 X0 Y10 I-10 J0 E1\n"));
+    size_t checked = 0;
+    for (const auto &move : processor.get_result().moves)
+        if (move.type == EMoveType::Extrude) {
+            CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(33.0, 1e-6));
+            ++checked;
+        }
+    REQUIRE(checked > 1);
+    processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Arc, "3,0,0,50,100"));
+    processor.reset();
+    setup();
+    processor.process_buffer("G3 X0 Y10 I-10 J0 E1\n");
+    CHECK_THAT(processor.get_result().moves.back().overhang_percentage, Catch::Matchers::WithinAbs(33.0, 1e-6));
+}
+
+// Orca: Post-processing may retain an arc's marker after removing or damaging its chunks. Such an
+// arc must keep the preview unavailable unless a complete, valid profile was actually supplied.
+TEST_CASE("Overhang arc markers require complete profiles to enable the preview", "[GCodeProcessor][Overhang][ArcFitting][Regression]")
+{
+    const bool bbl_printer = GENERATE(false, true);
+    const std::string profile = GENERATE("", "3,0,0,50", "3,0,0,,100", "3,0,0,50,100");
+    CAPTURE(bbl_printer, profile);
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bbl_printer));
+    processor.apply_config(FullPrintConfig());
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag(bbl_printer) + "G1 X10 Y0 Z0.2 F600\n");
+    if (!profile.empty())
+        processor.process_buffer(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Arc, bbl_printer) + profile + "\n");
+    CHECK_FALSE(processor.get_result().has_overhang_metadata);
+    processor.process_buffer(bind_overhang_profile("G3 X0 Y10 I-10 J0 E1\n", GCodeProcessor::ETags::Overhang_Arc_Apply, bbl_printer));
+    const bool complete = profile == "3,0,0,50,100";
+    CHECK(processor.get_result().has_overhang_metadata == complete);
+    REQUIRE_FALSE(processor.get_result().moves.empty());
+    REQUIRE(processor.get_result().moves.back().type == EMoveType::Extrude);
+    CHECK_THAT(processor.get_result().moves.back().overhang_percentage,
+        Catch::Matchers::WithinAbs(complete ? 100.0 : 0.0, 1e-5));
+}
+
+TEST_CASE("Overhang metadata availability follows valid G-code tags", "[GCodeProcessor][Overhang]")
+{
+    const bool bbl_printer = GENERATE(false, true);
+    CAPTURE(bbl_printer);
+    // Orca: Drive the streaming parser used for freshly generated G-code and verify that only a
+    // valid tag advertises the optional preview mode in both supported tag dialects.
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bbl_printer));
+    const std::string tag_prefix = bbl_printer ? "; OVERHANG: " : ";OVERHANG:";
+    CHECK(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, bbl_printer) == tag_prefix.substr(1));
+    // Orca: Reference spacing alone is not sufficient to offer the Overhang view.
+    processor.process_buffer(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Z_Distance, bbl_printer) + "0.2\n");
+    CHECK_FALSE(processor.get_result().has_overhang_metadata);
+    processor.process_buffer(tag_prefix + "37.5\n");
+    CHECK(processor.get_result().has_overhang_metadata);
+
+    // Orca: Resetting the processor must hide the mode again until another valid tag is parsed.
+    processor.reset();
+    CHECK_FALSE(processor.get_result().has_overhang_metadata);
+    processor.process_buffer(tag_prefix + "invalid\n");
+    CHECK_FALSE(processor.get_result().has_overhang_metadata);
+
+    // Orca: Complete samples alone remain inert; only the inline marker on their exact arc publishes them.
+    processor.reset();
+    processor.apply_config(FullPrintConfig());
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag(bbl_printer) + "G1 X10 Y0 Z0.2 F600\n;" +
+        GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Arc, bbl_printer) + "3,0,0,50,100\n");
+    CHECK_FALSE(processor.get_result().has_overhang_metadata);
+    processor.process_buffer(bind_overhang_profile("G3 X0 Y10 I-10 J0 E1\n", GCodeProcessor::ETags::Overhang_Arc_Apply, bbl_printer));
+    CHECK(processor.get_result().has_overhang_metadata);
+}
+
+// Orca: The markers of the two dialects differ only in spacing, so one check finds a marker in either.
+TEST_CASE("An inline overhang marker is found in either tag dialect", "[GCodeProcessor][Overhang]")
+{
+    using Tag = GCodeProcessor::ETags;
+    const bool bbl_tags = GENERATE(false, true);
+    CAPTURE(bbl_tags);
+    for (const auto [marker, other] : {std::pair{Tag::Overhang_Line_Apply, Tag::Overhang_Arc_Apply},
+                                       std::pair{Tag::Overhang_Arc_Apply, Tag::Overhang_Line_Apply}}) {
+        const std::string tag = GCodeProcessor::reserved_tag(marker, bbl_tags);
+        // The text after a move's first ';', where GCode.cpp appends the marker alone or after a description.
+        CHECK(GCodeProcessor::has_inline_tag(tag, marker));
+        CHECK(GCodeProcessor::has_inline_tag(" outer wall ;" + tag, marker));
+        CHECK_FALSE(GCodeProcessor::has_inline_tag(" mentions " + tag + " here", marker));
+        CHECK_FALSE(GCodeProcessor::has_inline_tag(tag, other));
+    }
+}
+
+// Orca: Malformed or non-finite percentages must neither enable the view nor leak into its color lookup.
+TEST_CASE("Overhang percentages reject malformed and non-finite metadata", "[GCodeProcessor][Overhang][Regression]")
+{
+    // Orca: An empty scalar tag must not advertise metadata, just like an empty arc sample.
+    const std::string value = GENERATE("", "nan", "inf", "-inf", "37.5garbage", "invalid");
+    const bool preceding_valid_tag = GENERATE(false, true);
+    CAPTURE(value, preceding_valid_tag);
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    processor.apply_config(FullPrintConfig());
+    const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, bambu_tags);
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag());
+    if (preceding_valid_tag)
+        processor.process_buffer(tag + "50\n");
+    processor.process_buffer(tag + value + "\nG1 X10 Z0.2 E1 F600\n");
+    CHECK(processor.get_result().has_overhang_metadata == preceding_valid_tag);
+    REQUIRE_FALSE(processor.get_result().moves.empty());
+    CHECK_THAT(processor.get_result().moves.back().overhang_percentage, Catch::Matchers::WithinAbs(0.0, 1e-6));
+}
+
+// Orca: A 0.2 mm contour offset over a 0.2 mm slice-plane gap remains 45 degrees even when
+// the current extrusion is 0.1 or 0.3 mm tall. Missing metadata retains the old height-based estimate.
+TEST_CASE("Overhang angles use slice spacing rather than extrusion height", "[GCodeProcessor][Overhang][Regression]")
+{
+    const float height = GENERATE(0.1f, 0.3f);
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    const auto setup = [&]() {
+        processor.apply_config(FullPrintConfig());
+        processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + tag(GCodeProcessor::ETags::Height, std::to_string(height)) +
+            tag(GCodeProcessor::ETags::Width, "0.4") + tag(GCodeProcessor::ETags::Overhang, "50"));
+    };
+    setup();
+    const auto check_angle = [&](float expected_spacing, double expected_angle) {
+        const auto &move = processor.get_result().moves.back();
+        REQUIRE(move.type == EMoveType::Extrude);
+        CHECK_THAT(move.width / move.overhang_width_ratio, Catch::Matchers::WithinAbs(expected_spacing, 1e-6));
+        libvgcode::PathVertex vertex;
+        vertex.overhang_percentage = move.overhang_percentage;
+        vertex.overhang_width_ratio = move.overhang_width_ratio;
+        CHECK_THAT(vertex.overhang_degree(), Catch::Matchers::WithinAbs(expected_angle, 1e-4));
+    };
+    const double legacy_angle = std::atan(0.2 / height) * 180.0 / PI;
+    processor.process_buffer("G1 X10 Z0.3 E1 F600\n");
+    check_angle(height, legacy_angle);
+    processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Z_Distance, "0.2") + "G1 X20 E1\n");
+    check_angle(0.2f, 45.0);
+
+    // Orca: Explicit zero, malformed values and non-finite values must not retain a preceding override.
+    for (const std::string &value : {"0", "-0.1", "nan", "inf", "invalid"}) {
+        processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Z_Distance, "0.2"));
+        processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Z_Distance, value) + "G91\nG1 X10 E1\n");
+        check_angle(height, legacy_angle);
+    }
+    // Orca: Reusing a parser for legacy G-code must clear a valid override from its previous input.
+    processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Z_Distance, "0.2"));
+    processor.reset();
+    setup();
+    processor.process_buffer("G1 X10 Z0.3 E1 F600\n");
+    check_angle(height, legacy_angle);
+}
+
+TEST_CASE("Only walls, top and bottom surfaces and external bridges consume overhang tags, even in older files", "[GCodeProcessor][Overhang][Regression]")
+{
+    struct Case {
+        ExtrusionRole role;
+        float expected_percentage;
+    };
+    const std::array<Case, 19> cases{{
+        {erPerimeter, 42.0f},
+        {erOverhangPerimeter, 42.0f},
+        {erExternalPerimeter, 42.0f},
+        {erBridgeInfill, 42.0f},
+        {erInternalBridgeInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erInternalInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erSolidInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erTopSolidInfill, 42.0f},
+        {erBottomSurface, 42.0f},
+        {erGapFill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erIroning, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erSupportMaterial, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erSupportMaterialInterface, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erSupportTransition, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erSkirt, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erBrim, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erWipeTower, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erCustom, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erNone, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+    }};
+
+    for (const Case &test : cases) {
+        DYNAMIC_SECTION(ExtrusionEntity::role_to_string(test.role)) {
+            GCodeProcessor processor;
+            processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+            processor.apply_config(FullPrintConfig());
+            const std::string overhang_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, bambu_tags) + "42\n";
+            const std::string role_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, bambu_tags) +
+                ExtrusionEntity::role_to_string(test.role) + "\n";
+            const std::string profile_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line, bambu_tags) + "4,0,0*3,100\n";
+            const auto marked = [](const std::string &line) {
+                return bind_overhang_profile(line, GCodeProcessor::ETags::Overhang_Line_Apply);
+            };
+            const bool measured = test.expected_percentage >= 0.0f;
+            processor.process_buffer("G90\nM83\nT0\n" + overhang_tag + role_tag + profile_tag + marked("G1 X10 Z0.2 E1 F600\n"));
+
+            REQUIRE_FALSE(processor.get_result().moves.empty());
+            const auto &move = processor.get_result().moves.back();
+            REQUIRE(move.type == EMoveType::Extrude);
+            CHECK(move.extrusion_role == test.role);
+            CHECK(GCodeProcessor::measures_overhang(test.role) == measured);
+            CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(test.expected_percentage, 1e-6));
+            // A line profile on an unmeasured role would color it in the preview.
+            CHECK(processor.get_result().overhang_line_profiles.size() == size_t(measured ? 1 : 0));
+            // A measured role entered after an unmeasured one does not inherit the reading before it.
+            processor.process_buffer(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, bambu_tags) +
+                ExtrusionEntity::role_to_string(erExternalPerimeter) + "\nG1 X20 E1\n");
+            CHECK_THAT(processor.get_result().moves.back().overhang_percentage,
+                Catch::Matchers::WithinAbs(measured ? 42.0 : 0.0, 1e-6));
+            // A marked piece in an unmeasured role does not extend the split line before it.
+            processor.process_buffer(profile_tag + marked("G1 X30 E1\n") + role_tag + marked("G1 X40 E1\n"));
+            const auto &result = processor.get_result();
+            CHECK(result.moves.back().overhang_profile_id == (measured ? result.overhang_line_profiles.size() : size_t(0)));
+        }
+    }
+}
+
+// Orca: A run of equal cells is written once as value*count, and equal cells are kept as one run however they were
+// written. Chunk offsets count cells, and a run may neither overflow the declared total nor stand for fewer than two cells.
+TEST_CASE("Overhang line profiles keep runs of equal cells", "[GCodeProcessor][Overhang][Regression]")
+{
+    using Run      = GCodeProcessorResult::OverhangRun;
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    const auto runs_of = [&](const std::vector<std::string> &chunks) {
+        GCodeProcessor processor;
+        processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+        processor.apply_config(FullPrintConfig());
+        std::string gcode = "G90\nM83\nT0\n" + measured_role_tag() + "G1 Z0.2\n" + tag(GCodeProcessor::ETags::Overhang, "33");
+        for (const std::string &chunk : chunks)
+            gcode += tag(GCodeProcessor::ETags::Overhang_Line, chunk);
+        processor.process_buffer(gcode + bind_overhang_profile("G1 X8 E1 F600\n", GCodeProcessor::ETags::Overhang_Line_Apply));
+        const auto &profiles = processor.get_result().overhang_line_profiles;
+        return profiles.empty() ? std::vector<Run>{} : profiles.front().runs;
+    };
+    // Cells 0 and 1 at 0 %, cell 2 at 250.5 %, cells 3 to 5 at 100 %.
+    const std::vector<Run> expected{{2, 0.f}, {3, 250.5f}, {6, 100.f}};
+    const auto chunks = GENERATE(as<std::vector<std::string>>{},
+        std::vector<std::string>{"6,0,0*2,250.5,100*3"},
+        std::vector<std::string>{"6,0,0*2,250.5", "6,3,100*3"},
+        std::vector<std::string>{"6,0,0,0", "6,2,250.5,100,100*2"});
+    CAPTURE(chunks);
+    const auto runs = runs_of(chunks);
+    REQUIRE(runs.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        CHECK(runs[i].end_cell == expected[i].end_cell);
+        CHECK_THAT(runs[i].percentage, Catch::Matchers::WithinAbs(expected[i].percentage, 1e-6));
+    }
+
+    // A profile costs its changes: a few bytes declaring the largest allowed profile keep two runs, not a cell each.
+    const auto longest = runs_of({"65536,0,0*65535,100"});
+    REQUIRE(longest.size() == 2);
+    CHECK(longest.back().end_cell == 65536u);
+
+    for (const char *invalid : {"4,0,0*1,100*3", "4,0,0*5", "4,0,0*", "4,0,*2,0*2", "4,0,0*2.5,0*2", "4,0,0*-2,0*2",
+             "4,0,1001*4"}) {
+        CAPTURE(invalid);
+        CHECK(runs_of({invalid}).empty());
+    }
+}
+
+// Orca: The pressure equalizer and the fan mover split a G1 after its profile was written, keeping the marker on
+// every piece. The preview spreads the profile over all the pieces as it does over the unsplit line.
+TEST_CASE("Line overhang profiles cover every piece of a split G1", "[GCodeProcessor][Overhang][Regression]")
+{
+    const auto mark = [](const std::string &line) {
+        return bind_overhang_profile(line, GCodeProcessor::ETags::Overhang_Line_Apply);
+    };
+    const std::string pieces = GENERATE_COPY(
+        // Unsplit.
+        std::string("G1 X40 E4\n"),
+        // Pressure equalizer: equal pieces, each after its own feedrate, the first with the line's comment.
+        "G1 F1200\n" + mark("G1 X10 E1 ; solid infill\n") + "G1 F1500\n" + mark("G1 X20 E1\n") +
+            "G1 F1800\n" + mark("G1 X30 E1\n") + mark("G1 X40 E1\n"),
+        // Fan mover: two halves around the fan command it moved into the line.
+        mark("G1 X25 E2.5\n") + "M106 S255\n" + mark("G1 X40 E1.5\n"));
+    const bool unsplit = pieces == "G1 X40 E4\n";
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    processor.apply_config(FullPrintConfig());
+    processor.initialize_result_moves();
+    // The last quarter of the line, x = 30 .. 40, is unsupported.
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + "G1 X0 Y0 Z0.2 F600\n" + tag(GCodeProcessor::ETags::Overhang, "100") +
+        tag(GCodeProcessor::ETags::Overhang_Line, "4,0,0*3,100") + (unsplit ? mark(pieces) : pieces));
+    processor.finalize(false);
+    const auto &result = processor.get_result();
+    REQUIRE(result.overhang_line_profiles.size() == 1);
+    CHECK_THAT(result.overhang_line_profiles.front().end.x(), Catch::Matchers::WithinAbs(40.0, 1e-4));
+    double length = 0.0;
+    double unsupported_length = 0.0;
+    result.for_each_preview_move([&](const auto &prev, const auto &curr, bool) {
+        if (curr.type != EMoveType::Extrude)
+            return;
+        const double middle = 0.5 * (prev.position.x() + curr.position.x());
+        CHECK_THAT(curr.overhang_percentage, Catch::Matchers::WithinAbs(middle > 30.0 ? 100.0 : 0.0, 1e-6));
+        length += (curr.position - prev.position).norm();
+        if (middle > 30.0)
+            unsupported_length += (curr.position - prev.position).norm();
+    });
+    CHECK_THAT(length, Catch::Matchers::WithinAbs(40.0, 1e-4));
+    CHECK_THAT(unsupported_length, Catch::Matchers::WithinAbs(10.0, 1e-4));
+}
+
+// Orca: Only marked, collinear pieces continuing the line extend its profile. An unmarked G1, a turn, a travel or
+// new metadata ends it, so a later move keeps its own scalar reading.
+TEST_CASE("Line overhang profiles stop at the first move that does not continue the split line", "[GCodeProcessor][Overhang][Regression]")
+{
+    const auto mark = [](const std::string &line) {
+        return bind_overhang_profile(line, GCodeProcessor::ETags::Overhang_Line_Apply);
+    };
+    // A damaged chunk of the next line's own profile also ends the split line: that line falls back to its scalar.
+    const std::string next = GENERATE_COPY(std::string("G1 X40 E2\n"), mark("G1 X20 Y20 E2\n"),
+        "G1 X30\n" + mark("G1 X40 E1\n"), mark("G1 X10 E1\n"),
+        ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line, bambu_tags) + "4,0,0,abc,0,0\n" + mark("G1 X40 E2\n"),
+        ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line, bambu_tags) + "4,2,0,0\n" + mark("G1 X40 E2\n"));
+    CAPTURE(next);
+    const auto tag = [](GCodeProcessor::ETags type, const std::string &value) {
+        return ";" + GCodeProcessor::reserved_tag(type, bambu_tags) + value + "\n";
+    };
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bambu_tags));
+    processor.apply_config(FullPrintConfig());
+    processor.process_buffer("G90\nM83\nT0\n" + measured_role_tag() + "G1 X0 Y0 Z0.2 F600\n" + tag(GCodeProcessor::ETags::Overhang, "100") +
+        tag(GCodeProcessor::ETags::Overhang_Line, "4,0,0*3,100") + mark("G1 X20 E2\n") + next);
+    const auto &result = processor.get_result();
+    REQUIRE(result.overhang_line_profiles.size() == 1);
+    CHECK_THAT(result.overhang_line_profiles.front().end.x(), Catch::Matchers::WithinAbs(20.0, 1e-4));
+    REQUIRE(result.moves.back().type == EMoveType::Extrude);
+    CHECK(result.moves.back().overhang_profile_id == 0);
+    CHECK_THAT(result.moves.back().overhang_percentage, Catch::Matchers::WithinAbs(100.0, 1e-6));
 }

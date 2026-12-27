@@ -1606,6 +1606,30 @@ TEST_CASE("Loops waiting for the infill are extruded after it", "[Perimeters]")
     CHECK(ceiling_roles(false) == std::vector<std::string>{ "perimeter", "infill" });
 }
 
+TEST_CASE("Infill first reaches the first layer only when enabled for it", "[Perimeters]")
+{
+    const bool first_layer_infill_first = GENERATE(false, true);
+    CAPTURE(first_layer_infill_first);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "is_infill_first",            true },
+        { "first_layer_infill_first",   first_layer_infill_first },
+        { "gcode_comments",             true },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20.) }, print, model, config);
+    const std::string gc = gcode(print);
+
+    const std::vector<std::string> infill_first = { "infill", "perimeter" };
+    const std::vector<std::string> walls_first  = { "perimeter", "infill" };
+    CHECK(role_sequence(layer_gcode(gc, 0.2), { "perimeter", "infill" }) == (first_layer_infill_first ? infill_first : walls_first));
+    CHECK(role_sequence(layer_gcode(gc, 0.4), { "perimeter", "infill" }) == infill_first);
+}
+
 namespace {
 
 // The rib spans z=[0,5] and the slab z=[5,6], so this is the slab's first layer - the only one whose

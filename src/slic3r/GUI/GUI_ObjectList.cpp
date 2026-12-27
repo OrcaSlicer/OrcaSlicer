@@ -227,7 +227,7 @@ ObjectList::ObjectList(wxWindow* parent) :
     Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent& event) {
         // detect the current mouse position here, to pass it to list_manipulation() method
         // if we detect it later, the user may have moved the mouse pointer while calculations are performed, and this would mess-up the HitTest() call performed into list_manipulation()
-        if (!GetScreenRect().Contains(get_mouse_state().GetPosition())) {
+        if (!GetScreenRect().Contains(get_widget_mouse_state().GetPosition())) {
             return;
         }
 #ifndef __WXOSX__
@@ -255,7 +255,7 @@ ObjectList::ObjectList(wxWindow* parent) :
 		// Workaround for entering the column editing mode on Windows. Simulate keyboard enter when another column of the active line is selected.
 		int new_selected_column = -1;
 #endif //__WXMSW__
-        if (Slic3r::GUI::get_key_state(WXK_SHIFT))
+        if (Slic3r::GUI::get_widget_key_state(WXK_SHIFT))
         {
             wxDataViewItemArray sels;
             GetSelections(sels);
@@ -1526,8 +1526,9 @@ void ObjectList::paste_volumes_into_list(int obj_idx, const ModelVolumePtrs& vol
     if (volumes.empty())
         return;
 
+    // Not the painted modifiers pasted with their parts: selecting one selects the whole instance in the scene.
     wxDataViewItemArray items = reorder_volumes_and_get_selection(obj_idx, [volumes](const ModelVolume* volume) {
-        return std::find(volumes.begin(), volumes.end(), volume) != volumes.end(); });
+        return !volume->is_painted_modifier() && std::find(volumes.begin(), volumes.end(), volume) != volumes.end(); });
     if (items.size() > 1) {
         m_selection_mode = smVolume;
         m_last_selected_item = wxDataViewItem(nullptr);
@@ -4915,12 +4916,29 @@ void ObjectList::remove()
         SELECTION_MODE sels_mode = m_selection_mode;
         UnselectAll();
         update_selection(sels, sels_mode, m_objects_model);
+        // Deleting a part deletes its painted modifiers with their items. A deleted item cannot be read: it is known by its volume.
+        std::vector<ObjectID> volume_ids;
+        for (const wxDataViewItem& item : sels) {
+            const int obj_idx = m_objects_model->GetObjectIdByItem(item);
+            const int vol_idx = m_objects_model->get_real_volume_index_in_3d(obj_idx, m_objects_model->GetVolumeIdByItem(item));
+            const bool is_volume = m_objects_model->GetItemType(item) == itVolume && obj_idx >= 0 && obj_idx < int(m_objects->size()) &&
+                                   vol_idx >= 0 && vol_idx < int((*m_objects)[obj_idx]->volumes.size());
+            volume_ids.push_back(is_volume ? (*m_objects)[obj_idx]->volumes[vol_idx]->id() : ObjectID());
+        }
+        auto is_deleted = [this](const ObjectID& volume_id) {
+            for (const ModelObject* object : *m_objects)
+                for (const ModelVolume* volume : object->volumes)
+                    if (volume->id() == volume_id)
+                        return false;
+            return volume_id.valid();
+        };
 
         Plater::TakeSnapshot snapshot = Plater::TakeSnapshot(wxGetApp().plater(), _u8L("Delete selected"));
 
-        for (auto& item : sels)
+        for (size_t i = 0; i < sels.size(); ++i)
         {
-            if (m_objects_model->InvalidItem(item)) // item can be deleted for this moment (like last 2 Instances or Volumes)
+            const wxDataViewItem& item = sels[i];
+            if (is_deleted(volume_ids[i]) || m_objects_model->InvalidItem(item)) // item can be deleted for this moment (like last 2 Instances or Volumes)
                 continue;
             parent = delete_item(item);
         }
@@ -5749,7 +5767,7 @@ bool ObjectList::check_last_selection(wxString& msg_str)
     if (!m_last_selected_item)
         return true;
 
-    const bool is_shift_pressed = Slic3r::GUI::get_key_state(WXK_SHIFT);
+    const bool is_shift_pressed = Slic3r::GUI::get_widget_key_state(WXK_SHIFT);
 
     /* We can't mix Volumes, Layers and Objects/Instances.
      * So, show information about it
