@@ -8924,6 +8924,56 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
+// The mark in ExtrusionPath::overhang_degree for a fully overhanging wall that is not a straight line. Nothing else
+// sets overhang_degree, so any value other than its default of 0 works.
+static constexpr double FULLY_OVERHANGING_CURVE = 5.;
+
+// Marks the fully overhanging walls that overhang_totally_speed applies to: an overhang that is not a straight line.
+// A straight one is the edge of a bridge, held at both ends like the bridge, so it keeps the bridge speed. Touching
+// overhang walls are one overhang, as the seam and the start of an Arachne loop cut an overhang in two, and either half
+// can be straight. A loop that overhangs all the way round is never straight.
+static void mark_fully_overhanging_curves(ExtrusionPaths &paths, bool closed)
+{
+    const size_t count = paths.size();
+    const auto   overhang = [&paths](size_t idx) { return paths[idx].role() == erOverhangPerimeter && !paths[idx].polyline.points.empty(); };
+    // Whether the path at idx carries on the overhang of the path before it.
+    const auto continues = [&paths, &overhang, count](size_t idx) {
+        const size_t prev = (idx + count - 1) % count;
+        return overhang(idx) && overhang(prev) &&
+               (paths[idx].polyline.first_point() - paths[prev].polyline.last_point()).cast<double>().norm() <= SCALED_EPSILON;
+    };
+    if (count == 0 || std::none_of(paths.begin(), paths.end(), [](const ExtrusionPath &path) {
+            return path.role() == erOverhangPerimeter && !path.polyline.points.empty();
+        }))
+        return;
+    // Start at a path that does not carry on an overhang, so that an overhang over the end of a loop is one run.
+    size_t start = 0;
+    if (closed) {
+        while (start < count && continues(start))
+            ++start;
+        if (start == count) {
+            for (ExtrusionPath &path : paths)
+                path.overhang_degree = FULLY_OVERHANGING_CURVE;
+            return;
+        }
+    }
+    for (size_t done = 0; done < count;) {
+        const size_t first = (start + done) % count;
+        size_t       run   = 1;
+        if (overhang(first)) {
+            double length = paths[first].polyline.length();
+            for (; done + run < count && continues((start + done + run) % count); ++run)
+                length += paths[(start + done + run) % count].polyline.length();
+            const ExtrusionPath &last  = paths[(start + done + run - 1) % count];
+            const double         chord = (last.polyline.last_point() - paths[first].polyline.first_point()).cast<double>().norm();
+            if (chord + SCALED_EPSILON < length)
+                for (size_t idx = 0; idx < run; ++idx)
+                    paths[(start + done + idx) % count].overhang_degree = FULLY_OVERHANGING_CURVE;
+        }
+        done += run;
+    }
+}
+
 std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_ref,
                                 const std::string&                         description,
                                 double                                     speed,
@@ -8934,6 +8984,8 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     // get a copy; don't modify the orientation of the original loop object otherwise
     // next copies (if any) would not detect the correct orientation
     ExtrusionLoop loop = loop_ref;
+    // Before the seam splits an overhang.
+    mark_fully_overhanging_curves(loop.paths, true);
 
     bool is_hole = (loop.loop_role() & elrHole) == elrHole;
 
@@ -9273,7 +9325,13 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
         m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
     // Orca: end of multipath average mm3_per_mm value calculation
 
-    for (const ExtrusionPath &path : multipath.paths){
+    // Only a multipath with an overhang wall needs the copy for its marks.
+    ExtrusionPaths marked;
+    if (std::any_of(multipath.paths.begin(), multipath.paths.end(), [](const ExtrusionPath &path) { return path.role() == erOverhangPerimeter; })) {
+        marked = multipath.paths;
+        mark_fully_overhanging_curves(marked, false);
+    }
+    for (const ExtrusionPath &path : marked.empty() ? multipath.paths : marked){
         gcode += this->_extrude(path, description, speed);
         // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
         // as we have already set the PA value to the average flow over the totality of the path
@@ -9311,7 +9369,13 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
     m_multi_flow_segment_path_pa_set = false;
     m_multi_flow_segment_path_average_mm3_per_mm = 0;
     //    description += ExtrusionEntity::role_to_string(path.role());
-    std::string gcode = this->_extrude(path, description, speed);
+    std::string gcode;
+    if (path.role() == erOverhangPerimeter) {
+        ExtrusionPaths marked{path};
+        mark_fully_overhanging_curves(marked, false);
+        gcode = this->_extrude(marked.front(), description, speed);
+    } else
+        gcode = this->_extrude(path, description, speed);
     if (m_wipe.enable && FILAMENT_CONFIG(wipe)) {
         m_wipe.reset_path();
         m_wipe.path = path.polyline.to_polyline();
@@ -10027,6 +10091,39 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // rather than e_per_mm3(), which would apply the ratio a second time.
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
 
+    // The speed that the overhang speeds in % refer to: the wall speed, limited by the volumetric speed and the scarf seam.
+    const auto overhang_ref_speed = [this, &path, _mm3_per_mm, sloped]() {
+        const double max_volumetric_speed = volumetric_speed_limit(path.role());
+        double ref_speed = is_external_perimeter(path.role()) ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
+        if (ref_speed == 0)
+            ref_speed = max_volumetric_speed / _mm3_per_mm;
+        if (max_volumetric_speed > 0)
+            ref_speed = std::min(ref_speed, max_volumetric_speed / _mm3_per_mm);
+        if (sloped)
+            ref_speed = std::min(ref_speed, m_config.scarf_joint_speed.get_abs_value(ref_speed));
+        return ref_speed;
+    };
+
+    // overhang_totally_speed: a fully overhanging wall that is not a straight line prints at this speed instead of the
+    // bridge speed, because nothing holds it up and it curls at bridge speed (#16577). A straight one is the edge of a
+    // bridge and keeps the bridge speed. 0 leaves both at the speed they get without this setting. Like the other
+    // overhang speeds, it is at most their reference wall speed, and with Slow down for curled perimeters at most the
+    // 75-87% overhang speed, so these walls don't print faster than the overhang before them.
+    bool use_overhang_totally_speed = false;
+    if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE &&
+        NOZZLE_CONFIG(enable_overhang_speed)) {
+        const double ref_speed     = overhang_ref_speed();
+        double       totally_speed = std::min(NOZZLE_CONFIG(overhang_totally_speed).get_abs_value(ref_speed), ref_speed);
+        if (totally_speed > 0. && NOZZLE_CONFIG(slowdown_for_curled_perimeters)) {
+            // A 75-87% speed of 0 is the wall speed, as in the overhang slow down below.
+            const double curled_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed);
+            totally_speed             = std::min(totally_speed, curled_speed < 0.5 ? ref_speed : curled_speed);
+        }
+        if (totally_speed > 0.) {
+            speed = totally_speed;
+            use_overhang_totally_speed = true;
+        }
+    }
     // set speed
     if (speed == -1) {
         if (path.role() == erPerimeter) {
@@ -10204,17 +10301,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
     if (need_overhang_detection && !path_on_first_layer && !object_layer_over_raft() &&
         (is_bridge(path.role()) || is_perimeter(path.role()))) {
-            bool is_external = is_external_perimeter(path.role());
-            double ref_speed   = is_external ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
-            if (ref_speed == 0)
-                ref_speed = max_volumetric_speed / _mm3_per_mm;
-
-            if (max_volumetric_speed > 0) {
-                ref_speed = std::min(ref_speed, max_volumetric_speed / _mm3_per_mm);
-            }
-            if (sloped) {
-                ref_speed = std::min(ref_speed, m_config.scarf_joint_speed.get_abs_value(ref_speed));
-            }
+            const double ref_speed = overhang_ref_speed();
             
             // Keep the legacy curve intact when mild-overhang slowdown is disabled.
             const auto overhang_speed = [ref_speed](const FloatOrPercent &setting) {
@@ -10270,7 +10357,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
                 allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
-            if (!NOZZLE_CONFIG(enable_overhang_speed))
+            // A fully overhanging wall at overhang_totally_speed keeps it along its whole length.
+            if (!NOZZLE_CONFIG(enable_overhang_speed) || use_overhang_totally_speed)
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
             requires_segmented_extrusion = std::any_of(new_points.begin(), new_points.end(),
