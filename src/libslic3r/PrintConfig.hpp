@@ -1992,6 +1992,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                fibreseek_toolchange_retract_length))
     ((ConfigOptionFloat,                fibreseek_matrix_prime))
     ((ConfigOptionInt,                  fibreseek_part_fan_port))
+    ((ConfigOptionFloat,                fibreseek_min_arc_radius))
+    ((ConfigOptionFloat,                fibreseek_max_arc_segment_length))
     ((ConfigOptionFloat,               time_cost)) 
     ((ConfigOptionString,              layer_change_gcode))
     ((ConfigOptionString,              time_lapse_gcode))

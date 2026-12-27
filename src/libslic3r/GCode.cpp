@@ -3204,6 +3204,8 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         options.toolchange_retract_length     = print->config().fibreseek_toolchange_retract_length.value;
         options.matrix_prime                  = print->config().fibreseek_matrix_prime.value;
         options.part_fan_port                 = print->config().fibreseek_part_fan_port.value;
+        options.min_arc_radius                = print->config().fibreseek_min_arc_radius.value;
+        options.max_arc_segment_length        = print->config().fibreseek_max_arc_segment_length.value;
         // Setting Overrides resolve into per-layer-range DynamicPrintConfigs; carry their
         // fibreseek knob values into Z-keyed bands so the writer applies them while
         // emitting U/V/P words. Bands outside every override fall back to globals.

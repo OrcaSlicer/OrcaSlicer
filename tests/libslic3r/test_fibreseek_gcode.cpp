@@ -4,6 +4,8 @@
 
 #include "libslic3r/GCode/FibreSeekGCode.hpp"
 
+#include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -318,4 +320,42 @@ TEST_CASE("FibreSeek transformer respects the configured fiber tool and matrix r
             plastic = true;
     }
     CHECK(plastic);
+}
+
+TEST_CASE("FibreSeek transformer blends sharp fiber corners into chorded fillets", "[FibreSeekGCode]")
+{
+    FibreSeekOptions options;
+    options.fiber_tool = 0;
+    options.min_arc_radius = 4.0;
+    options.max_arc_segment_length = 2.0;   // forces several chords per fillet
+    // Lead-in travel mirrors real slicer output: a fiber segment never starts
+    // cold at a sharp corner, so the underflow guard at i == 0 stays correct.
+    const std::string input =
+        "T0\n"
+        ";TYPE:External perimeter\n"
+        "G1 X-5 Y0 E1 F600\n"
+        "G1 X0 Y0 E1 F600\n"
+        "G1 X10 Y0 E2 F600\n"
+        "G1 X10 Y10 E3 F600\n"
+        "G1 X0 Y10 E4 F600\n";
+    const std::vector<std::string> lines = split_lines(fibreseek_transform_gcode(input, options));    INFO(join_lines(lines));
+
+    // The raw right-angle vertex at (10, 0) is gone: replaced by the trim point
+    // before it and chord moves after it, never emitted verbatim again.
+    CHECK(count_lines_starting_with(lines, "G1 X10 Y0 ") == 0);
+    CHECK(any_line_starts_with(lines, "G1 X6 Y0"));   // t = R * tan(45deg) = 4 mm trim
+    CHECK(any_line_starts_with(lines, "; Fiber infill start"));
+    CHECK(any_line_starts_with(lines, "M1001 L"));
+    // Chord structure exists: emitted vertices fall strictly between the trim
+    // point and the far face, proving fillet approximation replaced the corner.
+    int interior_vertices = 0;
+    for (const std::string &l : lines) {
+        if (l.rfind("G1 X", 0) != 0)
+            continue;
+        double x = 0.0, y = 0.0;
+        sscanf(l.c_str(), "G1 X%lf Y%lf", &x, &y);
+        if (x > 6.001 && x < 9.999 && y > -0.001 && y < 3.999)
+            ++interior_vertices;
+    }
+    CHECK(interior_vertices >= 1);
 }

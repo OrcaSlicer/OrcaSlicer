@@ -61,6 +61,13 @@ struct FibreSeekOptions
     };
     std::vector<LayerBand> layer_bands;
 
+    // Continuous fiber tow cannot bend tighter than its minimum radius; sharp
+    // toolpath corners are blended into chord-approximated fillets of at least
+    // this radius before emission (see blend_corners). max_arc_segment_length
+    // bounds the chords used to approximate each fillet arc.
+    double min_arc_radius       = 4.0;
+    double max_arc_segment_length = 8.0;
+
     const LayerKnobs& knobs_for_z(double z) const {
         static const LayerKnobs kGlobal{};
         for (const LayerBand &band : layer_bands)

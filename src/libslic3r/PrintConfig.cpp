@@ -5843,6 +5843,20 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(1));
 
+    def = this->add("fibreseek_min_arc_radius", coFloat);
+    def->label = L("FibreSeek min arc radius");
+    def->tooltip = L("Minimum bend radius in mm for continuous fiber spans. Sharp toolpath corners are blended into chords of at least this radius so the tow never kinks.");
+    def->category = L("FibreSeek Fiber Injection");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(4.0));
+
+    def = this->add("fibreseek_max_arc_segment_length", coFloat);
+    def->label = L("FibreSeek max arc segment length");
+    def->tooltip = L("Maximum chord length in mm used to approximate a blended corner. Longer segments are treated as straight moves.");
+    def->category = L("FibreSeek Fiber Injection");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(8.0));
+
     def          = this->add("pellet_modded_printer", coBool);
     def->label   = L("Pellet Modded Printer");
     def->tooltip = L("Enable this option if your printer uses pellets instead of filaments.");

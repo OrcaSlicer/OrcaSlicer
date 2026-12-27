@@ -307,10 +307,155 @@ private:
         open_section(section_name_for_role(m_current_role));
     }
 
+    // Replace sharp polyline corners inside a buffered fiber segment with
+    // chord-approximated fillets of at least min_arc_radius so deposited tow
+    // never kinks. U/V/P words are recomputed from final geometry so the M1001
+    // budget stays consistent with the shortened path. Corners steeper than
+    // ~171 degrees are left sharp (no sane radius fits them). Chained corners
+    // stay coherent: each blended vertex becomes the start point for the next.
+    void blend_corners(std::vector<std::string> &moves)
+    {
+        const double Rmin = m_opt.min_arc_radius;
+        const double maxchord = m_opt.max_arc_segment_length > 0.0 ? m_opt.max_arc_segment_length : 8.0;
+        for (size_t z = 0; z < moves.size(); ++z)
+        if (moves.size() < 3 || Rmin <= 0.0)
+            return;
+
+        struct Pt { double x{}, y{}, z{}; };
+        std::vector<Pt> p;
+        std::vector<char> ok(moves.size(), 0);
+        for (size_t i = 0; i < moves.size(); ++i) {
+            std::string code = moves[i];
+            const size_t semi = code.find(';');
+            if (semi != std::string::npos)
+                code.resize(semi);
+            ParsedCommand cmd;
+            if (!parse_command(code, cmd))
+                continue;
+            const GWord *xw = find_word(cmd, 'X');
+            const GWord *yw = find_word(cmd, 'Y');
+            const GWord *zw = find_word(cmd, 'Z');
+            if (xw == nullptr || yw == nullptr)
+                continue;
+            p.push_back({xw->value, yw->value, zw != nullptr ? zw->value : 0.0});
+            ok[i] = 1;
+        }
+
+        std::vector<std::string> out;
+        out.reserve(moves.size() + 16);
+        std::vector<char> replaced(moves.size(), 0);
+        std::vector<Pt> work = p;
+        double lastx = p.empty() ? 0.0 : p[0].x;
+        double lasty = p.empty() ? 0.0 : p[0].y;
+        const double feed = m_last_f > 0.0 ? std::min(m_last_f, m_opt.max_fiber_feedrate) : 0.0;
+        const double ratio = m_opt.matrix_ratio;
+        const double per_mm = m_opt.fiber_per_mm;
+
+        auto emit_move = [&](double x, double y, double z, double len) {
+            const double u = len * per_mm;
+            std::string line = "G1 X" + format_number(x, 3) + " Y" + format_number(y, 3);
+            line += " Z" + format_number(z, 3);
+            line += " V" + format_number(u * ratio, 5) + " U" + format_number(u, 5) +
+                    " P" + format_number(ratio, 5);
+            if (feed > 0.0)
+                line += " F" + format_number(feed, 3);
+            out.push_back(line);
+            lastx = x;
+            lasty = y;
+        };
+
+        for (size_t i = 0; i < moves.size(); ++i) {
+            if (!ok[i]) {
+                out.push_back(moves[i]);
+                continue;
+            }
+            if (replaced[i])
+                continue;
+            const size_t prev = i - 1;
+            const size_t next = i + 1;
+            // At i == 0 there is no buffered predecessor; the approach direction
+            // comes from the transformer's tracked cursor instead.
+            const bool has_prev = (i > 0);
+            if ((!has_prev && false) || (has_prev && !ok[prev]) ||
+                next >= moves.size() || !ok[next]) {
+                out.push_back(moves[i]);
+                continue;
+            }
+            const double ax = has_prev ? work[prev].x : m_cur_x;
+            const double ay = has_prev ? work[prev].y : m_cur_y;
+            const double bx = work[i].x, by = work[i].y;
+            const double cx2 = p[next].x, cy2 = p[next].y;
+            const double l1x = bx - ax, l1y = by - ay;
+            const double l2x = cx2 - bx, l2y = cy2 - by;
+            const double l1 = std::hypot(l1x, l1y), l2 = std::hypot(l2x, l2y);
+            if (l1 <= FIBRESEEK_EPS || l2 <= FIBRESEEK_EPS) {
+                out.push_back(moves[i]);
+                continue;
+            }
+            const double pz = has_prev ? work[prev].z : m_cur_z;
+            if (std::abs(work[i].z - pz) > 0.05 || std::abs(p[next].z - work[i].z) > 0.05) {
+                out.push_back(moves[i]);
+                continue;
+            }
+            const double d1x = l1x / l1, d1y = l1y / l1;
+            const double d2x = l2x / l2, d2y = l2y / l2;
+            const double cross = d1x * d2y - d1y * d2x;
+            const double dot = d1x * d2x + d1y * d2y;
+            const double theta = std::atan2(std::abs(cross), dot);
+            if (theta < 1e-4 || theta > M_PI * 0.95) {
+                out.push_back(moves[i]);
+                continue;
+            }
+            const double half = std::tan(theta / 2.0);
+            const double r_fit = std::min(l1, l2) / half;
+            const double R = std::min(Rmin, r_fit);
+            if (R <= FIBRESEEK_EPS) {
+                out.push_back(moves[i]);
+                continue;
+            }
+            const double t = R * half;
+            const double t1x = bx - d1x * t, t1y = by - d1y * t;
+            const double t2x = bx + d2x * t, t2y = by + d2y * t;
+            // Fillet circle center: intersection of the two perpendiculars.
+            const double b1 = d1x * t1x + d1y * t1y;
+            const double b2 = d2x * t2x + d2y * t2y;
+            const double det = cross;
+            const double ccx = (b1 * d2y - b2 * d1y) / det;
+            const double ccy = (d1x * b2 - d2x * b1) / det;
+            emit_move(t1x, t1y, work[i].z, std::hypot(t1x - lastx, t1y - lasty));
+            const double a1 = std::atan2(t1y - ccy, t1x - ccx);
+            const double a2 = std::atan2(t2y - ccy, t2x - ccx);
+            double delta = a2 - a1;
+            while (delta > M_PI) delta -= 2.0 * M_PI;
+            while (delta < -M_PI) delta += 2.0 * M_PI;
+            const double arc_len = std::abs(delta) * R;
+            const int nchords = std::max(1, static_cast<int>(std::ceil(arc_len / maxchord)));
+            for (int k = 1; k <= nchords; ++k) {
+                const double frac = static_cast<double>(k) / static_cast<double>(nchords);
+                const double a = a1 + delta * frac;
+                const double px = ccx + R * std::cos(a);
+                const double py = ccy + R * std::sin(a);
+                emit_move(px, py, work[i].z, std::hypot(px - lastx, py - lasty));
+            }
+            work[i] = {t2x, t2y, work[i].z};
+            replaced[i] = 1;
+        }
+
+        // Recompute the segment budget from the final geometry.
+        m_seg_total_u = 0.0;
+        for (const auto &line : out) {
+            const size_t upos = line.find("U");
+            if (upos != std::string::npos)
+                m_seg_total_u += std::strtod(line.c_str() + upos + 1, nullptr);
+        }
+        moves.swap(out);
+    }
+
     void close_segment()
     {
         if (! m_segment_open)
             return;
+        blend_corners(m_seg_moves);
         const int budget = static_cast<int>(std::floor(m_opt.restart_feed + m_seg_total_u + FIBRESEEK_EPS));
         m_out.push_back("M1001 L" + std::to_string(budget));
         m_out.push_back("G1 F1200 U" + format_number(m_opt.restart_feed, 2) + " ; Extrude restart");
