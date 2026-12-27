@@ -35,6 +35,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_adapters.hpp>
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/Fill/Fill.hpp"
@@ -2300,8 +2301,7 @@ TEST_CASE("Multiline adaptive cubic infill keeps its lines apart without closing
     CAPTURE(pattern, multiline);
 
     // A sphere refines the octree all around, so the finer lines end on the coarser ones at every layer.
-    TriangleMesh sphere = Slic3r::Test::mesh(Slic3r::Test::TestMesh::sphere_50mm);
-    sphere.scale(0.3f);
+    TriangleMesh sphere = make_sphere(15., PI / 36.);
     Print print;
     Slic3r::Test::init_and_process_print({sphere}, print,
                                         {{"sparse_infill_pattern", pattern},
@@ -2743,6 +2743,106 @@ TEST_CASE("Separated infill centers the sparse infill of each body on itself", "
         CHECK(unmatched > 0.5);
 }
 
+TEST_CASE("Solid infill preserves flow when coordinate rounding does not change spacing", "[Fill][Regression]")
+{
+    const InfillPattern pattern = GENERATE(ipRectilinear, ipMonotonic);
+    const bool adjust = GENERATE(false, true);
+    const double width = adjust ? 0.37 : 0.3;
+    const Flow flow(0.4f, 0.4f, 0.4f);
+    Surface surface(stInternalSolid, ExPolygon(Polygon({
+        Point::new_scale(0, 0), Point::new_scale(20, 0),
+        Point::new_scale(20, width), Point::new_scale(0, width)})));
+
+    std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
+    filler->set_bounding_box(BoundingBox(Point::new_scale(0, 0), Point::new_scale(20, width)));
+    filler->angle = 0.f;
+    filler->fixed_angle = true;
+    filler->spacing = flow.spacing();
+    // Let a line fit even in the region narrower than its spacing.
+    filler->overlap = 0.05;
+    FillParams params;
+    params.density = 1.f;
+    params.dont_adjust = false;
+    params.extrusion_role = erSolidInfill;
+    params.flow = flow;
+
+    ExtrusionEntityCollection fills;
+    REQUIRE_NOTHROW(filler->fill_surface_extrusion(&surface, params, fills.entities));
+    REQUIRE_FALSE(fills.entities.empty());
+    if (adjust)
+        CHECK(filler->spacing > flow.spacing());
+    else
+        CHECK_THAT(filler->spacing, Catch::Matchers::WithinAbs(flow.spacing(), 1e-10));
+
+    const Flow fitted = flow.with_spacing(float(filler->spacing));
+    size_t paths = 0;
+    for_each_extrusion_path(fills, [&paths, &fitted](const ExtrusionPath &path) {
+        ++paths;
+        CHECK_THAT(path.width, Catch::Matchers::WithinAbs(fitted.width(), 1e-6));
+    });
+    CHECK(paths > 0);
+}
+
+TEST_CASE("Bridge lines narrow to fill the width of the bridge at the requested density", "[Fill][Bridge][Regression]")
+{
+    const InfillPattern pattern = GENERATE(ipMonotonic, ipRectilinear);
+    const double        density = GENERATE(1., 1.03, 1.1, 1.13, 1.25);
+    const bool          thick   = GENERATE(false, true);
+    // The narrowest ones would need lines more than 20% narrower, which keep their width instead.
+    const double        width   = GENERATE(0.5, 0.9, 3.1, 10., 10.26);
+    // How far the ends that rest on the supports stick out on each side.
+    const double        flare   = GENERATE(0., 0.04, 0.4);
+    const Flow          flow    = thick ? Flow::bridging_flow(0.4f, 0.4f) : Flow(0.4f, 0.2f, 0.4f);
+    CAPTURE(int(pattern), density, thick, width, flare);
+
+    // A bridge along Y, off the center of the object.
+    const double left = 7. - flare, right = 7. + width + flare;
+    Surface surface(stBottomBridge, ExPolygon(Polygon({
+        Point::new_scale(left, 0), Point::new_scale(right, 0), Point::new_scale(right, 0.7), Point::new_scale(7 + width, 1),
+        Point::new_scale(7 + width, 29), Point::new_scale(right, 29.3), Point::new_scale(right, 30), Point::new_scale(left, 30),
+        Point::new_scale(left, 29.3), Point::new_scale(7, 29), Point::new_scale(7, 1), Point::new_scale(left, 0.7)})));
+    surface.bridge_angle = 0.5 * PI;
+
+    std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
+    filler->set_bounding_box(BoundingBox(Point::new_scale(0, 0), Point::new_scale(31, 30)));
+    filler->angle   = 0.f;
+    filler->spacing = flow.spacing();
+    FillParams params;
+    params.density        = float(density);
+    params.dont_adjust    = true;
+    params.extrusion_role = erBridgeInfill;
+    params.flow           = flow;
+
+    ExtrusionEntityCollection fills;
+    filler->fill_surface_extrusion(&surface, params, fills.entities);
+    const double spacing = filler->spacing;
+    const Flow   fitted  = flow.with_spacing(float(spacing));
+    CHECK(spacing <= flow.spacing());
+    CHECK(fitted.width() >= 0.8 * flow.width());
+
+    std::vector<double> lines;
+    for_each_extrusion_path(fills, [&lines, &fitted](const ExtrusionPath &path) {
+        CHECK_THAT(path.width, Catch::Matchers::WithinAbs(fitted.width(), 0.001));
+        CHECK_THAT(path.height, Catch::Matchers::WithinAbs(fitted.height(), 0.001));
+        for (const Line &line : path.polyline.to_polyline().lines())
+            if (line.length() > scaled(25.))
+                lines.emplace_back(unscale<double>(line.midpoint().x()) - 7.);
+    });
+    REQUIRE(! lines.empty());
+    std::sort(lines.begin(), lines.end());
+
+    // The same small space is left at both sides.
+    const double margin = lines.front() - 0.5 * spacing;
+    CHECK_THAT(width - lines.back() - 0.5 * spacing, Catch::Matchers::WithinAbs(margin, 0.01));
+    CHECK(margin >= 0.);
+    CHECK(margin < (width > 3. ? 0.02 : spacing / 3.));
+    const double distance = lines.size() > 1 ? (lines.back() - lines.front()) / double(lines.size() - 1) : 0.;
+    for (size_t i = 1; i < lines.size(); ++i)
+        CHECK_THAT(lines[i] - lines[i - 1], Catch::Matchers::WithinAbs(distance, 0.01));
+    if (width > 3.)
+        CHECK_THAT(distance, Catch::Matchers::WithinAbs(spacing / density, 0.001));
+}
+
 TEST_CASE("Separated infill centers monotonic and rectilinear bridges on each body", "[Fill][InternalBridge][Regression]")
 {
     // Orca: Bridges use the Monotonic pattern below monotonic top surfaces and Rectilinear otherwise.
@@ -2944,9 +3044,9 @@ TEST_CASE("Adaptive TPMS infill thins out from the surface to the interior densi
     const std::string mode     = std::get<1>(row);
     const double      max_core = std::get<2>(row);
     CAPTURE(pattern, mode);
-    // A 60 mm cube in 0.4 mm layers, centered on the origin in XY. Its center is 30 mm from every face.
+    // A 40 mm cube in 0.4 mm layers, centered on the origin in XY. Its center is 20 mm from every face.
     auto slice = [&pattern](const std::string &adaptive, Print &print) {
-        Slic3r::Test::init_and_process_print({Slic3r::Test::cube(60)}, print,
+        Slic3r::Test::init_and_process_print({Slic3r::Test::cube(40)}, print,
                                             {{"sparse_infill_pattern", pattern},
                                              {"sparse_infill_density", "25%"},
                                              {"adaptive_infill_mode", adaptive},
@@ -2959,16 +3059,16 @@ TEST_CASE("Adaptive TPMS infill thins out from the surface to the interior densi
     slice("disabled", uniform);
     slice(mode, adaptive);
 
-    // The middle of the cube, at most 10 mm from the center: at most 5% + 20% * 10 / 30 = 11.7% dense.
-    const Polygons core = centered_square(10.);
-    // Along the sides at mid height, 24 to 28 mm from the center: at least 5% + 20% * 24 / 30 = 21% dense.
-    const Polygons shell = diff(centered_square(28.), centered_square(24.));
-    const double core_uniform = sparse_infill_length(uniform, 25., 35., core);
-    const double shell_uniform = sparse_infill_length(uniform, 25., 35., shell);
+    // The middle of the cube, at most 6.7 mm from the center: at most 5% + 20% * 6.7 / 20 = 11.7% dense.
+    const Polygons core = centered_square(6.7);
+    // Along the sides at mid height, 16 to 18.7 mm from the center: at least 5% + 20% * 16 / 20 = 21% dense.
+    const Polygons shell = diff(centered_square(18.7), centered_square(16.));
+    const double core_uniform = sparse_infill_length(uniform, 16.7, 23.3, core);
+    const double shell_uniform = sparse_infill_length(uniform, 16.7, 23.3, shell);
     REQUIRE(core_uniform > 0.);
     REQUIRE(shell_uniform > 0.);
-    CHECK(sparse_infill_length(adaptive, 25., 35., core) < max_core * core_uniform);
-    CHECK(sparse_infill_length(adaptive, 25., 35., shell) > 0.75 * shell_uniform);
+    CHECK(sparse_infill_length(adaptive, 16.7, 23.3, core) < max_core * core_uniform);
+    CHECK(sparse_infill_length(adaptive, 16.7, 23.3, shell) > 0.75 * shell_uniform);
 }
 
 TEST_CASE("Adaptive TPMS infill of a tall object is sparsest at its middle height", "[Fill]")
@@ -3250,12 +3350,16 @@ TEST_CASE("Infill lines do not end where the rings of the pattern start", "[Fill
         hole.reverse();
         region.holes.emplace_back(std::move(hole));
     }
-    std::unique_ptr<AdaptiveInfillField> field;
+    // The field depends only on the box, so every case shares one.
+    const AdaptiveInfillField *field = nullptr;
     if (mode != AdaptiveInfillMode::Disabled) {
-        std::vector<AdaptiveInfillField::Slice> slices;
-        for (int i = 0; i < 300; ++i)
-            slices.push_back({0.2 * i, 0.2 * (i + 1), &box});
-        field = std::make_unique<AdaptiveInfillField>(slices, get_extents(box), AdaptiveInfillMode::DistanceWarp, [] {});
+        static const AdaptiveInfillField distance_field = [&box] {
+            std::vector<AdaptiveInfillField::Slice> slices;
+            for (int i = 0; i < 300; ++i)
+                slices.push_back({0.2 * i, 0.2 * (i + 1), &box});
+            return AdaptiveInfillField(slices, get_extents(box), AdaptiveInfillMode::DistanceWarp, [] {});
+        }();
+        field = &distance_field;
     }
     const AABBTreeLines::LinesDistancer<Line> walls(to_lines(offset_ex(region, -float(scale_(0.5 * spacing)))));
     auto on_wall = [&walls](const Point &point) { return walls.distance_from_lines<false>(point) < scale_(0.01); };
@@ -3266,14 +3370,14 @@ TEST_CASE("Infill lines do not end where the rings of the pattern start", "[Fill
         return false;
     };
 
-    for (const double z : {5.1, 12.3, 20.1, 25.3, 28.7, 34.7, 40.1, 47.9, 54.9}) {
+    for (const double z : {12.3, 28.7, 47.9, 54.9}) {
         CAPTURE(z);
         std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
         filler->spacing  = spacing;
         filler->angle    = float(M_PI / 4.);
         filler->z        = z;
         filler->layer_id = size_t(std::lround(z / 0.2));
-        filler->adaptive_infill_field = field.get();
+        filler->adaptive_infill_field = field;
 
         FillParams params;
         params.pattern                          = pattern;

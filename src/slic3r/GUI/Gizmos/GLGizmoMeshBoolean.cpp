@@ -17,6 +17,7 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Selection.hpp"
 #include "slic3r/GUI/Shortcuts.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Geometry.hpp"
@@ -25,6 +26,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
+#include "GLGizmoUtils.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -813,8 +815,6 @@ bool GLGizmoMeshBoolean::render_list(PartList &list, const char *imgui_id)
         ImGui::PushID(imgui_id);
         ImGui::PushID(int(i));
         ImGui::AlignTextToFramePadding();
-        m_imgui->text(entry_name(list[i]));
-        ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, {0, 0, 0, 0});
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::GetStyleColorVec4(ImGuiCol_Button));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_Button));
@@ -827,6 +827,8 @@ bool GLGizmoMeshBoolean::render_list(PartList &list, const char *imgui_id)
         }
         ImGui::PopItemFlag();
         ImGui::PopStyleColor(4);
+        ImGui::SameLine();
+        m_imgui->text(entry_name(list[i]));
         ImGui::PopID();
         ImGui::PopID();
     }
@@ -840,14 +842,16 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     static float last_y = 0.0f;
     static float last_w = 0.0f;
 
-    const float currt_scale = m_parent.get_scale();
-    ImGuiWrapper::push_toolbar_style(currt_scale);
+    float  scale = m_parent.get_scale();
+    #ifdef WIN32
+        int dpi = get_dpi_for_window(wxGetApp().GetTopWindow());
+        scale *= (float) dpi / (float) DPI_DEFAULT;
+    #endif // WIN32
+
+    ImGuiWrapper::push_toolbar_style(m_parent.get_scale());
+
     GizmoImguiSetNextWIndowPos(x, y, ImGuiCond_Always, 0.0f, 0.0f);
     GizmoImguiBegin("MeshBoolean", ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
-
-    const int max_tab_length = 2 * ImGui::GetStyle().FramePadding.x + std::max(ImGui::CalcTextSize(_u8L("Union").c_str()).x,
-        std::max(ImGui::CalcTextSize(_u8L("Difference").c_str()).x, ImGui::CalcTextSize(_u8L("Intersection").c_str()).x));
-    const float wrap_width = 3.0f * max_tab_length;
 
     auto selectable = [](const std::string& label, bool selected, const ImVec2& size_arg) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 0,0 });
@@ -858,50 +862,13 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
         ImVec2 size = ImGui::CalcItemSize(size_arg, label_size.x + ImGui::GetStyle().FramePadding.x * 2.0f, label_size.y + ImGui::GetStyle().FramePadding.y * 2.0f);
         bool hovered = ImGui::IsMouseHoveringRect(pos, pos + size);
 
-        const ImVec4 accent = ImGuiWrapper::to_ImVec4(LIST_A_COLOR);
-        if (selected || hovered) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Button, accent);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, accent);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent);
-        }
-        else {
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, accent);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent);
-        }
-
+        if (selected || hovered)
+            GLGizmoUtils::push_orca_button_style();
         bool res = ImGui::Button(label.c_str(), size_arg);
-
-        if (selected || hovered) {
-            ImGui::PopStyleColor(4);
-        }
-        else {
-            ImGui::PopStyleColor(2);
-        }
+        if (selected || hovered)
+            GLGizmoUtils::pop_orca_button_style();
 
         ImGui::PopStyleVar(1);
-        return res;
-    };
-
-    auto operate_button = [this](const wxString &label, bool enable) {
-        if (!enable) {
-            ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
-            if (m_is_dark_mode) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(39.0f / 255.0f, 39.0f / 255.0f, 39.0f / 255.0f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(108.0f / 255.0f, 108.0f / 255.0f, 108.0f / 255.0f, 1.0f));
-            }
-            else {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(230.0f / 255.0f, 230.0f / 255.0f, 230.0f / 255.0f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(163.0f / 255.0f, 163.0f / 255.0f, 163.0f / 255.0f, 1.0f));
-            }
-        }
-
-        bool res = m_imgui->button(label.c_str());
-
-        if (!enable) {
-            ImGui::PopItemFlag();
-            ImGui::PopStyleColor(2);
-        }
         return res;
     };
 
@@ -924,30 +891,39 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
         m_parent.set_as_dirty();
     };
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0);
-    if (selectable(_u8L("Union"), m_operation_mode == MeshBooleanOperation::Union, ImVec2(max_tab_length, 0.0f)))
-        set_mode(MeshBooleanOperation::Union);
-    ImGui::SameLine(0, 0);
-    if (selectable(_u8L("Difference"), m_operation_mode == MeshBooleanOperation::Difference, ImVec2(max_tab_length, 0.0f)))
-        set_mode(MeshBooleanOperation::Difference);
-    ImGui::SameLine(0, 0);
-    if (selectable(_u8L("Intersection"), m_operation_mode == MeshBooleanOperation::Intersection, ImVec2(max_tab_length, 0.0f)))
-        set_mode(MeshBooleanOperation::Intersection);
-    ImGui::PopStyleVar();
+    // ORCA
+    std::vector<std::string> labels;
+    labels.emplace_back(_u8L("Union"));
+    labels.emplace_back(_u8L("Difference"));
+    labels.emplace_back(_u8L("Intersection"));
+
+    const int max_tab_width = std::max({
+        ImGui::CalcTextSize("000000000").x, // floor for short labels, e.g. two-character Chinese/Japanese/Korean
+        ImGui::CalcTextSize(_u8L("Union").c_str()).x,
+        ImGui::CalcTextSize(_u8L("Difference").c_str()).x,
+        ImGui::CalcTextSize(_u8L("Intersection").c_str()).x
+    });
+
+    m_imgui->push_multi_switch_style(scale);
+    int operation_mode = int(m_operation_mode);
+    if (m_imgui->multi_switch("##boolean_mode", labels, operation_mode, max_tab_width))
+        set_mode(MeshBooleanOperation(operation_mode));
+    const float wrap_width = ImGui::GetItemRectSize().x;
+    m_imgui->pop_multi_switch_style();
 
     const bool objects = m_target == MeshBooleanTarget::Object;
-    m_imgui->text_wrapped(objects ? _u8L("Click objects in the 3D view to add or remove them.") :
-                                    _u8L("Click parts in the 3D view to add or remove them."),
-                          wrap_width);
 
     bool lists_changed = false;
     if (uses_two_lists()) {
         // The highlighted Select button is the list that clicks in the 3D view go to.
-        const int select_btn_length = 2 * ImGui::GetStyle().FramePadding.x + ImGui::CalcTextSize(_u8L("Select").c_str()).x;
+        const int select_btn_length = 4.f * ImGui::GetStyle().FramePadding.x + ImGui::CalcTextSize(_u8L("Select").c_str()).x;
+        m_imgui->push_bold_font();
+        const int button_x =  ImGui::GetStyle().WindowPadding.x + ImGui::GetStyle().ItemSpacing.x + std::max(ImGui::CalcTextSize(_u8L("Subtract from").c_str()).x, ImGui::CalcTextSize(_u8L("Subtract with").c_str()).x);
+        m_imgui->pop_bold_font();
         auto      list_header       = [&](const std::string &caption, bool is_b, const char *id) {
             ImGui::AlignTextToFramePadding();
-            m_imgui->text(caption);
-            ImGui::SameLine();
+            m_imgui->bold_text(caption);
+            ImGui::SameLine(button_x);
             if (selectable(_u8L("Select") + id, m_picking_b == is_b, ImVec2(select_btn_length, 0)))
                 m_picking_b = is_b;
         };
@@ -955,30 +931,45 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
         lists_changed |= render_list(m_list_a, "list_a");
         list_header(_u8L("Subtract with"), true, "##select_b");
         lists_changed |= render_list(m_list_b, "list_b");
-        m_imgui->bbl_checkbox(_L("Delete input"), m_diff_delete_input);
     } else {
-        m_imgui->text(objects ? _u8L("Objects") : _u8L("Parts"));
+        m_imgui->bold_text(objects ? _u8L("Objects") : _u8L("Parts"));
         lists_changed |= render_list(m_list_a, "list_a");
         if (!m_list_a.empty())
             m_imgui->text_wrapped(objects ? _u8L("The result replaces the first object and takes its settings.") :
                                             _u8L("The result replaces the first part and takes its settings."),
                                   wrap_width);
-        if (m_operation_mode == MeshBooleanOperation::Intersection)
-            m_imgui->bbl_checkbox(_L("Delete input"), m_inter_delete_input);
     }
     if (lists_changed) {
         m_warning = MeshBooleanWarning::None;
         m_parent.set_as_dirty();
     }
 
-    wxString label;
-    switch (m_operation_mode) {
-    case MeshBooleanOperation::Union: label = _L("Union"); break;
-    case MeshBooleanOperation::Difference: label = _L("Difference"); break;
-    case MeshBooleanOperation::Intersection: label = _L("Intersection"); break;
+    // Only show selection tip when lists are empty
+    if (m_list_a.empty() && m_list_b.empty())
+        m_imgui->text_wrapped(objects ? _u8L("Click objects in the 3D view to add or remove them.") :
+                                        _u8L("Click parts in the 3D view to add or remove them."),
+                              wrap_width);
+
+    // ORCA match look of bottom bar with other gizmos
+    ImGui::Separator();
+
+    if (uses_two_lists() || m_operation_mode == MeshBooleanOperation::Intersection){
+        m_imgui->bbl_checkbox(_L("Delete input"), uses_two_lists() ? m_diff_delete_input : m_inter_delete_input);
+        ImGui::SameLine();
     }
-    if (operate_button(label + "##btn", can_execute()))
+
+    GLGizmoUtils::begin_right_aligned_buttons({_L("Apply"), _L("Done")});
+    m_imgui->disabled_begin(!can_execute());
+    GLGizmoUtils::push_orca_button_style();
+    if (m_imgui->button(_L("Apply") + "##btn"))
         execute();
+    GLGizmoUtils::pop_orca_button_style();
+    m_imgui->disabled_end();
+
+    ImGui::SameLine();
+    if (m_imgui->button(_L("Done"))) {
+        m_parent.reset_all_gizmos();
+    }
 
     if (m_warning != MeshBooleanWarning::None) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_width);

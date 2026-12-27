@@ -77,12 +77,6 @@ enum class NotificationType
 	Mouse3dDisconnected,
 //	Mouse3dConnected,
 //	NewPresetsAviable,
-	// Notification on the start of PrusaSlicer, when a new PrusaSlicer version is published.
-	// Contains a hyperlink to open a web browser pointing to the PrusaSlicer download location.
-	NewAppAvailable,
-	// Like NewAppAvailable but with text and link for alpha / bet release
-	NewAlphaAvailable,
-	NewBetaAvailable,
 	// Notification on the start of PrusaSlicer, when updates of system profiles are detected.
 	// Contains a hyperlink to execute installation of the new system profiles.
 	PresetUpdateAvailable,
@@ -203,6 +197,12 @@ enum class NotificationType
     // One aggregate notice that installed OrcaCloud plugins have updates. "More" opens the
     // Plugins dialog, where the updates can be installed.
     OrcaCloudPluginUpdateAvailable,
+    // A verified application update is in the cache. Persistent, with an "Install update"
+    // action that opens the update dialog. Not registered in basic_notifications: it is
+    // pushed with the explicit level, text, hypertext and callback overload.
+    AppUpdateReady,
+    // The lanes of a multi-toolhead printer could be loaded so that the sliced plate flushes less.
+    LaneLayoutAdvice,
     NotificationTypeCount
 
 };
@@ -328,6 +328,8 @@ public:
 	// fps is the measured frame rate, shown in the text.
 	// mode: the drag mode the notification offers, "shell" or "solid"
 	void push_preview_slow_render_notification(int fps, const std::string& mode);
+	// Stays until the user closes it or close_notification_of_type(NotificationType::LaneLayoutAdvice).
+	void push_lane_layout_advice_notification(const std::string& text);
 	void push_orca_sync_conflict_notification(const std::string& text,
 		int conflict_code,
 		std::function<bool(wxEvtHandler*)> pull_callback,
@@ -431,9 +433,6 @@ public:
 
 	//BBS--EmptyLayer
 	void bbl_show_slice_emptylayer_notification(const std::string &text, bool bOverride = true);
-
-	//BBS--App has NewVersion
-	void bbl_show_app_newversion_notification();
 
 	//BBS--model need support on
 	void bbl_show_need_support_on_notification();
@@ -1207,12 +1206,6 @@ private:
         NotificationData{NotificationType::UndoDesktopIntegrationFail, NotificationLevel::WarningNotificationLevel, 10,
 		_u8L("Undo integration failed.") },
         NotificationData{NotificationType::ExportOngoing, NotificationLevel::RegularNotificationLevel, 0, _u8L("Exporting")},
-        NotificationData{NotificationType::NewAppAvailable, NotificationLevel::ImportantNotificationLevel, 20, _u8L("An update is available!"), _u8L("Go to download page"),
-                         [](wxEvtHandler *evnthndlr) {
-				//BBS set feishu release page by default
-				wxGetApp().open_browser_with_warning_dialog("https://www.thingiverse.com/"); return true;
-			 }},
-			//{NotificationType::NewAppAvailable, NotificationLevel::ImportantNotificationLevel, 20,  _u8L("New vesion of PrusaSlicer is available.",  _u8L("Download page.") },
 			//{NotificationType::LoadingFailed, NotificationLevel::RegularNotificationLevel, 20,  _u8L("Loading of model has Failed") },
 			//{NotificationType::DeviceEjected, NotificationLevel::RegularNotificationLevel, 10,  _u8L("Removable device has been safely ejected")} // if we want changeble text (like here name of device), we need to do it as CustomNotification
 	};

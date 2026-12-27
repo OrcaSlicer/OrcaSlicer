@@ -17,6 +17,7 @@ namespace {
 
 std::vector<int>&           held_keys() { static std::vector<int> keys; return keys; }
 std::optional<wxMouseState>& held_mouse() { static std::optional<wxMouseState> mouse; return mouse; }
+bool&                       view_only() { static bool on = false; return on; }
 std::function<bool(wxMenu&, wxWindow&)>& menu_capture() { static std::function<bool(wxMenu&, wxWindow&)> capture; return capture; }
 std::vector<std::pair<wxMenu*, wxWindow*>>& menus_shown() { static std::vector<std::pair<wxMenu*, wxWindow*>> menus; return menus; }
 
@@ -61,10 +62,13 @@ void release_mouse() { held_mouse().reset(); }
 
 bool is_mouse_held() { return held_mouse().has_value(); }
 
+bool set_view_only(bool on) { return std::exchange(view_only(), on); }
+
 void clear()
 {
     held_keys().clear();
     held_mouse().reset();
+    view_only() = false;
 }
 
 void set_menu_capture(std::function<bool(wxMenu& menu, wxWindow& owner)> capture) { menu_capture() = std::move(capture); }
@@ -100,5 +104,9 @@ wxMouseState get_mouse_state()
         return *mouse;
     return wxGetMouseState();
 }
+
+bool get_widget_key_state(wxKeyCode key) { return view_only() ? wxGetKeyState(key) : get_key_state(key); }
+
+wxMouseState get_widget_mouse_state() { return view_only() ? wxGetMouseState() : get_mouse_state(); }
 
 }} // namespace Slic3r::GUI
