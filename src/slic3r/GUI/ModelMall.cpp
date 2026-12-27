@@ -36,7 +36,11 @@ namespace Slic3r::GUI { class Plater; }
 namespace Slic3r {
 namespace GUI {
     ModelMallDialog::ModelMallDialog(Plater* plater /*= nullptr*/, const std::string& provider)
-        : DPIFrame(nullptr, wxID_ANY, _L("3D Models"), wxDefaultPosition, wxDefaultSize, wxCLOSE_BOX|wxDEFAULT_DIALOG_STYLE|wxMAXIMIZE_BOX|wxMINIMIZE_BOX|wxRESIZE_BORDER)
+        : DPIFrame(nullptr, wxID_ANY,
+                   provider == Slic3r::SNAPMAKER_CLOUD_PROVIDER ? _L("Snapmaker Space")
+                       : provider == Slic3r::BBL_CLOUD_PROVIDER ? _L("MakerWorld")
+                                                                : _L("3D Models"),
+                   wxDefaultPosition, wxDefaultSize, wxCLOSE_BOX|wxDEFAULT_DIALOG_STYLE|wxMAXIMIZE_BOX|wxMINIMIZE_BOX|wxRESIZE_BORDER)
         , m_provider(provider)
     {
         SetSize(MODEL_MALL_PAGE_SIZE);
