@@ -5783,54 +5783,63 @@ void PrintConfigDef::init_fff_params()
     def = this->add("fibreseek_fiber_tool", coInt);
     def->label = L("FibreSeek fiber tool index");
     def->tooltip = L("Extruder index of the continuous-fiber (CFC) toolhead. Its extrusion moves are emitted with U/V instead of E.");
-    def->mode = comAdvanced;
+    def->category = L("FibreSeek Fiber Injection");
+    def->mode = comSimple;
     def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("fibreseek_fiber_per_mm", coFloat);
     def->label = L("FibreSeek fiber feed per mm");
     def->tooltip = L("Millimeters of fiber fed per millimeter of toolpath (U per path length).");
-    def->mode = comAdvanced;
+    def->category = L("FibreSeek Fiber Injection");
+    def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(1.0));
 
     def = this->add("fibreseek_matrix_ratio", coFloat);
     def->label = L("FibreSeek matrix ratio (P)");
     def->tooltip = L("Matrix feed per fiber feed (the P word on fiber moves). V = U * P.");
-    def->mode = comAdvanced;
+    def->category = L("FibreSeek Fiber Injection");
+    def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(0.034));
 
     def = this->add("fibreseek_tail_length", coFloat);
     def->label = L("FibreSeek cut tail length");
     def->tooltip = L("Length reported by the CUT DISTANCE comment after the cutter fires.");
+    def->category = L("FibreSeek Fiber Injection");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(54.8));
 
     def = this->add("fibreseek_restart_feed", coFloat);
     def->label = L("FibreSeek restart feed");
     def->tooltip = L("Fiber length (U) fed at the start of every fiber segment to push the tail through.");
+    def->category = L("FibreSeek Fiber Injection");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(55.0));
 
     def = this->add("fibreseek_retract_length", coFloat);
     def->label = L("FibreSeek retract (V)");
     def->tooltip = L("Matrix-axis retract emitted at the end of a fiber segment.");
+    def->category = L("FibreSeek Fiber Injection");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.0));
 
     def = this->add("fibreseek_toolchange_retract_length", coFloat);
     def->label = L("FibreSeek tool-change retract (V)");
     def->tooltip = L("Matrix-axis retract emitted when switching away from the fiber tool.");
+    def->category = L("FibreSeek Fiber Injection");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(4.0));
 
     def = this->add("fibreseek_matrix_prime", coFloat);
     def->label = L("FibreSeek matrix prime (V)");
     def->tooltip = L("Matrix feed emitted at the start of a fiber segment before the first deposit move.");
+    def->category = L("FibreSeek Fiber Injection");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(4.0));
 
     def = this->add("fibreseek_part_fan_port", coInt);
     def->label = L("FibreSeek part fan port");
     def->tooltip = L("P value for the part-cooling fan in M106 P<n> S<speed> commands.");
+    def->category = L("FibreSeek Fiber Injection");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(1));
 

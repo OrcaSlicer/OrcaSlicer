@@ -7315,6 +7315,16 @@ void TabPrinter::toggle_options()
     //if (m_active_page->title() == "Custom G-code") {
     //    toggle_option("change_filament_gcode", have_multiple_extruders);
     //}
+    // FibreSeek fiber-injection knobs live on their own category page. Hide them
+    // unless the edited config actually speaks the FibreSeek dialect, mirroring
+    // the BBL gating below.
+    if (m_active_page->title() == L("FibreSeek Fiber Injection")) {
+        bool is_fibreseek_flavor =
+            m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value == GCodeFlavor::gcfFibreSeek;
+        for (auto el : {"fibreseek_fiber_tool", "fibreseek_fiber_per_mm", "fibreseek_matrix_ratio"})
+            toggle_line(el, is_fibreseek_flavor, -1, _L("This setting requires a FibreSeek printer."));
+    }
+
     if (m_active_page->title() == L("Basic information")) {
         const auto &printer_cfg = m_preset_bundle->printers.get_edited_preset().config;
 

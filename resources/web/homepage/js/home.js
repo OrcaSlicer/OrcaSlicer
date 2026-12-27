@@ -141,6 +141,12 @@ function HandleStudio( pVal )
       $("#SnapmakerSpaceBtn").hide();
     }
 
+    if (providers.indexOf("fibreseek") >= 0) {
+      $("#FibreSeekMachineBtn").show();
+    } else {
+      $("#FibreSeekMachineBtn").hide();
+    }
+
     if (providers.indexOf("orca") >= 0) {
       $("#LeftBoard").show();
     } else {
