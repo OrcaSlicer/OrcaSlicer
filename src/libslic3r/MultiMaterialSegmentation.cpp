@@ -19,6 +19,7 @@
 #include "Utils.hpp"
 #include "PrintConfig.hpp"
 #include "TriangleMeshSlicer.hpp"
+#include "TriangleSelector.hpp"
 #include "Surface.hpp"
 #include "libslic3r.h"
 
@@ -1202,13 +1203,18 @@ static void cut_segmented_layers(const std::vector<ExPolygons>        &input_exp
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             throw_on_cancel_callback();
             const float  region_cut_width       = ((layer_idx % 2 == 0) && (interlocking_depth != 0.f)) ? interlocking_depth : cut_width;
-            const size_t num_extruders_plus_one = segmented_regions[layer_idx].size();
             if (region_cut_width > 0.f) {
-                std::vector<ExPolygons> segmented_regions_cuts(num_extruders_plus_one); // Indexed by extruder_id
-                for (size_t extruder_idx = 0; extruder_idx < num_extruders_plus_one; ++extruder_idx)
-                    if (const ExPolygons &ex_polygons = segmented_regions[layer_idx][extruder_idx]; !ex_polygons.empty())
-                        segmented_regions_cuts[extruder_idx] = diff_ex(ex_polygons, offset_ex(input_expolygons[layer_idx], -region_cut_width));
-                segmented_regions[layer_idx] = std::move(segmented_regions_cuts);
+                // All colors on this layer are cut against the same inset.
+                ExPolygons inset;
+                bool       have_inset = false;
+                for (ExPolygons &region : segmented_regions[layer_idx])
+                    if (!region.empty()) {
+                        if (!have_inset) {
+                            inset = offset_ex(input_expolygons[layer_idx], -region_cut_width);
+                            have_inset = true;
+                        }
+                        region = diff_ex(region, inset);
+                    }
             }
         }
     }); // end of parallel_for
@@ -1276,8 +1282,11 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
         for (const ModelVolume *mv : print_object.model_object()->volumes)
             if (mv->is_model_part()) {
                 const Transform3d volume_trafo = object_trafo * mv->get_matrix();
+                TriangleSelector selector(mv->mesh());
+                selector.deserialize(extract_facets_info(*mv).facets_annotation.get_data(), false);
                 for (size_t extruder_idx = 0; extruder_idx < num_facets_states; ++extruder_idx) {
-                    const indexed_triangle_set painted = extract_facets_info(*mv).facets_annotation.get_facets_strict(*mv, EnforcerBlockerType(extruder_idx));
+                    throw_on_cancel_callback();
+                    const indexed_triangle_set painted = selector.get_facets_strict(EnforcerBlockerType(extruder_idx));
 #ifdef MM_SEGMENTATION_DEBUG_TOP_BOTTOM
                     {
                         static int iRun = 0;
@@ -2245,11 +2254,13 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
     // The layers were sliced in this frame (belt rotation, remap and Z lift included), and it already centers the object.
     const Transform3d object_trafo = print_object.trafo_sliced();
     for (const ModelVolume *mv : painted_volumes) {
-        const ModelVolumeFacetsInfo facets_info = extract_facets_info(*mv);
-        tbb::parallel_for(tbb::blocked_range<size_t>(1, num_facets_states), [&mv, &object_trafo, &facets_info, &layers, &edge_grids, &painted_lines, &painted_lines_mutex, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+        // Each worker reads the same selection and builds its own triangle set.
+        TriangleSelector selector(mv->mesh());
+        selector.deserialize(extract_facets_info(*mv).facets_annotation.get_data(), false);
+        tbb::parallel_for(tbb::blocked_range<size_t>(1, num_facets_states), [&mv, &object_trafo, &selector, &layers, &edge_grids, &painted_lines, &painted_lines_mutex, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
             for (size_t extruder_idx = range.begin(); extruder_idx < range.end(); ++extruder_idx) {
                 throw_on_cancel_callback();
-                const indexed_triangle_set custom_facets = facets_info.facets_annotation.get_facets(*mv, EnforcerBlockerType(extruder_idx));
+                const indexed_triangle_set custom_facets = selector.get_facets(EnforcerBlockerType(extruder_idx));
                 if (custom_facets.indices.empty())
                     continue;
 
