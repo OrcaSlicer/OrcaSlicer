@@ -886,6 +886,16 @@ void WebViewPanel::ShowNetpluginTip()
     RunScript(strJS);
 }
 
+void WebViewPanel::SendSnapmakerSpaceUrl(const wxString& url)
+{
+    json j;
+    j["command"] = "snapmaker_space_url";
+    json data;
+    data["url"] = into_u8(url);
+    j["data"]   = data;
+    RunScript(wxString::Format("window.postMessage(%s)", j.dump()));
+}
+
 void WebViewPanel::SendCloudProvidersInfo()
 {
     auto* app_config = wxGetApp().app_config;

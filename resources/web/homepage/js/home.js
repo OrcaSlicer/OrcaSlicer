@@ -148,6 +148,17 @@ function HandleStudio( pVal )
     } else {
       $("#LeftBoard").hide();
     }
+
+  } else if (strCmd == "snapmaker_space_url") {
+    var url = (pVal["data"] && pVal["data"]["url"]) || "";
+    if (url !== "") {
+      // Inline embed: load the gateway's flutter home page into the content board.
+      $("#SnapmakerSpaceFrame").attr("src", url);
+      GotoMenu("snapmaker_space");
+    } else {
+      // Gateway not up: fall back to the pop-out browser window.
+      SendSimpleCommand("homepage_snapmaker_space");
+    }
   } else if (strCmd == "network_plugin_installtip") {
     // Bambu Cloud is unreachable without the network plugin, so its row only carries the tip.
     let bMissing = pVal["show"] * 1 == 1;
@@ -446,8 +457,13 @@ function SendSimpleCommand(command) {
 function SendMsg_GetOrcaLoginInfo() { SendSimpleCommand("get_orca_login_info"); }
 
 // Integration branch: vendor model library entries in the nav column.
-function OpenSnapmakerSpace() { SendSimpleCommand("homepage_snapmaker_space"); }
+function OpenSnapmakerSpace() { SendSimpleCommand("get_snapmaker_space_url"); }
 function OpenMakerWorld()     { SendSimpleCommand("homepage_makerworld"); }
+
+function CloseSnapmakerEmbed() {
+  $("#SnapmakerSpaceFrame").attr("src", "");
+  GotoMenu("recent");
+}
 
 
 function SendMsg_GetRecentFile()

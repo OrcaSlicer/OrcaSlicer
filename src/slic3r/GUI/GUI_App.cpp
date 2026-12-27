@@ -5928,6 +5928,16 @@ std::string GUI_App::handle_web_request(std::string cmd)
             else if (command_str.compare("homepage_makerworld") == 0) {
                 CallAfter([this] { show_model_mall_browser(BBL_CLOUD_PROVIDER); });
             }
+            else if (command_str.compare("get_snapmaker_space_url") == 0) {
+                // Integration branch: answer the homepage's inline Snapmaker Space request.
+                const wxString url = gateway_web_url("home_page");
+                CallAfter([this, url] {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->SendSnapmakerSpaceUrl(url);
+                    else
+                        BOOST_LOG_TRIVIAL(warning) << "[cloud] snapmaker space url requested but no webview panel built";
+                });
+            }
             else if (command_str.compare("begin_network_plugin_download") == 0) {
                 CallAfter([] { wxGetApp().ShowDownNetPluginDlg(); });
             }
