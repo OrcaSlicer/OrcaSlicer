@@ -4227,7 +4227,7 @@ TEST_CASE("thread on a bore takes the nearest standard and the whole bore, as th
     CHECK(tapped > 600.0);   // the bench case's bounds
     CHECK(tapped < 614.0);
 
-    SECTION("the same thread placed on the XY plane")
+    // The same thread placed on the XY plane.
     {
         CadDocument plane_doc;
         add_standoff(plane_doc);
@@ -4238,7 +4238,7 @@ TEST_CASE("thread on a bore takes the nearest standard and the whole bore, as th
         REQUIRE(plane_doc.recompute());
         CHECK_THAT(body_volume(plane_doc, 0), WithinAbs(tapped, 1.0));
     }
-    SECTION("a designation and a pitch replace what was inferred")
+    // A designation and a pitch replace what was inferred.
     {
         json r3;
         GUI::Mcp::cad_thread(doc, {{"face", cylinder_face(doc)}, {"designation", "M6"}}, r3);

@@ -9506,11 +9506,10 @@ private:
 
     ~_BBS_Backup_Manager() {
 #ifdef _WIN32
-        // Runs at DLL unload, after ExitProcess killed the worker, which may have died holding m_mutex.
-        if (!m_mutex.try_lock()) {
-            m_thread.detach();
-            return;
-        }
+        // In a DLL this runs after ExitProcess has killed the worker, possibly while it held m_mutex.
+        while (!m_mutex.try_lock())
+            if (m_thread.timed_join(boost::posix_time::milliseconds(1)))
+                return;
         m_mutex.unlock();
 #endif
         push_task({Exit});
