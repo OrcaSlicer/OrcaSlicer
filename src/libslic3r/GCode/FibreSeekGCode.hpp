@@ -43,6 +43,25 @@ struct FibreSeekOptions
     // Upper bound for fiber deposition feed rate (mm/min). Fiber feeds are slow
     // (F300 to F900 in the reference files); faster toolpath speeds are clamped.
     double max_fiber_feedrate = 900.0;
+
+    // Per-layer overrides of the knobs above, keyed by 1-based layer index.
+    // Populated from PrintObjectRegions::LayerRangeRegions.config (the resolved
+    // per-range DynamicPrintConfig that Setting Overrides produce); absent keys
+    // fall back to the global values so a missing entry never breaks slicing.
+    struct LayerKnobs {
+        double matrix_ratio   = 0.0;   // 0 = use global
+        double fiber_per_mm   = 0.0;   // 0 = use global
+        int    part_fan_port  = -1;    // -1 = use global
+    };
+    std::unordered_map<int, LayerKnobs> layer_knobs;
+
+    const LayerKnobs& knobs_for_layer(int layer_index) const {
+        static const LayerKnobs kGlobal{};
+        auto it = layer_knobs.find(layer_index);
+        if (it == layer_knobs.end())
+            return kGlobal;
+        return it->second;
+    }
 };
 
 // Rewrite standard Klipper-flavored OrcaSlicer G-code into the dialect emitted

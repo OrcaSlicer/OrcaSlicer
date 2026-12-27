@@ -421,7 +421,9 @@ private:
             return;
         }
         if (cmd.letter == 'M' && cmd.number == 107) {
-            emit_line("M106 P" + std::to_string(m_opt.part_fan_port) + " S0");
+            const auto& knobs = m_opt.knobs_for_layer(m_layer_index);
+            const int port = knobs.part_fan_port >= 0 ? knobs.part_fan_port : m_opt.part_fan_port;
+            emit_line("M106 P" + std::to_string(port) + " S0");
             return;
         }
         if (cmd.letter == 'T') {
@@ -447,7 +449,9 @@ private:
         }
         const GWord *s = find_word(cmd, 'S');
         const double speed = s != nullptr ? s->value : 0.0;
-        std::string out = "M106 P" + std::to_string(m_opt.part_fan_port) + " S" + format_number(speed, 0);
+        const auto& knobs = m_opt.knobs_for_layer(m_layer_index);
+        const int port = knobs.part_fan_port >= 0 ? knobs.part_fan_port : m_opt.part_fan_port;
+        std::string out = "M106 P" + std::to_string(port) + " S" + format_number(speed, 0);
         if (! comment.empty())
             out += " " + comment;
         emit_line(out);
@@ -557,14 +561,17 @@ private:
             }
             if (m_seg_moves.empty())
                 ensure_section_open();
-            const double u = dist * m_opt.fiber_per_mm;
-            const double v = u * m_opt.matrix_ratio;
+            const auto& knobs = m_opt.knobs_for_layer(m_layer_index);
+            const double ratio       = knobs.matrix_ratio > 0 ? knobs.matrix_ratio : m_opt.matrix_ratio;
+            const double feed_per_mm = knobs.fiber_per_mm   > 0 ? knobs.fiber_per_mm   : m_opt.fiber_per_mm;
+            const double u = dist * feed_per_mm;
+            const double v = u * ratio;
             m_seg_total_u += u;
             std::string move = "G1 X" + format_number(x, 3) + " Y" + format_number(y, 3);
             if (zw != nullptr)
                 move += " Z" + format_number(z, 3);
             move += " V" + format_number(v, 5) + " U" + format_number(u, 5) +
-                    " P" + format_number(m_opt.matrix_ratio, 5);
+                    " P" + format_number(ratio, 5);
             const double feed = m_last_f > 0.0 ? std::min(m_last_f, m_opt.max_fiber_feedrate) : 0.0;
             if (feed > 0.0)
                 move += " F" + format_number(feed, 3);
