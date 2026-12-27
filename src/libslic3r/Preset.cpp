@@ -1112,7 +1112,7 @@ DynamicPrintConfig Preset::load_external_config(Type type, const DynamicPrintCon
     auto        cfg_keys = cfg.keys();
     cfg_keys.erase(std::remove_if(cfg_keys.begin(), cfg_keys.end(),
                               [](std::string &val) {
-                                return val == "print_host" || val == "print_host_webui" || val == "printhost_apikey" ||
+                                return val == "printer_agent" || val == "print_host" || val == "print_host_webui" || val == "printhost_apikey" ||
                                        val == "printhost_cafile" || val == "printhost_user" || val == "printhost_password" || val == "printhost_port";
                               }),
                cfg_keys.end());
@@ -3137,7 +3137,7 @@ static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const D
     // when comparing profiles for equality. Ignore them.
     for (const char *key : { "compatible_prints", "compatible_prints_condition",
                              "compatible_printers", "compatible_printers_condition", "inherits",
-                             "print_settings_id", "filament_settings_id", "sla_print_settings_id", "sla_material_settings_id", "printer_settings_id",
+                             "print_settings_id", "filament_settings_id", "sla_print_settings_id", "sla_material_settings_id", "printer_settings_id", "printer_agent",
                              "printer_model", "printer_variant", "default_print_profile", "default_filament_profile", "default_sla_print_profile", "default_sla_material_profile"
                              })
         diff.erase(std::remove(diff.begin(), diff.end(), key), diff.end());
