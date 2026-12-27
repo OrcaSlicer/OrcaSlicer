@@ -2,6 +2,7 @@
 #define slic3r_ModelMall_hpp_
 
 #include "I18N.hpp"
+#include "slic3r/Utils/CloudProvider.hpp"
 
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/event.h>
@@ -50,10 +51,15 @@ namespace Slic3r { namespace GUI {
     class ModelMallDialog : public DPIFrame
     {
     public:
-        ModelMallDialog(Plater* plater = nullptr);
+        // provider selects the initial page and link interception behavior:
+        //   BBL_CLOUD_PROVIDER     -> makerworld.com browse with model-link download interception
+        //   SNAPMAKER_CLOUD_PROVIDER -> gateway home_page (Snapmaker Space online models)
+        //   ORCA_CLOUD_PROVIDER    -> legacy blank browser (no cloud mall implemented)
+        ModelMallDialog(Plater* plater = nullptr, const std::string& provider = Slic3r::ORCA_CLOUD_PROVIDER);
         ~ModelMallDialog();
 
         void OnScriptMessage(wxWebViewEvent& evt);
+        void on_navigating(wxWebViewEvent& evt);
         void on_dpi_changed(const wxRect& suggested_rect) override;
         void on_show(wxShowEvent& event);
         void on_back(wxMouseEvent& evt);
@@ -67,6 +73,7 @@ namespace Slic3r { namespace GUI {
         wxPanel* m_web_control_panel{nullptr};
         wxWebView* m_browser{nullptr};
         wxString m_url;
+        std::string m_provider{Slic3r::ORCA_CLOUD_PROVIDER};
     };
 
 }} // namespace Slic3r::GUI

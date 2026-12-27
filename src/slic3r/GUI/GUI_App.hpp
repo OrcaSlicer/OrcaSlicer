@@ -103,6 +103,7 @@ class ShortcutRegistry;
 enum class ShortcutContext : uint8_t;
 enum class PreferencesTab;
 class MainFrame;
+class ModelMallDialog;
 class Sidebar;
 class ObjectSettings;
 class ObjectList;
@@ -471,6 +472,11 @@ public:
     // (resources/snapmaker_control_linux_x64) serves device pages over HTTP;
     // these expose its lifecycle and page URLs to the rest of the app.
     bool            start_gateway_service(bool restart = false);
+    // Scan printer presets and auto-enable the cloud provider matching each vendor brand found.
+    void            sync_cloud_providers_from_presets();
+    // Open the provider-aware model mall browser (revived ModelMallDialog).
+    void            show_model_mall_browser(const std::string& provider);
+    ModelMallDialog* m_model_mall_dialog { nullptr };
     void            stop_gateway_service();
     wxString        gateway_web_url(const wxString& page_key) const;
     void            apply_gateway_account(const Gateway::AccountSnapshot& snapshot);

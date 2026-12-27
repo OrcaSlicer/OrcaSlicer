@@ -1,5 +1,11 @@
 #include "ModelMall.hpp"
 #include "GUI_App.hpp"
+#include "slic3r/Utils/CloudProvider.hpp"
+#include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/DownloaderFileGet.hpp"
+
+#include <boost/regex.hpp>
+#include <string>
 
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/intl.h>
@@ -29,8 +35,9 @@ namespace Slic3r::GUI { class Plater; }
 
 namespace Slic3r {
 namespace GUI {
-    ModelMallDialog::ModelMallDialog(Plater* plater /*= nullptr*/)
-        :DPIFrame(nullptr, wxID_ANY, _L("3D Models"), wxDefaultPosition, wxDefaultSize, wxCLOSE_BOX|wxDEFAULT_DIALOG_STYLE|wxMAXIMIZE_BOX|wxMINIMIZE_BOX|wxRESIZE_BORDER)
+    ModelMallDialog::ModelMallDialog(Plater* plater /*= nullptr*/, const std::string& provider)
+        : DPIFrame(nullptr, wxID_ANY, _L("3D Models"), wxDefaultPosition, wxDefaultSize, wxCLOSE_BOX|wxDEFAULT_DIALOG_STYLE|wxMAXIMIZE_BOX|wxMINIMIZE_BOX|wxRESIZE_BORDER)
+        , m_provider(provider)
     {
         SetSize(MODEL_MALL_PAGE_SIZE);
         SetMinSize(wxSize(MODEL_MALL_PAGE_SIZE.x / 4, MODEL_MALL_PAGE_SIZE.y / 4));
@@ -115,6 +122,12 @@ namespace GUI {
         m_browser->SetMinSize(MODEL_MALL_PAGE_WEB_SIZE);
         m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &ModelMallDialog::OnScriptMessage, this, m_browser->GetId());
 
+        if (m_provider == Slic3r::BBL_CLOUD_PROVIDER) {
+            // MakerWorld model links are intercepted here and routed into Plater's import
+            // pipeline (the same path Downloader uses for makerworld URLs opened externally).
+            m_browser->Bind(wxEVT_WEBVIEW_NAVIGATING, &ModelMallDialog::on_navigating, this, m_browser->GetId());
+        }
+
         m_sizer_main->Add(m_web_control_panel, 0, wxEXPAND, 0);
         m_sizer_main->Add(m_browser, 1, wxEXPAND, 0);
         SetSizer(m_sizer_main);
@@ -127,6 +140,14 @@ namespace GUI {
         Bind(wxEVT_CLOSE_WINDOW, [this](auto& e) {
             this->Hide();
         });
+
+        // Provider-aware initial page.
+        if (m_provider == Slic3r::SNAPMAKER_CLOUD_PROVIDER) {
+            wxString url = wxGetApp().gateway_web_url("home_page");
+            go_to_url(url.empty() ? wxString(_T("https://space.snapmaker.com/")) : url);
+        } else if (m_provider == Slic3r::BBL_CLOUD_PROVIDER) {
+            go_to_mall(wxString(_T("https://makerworld.com/en/")));
+        }
     }
 
 
@@ -150,6 +171,24 @@ namespace GUI {
         catch (std::exception&) {
             // wxMessageBox(e.what(), "json Exception", MB_OK);
         }
+    }
+
+    void ModelMallDialog::on_navigating(wxWebViewEvent& evt)
+    {
+        const std::string url_s = evt.GetURL().utf8_string();
+        if (Slic3r::is_makerworld_link(url_s)) {
+            // Mirror Downloader::start_download's handling of makerworld URLs: strip the host,
+            // escape the remainder, hand it to Plater's model-import pipeline.
+            static boost::regex re("(http|https)://makerworld\\.com");
+            boost::smatch results;
+            if (boost::regex_search(url_s, results, re)) {
+                evt.Veto();
+                const std::string escaped_url = FileGet::escape_url(results.suffix().str());
+                wxGetApp().plater()->request_model_download(wxString::FromUTF8(escaped_url));
+                return;
+            }
+        }
+        evt.Skip();
     }
 
     void ModelMallDialog::on_dpi_changed(const wxRect& suggested_rect)

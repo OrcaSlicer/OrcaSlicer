@@ -3583,6 +3583,10 @@ bool GUI_App::on_init_inner()
     // supplied as argument to --datadir; in that case we should still run the wizard
     preset_bundle->setup_directories();
 
+    // Auto-enable cloud providers matching vendor brands found in printer presets,
+    // so Snapmaker Space and MakerWorld browsing are available without manual setup.
+    sync_cloud_providers_from_presets();
+
     // The folder the user copies environment maps to, read by Ops::env_map_files(). The app runs without it.
     boost::system::error_code env_maps_ec;
     boost::filesystem::create_directory(boost::filesystem::path(data_dir()) / "env_maps", env_maps_ec);
@@ -3720,6 +3724,7 @@ bool GUI_App::on_init_inner()
     preset_bundle->backup_user_folder();
 
     Bind(EVT_UPDATE_MACHINE_LIST, &GUI_App::on_update_machine_list, this);
+    Bind(EVT_UPDATE_PRESET_BUNDLE, [this](wxCommandEvent&) { sync_cloud_providers_from_presets(); });
     Bind(EVT_USER_LOGIN, &GUI_App::on_user_login, this);
     Bind(EVT_USER_LOGIN_HANDLE, &GUI_App::on_user_login_handle, this);
     Bind(EVT_CHECK_PRIVACY_VER, &GUI_App::on_check_privacy_update, this);
@@ -11543,6 +11548,66 @@ Vec3d build_plate_tilt_up_direction()
 // Spawns/manages the external snapmaker_control CLI, mirrors its device and
 // account state into the app, and exposes its page URLs to the rest of the UI.
 // ---------------------------------------------------------------------------
+
+void GUI_App::sync_cloud_providers_from_presets()
+{
+    if (!app_config || !preset_bundle) {
+        BOOST_LOG_TRIVIAL(warning) << "[cloud] sync skipped: app_config=" << (app_config != nullptr) << " preset_bundle=" << (preset_bundle != nullptr);
+        return;
+    }
+
+    bool snapmaker_seen = false;
+    bool bbl_seen       = false;
+
+    // The saved machine selection reflects what the user actually has set up,
+    // even before any preset dialog is opened or edited.
+    const std::string saved_machine = app_config->get("presets", PRESET_PRINTER_NAME);
+    if (boost::icontains(saved_machine, "snapmaker"))
+        snapmaker_seen = true;
+    if (boost::icontains(saved_machine, "bambu"))
+        bbl_seen = true;
+
+    // The currently edited printer may be a SYSTEM profile (e.g. "Snapmaker U1"),
+    // which get_presets() does not enumerate; use the vendor-table detection instead.
+    switch (preset_bundle->get_current_vendor_type()) {
+        case VendorType::Marlin_Snapmaker: snapmaker_seen = true; break;
+        case VendorType::Marlin_BBL:       bbl_seen       = true; break;
+        default: break;
+    }
+
+    int  total          = 0;
+    std::string sample;
+    for (const Preset& preset : preset_bundle->printers.get_presets()) {
+        ++total;
+        const DynamicPrintConfig& cfg = preset.config;
+        const std::string model = cfg.opt_string("printer_model");
+        const std::string agent = cfg.opt_string("printer_agent");
+        if (sample.empty()) sample = model;
+        if (boost::icontains(model, "snapmaker"))
+            snapmaker_seen = true;
+        if (agent == BBL_PRINTER_AGENT_ID || boost::icontains(model, "bambu"))
+            bbl_seen = true;
+    }
+    BOOST_LOG_TRIVIAL(info) << "[cloud] scanned " << total << " user printer presets + saved machine '" << saved_machine << "' snapmaker=" << snapmaker_seen << " bbl=" << bbl_seen;
+
+    if (snapmaker_seen && !app_config->has_cloud_provider(SNAPMAKER_CLOUD_PROVIDER)) {
+        app_config->add_cloud_provider(SNAPMAKER_CLOUD_PROVIDER);
+        BOOST_LOG_TRIVIAL(info) << "[cloud] auto-enabled snapmaker cloud provider: a Snapmaker printer preset exists";
+    }
+    if (bbl_seen && !app_config->has_cloud_provider(BBL_CLOUD_PROVIDER)) {
+        app_config->add_cloud_provider(BBL_CLOUD_PROVIDER);
+        BOOST_LOG_TRIVIAL(info) << "[cloud] auto-enabled bambu cloud provider: a Bambu printer preset exists";
+    }
+    if (snapmaker_seen || bbl_seen)
+        app_config->save();
+}
+
+void GUI_App::show_model_mall_browser(const std::string& provider)
+{
+    delete m_model_mall_dialog;
+    m_model_mall_dialog = new ModelMallDialog(plater(), provider);
+    m_model_mall_dialog->Show();
+}
 
 bool GUI_App::start_gateway_service(bool restart)
 {
