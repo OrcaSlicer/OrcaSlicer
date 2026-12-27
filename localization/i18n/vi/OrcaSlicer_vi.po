@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: 2025-10-02 17:43+0700\n"
 "Last-Translator: \n"
 "Language-Team: hainguyen.ts13@gmail.com\n"
@@ -2386,6 +2386,11 @@ msgstr ""
 "Không thể cài đặt Microsoft WebView2 Runtime.\n"
 "Một số tính năng, bao gồm trình hướng dẫn thiết lập, có thể hiển thị trống cho đến khi nó được cài đặt.\n"
 "Vui lòng cài đặt thủ công từ %1% rồi khởi động lại Orca Slicer."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "Không thể tạo thư mục dữ liệu %1%: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -21882,8 +21887,8 @@ msgid "Infinite Y axis"
 msgstr "Trục Y vô hạn"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Bật trục Y vô hạn cho máy in băng chuyền. Khi bật, giới hạn thể tích in theo trục Y gần như được loại bỏ, cho phép in vật thể có chiều dài bất kỳ dọc theo hướng băng chuyền."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Cho phép các phần vượt quá cuối bàn in dọc theo hướng băng chuyền, nhờ đó chúng có thể dài hơn bàn in. Cạnh nơi bắt đầu in và chiều rộng bàn in vẫn được kiểm tra."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -39777,6 +39782,10 @@ msgid ""
 msgstr ""
 "Tránh cong vênh\n"
 "Bạn có biết rằng khi in vật liệu dễ cong vênh như ABS, tăng nhiệt độ bàn nóng một cách thích hợp có thể giảm xác suất cong vênh không?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Bật trục Y vô hạn cho máy in băng chuyền. Khi bật, giới hạn thể tích in theo trục Y gần như được loại bỏ, cho phép in vật thể có chiều dài bất kỳ dọc theo hướng băng chuyền."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

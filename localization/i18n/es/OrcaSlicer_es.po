@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Ian A. Bassi <>\n"
 "Language-Team: \n"
@@ -2224,6 +2224,11 @@ msgstr ""
 "No se pudo instalar Microsoft WebView2 Runtime.\n"
 "Algunas funciones, incluido el asistente de configuración, pueden aparecer en blanco hasta que se instale.\n"
 "Instálelo manualmente desde %1% y reinicie Orca Slicer."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "No se puede crear el directorio de datos %1%: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -20510,8 +20515,8 @@ msgid "Infinite Y axis"
 msgstr "Eje Y infinito"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Activa el eje Y infinito para impresoras de cinta. Si se activa, se elimina en la práctica el límite del volumen de impresión en el eje Y, lo que permite imprimir objetos de cualquier longitud en la dirección de la cinta."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Permite que las piezas sobrepasen el final de la cama en la dirección de la cinta, de modo que puedan ser más largas que la cama. El borde donde empieza la impresión y el ancho de la cama se siguen comprobando."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -38086,6 +38091,10 @@ msgid ""
 msgstr ""
 "Evita la deformación\n"
 "¿Sabías que al imprimir materiales propensos a la deformación como el ABS, aumentar adecuadamente la temperatura de la cama térmica puede reducir la probabilidad de deformaciones?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Activa el eje Y infinito para impresoras de cinta. Si se activa, se elimina en la práctica el límite del volumen de impresión en el eje Y, lo que permite imprimir objetos de cualquier longitud en la dirección de la cinta."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

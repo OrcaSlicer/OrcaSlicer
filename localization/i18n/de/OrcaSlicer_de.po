@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -2277,6 +2277,11 @@ msgstr ""
 "Die Microsoft WebView2 Runtime konnte nicht installiert werden.\n"
 "Einige Funktionen, einschließlich des Einrichtungsassistenten, werden möglicherweise leer angezeigt, bis sie installiert ist.\n"
 "Bitte installieren Sie sie manuell von %1% und starten Sie Orca Slicer neu."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "Das Datenverzeichnis %1% kann nicht erstellt werden: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -20931,8 +20936,8 @@ msgid "Infinite Y axis"
 msgstr "Unendliche Y-Achse"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Aktiviert die unendliche Y-Achse für Förderbanddrucker. Wenn aktiviert, entfällt die Begrenzung des Bauvolumens in Y praktisch, sodass Objekte beliebiger Länge in Förderbandrichtung gedruckt werden können."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Lässt Teile in Förderbandrichtung über das Ende des Druckbetts hinausragen, sodass sie länger als das Druckbett sein können. Die Kante, an der der Druck beginnt, und die Breite des Druckbetts werden weiterhin geprüft."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -38588,6 +38593,10 @@ msgid ""
 msgstr ""
 "Verwerfungen vermeiden\n"
 "Wussten Sie, dass beim Drucken von Materialien, die zu Verwerfungen neigen, wie z.B. ABS, durch eine entsprechende Erhöhung der Heizbetttemperatur die Wahrscheinlichkeit von Verwerfungen verringert werden kann?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Aktiviert die unendliche Y-Achse für Förderbanddrucker. Wenn aktiviert, entfällt die Begrenzung des Bauvolumens in Y praktisch, sodass Objekte beliebiger Länge in Förderbandrichtung gedruckt werden können."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

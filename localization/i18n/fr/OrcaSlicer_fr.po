@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -2274,6 +2274,11 @@ msgstr ""
 "Le runtime Microsoft WebView2 n’a pas pu être installé.\n"
 "Certaines fonctionnalités, dont l’assistant de configuration, peuvent apparaître vides tant qu’il n’est pas installé.\n"
 "Veuillez l’installer manuellement depuis %1% et redémarrer Orca Slicer."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "Impossible de créer le répertoire de données %1% : %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -20714,8 +20719,8 @@ msgid "Infinite Y axis"
 msgstr "Axe Y infini"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Active l'axe Y infini pour les imprimantes à tapis. Si activé, la limite du volume d'impression sur l'axe Y est de fait supprimée, ce qui permet d'imprimer des objets de n'importe quelle longueur dans le sens du tapis."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Permet aux pièces de dépasser l'extrémité du plateau dans le sens du tapis, et donc d'être plus longues que le plateau. Le bord où commence l'impression et la largeur du plateau sont toujours vérifiés."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -38026,6 +38031,10 @@ msgid ""
 msgstr ""
 "Éviter la déformation\n"
 "Saviez-vous que lors de l’impression de matériaux susceptibles de se déformer, tels que l’ABS, une augmentation appropriée de la température du plateau chauffant peut réduire la probabilité de déformation?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Active l'axe Y infini pour les imprimantes à tapis. Si activé, la limite du volume d'impression sur l'axe Y est de fait supprimée, ce qui permet d'imprimer des objets de n'importe quelle longueur dans le sens du tapis."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

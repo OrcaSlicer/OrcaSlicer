@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: 2026-10-30 19:59-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -2178,6 +2178,11 @@ msgstr ""
 "Não foi possível instalar o Microsoft WebView2 Runtime.\n"
 "Alguns recursos, incluindo o assistente de configuração, podem aparecer em branco até que ele seja instalado.\n"
 "Instale-o manualmente a partir de %1% e reinicie o OrcaSlicer."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "Não foi possível criar o diretório de dados %1%: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -19943,8 +19948,8 @@ msgid "Infinite Y axis"
 msgstr "Eixo Y infinito"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Ativa o eixo Y infinito para impressoras de esteira. Quando ativado, o limite do volume de impressão no eixo Y é efetivamente removido, permitindo imprimir objetos de qualquer comprimento na direção da esteira."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Permite que as peças ultrapassem o fim da mesa na direção da esteira, para que possam ser mais longas que a mesa. A borda onde a impressão começa e a largura da mesa continuam sendo verificadas."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -36875,6 +36880,10 @@ msgid ""
 msgstr ""
 "Evitar empenamento\n"
 "Você sabia que ao imprimir materiais propensos ao empenamento como ABS, aumentar adequadamente a temperatura da mesa aquecida pode reduzir a probabilidade de empenamento?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Ativa o eixo Y infinito para impressoras de esteira. Quando ativado, o limite do volume de impressão no eixo Y é efetivamente removido, permitindo imprimir objetos de qualquer comprimento na direção da esteira."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

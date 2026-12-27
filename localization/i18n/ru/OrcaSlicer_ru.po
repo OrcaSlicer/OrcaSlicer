@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: OrcaSlicer V2.5.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: 2026-02-25 13:38+0300\n"
 "Last-Translator: Felix14_v2\n"
 "Language-Team: Felix14_v2 (ДС/ТГ: @felix14_v2, почта: aleks111001@list.ru), Andylg <andylg@yandex.ru>\n"
@@ -2252,6 +2252,11 @@ msgstr ""
 "Не удалось установить среду выполнения WebView2.\n"
 "Некоторые страницы (такие как мастер настройки) будут недоступны до момента установки.\n"
 "Необходимо выполнить установку в ручном режиме с %1% и перезапустить OrcaSlicer."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "Не удалось создать каталог данных %1%: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -20668,8 +20673,8 @@ msgid "Infinite Y axis"
 msgstr "Бесконечная ось Y"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Включает бесконечную ось Y для ленточных принтеров. Если включено, ограничение области печати по оси Y фактически снимается, что позволяет печатать модели любой длины в направлении движения ленты."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Позволяет частям выходить за конец стола в направлении движения ленты, поэтому они могут быть длиннее стола. Край, с которого начинается печать, и ширина стола по-прежнему проверяются."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -38382,6 +38387,10 @@ msgid ""
 msgstr ""
 "Предотвращение коробления материала\n"
 "Знаете ли вы, что при печати материалами, склонными к короблению, таких как ABS, повышение температуры подогреваемого стола может снизить эту вероятность?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Включает бесконечную ось Y для ленточных принтеров. Если включено, ограничение области печати по оси Y фактически снимается, что позволяет печатать модели любой длины в направлении движения ленты."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

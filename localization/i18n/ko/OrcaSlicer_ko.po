@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -2308,6 +2308,11 @@ msgstr ""
 "Microsoft WebView2 Runtime을 설치할 수 없습니다.\n"
 "설치하기 전까지는 설정 마법사를 포함한 일부 기능이 빈 화면으로 표시될 수 있습니다.\n"
 "%1% 에서 수동으로 설치한 후 Orca Slicer를 다시 시작하십시오."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "데이터 디렉터리 %1%을(를) 만들 수 없습니다: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -21460,8 +21465,8 @@ msgid "Infinite Y axis"
 msgstr "무한 Y축"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "벨트 프린터에서 무한 Y축을 활성화합니다. 활성화하면 Y축 빌드 볼륨 제한이 사실상 없어져 벨트 방향으로 길이에 상관없이 객체를 출력할 수 있습니다."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "부품이 벨트 방향으로 베드 끝을 넘어갈 수 있게 하여 베드보다 긴 부품을 출력할 수 있습니다. 출력이 시작되는 가장자리와 베드 너비는 계속 검사합니다."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -39330,6 +39335,10 @@ msgid ""
 msgstr ""
 "뒤틀림 방지\n"
 "ABS와 같이 뒤틀림이 발생하기 쉬운 소재를 출력할 때, 히트베드 온도를 적절하게 높이면 뒤틀림 가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "벨트 프린터에서 무한 Y축을 활성화합니다. 활성화하면 Y축 빌드 볼륨 제한이 사실상 없어져 벨트 방향으로 길이에 상관없이 객체를 출력할 수 있습니다."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: orcaslicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: 2026-07-17 16:25+0300\n"
 "Last-Translator: Andrij Mizyk <andm1zyk@proton.me>\n"
 "Language-Team: Ukrainian\n"
@@ -2293,6 +2293,11 @@ msgstr ""
 "Не вдалося встановити Microsoft WebView2 Runtime.\n"
 "Деякі функції, зокрема майстер налаштування, можуть відображатися порожніми, доки його не буде встановлено.\n"
 "Встановіть його вручну зі сторінки %1% і перезапустіть Orca Slicer."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "Не вдалося створити теку даних %1%: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -21507,8 +21512,8 @@ msgid "Infinite Y axis"
 msgstr "Нескінченна вісь Y"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Увімкнути нескінченну вісь Y для стрічкових принтерів. Якщо увімкнено, обмеження робочого обʼєму по осі Y фактично знімається, що дає змогу друкувати обʼєкти будь-якої довжини вздовж напрямку стрічки."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Дозволяє частинам виходити за кінець столу вздовж напрямку стрічки, тож вони можуть бути довшими за стіл. Край, з якого починається друк, і ширина столу, як і раніше, перевіряються."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -39500,6 +39505,10 @@ msgid ""
 msgstr ""
 "Уникнення деформації\n"
 "Чи знаєте ви, що при друку матеріалами, схильними до деформації, такими як ABS, відповідне підвищення температури столу може зменшити ймовірність деформації?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Увімкнути нескінченну вісь Y для стрічкових принтерів. Якщо увімкнено, обмеження робочого обʼєму по осі Y фактично знімається, що дає змогу друкувати обʼєкти будь-якої довжини вздовж напрямку стрічки."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
