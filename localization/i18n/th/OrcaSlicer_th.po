@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: 2026-06-19 13:40+0700\n"
 "Last-Translator: Icezaza\n"
 "Language-Team: Thai\n"
@@ -2301,6 +2301,11 @@ msgstr ""
 "ไม่สามารถติดตั้ง Microsoft WebView2 Runtime ได้\n"
 "คุณสมบัติบางอย่าง รวมถึงวิซาร์ดการตั้งค่า อาจแสดงเป็นหน้าว่างจนกว่าจะติดตั้ง\n"
 "โปรดติดตั้งด้วยตนเองจาก %1% แล้วรีสตาร์ท Orca Slicer"
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "ไม่สามารถสร้างไดเรกทอรีข้อมูล %1% ได้: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -21131,8 +21136,8 @@ msgid "Infinite Y axis"
 msgstr "แกน Y ไม่จำกัด"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "เปิดใช้งานแกน Y ไม่จำกัดสำหรับเครื่องพิมพ์สายพาน เมื่อเปิดใช้งาน ขีดจำกัดปริมาตรการพิมพ์ (Build volume) ในแกน Y จะถูกยกเลิก ทำให้พิมพ์วัตถุที่มีความยาวเท่าใดก็ได้ตามทิศทางของสายพาน"
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "ให้ชิ้นส่วนยื่นเลยปลายฐานพิมพ์ไปตามทิศทางของสายพานได้ จึงยาวกว่าฐานพิมพ์ได้ โดยยังคงตรวจสอบขอบด้านที่เริ่มพิมพ์และความกว้างของฐานพิมพ์"
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -38802,6 +38807,10 @@ msgid ""
 msgstr ""
 "หลีกเลี่ยงการบิดเบี้ยว\n"
 "คุณรู้หรือไม่ว่าเมื่อพิมพ์วัสดุที่มีแนวโน้มที่จะเกิดการบิดเบี้ยว เช่น ABS การเพิ่มอุณหภูมิฐานพิมพ์อย่างเหมาะสมสามารถลดความน่าจะเป็นของการบิดเบี้ยวได้"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "เปิดใช้งานแกน Y ไม่จำกัดสำหรับเครื่องพิมพ์สายพาน เมื่อเปิดใช้งาน ขีดจำกัดปริมาตรการพิมพ์ (Build volume) ในแกน Y จะถูกยกเลิก ทำให้พิมพ์วัตถุที่มีความยาวเท่าใดก็ได้ตามทิศทางของสายพาน"
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

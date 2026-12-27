@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: 2025-11-28 13:48-0600\n"
 "Last-Translator: tntchn <15895303+tntchn@users.noreply.github.com>\n"
 "Language-Team: \n"
@@ -2409,6 +2409,11 @@ msgstr ""
 "無法安裝 Microsoft WebView2 Runtime。\n"
 "在安裝完成之前，部分功能（包括設定精靈）可能會顯示空白。\n"
 "請從 %1% 手動安裝，然後重新啟動 Orca Slicer。"
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "無法建立資料目錄 %1%：%2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -22154,8 +22159,8 @@ msgid "Infinite Y axis"
 msgstr "無限 Y 軸"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "為輸送帶列印裝置啟用無限 Y 軸。啟用後，Y 軸的列印空間限制實際上會被取消，可沿輸送帶方向列印任意長度的物件。"
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "允許零件沿輸送帶方向超出列印板末端，因此零件可以比列印板更長。仍會檢查開始列印一側的邊緣和列印板寬度。"
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -40218,6 +40223,10 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？當列印容易翹曲的材料（如 ABS）時，適當提高熱床溫度可以降低翹曲的機率。"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "為輸送帶列印裝置啟用無限 Y 軸。啟用後，Y 軸的列印空間限制實際上會被取消，可沿輸送帶方向列印任意長度的物件。"
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

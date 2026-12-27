@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -2496,6 +2496,11 @@ msgstr ""
 "De Microsoft WebView2 Runtime kon niet worden geïnstalleerd.\n"
 "Sommige functies, waaronder de installatiewizard, kunnen leeg blijven totdat deze is geïnstalleerd.\n"
 "Installeer deze handmatig via %1% en start Orca Slicer opnieuw."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "Kan de gegevensmap %1% niet maken: %2%"
 
 # AI Translated
 #, c-format, boost-format
@@ -22718,8 +22723,8 @@ msgid "Infinite Y axis"
 msgstr "Oneindige Y-as"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Schakel een oneindige Y-as in voor bandprinters. Indien ingeschakeld wordt de limiet van het bouwvolume op de Y-as feitelijk opgeheven, zodat objecten van elke lengte in de bandrichting kunnen worden geprint."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Laat onderdelen in de bandrichting voorbij het einde van het printbed doorlopen, zodat ze langer kunnen zijn dan het printbed. De rand waar het printen begint en de breedte van het printbed worden nog steeds gecontroleerd."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -41026,6 +41031,10 @@ msgid ""
 msgstr ""
 "Kromtrekken voorkomen\n"
 "Wist je dat bij het printen van materialen die gevoelig zijn voor kromtrekken, zoals ABS, een juiste verhoging van de temperatuur van het warmtebed de kans op kromtrekken kan verkleinen?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Schakel een oneindige Y-as in voor bandprinters. Indien ingeschakeld wordt de limiet van het bouwvolume op de Y-as feitelijk opgeheven, zodat objecten van elke lengte in de bandrichting kunnen worden geprint."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."

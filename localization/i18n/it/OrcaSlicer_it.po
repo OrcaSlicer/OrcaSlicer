@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 21:43-0600\n"
+"POT-Creation-Date: 2026-12-27 15:26+0800\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -2312,6 +2312,11 @@ msgstr ""
 "Impossibile installare il Microsoft WebView2 Runtime.\n"
 "Alcune funzionalità, inclusa la configurazione guidata, potrebbero apparire vuote finché non viene installato.\n"
 "Installalo manualmente da %1% e riavvia Orca Slicer."
+
+# AI Translated
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr "Impossibile creare la cartella dei dati %1%: %2%"
 
 #, c-format, boost-format
 msgid "Resources path does not exist or is not a directory: %s"
@@ -21042,8 +21047,8 @@ msgid "Infinite Y axis"
 msgstr "Asse Y infinito"
 
 # AI Translated
-msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
-msgstr "Abilita l'asse Y infinito per le stampanti a nastro. Se abilitato, il limite del volume di stampa sull'asse Y viene di fatto rimosso, consentendo di stampare oggetti di qualsiasi lunghezza lungo la direzione del nastro."
+msgid "Lets parts run past the end of the bed along the belt, so they can be longer than the bed. The edge where printing starts and the bed width are still checked."
+msgstr "Consente alle parti di superare l'estremità del piatto lungo la direzione del nastro, in modo che possano essere più lunghe del piatto. Il bordo da cui inizia la stampa e la larghezza del piatto vengono comunque controllati."
 
 # AI Translated
 msgid "Belt tilt axis"
@@ -38838,6 +38843,10 @@ msgid ""
 msgstr ""
 "Evita le deformazioni\n"
 "Sapevi che quando si stampano materiali soggetti a deformazioni come l'ABS, aumentare in modo appropriato la temperatura del piano riscaldato può ridurre la probabilità di deformazione?"
+
+# AI Translated
+#~ msgid "Enable infinite Y axis for belt printers. When enabled, the Y axis build volume limit is effectively removed, allowing objects of any length to be printed along the belt direction."
+#~ msgstr "Abilita l'asse Y infinito per le stampanti a nastro. Se abilitato, il limite del volume di stampa sull'asse Y viene di fatto rimosso, consentendo di stampare oggetti di qualsiasi lunghezza lungo la direzione del nastro."
 
 # AI Translated
 #~ msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
