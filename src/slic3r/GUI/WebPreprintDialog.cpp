@@ -6,6 +6,7 @@
 #include "slic3r/Utils/Http.hpp"
 #include <wx/sizer.h>
 #include <slic3r/GUI/Widgets/WebView.hpp>
+#include <boost/format.hpp>
 #include "NotificationManager.hpp"
 #include "app_common/SentryWrapper.hpp"
 
