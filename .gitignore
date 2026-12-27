@@ -58,3 +58,5 @@ ctest_results.xml
 .superpowers/
 docs/sf-plan/
 compile_commands.json
+build_win.bat
+scripts/check_profile.bat

@@ -265,7 +265,6 @@
 	"printer_notes": "By default, this profile assumes your printer is running a recent Marlin version that uses Junction Deviation and Linear advance (aka Pressure Advance). Disable it and use Jerk otherwise.\nI also made a custom fw for this machine available at https://github.com/ilko-k/Reborn2/tree/main.\n\nProfile created by Zendama (aka ilko)\nVisit my blog for more stuff : https://ilkos-home.blogspot.com",
 	"printer_plugin_config_overrides": "",
 	"printer_settings_id": "",
-	"printer_structure": "CoreXY",
 	"printer_technology": "FFF",
 	"printhost_apikey": "ABCDEFG-HIJK1234567890LMNOPQR-abcd123efgh45",
 	"printhost_authorization_type": "key",
