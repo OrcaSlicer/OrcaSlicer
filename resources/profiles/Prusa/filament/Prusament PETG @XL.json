@@ -41,7 +41,6 @@
 	"filament_cooling_moves": "3",
 	"filament_cooling_initial_speed": "5",
 	"filament_cooling_final_speed": "2.5",
-	"filament_retract_lift_below": "1.5",
 	"filament_wipe": "1",
 	"filament_retract_before_wipe": "20%",
 	"filament_start_gcode": [

@@ -90,7 +90,7 @@
 	"retract_when_changing_layer": "1",
 	"wipe": "1",
 	"retract_before_wipe": "80%",
-	"retract_lift_below": "1.5",
+	"retract_lift_below": "359",
 	"z_hop_types": "Auto Lift",
 	"host_type": "prusalink",
 	"printable_height": "360",
