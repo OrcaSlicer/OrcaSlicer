@@ -262,7 +262,7 @@
 	"printer_extruder_variant": [
 		"Direct Drive Standard"
 	],
-	"printer_notes": "By default, this profile assumes your printer is running a recent Marlin version that uses Junction Deviation. Disable it and use Jerk otherwise.\nI plan to publish a custom build for this printer on my git in the early year of 2027.\n\nProfile created by Zendama (aka ilko)\nVisit my blog for more stuff : https://ilkos-home.blogspot.com",
+	"printer_notes": "By default, this profile assumes your printer is running a recent Marlin version that uses Junction Deviation and Linear advance (aka Pressure Advance). Disable it and use Jerk otherwise.\nI also made a custom fw for this machine available at https://github.com/ilko-k/Reborn2/tree/main.\n\nProfile created by Zendama (aka ilko)\nVisit my blog for more stuff : https://ilkos-home.blogspot.com",
 	"printer_plugin_config_overrides": "",
 	"printer_settings_id": "",
 	"printer_structure": "CoreXY",
