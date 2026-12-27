@@ -16,6 +16,7 @@
 #include "libslic3r/Format/OBJ.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"   // put_other_changes: mark the project dirty outside the undo stack
 
+#include <Standard_Failure.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Shape.hxx>
@@ -7652,9 +7653,9 @@ void DesignPanel::open_wall_pattern(int body, int face)
                 fit.wp_style = width > 6.2 ? 2 : 0;
                 m_wall_pattern->load(fit);
             }
+        } catch (const Standard_Failure&) {
         } catch (const std::exception&) {
             // not a wall: the preview says why
-        } catch (const Standard_Failure&) {
         }
     }
     if (m_sel_solid_face >= 0)
@@ -7735,9 +7736,9 @@ void DesignPanel::update_wall_pattern_info(const std::vector<std::string>& warni
                 if (loops != 1)
                     all.insert(all.begin(), std::string(wxString::Format(_L("The print settings use %d wall loops, not 1."), loops).ToUTF8().data()));
             }
+        } catch (const Standard_Failure&) {
         } catch (const std::exception&) {
             // the preview's status line says why the wall cannot take the pattern
-        } catch (const Standard_Failure&) {
         }
     }
     for (const std::string& w : all) {

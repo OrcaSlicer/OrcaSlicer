@@ -1,4 +1,5 @@
 #include "libslic3r/CAD/WallPattern.hpp"
+#include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS_Face.hxx>
 #include "PrintCheck.hpp"
