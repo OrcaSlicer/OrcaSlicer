@@ -10,7 +10,10 @@
 #include <math.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_approx.hpp>
+#include <clipper2/clipper.core.h>
+#include <clipper2/clipper.offset.h>
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/SVG.hpp"
@@ -252,4 +255,33 @@ TEST_CASE("A contour grows beside a clockwise polygon of a larger area", "[Clipp
 		Slic3r::Polygon({ Vec2crd{ 5 * s, 5 * s }, Vec2crd{ 5 * s, 15 * s }, Vec2crd{ 15 * s, 15 * s }, Vec2crd{ 15 * s, 5 * s } }),
 	};
 	CHECK(get_extents(Slic3r::offset_ex(input, float(1 * s), jtMiter, 2.)).size() == Point(22 * s, 22 * s));
+}
+
+TEST_CASE("An offset finds the outer contour round every hole of a group", "[ClipperUtils]") {
+	// Clipper2 drops a hole it finds no outer contour for. ClipperUtils then offsets the paths one by one, so that only
+	// Clipper2 itself tells. The holes follow all of the outlines, so the last contour before a hole is seldom its own.
+	const auto circle = [](double x, double y, double radius, int vertices, bool ccw) {
+		Clipper2Lib::Path64 path;
+		for (int k = 0; k < vertices; ++ k) {
+			const double angle = (ccw ? 2. : -2.) * PI * k / vertices;
+			path.emplace_back(s * (x + radius * std::cos(angle)), s * (y + radius * std::sin(angle)));
+		}
+		return path;
+	};
+	Clipper2Lib::Paths64 paths;
+	for (const double centre : { 0., 50., 100. })
+		paths.push_back(circle(centre, 0., 20., 120, true));
+	for (const double centre : { 0., 50., 100. })
+		for (int column = -4; column <= 4; ++ column)
+			for (int row = -4; row <= 4; ++ row)
+				paths.push_back(circle(centre + 3. * column, 3. * row, 0.8, 12, false));
+	const bool has_stray = GENERATE(false, true);
+	if (has_stray)
+		paths.push_back(circle(25., 25., 0.8, 12, false));
+	Clipper2Lib::ClipperOffset offset(2.);
+	offset.AddPaths(paths, Clipper2Lib::JoinType::Miter, Clipper2Lib::EndType::Polygon);
+	Clipper2Lib::Paths64 grown;
+	offset.Execute(0.2 * s, grown);
+	CHECK(offset.HasStrayPaths() == has_stray);
+	CHECK(grown.size() == 3 * (1 + 81));
 }
