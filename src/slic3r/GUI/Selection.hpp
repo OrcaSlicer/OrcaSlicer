@@ -9,7 +9,7 @@
 #include "libslic3r/Point.hpp"
 #include <functional>
 #include <map>
-#include <memory>
+
 #include "libslic3r/BoundingBox.hpp"
 #include <array>
 #include <cstddef>
@@ -26,6 +26,7 @@ namespace Slic3r {
 class Shader;
 class Model;
 class ModelObject;
+struct ClipboardGeometry;
 class ModelVolume;
 class ObjectID;
 class ModelInstance;
@@ -111,29 +112,7 @@ public:
     typedef std::set<int> InstanceIdxsList;
     typedef std::map<int, InstanceIdxsList> ObjectIdxsToInstanceIdxsMap;
 
-    class Clipboard
-    {
-        // Model is stored through a pointer to avoid including heavy Model.hpp.
-        // It is created in constructor.
-        std::unique_ptr<Model> m_model;
 
-        Selection::EMode m_mode;
-
-    public:
-        Clipboard();
-
-        void reset();
-        bool is_empty() const;
-
-        bool is_sla_compliant() const;
-
-        ModelObject* add_object();
-        ModelObject* get_object(unsigned int id);
-        const ModelObjectPtrs& get_objects() const;
-
-        Selection::EMode get_mode() const { return m_mode; }
-        void set_mode(Selection::EMode mode) { m_mode = mode; }
-    };
 
 private:
     struct Cache
@@ -163,7 +142,6 @@ private:
     // set of indices to m_volumes
     IndicesList m_list;
     Cache m_cache;
-    Clipboard m_clipboard;
     std::optional<BoundingBoxf3> m_bounding_box;
     // Bounding box of a single full instance selection, in world coordinates, with no instance scaling applied.
     // This bounding box is useful for absolute scaling of tilted objects in world coordinate space.
@@ -405,14 +383,12 @@ public:
         render_bounding_box(box, trafo, get_auto_drop(), color);
     }
 
-    //BBS
-    void cut_to_clipboard();
-    void copy_to_clipboard();
-    void paste_from_clipboard();
+    bool can_capture_geometry() const;
+    ClipboardGeometry capture_geometry() const;
+    bool can_paste_geometry(const ClipboardGeometry& geometry) const;
+    void paste_geometry(const ClipboardGeometry& geometry);
     //BBS get selected object instance lists
     std::set<std::pair<int, int>> get_selected_object_instances();
-
-    const Clipboard& get_clipboard() const { return m_clipboard; }
 
     void fill_color(int  extruder_id);
 
@@ -472,8 +448,8 @@ private:
     void ensure_not_below_bed();
     bool is_from_fully_selected_instance(unsigned int volume_idx) const;
 
-    void paste_volumes_from_clipboard();
-    void paste_objects_from_clipboard();
+    void paste_volumes(const ModelObject& source, ObjectID local_source);
+    void paste_objects(const ModelObjectPtrs& sources);
 
     void transform_instance_relative(GLVolume& volume, const VolumeCache& volume_data, TransformationType transformation_type,
         const Transform3d& transform, const Vec3d& world_pivot);

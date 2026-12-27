@@ -22,6 +22,7 @@
 
 #include "Event.hpp"
 #include "ObjectDataViewModel.hpp"
+#include "libslic3r/SelectionClipboard.hpp"
 #include "Operations/Outcome.hpp"
 #include "SyntheticInput.hpp"
 
@@ -161,31 +162,9 @@ public:
         ortByModule = 1,
     };
 
-    struct Clipboard
-    {
-        void reset() {
-            m_type = itUndef;
-            m_layer_config_ranges_cache .clear();
-            m_config_cache.clear();
-        }
-        bool        empty()    const { return m_type == itUndef; }
-        ItemType    get_type() const { return m_type; }
-        void        set_type(ItemType type) { m_type = type; }
-
-        t_layer_config_ranges&  get_ranges_cache() { return m_layer_config_ranges_cache; }
-        DynamicPrintConfig&     get_config_cache() { return m_config_cache; }
-
-    private:
-        ItemType                m_type {itUndef};
-        t_layer_config_ranges   m_layer_config_ranges_cache;
-        DynamicPrintConfig      m_config_cache;
-    };
-
 private:
     SELECTION_MODE  m_selection_mode {smUndef};
     int             m_selected_layers_range_idx {-1};
-
-    Clipboard       m_clipboard;
 
     struct dragged_item_data
     {
@@ -347,9 +326,6 @@ public:
     void                cut();
     //BBS
     void                clone();
-    bool                cut_to_clipboard();
-    bool                copy_to_clipboard();
-    bool                paste_from_clipboard();
     void                undo();
     void                redo();
     void                increase_instances();
@@ -558,12 +534,12 @@ public:
     void smooth_mesh();
     void update_item_error_icon(const int obj_idx, int vol_idx) const ;
 
-    void copy_layers_to_clipboard();
-    void paste_layers_into_list();
-    void copy_settings_to_clipboard();
-    void paste_settings_into_list();
-    bool can_paste_settings_into_list();
-    bool clipboard_is_empty() const { return m_clipboard.empty(); }
+    bool has_clipboard_selection() const;
+    SelectionClipboard capture_list_selection(bool settings_only) const;
+    bool can_paste_settings(const ClipboardProcessSettings& settings, bool same_level) const;
+    bool can_paste_ranges() const;
+    void paste_settings(const ClipboardProcessSettings& settings);
+    void paste_ranges(const ClipboardHeightRanges& ranges);
     void paste_volumes_into_list(int obj_idx, const ModelVolumePtrs& volumes);
     void paste_objects_into_list(const std::vector<size_t>& object_idxs);
 

@@ -916,7 +916,8 @@ public:
     void cut_selection_to_clipboard();
 
     void copy_selection_to_clipboard();
-    void paste_from_clipboard();
+    void paste_from_clipboard(bool settings_only = false);
+    void copy_process_settings();
     //BBS: add clone logic
     void clone_selection();
     void center_selection();
@@ -962,7 +963,7 @@ public:
     //BBS
     bool can_cut_to_clipboard() const;
     bool can_layers_editing() const;
-    bool can_paste_from_clipboard() const;
+    bool can_paste_from_clipboard(bool settings_only = false) const;
     bool can_copy_to_clipboard() const;
     bool can_undo() const;
     bool can_redo() const;
