@@ -70,9 +70,6 @@
 	"extruder_max_nozzle_count": [
 		"1"
 	],
-	"extruder_nozzle_stats": [
-		"Standard#1"
-	],
 	"extruder_offset": [
 		"0x0"
 	],
