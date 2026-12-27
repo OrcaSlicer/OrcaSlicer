@@ -1,0 +1,14 @@
+{
+  "type": "filament",
+  "name": "Namma N-Soluble 150 @Namma ANA 300HT",
+  "inherits": "fdm_filament_soluble_150",
+  "from": "system",
+  "setting_id": "kvGreDzRmDg9sVdd",
+  "filament_id": "OFYrYQFL",
+  "instantiation": "true",
+  "internal_bridge_fan_speed": ["10"],
+  "chamber_temperature": ["90"],
+  "chamber_minimal_temperature": ["90"],
+  "pressure_advance": ["0.015"],
+  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+}

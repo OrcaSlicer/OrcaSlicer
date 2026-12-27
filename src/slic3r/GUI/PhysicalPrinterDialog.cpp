@@ -51,6 +51,7 @@
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "MainFrame.hpp"
 #include "Tab.hpp"
 #include "libslic3r_version.h"
@@ -83,9 +84,14 @@ PhysicalPrinterDialog::PhysicalPrinterDialog(wxWindow* parent) :
     // input the preset name
     Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
     m_presets = tab->get_presets();
-    const Preset &sel_preset  = m_presets->get_selected_preset();
-    std::string suffix = _u8L_CONTEXT(L_CONTEXT("Copy", "PresetName"), "PresetName");
-    std::string   preset_name = sel_preset.is_default ? _u8L("Untitled") : sel_preset.is_system ? (boost::format(("%1% - %2%")) % sel_preset.name % suffix).str() : sel_preset.name;
+    const Preset &sel_preset = m_presets->get_selected_preset();
+    std::string preset_name = sel_preset.is_from_bundle() ? get_preset_bare_name(sel_preset.name) : sel_preset.name;
+    if (sel_preset.is_default) {
+        preset_name = _u8L("Untitled");
+    } else if (!sel_preset.can_overwrite()) {
+        const std::string suffix = _u8L_CONTEXT(L_CONTEXT("Copy", "PresetName"), "PresetName");
+        preset_name = (boost::format("%1% - %2%") % preset_name % suffix).str();
+    }
 
     auto input_sizer = new wxBoxSizer(wxVERTICAL);
 
@@ -410,7 +416,7 @@ void PhysicalPrinterDialog::build_printhost_settings(ConfigOptionsGroup* m_optgr
             auto sizer = create_sizer_with_btn(parent, &m_printhost_cafile_browse_btn, "monitor_signal_strong", _L("Browse") + " " + dots);
             m_printhost_cafile_browse_btn->Bind(wxEVT_BUTTON, [this, m_optgroup](wxCommandEvent e) {
                 static const auto filemasks = _L("Certificate files (*.crt, *.pem)|*.crt;*.pem|All files|*.*");
-                wxFileDialog openFileDialog(this, _L("Open CA certificate file"), "", "", filemasks, wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+                wxFileDialog openFileDialog(this, _L("Open CA certificate file"), from_u8(wxGetApp().app_config->get_last_dir()), "", filemasks, wxFD_OPEN | wxFD_FILE_MUST_EXIST);
                 if (openFileDialog.ShowModal() != wxID_CANCEL) {
                     m_optgroup->set_value("printhost_cafile", openFileDialog.GetPath(), true);
                     m_optgroup->get_field("printhost_cafile")->field_changed();

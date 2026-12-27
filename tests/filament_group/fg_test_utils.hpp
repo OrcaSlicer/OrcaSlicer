@@ -371,6 +371,8 @@ inline TestCase build_test_case(const std::string& id, const std::string& config
         ctx.model_info.layer_filaments = generate_layer_filaments_chaotic(num_layers, num_filaments, used_filaments, rng);
     else
         ctx.model_info.layer_filaments = generate_layer_filaments_interval(num_layers, num_filaments, used_filaments, rng);
+    // A last layer that prints every used filament, however few layers there are.
+    ctx.model_info.layer_filaments.push_back(used_filaments);
 
     // Filament info
     ctx.model_info.filament_info = generate_filament_info(num_filaments, rng);

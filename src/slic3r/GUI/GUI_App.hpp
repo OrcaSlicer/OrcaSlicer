@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <map>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -23,9 +24,12 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r_version.h"
 #include "slic3r/GUI/UserNotification.hpp"
+#include "slic3r/GUI/GUI_Init.hpp"
+#include "slic3r/GUI/Mcp/AutomationRuntimePtr.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 
 #include <vector>
 #include <utility>
@@ -57,6 +61,8 @@ class wxMenuItem;
 class wxMenuBar;
 class wxTopLevelWindow;
 class wxDataViewCtrl;
+class wxTimer;
+class wxTimerEvent;
 class wxBookCtrlBase;
 class wxGLCanvas;
 class wxGLContext;
@@ -98,12 +104,17 @@ class ObjectSettings;
 class ObjectList;
 class ObjectLayers;
 class Plater;
+class AgentActivityPanel;
+class RunScriptPanel;
 class ParamsPanel;
 class NotificationManager;
 class Downloader;
 struct GUI_InitParams;
 class ParamsDialog;
 class HMSQuery;
+namespace Ops {
+class RefreshTicket;
+}
 class ModelMallDialog;
 class PingCodeBindDialog;
 class PresetBundleDialog;
@@ -117,6 +128,9 @@ class HttpServer;
 class ImGuiWrapper;
 class OpenGLManager;
 class UpgradeNetworkJob;
+namespace Mcp {
+class McpEndpoint;
+}
 
 typedef std::function<void(int status, int percent, bool& cancel)> InstallProgressFn;
 
@@ -350,8 +364,26 @@ private:
     // login widget
     ZUserLogin*     login_dlg { nullptr };
 
-    VersionInfo version_info;
     VersionInfo privacy_version_info;
+    // What the last successful check resolved, shown by EVT_SLIC3R_VERSION_ONLINE.
+    Slic3r::UpdateCandidate m_update_candidate;
+    // Identity of the artifact whose background download was started, so it starts once.
+    std::string m_prefetching_artifact;
+    // Identity of an artifact whose background download failed, so an automatic check
+    // offers the release instead of starting the same download again this session.
+    std::string m_prefetch_failed_artifact;
+    // Started at startup on Windows: the first extraction of a new updater helper copies
+    // it and its libraries, and none of that needs the UI thread. Taken when an update
+    // needs the helper; see on_init and extract_updater_helper().
+    std::future<std::string> m_updater_helper_future;
+    // Identity of the candidate the ready notification was already pushed for, so one
+    // candidate notifies once per session.
+    std::string m_update_notified_identity;
+    // Polls the cache while a prefetch runs, so the notification follows without a restart.
+    wxTimer*    m_update_ready_timer { nullptr };
+    // True while show_update_dialog() is modal. A check that completes meanwhile must not
+    // replace or clear the candidate the user is looking at.
+    bool        m_update_dialog_open { false };
     static std::string version_display;
     HMSQuery    *hms_query { nullptr };
     FilamentColorCodeQuery* m_filament_color_code_query{ nullptr };
@@ -364,6 +396,7 @@ private:
     std::atomic<bool>    m_restart_sync_pending {false};
     std::atomic<bool>    m_sync_user_preset_dlg_active {false}; // a manual "Sync Presets" progress dialog is on screen (see restart_sync_user_preset)
     std::atomic<bool>    m_sync_user_presets_now {false}; // request the sync loop to push user presets on its next tick
+    std::atomic<bool>    m_subscriptions_fetch_requested {false}; // focus, the cloud pane or an unsubscribe asked the sync loop to fetch the subscribed bundles; requests coalesce and one fetch runs at most a minute
     bool                 m_user_preset_pull_pending {false}; // set when a sync thread starts, cleared once its pull is applied; a failed pull or a stopped sync leaves it set
     bool                 m_legacy_filament_check_due {false}; // the startup check waits for that pull
     bool                 m_legacy_filament_check_running {false}; // a check is in progress, its dialog may be open
@@ -383,6 +416,12 @@ private:
     bool             m_show_error_msgdlg{false};
     wxString         m_info_dialog_content;
     std::unique_ptr<HttpServer> m_http_server;
+    Mcp::AutomationRuntimePtr m_automation;
+    // After the runtime, so it is destroyed first: it holds the runtime by reference. Null in a session that never
+    // opened it.
+    std::unique_ptr<Mcp::McpEndpoint> m_mcp_endpoint;
+    std::unique_ptr<RunScriptPanel> m_run_script_panel;
+    std::unique_ptr<AgentActivityPanel> m_agent_activity_panel;
     bool             m_show_gcode_window{true};
     boost::thread    m_check_network_thread;
 public:
@@ -394,9 +433,16 @@ public:
     int             OnExit() override;
     void            CleanUp() override;
     bool            initialized() const { return m_initialized; }
+    // A --run launch, whose replay or script owns the session: the questions that are a person's, such as restoring
+    // their unsaved project, wait for their next launch.
+    bool launched_for_run() const { return this->init_params != nullptr && !this->init_params->mcp.run_file.empty(); }
     inline bool     is_enable_multi_machine() { return this->app_config&& this->app_config->get("enable_multi_machine") == "true"; }
 #ifdef SLIC3R_CAD
-    inline bool     is_enable_cad_feature() { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }
+    // the saved preference
+    bool cad_feature_setting() const { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }
+    // in force: the preference, or --cad for this run
+    bool is_enable_cad_feature() const { return cad_feature_setting() || cad_feature_set_for_run(); }
+    bool cad_feature_set_for_run() const { return this->init_params != nullptr && this->init_params->cad; }
     inline bool     is_auto_close_sketch_loops() { return !this->app_config
         || this->app_config->get_bool("auto_close_sketch_loops"); }
 #endif
@@ -556,7 +602,9 @@ public:
     void            import_zip(wxWindow* parent, wxString& input_file) const;
     void            load_gcode(wxWindow* parent, wxString& input_file) const;
 
-    wxString        transition_tridid(int trid_id) const;
+    // Label of an AMS tray id. obj is the printer the tray belongs to, null if there is none: on a
+    // direct-connected rack the rack's own feeds are labelled by the hotend they feed.
+    wxString        transition_tridid(int trid_id, const MachineObject* obj) const;
     void            ShowUserGuide();
     void            ShowDownNetPluginDlg();
     void            ShowUserLogin(bool show = true, const std::string& provider = ORCA_CLOUD_PROVIDER);
@@ -607,19 +655,42 @@ public:
     bool            m_studio_active = true;
     std::chrono::system_clock::time_point  last_active_point;
 
-    void            check_update(bool show_tips, int by_user);
-    void            check_new_version(bool show_tips = false, int by_user = 0);
-    void            check_new_version_sf(bool show_tips = false, int by_user = 0);
+    void            check_new_version_sf(int by_user = 0);
+    // Hands the resolved update to the helper: writes the handoff, extracts and spawns the
+    // helper, and closes the app. False when the install did not start, so the caller keeps
+    // the candidate on offer.
+    bool            start_in_app_update();
+    // Offers the candidate: install in place or open the release page. Called by a manual
+    // check and by the ready notification's action, never by the automatic check.
+    void            show_update_dialog();
+    // Pushes the persistent notification for the current candidate: "ready to install" once
+    // its artifact is verified and this flavour installs in place, "available" otherwise. Its
+    // action opens the update dialog either way, where Skip is offered.
+    void            notify_update_ready(bool verified = true);
+    // Starts the download the automatic check hands to the helper, without a dialog or a
+    // lock; the notification follows once the artifact is verified. False when no helper was
+    // started, so there is nothing to poll for.
+    bool            prefetch_update();
+    // Deletes a cached artifact the user no longer wants, unless a prefetch still writes it.
+    void            drop_cached_update(const std::string& asset_name);
+    // Clears the candidate on offer, stopping its poll and removing its notification.
+    void            clear_update_candidate(bool keep_notified_identity = false);
+    // Polls download_is_verified() while a prefetch runs and notifies when it is done.
+    void            start_update_ready_timer();
+    void            on_update_ready_timer(wxTimerEvent& event);
+    // Cleans up after an install that happened while this build was being replaced.
+    void            finish_pending_update();
     // Offers to migrate user filament presets made against an older release that lost printers their parent
     // listed then. At startup it asks on every start that finds such presets, unless the user chose not to be
     // reminded; while the user presets sync with the cloud, it waits until they have been pulled. by_user also
     // reports when there is nothing to migrate.
     void            check_legacy_user_filament_presets(bool by_user);
     bool            process_network_msg(std::string dev_id, std::string msg);
-    void            request_new_version(int by_user);
-    void            enter_force_upgrade();
     void            set_skip_version(bool skip = true);
     void            no_new_version();
+    // Answers a check on a build that has no update checker: the message lives in
+    // GUI_App.cpp, a file the translation template reads.
+    void            no_update_checker();
     static std::string format_display_version();
     std::string     format_IP(const std::string& ip);
     void            show_dialog(wxString msg);
@@ -639,6 +710,9 @@ public:
     void            start_sync_user_preset(bool with_progress_dlg = false);
     void            stop_sync_user_preset();
     void            restart_sync_user_preset();
+    // Ask the sync loop to fetch the subscribed bundles, so a bundle subscribed on the web or in the cloud pane shows up
+    // when the user comes back. The loop fetches at most once a minute.
+    void            request_subscriptions_fetch() { m_subscriptions_fetch_requested.store(true, std::memory_order_release); }
     // Resolve a cloud sync 409 by force-pushing the conflicting preset: clears the "hold"
     // state the conflict left behind and queues it to be re-uploaded with force=true.
     void            force_push_conflicting_preset(const std::string& setting_id);
@@ -661,6 +735,37 @@ public:
     void            start_http_server(int port, const std::string& provider = ORCA_CLOUD_PROVIDER);
     void            stop_http_server();
 
+    // The automation runtime, ready for use: started, by this call if need be and without the MCP endpoint, and not
+    // stopping. nullptr while OrcaSlicer closes or the runtime stops. UI thread.
+    Mcp::AutomationRuntime* automation();
+    // The runtime if something has started it, stopping or not. Never starts it. UI thread.
+    Mcp::AutomationRuntime* automation_if_started();
+    // The MCP endpoint, or nullptr before the first open. UI thread.
+    Mcp::McpEndpoint* mcp_endpoint();
+    // Opens the endpoint on the port of the command line, else of the preference, starting the runtime first.
+    // Shows a notification when it cannot open and no other window holds the port. While OrcaSlicer closes it
+    // opens nothing and only returns the error.
+    bool open_mcp_endpoint(std::string* error = nullptr);
+    // Closes the endpoint until the next open, as turning the server off in Preferences does. The runtime carries
+    // on, since an MCP call may have opened Preferences. UI thread.
+    void close_mcp_endpoint();
+    // Moves the endpoint to the port set in Preferences, which replaces one given on the command line for the rest
+    // of the session: an endpoint that serves, or waits for a port another window holds, reopens on it, and a later
+    // open opens on it. UI thread.
+    bool restart_mcp_endpoint(std::string* error = nullptr);
+    // Closes the endpoint, then stops the runtime; both are kept, since a call may still be on the stack.
+    void stop_automation();
+    // Stops both and frees them once no thread is inside. Outside any event loop only (OnExit, CleanUp).
+    void destroy_automation();
+    // The Run Script panel's controller, built on first use and kept until the automation runtime, whose job hosts
+    // its session, goes away.
+    RunScriptPanel&  run_script_panel();
+    RunScriptPanel*  run_script_panel_if_built() { return m_run_script_panel.get(); }
+    // The Agent Activity pane's controller, built on first use and kept until the automation runtime, whose activity
+    // log it shows, goes away.
+    AgentActivityPanel& agent_activity_panel();
+    AgentActivityPanel* agent_activity_panel_if_built() { return m_agent_activity_panel.get(); }
+
     void            on_show_check_privacy_dlg(int online_login = 0, const std::string& provider = ORCA_CLOUD_PROVIDER);
     void            show_check_privacy_dlg(wxCommandEvent& evt);
     void            on_check_privacy_update(wxCommandEvent &evt);
@@ -671,6 +776,10 @@ public:
     static bool     catch_error(std::function<void()> cb, const std::string& err);
 
     void            persist_window_geometry(wxTopLevelWindow *window, bool default_maximized = false);
+    // Shared geometry storage for the main window and persistent dialogs.
+    void            window_pos_save(wxTopLevelWindow* window, const std::string &name);
+    bool            window_pos_restore(wxTopLevelWindow* window, const std::string &name, bool default_maximized = false);
+    void            window_pos_sanitize(wxTopLevelWindow* window);
     void            update_ui_from_settings();
 
     bool            load_language(wxString language, bool initial);
@@ -705,6 +814,9 @@ public:
     bool            check_and_save_current_preset_changes(const wxString& caption, const wxString& header, bool remember_choice = true, bool use_dont_save_insted_of_discard = false);
     void            apply_keeped_preset_modifications();
     bool            check_and_keep_current_preset_changes(const wxString& caption, const wxString& header, int action_buttons, bool* postponed_apply_of_keeped_changes = nullptr);
+    // The Discard of check_and_keep_current_preset_changes(): drops every modified preset's unsaved
+    // changes and reloads the presets.
+    void            discard_current_preset_changes();
     bool            can_load_project();
     bool            check_print_host_queue();
     bool            checked_tab(Tab* tab);
@@ -730,9 +842,13 @@ public:
     // Called on the GUI thread after an audit prompt stores a grant outside the Plugins dialog.
     // Refreshes an existing dialog instance; never creates or raises it.
     void            notify_plugin_permissions_changed(const std::string& plugin_key);
-    // Dialog-free plugin actions used by the speed dial: they never require the Plugins dialog to be open.
-    void            refresh_plugins();
-    void            install_local_plugin();
+    // Refresh Plugins, which needs no Plugins dialog: starts a run of Ops::start_plugin_refresh(), whose end a
+    // notification reports, and returns its ticket. A refresh asked for while one waits or runs is a run of its own
+    // after it, with a notification of its own. GUI thread.
+    Ops::RefreshTicket refresh_plugins();
+    // Shows the current plugin list in the Plugins dialog when it is open, after a change made outside it
+    // (the speed dial's refresh or install, a plugin loading). GUI thread; never creates or raises it.
+    void            update_plugins_dialog();
     void            open_terminal_dialog();
     void            open_speed_dial();
     ActionRegistry& action_registry() { return *m_action_registry; }
@@ -900,9 +1016,6 @@ private:
     bool            wait_for_network_idle(int timeout_ms);
     bool            check_older_app_config(Semver current_version, bool backup);
     void            copy_older_config();
-    void            window_pos_save(wxTopLevelWindow* window, const std::string &name);
-    bool            window_pos_restore(wxTopLevelWindow* window, const std::string &name, bool default_maximized = false);
-    void            window_pos_sanitize(wxTopLevelWindow* window);
     void            window_pos_center(wxTopLevelWindow *window);
 
     // Dynamic printer agent selection - internal helpers for switch_printer_agent
@@ -912,6 +1025,9 @@ private:
 
     bool            config_wizard_startup();
 	void            check_updates(const bool verbose);
+    // Answers a manual update check that failed: shows the try-again message on the UI
+    // thread unless the update dialog is open. Callers gate on the check being manual.
+    void            report_update_check_failed();
 
     // select or add MachineObject
     void            select_machine(const std::string& agent_id);

@@ -486,6 +486,26 @@ public:
     void            suppress_scroll();
 };
 
+// Orca: the sparse infill pattern list. A star on each pattern makes it a favorite, and a first section lists the favorites again.
+class StarredChoice : public Choice
+{
+public:
+	using Choice::Choice;
+
+	void BUILD() override;
+	void set_value(const boost::any& value, bool change_event = false) override;
+	boost::any& get_value() override;
+	void msw_rescale() override;
+
+private:
+	void update_rows(bool force = false);
+	void update_stars();
+
+	std::vector<std::string> m_rows; // the pattern of each row, empty for a header
+	ScalableBitmap m_star_filled;
+	ScalableBitmap m_star_empty;
+};
+
 // printer_agent is a coString whose choices come from the live agent registry.
 // PrinterAgentChoice uses a ComboBox directly because Choice expects static config enums.
 // Real rows carry the stored agent id in the row alias (SetItemAlias/GetItemAlias).

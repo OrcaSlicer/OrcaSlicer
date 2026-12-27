@@ -5,6 +5,7 @@
 #include "../Preset.hpp"
 #include "../Utils.hpp"
 #include "../LocalesUtils.hpp"
+#include "../Machine.hpp"
 #include "../FilamentMixer.hpp"
 #include "../GCode.hpp"
 #include "../Geometry.hpp"
@@ -288,6 +289,9 @@ static constexpr const char *FILAMENT_USED_FOR_OBJECT = "used_for_object";
 static constexpr const char *FILAMENT_NOZZLE_GROUP_ID_TAG = "group_id";
 static constexpr const char *FILAMENT_NOZZLE_DIAMETER_TAG = "nozzle_diameter";
 static constexpr const char *FILAMENT_NOZZLE_VOLUME_TYPE_TAG = "volume_type";
+static constexpr const char *FILAMENT_DIRECTLY_USED_ATTR = "directly_used";
+static constexpr const char *FILAMENT_TOTAL_LOAD_TIME_TAG = "total_load_time";
+static constexpr const char *FILAMENT_TOTAL_UNLOAD_TIME_TAG = "total_unload_time";
 static constexpr const char *NOZZLE_TAG = "nozzle";
 static constexpr const char *FILAMENT_TRAY_INFO_ID_TAG     = "tray_info_idx";
 static constexpr const char *LAYER_FILAMENT_LISTS_TAG      = "layer_filament_lists";
@@ -422,6 +426,9 @@ static constexpr const char* SUPPORT_USED_ATTR = "support_used";
 static constexpr const char* LABEL_OBJECT_ENABLED_ATTR = "label_object_enabled";
 static constexpr const char* ENABLE_FILAMENT_DYNAMIC_MAP_ATTR = "enable_filament_dynamic_map";
 static constexpr const char* HAS_FILAMENT_SWITCHER_ATTR = "has_filament_switcher";
+static constexpr const char* PAUSE_COUNT_ATTR = "pause_count";
+static constexpr const char* SUPPORT_MATERIAL_ON_WIPE_TOWER_ATTR = "support_material_on_wipe_tower";
+static constexpr const char* MULTI_NOZZLE_DIAMETER_MODE_ATTR = "multi_nozzle_diameter_mode";
 static constexpr const char* SKIPPED_ATTR = "skipped";
 
 static constexpr const char* OBJECT_TYPE = "object";
@@ -471,6 +478,7 @@ static constexpr const char *LINE_GAP_ATTR    = "line_gap";
 static constexpr const char *LINE_HEIGHT_ATTR = "line_height";
 static constexpr const char *BOLDNESS_ATTR    = "boldness";
 static constexpr const char *SKEW_ATTR        = "skew";
+static constexpr const char *ARC_RADIUS_ATTR  = "arc_radius";
 static constexpr const char *PER_GLYPH_ATTR   = "per_glyph";
 static constexpr const char *HORIZONTAL_ALIGN_ATTR  = "horizontal";
 static constexpr const char *VERTICAL_ALIGN_ATTR    = "vertical";
@@ -741,6 +749,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 {
     if (!result) return;
 
+    // Pauses in the sliced G-code, written to slice_info as pause_count (Bambu Studio does the same).
+    pause_count = int(std::count_if(result->custom_gcode_per_print_z.begin(), result->custom_gcode_per_print_z.end(),
+                                    [](const CustomGCode::Item &item) { return item.type == CustomGCode::PausePrint; }));
+
     PrintEstimatedStatistics &ps                            = result->print_statistics;
     std::vector<float>        m_filament_diameters          = result->filament_diameters;
     std::vector<float>        m_filament_densities          = result->filament_densities;
@@ -759,6 +771,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         info.id = it->first;
         info.used_g = used_filament_g;
         info.used_m = used_filament_m;
+        // Per-filament load and unload time and direct use, as Bambu Studio writes them into slice_info.
+        if (auto load_it = ps.load_time_per_filament.find(it->first); load_it != ps.load_time_per_filament.end())
+            info.total_load_time = load_it->second;
+        if (auto unload_it = ps.unload_time_per_filament.find(it->first); unload_it != ps.unload_time_per_filament.end())
+            info.total_unload_time = unload_it->second;
+        info.directly_used = true;
 
         // Stamp each filament's logical-nozzle assignment onto the saved 3mf so the device/monitor can
         // reconstruct it. This block runs for every print: reorder_extruders_for_minimum_flush_volume
@@ -4889,6 +4907,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             filament_info.group_id = parse_int_list(group_id);
             filament_info.nozzle_diameter = string_to_double_decimal_point(nozzle_diameter);
             filament_info.nozzle_volume_type = volume_type;
+            std::string directly_used = bbs_get_attribute_value_string(attributes, num_attributes, FILAMENT_DIRECTLY_USED_ATTR);
+            if (!directly_used.empty())
+                std::istringstream(directly_used) >> std::boolalpha >> filament_info.directly_used;
+            std::string total_load_time   = bbs_get_attribute_value_string(attributes, num_attributes, FILAMENT_TOTAL_LOAD_TIME_TAG);
+            std::string total_unload_time = bbs_get_attribute_value_string(attributes, num_attributes, FILAMENT_TOTAL_UNLOAD_TIME_TAG);
+            filament_info.total_load_time   = atof(total_load_time.c_str());
+            filament_info.total_unload_time = atof(total_unload_time.c_str());
             m_curr_plater->slice_filaments_info.push_back(filament_info);
         }
         return true;
@@ -5397,8 +5422,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (shared_volume) {
                 const TriangleMesh& trangle_mesh = volume->mesh();
                 Vec3d shift = trangle_mesh.get_init_shift();
+                // The shift is in mesh coordinates, so it goes through the component's rotation and scale, as on the mesh's first use.
                 if (!shift.isApprox(Vec3d::Zero()))
-                    volume->translate(shift);
+                    volume->translate(comp_transformatino.get_matrix_no_offset() * shift);
             }
 
             // recreate custom supports, seam and mmu segmentation from previously loaded attribute
@@ -6286,6 +6312,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_skip_auxiliary { false };    // skip normal axuiliary files
         bool m_minimal_published { false }; // published 3MF: omit the project config, the embedded preset files and the slicer tags
         bool m_use_loaded_id { false };        // whether to use loaded id for identify_id
+        Machine m_machine;
         bool m_share_mesh { false };        // whether to share mesh between objects
         std::string m_thumbnail_middle = PRINTER_THUMBNAIL_MIDDLE_FILE;
         std::string m_thumbnail_small  = PRINTER_THUMBNAIL_SMALL_FILE;
@@ -6390,6 +6417,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_minimal_published = store_params.strategy & SaveStrategy::MinimalPublished;
 
         m_use_loaded_id = store_params.strategy & SaveStrategy::UseLoadedId;
+        m_machine = store_params.machine;
 
         if (auto info = store_params.model->model_info) {
             if (auto iter = info->metadata_items.find("Thumbnail_Small"); iter != info->metadata_items.end())
@@ -8856,20 +8884,19 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 // config value; the grouping result rounds it to the nearest of {0.2,0.4,0.6,0.8} for its
                 // internal matching key, so reading that back would rewrite a non-standard nozzle
                 // (e.g. 0.5 -> 0.4). Use this flag to keep the exact config value in that case.
-                auto* extruder_max_nozzle_count_option = dynamic_cast<const ConfigOptionInts*>(config.option("extruder_max_nozzle_count"));
-                const bool has_multi_nozzle_extruder = extruder_max_nozzle_count_option &&
-                    std::any_of(extruder_max_nozzle_count_option->values.begin(), extruder_max_nozzle_count_option->values.end(),
-                                [](int v) { return v > 1; });
+                const bool has_multi_nozzle_extruder = Slic3r::has_multi_nozzle_extruder(config);
 
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PRINTER_MODEL_ID_ATTR       << "\" " << VALUE_ATTR << "=\"" << plate_data->printer_model_id << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << NOZZLE_DIAMETERS_ATTR       << "\" " << VALUE_ATTR << "=\"" << nozzle_diameters_str << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << TIMELAPSE_TYPE_ATTR << "\" " << VALUE_ATTR << "=\"" << timelapse_type << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SLICE_PREDICTION_ATTR << "\" " << VALUE_ATTR << "=\"" << plate_data->get_gcode_prediction_str() << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SLICE_WEIGHT_ATTR      << "\" " << VALUE_ATTR << "=\"" <<  plate_data->get_gcode_weight_str() << "\"/>\n";
+                stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PAUSE_COUNT_ATTR << "\" " << VALUE_ATTR << "=\"" << plate_data->pause_count << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << FIRST_LAYER_TIME_ATTR      << "\" " << VALUE_ATTR << "=\"" <<  plate_data->first_layer_time << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << OUTSIDE_ATTR      << "\" " << VALUE_ATTR << "=\"" << std::boolalpha<< plate_data->toolpath_outside << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SUPPORT_USED_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha<< plate_data->is_support_used << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << LABEL_OBJECT_ENABLED_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha<< plate_data->is_label_object_enabled << "\"/>\n";
+                stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SUPPORT_MATERIAL_ON_WIPE_TOWER_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha << false << "\"/>\n";
                 // Report the plate's dynamic-map state from the grouping result. The result is present
                 // for the whole fleet (a static single-nozzle result too), so this if-branch is normally
                 // taken; is_support_dynamic_nozzle_map() is false for any non-dynamic (static /
@@ -8883,6 +8910,8 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                     bool has_filament_switcher = config.has("has_filament_switcher") ? config.opt_bool("has_filament_switcher") : false;
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << HAS_FILAMENT_SWITCHER_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha << has_filament_switcher << "\"/>\n";
                 }
+                stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << MULTI_NOZZLE_DIAMETER_MODE_ATTR << "\" " << VALUE_ATTR << "=\""
+                       << (multi_nozzle_diameter_mode_enabled(config) ? "1" : "0") << "\"/>\n";
 
                 std::vector<int> filament_maps = plate_data->filament_maps;
                 if (filament_maps.empty())
@@ -8905,7 +8934,7 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 // reconstruct here from the (sorted) objects_and_instances list. identify_id is unchanged.
                 // BambuLab printers keep the raw object name.
                 const GCodeFlavor slice_gcode_flavor    = config.opt_enum<GCodeFlavor>("gcode_flavor");
-                const bool        use_gcode_object_name  = !GCodeProcessor::s_IsBBLPrinter &&
+                const bool        use_gcode_object_name  = !m_machine.is_bambu() &&
                     (slice_gcode_flavor == gcfKlipper || slice_gcode_flavor == gcfMarlinLegacy ||
                      slice_gcode_flavor == gcfMarlinFirmware || slice_gcode_flavor == gcfRepRapFirmware);
                 int gcode_object_index = -1;
@@ -9009,7 +9038,10 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                            << FILAMENT_NOZZLE_DIAMETER_TAG << "=\"" << filament_nozzle_diameter << "\" "
                            << FILAMENT_NOZZLE_VOLUME_TYPE_TAG << "=\"" << filament_nozzle_volume_type << "\" "
                            << FILAMENT_USED_FOR_OBJECT << "=\"" << std::boolalpha << it->used_for_object << "\" "
-                           << FILAMENT_USED_FOR_SUPPORT << "=\"" << std::boolalpha << it->used_for_support << "\"/>\n";
+                           << FILAMENT_USED_FOR_SUPPORT << "=\"" << std::boolalpha << it->used_for_support << "\" "
+                           << FILAMENT_DIRECTLY_USED_ATTR << "=\"" << std::boolalpha << it->directly_used << "\" "
+                           << FILAMENT_TOTAL_LOAD_TIME_TAG << "=\"" << it->total_load_time << "\" "
+                           << FILAMENT_TOTAL_UNLOAD_TIME_TAG << "=\"" << it->total_unload_time << "\"/>\n";
                 }
 
                 // Mixed (virtual) filaments used by this plate. These are resolved to physical
@@ -9301,6 +9333,9 @@ public:
     void set_post_callback(std::function<void(int)> c) {
         boost::lock_guard lock(m_mutex);
         m_post_callback = c;
+        // Tasks queued while there was no callback were never announced.
+        if (m_post_callback && !m_ui_tasks.empty())
+            m_post_callback(0);
     }
 
     void run_ui_tasks() {
@@ -9470,6 +9505,13 @@ private:
     }
 
     ~_BBS_Backup_Manager() {
+#ifdef _WIN32
+        // In a DLL this runs after ExitProcess has killed the worker, possibly while it held m_mutex.
+        while (!m_mutex.try_lock())
+            if (m_thread.timed_join(boost::posix_time::milliseconds(1)))
+                return;
+        m_mutex.unlock();
+#endif
         push_task({Exit});
         m_thread.join();
     }
@@ -9594,14 +9636,14 @@ public:
                     continue;
             }
             m_tasks.pop_front();
-            auto callback = m_post_callback;
             lock.unlock();
             process_task(t);
             lock.lock();
             if (t.type > None) {
                 m_ui_tasks.push_back(t);
-                if (m_ui_tasks.size() == 1 && callback)
-                    callback(0);
+                // Read it again: the main window may have cleared it while process_task() ran.
+                if (m_ui_tasks.size() == 1 && m_post_callback)
+                    m_post_callback(0);
             }
         }
     }
@@ -9639,6 +9681,7 @@ private:
     size_t m_task_seq = 0;
     // param 0: should call run_ui_tasks
     // param 1: should backup current project
+    // Param 0 is called with m_mutex held, so the callback must only post to the main window, never call back in here.
     std::function<void(int)> m_post_callback;
     long m_interval = 1 * 60;
     boost::system_time m_next_backup;
@@ -10026,6 +10069,8 @@ void TextConfigurationSerialization::to_xml(std::stringstream &stream, const Tex
         stream << BOLDNESS_ATTR << "=\"" << *fp.boldness << "\" ";
     if (fp.skew.has_value())
         stream << SKEW_ATTR << "=\"" << *fp.skew << "\" ";
+    if (fp.arc_radius.has_value())
+        stream << ARC_RADIUS_ATTR << "=\"" << *fp.arc_radius << "\" ";
     if (fp.per_glyph)
         stream << PER_GLYPH_ATTR << "=\"" << 1 << "\" ";
     stream << HORIZONTAL_ALIGN_ATTR << "=\"" << bimap_cvt(horizontal_align_to_name, fp.align.first, dafault_type) << "\" ";
@@ -10100,6 +10145,9 @@ std::optional<TextConfiguration> TextConfigurationSerialization::read(const char
     float skew = bbs_get_attribute_value_float(attributes, num_attributes, SKEW_ATTR);
     if (std::fabs(skew) > std::numeric_limits<float>::epsilon())
         fp.skew = skew;
+    float arc_radius = bbs_get_attribute_value_float(attributes, num_attributes, ARC_RADIUS_ATTR);
+    if (std::isfinite(arc_radius) && std::fabs(arc_radius) > std::numeric_limits<float>::epsilon())
+        fp.arc_radius = arc_radius;
     int per_glyph = bbs_get_attribute_value_int(attributes, num_attributes, PER_GLYPH_ATTR);
     if (per_glyph == 1) fp.per_glyph = true;
 

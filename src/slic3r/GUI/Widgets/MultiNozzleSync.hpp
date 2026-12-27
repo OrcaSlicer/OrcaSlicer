@@ -240,7 +240,8 @@ int getExtruderNozzleCountTotal(PresetBundle *preset_bundle, int extruder_id);
 void updateNozzleCountDisplay(PresetBundle *preset_bundle, int extruder_id, NozzleVolumeType volume_type);
 
 // Reset `extruder_nozzle_stats` to its baseline for the selected printer: each extruder gets
-// extruder_max_nozzle_count nozzles of its currently selected volume type. Called whenever the stats are
+// extruder_max_nozzle_count nozzles of its currently selected volume type, except that a Hybrid extruder
+// gets its profile's flow type per position when they differ and Standard otherwise. Called whenever the stats are
 // absent (the key is session-only — preset switches rebuild the edited config without it). Clears the
 // machine-provenance flag.
 void seedExtruderNozzleStats(PresetBundle *preset_bundle);

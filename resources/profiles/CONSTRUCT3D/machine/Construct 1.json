@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Construct 1",
-	"model_id": "Construct-1",
+	"model_id": "construct3d-construct-1",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "CONSTRUCT3D",

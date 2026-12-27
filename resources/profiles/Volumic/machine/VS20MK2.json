@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "VS20MK2",
-	"model_id": "V20",
+	"model_id": "volumic-vs20mk2",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

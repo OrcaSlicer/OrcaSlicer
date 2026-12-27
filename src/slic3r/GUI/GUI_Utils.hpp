@@ -1,6 +1,9 @@
 #ifndef slic3r_GUI_Utils_hpp_
 #define slic3r_GUI_Utils_hpp_
 
+#ifdef __WXOSX__
+#include "slic3r/Utils/MacDarkMode.hpp"
+#endif
 #include <deque>
 #include <cstddef>
 #include <cmath>
@@ -38,6 +41,7 @@
 #include "Event.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 
 #ifdef __WXGTK__
 #include "wx/gauge.h"
@@ -45,6 +49,7 @@
 
 
 class wxCheckBox;
+class wxTextCtrl;
 class wxTopLevelWindow;
 class wxRect;
 
@@ -89,6 +94,17 @@ wxString format_nozzle_diameter(float diameter);
 bool is_running_in_msix();
 // Opens the Microsoft Store product page for the current package. No-op when not packaged.
 void open_ms_store_product_page();
+// True when the executable runs from an AppImage's mounted $APPDIR ($APPIMAGE and $APPDIR are set);
+// always false elsewhere.
+bool is_running_in_appimage();
+// How this copy of the application was installed. Decides whether an in-app update is possible.
+Slic3r::InstallFlavour current_install_flavour();
+// Absolute path of the running executable, resolved where the platform allows it.
+std::string app_exe_path();
+// Directory (or .app bundle) the running build was installed into.
+std::string app_install_root();
+// Updater cache, in the OS cache directory.
+std::string update_cache_dir();
 
 // What a save entry point is about to write, for the unresolved-plugin warning below.
 enum class SaveSubject { Preset, Project };
@@ -347,6 +363,21 @@ public:
 
         return wxDialog::EndModal(retCode);
     }
+
+#ifdef __WXOSX__
+    // Re-activating the app via Cmd+Tab orders the main frame front and buries the dialog;
+    // AppKit keeps a child window above its parent. wx detaches it in Show(false) and on destroy.
+    // ShowModal() goes through Show() too.
+    bool Show(bool show = true) override
+    {
+        if (!wxDialog::Show(show))
+            return false;
+        if (show)
+            if (wxWindow* top = wxGetTopLevelParent(GetParent()))
+                keep_window_above(GetHandle(), top->GetHandle(), true);
+        return true;
+    }
+#endif
 };
 
 
@@ -524,6 +555,9 @@ int get_dpi_for_window(const wxWindow *window);
 #ifdef __WXOSX__
 void dataview_remove_insets(wxDataViewCtrl* dv);
 void staticbox_remove_margin(wxStaticBox* sb);
+// Sets macOS text rewriting on a multiline control: substitution, spell checking and autocorrect
+// off everywhere, and smart insert/delete off only in a code field.
+void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code);
 // Clip a top-level window (and its webview) to a rounded rect with a native layer.
 void set_window_corner_radius(wxWindow* win, int radius);
 // Returns an opaque sRGB color, or std::nullopt on cancel, on the GUI thread.
@@ -533,6 +567,7 @@ void sample_screen_color(std::function<void(std::optional<ColorRGBA>)> done);
 #ifdef __WXGTK__
 void RemoveButtonBorder(wxWindow* win);   // for wxButton/wxBitmapToggleButton based controls (SwitchButton, CheckBox)
 void RemoveInputBorder(wxWindow* win);    // for TextCtrl based controls (TextInput, ComboBox, SpinInput..)
+int  GetInputTextHeight(wxWindow* win);   // line height of win's font, including the fallback fonts of the UI language
 void SetGaugeColor(wxGauge* gauge, const wxString& barColor, const wxString& troughColor);
 #endif
 
@@ -544,6 +579,10 @@ bool is_debugger_present();
 /// Make sure the given window fits inside current display
 /// </summary>
 void fit_in_display(wxTopLevelWindow& window, wxSize desired_size);
+
+// Moves the window inside the work area of its parent's display. A window bigger than the work area keeps
+// its top left corner, and its title bar, on screen.
+void clamp_to_work_area(wxTopLevelWindow& window);
 
 
 }}

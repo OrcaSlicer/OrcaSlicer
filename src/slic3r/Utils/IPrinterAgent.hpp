@@ -2,6 +2,7 @@
 #define __I_PRINTER_AGENT_HPP__
 
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
 // why: these extend the BAMBU_NETWORK_* return space rather than opening a new one - the value
 // flows through the same int domain callers already compare against BAMBU_NETWORK_SUCCESS.
 // They live here and not in bambu_networking.hpp because that file is a vendor header replaced
@@ -10,6 +11,7 @@
 #define ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED -7010 // no translation exists for this command
 #define ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE -7020 // a translation exists; this printer lacks the capability
 #include <string>
+#include <string_view>
 #include <memory>
 #include <vector>
 #include <functional>
@@ -20,6 +22,46 @@
 namespace Slic3r {
 
 class ICloudServiceAgent;
+
+// Upload directories are relative to the printer's storage, not local filesystem paths.
+// Reject separators and characters that could escape the directory or a quoted G-code command.
+inline bool valid_upload_directory(std::string_view directory)
+{
+    if (directory.empty())
+        return true;
+    if (directory.find_first_of("\\:\"#;*<>?|") != std::string_view::npos)
+        return false;
+    for (unsigned char c : directory)
+        if (c < 32 || c == 127)
+            return false;
+    while (true) {
+        const auto slash = directory.find('/');
+        const auto part = directory.substr(0, slash);
+        if (part.empty() || part == "." || part == ".." || part.front() == ' ' || part.back() == ' ')
+            return false;
+        if (slash == std::string_view::npos)
+            return true;
+        directory.remove_prefix(slash + 1);
+    }
+}
+
+// Keep the remote directory out of the job name (and its filename sanitization).
+inline bool split_upload_path(std::string& name, std::string& directory, bool supported)
+{
+    directory.clear();
+    const auto slash = name.rfind('/');
+    if (slash == std::string::npos)
+        return true;
+    if (!supported || slash == 0 || !valid_upload_directory(std::string_view(name).substr(0, slash)))
+        return false;
+    const auto filename = name.substr(slash + 1);
+    if (filename.empty() || filename == "." || filename == ".." ||
+        filename.front() == ' ' || filename.back() == ' ')
+        return false;
+    directory = name.substr(0, slash);
+    name = filename;
+    return true;
+}
 
 /**
  * AgentInfo - Metadata structure for printer agent information.
@@ -68,6 +110,30 @@ enum class CameraStreamMode {
     http_snapshot // HTTP endpoint returning one image per request
 };
 
+// How a camera is mounted: its picture is turned clockwise by rotation degrees (0, 90, 180 or 270), then mirrored, as
+// Moonraker's webcam settings and the web frontends have it
+struct CameraOrientation {
+    int  rotation        = 0;
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+
+    bool is_identity() const { return rotation == 0 && !flip_horizontal && !flip_vertical; }
+    bool operator==(const CameraOrientation& other) const
+    {
+        return rotation == other.rotation && flip_horizontal == other.flip_horizontal && flip_vertical == other.flip_vertical;
+    }
+    bool operator!=(const CameraOrientation& other) const { return !(*this == other); }
+};
+
+// One of a printer's cameras, as an agent with several lists them
+struct CameraInfo {
+    std::string       name; // shown in the camera picker; empty for the picker to number it
+    std::string       uid;  // stable across connections, to remember the user's choice, and never shown
+    CameraStreamMode  mode = CameraStreamMode::none;
+    std::string       url;
+    CameraOrientation orientation;
+};
+
 /**
  * IPrinterAgent - Interface for printer operations.
  *
@@ -114,6 +180,11 @@ public:
     // publish funnel turns into a dialog.
     virtual int command_ams_refresh_rfid(std::string, int, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    /**
+     * Whether the printer can re-read one slot through command_ams_refresh_rfid(). The device page
+     * draws no refresh button on the slots of a printer that cannot.
+     */
+    virtual bool supports_ams_slot_refresh() const { return true; }
     virtual int command_ams_calibrate(std::string, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_ams_select_tray(std::string, std::string, int, bool)
@@ -375,6 +446,10 @@ public:
      */
     virtual int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
+    // Opt in to a user-selected, storage-relative directory in PrintParams::ftp_folder.
+    // An empty directory means the storage root. Existing agents keep their previous behavior.
+    virtual bool supports_upload_directories() const { return false; }
+
     /**
      * Start a LAN-only print.
      */
@@ -447,6 +522,22 @@ public:
     virtual FilamentSyncMode get_filament_sync_mode() const { return FilamentSyncMode::none; }
 
     /**
+     * Whether a LAN send must prove the access code with a dummy upload before the real one.
+     * Bambu printers only answer over FTP and need the probe; agents that upload over HTTP
+     * validate the credentials on the real transfer, so the probe would just leave a stray
+     * "verify_job" file on the printer.
+     */
+    virtual bool requires_upload_check() const { return true; }
+
+    /**
+     * Whether a send dialog must ask the printer for status before waiting for it.
+     * Pull-mode printers publish nothing until asked, and MachineObject::is_info_ready()
+     * counts those pushes, so a dialog that waits first times out on a healthy printer.
+     * Only integrations known to behave that way opt in.
+     */
+    virtual bool needs_status_pull_before_ready() const { return false; }
+
+    /**
      * Get the camera stream mode for this agent. This value can be deterministic and derived at
      * runtime if the printer supports multiple camera stream modes. E.g. LAN => HTTP/HTTPS/RTSP, Cloud => WebRTC.
      *
@@ -460,6 +551,14 @@ public:
      * Populates the MachineObject's DevFilaSystem with fetched filament data.
      */
     virtual bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) { return false; }
+
+    /**
+     * Get the printer's material units and the tool each of their lanes feeds, in OPCP's shape, as last reported.
+     * A lane whose tool the printer did not report has -1 in lane_feeds.
+     *
+     * @return Empty when the printer does not report them.
+     */
+    virtual std::vector<MachineTopology::MaterialUnit> material_units() const { return {}; }
 
     /**
      * Translate one filament id across the printer boundary.
@@ -476,6 +575,29 @@ public:
      * Only meaningful when get_camera_stream_mode() returns an HTTP, HTTPS, or RTSP mode.
      */
     virtual std::string get_camera_url() const { return {}; }
+
+    /**
+     * Get how the camera of get_camera_url() is mounted, so its picture is shown the right way up.
+     */
+    virtual CameraOrientation get_camera_orientation() const { return {}; }
+
+    /**
+     * Get every camera of the connected printer, for a printer with several. get_camera_stream_mode(), get_camera_url()
+     * and get_camera_orientation() describe the selected one. The default lists none, so no camera picker is shown.
+     */
+    virtual std::vector<CameraInfo> get_cameras() const { return {}; }
+    // The index in get_cameras() of the camera the other camera getters describe
+    virtual int get_selected_camera_index() const { return 0; }
+    // Selects the camera at index of get_cameras(); returns whether the selection changed
+    virtual bool select_camera(int /*index*/) { return false; }
+
+    /**
+     * Get the web interface URL of the printer with the given device id, for opening its own page.
+     *
+     * Returns a URL for the given printer, or an empty string when no web interface is available.
+     * The default returns an empty string.
+     */
+    virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
 };
 
 } // namespace Slic3r

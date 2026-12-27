@@ -105,7 +105,7 @@
 		"105"
 	],
 	"textured_plate_temp": [
-		"45"
+		"110"
 	],
 	"filament_multitool_ramming_flow": [
 		"10",
@@ -124,7 +124,7 @@
 		"18"
 	],
 	"textured_plate_temp_initial_layer": [
-		"45"
+		"110"
 	],
 	"cool_plate_temp": [
 		"105"

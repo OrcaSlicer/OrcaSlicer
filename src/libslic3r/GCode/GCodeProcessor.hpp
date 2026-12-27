@@ -4,17 +4,20 @@
 #include "libslic3r/CommonDefs.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ArcFitter.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/GCode/ExclusionVolumePathCheck.hpp"
 #include "libslic3r/GCode/MachineFrameTransform.hpp"
+#include "libslic3r/GCode/OverhangMetadata.hpp"
 
 #include <cstddef>
 #include <cassert>
@@ -112,6 +115,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::map<size_t, double>                            total_volumes_per_extruder;
         //BBS: the flush amount of every filament
         std::map<size_t, double>                            flush_per_filament;
+        // Per-filament load / unload time in seconds (Bambu Studio writes them into slice_info).
+        std::map<size_t, double>                            load_time_per_filament;
+        std::map<size_t, double>                            unload_time_per_filament;
         std::map<ExtrusionRole, std::pair<double, double>>  used_filaments_per_role;
 
         std::array<Mode, static_cast<size_t>(ETimeMode::Count)> modes;
@@ -142,6 +148,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             support_volumes_per_extruder.clear();
             total_volumes_per_extruder.clear();
             flush_per_filament.clear();
+            load_time_per_filament.clear();
+            unload_time_per_filament.clear();
             used_filaments_per_role.clear();
             total_filament_changes = 0;
             total_flush_filament_changes = 0;
@@ -218,6 +226,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // g-code. Consumed by the print-dispatch nozzle mapping (DevNozzleMappingCtrl) via
         // DevUtilBackend::GetNozzleGroupResult.
         std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> nozzle_group_result;
+        // The bounds supplied to first_layer_print_min/max, in print-space mm.
+        std::optional<BoundingBoxf> first_layer_print_bbox;
         float initial_layer_time;
 
         struct SettingsIds
@@ -264,6 +274,14 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             //BBS
             int  object_label_id{-1};
             float print_z{0.0f};
+            // Orca: Unsupported extrusion width in percent of the line width, copied from the active G-code tag.
+            // Walls may exceed 100, up to MAX_OVERHANG_PERCENTAGE; NO_OVERHANG_PERCENTAGE where the role is not measured.
+            float overhang_percentage{ 0.0f };
+            // Orca: The line's width over the distance between the contours' slicing planes, which turns the percentage
+            // into an angle; zero where the role is not measured.
+            float overhang_width_ratio{ 0.0f };
+            // One-based index; actual-speed vertices retain the source line's profile when copied.
+            unsigned int overhang_profile_id{ 0 };
 
             float volumetric_rate() const { return feedrate * mm3_per_mm; }
             float actual_volumetric_rate() const { return actual_feedrate * mm3_per_mm; }
@@ -331,12 +349,96 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::string filename;
         unsigned int id;
         std::vector<MoveVertex> moves;
+        // Equal cells of an overhang profile, up to and not including cell `end_cell`. A profile is kept as its runs so
+        // that it costs its changes, not its declared length; neighbouring runs differ.
+        struct OverhangRun
+        {
+            uint32_t end_cell;
+            float    percentage;
+        };
+        using OverhangRuns = std::vector<OverhangRun>;
+        static size_t overhang_cells(const OverhangRuns &runs) { return runs.empty() ? 0 : runs.back().end_cell; }
+        // The run holding `cell`, which must be below overhang_cells(runs).
+        static OverhangRuns::const_iterator overhang_run(const OverhangRuns &runs, size_t cell)
+        {
+            return std::upper_bound(runs.begin(), runs.end(), cell, [](size_t c, const OverhangRun &run) { return c < run.end_cell; });
+        }
+        struct OverhangLineProfile
+        {
+            Vec3f start;
+            Vec3f end;
+            // The percentages of equal-length intervals, each sampled at its centre.
+            OverhangRuns runs;
+        };
+        std::vector<OverhangLineProfile> overhang_line_profiles;
+
+        // Split only the rendered representation. Keeping processor moves intact preserves planner
+        // blocks, actual-speed insertion, statistics and G-code line mapping. Both renderer passes
+        // use this visitor so their vertex counts and color boundaries agree.
+        template<class Visitor> void for_each_preview_move(Visitor &&visitor) const
+        {
+            if (moves.empty())
+                return;
+            if (overhang_line_profiles.empty()) {
+                for (size_t i = 1; i < moves.size(); ++i)
+                    visitor(moves[i - 1], moves[i], i == 1);
+                return;
+            }
+            MoveVertex previous = moves.front();
+            bool first = true;
+            for (size_t i = 1; i < moves.size(); ++i) {
+                const MoveVertex &source = moves[i];
+                if (source.type == EMoveType::Extrude && source.overhang_profile_id > 0 &&
+                    source.overhang_profile_id <= overhang_line_profiles.size()) {
+                    const auto &profile = overhang_line_profiles[source.overhang_profile_id - 1];
+                    const Vec3f direction = profile.end - profile.start;
+                    const float length_squared = direction.squaredNorm();
+                    if (!profile.runs.empty() && length_squared > EPSILON * EPSILON) {
+                        const MoveVertex &start = moves[i - 1];
+                        const float begin = std::clamp((start.position - profile.start).dot(direction) / length_squared, 0.0f, 1.0f);
+                        const float end = std::clamp((source.position - profile.start).dot(direction) / length_squared, 0.0f, 1.0f);
+                        if (end > begin) {
+                            float last_fraction = 0.0f;
+                            const auto emit = [&](float fraction, float percentage) {
+                                MoveVertex current = source;
+                                if (fraction < 1.0f) {
+                                    current.position = start.position + (source.position - start.position) * fraction;
+                                    current.actual_feedrate = start.actual_feedrate + (source.actual_feedrate - start.actual_feedrate) * fraction;
+                                    current.internal_only = true;
+                                }
+                                current.overhang_percentage = percentage;
+                                current.delta_extruder *= fraction - last_fraction;
+                                for (float &time : current.time)
+                                    time *= fraction - last_fraction;
+                                visitor(previous, current, first);
+                                previous = current;
+                                first = false;
+                                last_fraction = fraction;
+                            };
+                            const size_t count = overhang_cells(profile.runs);
+                            auto run = overhang_run(profile.runs, std::min(size_t(begin * count), count - 1));
+                            // A new span starts at each later run that begins before `end`.
+                            for (auto next = run + 1; next != profile.runs.end() && float(run->end_cell) / count < end; run = next++)
+                                emit((float(run->end_cell) / count - begin) / (end - begin), run->percentage);
+                            emit(1.0f, run->percentage);
+                            continue;
+                        }
+                    }
+                }
+                visitor(previous, source, first);
+                previous = source;
+                first = false;
+            }
+        }
         ObjectMass plate_mass;
         // One per object instance, and one per connected body of the instances of several, when the sliced objects were at hand.
         std::vector<ObjectMass> object_masses;
         std::vector<ObjectMass> body_masses;
         // One per object instance, of its supports and raft.
         std::vector<ObjectMass> support_masses;
+        // Orca: Record whether the loaded G-code contains valid overhang metadata so the preview
+        // menu reflects the data being displayed rather than the current process preset.
+        bool has_overhang_metadata{ false };
         // Positions of ends of lines of the final G-code this->filename after TimeProcessor::post_process() finalizes the G-code.
         std::vector<size_t> lines_ends;
         Pointfs printable_area;
@@ -436,10 +538,12 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             filename = std::forward<Other>(other).filename;
             id = std::forward<Other>(other).id;
             moves = std::forward<Other>(other).moves;
+            overhang_line_profiles = std::forward<Other>(other).overhang_line_profiles;
             plate_mass = std::forward<Other>(other).plate_mass;
             object_masses = std::forward<Other>(other).object_masses;
             body_masses = std::forward<Other>(other).body_masses;
             support_masses = std::forward<Other>(other).support_masses;
+            has_overhang_metadata = std::forward<Other>(other).has_overhang_metadata;
             lines_ends = std::forward<Other>(other).lines_ends;
             printable_area = std::forward<Other>(other).printable_area;
             bed_exclude_area = std::forward<Other>(other).bed_exclude_area;
@@ -489,6 +593,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             filament_change_count_map = std::forward<Other>(other).filament_change_count_map;
             // Keep the SKIPPABLE per-type time on a copied result.
             skippable_part_time = std::forward<Other>(other).skippable_part_time;
+            first_layer_print_bbox = std::forward<Other>(other).first_layer_print_bbox;
             initial_layer_time = std::forward<Other>(other).initial_layer_time;
             belt_tilt_angle = std::forward<Other>(other).belt_tilt_angle;
             belt_z_origin = std::forward<Other>(other).belt_z_origin;
@@ -653,11 +758,34 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             Total_Wipe_Tower_Cost_Placeholder,
             Total_Wipe_Tower_Filament_Placeholder,
             Outer_Overhang_Wall,
+            // Orca: Optional percentage metadata consumed by the overhang preview.
+            Overhang,
+            // Orca: Optional reference-plane spacing for converting percentages to angles on adaptive layers.
+            Overhang_Z_Distance,
+            // Orca: Uniform point samples assembled from bounded comment chunks.
+            Overhang_Arc,
+            // Orca: Inline marker binding the assembled samples to this exact G2/G3 command.
+            Overhang_Arc_Apply,
+            // Local percentages for the intervals of an unchanged G1 command.
+            Overhang_Line,
+            Overhang_Line_Apply,
         };
 
-        static const std::string& reserved_tag(ETags tag) { return s_IsBBLPrinter ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }
-        // checks the given gcode for reserved tags and returns true when finding the 1st (which is returned into found_tag) 
-        static bool contains_reserved_tag(const std::string& gcode, std::string& found_tag);
+        // Bound exported profiles and untrusted imported metadata independently of move length.
+        static constexpr size_t MAX_OVERHANG_PROFILE_SAMPLES = 65536;
+        // Walls report their contour offset past a full bead, up to ten widths, so the angle preview stays continuous.
+        static constexpr float MAX_OVERHANG_PERCENTAGE = Slic3r::MAX_OVERHANG_PERCENTAGE;
+        // The percentage of a move whose role the overhang metadata does not measure; the preview shows N/A.
+        static constexpr float NO_OVERHANG_PERCENTAGE = -1.0f;
+        // Use the same role filter for export and preview, including older files with infill metadata.
+        static bool measures_overhang(ExtrusionRole role)
+        {
+            return is_perimeter(role) || overhang_uses_printed_footprint(role);
+        }
+        // Whether one of the semicolon-separated fields of an inline comment (the text after its first ';') is the
+        // inline marker `tag` (OVERHANG_LINE_APPLY or OVERHANG_ARC_APPLY), in either tag dialect.
+        static bool has_inline_tag(std::string_view comment, ETags tag);
+        static const std::string& reserved_tag(ETags tag, bool bbl_tags) { return bbl_tags ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }
         // checks the given gcode for reserved tags and returns true when finding any
         // (the first max_count found tags are returned into found_tag)
         static bool contains_reserved_tags(const std::string& gcode, unsigned int max_count, std::vector<std::string>& found_tag, bool is_bbl_printer);
@@ -668,8 +796,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         static const float Wipe_Width;
         static const float Wipe_Height;
-
-        static bool s_IsBBLPrinter;
 
     private:
         using AxisCoords = std::array<double, 4>;
@@ -694,6 +820,19 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             float feedrate; // mm/s
 
             void reset();
+        };
+
+        // Klipper SAVE_GCODE_STATE: what RESTORE_GCODE_STATE puts back.
+        struct KlipperGCodeState
+        {
+            AxisCoords origin;                     // G92 offsets, mm
+            std::array<bool, 3> axis_origin_known;
+            AxisCoords position;                   // mm, used by RESTORE_GCODE_STATE MOVE=1
+            std::array<bool, 3> axis_position_known;
+            float e_position;                      // E in G-code coordinates at save time, mm
+            EPositioningType global_positioning_type;
+            EPositioningType e_local_positioning_type;
+            float feedrate;                        // mm/s
         };
 
         struct CpColor
@@ -905,7 +1044,16 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             double role_cache;
             std::map<ExtrusionRole, std::pair<double, double>> filaments_per_role;
 
+            // Tracks how far each filament is retracted behind the nozzle tip (in mm^3),
+            // used on SEMM printers with filament ramming (e.g. Prusa MMU) so cooling,
+            // stamping, and loading moves inside the cooling tube are not counted as extrusion.
+            std::vector<double> filament_retracted_volume;
+            bool recent_toolchange{ false };
+
             void reset();
+
+            void on_toolchange() { recent_toolchange = true; }
+            double apply_retraction_tracking(double extruded_volume, size_t filament_id, double parking_volume, double extra_loading_volume);
 
             void increase_support_caches(double extruded_volume);
             void increase_model_caches(double extruded_volume);
@@ -1258,10 +1406,15 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool m_processing_homing_move { false };
         ExclusionVolumePathChecker m_exclusion_volume_path_checker;
         CachedPosition m_cached_position;
+        // Klipper SAVE_GCODE_STATE states by NAME.
+        std::unordered_map<std::string, KlipperGCodeState> m_klipper_gcode_states;
         bool m_wiping;
         bool m_flushing; // mark a section with real flush
         bool m_virtual_flushing; // mark a section with virtual flush, only for statistics
         bool m_wipe_tower;
+        bool m_track_retracted_filament{ false };
+        float m_parking_position{ 0.0f };
+        float m_extra_loading_move{ 0.0f };
         // Current-section SKIPPABLE state. Set by process_tags when inside a SKIPPABLE_* region;
         // stamped onto each TimeBlock. The shipping time_lapse_gcode template emits SKIPPABLE_*
         // widely, so these commonly go active (true / stTimelapse) and stamp blocks on most slices.
@@ -1330,12 +1483,27 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // pre-machine-frame (build-volume) frame.
         MachineFrameTransform m_machine_frame_transform;
         bool                  m_belt_printer{ false };
+        // A belt printer with an infinite axis: the edge of the G-code bed-area check that the belt carries
+        // the part past, in G-code axes.
+        std::optional<BedOpenEdge> m_belt_open_edge;
         // Of a belt print, the linear part of its G-code back-transform, for the boxes of the masses.
         std::optional<Matrix3d> m_belt_linear;
 
         unsigned int m_line_id;
         unsigned int m_last_line_id;
         float m_feedrate; // mm/s
+        // Orca: Bambu Lab firmware runs a G2/G3 as one smooth arc. While process_G2_G3() times such an arc as
+        // chords, this describes it, so the chords take the arc's own speed limit and neither meet each other
+        // nor the moves around the arc at jerk limited corners.
+        struct SmoothArc
+        {
+            float radius; // mm
+            Vec3f start_tangent;
+            Vec3f end_tangent;
+            bool first_chord;
+            bool last_chord;
+        };
+        std::optional<SmoothArc> m_smooth_arc;
         float m_width; // mm
         float m_height; // mm
         float m_forced_width; // mm
@@ -1346,11 +1514,24 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         float m_z_offset; // mm
 // ORCA: Add Pressure Advance visualization support
         float m_pressure_advance;
+        // Orca: Active unsupported-width percentage while parsing moves.
+        float m_overhang_percentage;
+        // Orca: Snapshot the active slice-plane spacing alongside each move's percentage.
+        float m_overhang_z_distance;
+        // Ordered chunks are inert until a matching motion's inline marker consumes them.
+        GCodeProcessorResult::OverhangRuns m_overhang_profile;
+        size_t m_overhang_profile_samples{ 0 };
+        ETags m_overhang_profile_type{ ETags::Overhang_Arc };
+        // One-based id of the line profile the next pieces of a split G1 may still extend.
+        unsigned int m_open_overhang_line_profile{ 0 };
         ExtrusionRole m_extrusion_role;
         std::vector<int> m_filament_maps;
         std::vector<unsigned char> m_last_filament_id;
         std::vector<unsigned char> m_filament_id;
         unsigned char m_extruder_id;
+        // Number of the last T command, even one naming a tool with no filament; -1 before any.
+        int m_selected_tool{-1};
+        bool m_is_imex{false};
         // Cached get_machine_config_idx() value; its inputs (active extruder + recorder occupancy)
         // change only on filament-change events, where it is recomputed.
         int m_machine_config_idx{0};
@@ -1376,6 +1557,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         size_t m_last_default_color_id;
         bool m_detect_layer_based_on_tag {false};
         int m_seams_count;
+        // Not cleared by reset(): G-code export and the cooling buffer both call it after setting this.
+        Machine m_machine{Machine::from_bambu_flag(true)};
         bool m_measure_g29_time {false};
         bool m_g29_time_added {false};
         bool m_single_extruder_multi_material;
@@ -1494,8 +1677,11 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Orca: if true, only change new layer if ETags::Layer_Change occurs
         // otherwise when we got a lift of z during extrusion, a new layer will be added
         void detect_layer_based_on_tag(bool enabled) { m_detect_layer_based_on_tag = enabled; }
+        const Machine& machine() const { return m_machine; }
+        void set_machine(const Machine& machine) { m_machine = machine; }
 
     private:
+        const std::string& machine_tag(ETags tag) const { return reserved_tag(tag, m_machine.is_bambu()); }
         void register_commands();
         void apply_config(const DynamicPrintConfig& config);
         void apply_config_simplify3d(const std::string& filename);
@@ -1515,6 +1701,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool detect_producer(const std::string_view comment);
 
         // Move
+        GCodeProcessorResult::OverhangRuns take_overhang_profile(const GCodeReader::GCodeLine& line, ETags type);
         void process_G0(const GCodeReader::GCodeLine& line);
         void process_G1(const GCodeReader::GCodeLine& line, const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt);
         enum class G1DiscretizationOrigin {
@@ -1581,6 +1768,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         // Set extruder temperature
         void process_M104(const GCodeReader::GCodeLine& line);
+        // Store the nozzle temperature an M104 or M109 sets for the tool its T names
+        void set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature);
 
         // Process virtual command of M104, in order to help gcodeviewer work
         void process_VM104(const GCodeReader::GCodeLine& line);
@@ -1635,6 +1824,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         // Klipper SET_VELOCITY_LIMIT
         void process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& line);
+
+        // Klipper SAVE_GCODE_STATE / RESTORE_GCODE_STATE
+        void process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line);
+        void process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& line);
 
         // Set extrude factor override percentage
         void process_M221(const GCodeReader::GCodeLine& line);

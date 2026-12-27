@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Meltingplot MBL 133",
-	"model_id": "Meltingplot-MBL-133",
+	"model_id": "meltingplot-meltingplot-mbl-133",
 	"nozzle_diameter": "0.8;0.4;0.6;1.0;1.2",
 	"machine_tech": "FFF",
 	"family": "Meltingplot",

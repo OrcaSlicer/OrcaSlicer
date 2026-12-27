@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Sovol Zero",
-	"model_id": "Sovol-Zero",
+	"model_id": "sovol-sovol-zero",
 	"nozzle_diameter": "0.2;0.4;0.6;0.8;1.0;0.2HS;0.4HS;0.6HS;0.8HS;1.0HS",
 	"machine_tech": "FFF",
 	"family": "Sovol",

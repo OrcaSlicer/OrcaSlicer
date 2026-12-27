@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-ASA @Namma ANA 300X 0.6 nozzle",
+  "renamed_from": "Namma N-ASA @Namma ANA 300 0.6 nozzle",
+  "inherits": "Namma N-ASA @Namma ANA 300X",
+  "from": "system",
+  "setting_id": "zRWvW77Owcj6NIjc",
+  "filament_id": "OFWyeybP",
+  "instantiation": "true",
+  "pressure_advance": ["0.014"],
+  "compatible_printers": ["Namma ANA 300X 0.6 nozzle", "Namma ANA 300G 0.6 nozzle", "Namma Lucy 300Y 0.6 nozzle", "Namma ANA 300X 0.6 nozzle - COPY MODE", "Namma ANA 300X 0.6 nozzle - MIRROR MODE"]
+}

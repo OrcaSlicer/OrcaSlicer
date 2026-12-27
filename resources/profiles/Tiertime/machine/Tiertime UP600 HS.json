@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Tiertime UP600 HS",
-	"model_id": "my_tiertime_up600_01",
+	"model_id": "tiertime-tiertime-up600-hs",
 	"nozzle_diameter": "0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Tiertime",

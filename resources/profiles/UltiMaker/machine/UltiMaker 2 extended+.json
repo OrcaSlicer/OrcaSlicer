@@ -1,7 +1,7 @@
 {
   "type": "machine_model",
   "name": "UltiMaker 2 extended+",
-  "model_id": "UltiMaker-2-extended-plus",
+  "model_id": "ultimaker-ultimaker-2-extended-plus",
   "nozzle_diameter": "0.4;0.6;0.8",
   "machine_tech": "FFF",
   "family": "UltiMaker",

@@ -115,6 +115,22 @@ TEST_CASE("PA pattern resets the extruder after the final layer in absolute E mo
     REQUIRE_THAT(state.final_e, Catch::Matchers::WithinAbs(0., 1e-9));
 }
 
+TEST_CASE("a temperature tower's temperatures are brought into 155-500 and rounded down to 5 degree blocks", "[Calib]")
+{
+    using Catch::Matchers::WithinAbs;
+    CHECK_THAT(clamp_calib_temp(154.), WithinAbs(155., 1e-9));
+    CHECK_THAT(clamp_calib_temp(155.), WithinAbs(155., 1e-9));
+    CHECK_THAT(clamp_calib_temp(230.), WithinAbs(230., 1e-9));
+    CHECK_THAT(clamp_calib_temp(500.), WithinAbs(500., 1e-9));
+    CHECK_THAT(clamp_calib_temp(501.), WithinAbs(500., 1e-9));
+
+    CHECK_THAT(round_calib_temp(232.), WithinAbs(230., 1e-9));
+    CHECK_THAT(round_calib_temp(234.9), WithinAbs(230., 1e-9));
+    CHECK_THAT(round_calib_temp(235.), WithinAbs(235., 1e-9));
+    CHECK_THAT(round_calib_temp(clamp_calib_temp(999.)), WithinAbs(500., 1e-9));
+    CHECK_THAT(round_calib_temp(clamp_calib_temp(1.)), WithinAbs(155., 1e-9));
+}
+
 namespace {
 
 // Filament fed per mm over all extruding moves of a PA pattern printed with `filament_id`, in relative E mode.
@@ -184,4 +200,29 @@ TEST_CASE("PA pattern extrudes with the diameter and flow ratio of its test fila
     // Same lines, so the feed scales with the flow ratio over the filament cross-section.
     const double expected = (1.75 * 1.75) / (2.85 * 2.85) * 0.9;
     REQUIRE_THAT(second / first, Catch::Matchers::WithinRel(expected, 0.005));
+}
+
+TEST_CASE("A pressure advance pattern writes the tags of the machine it is made for", "[Calib][Machine]")
+{
+    const auto pattern_gcode = [](bool is_bbl_machine) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        Model              model;
+        model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
+        Calib_Params params;
+        params.mode  = CalibMode::Calib_PA_Pattern;
+        params.start = 0.;
+        params.end   = 0.02;
+        params.step  = 0.002;
+        CalibPressureAdvancePattern pattern(params, config, is_bbl_machine, *model.objects.front(), Vec3d(0, 0, 0));
+        std::string gcode;
+        for (const CustomGCode::Item &item : pattern.generate_custom_gcodes(config, is_bbl_machine, *model.objects.front(), Vec3d(0, 0, 0)).gcodes)
+            gcode += item.extra;
+        return gcode;
+    };
+    const std::string generic = pattern_gcode(false);
+    CHECK(generic.find(";TYPE:") != std::string::npos);
+    CHECK(generic.find("; FEATURE: ") == std::string::npos);
+    const std::string bambu = pattern_gcode(true);
+    CHECK(bambu.find("; FEATURE: ") != std::string::npos);
+    CHECK(bambu.find(";TYPE:") == std::string::npos);
 }

@@ -5,6 +5,7 @@
 #include "ICameraSignalingChannel.hpp"
 #include "bambu_networking.hpp"
 
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
@@ -155,6 +156,7 @@ public:
     int set_server_callback(OnServerErrFn fn);
     int send_message(std::string dev_id, std::string json_str, int qos, int flag);
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
+    bool supports_ams_slot_refresh() const;
     int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode);
     int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode);
     int command_start_camera(std::string dev_id);
@@ -188,9 +190,15 @@ public:
     int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
     FilamentSyncMode get_filament_sync_mode() const;
+    bool requires_upload_check() const;
+    bool needs_status_pull_before_ready() const;
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull);
+    std::vector<MachineTopology::MaterialUnit> material_units() const;
     CameraStreamMode get_camera_stream_mode() const;
     std::string get_local_camera_stream_url() const;
+    std::vector<CameraInfo> get_cameras() const;
+    int get_selected_camera_index() const;
+    bool select_camera(int index);
     std::string to_orca_filament_id(const std::string& printer_filament_id) const;
     std::string from_orca_filament_id(const std::string& orca_filament_id) const;
     int request_bind_ticket(std::string* ticket);

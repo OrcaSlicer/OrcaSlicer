@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Creality CR-M4",
-	"model_id": "Creality-CR-M4",
+	"model_id": "creality-creality-cr-m4",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Creality",

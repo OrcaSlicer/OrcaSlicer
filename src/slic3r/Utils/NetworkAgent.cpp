@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>
 
@@ -836,6 +837,13 @@ int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int s
     return -1;
 }
 
+bool NetworkAgent::supports_ams_slot_refresh() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->supports_ams_slot_refresh();
+    return true;
+}
+
 int NetworkAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
@@ -1079,12 +1087,33 @@ FilamentSyncMode NetworkAgent::get_filament_sync_mode() const
     return FilamentSyncMode::none;
 }
 
+bool NetworkAgent::requires_upload_check() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->requires_upload_check();
+    return true;
+}
+
+bool NetworkAgent::needs_status_pull_before_ready() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->needs_status_pull_before_ready();
+    return false;
+}
+
 bool NetworkAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode)
 {
     if (m_printer_agent) {
         return m_printer_agent->fetch_filament_info(dev_id, sync_mode);
     }
     return false;
+}
+
+std::vector<MachineTopology::MaterialUnit> NetworkAgent::material_units() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->material_units();
+    return {};
 }
 
 std::string NetworkAgent::to_orca_filament_id(const std::string& printer_filament_id) const
@@ -1113,6 +1142,27 @@ std::string NetworkAgent::get_local_camera_stream_url() const
     if (m_printer_agent)
         return m_printer_agent->get_camera_url();
     return {};
+}
+
+std::vector<CameraInfo> NetworkAgent::get_cameras() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_cameras();
+    return {};
+}
+
+int NetworkAgent::get_selected_camera_index() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->get_selected_camera_index();
+    return 0;
+}
+
+bool NetworkAgent::select_camera(int index)
+{
+    if (m_printer_agent)
+        return m_printer_agent->select_camera(index);
+    return false;
 }
 
 int NetworkAgent::request_bind_ticket(std::string* ticket)

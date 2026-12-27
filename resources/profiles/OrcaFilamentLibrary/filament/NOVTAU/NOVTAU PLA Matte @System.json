@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PLA Matte @System",
+	"inherits": "NOVTAU PLA Matte @base",
+	"from": "system",
+	"setting_id": "Z0NqNyGVRnzwfK8j",
+	"instantiation": "true",
+	"compatible_printers": []
+}

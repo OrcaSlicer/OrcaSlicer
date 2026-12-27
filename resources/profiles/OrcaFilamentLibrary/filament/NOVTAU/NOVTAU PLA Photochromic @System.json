@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PLA Photochromic @System",
+	"inherits": "NOVTAU PLA Photochromic @base",
+	"from": "system",
+	"setting_id": "wARXUCRX9UdlJ42e",
+	"instantiation": "true",
+	"compatible_printers": []
+}

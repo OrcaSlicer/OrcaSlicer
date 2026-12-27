@@ -1,0 +1,11 @@
+{
+  "type": "machine_model",
+  "name": "Namma EVA 1000 - 3DP25",
+  "model_id": "namma-namma-eva-1000-3dp25",
+  "nozzle_diameter": "3.0",
+  "family": "EVA",
+  "machine_tech": "FFF",
+  "bed_model": "",
+  "bed_texture": "",
+  "default_materials": "Namma N-ABS-CF Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle;Namma N-PC-ABS-GF Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle;Namma N-PLA Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle;Namma N-PETG Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle;Namma Generic Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle"
+}

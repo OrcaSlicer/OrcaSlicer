@@ -6,6 +6,7 @@
 #include "libslic3r/Circle.hpp"
 #include "CoolingBuffer.hpp"
 #include "GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include <algorithm>
 #include <array>
 #include <boost/algorithm/string/predicate.hpp>
@@ -46,6 +47,7 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_g
     m_layer_timer_config.machine_load_filament_time.value   = 0.;
     m_layer_timer_config.machine_unload_filament_time.value = 0.;
     m_layer_timer_config.machine_tool_change_time.value     = 0.;
+    m_layer_timer.set_machine(Machine::from_bambu_flag(gcodegen.writer().is_bbl_printers()));
     this->reset(gcodegen.writer().get_position());
 
     const std::vector<Extruder> &extruders = gcodegen.writer().extruders();
@@ -1126,7 +1128,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
         if (additional_fan_speed_new != m_additional_fan_speed) {
             m_additional_fan_speed = additional_fan_speed_new;
             if (immediately_apply && m_config.auxiliary_fan.value)
-                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed);
+                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed, m_config.sync_auxiliary_fan_to_second_fan.value);
         }
     };
 
@@ -1187,8 +1189,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 fan_speed_change_requests[CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START] = true;
                 need_set_fan = true;
             }
-        } else if (line->type & CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_END && fan_speed_change_requests[CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START]) {
-            if (supp_interface_fan_control) {
+        } else if (line->type & CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_END) {
+            if (supp_interface_fan_control && fan_speed_change_requests[CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START]) {
                 fan_speed_change_requests[CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START] = false;
             }
             need_set_fan = true;
@@ -1209,7 +1211,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 need_set_fan = true;
             }
             if (m_additional_fan_speed != -1 && m_config.auxiliary_fan.value)
-                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed);
+                new_gcode += GCodeWriter::set_additional_fan(m_additional_fan_speed, m_config.sync_auxiliary_fan_to_second_fan.value);
         }
         else if (line->type & CoolingLine::TYPE_BELT_BAND_START) {
             m_belt_band_active = true;

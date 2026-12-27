@@ -1,0 +1,11 @@
+{
+  "type": "machine_model",
+  "name": "Namma Lucy 300Y",
+  "model_id": "namma-namma-lucy-300y",
+  "nozzle_diameter": "0.4;0.6;0.8",
+  "family": "LUCY",
+  "machine_tech": "FFF",
+  "bed_model": "Namma 300_buildplate_model.stl",
+  "bed_texture": "Namma 300_buildplate_texture.png",
+  "default_materials": "Namma N-PLA @Namma ANA 300X 0.4 nozzle;Namma N-PLA @Namma ANA 300X 0.6 nozzle;Namma N-PLA @Namma ANA 300X 0.8 nozzle"
+}

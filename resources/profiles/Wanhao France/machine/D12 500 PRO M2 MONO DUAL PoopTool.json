@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "D12 500 PRO M2 MONO DUAL PoopTool",
-	"model_id": "D12 500 PRO M2 MONO DUAL PoopTool",
+	"model_id": "wanhao-france-d12-500-pro-m2-mono-dual-pooptool",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Wanhao France",

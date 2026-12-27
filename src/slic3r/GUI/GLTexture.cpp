@@ -162,7 +162,8 @@ GLTexture::~GLTexture()
     reset();
 }
 
-bool GLTexture::load_from_file(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy)
+bool GLTexture::load_from_file(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy,
+                               unsigned int max_size_px)
 {
     reset();
 
@@ -170,7 +171,9 @@ bool GLTexture::load_from_file(const std::string& filename, bool use_mipmaps, EC
         return false;
 
     if (boost::algorithm::iends_with(filename, ".png"))
-        return load_from_png(filename, use_mipmaps, compression_type, apply_anisotropy);
+        return load_from_image(filename, use_mipmaps, compression_type, apply_anisotropy, max_size_px, wxBITMAP_TYPE_PNG);
+    else if (boost::algorithm::iends_with(filename, ".jpg") || boost::algorithm::iends_with(filename, ".jpeg"))
+        return load_from_image(filename, use_mipmaps, compression_type, apply_anisotropy, max_size_px, wxBITMAP_TYPE_JPEG);
     else
         return false;
 }
@@ -865,15 +868,22 @@ static bool to_squared_power_of_two(const std::string& filename, int max_size_px
     return ret;
 }
 
-bool GLTexture::load_from_png(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy)
+bool GLTexture::load_from_image(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy,
+                                unsigned int max_size_px, wxBitmapType bitmap_type)
 {
     const bool compression_enabled = (compression_type != None) && OpenGLManager::are_compressed_textures_supported();
 
-    // Load a PNG with an alpha channel.
+    // PNG may carry an alpha channel; JPEG has none and is read as opaque.
     wxImage image;
-    if (!image.LoadFile(wxString::FromUTF8(filename.c_str()), wxBITMAP_TYPE_PNG)) {
+    if (!image.LoadFile(wxString::FromUTF8(filename.c_str()), bitmap_type)) {
         reset();
         return false;
+    }
+
+    const int longer_side = std::max(image.GetWidth(), image.GetHeight());
+    if (max_size_px > 0 && longer_side > int(max_size_px)) {
+        const double scale = double(max_size_px) / longer_side;
+        image.Rescale(std::max(int(image.GetWidth() * scale), 1), std::max(int(image.GetHeight() * scale), 1), wxIMAGE_QUALITY_BOX_AVERAGE);
     }
 
     m_width = image.GetWidth();

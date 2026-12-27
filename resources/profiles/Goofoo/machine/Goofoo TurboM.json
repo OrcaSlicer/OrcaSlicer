@@ -6,6 +6,6 @@
   "bed_texture": "Goofoo-TurboM-texture.svg",
   "family": "Goofoo",
   "machine_tech": "FFF",
-  "model_id": "V002",
+  "model_id": "goofoo-goofoo-turbom",
   "default_materials": "Goofoo ABS @System"
 }

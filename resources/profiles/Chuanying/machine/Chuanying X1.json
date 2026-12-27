@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Chuanying X1",
-	"model_id": "Chuanying-X1",
+	"model_id": "chuanying-chuanying-x1",
 	"nozzle_diameter": "0.25;0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Chuanying",

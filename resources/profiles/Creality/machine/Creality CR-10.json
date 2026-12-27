@@ -8,6 +8,6 @@
 	"family": "Creality",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "Creality_CR_10",
+	"model_id": "creality-creality-cr-10",
 	"default_materials": "CR-PETG @CR-10-all;CR-TPU @CR-10-all;CR-PLA @CR-10-all;Generic ABS @CR-10-all"
 }

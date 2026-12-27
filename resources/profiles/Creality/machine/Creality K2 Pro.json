@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Creality K2 Pro",
-	"model_id": "Creality_K2_Pro",
+	"model_id": "creality-creality-k2-pro",
 	"nozzle_diameter": "0.2;0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Creality",

@@ -6,6 +6,6 @@
 	"bed_texture": "M5-CE-texture.svg",
 	"family": "Anker",
 	"machine_tech": "FFF",
-	"model_id": "V81101C3",
+	"model_id": "anker-anker-m5c",
 	"default_materials": "Generic PLA @Anker;Generic PLA+ @Anker;Generic PLA Silk @Anker;Generic TPU @Anker;Generic PETG @Anker;Generic PLA @Anker 0.2 nozzle;Generic PLA @Anker 0.25 nozzle"
 }

@@ -4,7 +4,8 @@ const vec3 ZERO = vec3(0.0, 0.0, 0.0);
 //BBS: add grey and orange
 //const vec3 GREY = vec3(0.9, 0.9, 0.9);
 const vec3 ORANGE = vec3(0.8, 0.4, 0.0);
-const vec3 LightRed = vec3(0.78, 0.0, 0.0);
+// ORCA: the color the overhangs are marked with
+uniform vec3 overhang_color;
 const vec3 LightBlue = vec3(0.73, 1.0, 1.0);
 const float EPSILON = 0.0001;
 
@@ -34,16 +35,18 @@ uniform bool use_color_clip_plane;
 uniform vec4 uniform_color_clip_plane_1;
 uniform vec4 uniform_color_clip_plane_2;
 uniform SlopeDetection slope;
+// The G-code preview's solid model stands in for the toolpaths, so a face that points up or
+// down, past flat_face_normal_z, wears the colour of the top or bottom surface printed there rather
+// than the walls'.
+uniform bool use_flat_face_colors;
+uniform vec4 up_face_color;
+uniform vec4 down_face_color;
+uniform float flat_face_normal_z;
 
 // ORCA: a part of a translucent filament, drawn as its print would show in premultiplied color, see
 // GLVolumeCollection::render(). It catches a highlight only with translucent_gloss, in realistic view.
 uniform bool translucent_filament;
 uniform bool translucent_gloss;
-
-#ifdef ENABLE_ENVIRONMENT_MAP
-    uniform sampler2D environment_tex;
-    uniform bool use_environment_tex;
-#endif // ENABLE_ENVIRONMENT_MAP
 
 uniform PrintVolumeDetection print_volume;
 // BBS H2D/H2C per-extruder printable height (3DScene.cpp): .x = flag (>=1 active), .y/.z = the two
@@ -128,6 +131,13 @@ void main()
     else
 	    color = uniform_color;
 
+    if (use_flat_face_colors) {
+        if (world_normal_z > flat_face_normal_z)
+            color.rgb = up_face_color.rgb;
+        else if (world_normal_z < -flat_face_normal_z)
+            color.rgb = down_face_color.rgb;
+    }
+
     if (slope.actived) {
          if(world_pos.z<0.1&&world_pos.z>-0.1)
          {
@@ -136,8 +146,9 @@ void main()
          }
          else if( world_normal_z < slope.normal_z - EPSILON)
          {
-                color.rgb = color.rgb * 0.5 + LightRed * 0.5;
-                color.a = 0.8;
+            // ORCA optimized blend amount for overhang color
+            color.rgb = color.rgb * 0.65 + overhang_color * 0.35;
+            color.a = 1.0;
          }
     }
     // if the fragment is outside the print volume -> use darker color
@@ -167,11 +178,6 @@ void main()
     }
     float shade = shadow_shade();
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    if (use_environment_tex)
-        out_color = vec4((0.45 * texture(environment_tex, normalize(eye_normal).xy * 0.5 + 0.5).xyz + 0.8 * color.rgb * intensity.x) * shade, color.a);
-    else
-#endif
     if (translucent_filament)
         out_color = translucent_filament_color(color.rgb * intensity.x * shade, color.a,
                                                translucent_gloss ? vec3(intensity.y * shade) : ZERO, abs(normalize(eye_normal).z));

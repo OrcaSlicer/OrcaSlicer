@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Kingroon KLP1",
-	"model_id": "Kingroon KLP1",
+	"model_id": "kingroon-kingroon-klp1",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Kingroon",

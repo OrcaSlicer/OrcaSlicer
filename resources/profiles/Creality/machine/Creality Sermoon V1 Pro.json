@@ -8,6 +8,6 @@
 	"family": "Creality",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "Creality_Sermoon_V1_Pro",
+	"model_id": "creality-creality-sermoon-v1-pro",
 	"default_materials": "CR-TPU @Sermoon V1 Pro-all;CR-PETG @Sermoon V1 Pro-all;Generic ABS @Sermoon V1 Pro-all;CR-PLA @Sermoon V1 Pro-all;Hyper PLA @Sermoon V1 Pro-all"
 }

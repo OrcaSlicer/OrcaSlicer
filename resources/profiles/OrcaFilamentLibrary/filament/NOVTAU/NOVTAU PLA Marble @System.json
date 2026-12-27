@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PLA Marble @System",
+	"inherits": "NOVTAU PLA Marble @base",
+	"from": "system",
+	"setting_id": "lWvhkpMte1jAiUQE",
+	"instantiation": "true",
+	"compatible_printers": []
+}

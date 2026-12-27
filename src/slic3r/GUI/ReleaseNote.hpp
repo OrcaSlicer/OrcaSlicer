@@ -102,10 +102,16 @@ public:
     void RunScript(std::string script);
     void on_dpi_changed(const wxRect& suggested_rect) override;
     void update_version_info(wxString release_note, wxString version);
+    void set_channel_label(const wxString& label);
+    void set_release_url(const wxString& url);
+    void set_install_in_app(bool in_app);
+    void set_downgrade(bool downgrade);
+    void set_same_version(bool same_version);
     std::vector<std::string> splitWithStl(std::string str, std::string pattern);
 
     wxStaticBitmap*   m_brand{nullptr};
     Label *           m_text_up_info{nullptr};
+    Label *           m_text_channel{nullptr};
     wxWebView*        m_vebview_release_note{nullptr};
     wxSimplebook*     m_simplebook_release_note{nullptr};
     wxScrolledWindow* m_scrollwindows_release_note{nullptr};
@@ -113,11 +119,17 @@ public:
     Label *           m_staticText_release_note{nullptr};
     wxStaticBitmap*   m_bitmap_open_in_browser;
     Button*           m_button_skip_version;
-    LabeledCheckBox*  m_cb_stable_only;
     Button*           m_button_download;
+    // Set by set_install_in_app(): the info line and the button must agree on it.
+    bool              m_install_in_app{false};
+    // Set by set_downgrade(): the info line says the version is older than this one.
+    bool              m_downgrade{false};
+    // Set by set_same_version(): the info line says the version is the one already running.
+    bool              m_same_version{false};
     Button*           m_button_cancel;
     std::string       url_line;
     std::string       html_source;
+    wxString          m_release_url;
 };
 
 class SecondaryCheckDialog : public DPIFrame

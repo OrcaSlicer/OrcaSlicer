@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-06 11:06-0600\n"
+"POT-Creation-Date: 2026-11-17 13:42+0100\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -6500,6 +6500,10 @@ msgstr "레이어 높이"
 
 msgid "Line Width"
 msgstr "선 너비"
+
+# AI Translated
+msgid "Overhang"
+msgstr "오버행"
 
 msgid "Actual Speed"
 msgstr "실제 속도"
@@ -13407,8 +13411,10 @@ msgstr "다른 레이어 속도"
 msgid "Overhang speed"
 msgstr "오버행 속도"
 
-msgid "This is the speed for various overhang degrees. Overhang degrees are expressed as a percentage of line width. 0 speed means no slowing down for the overhang degree range and wall speed is used"
-msgstr "다양한 오버행 각도에 대한 속도입니다. 오버행 정도는 선 너비의 백분율로 표시됩니다. 0 속도는 오버행 정도에 대한 감속이 없음을 의미하며 벽 속도가 사용됩니다"
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhang is the unsupported fraction of the wall line width. Speeds are interpolated between targets at 10%, 25%, 50%, 75% and 87%. The reference speed is the outer or inner wall speed after volumetric and scarf-seam limits; percentage values use this reference. Targets above it print faster only with Allow overhang speeds above wall speed enabled; other targets retain existing path-speed limits. Setting the first target to 0 disables interpolation below 10%. For the remaining targets, 0 uses wall speed at that point; neighboring targets can still change speed in between."
+msgstr "오버행은 벽 선 너비 중 지지되지 않는 부분의 비율입니다. 속도는 10%, 25%, 50%, 75%, 87%에 설정된 목표 속도 사이에서 보간됩니다. 기준 속도는 압출 속도 및 스카프 조인트 재봉선에 따른 제한을 적용한 후의 외벽 또는 내벽 속도이며, % 값은 이 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 그 밖의 목표 속도에는 기존 경로 속도 제한이 그대로 적용됩니다. 첫 번째 목표 속도를 0으로 설정하면 10% 미만에서는 보간하지 않습니다. 나머지 목표 속도는 0으로 설정하면 해당 제어점에서 벽 속도를 사용하지만, 그 사이의 속도는 인접한 목표 속도에 따라 달라질 수 있습니다."
 
 msgid "Set speed for external and internal bridges"
 msgstr "외부 및 내부 브릿지 속도 설정"
@@ -15521,13 +15527,13 @@ msgstr "\"%3%\"의 %1% 수정자 \"%2%\"(총 %4%개)이(가) 둘레 전체를 �
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "\"%2%\"의 수정자 \"%1%\"이(가) 재봉선에 영향을 주지 않았습니다(출력된 둘레의 중심선에 닿지 않았을 수 있습니다)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "\"%2%\"의 수정자 \"%1%\"이(가) 재봉선에 영향을 주지 않았습니다"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "\"%2%\"의 수정자 \"%1%\"(총 %3%개)이(가) 재봉선에 영향을 주지 않았습니다(출력된 둘레의 중심선에 닿지 않았을 수 있습니다)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "\"%2%\"의 수정자 \"%1%\"(총 %3%개)이(가) 재봉선에 영향을 주지 않았습니다"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15790,8 +15796,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "권장 노즐 온도 범위가 잘못되었습니다. 하한값은 상한값보다 낮아야 합니다."
 
 # AI Translated
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "그래도 출력하려면 기본 설정 / 제어 / 슬라이싱 / 혼합 온도 제한 해제 옵션을 활성화하십시오."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "그래도 출력하려면 기본 설정 / 동작 / 준비 하기 / 혼합 온도 제한 해제 옵션을 활성화하십시오."
 
 msgid "No extrusions under current settings."
 msgstr "현재 설정에 압출기가 없습니다."
@@ -16975,7 +16981,7 @@ msgid ""
 "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n"
 "\n"
 "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is applied even if the overhanging perimeter is part of a bridge.\n"
-"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75% overhang speed will be applied, limited by the bridge speed."
+"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed."
 msgstr ""
 "둘레가 위로 말려 올라갈 수 있는 영역에서 출력 속도를 늦추려면 이 옵션을 활성화하십시오.\n"
 "예를 들어 Benchy 선체 앞부분과 같은 날카로운 모서리의 오버행을 출력할 때 추가 감속이 적용되어, 여러 레이어에 걸쳐 누적되는 말림을 줄여 줍니다.\n"
@@ -16990,10 +16996,72 @@ msgstr ""
 "3. 그래도 아티팩트가 나타나면 유연한 압출량(ERS)을 활성화하여 압출량 전환을 더 부드럽게 하십시오.\n"
 "\n"
 "참고: 이 옵션을 활성화하면 오버행 둘레가 오버행처럼 처리되어, 오버행 둘레가 브릿지의 일부인 경우에도 오버행 속도가 적용됩니다.\n"
-"예를 들어 둘레가 100% 오버행이고 아래에서 받쳐 주는 벽이 없으면 75% 오버행 속도가 적용되며, 브릿지 속도로 제한됩니다."
+"예를 들어 둘레가 100% 오버행이고 아래에서 받쳐 주는 벽이 없으면 75–100% 오버행 속도가 적용되며, 브릿지 속도로 제한됩니다."
+
+# AI Translated
+msgid "Allow overhang speeds above wall speed"
+msgstr "벽 속도보다 빠른 오버행 속도 허용"
+
+# AI Translated
+msgid ""
+"Print overhanging outer and inner walls faster when their overhang speed is set above the wall speed, up to the maximum volumetric speed of the filament. When disabled, overhang speeds never make a wall print faster than it would without the overhang.\n"
+"Bridges, overhang walls, fully unsupported walls, scarf seams and walls whose speed other settings change, such as small perimeters or resonance avoidance, are never sped up."
+msgstr ""
+"오버행 속도가 벽 속도보다 높게 설정된 경우, 오버행이 있는 외벽과 내벽을 필라멘트의 최대 압출 속도까지 더 빠르게 출력합니다. 비활성화하면 오버행 속도 때문에 벽이 오버행이 없을 때보다 빠르게 출력되는 일은 없습니다.\n"
+"브릿지, 오버행 벽, 완전히 지지되지 않는 벽, 스카프 조인트 재봉선, 그리고 \"작은 둘레\"나 \"공진 회피\"처럼 다른 설정이 속도를 바꾸는 벽은 빨라지지 않습니다."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "벽 선 너비의 10%가 지지되지 않을 때의 목표 속도입니다. \"해상도\"에 0.0025 mm를 더한 값 이하의 오버행은 슬라이싱 오차로 간주되어 실제 벽 속도를 유지합니다. 아라크네 벽 생성기에서는 \"최대 벽 편차\"가 더 크면 \"해상도\" 대신 사용됩니다. 그 지점부터 10%까지는 실제 벽 속도에서 이 값까지 속도가 선형 보간됩니다. 오차가 10%에 도달하면 10% 지점에서 이 값으로 바뀝니다. 0으로 설정하면 이 첫 구간의 보간을 사용하지 않습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
 
 msgid "mm/s or %"
 msgstr "mm/s 또는 %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "벽 선 너비의 25%가 지지되지 않을 때의 목표 속도입니다. 10%에서 25% 사이에서는 이전 제어점에서 이 값까지 속도가 선형 보간됩니다. 0으로 설정하면 이 제어점에서 벽 속도를 사용하며, 기존 속도 제한이 적용됩니다. 제어점 사이의 속도는 인접한 목표 속도에 따라 여전히 달라질 수 있습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "벽 선 너비의 50%가 지지되지 않을 때의 목표 속도입니다. 25%에서 50% 사이에서는 이전 제어점에서 이 값까지 속도가 선형 보간됩니다. 0으로 설정하면 이 제어점에서 벽 속도를 사용하며, 기존 속도 제한이 적용됩니다. 제어점 사이의 속도는 인접한 목표 속도에 따라 여전히 달라질 수 있습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "벽 선 너비의 75%가 지지되지 않을 때의 목표 속도입니다. 50%에서 75% 사이에서는 이전 제어점에서 이 값까지 속도가 선형 보간됩니다. 0으로 설정하면 이 제어점에서 벽 속도를 사용하며, 기존 속도 제한이 적용됩니다. 제어점 사이의 속도는 인접한 목표 속도에 따라 여전히 달라질 수 있습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "벽 선 너비의 87%가 지지되지 않을 때의 목표 속도입니다. 75%에서 87% 사이에서는 이전 제어점에서 이 값까지 속도가 선형 보간됩니다. \"구부러진 둘레에서 감속\"이 비활성화된 경우, 속도는 87%에서의 이 값부터 100%에서의 외부 브릿지 속도까지 보간되며, 이 브릿지 목표 속도는 원래 경로 속도를 넘지 않습니다. 활성화된 경우에는 87%에서 100%까지 전 구간에서 이 값을 사용하지만, 벽 속도보다 높은 값은 100%에서 원래 경로 속도로 돌아갑니다. 0으로 설정하면 이 제어점에서 벽 속도를 사용하며, 기존 속도 제한이 적용됩니다. 제어점 사이의 속도는 인접한 목표 속도에 따라 여전히 달라질 수 있습니다. %로 입력 시 벽 기준 속도에 대한 비율로 계산됩니다. 기준 속도보다 높은 목표 속도는 \"벽 속도보다 빠른 오버행 속도 허용\"이 활성화된 경우에만 더 빠르게 출력되며, 압출 속도, 냉각 및 \"구부러진 둘레에서 감속\"에 따른 제한을 받습니다."
 
 # AI Translated
 msgid ""
@@ -17005,8 +17073,16 @@ msgstr ""
 "\n"
 "또한, \"구부러진 둘레에서 감속\"이 비활성화된 경우, 브릿지의 일부이든 오버행이든 상관없이 지지율이 13% 미만인 오버행 벽의 출력 속도가 됩니다."
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "내부 브릿지의 속도. 값을 백분율로 표현하면 bridge_speed를 기준으로 계산됩니다. 기본값은 150%입니다."
+# AI Translated
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"내부 브릿지의 속도. 값을 백분율로 표현하면 bridge_speed를 기준으로 계산됩니다.\n"
+"\n"
+"결과 속도는 필라멘트의 '최대 압출 속도'에 의해 제한됩니다."
 
 msgid "This is the distance from the model to the outermost brim line."
 msgstr "모델과 가장 바깥쪽 브림 선까지의 거리"
@@ -17592,24 +17668,31 @@ msgstr "이 별도의 설정은 반지름이 small_perimeter_threshold 이하인
 msgid "Small perimeters threshold"
 msgstr "작은 둘레 임계값"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "작은 둘레 길이에 대한 임계값을 설정합니다. 기본 임계값은 0mm입니다"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "어떤 벽을 작은 둘레로 볼지 설정합니다. 닫힌 벽 루프의 길이가 이 반지름을 가진 원의 원주(2π × 이 값) 이하이면 \"작은 둘레\" 속도로 출력됩니다. 예를 들어 1mm이면 지름 2mm 이하의 원형 루프가 해당합니다. 0으로 설정하면 비활성화됩니다."
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "작은 서포트 둘레"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "\"작은 둘레\"와 같지만 서포트에 적용됩니다. 이 별도 설정은 `small_support_perimeter_threshold` 이하 영역의 서포트 속도에 영향을 줍니다. 백분율(예: 80%)로 입력하면 위의 서포트 또는 서포트 접점 속도를 기준으로 계산됩니다."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"\"작은 둘레\"와 같지만 서포트에 적용됩니다. 이 별도 설정은 \"작은 서포트 둘레 임계값\"이 작다고 판단하는 서포트 및 서포트 접점 압출에 적용됩니다. 따라서 이 임계값이 기본값인 0이면 효과가 없습니다. 백분율(예: 80%)로 입력하면 위의 서포트 또는 서포트 접점 속도를 기준으로 계산됩니다.\n"
+"\n"
+"결과 속도는 필라멘트의 \"최대 압출 속도\"로 제한됩니다."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "작은 서포트 둘레 임계값"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "작은 서포트 둘레 길이의 임계값을 설정합니다. 기본 임계값은 0mm입니다."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "어떤 서포트 선을 작은 것으로 볼지 설정합니다. 서포트 선 또는 루프의 길이가 이 반지름을 가진 원의 원주(2π × 이 값) 이하이면 \"작은 서포트 둘레\" 속도로 출력됩니다. 예를 들어 1mm이면 길이 6.28mm 이하의 선이 해당합니다. 0으로 설정하면 비활성화됩니다."
 
 msgid "Walls printing order"
 msgstr "벽 출력 순서"
@@ -19664,8 +19747,8 @@ msgid "Flow Compensation Model"
 msgstr "압출량 보상 모델"
 
 # AI Translated
-msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is expressed as a comma separated pair of values for extrusion length and flow correction factor. Each pair is on a separate line, followed by a semicolon, in the following format: \"1.234, 5.678;\""
-msgstr "작은 채우기 영역의 압출량을 조정하는 데 사용되는 압출량 보정 모델입니다. 이 모델은 압출 길이와 압출량 보정 계수를 쉼표로 구분한 값 쌍으로 표현됩니다. 각 쌍은 별도의 줄에 세미콜론을 붙여 다음 형식으로 입력합니다: \"1.234, 5.678;\""
+msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is a curve through points, each a pair of an extrusion length in mm and a flow correction factor. An extrusion gets the factor the curve gives for its length. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "작은 채우기 영역의 압출량을 조정하는 데 사용되는 압출량 보정 모델입니다. 이 모델은 여러 점을 지나는 곡선이며, 각 점은 mm 단위의 압출 길이와 압출량 보정 계수의 쌍입니다. 각 압출에는 해당 길이에 대해 곡선이 나타내는 계수가 적용됩니다. 점은 버튼으로 여는 편집기의 그래프나 표에서 편집합니다."
 
 msgid "Maximum speed X"
 msgstr "X축 최대 속도"
@@ -19991,18 +20074,15 @@ msgid "Smoothing segment length"
 msgstr "유연 분할 길이"
 
 # AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "값이 낮을수록 압출 속도 전환이 더 부드러워집니다. 그러나 이 경우 G-code 파일이 상당히 커지고 프린터가 처리해야 할 지침이 더 많아집니다.\n"
 "\n"
-"기본값인 3이 대부분의 경우에 적합합니다. 프린터가 끊기는 경우 이 값을 늘려 조정 횟수를 줄이십시오.\n"
-"\n"
-"허용된 값: 0.5-5"
+"3이 대부분의 경우에 적합합니다. 프린터가 끊기는 경우 이 값을 늘려 조정 횟수를 줄이십시오."
 
 msgid "Apply only on external features"
 msgstr "외부 기능에만 적용"
@@ -20542,10 +20622,10 @@ msgstr "재봉선 간격"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "폐쇄 루프 압출에서 재봉선의 가시성을 줄이기 위해 루프가 중단되고 지정된 양만큼 짧아집니다.\n"
-"이 양은 mm로 지정하거나 노즐 직경의 백분율로 지정할 수 있습니다. 이 매개 변수의 기본값은 10%입니다."
+"이 양은 mm로 지정하거나 노즐 직경의 백분율로 지정할 수 있습니다."
 
 msgid "Scarf joint seam (beta)"
 msgstr "스카프 조인트 재봉선(베타)"
@@ -20564,17 +20644,19 @@ msgstr "조건부 각도 임계값"
 
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "이 옵션은 조건부 스카프 접합 재봉선를 적용하기 위한 임계값 각도를 설정합니다.\n"
-"주변 루프 내의 최대 각도가 이 값을 초과하는 경우(뾰족한 모서리가 없음을 나타냄) 스카프 조인트 재봉선가 사용됩니다. 기본값은 155°입니다."
+"주변 루프 내의 최대 각도가 이 값을 초과하는 경우(뾰족한 모서리가 없음을 나타냄) 스카프 조인트 재봉선가 사용됩니다."
 
 msgid "Conditional overhang threshold"
 msgstr "조건부 오버행 임계값"
 
+# AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "이 옵션은 스카프 조인트 이음새 적용을 위한 돌출 임계값을 결정합니다. 둘레의 지지되지 않은 부분이 이 임계값보다 작으면 스카프 조인트 심이 적용됩니다. 기본 임계값은 외벽 너비의 40% of로 설정됩니다. 성능 고려 사항으로 인해 돌출 정도가 추정됩니다."
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "이 옵션은 스카프 조인트 이음새 적용을 위한 돌출 임계값을 결정합니다. 둘레의 지지되지 않은 부분이 이 임계값보다 작으면 스카프 조인트 심이 적용됩니다. 임계값은 외벽 너비의 백분율입니다. 성능 고려 사항으로 인해 돌출 정도가 추정됩니다."
 
 msgid "Scarf joint speed"
 msgstr "스카프 조인트 속도"
@@ -20582,11 +20664,11 @@ msgstr "스카프 조인트 속도"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "이 옵션은 스카프 조인트의 출력 속도를 설정합니다. 스카프 조인트를 느린 속도(100mm/s 미만)로 출력하는 것이 좋습니다. 또한 설정 속도가 외벽 또는 내벽의 속도와 크게 다른 경우 '압출 속도 평탄화'를 활성화하는 것이 좋습니다.\n"
 "\n"
-"여기에 지정된 속도가 외부 또는 내부 벽의 속도보다 높을 경우 프린터는 기본적으로 두 가지 속도 중 더 느린 속도로 설정됩니다. 백분율(예: 80%)로 지정되면 속도는 각각의 외부 또는 내부 벽 속도를 기준으로 계산됩니다. 기본값은 100%로 설정되어 있습니다."
+"여기에 지정된 속도가 외부 또는 내부 벽의 속도보다 높을 경우 프린터는 기본적으로 두 가지 속도 중 더 느린 속도로 설정됩니다. 백분율(예: 80%)로 지정되면 속도는 각각의 외부 또는 내부 벽 속도를 기준으로 계산됩니다."
 
 msgid "Scarf joint flow ratio"
 msgstr "스카프 조인트 압출량 비율"
@@ -20599,10 +20681,10 @@ msgstr "스카프 시작 높이"
 
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "스카프의 시작 높이.\n"
-"이 양은 mm 또는 현재 레이어 높이의 백분율로 지정할 수 있습니다. 이 매개변수의 기본값은 0입니다."
+"이 양은 mm 또는 현재 레이어 높이의 백분율로 지정할 수 있습니다."
 
 msgid "Scarf around entire wall"
 msgstr "전체 벽 주위에 스카프"
@@ -20693,8 +20775,8 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "노즐 청소 속도"
 
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "노즐 청소 속도는 이 구성에 지정된 속도 설정에 따라 결정됩니다. 값이 백분율(예: 80%)로 표시되면 이동 속도 설정을 기준으로 계산됩니다. 이 매개 변수의 기본값은 80%입니다."
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "노즐 청소 속도는 이 구성에 지정된 속도 설정에 따라 결정됩니다. 값이 백분율(예: 80%)로 표시되면 이동 속도 설정을 기준으로 계산됩니다."
 
 msgid "Skirt distance"
 msgstr "스커트 거리"
@@ -21290,8 +21372,8 @@ msgstr "서포트의 선 너비. %로 입력 시 노즐 직경에 대한 비율�
 msgid "Loop pattern interface"
 msgstr "접점에서 루프 패턴 사용"
 
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "서포트 상단 접촉 레이어를 루프로 덮습니다. 기본적으로 비활성화되어 있습니다."
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "서포트 상단 접촉 레이어를 루프로 덮습니다."
 
 msgid "Support/raft interface"
 msgstr "서포트/라프트 접점"
@@ -21655,8 +21737,8 @@ msgstr "아래로 갈수록 가지의 직경이 점차 굵어지는 각도. 각�
 msgid "Support wall loops"
 msgstr "서포트 벽 루프"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "이 설정은 [0,2] 범위에서 지지벽의 개수를 지정합니다. 0은 자동을 의미합니다."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "이 설정은 지지벽의 개수를 지정합니다. 0은 자동을 의미합니다."
 
 msgid "Tree support with infill"
 msgstr "채우기가 있는 트리 서포트"
@@ -22218,14 +22300,15 @@ msgid "Minimum wall length"
 msgstr "최소 벽 길이"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "짧고 닫히지 않은 벽이 출력되는 것을 방지하려면 이 값을 조정하십시오. 이로 인해 출력 시간이 늘어날 수 있습니다. 값은 벽 너비의 배수입니다. 값이 높을수록 더 많은 벽과 긴 벽이 제거됩니다.\n"
 "\n"
-"참고: 모델 외부의 시각적 틈을 방지하기 위해 하단 및 상단 표면은 이 값의 영향을 받지 않습니다. 상단 표면으로 간주되는 항목의 감도를 조정하려면 아래 '벽과 표면' 설정에서 '단일 벽 임계값'을 조정하세요. '단일 벽 임계값'은 이 설정이 기본값인 0.5보다 높게 설정되거나 '상단 표면에 단일 벽 생성'이 활성화된 경우에만 표시됩니다."
+"참고: 모델 외부의 시각적 틈을 방지하기 위해 하단 및 상단 표면은 이 값의 영향을 받지 않습니다. 상단 표면으로 간주되는 항목의 감도를 조정하려면 아래 '벽과 표면' 설정에서 '단일 벽 임계값'을 조정하세요. '단일 벽 임계값'은 이 설정이 0.5보다 높게 설정되거나 '상단 표면에 단일 벽 생성'이 활성화된 경우에만 표시됩니다."
 
 # AI Translated
 msgid "Maximum wall resolution"
@@ -39222,6 +39305,226 @@ msgstr "예상 시간:"
 msgid "Remaining time:"
 msgstr "남은 시간:"
 
+# AI Translated
+msgid "Visible range"
+msgstr "표시 범위"
+
+# AI Translated
+msgid "Minimum"
+msgstr "최소"
+
+# AI Translated
+msgid "Maximum"
+msgstr "최대"
+
+# AI Translated
+msgid "Show range"
+msgstr "범위 표시"
+
+# AI Translated
+msgid "Show table"
+msgstr "표 표시"
+
+msgid ""
+"Touchpad: two-finger scroll moves the graph in both directions.\n"
+"Pinch zooms both axes around the pointer."
+msgstr ""
+"터치패드: 두 손가락으로 그래프를 상하좌우로 이동합니다.\n"
+"핀치로 포인터 중심의 두 축을 확대·축소합니다."
+
+# AI Translated
+#. TRN The four %s are names of modifier keys, in this order: Shift (move vertically), Ctrl (zoom horizontally),
+#. then Ctrl and Shift (zoom vertically). Ctrl is the Command key on macOS. Keep the placeholders in this order.
+#, c-format, boost-format
+msgid ""
+"Drag a point to move it, or edit its values in the table.\n"
+"\n"
+"Mouse wheel: move horizontally.\n"
+"%s + mouse wheel: move vertically.\n"
+"%s + mouse wheel: zoom horizontally.\n"
+"%s + %s + mouse wheel: zoom vertically.\n"
+"\n"
+"Show range: enter exact bounds and press Enter or Apply.\n"
+"Show table: show or hide the point values.\n"
+"Reset View: show the full curve.\n"
+"Reset to defaults: restore the model's default points."
+msgstr ""
+"점을 끌어 옮기거나 표에서 값을 수정하세요.\n"
+"\n"
+"마우스 휠: 가로 이동.\n"
+"%s + 휠: 세로 이동.\n"
+"%s + 휠: 가로 확대/축소.\n"
+"%s + %s + 휠: 세로 확대/축소.\n"
+"\n"
+"범위 표시: 경계값 입력 후 Enter 또는 ‘적용’을 누르세요.\n"
+"표 표시: 점 값의 표시 여부를 바꿉니다.\n"
+"보기 초기화: 전체 곡선을 표시합니다.\n"
+"기본값 복원: 모델의 기본 점을 복원합니다."
+
+# AI Translated
+msgid "Middle mouse button: drag to pan both axes."
+msgstr "마우스 가운데 버튼: 드래그로 두 축을 이동합니다."
+
+# AI Translated
+msgid "Graph controls"
+msgstr "그래프 조작"
+
+# AI Translated
+msgid "Reset View"
+msgstr "보기 초기화"
+
+# AI Translated
+msgid "Show the full curve."
+msgstr "전체 곡선을 표시합니다."
+
+# AI Translated
+msgid "Export CSV"
+msgstr "CSV 내보내기"
+
+# AI Translated
+msgid "Export the current points to CSV. This does not save changes to the preset."
+msgstr "현재 점을 CSV로 내보냅니다. 사전 설정 변경은 저장하지 않습니다."
+
+msgid "Import CSV"
+msgstr "CSV 가져오기"
+
+# AI Translated
+#, c-format, boost-format
+msgid "Maximum number of points: %d."
+msgstr "최대 점 개수: %d."
+
+# AI Translated
+msgid "Import points from two CSV columns in table order. Comma or semicolon separators are supported."
+msgstr "표 순서의 CSV 두 열에서 점을 가져옵니다. 구분자는 쉼표 또는 세미콜론입니다."
+
+# AI Translated
+msgid "Add point"
+msgstr "지점 추가"
+
+# AI Translated
+msgid "Remove point"
+msgstr "지점 제거"
+
+# AI Translated
+msgid "Reset to defaults"
+msgstr "기본값 복원"
+
+# AI Translated
+msgid "CSV files (*.csv)|*.csv"
+msgstr "CSV 파일 (*.csv)|*.csv"
+
+# AI Translated
+msgid "Could not read the CSV file."
+msgstr "CSV 파일을 읽을 수 없습니다."
+
+# AI Translated
+#. TRN %d is a one-based line number of the CSV text, %s is the error found in that line.
+#, c-format, boost-format
+msgid "CSV line %d: %s"
+msgstr "CSV %d행: %s"
+
+# AI Translated
+msgid "Could not write the CSV file."
+msgstr "CSV 파일을 쓸 수 없습니다."
+
+# AI Translated
+#. TRN %d is a one-based table row number, %s is the validation message for that row.
+#, c-format, boost-format
+msgid "Table row %d: %s"
+msgstr "표의 %d행: %s"
+
+# AI Translated
+#. TRN A line of the tooltip of a graph point. %1% is the name of an axis, e.g. "Extrusion length (mm)", %2% is the point's value on that axis.
+#, boost-format
+msgid "%1%: %2%"
+msgstr "%1%: %2%"
+
+# AI Translated
+msgid "Changes only the visible range of the graph, not the model values. Press Enter or Apply to update."
+msgstr "그래프 표시 범위만 바꾸며 모델 값은 유지합니다. Enter 또는 ‘적용’으로 갱신합니다."
+
+# AI Translated
+#, c-format, boost-format
+msgid "Allowed range: %s to %s."
+msgstr "허용 범위: %s ~ %s."
+
+# AI Translated
+msgid ""
+"Drag points on the graph or edit their extrusion length and flow correction factor in the table.\n"
+"Lengths and factors must strictly increase. The first length must be 0 and the last factor must be 1."
+msgstr ""
+"그래프의 점을 끌거나 표에서 압출 길이와 압출량 보정 계수를 수정하세요.\n"
+"길이와 계수는 이전 값보다 커야 합니다. 첫 길이는 0, 마지막 계수는 1이어야 합니다."
+
+# AI Translated
+msgid "Extrusion length (mm)"
+msgstr "압출 길이(mm)"
+
+# AI Translated
+msgid "Flow correction factor"
+msgstr "압출량 보정 계수"
+
+# AI Translated
+msgid "CSV must contain exactly two columns per line."
+msgstr "CSV 각 행에는 두 열이 필요합니다."
+
+# AI Translated
+msgid "The curve contains too many points."
+msgstr "곡선에 점이 너무 많습니다."
+
+# AI Translated
+msgid "The CSV file contains no points."
+msgstr "CSV 파일에 점이 없습니다."
+
+# AI Translated
+msgid "Enter finite bounds with minimum less than maximum."
+msgstr "유한한 경계값을 입력하세요. 최솟값은 최댓값보다 작아야 합니다."
+
+# AI Translated
+msgid "Visible range bounds are outside the allowed limits."
+msgstr "표시 범위가 허용 한계를 벗어났습니다."
+
+# AI Translated
+msgid "The visible range is too small."
+msgstr "표시 범위가 너무 작습니다."
+
+# AI Translated
+msgid "Enter a finite number in each cell."
+msgstr "각 셀에 유한한 수를 입력하세요."
+
+# AI Translated
+msgid "The model must contain at least two points."
+msgstr "모델에는 점이 두 개 이상 필요합니다."
+
+# AI Translated
+msgid "The first extrusion length must be 0."
+msgstr "첫 압출 길이는 0이어야 합니다."
+
+# AI Translated
+msgid "Extrusion lengths must strictly increase."
+msgstr "압출 길이는 이전 값보다 커야 합니다."
+
+# AI Translated
+msgid "Flow correction factors must strictly increase."
+msgstr "압출량 보정 계수는 이전 값보다 커야 합니다."
+
+# AI Translated
+msgid "The last flow correction factor must be 1."
+msgstr "마지막 압출량 보정 계수는 1이어야 합니다."
+
+# AI Translated
+msgid "The extrusion length limit depends on the current printer's bed size and model points."
+msgstr "압출 길이 한계는 현재 프린터의 베드 크기와 모델의 점에 따라 달라집니다."
+
+# AI Translated
+msgid "The model is empty. No flow compensation will be applied."
+msgstr "모델이 비어 있습니다. 압출량 보상이 적용되지 않습니다."
+
+#. TRN %s is the reason the small area flow compensation model is invalid.
+#, c-format, boost-format
+msgid "Flow Compensation Model: %s"
+msgstr "압출량 보상 모델: %s"
+
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
 "Precise wall\n"
@@ -39525,7 +39828,6 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS와 같이 뒤틀림이 발생하기 쉬운 소재를 출력할 때, 히트베드 온도를 적절하게 높이면 뒤틀림 가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
 
-# AI Translated
 #~ msgid "Show options when importing STEP file"
 #~ msgstr "STEP 파일 가져오기 시 옵션 표시"
 
@@ -39597,3 +39899,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "SVG 가져오기 실패: 가져온 SVG 데이터를 구문 분석할 수 없습니다."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "오버행 메타데이터"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "벽, 상단 표면, 하단 표면 및 외부 브릿지의 오버행 데이터만 G-code에 기록합니다. 이렇게 하면 미리 보기에서 오버행 보기를 사용할 수 있습니다. 프린터 명령은 변경되지 않지만 슬라이싱 시간이 길어지고 G-code 크기가 커질 수 있습니다."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "오버행: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "오버행: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "오버행: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "오버행 (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "오버행 (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "벽, 상단 표면, 하단 표면 및 외부 브릿지에만 오버행 데이터가 있습니다."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "백분율로 표시"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "로그 스케일로 표시"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "서포트 숨기기"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"켜기: 각 선 너비 중 아래에 재료가 없는 부분의 비율을 표시합니다. 선 너비 전체보다 더 돌출된 벽은 최대 비율로 표시됩니다.\n"
+"끄기: 각도를 표시합니다. 외벽은 표면의 각도를, 내벽은 각 벽의 바깥쪽 가장자리 각도를 표시합니다. 상단 표면, 하단 표면 및 외부 브릿지는 환산된 각도를 표시하며, 아래에 재료가 전혀 없으면 90°가 됩니다."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "작은 값에 더 많은 색상을 배분하여 약한 오버행이 잘 드러나게 하고, 심한 오버행에는 마지막 색상들을 공통으로 사용합니다."

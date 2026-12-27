@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "EXO42 Stage 2",
-	"model_id": "V420S2",
+	"model_id": "volumic-exo42-stage-2",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

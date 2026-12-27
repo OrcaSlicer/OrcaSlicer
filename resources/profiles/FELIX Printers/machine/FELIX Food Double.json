@@ -1,7 +1,7 @@
 {
   "type": "machine_model",
   "name": "FELIX Food Double",
-  "model_id": "felix_food_series",
+  "model_id": "felix-printers-felix-food-double",
   "nozzle_diameter": "0.5;1.0;2.0;3.0;4.0",
   "machine_tech": "FFF",
   "family": "FELIX Printers",

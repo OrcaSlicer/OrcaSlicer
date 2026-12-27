@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Elegoo OrangeStorm Giga",
-	"model_id": "Elegoo-OS-Giga",
+	"model_id": "elegoo-elegoo-orangestorm-giga",
 	"nozzle_diameter": "0.6;0.4;0.8;1.0",
 	"bed_model": "elegoo_orangestorm_giga_buildplate_model.stl",
 	"bed_texture": "elegoo_orangestorm_giga_buildplate_texture.svg",

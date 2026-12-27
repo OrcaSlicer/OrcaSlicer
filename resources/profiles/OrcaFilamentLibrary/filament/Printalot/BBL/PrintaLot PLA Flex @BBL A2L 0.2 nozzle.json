@@ -1,0 +1,23 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PLA Flex @BBL A2L 0.2 nozzle",
+	"inherits": "PrintaLot PLA Flex @base",
+	"from": "system",
+	"setting_id": "sSVVRPIaCM4M8WpH",
+	"instantiation": "true",
+	"filament_cooling_before_tower": [
+		"0"
+	],
+	"filament_flush_temp_fast": [
+		"220"
+	],
+	"filament_max_volumetric_speed": [
+		"1.6"
+	],
+	"filament_start_gcode": [
+		""
+	],
+	"compatible_printers": [
+		"Bambu Lab A2L 0.2 nozzle"
+	]
+}

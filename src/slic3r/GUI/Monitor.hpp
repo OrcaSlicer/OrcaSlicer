@@ -55,9 +55,13 @@
 #include "Lazy.hpp"
 
 namespace Slic3r {
+class IPrinterAgent;
 namespace GUI {
 
 class MediaFilePanel;
+class PrinterWebView;
+class SidebarPrinterWebView;
+template <class Panel> class LazyPage;
 
 class AddMachinePanel : public wxPanel
 {
@@ -86,6 +90,10 @@ private:
     MediaFilePanel*     m_media_file_panel{ nullptr };
     UpgradePanel*       m_upgrade_panel{ nullptr };
     HMSPanel*           m_hms_panel{ nullptr };
+    LazyPage<SidebarPrinterWebView>* m_web_page{ nullptr };
+    std::weak_ptr<IPrinterAgent> m_web_agent;
+    std::string m_web_device_id;
+    wxString m_web_url;
 
 	/* side tools */
     SideTools*      m_side_tools{nullptr};
@@ -158,6 +166,8 @@ public:
     void jump_to_LiveView();
     void jump_to_Rack();
     void update_network_version_footer();
+    void update_web_tab();
+    PrinterWebView* web_view() const;
 };
 
 

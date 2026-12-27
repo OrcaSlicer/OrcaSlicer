@@ -7,6 +7,7 @@
 #include "libslic3r/Semver.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -127,6 +128,7 @@ struct PlateData
     bool            toolpath_outside {false};
     bool            is_label_object_enabled {false};
     int             timelapse_warning_code = 0; // 1<<0 sprial vase, 1<<1 by object
+    int             pause_count = 0; // pause tags in the sliced G-code (slice_info pause_count)
     std::vector<int>          filament_maps;   // 1 base
     using LayerFilaments = std::unordered_map<std::vector<unsigned int>, std::vector<std::pair<int, int>>, GCodeProcessorResult::FilamentSequenceHash>;
     LayerFilaments layer_filaments;
@@ -231,6 +233,8 @@ struct StoreParams
     std::vector<PlateBBoxData*> id_bboxes;
     BBLProject* project = nullptr;
     BBLProfile* profile = nullptr;
+    // The printer the project is for: it decides how slice_info names the objects.
+    Machine machine = Machine::from_bambu_flag(true);
 
     StoreParams() {}
 };

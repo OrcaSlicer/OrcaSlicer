@@ -485,6 +485,7 @@ std::string SceneBenchmarkDialog::report() const
     if (config.get_bool(SETTING_OPENGL_REALISTIC_MODE))
         out << "on, Phong " << on_off(config.get_bool(SETTING_OPENGL_REALISTIC_PHONG)) << ", SSAO "
             << on_off(config.get_bool(SETTING_OPENGL_PHONG_SSAO)) << ", shadows " << config.get(SETTING_OPENGL_REALISTIC_SHADOWS)
+            << ", environment map " << config.get(SETTING_OPENGL_REALISTIC_ENV_MAP)
             << ", in Preview " << on_off(config.get_bool(SETTING_OPENGL_REALISTIC_PREVIEW)) << '\n';
     else
         out << "off\n";

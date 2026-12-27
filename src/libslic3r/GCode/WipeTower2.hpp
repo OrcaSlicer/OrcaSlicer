@@ -68,7 +68,8 @@ public:
 	          const PrintRegionConfig& default_region_config,
 			  int plate_idx, Vec3d plate_origin,
 			  const std::vector<std::vector<float>>& wiping_matrix,
-			  size_t initial_tool);
+			  size_t initial_tool,
+			  bool bbl_tags);
 
 
 	// Set the extruder properties.
@@ -211,6 +212,7 @@ public:
 		float               filament_minimal_purge_on_wipe_tower = 0.f;
         float               retract_length;
         float               retract_speed;
+        float               retract_min_travel;
         float               tower_interface_pre_extrusion_dist = 0.f;
         float               tower_interface_pre_extrusion_length = 0.f;
         float               tower_ironing_area = 4.f;
@@ -281,6 +283,8 @@ private:
     std::vector<std::vector<Vec2f>> m_wall_skip_points;
 
     bool   m_enable_arc_fitting           = false;
+    // Which family's reserved G-code tags the tower writes.
+    bool   m_bbl_tags                     = false;
 
 	// G-code generator parameters.
     float           m_cooling_tube_retraction   = 0.f;
@@ -293,6 +297,7 @@ private:
     bool            m_set_extruder_trimpot      = false;
     bool            m_adhesion                  = true;
     GCodeFlavor     m_gcode_flavor;
+    bool            m_use_firmware_retraction   = false;
 
     // Bed properties
     enum {

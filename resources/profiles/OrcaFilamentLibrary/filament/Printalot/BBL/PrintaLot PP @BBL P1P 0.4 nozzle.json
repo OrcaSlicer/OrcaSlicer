@@ -1,0 +1,27 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PP @BBL P1P 0.4 nozzle",
+	"inherits": "PrintaLot PP @base",
+	"from": "system",
+	"setting_id": "yevUH091jExnJRm2",
+	"instantiation": "true",
+	"enable_pressure_advance": [
+		"1",
+		"0"
+	],
+	"filament_cooling_before_tower": [
+		"0",
+		"0"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow"
+	],
+	"pressure_advance": [
+		"0.015",
+		"0.015"
+	],
+	"compatible_printers": [
+		"Bambu Lab P1P 0.4 nozzle"
+	]
+}

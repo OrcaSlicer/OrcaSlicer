@@ -9,6 +9,8 @@
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include <cstddef>
 #include <vector>
 #include <wx/panel.h>
 #include <wx/string.h>
@@ -16,7 +18,6 @@
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include <wx/tglbtn.h>
 #include <wx/event.h>
-#include <numeric>
 #include <wx/gdicmn.h>
 #include <wx/dialog.h>
 #include "slic3r/GUI/FilamentMapPanel.hpp"
@@ -126,18 +127,12 @@ private:
 
 bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* partplate_ref, bool force_pop_up)
 {
-    auto full_config = wxGetApp().preset_bundle->full_config();
-    const auto nozzle_diameters = full_config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (nozzle_diameters->size() <= 1)
+    // The dialog only applies where the map assigns each filament a tool, and it has zones for two tools. Toolchangers
+    // whose map does not assign tools skip it, so slicing proceeds without interruption.
+    if (!selected_printer_shows_filament_map())
         return true;
 
-    // The filament-grouping dialog is specifically designed for BBL dual-nozzle printers
-    // (e.g. H2D) where filaments must be assigned to a left or right nozzle.
-    // For toolchangers (≥3 tools) and all non-BBL printers the dialog is irrelevant and
-    // confusing; skip it entirely so slicing proceeds without interruption. (#12390)
-    PresetBundle* preset = wxGetApp().preset_bundle;
-    if (!preset || !preset->is_bbl_vendor() || nozzle_diameters->size() != 2)
-        return true;
+    auto full_config = wxGetApp().preset_bundle->full_config();
 
     bool sync_plate = true;
 
@@ -154,8 +149,10 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
 
     std::vector<int> filament_lists;
     if (is_slice_all) {
-        filament_lists.resize(filament_colors.size());
-        std::iota(filament_lists.begin(), filament_lists.end(), 1);
+        // A mixed slot prints with the nozzles of its component filaments.
+        for (size_t i = 0; i < filament_colors.size(); ++i)
+            if (!wxGetApp().preset_bundle->is_mixed_filament(i))
+                filament_lists.push_back(int(i) + 1);
     }
     else {
         filament_lists = partplate_ref->get_extruders();

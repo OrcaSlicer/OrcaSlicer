@@ -43,6 +43,7 @@
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 #include <unordered_map>
 #include <wx/tooltip.h>
+#include <wx/window.h>
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/StaticBox.hpp"
 
@@ -86,7 +87,7 @@ const int LEFT_OFFSET = 2;
  MaterialItem::MaterialItem(wxWindow *parent, wxColour mcolour, wxString mname, std::string filament_id)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
  {
-    m_arraw_bitmap_gray  = ScalableBitmap(this, "drop_down2", FromDIP(8));
+    m_arraw_bitmap_gray  = ScalableBitmap(this, "drop_down2", 8); // ORCA ScalableBitmap applies DPI itself
     m_arraw_bitmap_white =  ScalableBitmap(this, "topbar_dropdown", 12);
     m_transparent_mitem          = ScalableBitmap(this, "transparent_material_up", 20);
     m_filament_wheel_transparent = ScalableBitmap(this,   "filament_transparent", 25);//wxGetApp().dark_mode() ? "filament_dark_transparent"
@@ -119,6 +120,9 @@ void MaterialItem::msw_rescale() {
     m_arraw_bitmap_white.msw_rescale();
     m_transparent_mitem.msw_rescale();
     m_ams_wheel_mitem.msw_rescale();
+    m_filament_wheel_transparent.msw_rescale(); // ORCA
+    m_ams_not_match.msw_rescale();              // ORCA
+    m_rack_nozzle_bitmap.msw_rescale();         // ORCA
 }
 
 void MaterialItem::allow_paint_dropdown(bool flag) {
@@ -243,6 +247,7 @@ void MaterialItem::render(wxDC &dc)
 #ifdef __WXMSW__
     wxSize     size = GetSize();
     wxMemoryDC memdc;
+    memdc.GetImpl()->SetWindow(this); // ORCA GDI+ then sizes fonts for this window's DPI, not the system DPI
     wxBitmap   bmp(size.x, size.y);
     memdc.SelectObject(bmp);
     memdc.Blit({0, 0}, size, &dc, {0, 0});
@@ -994,7 +999,7 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
      m_sizer_ams->Add(m_right_marea_panel, 0, wxEXPAND | wxLEFT, FromDIP(10));
 
      m_sizer_ams_v->Add(m_reset_btn, 0, wxALIGN_RIGHT);
-     m_sizer_ams_v->Add(m_sizer_ams, 0, wxEXPAND | wxBOTTOM, FromDIP(30));
+     m_sizer_ams_v->Add(m_sizer_ams, 0, wxEXPAND | wxBOTTOM, FromDIP(4));
      m_sizer_ams_v->AddStretchSpacer();
      m_sizer_ams_v->Add(m_ams_tips_msg_panel, 0, wxEXPAND | wxBOTTOM, FromDIP(10)); // Orca: wxBOTTOM (REF uses the wxEdge enum by mistake)
 
@@ -1031,6 +1036,11 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
                   : popup_width;
               const int popup_total_width = viewport_width + frame_padding;
               wxSize popup_size(popup_total_width, popup_height);
+
+              // Keep the popup inside the dialog where it fits, so that it doesn't stick out past the dialog's right edge.
+              const wxRect win = wxGetTopLevelParent(m_parent_item)->GetScreenRect();
+              if (popup_total_width <= win.GetWidth())
+                  show_pos.x = std::max(win.GetLeft(), std::min(show_pos.x, win.GetRight() - popup_total_width));
 
               // Keep placement independent from content overflow. A tile anchor outside the
               // display bounds must not make the scroll viewport as wide as the display.
@@ -2046,11 +2056,20 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
         SetMinSize(wxSize(FromDIP(74), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(74), FromDIP(82)));
     }
-    else
+    else if (slots_num == 4)
     {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
         SetMinSize(wxSize(FromDIP(230), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(230), FromDIP(82)));
+    }
+    else
+    {
+        // other slot counts (e.g. rack AMS units, extra external spools): width follows the slot count,
+        // as in Bambu Studio; units with more than 4 slots have no frame image, doRender draws it
+        if (m_slots_num <= 4)
+            ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
+        SetMinSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
+        SetMaxSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
     }
 }
 
@@ -2063,7 +2082,7 @@ void MappingContainer::msw_rescale()
 {
     if (m_slots_num == 1) {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_1", this, 82);
-    } else {
+    } else if (m_slots_num <= 4) {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
     }
 
@@ -2099,10 +2118,21 @@ void MappingContainer::render(wxDC& dc)
 
 void MappingContainer::doRender(wxDC& dc)
 {
-    dc.DrawBitmap(ams_mapping_item_container, 0, 0);
+    const wxSize size = GetSize();
+    if (ams_mapping_item_container.IsOk()) {
+        dc.DrawBitmap(ams_mapping_item_container, 0, 0);
+    } else {
+        // Same frame as ams_mapping_container_4.svg: grey border, grey label strip at the bottom.
+        const double radius = FromDIP(3);
+        const int    border = FromDIP(1);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(wxColour("#AAAAAA")));
+        dc.DrawRoundedRectangle(0, 0, size.x, size.y, radius);
+        dc.SetBrush(wxBrush(GetBackgroundColour()));
+        dc.DrawRoundedRectangle(border, border, size.x - 2 * border, FromDIP(65) - border, radius);
+    }
 
     dc.SetFont(::Label::Head_11);
-    auto size   = GetSize();
     auto extent = dc.GetTextExtent(m_ams_type);
     dc.SetTextForeground(wxColour("#F1F1F1"));
     dc.DrawText(m_ams_type, FromDIP(10), size.GetHeight() - extent.GetHeight());
@@ -2307,7 +2337,7 @@ void  AmsReplaceMaterialDialog::update_to_nozzle(int nozzle_id)
                         DevAmsTray* cur_tray = id2tray[elem.first];
                         if (!cur_tray)
                             continue;
-                        auto tray_name = wxGetApp().transition_tridid(elem.first).ToStdString();
+                        auto tray_name = wxGetApp().transition_tridid(elem.first, m_obj).ToStdString();
                         auto it = std::find(m_tray_used.begin(), m_tray_used.end(), tray_name);
                         if (it != m_tray_used.end())
                         {

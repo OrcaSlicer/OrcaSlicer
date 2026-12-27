@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG-GF @Namma EVA 500 - 3DF09 - 2.5 nozzle",
+  "inherits": "fdm_filament_petg_gf",
+  "from": "system",
+  "setting_id": "cAS5wlJfJ9YZiddW",
+  "filament_id": "OFBBUBcY",
+  "instantiation": "true",
+  "pressure_advance": ["0"],
+  "filament_max_volumetric_speed": ["75"],
+  "compatible_printers": ["Namma EVA 500 - 3DF09 - 2.5 nozzle"],
+  "filament_diameter": ["2.85"]
+}

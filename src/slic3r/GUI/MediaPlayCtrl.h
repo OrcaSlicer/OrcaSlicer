@@ -14,6 +14,7 @@
 #include <wx/gdicmn.h>
 #include <wx/mediactrl.h>
 #include <wx/event.h>
+#include <functional>
 #include <string>
 #include <memory>
 #include <cstdint>
@@ -42,6 +43,9 @@ class MachineObject;
 
 namespace GUI {
 
+// Whether a printer agent's camera plays the URL the agent gives (HTTP, HTTPS, snapshot or RTSP), not a Bambu Lab tunnel
+bool plays_agent_camera_url(CameraStreamMode mode);
+
 class MediaPlayCtrl : public wxPanel
 {
 public:
@@ -60,6 +64,9 @@ public:
     void StopPlayback();
 
     bool IsStreaming() const;
+
+    // Whether the camera plays or is starting, as opposed to stopped
+    bool IsPlaying() const { return m_last_state != MEDIASTATE_IDLE; }
 
     void ToggleStream();
 
@@ -112,6 +119,7 @@ private:
     CameraStreamMode m_last_mode = CameraStreamMode::none;
     std::uint64_t m_webrtc_epoch = 0;
     std::string m_agent_camera_url;
+    CameraOrientation m_agent_camera_orientation;
     bool m_web_user_stopped = false;
     wxMediaState m_last_state = MEDIASTATE_IDLE;
     std::string m_machine;
@@ -131,6 +139,7 @@ private:
     struct MediaTask {
         wxString command;
         IMediaController *controller = nullptr;
+        std::function<void()> run; // for the "<run>" command
     };
     std::deque<MediaTask> m_tasks;
     boost::mutex m_mutex;

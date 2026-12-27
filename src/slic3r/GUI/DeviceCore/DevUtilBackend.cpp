@@ -73,6 +73,7 @@ std::unordered_map<NozzleDef, int> DevUtilBackend::CollectNozzleInfo(MultiNozzle
 static std::unordered_map<std::string, DevAmsType> s_ams_type_map = {
     {"0", DevAmsType::N3F},
     {"1", DevAmsType::N3S},
+    {"2", DevAmsType::ZMULTI_A},
 };
 
 std::optional<Slic3r::DevFilamentDryingPreset> DevUtilBackend::GetFilamentDryingPreset(const std::string& fila_id)
@@ -104,6 +105,11 @@ std::optional<Slic3r::DevFilamentDryingPreset> DevUtilBackend::GetFilamentDrying
                     info.filament_dev_ams_drying_temperature_on_idle[DevAmsType::N3S] = config.option<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->get_at(1);
                     info.filament_dev_ams_drying_temperature_on_print[DevAmsType::N3F] = config.option<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->get_at(2);
                     info.filament_dev_ams_drying_temperature_on_print[DevAmsType::N3S] = config.option<ConfigOptionFloats>("filament_dev_ams_drying_temperature")->get_at(3);
+                    { // Studio AMS_DRY_IDX_ZMULTI_A_IDLE/PRINT = 4/5; older profiles without them use the AMS HT values
+                        const auto* opt = config.option<ConfigOptionFloats>("filament_dev_ams_drying_temperature");
+                        info.filament_dev_ams_drying_temperature_on_idle[DevAmsType::ZMULTI_A]  = opt->get_at(opt->values.size() > 4 ? 4 : 1);
+                        info.filament_dev_ams_drying_temperature_on_print[DevAmsType::ZMULTI_A] = opt->get_at(opt->values.size() > 5 ? 5 : 3);
+                    }
                 }
 
                 if (config.has("filament_dev_ams_drying_time")) {
@@ -111,6 +117,11 @@ std::optional<Slic3r::DevFilamentDryingPreset> DevUtilBackend::GetFilamentDrying
                     info.filament_dev_ams_drying_time_on_idle[DevAmsType::N3S] = config.option<ConfigOptionFloats>("filament_dev_ams_drying_time")->get_at(1);
                     info.filament_dev_ams_drying_time_on_print[DevAmsType::N3F] = config.option<ConfigOptionFloats>("filament_dev_ams_drying_time")->get_at(2);
                     info.filament_dev_ams_drying_time_on_print[DevAmsType::N3S] = config.option<ConfigOptionFloats>("filament_dev_ams_drying_time")->get_at(3);
+                    {
+                        const auto* opt = config.option<ConfigOptionFloats>("filament_dev_ams_drying_time");
+                        info.filament_dev_ams_drying_time_on_idle[DevAmsType::ZMULTI_A]  = opt->get_at(opt->values.size() > 4 ? 4 : 1);
+                        info.filament_dev_ams_drying_time_on_print[DevAmsType::ZMULTI_A] = opt->get_at(opt->values.size() > 5 ? 5 : 3);
+                    }
                 }
 
                 if (config.has("filament_dev_drying_softening_temperature")) {

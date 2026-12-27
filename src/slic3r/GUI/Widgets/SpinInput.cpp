@@ -88,7 +88,12 @@ void SpinInput::Create(wxWindow *parent,
     text_ctrl->SetFont(Label::Body_14);
     text_ctrl->SetBackgroundColour(background_color.colorForStates(state_handler.states()));
     text_ctrl->SetForegroundColour(text_color.colorForStates(state_handler.states()));
-    text_ctrl->SetInitialSize(text_ctrl->GetBestSize());
+    wxSize best_size = text_ctrl->GetBestSize();
+#ifdef __WXGTK__
+    // ORCA: See TextInput::Create(): GTK reports the theme entry height, not the one from RemoveInputBorder() and Body_14.
+    best_size.y = Slic3r::GUI::GetInputTextHeight(text_ctrl);
+#endif
+    text_ctrl->SetInitialSize(best_size);
     state_handler.attach_child(text_ctrl);
     text_ctrl->Bind(wxEVT_KILL_FOCUS, &SpinInput::onTextLostFocus, this);
     text_ctrl->Bind(wxEVT_TEXT_ENTER, &SpinInput::onTextEnter, this);
@@ -235,11 +240,12 @@ void SpinInput::messureSize()
     SetMinSize(size);
     // Keep the buttons inside the border and clear of the rounded corners: they paint over whatever is under them
     const int btn_x = std::max(3, int(radius));
-    wxSize btnSize = {14, (size.y - 6) / 2};
+    // Clamped, as GTK rejects the negative sizes computed before the control is laid out.
+    wxSize btnSize = {14, std::max((size.y - 6) / 2, 0)};
     btnSize.x = btnSize.x * btnSize.y / 10;
     wxClientDC dc(this);
     labelSize  = dc.GetMultiLineTextExtent(GetLabel());
-    textSize.x = size.x - labelSize.x - btnSize.x - btn_x - 13;
+    textSize.x = std::max(size.x - labelSize.x - btnSize.x - btn_x - 13, 0);
     text_ctrl->SetSize(textSize);
     text_ctrl->SetPosition({btn_x + 3 + btnSize.x, (size.y - textSize.y) / 2});
     button_inc->SetSize(btnSize);

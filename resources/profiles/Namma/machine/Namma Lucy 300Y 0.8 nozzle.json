@@ -1,0 +1,15 @@
+{
+  "type": "machine",
+  "name": "Namma Lucy 300Y 0.8 nozzle",
+  "renamed_from": "Namma Lucy 300 0.8 nozzle",
+  "inherits": "fdm_lucy_common",
+  "from": "system",
+  "setting_id": "TFSplscammNLWWqA",
+  "instantiation": "true",
+  "nozzle_diameter": ["0.8"],
+  "max_layer_height": ["0.64"],
+  "printer_model": "Namma Lucy 300Y",
+  "printer_variant": "0.8",
+  "default_filament_profile": ["Namma N-PLA @Namma ANA 300X 0.8 nozzle"],
+  "default_print_profile": "0.32mm Standard @Namma Lucy 300Y 0.8 nozzle"
+}

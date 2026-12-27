@@ -1,0 +1,28 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PP @BBL P2S 0.4 nozzle",
+	"inherits": "PrintaLot PP @base",
+	"from": "system",
+	"setting_id": "MhVanx7GPLVM9KON",
+	"instantiation": "true",
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow",
+		"Direct Drive E3D High Flow"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"first_x_layer_fan_speed": [
+		"40"
+	],
+	"compatible_printers": [
+		"Bambu Lab P2S 0.4 nozzle"
+	]
+}
