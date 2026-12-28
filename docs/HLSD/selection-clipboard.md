@@ -2,6 +2,12 @@
 
 Objects, parts, process overrides, height ranges and parameter table cells can be copied between OrcaSlicer windows and processes on the same desktop. Each copy advertises OrcaSlicer formats on the system clipboard. Replacing the system clipboard also replaces the current OrcaSlicer offer.
 
+## Core and platform code
+
+The clipboard Core owns the wire format, the source and received snapshots, and the model and configuration rules for paste. It also owns the names of both native clipboard representations. Core builds with libslic3r, Boost, and the shared JSON library. Its headers and build target are independent of wxWidgets.
+
+The Platform code chooses native format names and provides the system clipboard transport, UI selection, and filament mapping dialogs. The same Core target is linked by the GUI and the headless tests.
+
 ## Publishing and reading
 
 The copy command captures the selected data at the time of the copy. Geometry snapshots share immutable triangle meshes. Closing or changing the source project does not change the copied selection while its process is still serving the clipboard. Cloning an object uses a temporary snapshot and leaves the clipboard alone.

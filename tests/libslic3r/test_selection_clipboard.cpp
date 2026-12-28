@@ -20,9 +20,9 @@
 #include "libslic3r/TextureDisplacement.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/PrintConfig.hpp"
-#include "slic3r/GUI/Clipboard/SelectionClipboard.hpp"
-#include "slic3r/GUI/Clipboard/SelectionClipboardApply.hpp"
-#include "slic3r/GUI/Clipboard/SelectionClipboardCodec.hpp"
+#include "slic3r/GUI/Clipboard/Core/SelectionClipboard.hpp"
+#include "slic3r/GUI/Clipboard/Core/SelectionClipboardApply.hpp"
+#include "slic3r/GUI/Clipboard/Core/SelectionClipboardCodec.hpp"
 
 using namespace Slic3r;
 

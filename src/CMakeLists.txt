@@ -13,6 +13,9 @@ find_package(libnoise REQUIRED)
 
 add_subdirectory(libslic3r)
 
+# Keep the target available to any frontend without building it for an unused CLI.
+add_subdirectory(slic3r/GUI/Clipboard/Core EXCLUDE_FROM_ALL)
+
 if (SLIC3R_GUI)
     # Before wxWidgets is found, so the automation core builds without wx (see its CMakeLists.txt).
     add_subdirectory(libslic3r_automation)

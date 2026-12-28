@@ -153,6 +153,16 @@ std::map<int, int> match_selection_filaments(const ClipboardFilamentReferences& 
     return result;
 }
 
+std::vector<int> eligible_clipboard_filament_slots(int from, const ClipboardFilamentReferences& references,
+                                                   const std::vector<ClipboardFilament>& target)
+{
+    std::vector<int> choices;
+    for (size_t i = 0; i < target.size(); ++i)
+        if (!target[i].mixed || references.physical_only.count(from) == 0)
+            choices.push_back(static_cast<int>(i));
+    return choices;
+}
+
 bool remap_selection_filaments(SelectionClipboard& selection, const std::map<int, int>& mapping,
                                const std::vector<ClipboardFilament>& target)
 {

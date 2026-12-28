@@ -1,5 +1,7 @@
 #include "SelectionClipboardTransportInternal.hpp"
 
+#include "slic3r/GUI/Clipboard/Core/ClipboardTransfer.hpp"
+
 #import <AppKit/AppKit.h>
 
 #include <string>
@@ -8,7 +10,7 @@
 @interface OrcaSelectionDataProvider : NSObject <NSPasteboardItemDataProvider>
 {
 @public
-    Slic3r::GUI::CachedClipboardPayload payload;
+    Slic3r::CachedClipboardPayload payload;
 }
 @end
 
@@ -43,8 +45,8 @@ bool publish_mac_clipboard_transfer(const std::string& metadata, CachedClipboard
         NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
         OrcaSelectionDataProvider* provider = [[[OrcaSelectionDataProvider alloc] init] autorelease];
         provider->payload = std::move(payload);
-        NSString* metadata_type = [NSString stringWithUTF8String:clipboard_metadata_format];
-        NSString* payload_type = [NSString stringWithUTF8String:clipboard_payload_format];
+        NSString* metadata_type = [NSString stringWithUTF8String:clipboard_formats.metadata];
+        NSString* payload_type = [NSString stringWithUTF8String:clipboard_formats.payload];
         if (![item setData:[NSData dataWithBytes:metadata.data() length:metadata.size()] forType:metadata_type] ||
             ![item setDataProvider:provider forTypes:@[payload_type]])
             return false;

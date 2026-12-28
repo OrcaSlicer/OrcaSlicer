@@ -183,8 +183,10 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Model.hpp"
-#include "Clipboard/SelectionClipboard.hpp"
-#include "Clipboard/SelectionClipboardFilaments.hpp"
+#include "Clipboard/Core/SelectionClipboard.hpp"
+#include "Clipboard/Core/ClipboardProtocol.hpp"
+#include "Clipboard/Core/ClipboardSession.hpp"
+#include "Clipboard/Core/SelectionClipboardFilaments.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
 #include "libslic3r/SLA/ReprojectPointsOnMesh.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -231,7 +233,7 @@
 #include "3DScene.hpp"
 #include "GLCanvas3D.hpp"
 #include "Selection.hpp"
-#include "Clipboard/SelectionClipboardUI.hpp"
+#include "Clipboard/Platform/SelectionClipboardUI.hpp"
 #include "SyntheticInput.hpp"
 #include "GLToolbar.hpp"
 #include "GUI_Preview.hpp"
@@ -7542,9 +7544,7 @@ struct Plater::priv
     MainFrame *main_frame;
 
     MenuFactory menus;
-    std::optional<PublishedSelectionClipboard> selection_clipboard;
-    std::shared_ptr<const SelectionClipboardSnapshot> received_clipboard;
-    std::optional<SelectionClipboardOffer> received_clipboard_offer;
+    ClipboardSession clipboard_session;
     bool publish_selection(SelectionClipboard selection);
     bool can_apply_clipboard_offer(const SelectionClipboardOffer& offer, bool settings_only) const;
 
@@ -23933,9 +23933,7 @@ bool Plater::priv::publish_selection(SelectionClipboard selection)
         show_error(q, _L("OrcaSlicer could not write to the system clipboard."));
         return false;
     }
-    selection_clipboard = std::move(published);
-    received_clipboard.reset();
-    received_clipboard_offer.reset();
+    clipboard_session.set_published(std::move(*published));
     return true;
 }
 
@@ -23954,8 +23952,8 @@ bool Plater::priv::can_apply_clipboard_offer(const SelectionClipboardOffer& offe
     case Kind::Objects:
         if (settings_only)
             return false;
-        if (selection_clipboard && selection_clipboard->offer.id == offer.id) {
-            if (const auto* geometry = std::get_if<ClipboardGeometry>(&selection_clipboard->snapshot->selection))
+        if (const auto snapshot = clipboard_session.find_published(offer)) {
+            if (const auto* geometry = std::get_if<ClipboardGeometry>(&snapshot->selection))
                 return selection.can_paste_geometry(*geometry);
             return false;
         }
@@ -24006,37 +24004,30 @@ void Plater::paste_from_clipboard(bool settings_only)
     if (!IsShown() || !p->is_view3D_shown())
         return;
     const auto offer = read_selection_clipboard_offer();
-    if (!offer || !p->received_clipboard_offer || p->received_clipboard_offer->id != offer->id ||
-        p->received_clipboard_offer->kind != offer->kind) {
-        p->received_clipboard.reset();
-        p->received_clipboard_offer.reset();
-    }
+    p->clipboard_session.observe(offer);
     if (!offer || !p->can_apply_clipboard_offer(*offer, settings_only))
         return;
 
     auto* list = p->sidebar->obj_list();
     auto& selection = p->view3D->get_canvas3d()->get_selection();
-    const bool local = p->selection_clipboard && p->selection_clipboard->offer.id == offer->id &&
-                       p->selection_clipboard->offer.kind == offer->kind;
-    std::shared_ptr<const SelectionClipboardSnapshot> source;
-    if (local) {
-        source = p->selection_clipboard->snapshot;
-    } else {
-        if (!p->received_clipboard) {
-            p->received_clipboard = read_selection_clipboard(*offer);
-            if (p->received_clipboard)
-                p->received_clipboard_offer = offer;
+    auto source = p->clipboard_session.find_published(*offer);
+    const bool local = bool(source);
+    if (!local) {
+        source = p->clipboard_session.find_received(*offer);
+        if (!source) {
+            source = read_selection_clipboard(*offer);
+            if (source)
+                p->clipboard_session.set_received({*offer, source});
         }
-        if (!p->received_clipboard) {
+        if (!source) {
             show_error(this, _L("OrcaSlicer could not read the copied selection. Copy it again in the source window."));
             return;
         }
-        if (const auto* geometry = std::get_if<ClipboardGeometry>(&p->received_clipboard->selection);
+        if (const auto* geometry = std::get_if<ClipboardGeometry>(&source->selection);
             geometry && !selection.can_paste_geometry(*geometry)) {
             show_error(this, _L("The copied geometry is incompatible with the current project or selection."));
             return;
         }
-        source = p->received_clipboard;
     }
 
     // The same window may have switched projects or reordered slots since Copy.

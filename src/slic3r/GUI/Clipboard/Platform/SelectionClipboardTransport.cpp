@@ -1,10 +1,11 @@
 #include "SelectionClipboardTransport.hpp"
 #include "SelectionClipboardTransportInternal.hpp"
 
+#include "slic3r/GUI/Clipboard/Core/ClipboardTransfer.hpp"
+
 #include <cstddef>
 #include <cstring>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -54,28 +55,6 @@ private:
     std::optional<std::string> m_data;
 };
 
-CachedClipboardPayload make_cached_payload(ClipboardPayload payload)
-{
-    struct State {
-        std::once_flag once;
-        std::shared_ptr<const std::string> bytes;
-    };
-    auto state = std::make_shared<State>();
-    return [state, producer = std::move(payload)]() mutable {
-        std::call_once(state->once, [&] {
-            try {
-                auto data = producer();
-                if (data && !data->empty() && data->size() <= clipboard_payload_limit)
-                    state->bytes = std::make_shared<const std::string>(std::move(*data));
-            } catch (...) {
-                // A clipboard request is made through a native callback.
-            }
-            producer = {};
-        });
-        return state->bytes;
-    };
-}
-
 std::optional<std::string> read_clipboard_bytes(const char* format, size_t limit)
 {
     wxClipboardLocker clipboard;
@@ -94,7 +73,7 @@ bool publish_clipboard_transfer(std::string metadata, ClipboardPayload payload)
     if (metadata.empty() || metadata.size() > clipboard_metadata_limit || !payload)
         return false;
 
-    auto writer = make_cached_payload(std::move(payload));
+    auto writer = cache_clipboard_payload(std::move(payload));
 #ifdef __APPLE__
     return publish_mac_clipboard_transfer(metadata, std::move(writer));
 #else
@@ -104,20 +83,20 @@ bool publish_clipboard_transfer(std::string metadata, ClipboardPayload payload)
 
     auto bytes = std::make_shared<const std::string>(std::move(metadata));
     auto data = std::make_unique<wxDataObjectComposite>();
-    data->Add(new ClipboardBytes(clipboard_metadata_format, clipboard_metadata_limit, [bytes] { return bytes; }), true);
-    data->Add(new ClipboardBytes(clipboard_payload_format, clipboard_payload_limit, std::move(writer)));
+    data->Add(new ClipboardBytes(clipboard_formats.metadata, clipboard_metadata_limit, [bytes] { return bytes; }), true);
+    data->Add(new ClipboardBytes(clipboard_formats.payload, clipboard_payload_limit, std::move(writer)));
     return wxTheClipboard->SetData(data.release());
 #endif
 }
 
 std::optional<std::string> read_clipboard_transfer_metadata()
 {
-    return read_clipboard_bytes(clipboard_metadata_format, clipboard_metadata_limit);
+    return read_clipboard_bytes(clipboard_formats.metadata, clipboard_metadata_limit);
 }
 
 std::optional<std::string> read_clipboard_transfer_payload()
 {
-    return read_clipboard_bytes(clipboard_payload_format, clipboard_payload_limit);
+    return read_clipboard_bytes(clipboard_formats.payload, clipboard_payload_limit);
 }
 
 } // namespace Slic3r::GUI

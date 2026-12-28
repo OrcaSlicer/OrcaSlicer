@@ -1,21 +1,18 @@
-#include "SelectionClipboardUI.hpp"
-#include "SelectionClipboardTransport.hpp"
-#include "slic3r/GUI/I18N.hpp"
-#include "slic3r/GUI/GUI.hpp"
+#include "ClipboardProtocol.hpp"
+
+#include "SelectionClipboard.hpp"
+#include "SelectionClipboardCodec.hpp"
+#include "SelectionClipboardFilaments.hpp"
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
-#include "SelectionClipboard.hpp"
-#include "SelectionClipboardCodec.hpp"
-#include "SelectionClipboardFilaments.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <exception>
-#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -28,11 +25,8 @@
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <nlohmann/json.hpp>
-#include <wx/arrstr.h>
-#include <wx/choicdlg.h>
-#include <wx/string.h>
 
-namespace Slic3r::GUI {
+namespace Slic3r {
 namespace {
 
 using Kind = SelectionClipboardKind;
@@ -56,14 +50,6 @@ Kind get_kind(const SelectionClipboard& selection)
     return Kind::HeightRanges;
 }
 
-std::string offer_text(const SelectionClipboardOffer& offer)
-{
-    std::string text(offer_prefix);
-    text.push_back(static_cast<char>('0' + static_cast<int>(offer.kind)));
-    text.append(offer.id);
-    return text;
-}
-
 Json filament_json(const ClipboardFilament& filament)
 {
     return Json::array({filament.preset, filament.type, filament.colour, filament.mixed, filament.components,
@@ -78,25 +64,15 @@ ClipboardFilament decode_filament(const Json& json)
             json.at(6).get<bool>(), json.at(7).get<std::string>(), json.at(8).get<std::string>(), json.at(9).get<bool>()};
 }
 
-std::optional<std::string> encode_offer(const std::string& id, const SelectionClipboard& selection,
-                                        const std::vector<ClipboardFilament>& filaments)
-{
-    auto data = encode_selection_clipboard(selection);
-    if (!data)
-        return {};
-    std::string prefix = id + encode_clipboard_filaments(filaments) + '\n';
-    if (prefix.size() > max_filament_header)
-        return {};
-    data->insert(0, prefix);
-    return data;
-}
-
-wxString slot_label(size_t index, const ClipboardFilament& slot)
-{
-    return wxString::Format("%zu — %s %s", index + 1, wxString::FromUTF8(slot.preset), wxString::FromUTF8(slot.colour));
-}
-
 } // namespace
+
+std::string encode_selection_offer(const SelectionClipboardOffer& offer)
+{
+    std::string text(offer_prefix);
+    text.push_back(static_cast<char>('0' + static_cast<int>(offer.kind)));
+    text.append(offer.id);
+    return text;
+}
 
 std::string encode_clipboard_filaments(const std::vector<ClipboardFilament>& filaments)
 {
@@ -164,82 +140,79 @@ std::vector<ClipboardFilament> clipboard_project_filaments(const PresetBundle& b
     return result;
 }
 
-std::optional<PublishedSelectionClipboard> publish_selection_clipboard(SelectionClipboard selection, const PresetBundle& bundle)
+std::optional<SelectionClipboardEntry> make_selection_snapshot(SelectionClipboard selection, const PresetBundle& bundle)
 {
     if (std::holds_alternative<std::monostate>(selection))
         return {};
     SelectionClipboardOffer offer{get_kind(selection), boost::uuids::to_string(boost::uuids::random_generator()())};
     auto contents = std::make_shared<const SelectionClipboardSnapshot>(
         SelectionClipboardSnapshot{std::move(selection), clipboard_project_filaments(bundle)});
-    const bool published = publish_clipboard_transfer(offer_text(offer), [id = offer.id, contents] {
-        return encode_offer(id, contents->selection, contents->filaments);
-    });
-    if (!published)
-        return {};
-    return PublishedSelectionClipboard{std::move(offer), std::move(contents)};
+    return SelectionClipboardEntry{std::move(offer), std::move(contents)};
 }
 
-std::optional<SelectionClipboardOffer> read_selection_clipboard_offer()
+std::optional<std::string> encode_selection_payload(const SelectionClipboardOffer& offer, const SelectionClipboardSnapshot& snapshot)
 {
-    const auto text = read_clipboard_transfer_metadata();
-    if (!text || text->size() != offer_prefix.size() + 1 + id_length ||
-        std::string_view(*text).substr(0, offer_prefix.size()) != offer_prefix)
+    auto data = encode_selection_clipboard(snapshot.selection);
+    if (!data)
         return {};
-    const int kind = (*text)[offer_prefix.size()] - '0';
+    std::string prefix = offer.id + encode_clipboard_filaments(snapshot.filaments) + '\n';
+    if (prefix.size() > max_filament_header)
+        return {};
+    data->insert(0, prefix);
+    return data;
+}
+
+std::optional<SelectionClipboardOffer> decode_selection_offer(std::string_view text)
+{
+    if (text.size() != offer_prefix.size() + 1 + id_length || text.substr(0, offer_prefix.size()) != offer_prefix)
+        return {};
+    const int kind = text[offer_prefix.size()] - '0';
     if (kind < 0 || kind > static_cast<int>(Kind::HeightRanges))
         return {};
-    return SelectionClipboardOffer{static_cast<Kind>(kind), text->substr(offer_prefix.size() + 1)};
+    return SelectionClipboardOffer{static_cast<Kind>(kind), std::string(text.substr(offer_prefix.size() + 1))};
 }
 
-std::shared_ptr<const SelectionClipboardSnapshot> read_selection_clipboard(const SelectionClipboardOffer& offer)
+std::shared_ptr<const SelectionClipboardSnapshot> decode_selection_payload(const SelectionClipboardOffer& offer, std::string_view payload)
 {
-    const auto payload = read_clipboard_transfer_payload();
-    if (!payload || payload->size() < offer.id.size() || payload->compare(0, offer.id.size(), offer.id) != 0)
+    if (payload.size() < offer.id.size() || payload.compare(0, offer.id.size(), offer.id) != 0)
         return {};
-    const auto boundary = payload->find('\n', offer.id.size());
+    const auto boundary = payload.find('\n', offer.id.size());
     if (boundary == std::string::npos || boundary > max_filament_header)
         return {};
-    auto filaments = decode_clipboard_filaments(std::string_view(*payload).substr(offer.id.size(), boundary - offer.id.size()));
+    auto filaments = decode_clipboard_filaments(payload.substr(offer.id.size(), boundary - offer.id.size()));
     if (!filaments)
         return {};
-    auto selection = decode_selection_clipboard(std::string_view(*payload).substr(boundary + 1));
+    auto selection = decode_selection_clipboard(payload.substr(boundary + 1));
     if (!selection || get_kind(*selection) != offer.kind)
         return {};
     return std::make_shared<const SelectionClipboardSnapshot>(
         SelectionClipboardSnapshot{std::move(*selection), std::move(*filaments)});
 }
 
-std::optional<std::map<int, int>> clipboard_filament_mapping(wxWindow* parent, const ClipboardFilamentReferences& references,
-    const std::vector<ClipboardFilament>& source, const std::vector<ClipboardFilament>& target_slots)
+std::optional<std::string> encode_table_clipboard_cell(const TableClipboardCell& cell)
 {
-    auto mapping = match_selection_filaments(references, source, target_slots);
-    for (const auto from : references.slots) {
-        if (mapping.count(from))
-            continue;
-        if (from < 0 || size_t(from) >= source.size()) {
-            show_error(parent, _L("The copied selection refers to an unavailable filament."));
-            return {};
-        }
-        wxArrayString labels;
-        std::vector<int> choices;
-        for (size_t i = 0; i < target_slots.size(); ++i) {
-            if (target_slots[i].mixed && references.physical_only.count(from))
-                continue;
-            choices.push_back(static_cast<int>(i));
-            labels.Add(slot_label(i, target_slots[i]));
-        }
-        if (choices.empty()) {
-            show_error(parent, _L("There are no eligible filament slots in this project."));
-            return {};
-        }
-        wxSingleChoiceDialog dialog(parent,
-            wxString::Format(_L("Choose a target slot for copied filament %s."), slot_label(from, source[from])),
-            _L("Map copied filaments"), labels);
-        if (dialog.ShowModal() != wxID_OK || dialog.GetSelection() < 0)
-            return {};
-        mapping.emplace(from, choices.at(dialog.GetSelection()));
-    }
-    return mapping;
+    std::string data(cell.key);
+    data += '\n';
+    data += cell.filaments;
+    data += '\n';
+    data += cell.value;
+    if (data.size() > table_cell_limit)
+        return {};
+    return data;
 }
 
-} // namespace Slic3r::GUI
+std::optional<TableClipboardCell> decode_table_clipboard_cell(std::string_view data)
+{
+    if (data.size() > table_cell_limit)
+        return {};
+    const auto key_end = data.find('\n');
+    if (key_end == std::string_view::npos)
+        return {};
+    const auto filament_end = data.find('\n', key_end + 1);
+    if (filament_end == std::string_view::npos)
+        return {};
+    return TableClipboardCell{data.substr(0, key_end), data.substr(key_end + 1, filament_end - key_end - 1),
+                              data.substr(filament_end + 1)};
+}
+
+} // namespace Slic3r

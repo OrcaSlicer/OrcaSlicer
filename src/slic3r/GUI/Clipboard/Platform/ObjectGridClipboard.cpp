@@ -1,4 +1,3 @@
-#include "SelectionClipboardFilaments.hpp"
 #include "SelectionClipboardTransport.hpp"
 #include "SelectionClipboardUI.hpp"
 
@@ -6,6 +5,8 @@
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "slic3r/GUI/Clipboard/Core/ClipboardProtocol.hpp"
+#include "slic3r/GUI/Clipboard/Core/SelectionClipboardFilaments.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectTable.hpp"
@@ -20,6 +21,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <wx/event.h>
 #include <wx/grid.h>
@@ -29,9 +31,6 @@
 namespace Slic3r::GUI {
 
 namespace {
-
-constexpr char table_clipboard_tag[] = "ORCA_TABLE_CELL_1";
-constexpr size_t table_cell_limit = 64U * 1024U;
 
 std::optional<wxString> paste_cell_value(ObjectGridTable::ObjectGridCol& column, int col, std::string_view bytes,
                                         std::string_view filament_data, wxWindow* parent)
@@ -173,9 +172,8 @@ void ObjectGrid::copy_cell_to_clipboard()
     } else {
         value = option.serialize();
     }
-    const std::string payload = column.key + '\n' + filaments + '\n' + value;
-    if (payload.size() <= table_cell_limit &&
-        !publish_clipboard_transfer(table_clipboard_tag, [payload] { return std::optional<std::string>(payload); }))
+    auto payload = encode_table_clipboard_cell({column.key, filaments, value});
+    if (payload && !publish_clipboard_transfer(table_clipboard_tag, [payload = std::move(payload)] { return payload; }))
         show_error(this, _L("OrcaSlicer could not write to the system clipboard."));
 }
 
@@ -184,18 +182,9 @@ void ObjectGrid::paste_cell_from_clipboard()
     if (read_clipboard_transfer_metadata() != table_clipboard_tag)
         return;
     const auto payload = read_clipboard_transfer_payload();
-    if (!payload || payload->size() > table_cell_limit)
+    const auto cell = payload ? decode_table_clipboard_cell(*payload) : std::nullopt;
+    if (!cell)
         return;
-    const auto key_end = payload->find('\n');
-    if (key_end == std::string::npos)
-        return;
-    const auto filament_end = payload->find('\n', key_end + 1);
-    if (filament_end == std::string::npos)
-        return;
-    const std::string_view data(*payload);
-    const auto key = data.substr(0, key_end);
-    const auto filaments = data.substr(key_end + 1, filament_end - key_end - 1);
-    const auto cell = data.substr(filament_end + 1);
 
     auto* table = static_cast<ObjectGridTable*>(GetTable());
     const auto block = clipboard_block();
@@ -205,7 +194,7 @@ void ObjectGrid::paste_cell_from_clipboard()
     auto& column = *table->get_grid_col(col);
     std::set<int> rows;
     const auto collect = [&](const wxGridBlockCoords& range) {
-        if (range.GetLeftCol() != col || range.GetRightCol() != col || column.key != key)
+        if (range.GetLeftCol() != col || range.GetRightCol() != col || column.key != cell->key)
             return false;
         for (int row = std::max(1, range.GetTopRow()); row <= range.GetBottomRow() && row < GetNumberRows(); ++row)
             if (!IsReadOnly(row, col) &&
@@ -229,7 +218,7 @@ void ObjectGrid::paste_cell_from_clipboard()
     }
     if (rows.empty() || !column.b_editable)
         return;
-    const auto value = paste_cell_value(column, col, cell, filaments, this);
+    const auto value = paste_cell_value(column, col, cell->value, cell->filaments, this);
     if (!value)
         return;
     std::optional<Plater::TakeSnapshot> snapshot;

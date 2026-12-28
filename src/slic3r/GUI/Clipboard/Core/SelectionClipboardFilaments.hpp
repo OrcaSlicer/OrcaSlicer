@@ -40,6 +40,9 @@ std::map<int, int> match_selection_filaments(const ClipboardFilamentReferences& 
                                              const std::vector<ClipboardFilament>& source,
                                              const std::vector<ClipboardFilament>& target);
 
+std::vector<int> eligible_clipboard_filament_slots(int from, const ClipboardFilamentReferences& references,
+                                                   const std::vector<ClipboardFilament>& target);
+
 // Validation finishes before any part of the selection is changed.
 bool remap_selection_filaments(SelectionClipboard& selection, const std::map<int, int>& mapping,
                                const std::vector<ClipboardFilament>& target);

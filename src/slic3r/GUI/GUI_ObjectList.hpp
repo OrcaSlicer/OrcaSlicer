@@ -22,7 +22,7 @@
 
 #include "Event.hpp"
 #include "ObjectDataViewModel.hpp"
-#include "Clipboard/SelectionClipboard.hpp"
+#include "Clipboard/Core/SelectionClipboard.hpp"
 #include "Operations/Outcome.hpp"
 #include "SyntheticInput.hpp"
 
