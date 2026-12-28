@@ -825,6 +825,7 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     }
 
     // segments shader
+    // ORCA: section view - a separate program, as writing gl_FragDepth turns off the early depth test
 #ifdef ENABLE_OPENGL_ES
     m_segments_shader_id = init_shader("segments", Segments_Vertex_Shader_ES, Segments_Fragment_Shader_ES);
     const std::string section_vs = with_define(Segments_Vertex_Shader_ES, "SECTION_VIEW");
