@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 #include <wx/event.h>
+#include <wx/kbdstate.h>
 #include <wx/window.h>
 
 namespace Slic3r::GUI {
@@ -17,6 +18,14 @@ struct TouchpadScroll
     // The fingers may have left the touchpad, with the view still gliding: the slide goes on with what it was doing.
     bool   keeps_action{false};
 };
+
+// What a two-finger slide on a touchpad does to the view.
+enum class ETouchpadSlide : unsigned char { None, Zoom, Pan, Rotate };
+
+// What the slide does at this event: `action`, or `shift_action` with Shift. Ctrl (Cmd on macOS) always zooms.
+// `current` is what it did so far.
+ETouchpadSlide touchpad_slide(const TouchpadScroll& scroll, const wxKeyboardState& keys,
+                              ETouchpadSlide action, ETouchpadSlide shift_action, ETouchpadSlide current);
 
 // Whether this build can tell a touchpad from a mouse.
 bool can_detect_touchpad();

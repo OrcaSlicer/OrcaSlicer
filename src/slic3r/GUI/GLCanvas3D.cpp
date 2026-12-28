@@ -5575,9 +5575,8 @@ bool GLCanvas3D::navigate_by_touchpad_slide(const wxMouseEvent& evt)
     if (!scroll.has_value())
         return false;
 
-    // The momentum that follows the fingers' release continues what they did, whether or not Shift is still held.
-    if (!scroll->keeps_action)
-        m_touchpad_slide = evt.ShiftDown() ? m_touchpad_shift_slide_action : m_touchpad_slide_action;
+    // Windows also sends a pinch as a wheel with Ctrl, which zooms.
+    m_touchpad_slide = touchpad_slide(*scroll, evt, m_touchpad_slide_action, m_touchpad_shift_slide_action, m_touchpad_slide);
     if (scroll->began || m_touchpad_slide != ETouchpadSlide::Pan)
         m_gesture_pan_anchor.reset();
     if (m_touchpad_slide == ETouchpadSlide::Zoom)

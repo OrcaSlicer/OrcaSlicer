@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 #include <wx/event.h>
+#include <wx/kbdstate.h>
 #include <wx/window.h>
 #ifdef __WXMSW__
 #include <wx/msw/wrapwin.h>
@@ -86,6 +87,14 @@ bool starts_new_slide()
 
 } // namespace
 
+ETouchpadSlide touchpad_slide(const TouchpadScroll& scroll, const wxKeyboardState& keys,
+                              ETouchpadSlide action, ETouchpadSlide shift_action, ETouchpadSlide current)
+{
+    if (scroll.keeps_action) return current;
+    if (keys.ControlDown()) return ETouchpadSlide::Zoom;
+    return keys.ShiftDown() ? shift_action : action;
+}
+
 #ifdef __WXMSW__
 bool is_touchpad_message()
 {
@@ -147,8 +156,7 @@ std::optional<TouchpadScroll> touchpad_scroll([[maybe_unused]] const wxWindow& w
     return TouchpadScroll{horizontal ? scroll->delta_x : 0.0, horizontal ? 0.0 : scroll->delta_y, scroll->began, scroll->momentum};
 #elif defined(__WXMSW__)
     const TouchpadGestures::Sending* gesture = TouchpadGestures::sending();
-    // A pinch arrives as a wheel with Ctrl, which stays a zoom.
-    if (event.ControlDown() || event.GetWheelDelta() <= 0 || (gesture == nullptr && !is_touchpad_message())) return std::nullopt;
+    if (event.GetWheelDelta() <= 0 || (gesture == nullptr && !is_touchpad_message())) return std::nullopt;
     const double distance = double(event.GetWheelRotation()) / event.GetWheelDelta() * touchpad_pixels_per_wheel_step(window);
     // A horizontal wheel is positive to the right, which moves the content left.
     TouchpadScroll scroll{horizontal ? -distance : 0.0, horizontal ? 0.0 : distance};
@@ -156,15 +164,13 @@ std::optional<TouchpadScroll> touchpad_scroll([[maybe_unused]] const wxWindow& w
         scroll.began        = gesture->began;
         scroll.keeps_action = gesture->gliding;
     } else {
-        // In the messages of Windows the glide after a slide looks like the slide itself, so letting go of Shift
+        // In the messages of Windows the glide after a slide looks like the slide itself, so letting go of a key
         // takes effect with the next slide.
         scroll.began        = starts_new_slide();
-        scroll.keeps_action = !scroll.began && !event.ShiftDown();
+        scroll.keeps_action = !scroll.began && !event.ShiftDown() && !event.ControlDown();
     }
     return scroll;
 #elif defined(SLIC3R_GTK_TOUCHPAD)
-    // Ctrl keeps zooming, as on Windows.
-    if (event.ControlDown()) return std::nullopt;
     const GdkEventPtr scroll = current_touchpad_event(GDK_SCROLL);
     double            dx = 0.0, dy = 0.0;
     // A scroll by whole steps has no distance to follow.

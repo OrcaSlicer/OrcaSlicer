@@ -45,6 +45,7 @@
 #include "PreviewFrameRateMonitor.hpp"
 #include "IMToolbar.hpp"
 #include "slic3r/GUI/3DBed.hpp"
+#include "slic3r/GUI/TouchpadInput.hpp"
 #include "libslic3r/Slicing.hpp"
 
 #include <float.h>
@@ -883,7 +884,6 @@ private:
     std::array<unsigned int, 2> m_old_size{ 0, 0 };
 
     bool m_is_touchpad_navigation{ false };
-    enum class ETouchpadSlide : unsigned char { None, Zoom, Pan, Rotate };
     // What a two-finger slide does, without and with Shift.
     ETouchpadSlide m_touchpad_slide_action{ ETouchpadSlide::Pan };
     ETouchpadSlide m_touchpad_shift_slide_action{ ETouchpadSlide::Rotate };
