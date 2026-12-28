@@ -41,9 +41,18 @@ uniform bool final_pass;
 // variance guided filter of the radiance limits itself and is not blended.
 uniform float strength;
 // Edge stop on the demodulated luminance without variance, narrowing as the noise falls; the bed
-// term always uses it.
+// term falls back to it when per-pixel variance is unavailable or coverage is low.
 uniform float luminance_sigma;
+// Camera basis for symmetric point-to-plane depth stops: camera_right and camera_up are pre-scaled
+// by half-viewport extent (aspect * half_fov / half_fov in perspective, or aspect * half_height /
+// half_height in ortho); camera_forward is unit length. Zero camera_forward selects the raw depth
+// fallback.
+uniform vec3 camera_right;
+uniform vec3 camera_up;
+uniform vec3 camera_forward;
+uniform int is_ortho;
 
+const float CLASS_BED = 1.0 / 3.0;
 const float CLASS_OPAQUE = 2.0 / 3.0;
 // Sharpness of the normal edge stop, as a power of the cosine between two normals: with few samples
 // it is soft, and it hardens to its full sharpness by NORMAL_STOP_SAMPLES, see main().
@@ -53,6 +62,7 @@ const float NORMAL_STOP_SAMPLES = 16.0;
 
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
+bool is_bed_class(float c) { return abs(c - CLASS_BED) < 0.17; }
 bool is_opaque_class(float c) { return abs(c - CLASS_OPAQUE) < 0.17; }
 
 // Divisor of the radiance: the albedo of opaque surfaces, 1 elsewhere.
@@ -77,6 +87,30 @@ float variance_from_sums(vec4 acc, float raw_n, float moment_r)
     return max(second - mean * mean, 0.0) / n;
 }
 
+// Variance of a pixel's average radiance in its own demodulated units, with a soft cap against
+// single-sample 16.0 fireflies that would otherwise blow up neighboring dark filaments.
+float demod_variance(vec4 acc, float raw_n, float moment_r, vec4 albedo_class)
+{
+    float scale = luminance(demodulation(albedo_class));
+    float v = variance_from_sums(acc, raw_n, moment_r) / (scale * scale);
+    float v_max = 16.0 / max(raw_n, 1.0);
+    return v / (1.0 + v / v_max);
+}
+
+// Variance of the bed ratio from moment_tex.g, scaled from per-sample average to through-weighted
+// average by (n / through)^2; returns 0 on partial-coverage edges where through < 0.5 * n.
+float bed_variance(vec4 acc, vec4 bed_acc, float moment_g)
+{
+    float n = max(bed_acc.a, 1.0);
+    float through = n - acc.a;
+    if (through < 0.5 * n)
+        return 0.0;
+    float ratio = n / through;
+    float v = variance_from_sums(bed_acc, n, moment_g) * (ratio * ratio);
+    float v_max = 16.0 / n;
+    return v / (1.0 + v / v_max);
+}
+
 // Average radiance and coverage, and the bed term averaged over the samples that reached the bed.
 vec4 resolve_acc(vec4 acc, vec4 bed_acc, out vec3 bed)
 {
@@ -92,7 +126,8 @@ vec4 resolve(ivec2 p, out vec3 bed)
     return resolve_acc(texelFetch(accumulation_tex, p, 0), texelFetch(bed_accumulation_tex, p, 0), bed);
 }
 
-// Demodulated radiance and coverage of a pixel, its bed term, and the variance of its luminance.
+// Demodulated radiance and coverage of a pixel, its bed term, and the variance of its luminance
+// (bed variance for CLASS_BED pixels, demodulated radiance variance elsewhere).
 vec4 load_color(ivec2 p, vec4 albedo_class, out vec3 bed, out float variance)
 {
     if (first_pass) {
@@ -100,8 +135,14 @@ vec4 load_color(ivec2 p, vec4 albedo_class, out vec3 bed, out float variance)
         vec4 bed_acc = texelFetch(bed_accumulation_tex, p, 0);
         vec4 c = resolve_acc(acc, bed_acc, bed);
         vec3 demod = demodulation(albedo_class);
-        float scale = luminance(demod);
-        variance = (use_variance && bed_acc.a >= 1.5) ? variance_from_sums(acc, bed_acc.a, texelFetch(moment_tex, p, 0).r) / (scale * scale) : 0.0;
+        if (use_variance && bed_acc.a >= 1.5) {
+            vec2 mom = texelFetch(moment_tex, p, 0).rg;
+            variance = is_bed_class(albedo_class.a)
+                ? bed_variance(acc, bed_acc, mom.g)
+                : demod_variance(acc, bed_acc.a, mom.r, albedo_class);
+        } else {
+            variance = 0.0;
+        }
         return vec4(c.rgb / demod, c.a);
     }
     vec4 b = texelFetch(bed_in_tex, p, 0);
@@ -181,28 +222,101 @@ void main()
         }
         return;
     }
-    float samples_p = texelFetch(bed_accumulation_tex, p, 0).a;
+    vec4 bed_acc_p = texelFetch(bed_accumulation_tex, p, 0);
+    float samples_p = bed_acc_p.a;
     bool pixel_has_var = use_variance && samples_p >= 1.5;
-    if (first_pass && pixel_has_var && step_size > 0) {
-        // A single pixel's variance estimate is itself noisy: take that of its 3x3 neighborhood,
-        // skipping freshly disoccluded 1-sample neighbors whose temporal variance is zero.
-        float scale = luminance(demodulation(alb_p));
-        float sum = 0.0;
-        float count = 0.0;
+    bool is_bg = alb_p.a < 0.17;
+    bool is_bed = is_bed_class(alb_p.a);
+    float n_p_len2 = dot(nd_p.xyz, nd_p.xyz);
+    vec3 n_p = n_p_len2 > 1e-6 ? nd_p.xyz * inversesqrt(n_p_len2) : vec3(0.0);
+
+    // Bed variance confidence: uses moment_tex.g on pixels with >= 2 samples and sufficient bed
+    // transmittance, falling back smoothly to the strength-based blend on partial-coverage edges.
+    float through_frac = 0.0;
+    float bed_var_p = 0.0;
+    if (use_variance) {
+        vec4 acc_p = texelFetch(accumulation_tex, p, 0);
+        through_frac = samples_p > 1e-3 ? (samples_p - acc_p.a) / samples_p : 0.0;
+        if (!is_bed && samples_p >= 1.5 && through_frac >= 0.5)
+            bed_var_p = bed_variance(acc_p, bed_acc_p, texelFetch(moment_tex, p, 0).g) / float(max(step_size, 1));
+    }
+    float bed_var_conf = use_variance
+        ? smoothstep(1.5, 2.0, samples_p) * smoothstep(0.5, 0.75, through_frac)
+        : 0.0;
+
+    bool has_cam = dot(camera_forward, camera_forward) >= 0.5;
+    vec2 inv_size = 1.0 / vec2(image_size);
+    vec3 step_x = camera_right * (2.0 * inv_size.x);
+    vec3 step_y = -camera_up * (2.0 * inv_size.y);
+    vec3 unnorm_dir_p = vec3(0.0);
+    vec3 pos_p = vec3(0.0);
+    float pixel_footprint = 0.0;
+    if (has_cam) {
+        if (is_ortho == 0) {
+            vec2 ndc_p = (vec2(p) + 0.5) * inv_size * 2.0 - 1.0;
+            ndc_p.y = -ndc_p.y;
+            unnorm_dir_p = camera_forward + camera_right * ndc_p.x + camera_up * ndc_p.y;
+            pos_p = normalize(unnorm_dir_p) * nd_p.w;
+            pixel_footprint = 2.0 * length(camera_up) * nd_p.w * inv_size.y;
+        } else {
+            pixel_footprint = 2.0 * length(camera_up) * inv_size.y;
+        }
+    }
+
+    if (first_pass && pixel_has_var && step_size > 0 && !is_bg) {
+        // A single pixel's variance estimate is itself noisy: average over a class-, albedo-, and
+        // depth-gated 3x3 Gaussian in each neighbor's own demodulated units, skipping background,
+        // different-class, and freshly disoccluded 1-sample neighbors.
+        const float g3[2] = float[2](0.5, 0.25);
+        float plane_scale_1 = 2.0 * pixel_footprint + 1e-3;
+        float depth_scale_1 = 0.02 * nd_p.w + 1e-3;
+        float var_sum = 0.25 * variance_p;
+        float var_w = 0.25;
         for (int dy = -1; dy <= 1; ++dy) {
             for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0)
+                    continue;
                 ivec2 q = p + ivec2(dx, dy);
                 if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, image_size)))
                     continue;
-                float n_q = texelFetch(bed_accumulation_tex, q, 0).a;
-                if (n_q < 1.5)
+                vec4 alb_q = texelFetch(albedo_tex, q, 0);
+                if (alb_q.a < 0.17 || abs(alb_q.a - alb_p.a) > 0.17)
                     continue;
-                sum += variance_from_sums(texelFetch(accumulation_tex, q, 0), n_q, texelFetch(moment_tex, q, 0).r);
-                count += 1.0;
+                vec4 bed_acc_q = texelFetch(bed_accumulation_tex, q, 0);
+                if (bed_acc_q.a < 1.5)
+                    continue;
+                vec4 acc_q = texelFetch(accumulation_tex, q, 0);
+                if (is_bed && (bed_acc_q.a - acc_q.a) < 0.5 * bed_acc_q.a)
+                    continue;
+                vec4 nd_q = texelFetch(normal_depth_tex, q, 0);
+
+                float w3 = g3[abs(dx)] * g3[abs(dy)];
+                vec3 d_alb = alb_p.rgb - alb_q.rgb;
+                w3 *= exp(-dot(d_alb, d_alb) * 30.0);
+                if (has_cam && n_p_len2 > 1e-6) {
+                    float n_q_len2 = dot(nd_q.xyz, nd_q.xyz);
+                    vec3 n_q = n_q_len2 > 1e-6 ? nd_q.xyz * inversesqrt(n_q_len2) : n_p;
+                    vec2 d_px = vec2(dx, dy);
+                    vec3 delta_pos = is_ortho != 0
+                        ? step_x * d_px.x + step_y * d_px.y + camera_forward * (nd_q.w - nd_p.w)
+                        : normalize(unnorm_dir_p + step_x * d_px.x + step_y * d_px.y) * nd_q.w - pos_p;
+                    float plane_dist = max(abs(dot(delta_pos, n_p)), abs(dot(delta_pos, n_q)));
+                    w3 *= exp(-plane_dist / plane_scale_1);
+                } else {
+                    w3 *= exp(-abs(nd_p.w - nd_q.w) / depth_scale_1);
+                }
+                vec2 mom_q = texelFetch(moment_tex, q, 0).rg;
+                float v_q = is_bed
+                    ? bed_variance(acc_q, bed_acc_q, mom_q.g)
+                    : demod_variance(acc_q, bed_acc_q.a, mom_q.r, alb_q);
+                var_sum += w3 * v_q;
+                var_w += w3;
             }
         }
-        variance_p = sum / max(count, 1.0) / (scale * scale);
+        variance_p = var_sum / var_w;
     }
+    if (is_bed)
+        bed_var_p = variance_p;
 
     vec4 color = color_p;
     vec3 bed = bed_p;
@@ -225,15 +339,19 @@ void main()
         if (samples_p < 4.0)
             var_sigma = max(var_sigma, 0.5 * inversesqrt(max(samples_p, 1.0)));
         float color_sigma = pixel_has_var ? var_sigma : pixel_lum_sigma;
+
+        float bed_fallback_sigma = samples_p < 1.5 ? 3.0 : 0.5 * (0.05 + 1.5 * inversesqrt(samples_p));
+        float bed_var_sigma = 4.0 * sqrt(bed_var_p) + 1e-4;
+        if (samples_p < 4.0)
+            bed_var_sigma = max(bed_var_sigma, 0.25 * inversesqrt(max(samples_p, 1.0)));
+        float bed_sigma = mix(bed_fallback_sigma, bed_var_sigma, bed_var_conf);
         // The layers of a print in Preview are a few pixels high, and the normals of their beads turn
         // across each: a sharp normal stop keeps a pixel from its neighbors above and below, and with few
         // samples their noise stays. Slightly softer from sample 1 onward, it avoids a sudden jump at
         // sample 2 while keeping curved highlights clean; the layers reach full sharpness at 16 samples.
         float normal_power = mix(NORMAL_POWER_FEW, NORMAL_POWER, clamp((samples_p - 1.0) / (NORMAL_STOP_SAMPLES - 1.0), 0.0, 1.0));
-        bool is_bg = alb_p.a < 0.17;
-        float n_p_len2 = dot(nd_p.xyz, nd_p.xyz);
-        vec3 n_p = n_p_len2 > 1e-6 ? nd_p.xyz * inversesqrt(n_p_len2) : vec3(0.0);
         float depth_scale = 0.02 * float(step_size) * nd_p.w + 1e-3;
+        float plane_scale = 2.0 * pixel_footprint * float(step_size) + 1e-3;
         for (int dy = -2; dy <= 2; ++dy) {
             for (int dx = -2; dx <= 2; ++dx) {
                 ivec2 q = p + ivec2(dx, dy) * step_size;
@@ -252,8 +370,19 @@ void main()
                     float n_q_len2 = dot(nd_q.xyz, nd_q.xyz);
                     vec3 n_q = n_q_len2 > 1e-6 ? nd_q.xyz * inversesqrt(n_q_len2) : n_p;
                     w *= pow(max(0.0, dot(n_p, n_q)), normal_power);
+                    if (has_cam) {
+                        vec2 d_px = vec2(dx, dy) * float(step_size);
+                        vec3 delta_pos = is_ortho != 0
+                            ? step_x * d_px.x + step_y * d_px.y + camera_forward * (nd_q.w - nd_p.w)
+                            : normalize(unnorm_dir_p + step_x * d_px.x + step_y * d_px.y) * nd_q.w - pos_p;
+                        float plane_dist = max(abs(dot(delta_pos, n_p)), abs(dot(delta_pos, n_q)));
+                        w *= exp(-plane_dist / plane_scale);
+                    } else {
+                        w *= exp(-abs(nd_p.w - nd_q.w) / depth_scale);
+                    }
+                } else {
+                    w *= exp(-abs(nd_p.w - nd_q.w) / depth_scale);
                 }
-                w *= exp(-abs(nd_p.w - nd_q.w) / depth_scale);
                 vec3 d_alb = alb_p.rgb - alb_q.rgb;
                 w *= exp(-dot(d_alb, d_alb) * 30.0);
                 float d_cov = color_p.a - color_q.a;
@@ -262,18 +391,23 @@ void main()
                 float w_color = w * exp(-abs(lum_p - demod_luminance(color_q.rgb, alb_q)) / color_sigma);
                 color_sum += w_color * color_q;
                 color_weight += w_color;
-                variance_sum += w_color * w_color * variance_q;
-                float w_bed = w * exp(-abs(bed_lum_p - luminance(bed_q)) / (0.5 * pixel_lum_sigma));
+                float w_bed = w * exp(-abs(bed_lum_p - luminance(bed_q)) / bed_sigma);
                 bed_sum += w_bed * bed_q;
                 bed_weight += w_bed;
+                float w_var = is_bed ? w_bed : w_color;
+                variance_sum += w_var * w_var * variance_q;
             }
         }
         if (color_weight > 1e-6) {
             color = color_sum / color_weight;
-            variance = variance_sum / (color_weight * color_weight);
+            if (!is_bed)
+                variance = variance_sum / (color_weight * color_weight);
         }
-        if (bed_weight > 1e-6)
+        if (bed_weight > 1e-6) {
             bed = bed_sum / bed_weight;
+            if (is_bed)
+                variance = variance_sum / (bed_weight * bed_weight);
+        }
     }
 
     if (!final_pass) {
@@ -287,7 +421,7 @@ void main()
     vec4 raw = resolve(p, raw_bed);
     vec4 demod = vec4(demodulation(alb_p), 1.0);
     vec4 avg = mix(raw, color * demod, use_variance ? 1.0 : strength);
-    bed = mix(raw_bed, bed, strength);
+    bed = mix(raw_bed, bed, mix(strength, 1.0, bed_var_conf));
 
     // A bright highlight on a clear surface would vanish once multiplied by its low coverage, so the
     // coverage is raised to the radiance it carries.

@@ -112,6 +112,11 @@ layout(rg32f, binding = 4) uniform image2D moment_image;
 // Per-pixel running mean of Kubelka-Munk mixed albedo (rgb) and layer-walk sample count (a).
 layout(rgba16f, binding = 5) uniform image2D layer_albedo_image;
 #endif
+#if defined(PT_INTERACTIVE_LAYER_WALK) || defined(PT_INTERACTIVE_LAYER_REPROJ)
+// Quarter-resolution guide written by Pass A (walked pixel's top-filament guide_albedo + depth)
+// so Pass B can borrow the freshly walked sibling's mixed albedo on disoccluded 2x2 neighbors.
+layout(rgba16f, binding = 6) uniform image2D layer_walk_guide_image;
+#endif
 #ifdef FILAMENT_LAYERS
 // 0: off, 1: walk & accumulate into layer_albedo_image, 2: read cached mixed albedo.
 uniform int layer_cache_mode;
@@ -181,8 +186,10 @@ const bool filament_layers = false;
 uniform float layer_dim;
 uniform int kept_vertex;
 uniform bool glossy_toolpaths;
-// Realistic view's equirectangular environment map (world +Z at the top row, sRGB 8-bit with mipmaps).
+// Realistic view's prefiltered linear equirectangular environment map (world +Z at the top row,
+// GL_R11F_G11F_B10F with linear mipmaps) and CPU-integrated L2 SH irradiance/pi coefficients.
 uniform sampler2D env_map;
+uniform vec3 env_sh[9];
 uniform bool use_env_map;
 // The object views of the rasterizer in Prepare, which tint what the camera sees (gouraud.fs): the
 // overhangs below slope_normal_z and the bed contact, the parts of an object partly outside the print
@@ -316,6 +323,8 @@ const uint D_BSDF = 2u;
 const uint D_DIFFUSE = 3u;
 const uint D_SSS = 4u;
 const uint D_LAYERS = 5u;
+const uint D_SELECT = 6u;
+const uint D_RR = 7u;
 
 const int TRAVERSE_CLOSEST = 0;
 const int TRAVERSE_SHADOW = 1;
@@ -355,7 +364,6 @@ float g_clip_far = FLT_BIG;
 
 uint g_pixel_seed = 0u;
 uint g_sample_index = 0u;
-uint g_rng = 0u;
 
 // Shadow ray state, accumulated over the translucent triangles it crosses, in any order.
 bool g_sh_blocked = false;
@@ -389,14 +397,6 @@ uint hash_u32(uint x)
     x *= 0x846ca68bu;
     x ^= x >> 16u;
     return x;
-}
-
-float rand()
-{
-    g_rng = g_rng * 747796405u + 2891336453u;
-    uint w = ((g_rng >> ((g_rng >> 28u) + 4u)) ^ g_rng) * 277803737u;
-    w = (w >> 22u) ^ w;
-    return float(w >> 8u) * (1.0 / 16777216.0);
 }
 
 // Hash based Owen scrambling (Burley 2020, "Practical Hash-based Owen Scrambling").
@@ -457,7 +457,7 @@ uint vertex_dimension(int step, uint kind) { return 8u + uint(step) * 8u + kind;
 // them (Box-Muller from the sample's 2D point).
 vec2 pixel_filter_offset(vec2 u)
 {
-    float r = PIXEL_FILTER_SIGMA * sqrt(-2.0 * log(max(1.0 - u.x, 1e-7)));
+    float r = min(PIXEL_FILTER_SIGMA * sqrt(-2.0 * log(max(1.0 - u.x, 1e-7))), 1.5);
     float phi = 2.0 * PI * u.y;
     return r * vec2(cos(phi), sin(phi));
 }
@@ -554,11 +554,6 @@ vec3 bed_grain_noise(vec2 p)
     return vec3(value, grad);
 }
 
-vec3 env_srgb_to_linear(vec3 c)
-{
-    return pow(max(c, vec3(0.0)), vec3(2.2));
-}
-
 vec2 env_map_uv(vec3 dir)
 {
     // Same equirectangular convention as phong.fs: world +Z at v = 0, atan(y, x) -> u.
@@ -577,13 +572,16 @@ vec3 sky_irradiance(vec3 n)
 {
     if (!use_env_map)
         return vec3(SKY_BASE + (2.0 / 3.0) * SKY_SLOPE * n.z);
-    float max_lat_lod = env_max_lat_lod();
-    vec2 uv = env_map_uv(n);
-    // Average opposite azimuths near the poles where a single texel covers only one quadrant.
-    float pole = n.z * n.z;
-    vec3 a = env_srgb_to_linear(textureLod(env_map, uv, max_lat_lod).rgb);
-    vec3 b = env_srgb_to_linear(textureLod(env_map, vec2(uv.x + 0.5, uv.y), max_lat_lod).rgb);
-    return mix(a, 0.5 * (a + b), pole);
+    return max(env_sh[0]
+             + env_sh[1] * n.y
+             + env_sh[2] * n.z
+             + env_sh[3] * n.x
+             + env_sh[4] * (n.x * n.y)
+             + env_sh[5] * (n.y * n.z)
+             + env_sh[6] * (3.0 * n.z * n.z - 1.0)
+             + env_sh[7] * (n.x * n.z)
+             + env_sh[8] * (n.x * n.x - n.y * n.y),
+             vec3(0.0));
 }
 
 // Backdrop radiance seen through refracted translucent beads when an environment map is active:
@@ -598,10 +596,9 @@ vec3 translucent_sky_radiance(vec3 direction)
     return mix(analytic, sky_irradiance(direction), 0.35);
 }
 
-// Samples the sky or active environment map in linear radiance. Smoothness/roughness picks the
-// mip level: specular rays (roughness < 1) sample sharp mips in true linear [0, 1] without
-// over-boosting ceilings; diffuse rays (roughness >= 1) reuse the smooth irradiance mip to prevent
-// mottled indirect variance; transmitted translucent rays (roughness > 1.5) use translucent_sky_radiance.
+// Samples the sky or active linear environment map. Smoothness/roughness picks the mip level:
+// specular rays (roughness < 1) sample sharp linear mips; diffuse rays (roughness >= 1) reuse the
+// L2 SH irradiance; transmitted translucent rays (roughness > 1.5) use translucent_sky_radiance.
 vec3 sky_radiance(vec3 direction, float roughness)
 {
     if (!use_env_map)
@@ -614,7 +611,7 @@ vec3 sky_radiance(vec3 direction, float roughness)
     bool bsdf_spec = roughness < 0.0;
     float r = clamp(roughness, 0.0, 1.0);
     float lod = bsdf_spec ? 0.0 : clamp(0.5 + 0.55 * sqrt(r) * max_lat_lod, 0.5, max_lat_lod);
-    return env_srgb_to_linear(textureLod(env_map, env_map_uv(direction), lod).rgb);
+    return textureLod(env_map, env_map_uv(direction), lod).rgb;
 }
 
 vec3 key_light_base()
@@ -661,6 +658,12 @@ float ggx_lambda(float cos_t, float a2)
 float ggx_g1(float cos_t, float a2) { return 1.0 / (1.0 + ggx_lambda(cos_t, a2)); }
 
 float ggx_g2(float n_v, float n_l, float a2) { return 1.0 / (1.0 + ggx_lambda(n_v, a2) + ggx_lambda(n_l, a2)); }
+
+float ggx_g2_over_g1(float n_v, float n_l, float a2)
+{
+    float lv = ggx_lambda(n_v, a2);
+    return (1.0 + lv) / (1.0 + lv + ggx_lambda(n_l, a2));
+}
 
 // Samples a GGX normal visible from v (Dupuy and Benyoub 2023, spherical caps). v must lie above n.
 vec3 sample_ggx_vndf(vec3 v, vec3 n, float alpha, vec2 u)
@@ -713,12 +716,33 @@ void eval_plastic(vec3 v, vec3 l, vec3 n, vec3 albedo, float alpha, out vec3 dif
     specular = ggx_reflection(v, l, n, alpha, IOR);
 }
 
-// Light of the sky on a surface that is not sampled any further.
+// Light of the sky on a surface that is not sampled any further. Uses a roughness-attenuated
+// dielectric Fresnel calibrated to exact Fresnel at alpha = 0 and normal incidence, so rough
+// cavities and grooves do not show bright mirror-Fresnel grazing rims.
 vec3 sky_ambient(vec3 v, vec3 n, vec3 albedo, float alpha, float coat_ior, float occlusion)
 {
-    float f_v = fresnel_dielectric(dot(n, v), coat_ior);
+    float f0 = (coat_ior - 1.0) / (coat_ior + 1.0);
+    f0 *= f0;
+    float f_exact = fresnel_dielectric(dot(n, v), coat_ior);
+    float f_grazing = max(f0, 1.0 - sqrt(clamp(alpha, 0.0, 1.0)));
+    float f_v = f0 + (f_exact - f0) * ((f_grazing - f0) / max(1.0 - f0, 1e-4));
     return albedo * ((1.0 - f_v) * sky_irradiance(n) * occlusion) + f_v * sky_radiance(reflect(-v, n), alpha);
 }
+
+#ifndef PT_PREVIEW
+// Conty Estevez et al. (2019) smooth shadow-terminator rolloff for smooth meshes: 1.0 everywhere
+// above the shading-normal horizon (zero normal-incidence color drift), smoothly fading to 0.0
+// as the light approaches the geometric facet horizon so polygonal terminator seams vanish.
+float shadow_terminator_weight(vec3 ng, vec3 ns, vec3 l)
+{
+    float ndl_g = dot(ng, l);
+    float ndl_s = dot(ns, l);
+    if (ndl_g <= 0.0 || ndl_s <= 0.0)
+        return 0.0;
+    float g = clamp(ndl_g / max(ndl_s * max(dot(ng, ns), 1e-4), 1e-6), 0.0, 1.0);
+    return g * (1.0 + g * (1.0 - g));
+}
+#endif
 
 // Translucent filament, per mm of plastic crossed. The opacity of a filament color is the share of
 // light FILAMENT_REF_THICKNESS of it does not let straight through: the pigment and the haze diffuse
@@ -1207,6 +1231,8 @@ void closest_bead_test(uint i, Ray local_ray, float loc_scale, uint inst_idx, in
     if (!bead_interval(br, t_limit, sees_inside ? near_limit : -FLT_BIG, t_in, t_out))
         return;
     bool inside = t_in < near_limit;
+    if (inside && g_only_instance != NO_HIT)
+        g_bead_far = max(g_bead_far, t_out / loc_scale);
 #ifndef PT_OPAQUE_ONLY
     if (translucent) {
         if (inside) {
@@ -1228,8 +1254,13 @@ void closest_bead_test(uint i, Ray local_ray, float loc_scale, uint inst_idx, in
     float t_local = inside ? t_out : t_in;
     if (t_local < near_limit || (!replaces_entry && t_local >= t_hit_limit))
         return;
-    if (!replaces_entry && tie && t_local > t_hit - BEAD_TIE && bead.vertex_id < triangles[hit.tri_index].vertex_id)
-        return;
+    if (!replaces_entry && tie && t_local > t_hit - BEAD_TIE) {
+        // For backlight probes, a touching 2nd perimeter bead entry beats the 1st bead's exit.
+        bool exit_loses_to_entry = g_only_instance != NO_HIT && inside && hit.bary.x <= 0.5;
+        bool entry_beats_exit = g_only_instance != NO_HIT && !inside && hit.bary.x > 0.5;
+        if (exit_loses_to_entry || (!entry_beats_exit && bead.vertex_id < triangles[hit.tri_index].vertex_id))
+            return;
+    }
     float t_world = t_local / loc_scale;
     if (g_has_clipping && t_world > g_clip_far)
         return;
@@ -1640,12 +1671,14 @@ bool intersect_scene(Ray ray, inout Hit hit)
         vec3 n1 = decode_unit_vector_oct(packed_normals.y);
         vec3 n2 = decode_unit_vector_oct(packed_normals.z);
         local_shading = w0 * n0 + hit.bary.x * n1 + hit.bary.y * n2;
-        // Hanika, "Hacking the Shadow Terminator": project the point on the tangent plane of each
-        // vertex and interpolate; only lift it, where the surface bulges out.
+        // Hanika, "Hacking the Shadow Terminator": project the point on each vertex's tangent
+        // plane clamped outward (dot(p - v_i, n_i) < 0 on convex corners), so concave corners
+        // never pull the lifted point inward.
         vec3 rel = local_position - tri.a.xyz;
-        vec3 lifted = w0 * (local_position - dot(rel, n0) * n0) +
-                      hit.bary.x * (local_position - dot(rel - tri.b.xyz, n1) * n1) +
-                      hit.bary.y * (local_position - dot(rel - tri.c.xyz, n2) * n2);
+        vec3 lifted = local_position
+                    - w0 * min(0.0, dot(rel, n0)) * n0
+                    - hit.bary.x * min(0.0, dot(rel - tri.b.xyz, n1)) * n1
+                    - hit.bary.y * min(0.0, dot(rel - tri.c.xyz, n2)) * n2;
         if (dot(lifted - local_position, raw_normal) > 0.0)
             local_lifted = lifted;
     }
@@ -1970,9 +2003,8 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     vec3 probe_d = vec3(1.0);
     vec3 probe_l = vec3(0.0, 0.0, 1.0);
     vec3 probe_origin = vec3(0.0);
-    // Key light weight of the diffuse part, before its visibility and profile, and of the rest.
+    // Key light weight of the diffuse part, before its visibility and profile.
     vec3 probe_diffuse = vec3(0.0);
-    vec3 probe_rest = vec3(0.0);
     Ray resume = ray;
     bool resume_done = false;
 
@@ -1989,6 +2021,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     bool layers_ready = false;
     vec3 layers_reflect = vec3(0.0);
     vec3 layers_through = vec3(1.0);
+    vec3 layers_last_km_c = vec3(SAUNDERSON_INSIDE);
     int layers_count = 0;
     int layers_steps = 0;
     Ray layers_ray = ray;
@@ -2002,7 +2035,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         // weight. Unbiased, the extra noise staying in soft or dimmed light, while shadow rays through
         // translucent walls cannot stop at the first hit and cost far more than the others.
         float shadow_keep = g_shadow_keep * (g_shadow_depth > 0 ? 0.5 : 1.0);
-        if (g_shadow_pending && shadow_keep < 1.0 && rand() >= shadow_keep)
+        if (g_shadow_pending && shadow_keep < 1.0 && sample_1d(vertex_dimension(step, D_RR)) >= shadow_keep)
             g_shadow_pending = false;
         if (g_shadow_pending) {
             vec3 c = g_shadow_weight * trace_shadow(g_shadow_origin, g_shadow_dir);
@@ -2032,9 +2065,9 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         g_only_opaque = probe == PROBE_NONE && trans >= max_trans;
 #endif
         g_only_instance = probe != PROBE_NONE ? probe_inst : NO_HIT;
+        g_bead_far = -1.0;
 #ifndef PT_OPAQUE_ONLY
         g_ray_in_bead = wall_front >= 0.0;
-        g_bead_far = -1.0;
         g_bead_entry_near = FLT_BIG;
         g_bead_fuse = BEAD_TIE;
         g_bead_entry_fuse = BEAD_TIE;
@@ -2050,19 +2083,26 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             bool own_surface = has_hit && hit.inst_index == probe_inst && hit.tag > -1.5 && hit.opacity >= OPAQUE_OPACITY;
             if (probe == PROBE_SSS) {
                 if (own_surface && hit.front_face) {
-                    // Mixture pdf over the channels: the weight is the profile over its channel average.
-                    vec3 profile = burley_profile(probe_radius, probe_d);
-                    vec3 weight = probe_diffuse * (profile / max((profile.r + profile.g + profile.b) / 3.0, 1e-20)) + probe_rest;
+                    // Mixture pdf over the channels reweighted by 3D distance so overhanging
+                    // flanges far from probe_origin do not teleport light onto the surface below.
+                    float r_3d = length(hit.position - probe_origin);
+                    vec3 profile_2d = burley_profile(probe_radius, probe_d);
+                    vec3 profile_3d = burley_profile(max(r_3d, probe_radius), probe_d);
+                    vec3 weight = probe_diffuse * (profile_3d / max((profile_2d.r + profile_2d.g + profile_2d.b) / 3.0, 1e-20));
                     queue_shadow(offset_ray(hit.position, hit.normal), probe_l, weight, probe_depth, false);
                 } else {
-                    queue_shadow(probe_origin, probe_l, probe_diffuse + probe_rest, probe_depth, false);
+                    queue_shadow(probe_origin, probe_l, probe_diffuse, probe_depth, false);
                 }
-            } else if (own_surface && !hit.front_face) {
+            } else if (own_surface && !hit.front_face && !(hit.bead && g_bead_far > hit.distance + BEAD_TIE)) {
                 vec3 n_back = -hit.normal;
                 float ndl_back = dot(n_back, probe_l);
                 if (ndl_back > 0.0) {
+                    float t_back = 1.0 - fresnel_dielectric(ndl_back, IOR);
                     vec3 through = 0.25 * (exp(-hit.distance / probe_d) + exp(-hit.distance / (3.0 * probe_d)));
-                    queue_shadow(offset_ray(hit.position, n_back), probe_l, probe_diffuse * through * ndl_back, probe_depth, false);
+                    vec3 back_origin = hit.bead
+                        ? (hit.position - n_back * min(2.0 * BEAD_TIE, 0.5 * hit.distance))
+                        : offset_ray(hit.position, n_back);
+                    queue_shadow(back_origin, probe_l, probe_diffuse * through * (ndl_back * t_back), probe_depth, false);
                 }
             }
             probe = PROBE_NONE;
@@ -2077,6 +2117,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             layers_started = true;
             layers_marching = true;
             layers_steps = 0;
+            layers_last_km_c = vec3(SAUNDERSON_INSIDE);
             layers_ray = r;
             r.direction = cosine_sample_hemisphere(-hit.normal, sample_2d(vertex_dimension(step, D_LAYERS)));
             r.origin = hit.position + r.direction * BEAD_TIE;
@@ -2085,7 +2126,8 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             continue;
         }
         if (layers_marching) {
-            bool stop = !has_hit || ++layers_steps >= 64;
+            bool hit_step_limit = ++layers_steps >= 64;
+            bool stop = !has_hit;
             float advance = 0.0;
             // Air behind the last layer sends back what the surface there reflects inside. The light
             // going on through it is scattered, and lost in the dark of the part: what lies across the
@@ -2103,9 +2145,14 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             } else if (has_hit && (!hit.bead || shading_is_marker(read_shading_vec4(hit.tri_index)))) {
                 // A marker within the print, whose hit lies its bias before it.
                 advance = hit.distance + max(triangles[hit.tri_index].opacity - 2.0, 0.0);
+                if (hit_step_limit) {
+                    stop = true;
+                    base = layers_last_km_c;
+                }
             } else if (has_hit) {
                 // From inside a bead overlapping the last one, only the rest of it counts.
                 float thickness = hit.front_face ? hit.chord : hit.distance;
+                float eff_thickness = thickness * layers_cos;
                 advance = hit.front_face ? hit.distance + hit.chord : hit.distance;
                 uint mat_id = material_indices[hit.tri_index];
                 bool greyed = false;
@@ -2116,18 +2163,19 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                              !(move >= lit_layer_moves.z && move <= lit_layer_moves.w);
                 }
                 vec3 km_c = greyed ? GREY_KM_C : km_entries[mat_id].c_and_pad.xyz;
+                layers_last_km_c = km_c;
                 vec3 layer_reflect;
                 vec3 layer_through;
 #ifdef PT_OPAQUE_ONLY
-                filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, thickness * layers_cos, layer_reflect, layer_through);
+                filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, eff_thickness, layer_reflect, layer_through);
 #else
                 if (hit.opacity >= OPAQUE_OPACITY) {
-                    filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, thickness * layers_cos, layer_reflect, layer_through);
+                    filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, eff_thickness, layer_reflect, layer_through);
                 } else {
                     vec3 layer_color = greyed ? vec3(0.0512695) : materials[mat_id].rgb;
-                    float straight = exp(-straight_extinction(hit.opacity) * thickness);
+                    float straight = exp(-straight_extinction(hit.opacity) * eff_thickness);
                     layer_reflect = saunderson_inside((1.0 - straight) * diffuse_reflect_share(hit.opacity) * layer_color);
-                    layer_through = wall_transmittance(layer_color, hit.opacity, thickness);
+                    layer_through = wall_transmittance(layer_color, hit.opacity, eff_thickness);
                 }
 #endif
                 vec3 denominator = 1.0 - layers_reflect * layer_reflect;
@@ -2140,7 +2188,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 float through = max3(layers_through);
                 float layer_cutoff = (quality_preset == 0) ? 0.02 : 0.005;
                 int layer_limit = (g_interactive || quality_preset == 0) ? 12 : 32;
-                if (through * through < layer_cutoff || ++layers_count >= layer_limit) {
+                if (hit_step_limit || through * through < layer_cutoff || ++layers_count >= layer_limit) {
                     stop = true;
                     base = km_c;
                 }
@@ -2299,8 +2347,11 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         } else if (layer_cache_mode == 2 && depth == 0 && trans == 0 && hit.bead && hit.front_face &&
                    hit.opacity >= OPAQUE_OPACITY && !marker) {
             vec4 ld = imageLoad(layer_albedo_image, g_pixel);
-            if (ld.a >= 0.5)
+            if (ld.a >= 0.5) {
                 albedo = ld.rgb;
+                if (!g_interactive)
+                    guide_albedo = albedo;
+            }
         }
 #elif defined(PT_LAYER_CACHE_READ)
         if (depth == 0 && trans == 0 && hit.bead && hit.front_face && hit.opacity >= OPAQUE_OPACITY && !marker) {
@@ -2313,23 +2364,46 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     if (ld.a >= 0.5)
                         albedo = ld.rgb;
                 } else {
+                    vec3 clamped_guide = clamp(guide_albedo, vec3(0.0), vec3(1.0));
                     vec3 hist_alb = vec3(0.0);
                     float hist_n = 0.0;
                     fetch_layer_albedo_history(hit.position, hit.normal,
-                                               vec4(clamp(guide_albedo, vec3(0.0), vec3(1.0)), CLASS_OPAQUE),
+                                               vec4(clamped_guide, CLASS_OPAQUE),
                                                hist_alb, hist_n);
                     if (hist_n > 0.0) {
                         albedo = hist_alb;
                         imageStore(layer_albedo_image, g_pixel, vec4(hist_alb, hist_n));
                         g_layer_albedo_written = true;
+                    } else {
+                        // Disoccluded 2x2 sibling borrow from Pass A's freshly walked pixel in this
+                        // block when depth and top-filament guide_albedo match, eliminating checkerboard.
+                        ivec2 block = g_pixel >> 1;
+                        vec4 guide = imageLoad(layer_walk_guide_image, block);
+                        if (guide.w < 0.5 * BACKGROUND_DEPTH) {
+                            float depth_tol = 4.0 * pixel_footprint(hit.distance) / max(abs(dot(hit.normal, -r.direction)), 0.05)
+                                            + 0.0006 * hit.distance + 0.02;
+                            vec3 d_alb = guide.rgb - clamped_guide;
+                            if (abs(guide.w - hit.distance) <= depth_tol && dot(d_alb, d_alb) <= 0.01) {
+                                ivec2 walked_pixel = block * 2 + ivec2(interactive_frame & 1, (interactive_frame >> 1) & 1);
+                                vec4 sib = imageLoad(layer_albedo_image, walked_pixel);
+                                if (sib.a >= 0.5) {
+                                    albedo = sib.rgb;
+                                    imageStore(layer_albedo_image, g_pixel, vec4(sib.rgb, 1.0));
+                                    g_layer_albedo_written = true;
+                                }
+                            }
+                        }
                     }
                 }
             } else
 #endif
             {
                 vec4 ld = imageLoad(layer_albedo_image, g_pixel);
-                if (ld.a >= 0.5)
+                if (ld.a >= 0.5) {
                     albedo = ld.rgb;
+                    if (!g_interactive)
+                        guide_albedo = albedo;
+                }
             }
         }
 #endif
@@ -2422,12 +2496,12 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     }
                     ++trans;
                     chain = false;
-                    if (is_tir || rand() < f) {
+                    if (is_tir || u_trans.x < f) {
                         vec3 refl = reflect(-v, fallback_ng ? n_ref : h);
                         if (dot(refl, ng) <= 0.0)
                             refl = reflect(-v, ng);
                         if (!matte && !fallback_ng)
-                            throughput *= ggx_g1(max(dot(n_ref, refl), 1e-3), alpha * alpha);
+                            throughput *= ggx_g2_over_g1(max(dot(n_ref, v), 1e-3), max(dot(n_ref, refl), 1e-3), alpha * alpha);
                         wall_start = hit.position;
                         wall_front = 0.0;
                         if (max3(throughput) < 0.01) {
@@ -2501,7 +2575,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     vec3 refl = reflect(-v, h);
                     if (dot(refl, ng) <= 0.0)
                         refl = reflect(-v, ng);
-                    throughput *= ggx_g1(max(dot(ns, refl), 1e-3), h_alpha * h_alpha) * (f / p_reflect);
+                    throughput *= ggx_g2_over_g1(max(dot(ns, v), 1e-3), max(dot(ns, refl), 1e-3), h_alpha * h_alpha) * (f / p_reflect);
                     chain = false;
                     wall_front = -1.0;
                     if (depth >= max_bounces) {
@@ -2529,7 +2603,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                         vec3 n_ref = bead_refract_normal(ng, v, bead_dim);
                         vec3 h_ref = n_ref;
                         if (!matte) {
-                            h_ref = sample_ggx_vndf(v, n_ref, alpha, sample_2d(vertex_dimension(step, D_BSDF)));
+                            h_ref = sample_ggx_vndf(v, n_ref, alpha, sample_2d(vertex_dimension(step, D_DIFFUSE)));
                             if (dot(v, h_ref) <= 0.0)
                                 h_ref = n_ref;
                         }
@@ -2563,7 +2637,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 done = true;
                 continue;
             }
-            vec3 side = rand() < reflect_share ? ng : -ng;
+            vec3 side = sample_1d(vertex_dimension(step, D_SELECT)) < reflect_share ? ng : -ng;
             vec3 next = cosine_sample_hemisphere(dot(side, ns) > 0.0 ? ns : -ns, sample_2d(vertex_dimension(step, D_DIFFUSE)));
             if (dot(next, side) <= 0.0) {
                 done = true;
@@ -2597,6 +2671,11 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             float key_alpha = (PT_IS_PREVIEW && hit.bead && depth == 0 && glossy_toolpaths)
                 ? bead_direct_alpha(hit.distance, ng, triangles[hit.tri_index].c.y, alpha) : alpha;
             eval_plastic(v, l, ns, albedo, key_alpha, key_diffuse, key_specular);
+#ifndef PT_PREVIEW
+            float key_term = shadow_terminator_weight(ng, ns, l);
+            key_diffuse *= key_term;
+            key_specular *= key_term;
+#endif
         }
         vec3 c_diffuse = throughput * (key_diffuse * (env_diffuse_scale * key_diff_s)) * KEY_IRRADIANCE;
         vec3 c_specular = throughput * (key_specular * dir_spec_s * KEY_IRRADIANCE);
@@ -2606,10 +2685,16 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             vec3 fill_diffuse;
             float fill_specular;
             eval_plastic(v, fill_dir, ns, albedo, max(alpha, FILL_ALPHA), fill_diffuse, fill_specular);
-            contribute(throughput * (fill_diffuse * (env_diffuse_scale * fill_diff_s) + fill_specular * dir_spec_s) * FILL_IRRADIANCE, depth);
+#ifndef PT_PREVIEW
+            float fill_term = shadow_terminator_weight(ng, ns, fill_dir);
+#else
+            const float fill_term = 1.0;
+#endif
+            contribute(throughput * (fill_diffuse * (env_diffuse_scale * fill_diff_s) + fill_specular * dir_spec_s) * (FILL_IRRADIANCE * fill_term), depth);
         }
 
         int next_probe = PROBE_NONE;
+        bool sss_spec_queued = false;
         Ray probe_ray = r;
         if (sss > 0 && depth == 0 && quality_preset > 0) {
             // Subsurface scattering, Burley normalized diffusion. The light leaving here entered at a
@@ -2622,24 +2707,34 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 mfp = min(mfp, SSS_MFP[2]);
             vec3 d = burley_d(albedo, mfp);
             float d_max = max3(d);
-            if (key_up && d_max > pixel_footprint(hit.distance)) {
-                int channel = min(int(rand() * 3.0), 2);
+            if (key_up && d_max > pixel_footprint(hit.distance) && luminance(c_diffuse) > 1e-5) {
+                vec2 u_sss_sel = sample_2d(vertex_dimension(step, D_SELECT));
+                int channel = min(int(u_sss_sel.x * 3.0), 2);
                 float d_c = channel == 0 ? d.r : (channel == 1 ? d.g : d.b);
                 vec2 u = sample_2d(vertex_dimension(step, D_SSS));
                 float radius = u.x < 0.25 ? -d_c * log(max(1.0 - 4.0 * u.x, 1e-7))
                                           : -3.0 * d_c * log(max((1.0 - u.x) / 0.75, 1e-7));
                 float probe_height = 8.0 * d_max;
                 if (radius < probe_height) {
-                    vec3 t, b;
-                    make_basis(ng, t, b);
-                    float phi = 2.0 * PI * u.y;
-                    next_probe = PROBE_SSS;
-                    probe_ray.origin = hit.position + (t * cos(phi) + b * sin(phi)) * radius + ng * probe_height;
-                    probe_ray.direction = -ng;
-                    probe_max = 2.0 * probe_height;
-                    probe_radius = radius;
-                    probe_diffuse = c_diffuse;
-                    probe_rest = c_specular;
+                    // Decouple surface GGX specular from offset SSS shadowing via stratified split.
+                    float lum_spec = luminance(c_specular);
+                    float p_spec = lum_spec > 1e-5
+                        ? clamp(lum_spec / max(lum_spec + luminance(c_diffuse), 1e-5), 0.1, 0.85)
+                        : 0.0;
+                    if (p_spec > 0.0 && u_sss_sel.y < p_spec) {
+                        queue_shadow(entry_origin, l, c_specular / p_spec, depth, false);
+                        sss_spec_queued = true;
+                    } else {
+                        vec3 t, b;
+                        make_basis(ng, t, b);
+                        float phi = 2.0 * PI * u.y;
+                        next_probe = PROBE_SSS;
+                        probe_ray.origin = hit.position + (t * cos(phi) + b * sin(phi)) * radius + ng * probe_height;
+                        probe_ray.direction = -ng;
+                        probe_max = 2.0 * probe_height;
+                        probe_radius = radius;
+                        probe_diffuse = c_diffuse / (1.0 - p_spec);
+                    }
                 }
             } else if (!key_up) {
                 // Thin wall lit from behind: light diffusing through to this side.
@@ -2647,11 +2742,11 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 probe_ray.origin = offset_ray(hit.position, -ng);
                 probe_ray.direction = -ng;
                 probe_max = 6.0 * d_max;
-                probe_diffuse = throughput * albedo * (INV_PI * KEY_IRRADIANCE * (1.0 - f_v));
+                probe_diffuse = throughput * albedo * (INV_PI * KEY_IRRADIANCE * key_diff_s * (1.0 - f_v));
             }
             probe_d = d;
         }
-        if (next_probe == PROBE_NONE && key_up)
+        if (next_probe == PROBE_NONE && !sss_spec_queued && key_up)
             queue_shadow(entry_origin, l, c_diffuse + c_specular, depth, false);
         probe_inst = hit.inst_index;
         probe_depth = depth;
@@ -2668,11 +2763,12 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             contribute(throughput * sky_ambient(v, ns, albedo, amb_alpha, coat_ior, 1.0), depth);
             next_done = true;
         } else {
-            float w_diffuse = (1.0 - f_v) * luminance(albedo);
+            float w_diffuse = (1.0 - f_v) * 0.5 * (luminance(albedo) + max3(albedo));
             float w_specular = env_spec_boost ? f_v * 3.0 : f_v;
             float p_specular = clamp(w_specular / max(w_specular + w_diffuse, 1e-4), 0.1, 0.9);
             vec2 u = sample_2d(vertex_dimension(step, D_BSDF));
-            bool picked_specular = sample_1d(vertex_dimension(step, D_DIFFUSE)) < p_specular;
+            vec2 u_diff = sample_2d(vertex_dimension(step, D_DIFFUSE));
+            bool picked_specular = u_diff.x < p_specular;
             vec3 next = picked_specular ? reflect(-v, sample_ggx_vndf(v, ns, coat_alpha, u)) : cosine_sample_hemisphere(ns, u);
             vec3 f_diffuse;
             float f_specular;
@@ -2690,7 +2786,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 alpha_floor = SECONDARY_ALPHA_FLOOR;
                 if (depth >= 2) {
                     float survive = clamp(max3(throughput), 0.05, 1.0);
-                    if (survive < 1.0 && rand() >= survive)
+                    if (survive < 1.0 && u_diff.y >= survive)
                         next_done = true;
                     throughput /= survive;
                 }
@@ -2740,7 +2836,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     }
 }
 
-bool validate_history_tap(ivec2 q, vec3 n, vec4 albedo_class, bool background, float expected, float tolerance,
+bool validate_history_tap(ivec2 q, vec3 n, vec4 albedo_class, float expected, float tolerance,
                           float max_hist, out vec4 color, out vec3 bed, out vec2 m2, out float count)
 {
     color = vec4(0.0);
@@ -2750,12 +2846,10 @@ bool validate_history_tap(ivec2 q, vec3 n, vec4 albedo_class, bool background, f
     if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, history_size)))
         return false;
     vec4 nd = texelFetch(history_normal_depth_tex, q, 0);
-    if (background != (nd.w > 0.5 * BACKGROUND_DEPTH))
+    if (nd.w > 0.5 * BACKGROUND_DEPTH)
         return false;
-    if (!background) {
-        if (abs(nd.w - expected) > tolerance || dot(nd.xyz, n) < 0.7 * length(nd.xyz))
-            return false;
-    }
+    if (abs(nd.w - expected) > tolerance || dot(nd.xyz, n) < 0.7 * length(nd.xyz))
+        return false;
     // A pixel of another class of surface or another filament: on the edges of the parts and between
     // the walls and infill of a print, the depth and normal tests let some through, and the surface
     // took the color of the other one for frames.
@@ -2775,11 +2869,11 @@ bool validate_history_tap(ivec2 q, vec3 n, vec4 albedo_class, bool background, f
 }
 
 // What the previous interactive frame saw at the surface point p, of normal n and the given albedo
-// and class, or at the background: its average radiance, coverage, bed term and second luminance
-// moments. Tries the nearest pixel first (zero generational blur when valid); only if that tap is
-// rejected across a subpixel bead or silhouette boundary does it search the other three taps of
-// the 2x2 footprint and pick the closest valid single tap with identical geometry/material guards.
-float fetch_history(vec3 p, vec3 n, vec4 albedo_class, bool background, out vec4 color, out vec3 bed, out vec2 m2)
+// and class: its average radiance, coverage, bed term and second luminance moments. Tries the
+// nearest pixel first (zero generational blur when valid); only if that tap is rejected across a
+// subpixel bead or silhouette boundary does it search the other three taps of the 2x2 footprint
+// and pick the closest valid single tap with identical geometry/material guards.
+float fetch_history(vec3 p, vec3 n, vec4 albedo_class, out vec4 color, out vec3 bed, out vec2 m2)
 {
     color = vec4(0.0);
     bed = vec3(0.0);
@@ -2796,24 +2890,29 @@ float fetch_history(vec3 p, vec3 n, vec4 albedo_class, bool background, out vec4
                dot(d, history_camera_up) / (z * history_camera_half_fov));
     vec2 fpos = vec2((ndc.x + 1.0) * 0.5 * float(history_size.x), (1.0 - ndc.y) * 0.5 * float(history_size.y));
     float expected = history_camera_orthographic ? z : length(d);
-    float tolerance = 0.0;
-    if (!background) {
-        // How far the depth of one surface moves within the jittered reach of a pixel: the pixel's
-        // footprint, stretched where the surface turns away. A tolerance relative to the distance
-        // would span many extrusions, and the shading of a neighboring one would smear along the
-        // motion of the camera.
-        float pixel_size = (history_camera_orthographic ? history_camera_orthographic_height : 2.0 * history_camera_half_fov * z) / float(history_size.y);
-        vec3 view = history_camera_orthographic ? history_camera_forward : d / max(expected, 1e-4);
-        tolerance = 2.0 * pixel_size / max(abs(dot(n, view)), 0.05) + 0.01;
-    }
+    // How far the depth of one surface moves within the jittered reach of a pixel: the pixel's
+    // footprint, stretched where the surface turns away. A tolerance relative to the distance
+    // would span many extrusions, and the shading of a neighboring one would smear along the
+    // motion of the camera.
+    float pixel_size = (history_camera_orthographic ? history_camera_orthographic_height : 2.0 * history_camera_half_fov * z) / float(history_size.y);
+    vec3 view = history_camera_orthographic ? history_camera_forward : d / max(expected, 1e-4);
+    float tolerance = 2.0 * pixel_size / max(abs(dot(n, view)), 0.05) + 0.01;
 
     float max_hist = max(history_max_samples, 2.0);
+    // Tighten per-class interactive temporal caps under camera motion so translucent refractions
+    // and Orbit-mode moving bed shadows stay responsive instead of ghosting.
+    if (history_max_samples < 11.5) {
+        if (albedo_class.a > 0.83)
+            max_hist = min(max_hist, mix(3.0, 6.0, clamp((history_max_samples - 6.0) / 5.5, 0.0, 1.0)));
+        else if (albedo_class.a > 0.17 && albedo_class.a < 0.5 && history_max_samples <= 6.5)
+            max_hist = min(max_hist, 4.0);
+    }
     ivec2 q0 = ivec2(floor(fpos));
     vec4 c_cand;
     vec3 b_cand;
     vec2 m_cand;
     float cnt_cand = 0.0;
-    if (validate_history_tap(q0, n, albedo_class, background, expected, tolerance, max_hist, c_cand, b_cand, m_cand, cnt_cand)) {
+    if (validate_history_tap(q0, n, albedo_class, expected, tolerance, max_hist, c_cand, b_cand, m_cand, cnt_cand)) {
         color = c_cand;
         bed = b_cand;
         m2 = m_cand;
@@ -2833,7 +2932,7 @@ float fetch_history(vec3 p, vec3 n, vec4 albedo_class, bool background, out vec4
             float w = (dx == 0 ? 1.0 - frac.x : frac.x) * (dy == 0 ? 1.0 - frac.y : frac.y);
             if (w <= best_w)
                 continue;
-            if (validate_history_tap(q, n, albedo_class, background, expected, tolerance, max_hist, c_cand, b_cand, m_cand, cnt_cand)) {
+            if (validate_history_tap(q, n, albedo_class, expected, tolerance, max_hist, c_cand, b_cand, m_cand, cnt_cand)) {
                 best_w = w;
                 best_count = cnt_cand;
                 color = c_cand;
@@ -2927,9 +3026,12 @@ void main()
         // stratified (0,2)-net (including FILAMENT_LAYERS Phase 1).
         int s_idx = g_interactive ? interactive_frame : max(sample_start - 1, 0) + sample_index;
         g_sample_index = uint(s_idx);
-        g_rng = hash_u32(g_pixel_seed ^ hash_u32(uint(s_idx) * 0x68e31da4u + 1u));
 
-        vec2 jitter = g_interactive && !history_valid ? vec2(0.5) : 0.5 + pixel_filter_offset(sample_2d(D_CAMERA));
+        vec2 jitter = vec2(0.5);
+        if (!g_interactive)
+            jitter = 0.5 + pixel_filter_offset(sample_2d(D_CAMERA));
+        else if (history_valid)
+            jitter = 0.5 + clamp(pixel_filter_offset(sample_2d(D_CAMERA)), vec2(-0.49), vec2(0.49));
         vec2 ndc = (vec2(pixel) + jitter) / vec2(image_size) * 2.0 - 1.0;
         ndc.y = -ndc.y;
         Ray ray;
@@ -2957,11 +3059,14 @@ void main()
         float l_bed = luminance(sample_bed);
         if (g_interactive && history_valid) {
             bool background = sample_normal_depth.w > 0.5 * BACKGROUND_DEPTH;
-            vec3 p = ray.origin + ray.direction * (background ? 1e5 : sample_normal_depth.w);
-            vec4 history_color;
-            vec3 history_bed;
-            vec2 history_m2;
-            float history_count = fetch_history(p, sample_normal_depth.xyz, sample_albedo, background, history_color, history_bed, history_m2);
+            float history_count = 0.0;
+            vec4 history_color = vec4(0.0);
+            vec3 history_bed = vec3(0.0);
+            vec2 history_m2 = vec2(0.0);
+            if (!background) {
+                vec3 p = ray.origin + ray.direction * sample_normal_depth.w;
+                history_count = fetch_history(p, sample_normal_depth.xyz, sample_albedo, history_color, history_bed, history_m2);
+            }
             if (history_count > 0.0) {
                 float count = history_count + 1.0;
                 sum = history_color * history_count + sample_color;
@@ -3013,10 +3118,14 @@ void main()
 // occupancy and a tiny register footprint with a single intersect_scene() call site.
 void main()
 {
+    ivec2 block = ivec2(gl_GlobalInvocationID.xy);
     ivec2 phase = ivec2(interactive_frame & 1, (interactive_frame >> 1) & 1);
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) * 2 + phase;
-    if (any(greaterThanEqual(pixel, image_size)))
+    ivec2 pixel = block * 2 + phase;
+    if (any(greaterThanEqual(pixel, image_size))) {
+        if (all(lessThan(block * 2, image_size)))
+            imageStore(layer_walk_guide_image, block, vec4(0.0, 0.0, 0.0, BACKGROUND_DEPTH));
         return;
+    }
 
     g_has_clipping = dot(clipping_plane.xyz, clipping_plane.xyz) > 0.5;
     g_has_move_filter = (move_min >= 0 || move_max >= 0);
@@ -3032,10 +3141,11 @@ void main()
 
     g_pixel_seed = hash_u32(uint(pixel.x) + hash_u32(uint(pixel.y) + 0x9e3779b9u));
     g_sample_index = uint(interactive_frame);
-    g_rng = hash_u32(g_pixel_seed ^ hash_u32(uint(interactive_frame) * 0x68e31da4u + 1u));
 
     float aspect = float(image_size.x) / float(image_size.y);
-    vec2 jitter = 0.5 + pixel_filter_offset(sample_2d(D_CAMERA));
+    vec2 jitter = history_valid
+        ? (0.5 + clamp(pixel_filter_offset(sample_2d(D_CAMERA)), vec2(-0.49), vec2(0.49)))
+        : vec2(0.5);
     vec2 ndc = (vec2(pixel) + jitter) / vec2(image_size) * 2.0 - 1.0;
     ndc.y = -ndc.y;
     Ray r;
@@ -3053,30 +3163,38 @@ void main()
     bool valid_walk = false;
     vec3 primary_pos = vec3(0.0);
     vec3 primary_normal = vec3(0.0, 0.0, 1.0);
+    float primary_depth = BACKGROUND_DEPTH;
     vec4 primary_albedo_class = vec4(0.0);
     vec3 layers_reflect = vec3(0.0);
     vec3 layers_through = vec3(1.0);
+    vec3 last_km_c = vec3(SAUNDERSON_INSIDE);
     float layers_cos = 1.0;
     int layers_count = 0;
+#ifndef PT_OPAQUE_ONLY
     int fuse_skips = 0;
+#endif
 
     for (int iter = 0; iter < 33; ++iter) {
         Hit hit;
         hit.distance = marching ? (LAYER_AIR_GAP + BEAD_TIE) : FLT_BIG;
         g_layer_march = marching;
         g_layer_inside = false;
-        g_ray_in_bead = false;
         g_bead_far = -1.0;
+#ifndef PT_OPAQUE_ONLY
+        g_ray_in_bead = false;
         g_bead_entry_near = FLT_BIG;
         g_bead_fuse = BEAD_TIE;
         g_bead_entry_fuse = BEAD_TIE;
+#endif
         bool has_hit = intersect_scene(r, hit);
         g_layer_march = false;
 
         if (!marching) {
+#ifndef PT_OPAQUE_ONLY
             if (has_hit && hit.bead && hit.opacity < OPAQUE_OPACITY && bead_is_fused(hit.distance)) {
                 if (fuse_skips >= 32) {
                     imageStore(layer_albedo_image, pixel, vec4(0.0));
+                    imageStore(layer_walk_guide_image, block, vec4(0.0, 0.0, 0.0, BACKGROUND_DEPTH));
                     return;
                 }
                 float fuse = max(g_bead_fuse, g_bead_entry_fuse);
@@ -3086,13 +3204,16 @@ void main()
                 --iter;
                 continue;
             }
+#endif
             if (!has_hit || !hit.bead || !hit.front_face || hit.opacity < OPAQUE_OPACITY) {
                 imageStore(layer_albedo_image, pixel, vec4(0.0));
+                imageStore(layer_walk_guide_image, block, vec4(0.0, 0.0, 0.0, BACKGROUND_DEPTH));
                 return;
             }
             vec4 sh = read_shading_vec4(hit.tri_index);
             if (shading_is_marker(sh)) {
                 imageStore(layer_albedo_image, pixel, vec4(0.0));
+                imageStore(layer_walk_guide_image, block, vec4(0.0, 0.0, 0.0, BACKGROUND_DEPTH));
                 return;
             }
             vec3 guide_rgb = sh.rgb;
@@ -3100,6 +3221,7 @@ void main()
                 layer_shading(guide_rgb, triangles[hit.tri_index].vertex_id);
             primary_pos = hit.position;
             primary_normal = hit.normal;
+            primary_depth = hit.distance;
             primary_albedo_class = vec4(clamp(guide_rgb, vec3(0.0), vec3(1.0)), CLASS_OPAQUE);
             marching = true;
             valid_walk = true;
@@ -3109,6 +3231,7 @@ void main()
             continue;
         }
 
+        bool hit_step_limit = (iter == 32);
         bool stop = !has_hit;
         float advance = 0.0;
         vec3 base = vec3(SAUNDERSON_INSIDE);
@@ -3122,8 +3245,13 @@ void main()
             stop = true;
         } else if (has_hit && (!hit.bead || shading_is_marker(read_shading_vec4(hit.tri_index)))) {
             advance = hit.distance + max(triangles[hit.tri_index].opacity - 2.0, 0.0);
+            if (hit_step_limit) {
+                stop = true;
+                base = last_km_c;
+            }
         } else if (has_hit) {
             float thickness = hit.front_face ? hit.chord : hit.distance;
+            float eff_thickness = thickness * layers_cos;
             advance = hit.front_face ? hit.distance + hit.chord : hit.distance;
             uint mat_id = material_indices[hit.tri_index];
             bool greyed = false;
@@ -3134,27 +3262,32 @@ void main()
                          !(move >= lit_layer_moves.z && move <= lit_layer_moves.w);
             }
             vec3 km_c = greyed ? GREY_KM_C : km_entries[mat_id].c_and_pad.xyz;
+            last_km_c = km_c;
             vec3 layer_reflect;
             vec3 layer_through;
+#ifdef PT_OPAQUE_ONLY
+            filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, eff_thickness, layer_reflect, layer_through);
+#else
             if (hit.opacity >= OPAQUE_OPACITY) {
-                filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, thickness * layers_cos, layer_reflect, layer_through);
+                filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, eff_thickness, layer_reflect, layer_through);
             } else {
                 vec3 layer_color = greyed ? vec3(0.0512695) : materials[mat_id].rgb;
-                float straight = exp(-straight_extinction(hit.opacity) * thickness);
+                float straight = exp(-straight_extinction(hit.opacity) * eff_thickness);
                 layer_reflect = saunderson_inside((1.0 - straight) * diffuse_reflect_share(hit.opacity) * layer_color);
-                layer_through = wall_transmittance(layer_color, hit.opacity, thickness);
+                layer_through = wall_transmittance(layer_color, hit.opacity, eff_thickness);
             }
+#endif
             vec3 denominator = 1.0 - layers_reflect * layer_reflect;
             layers_reflect += layers_through * layers_through * layer_reflect / denominator;
             layers_through *= layer_through / denominator;
             float through = max3(layers_through);
             float layer_cutoff = (quality_preset == 0) ? 0.02 : 0.005;
-            if (through * through < layer_cutoff || ++layers_count >= 12) {
+            if (hit_step_limit || through * through < layer_cutoff || ++layers_count >= 12) {
                 stop = true;
                 base = km_c;
             }
         }
-        if (stop || iter == 32) {
+        if (stop) {
             layers_reflect += layers_through * layers_through * base / (1.0 - layers_reflect * base);
             break;
         }
@@ -3163,11 +3296,13 @@ void main()
 
     if (!valid_walk) {
         imageStore(layer_albedo_image, pixel, vec4(0.0));
+        imageStore(layer_walk_guide_image, block, vec4(0.0, 0.0, 0.0, BACKGROUND_DEPTH));
         return;
     }
     vec3 walked_albedo = saunderson_observed(layers_reflect);
     if (any(isnan(walked_albedo)) || any(isinf(walked_albedo))) {
         imageStore(layer_albedo_image, pixel, vec4(0.0));
+        imageStore(layer_walk_guide_image, block, vec4(0.0, 0.0, 0.0, BACKGROUND_DEPTH));
         return;
     }
     vec3 hist_alb = vec3(0.0);
@@ -3181,5 +3316,6 @@ void main()
     } else {
         imageStore(layer_albedo_image, pixel, vec4(walked_albedo, 1.0));
     }
+    imageStore(layer_walk_guide_image, block, vec4(primary_albedo_class.rgb, primary_depth));
 }
 #endif

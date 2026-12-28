@@ -412,7 +412,7 @@ private:
     bool choose_progressive_scale(uint32_t full_width, uint32_t full_height, float target_sample_ms);
     // Resolves the accumulation of the last pass into the interactive or the full resolution display
     // images, through the denoiser.
-    void resolve_image(GLShaderProgram& shader, bool interactive, uint32_t width, uint32_t height, uint32_t samples, int input_set = 0);
+    void resolve_image(GLShaderProgram& shader, const Camera& source_camera, bool interactive, uint32_t width, uint32_t height, uint32_t samples, int input_set = 0);
     // The path tracing program that walks the layers of opaque filaments, built when first needed;
     // nullptr if it failed to build.
     GLShaderProgram* filament_layers_shader();
@@ -425,7 +425,7 @@ private:
     GLShaderProgram* layer_cache_filter_shader();
     // Lightweight quarter-res Preview shader that walks only Kubelka-Munk layers for 1 pixel of
     // each 2x2 block per interactive frame, avoiding megakernel register pressure and warp stalls.
-    GLShaderProgram* interactive_layer_walk_shader();
+    GLShaderProgram* interactive_layer_walk_shader(bool opaque_only = false);
     // Interactive Pass-B specialization (PT_LAYER_CACHE_READ + PT_INTERACTIVE_LAYER_REPROJ),
     // keeping progressive Phase-2 PT_LAYER_CACHE_READ free of reprojection register overhead.
     GLShaderProgram* interactive_layer_read_shader(bool opaque_only);

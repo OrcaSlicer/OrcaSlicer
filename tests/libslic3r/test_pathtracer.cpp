@@ -977,3 +977,112 @@ TEST_CASE("Path tracer 5-step branchless GF(2) Pascal butterfly Sobol dimension 
         REQUIRE(sobol_dim1_pre_rev(idx) == ref);
     }
 }
+
+TEST_CASE("Path tracer L2 spherical harmonics irradiance projection matches analytic sky and basis lobes", "[PathTracer]")
+{
+    constexpr int W = 128;
+    constexpr int H = 64;
+    const auto dir_from_uv = [](double u, double v) -> Vec3d {
+        const double phi = (u - 0.5) * 2.0 * PI;
+        const double theta = v * PI;
+        const double sin_t = std::sin(theta);
+        return Vec3d{sin_t * std::cos(phi), sin_t * std::sin(phi), std::cos(theta)};
+    };
+    const auto uv_from_dir = [](const Vec3d& dir) -> Vec2d {
+        const double lon = (std::abs(dir.x()) + std::abs(dir.y()) > 1e-6) ? std::atan2(dir.y(), dir.x()) : 0.0;
+        return Vec2d{lon * (0.5 / PI) + 0.5, std::acos(std::clamp(dir.z(), -1.0, 1.0)) / PI};
+    };
+
+    // Equirectangular u/v -> dir roundtrip matches pathtrace.comp:env_map_uv().
+    for (int y = 0; y < H; y += 9) {
+        for (int x = 0; x < W; x += 13) {
+            const double u = (double(x) + 0.5) / double(W);
+            const double v = (double(y) + 0.5) / double(H);
+            const Vec3d d = dir_from_uv(u, v);
+            REQUIRE_THAT(d.norm(), Catch::Matchers::WithinAbs(1.0, 1e-12));
+            const Vec2d rt = uv_from_dir(d);
+            REQUIRE_THAT(rt.x(), Catch::Matchers::WithinAbs(u, 1e-12));
+            REQUIRE_THAT(rt.y(), Catch::Matchers::WithinAbs(v, 1e-12));
+        }
+    }
+
+    const auto integrate_sh = [&](auto radiance_fn) -> std::array<Vec3f, 9> {
+        std::array<Vec3d, 9> acc{};
+        for (Vec3d& v : acc)
+            v = Vec3d::Zero();
+        const double d_phi = (2.0 * PI) / double(W);
+        const double d_theta = PI / double(H);
+        double total_omega = 0.0;
+        for (int y = 0; y < H; ++y) {
+            const double v = (double(y) + 0.5) / double(H);
+            const double sin_t = std::sin(v * PI);
+            const double row_omega = d_phi * d_theta * sin_t;
+            total_omega += row_omega * double(W);
+            for (int x = 0; x < W; ++x) {
+                const double u = (double(x) + 0.5) / double(W);
+                const Vec3d d = dir_from_uv(u, v);
+                const Vec3d rad = radiance_fn(d) * row_omega;
+                acc[0] += rad;
+                acc[1] += rad * d.y();
+                acc[2] += rad * d.z();
+                acc[3] += rad * d.x();
+                acc[4] += rad * (d.x() * d.y());
+                acc[5] += rad * (d.y() * d.z());
+                acc[6] += rad * (3.0 * d.z() * d.z() - 1.0);
+                acc[7] += rad * (d.x() * d.z());
+                acc[8] += rad * (d.x() * d.x() - d.y() * d.y());
+            }
+        }
+        const double norm = (4.0 * PI) / total_omega;
+        const std::array<double, 9> k = {
+            1.0 / (4.0 * PI), 1.0 / (2.0 * PI), 1.0 / (2.0 * PI), 1.0 / (2.0 * PI),
+            15.0 / (16.0 * PI), 15.0 / (16.0 * PI), 5.0 / (64.0 * PI),
+            15.0 / (16.0 * PI), 15.0 / (64.0 * PI)
+        };
+        std::array<Vec3f, 9> sh{};
+        for (size_t i = 0; i < 9; ++i)
+            sh[i] = (acc[i] * (norm * k[i])).cast<float>();
+        return sh;
+    };
+
+    const auto eval_sh = [](const std::array<Vec3f, 9>& sh, const Vec3f& n) -> Vec3f {
+        const Vec3f v = sh[0]
+            + sh[1] * n.y() + sh[2] * n.z() + sh[3] * n.x()
+            + sh[4] * (n.x() * n.y()) + sh[5] * (n.y() * n.z())
+            + sh[6] * (3.0f * n.z() * n.z() - 1.0f)
+            + sh[7] * (n.x() * n.z()) + sh[8] * (n.x() * n.x() - n.y() * n.y());
+        return v.cwiseMax(Vec3f::Zero());
+    };
+
+    // Constant L = 1 -> env_sh[0] = (1, 1, 1), all higher bands 0.
+    const auto sh_const = integrate_sh([](const Vec3d&) { return Vec3d{1.0, 1.0, 1.0}; });
+    REQUIRE_THAT(sh_const[0].x(), Catch::Matchers::WithinAbs(1.0, 1e-5));
+    for (size_t i = 1; i < 9; ++i)
+        REQUIRE_THAT(sh_const[i].x(), Catch::Matchers::WithinAbs(0.0, 1e-4));
+
+    // Analytic sky dome L = 0.19 + 0.075 * z -> E(n)/pi = 0.19 + (2/3) * 0.075 * n.z.
+    const auto sh_sky = integrate_sh([](const Vec3d& d) {
+        const double v = 0.19 + 0.075 * d.z();
+        return Vec3d{v, v, v};
+    });
+    REQUIRE_THAT(sh_sky[0].x(), Catch::Matchers::WithinAbs(0.19, 1e-4));
+    REQUIRE_THAT(sh_sky[2].x(), Catch::Matchers::WithinAbs((2.0 / 3.0) * 0.075, 1e-4));
+    const std::array<Vec3f, 4> test_normals = {
+        Vec3f{0.0f, 0.0f, 1.0f},
+        Vec3f{0.0f, 0.0f, -1.0f},
+        Vec3f{1.0f, 0.0f, 0.0f},
+        Vec3f(Vec3f{0.4f, -0.6f, 0.6928203f}.normalized())
+    };
+    for (const Vec3f& n : test_normals) {
+        const float expected = 0.19f + (2.0f / 3.0f) * 0.075f * n.z();
+        REQUIRE_THAT(eval_sh(sh_sky, n).x(), Catch::Matchers::WithinAbs(expected, 1e-4));
+    }
+
+    // L2 cosine-lobe attenuation A_2 / pi = 0.25 on every quadratic harmonic.
+    const auto sh_xy = integrate_sh([](const Vec3d& d) { return Vec3d{d.x() * d.y(), 0.0, 0.0}; });
+    REQUIRE_THAT(sh_xy[4].x(), Catch::Matchers::WithinAbs(0.25, 1e-3));
+    const auto sh_z2 = integrate_sh([](const Vec3d& d) { return Vec3d{3.0 * d.z() * d.z() - 1.0, 0.0, 0.0}; });
+    REQUIRE_THAT(sh_z2[6].x(), Catch::Matchers::WithinAbs(0.25, 1e-3));
+    const auto sh_x2y2 = integrate_sh([](const Vec3d& d) { return Vec3d{d.x() * d.x() - d.y() * d.y(), 0.0, 0.0}; });
+    REQUIRE_THAT(sh_x2y2[8].x(), Catch::Matchers::WithinAbs(0.25, 1e-3));
+}

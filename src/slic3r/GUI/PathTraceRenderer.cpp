@@ -646,8 +646,9 @@ int sss_mode_for_extruder(const std::vector<int>& families, size_t extruder_idx,
 {
     // An extruder without a preset falls back to PLA.
     const int family = extruder_idx < families.size() ? families[extruder_idx] : 1;
-    const float luminance = 0.2126f * linear_rgb.x() + 0.7152f * linear_rgb.y() + 0.0722f * linear_rgb.z();
-    if (family < 0 || luminance < 0.05f)
+    // Test peak RGB channel rather than Rec.709 luminance so saturated blue filaments keep SSS enabled.
+    const float max_channel = std::max({linear_rgb.x(), linear_rgb.y(), linear_rgb.z()});
+    if (family < 0 || max_channel < 0.05f)
         return 0;
     if (opacity < 0.98f && opacity >= 0.85f)
         return 3;
@@ -741,6 +742,13 @@ struct SharedImagePool {
     std::array<unsigned int, 2> history_layer_size{0, 0};
     std::array<unsigned int, 2> interactive_size{0, 0};
 
+    // Private linear-space prefiltered environment map (GL_R11F_G11F_B10F) and CPU-integrated L2 SH
+    // irradiance/pi coefficients derived from Plater's sRGB env map (leaving Plater's texture untouched).
+    unsigned int source_env_map_id{0};
+    std::string source_env_map_setting;
+    unsigned int linear_env_tex{0};
+    std::array<Vec3f, 9> env_sh{};
+
     // Context-shared lazy path tracer compute shaders (Prepare and Preview keep separate opaque slots).
     LazyShader filament_layers_shader;
     LazyShader prepare_opaque_shader;
@@ -750,6 +758,7 @@ struct SharedImagePool {
     LazyShader opaque_layer_cache_read_shader;
     LazyShader layer_cache_filter_shader;
     LazyShader interactive_layer_walk_shader;
+    LazyShader opaque_interactive_layer_walk_shader;
     LazyShader interactive_layer_read_shader;
     LazyShader opaque_interactive_layer_read_shader;
     LazyShader opacity_patch_shader;
@@ -758,7 +767,7 @@ struct SharedImagePool {
     std::vector<PathTraceRenderer*> renderers;
     std::vector<const PathTraceRenderer*> active_users;
 
-    std::array<LazyShader*, 11> all_lazy_shaders()
+    std::array<LazyShader*, 12> all_lazy_shaders()
     {
         return {
             &filament_layers_shader,
@@ -769,6 +778,7 @@ struct SharedImagePool {
             &opaque_layer_cache_read_shader,
             &layer_cache_filter_shader,
             &interactive_layer_walk_shader,
+            &opaque_interactive_layer_walk_shader,
             &interactive_layer_read_shader,
             &opaque_interactive_layer_read_shader,
             &opacity_patch_shader
@@ -834,10 +844,22 @@ struct SharedImagePool {
         owner = nullptr;
     }
 
+    void release_env_map_gl_resources()
+    {
+        if (linear_env_tex != 0) {
+            glsafe(::glDeleteTextures(1, &linear_env_tex));
+            linear_env_tex = 0;
+        }
+        source_env_map_id = 0;
+        source_env_map_setting.clear();
+        env_sh = {};
+    }
+
     void release_gl_resources()
     {
         release_full_gl_resources();
         release_interactive_gl_resources();
+        release_env_map_gl_resources();
     }
 };
 
@@ -954,6 +976,190 @@ bool pool_needs_realloc(const std::array<unsigned int, 2>& cur_size, uint32_t re
     return cur_size[0] == 0 || cur_size[1] == 0 ||
            cur_size[0] < req_w || cur_size[1] < req_h ||
            cur_size[0] > req_w + req_w / 4u || cur_size[1] > req_h + req_h / 4u;
+}
+
+// Integrates L2 Spherical Harmonics (irradiance / pi) in world Z-up space from an equirectangular
+// linear RGB image matching pathtrace.comp:env_map_uv() (v = 0 at +Z, u = atan(y, x)/(2*pi) + 0.5).
+// Returned coefficients are pre-multiplied by basis and Ramamoorthi-Hanrahan (A_l / pi) constants
+// for direct 9-FMA evaluation in pathtrace.comp:sky_irradiance().
+std::array<Vec3f, 9> integrate_equirect_env_sh(const std::vector<Vec3f>& linear_rgb, int width, int height)
+{
+    std::array<Vec3f, 9> sh{};
+    for (Vec3f& v : sh)
+        v = Vec3f::Zero();
+    if (width <= 0 || height <= 0 || linear_rgb.size() < size_t(width) * size_t(height))
+        return sh;
+
+    std::array<Vec3d, 9> acc{};
+    for (Vec3d& v : acc)
+        v = Vec3d::Zero();
+
+    const double d_phi = (2.0 * PI) / double(width);
+    const double d_theta = PI / double(height);
+    std::vector<double> cos_phi(static_cast<size_t>(width));
+    std::vector<double> sin_phi(static_cast<size_t>(width));
+    for (int x = 0; x < width; ++x) {
+        const double u = (double(x) + 0.5) / double(width);
+        const double phi = (u - 0.5) * 2.0 * PI;
+        cos_phi[size_t(x)] = std::cos(phi);
+        sin_phi[size_t(x)] = std::sin(phi);
+    }
+
+    double total_omega = 0.0;
+    for (int y = 0; y < height; ++y) {
+        const double v = (double(y) + 0.5) / double(height);
+        const double theta = v * PI;
+        const double sin_t = std::sin(theta);
+        const double cos_t = std::cos(theta);
+        const double row_omega = d_phi * d_theta * sin_t;
+        total_omega += row_omega * double(width);
+        const size_t row_off = size_t(y) * size_t(width);
+        for (int x = 0; x < width; ++x) {
+            const Vec3f& c = linear_rgb[row_off + size_t(x)];
+            const Vec3d rad(double(c.x()) * row_omega, double(c.y()) * row_omega, double(c.z()) * row_omega);
+            const double dx = sin_t * cos_phi[size_t(x)];
+            const double dy = sin_t * sin_phi[size_t(x)];
+            const double dz = cos_t;
+            acc[0] += rad;
+            acc[1] += rad * dy;
+            acc[2] += rad * dz;
+            acc[3] += rad * dx;
+            acc[4] += rad * (dx * dy);
+            acc[5] += rad * (dy * dz);
+            acc[6] += rad * (3.0 * dz * dz - 1.0);
+            acc[7] += rad * (dx * dz);
+            acc[8] += rad * (dx * dx - dy * dy);
+        }
+    }
+
+    const double norm = (total_omega > 1e-12) ? ((4.0 * PI) / total_omega) : 1.0;
+    const std::array<double, 9> k = {
+        1.0 / (4.0 * PI),
+        1.0 / (2.0 * PI),
+        1.0 / (2.0 * PI),
+        1.0 / (2.0 * PI),
+        15.0 / (16.0 * PI),
+        15.0 / (16.0 * PI),
+        5.0 / (64.0 * PI),
+        15.0 / (16.0 * PI),
+        15.0 / (64.0 * PI)
+    };
+    for (size_t i = 0; i < 9; ++i)
+        sh[i] = (acc[i] * (norm * k[i])).cast<float>();
+    return sh;
+}
+
+// Downsamples an equirectangular linear RGB image to (dst_w, dst_h) via linear area box averaging.
+std::vector<Vec3f> downsample_linear_equirect(const std::vector<Vec3f>& src, int src_w, int src_h, int dst_w, int dst_h)
+{
+    std::vector<Vec3f> dst(size_t(dst_w) * size_t(dst_h), Vec3f::Zero());
+    const float sx = float(src_w) / float(dst_w);
+    const float sy = float(src_h) / float(dst_h);
+    for (int y = 0; y < dst_h; ++y) {
+        const int y0 = std::clamp(int(std::floor(float(y) * sy)), 0, src_h - 1);
+        const int y1 = std::clamp(int(std::ceil(float(y + 1) * sy)), y0 + 1, src_h);
+        for (int x = 0; x < dst_w; ++x) {
+            const int x0 = std::clamp(int(std::floor(float(x) * sx)), 0, src_w - 1);
+            const int x1 = std::clamp(int(std::ceil(float(x + 1) * sx)), x0 + 1, src_w);
+            Vec3f sum = Vec3f::Zero();
+            int count = 0;
+            for (int yy = y0; yy < y1; ++yy) {
+                const size_t row = size_t(yy) * size_t(src_w);
+                for (int xx = x0; xx < x1; ++xx) {
+                    sum += src[row + size_t(xx)];
+                    ++count;
+                }
+            }
+            dst[size_t(y) * size_t(dst_w) + size_t(x)] = (count > 0) ? Vec3f(sum / float(count)) : Vec3f(Vec3f::Zero());
+        }
+    }
+    return dst;
+}
+
+// Lazily reads back Plater's sRGB env map (leaving Plater's texture untouched), integrates linear
+// L2 SH irradiance/pi coefficients on CPU, and uploads a private linear GL_R11F_G11F_B10F texture
+// with linear-space prefiltered mipmaps so bright studio strips do not darken across mip levels.
+bool prepare_linear_env_map(SharedImagePool& pool, unsigned int source_env_map_id, const std::string& env_map_setting)
+{
+    if (source_env_map_id == 0)
+        return false;
+    if (pool.linear_env_tex != 0 && pool.source_env_map_id == source_env_map_id && pool.source_env_map_setting == env_map_setting)
+        return true;
+
+    glsafe(::glActiveTexture(GL_TEXTURE6));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, source_env_map_id));
+    GLint src_w = 0;
+    GLint src_h = 0;
+    glsafe(::glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &src_w));
+    glsafe(::glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &src_h));
+    if (src_w <= 0 || src_h <= 0) {
+        glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+        glsafe(::glActiveTexture(GL_TEXTURE0));
+        return false;
+    }
+
+    std::vector<uint8_t> rgba(size_t(src_w) * size_t(src_h) * 4u);
+    glsafe(::glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data()));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+
+    std::array<float, 256> srgb_lut{};
+    for (size_t i = 0; i < 256; ++i)
+        srgb_lut[i] = std::pow(float(i) / 255.0f, 2.2f);
+
+    const size_t pixel_count = size_t(src_w) * size_t(src_h);
+    std::vector<Vec3f> src_linear(pixel_count);
+    for (size_t i = 0; i < pixel_count; ++i) {
+        src_linear[i] = Vec3f(srgb_lut[rgba[4u * i + 0u]],
+                              srgb_lut[rgba[4u * i + 1u]],
+                              srgb_lut[rgba[4u * i + 2u]]);
+    }
+
+    const std::array<Vec3f, 9> sh = integrate_equirect_env_sh(src_linear, src_w, src_h);
+
+    int mip_w = std::min(int(src_w), 512);
+    int mip_h = std::min(int(src_h), 256);
+    std::vector<Vec3f> mip = (mip_w == src_w && mip_h == src_h)
+        ? std::move(src_linear)
+        : downsample_linear_equirect(src_linear, src_w, src_h, mip_w, mip_h);
+
+    if (pool.linear_env_tex == 0)
+        glsafe(::glGenTextures(1, &pool.linear_env_tex));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, pool.linear_env_tex));
+    glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR));
+    glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+    glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT));
+    glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0));
+
+    int level = 0;
+    bool ok = true;
+    while (true) {
+        ok = gl_allocates([&]() {
+            ::glTexImage2D(GL_TEXTURE_2D, level, GL_R11F_G11F_B10F, GLsizei(mip_w), GLsizei(mip_h),
+                           0, GL_RGB, GL_FLOAT, mip.data());
+        });
+        if (!ok || (mip_w == 1 && mip_h == 1))
+            break;
+        const int next_w = std::max(1, mip_w / 2);
+        const int next_h = std::max(1, mip_h / 2);
+        mip = downsample_linear_equirect(mip, mip_w, mip_h, next_w, next_h);
+        mip_w = next_w;
+        mip_h = next_h;
+        ++level;
+    }
+
+    if (ok) {
+        glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, level));
+        pool.source_env_map_id = source_env_map_id;
+        pool.source_env_map_setting = env_map_setting;
+        pool.env_sh = sh;
+    } else {
+        glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+        pool.release_env_map_gl_resources();
+    }
+    glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+    glsafe(::glActiveTexture(GL_TEXTURE0));
+    return ok;
 }
 
 } // namespace
@@ -1137,13 +1343,19 @@ GLShaderProgram* PathTraceRenderer::layer_cache_filter_shader()
     return poll_shared_lazy_shader(m_canvas, pool->layer_cache_filter_shader, "pathtrace_layer_filter", "430/pathtrace_layer_filter.comp", {}, false);
 }
 
-GLShaderProgram* PathTraceRenderer::interactive_layer_walk_shader()
+GLShaderProgram* PathTraceRenderer::interactive_layer_walk_shader(bool opaque_only)
 {
     if (m_shared_pool_key == nullptr && m_canvas.m_context != nullptr)
         m_shared_pool_key = m_canvas.m_context;
     SharedImagePool* pool = register_renderer_in_pool(m_shared_pool_key, this);
     if (pool == nullptr)
         return nullptr;
+    if (opaque_only) {
+        return poll_shared_lazy_shader(m_canvas, pool->opaque_interactive_layer_walk_shader,
+                                       "pathtrace_compute_preview_interactive_layer_walk_opaque", "430/pathtrace.comp",
+                                       { std::string_view("PT_PREVIEW"), std::string_view("PT_INTERACTIVE_LAYER_WALK"),
+                                         std::string_view("PT_OPAQUE_ONLY") });
+    }
     return poll_shared_lazy_shader(m_canvas, pool->interactive_layer_walk_shader, "pathtrace_compute_preview_interactive_layer_walk", "430/pathtrace.comp",
                                    { std::string_view("PT_PREVIEW"), std::string_view("PT_INTERACTIVE_LAYER_WALK") });
 }
@@ -1244,7 +1456,7 @@ void PathTraceRenderer::filter_layer_albedo_cache(uint32_t width, uint32_t heigh
     glsafe(::glBindImageTexture(0, pool->denoise_images[0], 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F));
 
     glsafe(::glDispatchCompute((width + 7u) / 8u, (height + 7u) / 8u, 1));
-    glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT));
+    glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT));
 
     glsafe(::glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F));
     for (int i = 2; i >= 0; --i) {
@@ -1253,10 +1465,16 @@ void PathTraceRenderer::filter_layer_albedo_cache(uint32_t width, uint32_t heigh
     }
     shader->stop_using();
 
-    glsafe(::glCopyImageSubData(pool->denoise_images[0], GL_TEXTURE_2D, 0, 0, 0, 0,
-                                pool->layer_albedo_image, GL_TEXTURE_2D, 0, 0, 0, 0,
-                                GLsizei(width), GLsizei(height), 1));
-    glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT));
+    // Both layer_albedo_image and denoise_images[0] are full_size RGBA16F GL_NEAREST textures; swap
+    // handles zero-copy instead of issuing glCopyImageSubData.
+    if (pool->layer_cache_size == pool->full_size) {
+        std::swap(pool->layer_albedo_image, pool->denoise_images[0]);
+    } else {
+        glsafe(::glCopyImageSubData(pool->denoise_images[0], GL_TEXTURE_2D, 0, 0, 0, 0,
+                                    pool->layer_albedo_image, GL_TEXTURE_2D, 0, 0, 0, 0,
+                                    GLsizei(width), GLsizei(height), 1));
+        glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT));
+    }
     m_layer_cache_filtered = true;
 }
 
@@ -2849,7 +3067,7 @@ void PathTraceRenderer::render_composite(const Size& canvas_size, const std::fun
     glsafe(::glEnable(GL_DEPTH_TEST));
 }
 
-void PathTraceRenderer::resolve_image(GLShaderProgram& shader, bool interactive, uint32_t width, uint32_t height, uint32_t samples, int input_set)
+void PathTraceRenderer::resolve_image(GLShaderProgram& shader, const Camera& source_camera, bool interactive, uint32_t width, uint32_t height, uint32_t samples, int input_set)
 {
     SharedImagePool* pool = find_shared_pool(m_shared_pool_key);
     if (pool == nullptr)
@@ -2858,12 +3076,21 @@ void PathTraceRenderer::resolve_image(GLShaderProgram& shader, bool interactive,
     // limits the filter by itself: it blends what is still noisy and leaves converged edges and
     // texture alone. Single-sample frames (and freshly disoccluded interactive pixels, handled per
     // pixel in the shader) have zero temporal variance and fall back to a wide luminance edge stop.
-    // The bed term has no variance and fades out as progressive samples converge.
     const bool use_variance = samples >= 2;
     const float sqrt_samples = std::sqrt(float(std::max(1u, samples)));
     const float strength = interactive ? 1.0f : std::min(1.0f, 4.0f / sqrt_samples);
     // Interactive orbit frames run 2 a-trous passes (steps 1, 2); progressive/final run 3 (steps 1, 2, 4).
     const int passes = interactive ? 2 : 3;
+
+    // Scaled camera basis matching pathtrace.comp NDC for symmetric point-to-plane depth stops.
+    const bool is_ortho = source_camera.get_type() == Camera::EType::Ortho;
+    const float aspect = float(width) / float(std::max(1u, height));
+    const float scale_y = is_ortho
+        ? (0.5f * float(source_camera.get_near_height()))
+        : std::tan(float(source_camera.get_fov()) * 3.14159265358979323846f / 360.0f);
+    const Vec3f cam_right = source_camera.get_dir_right().cast<float>().normalized() * (aspect * scale_y);
+    const Vec3f cam_up = source_camera.get_dir_up().cast<float>().normalized() * scale_y;
+    const Vec3f cam_forward = source_camera.get_dir_forward().cast<float>().normalized();
 
     const std::array<unsigned int, 4> inputs = (input_set == 0)
         ? std::array<unsigned int, 4>{ pool->accumulation_image, pool->trans_accumulation_image,
@@ -2892,6 +3119,10 @@ void PathTraceRenderer::resolve_image(GLShaderProgram& shader, bool interactive,
     shader.set_uniform("image_size", std::array<int, 2>{ int(width), int(height) });
     shader.set_uniform("strength", strength);
     shader.set_uniform("luminance_sigma", samples <= 1 ? 6.0f : 0.05f + 1.5f / sqrt_samples);
+    shader.set_uniform("camera_right", cam_right);
+    shader.set_uniform("camera_up", cam_up);
+    shader.set_uniform("camera_forward", cam_forward);
+    shader.set_uniform("is_ortho", is_ortho ? 1 : 0);
     for (int pass = 0; pass < passes; ++pass) {
         // Ping-pong: each pass writes one set of images and reads the other.
         const size_t out_set = size_t(pass % 2);
@@ -4084,7 +4315,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         if (filament_layers) {
             (void) layer_cache_read_shader(!m_scene_has_translucent);
             (void) layer_cache_filter_shader();
-            (void) interactive_layer_walk_shader();
+            (void) interactive_layer_walk_shader(!m_scene_has_translucent);
             (void) interactive_layer_read_shader(!m_scene_has_translucent);
         }
         GLShaderProgram* compute_shader = nullptr;
@@ -4146,7 +4377,9 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         const bool use_history = interactive_pass && m_history.valid && m_history.scene_signature == history_signature;
         GLShaderProgram* walk_shader = nullptr;
         if (filament_layers && use_history) {
-            walk_shader = interactive_layer_walk_shader();
+            walk_shader = interactive_layer_walk_shader(!m_scene_has_translucent);
+            if (walk_shader == nullptr && !m_scene_has_translucent)
+                walk_shader = interactive_layer_walk_shader(false);
             if (walk_shader != nullptr) {
                 GLShaderProgram* lean_shader = interactive_layer_read_shader(!m_scene_has_translucent);
                 if (lean_shader == nullptr && !m_scene_has_translucent)
@@ -4218,6 +4451,9 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             glsafe(::glActiveTexture(GL_TEXTURE5));
             glsafe(::glBindTexture(GL_TEXTURE_2D, history_read_set == 0 ? pool->layer_albedo_image : pool->history_layer_albedo_image));
             glsafe(::glActiveTexture(GL_TEXTURE0));
+            // Transient guide image (denoise_images[0] is free before resolve_image) for 2x2 sibling
+            // disocclusion borrow in Pass B.
+            glsafe(::glBindImageTexture(6, pool->denoise_images[0], 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F));
 
             if (record_timer)
                 glsafe(::glQueryCounter(m_gpu_timer_queries[2 * write_query_idx], GL_TIMESTAMP));
@@ -4263,11 +4499,13 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             glsafe(::glDispatchCompute((walk_w + 7u) / 8u, (walk_h + 3u) / 4u, 1));
             glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT));
             walk_shader->stop_using();
+            glsafe(::glBindImageTexture(6, pool->denoise_images[0], 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA16F));
         }
 
         const unsigned int env_map_id = (!m_canvas.m_studio_lighting && wxGetApp().plater() != nullptr)
             ? wxGetApp().plater()->get_realistic_env_map_id()
             : 0;
+        const bool env_map_ready = (env_map_id != 0) && prepare_linear_env_map(*pool, env_map_id, env_map_setting);
         compute_shader->start_using();
         compute_shader->set_uniform("image_size", std::array<int, 2>{int(render_width), int(render_height)});
         compute_shader->set_uniform("camera_position", camera.position);
@@ -4290,11 +4528,15 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         compute_shader->set_uniform("light_direction_uniform", light_dir);
         compute_shader->set_uniform("fill_direction_uniform", fill_dir);
         compute_shader->set_uniform("glossy_toolpaths", glossy_toolpaths);
-        compute_shader->set_uniform("use_env_map", env_map_id != 0);
+        compute_shader->set_uniform("use_env_map", env_map_ready);
         compute_shader->set_uniform("env_map", 6);
-        if (env_map_id != 0) {
+        if (env_map_ready) {
+            static_assert(sizeof(std::array<Vec3f, 9>) == 27u * sizeof(float));
+            const int sh_loc = compute_shader->get_uniform_location("env_sh");
+            if (sh_loc >= 0)
+                glsafe(::glUniform3fv(sh_loc, 9, pool->env_sh[0].data()));
             glsafe(::glActiveTexture(GL_TEXTURE6));
-            glsafe(::glBindTexture(GL_TEXTURE_2D, env_map_id));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, pool->linear_env_tex));
             glsafe(::glActiveTexture(GL_TEXTURE0));
         }
         compute_shader->set_uniform("shadows_enabled", m_canvas._shadow_mode() != GLCanvas3D::EShadowMode::Off);
@@ -4347,12 +4589,24 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             const PathTraceCamera& history_camera = m_history.camera;
             // With a world-fixed key light (Static/Off shadows), diffuse lighting does not move
             // with the camera: allow a deeper temporal window during slow/steady motion and tighten
-            // toward 6 during rapid spins so view-dependent specular highlights stay responsive.
+            // toward 6 during rapid spins or fast panning/zooming so specular and parallax stay crisp.
             float history_max_samples = 6.0f;
             if (m_canvas._shadow_mode() != GLCanvas3D::EShadowMode::Orbit) {
-                const float cos_rot = use_history ? std::clamp(camera_forward.dot(history_camera.forward), 0.0f, 1.0f) : 1.0f;
-                const float t = std::clamp((cos_rot - 0.9945f) / (0.99985f - 0.9945f), 0.0f, 1.0f);
-                history_max_samples = 6.0f + 6.0f * t;
+                float t_motion = 1.0f;
+                if (use_history) {
+                    const float cos_rot = std::clamp(camera_forward.dot(history_camera.forward), 0.0f, 1.0f);
+                    const float t_rot = std::clamp((cos_rot - 0.9945f) / (0.99985f - 0.9945f), 0.0f, 1.0f);
+                    const BoundingBoxf3& scene_box = source_camera.get_scene_box();
+                    const float ref_dist = camera.orthographic
+                        ? std::max(camera.orthographic_height, 10.0f)
+                        : (scene_box.defined
+                            ? std::max(10.0f, (camera.position - scene_box.center().cast<float>()).norm())
+                            : std::max(10.0f, 0.5f * float(source_camera.get_near_z() + source_camera.get_far_z())));
+                    const float parallax = (camera.position - history_camera.position).norm() / ref_dist;
+                    const float t_trans = std::clamp((0.105f - parallax) / (0.105f - 0.017f), 0.0f, 1.0f);
+                    t_motion = std::min(t_rot, t_trans);
+                }
+                history_max_samples = 6.0f + 6.0f * t_motion;
             }
             compute_shader->set_uniform("history_valid", use_history);
             compute_shader->set_uniform("interactive_frame", interactive_frame_id);
@@ -4541,7 +4795,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             }
         }
 
-        if (env_map_id != 0) {
+        if (env_map_ready) {
             glsafe(::glActiveTexture(GL_TEXTURE6));
             glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
             glsafe(::glActiveTexture(GL_TEXTURE0));
@@ -4560,6 +4814,8 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                 glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0));
             glsafe(::glBindImageTexture(5, 0, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA16F));
         }
+        if (interactive_fl_two_pass)
+            glsafe(::glBindImageTexture(6, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA16F));
         glsafe(::glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F));
         glsafe(::glBindImageTexture(1, 0, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA16F));
         glsafe(::glBindImageTexture(2, 0, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F));
@@ -4587,7 +4843,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
     if (!skip_resolved_step) {
         if (resolve_interactive) {
             // Blended with its history, an interactive frame holds a few samples per pixel.
-            resolve_image(*denoise_shader, true, interactive_width, interactive_height, interactive_history ? 4u : 1u, interactive_resolve_set);
+            resolve_image(*denoise_shader, source_camera, true, interactive_width, interactive_height, interactive_history ? 4u : 1u, interactive_resolve_set);
             if (close_interactive_timer) {
                 glsafe(::glQueryCounter(m_gpu_timer_queries[2 * interactive_timer_idx + 1], GL_TIMESTAMP));
                 m_gpu_timer_query_in_flight[interactive_timer_idx] = true;
@@ -4595,7 +4851,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             }
         } else if (resolve_full) {
             m_gpu_display_size = {progressive_extent(full_width, m_progressive_scale), progressive_extent(full_height, m_progressive_scale)};
-            resolve_image(*denoise_shader, false, m_gpu_display_size[0], m_gpu_display_size[1], m_gpu_samples - 1u, 0);
+            resolve_image(*denoise_shader, source_camera, false, m_gpu_display_size[0], m_gpu_display_size[1], m_gpu_samples - 1u, 0);
         }
     }
     if (!step_only)

@@ -2,8 +2,9 @@
 
 // Single-pass 3x3 edge-aware filter over the accumulated FILAMENT_LAYERS mixed albedo cache,
 // run once at the transition from Phase 1 (Kubelka-Munk walk) to Phase 2 (cache reuse).
-// Averages neighboring pixels that share the exact same top filament color, normal and depth
-// (e.g. along the same extrusion bead) without bleeding across color boundaries or grooves.
+// Averages neighboring pixels that share the same top filament color, normal, depth and
+// compatible mixed under-layer color (via a sample-count-calibrated bilateral range stop),
+// smoothing Monte Carlo walk variance without bleeding across under-layer color contours.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -34,6 +35,9 @@ void main()
     float n_p_len2 = dot(nd_p.xyz, nd_p.xyz);
     vec3 n_p = n_p_len2 > 1e-6 ? nd_p.xyz * inversesqrt(n_p_len2) : vec3(0.0);
     float depth_scale = 0.01 * nd_p.w + 1e-3;
+    // Perceptual (sqrt) space keeps dark under-layer contours as crisp as bright ones.
+    vec3 center_perc = sqrt(max(center.rgb, vec3(0.0)));
+    float inv_n_p = 1.0 / max(center.a, 1.0);
 
     vec3 sum = vec3(0.0);
     float w_sum = 0.0;
@@ -59,6 +63,12 @@ void main()
             w *= exp(-abs(nd_p.w - nd_q.w) / depth_scale);
             vec3 d_alb = alb_p.rgb - alb_q.rgb;
             w *= exp(-dot(d_alb, d_alb) * 120.0);
+            // Sample-count-calibrated bilateral stop on the mixed under-layer color: wide enough
+            // to smooth 16-spp Kubelka-Munk variance while preserving sharp multi-layer contours
+            // (e.g. HueForge graphics under a uniform top filament).
+            vec3 d_mix = center_perc - sqrt(max(sample_q.rgb, vec3(0.0)));
+            float range_var = 0.004 + 0.06 * (inv_n_p + 1.0 / max(sample_q.a, 1.0));
+            w *= exp(-dot(d_mix, d_mix) / range_var);
             w *= min(sample_q.a, 32.0);
 
             sum += w * sample_q.rgb;
