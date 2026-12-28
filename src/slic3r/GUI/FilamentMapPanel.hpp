@@ -49,11 +49,17 @@ bool selected_printer_groups_filaments();
 // plate icons can ask on every frame.
 bool selected_printer_has_one_tool_rack();
 // The hotends of a rack, in the order of the nozzle list a filament_nozzle_map indexes, with how many filaments each
-// can hold in one print. That counts the units a linked printer of the selected model reports bound to it.
+// can hold in one print. That counts the units a linked printer of the selected model reports bound to it. A hotend of
+// another size than the printer's counts as not installed, unless the project prints with several sizes.
 struct RackHotends
 {
     std::vector<MultiNozzleUtils::NozzleInfo> hotends;
     std::vector<int>                          capacities;
+    // Whether each hotend has a lane of its own, so that the capacities are a limit. Otherwise they only spread the
+    // filaments of a new map.
+    bool                                      one_lane_per_hotend = false;
+    // The nozzle size each filament of the project is sliced for.
+    std::vector<std::string>                  filament_diameters;
 };
 // The selected printer's rack, empty when its one tool has no rack. It builds the full config, so not for every frame.
 RackHotends selected_printer_rack_hotends();
@@ -61,9 +67,24 @@ RackHotends selected_printer_rack_hotends();
 // plate's filament map icon: it groups filaments, and the dialog has a zone for each of its two tools or each hotend of
 // its rack.
 bool selected_printer_shows_filament_map();
-// Gives the plate the per-hotend map that the dialog's Custom page starts with, so that it can be sliced without opening
-// the dialog. Leaves the plate alone when the rack has no hotend installed.
-void start_custom_rack_map(PartPlate &plate);
+// A custom map per rack hotend for a plate, both maps by filament, and why the plate cannot print with it, empty when it
+// can. Only for a selected printer whose one tool has a rack.
+struct CustomRackMap
+{
+    std::vector<int> nozzle_map;
+    std::vector<int> volume_map;
+    wxString         error;
+};
+// nozzle_map with each filament that cannot stay on its hotend moved, as place_filaments_on_rack() does.
+CustomRackMap custom_rack_map(const PartPlate &plate, std::vector<int> nozzle_map, bool keep_full);
+// The map that the dialog's Custom page starts with.
+CustomRackMap new_custom_rack_map(const PartPlate &plate);
+void          set_custom_rack_map(PartPlate &plate, const CustomRackMap &map);
+// Moves the filaments of a plate with a custom rack map off the hotends that the selected printer's rack no longer has or
+// that they cannot print with. Returns whether a filament the plate prints with moved. Leaves a map that cannot be made
+// to fit alone; custom_rack_map_error() tells why.
+bool     fit_custom_rack_map(PartPlate &plate);
+wxString custom_rack_map_error(const PartPlate &plate);
 // The mode a custom map is stored with: per rack hotend on a one-tool rack, per tool otherwise.
 FilamentMapMode selected_printer_custom_map_mode();
 
@@ -90,7 +111,9 @@ std::optional<NozzleShortage> manual_map_nozzle_shortage(const NozzleInventory& 
 wxDECLARE_EVENT(wxEVT_INVALID_MANUAL_MAP, wxCommandEvent);
 
 // The Custom page on a printer whose one tool takes hotends from a rack: a zone for each installed hotend. Each
-// filament's hotend is its index in the rack's nozzle list, as filament_nozzle_map stores it.
+// filament's hotend is its index in the rack's nozzle list, as filament_nozzle_map stores it. plate_filaments holds the
+// 1-based filaments of each plate the map is for, each checked on its own; empty for one plate that prints filament_list.
+// is_custom_map tells a map the user made from one an automatic mode left.
 class FilamentMapRackPanel : public wxPanel
 {
 public:
@@ -100,7 +123,9 @@ public:
                          const std::vector<int>         &filament_list,
                          const std::vector<int>         &filament_nozzle_map,
                          const std::vector<int>         &filament_volume_map,
-                         const RackHotends              &rack);
+                         const RackHotends              &rack,
+                         const std::vector<std::vector<int>> &plate_filaments,
+                         bool                            is_custom_map);
 
     // Every filament prints on the one tool.
     std::vector<int> GetFilamentMaps() const;
@@ -113,8 +138,6 @@ public:
 private:
     // Whether a hotend is installed at this index of the nozzle list.
     bool installed(int hotend) const;
-    // Whether the filament's preset has settings for the hotend's flow type, as slicing checks it.
-    bool prints_with(unsigned int filament, int hotend) const;
     // Why the map cannot be sliced, empty when it can.
     wxString MapError() const;
     // Shows the map's error and tells the dialog, through wxEVT_INVALID_MANUAL_MAP, whether OK may close it.
@@ -125,6 +148,8 @@ private:
     std::vector<DragDropPanel *>              m_zones;
     std::vector<int>                          m_filament_nozzle_map;
     std::vector<int>                          m_filament_volume_map;
+    // The 0-based filaments of each plate the map is for.
+    std::vector<std::vector<unsigned int>>    m_prints;
     std::map<int, std::set<NozzleVolumeType>> m_unprintable_flow;
     Label                                    *m_errors{nullptr};
 };

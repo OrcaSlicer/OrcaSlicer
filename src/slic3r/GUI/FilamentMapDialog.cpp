@@ -156,14 +156,18 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
         return true;
 
     std::vector<int> filament_lists;
+    std::vector<std::vector<int>> plate_filaments;
     if (is_slice_all) {
+        for (const PartPlate *plate : plater_ref->get_partplate_list().get_plate_list())
+            plate_filaments.push_back(plate->get_extruders(true));
         // A mixed slot prints with the nozzles of its component filaments.
         for (size_t i = 0; i < filament_colors.size(); ++i)
             if (!wxGetApp().preset_bundle->is_mixed_filament(i))
                 filament_lists.push_back(int(i) + 1);
     }
     else {
-        filament_lists = partplate_ref->get_extruders();
+        // The rack page also shows the filaments of the plate's filament changes, since slicing checks their hotends too.
+        filament_lists = partplate_ref->get_extruders(selected_printer_has_one_tool_rack());
     }
 
     FilamentMapDialog map_dlg(plater_ref,
@@ -176,7 +180,8 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
         plater_ref->get_machine_sync_status(),
         false,
         false,
-        get_applied_nozzle_map(full_config, partplate_ref)
+        get_applied_nozzle_map(full_config, partplate_ref),
+        plate_filaments
     );
     auto ret = map_dlg.ShowModal();
 
@@ -235,7 +240,8 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
                                      bool                            machine_synced,
                                      bool                            show_default,
                                      bool                            with_checkbox,
-                                     const std::vector<int>         &filament_nozzle_map)
+                                     const std::vector<int>         &filament_nozzle_map,
+                                     const std::vector<std::vector<int>> &plate_filaments)
     : wxDialog(parent, wxID_ANY, _L("Filament grouping"), wxDefaultPosition, wxDefaultSize,wxDEFAULT_DIALOG_STYLE)
     , m_filament_color(filament_color)
     , m_filament_type(filament_type)
@@ -294,10 +300,13 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
         mode == fmmAutoForMatch && !auto_match_available ? fmmAutoForFlush :
         mode;
 
-    if (selected_printer_has_one_tool_rack())
+    if (selected_printer_has_one_tool_rack()) {
         m_rack_map_panel = new FilamentMapRackPanel(this, m_filament_color, m_filament_type, filaments, filament_nozzle_map,
-                                                    filament_volume_map, selected_printer_rack_hotends());
-    else
+                                                    filament_volume_map, selected_printer_rack_hotends(), plate_filaments,
+                                                    mode == fmmNozzleManual);
+        // The hotends' titles can need a wider dialog.
+        SetMaxClientSize(wxSize(m_rack_map_panel->GetMinSize().x, -1));
+    } else
         m_manual_map_panel = new FilamentMapManualPanel(this, m_filament_color, m_filament_type, filaments, filament_map, filament_volume_map);
     // A manual grouping can point filaments at a nozzle the printer does not carry or cannot use for them; the
     // panel reports that here so OK is gated on a printable map.
