@@ -1043,6 +1043,23 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
         m_filament_presets_sizer->Clear(true);
         m_filament_preset.clear();
 
+        // Each printer must be listed exactly once. A preset with an empty "compatible_printers" list (e.g. the
+        // "@System" one of the filament library) matches every visible printer, so a printer that also has a
+        // dedicated preset with the same filament_id used to be listed twice.
+        // Keep one base preset per printer: a preset that names the printer explicitly wins over a generic one,
+        // and ties are resolved by preset name so that the result does not depend on the iteration order.
+        std::map<std::string, std::pair<Preset *, bool>> printer_to_base_preset; // printer name -> (preset, names the printer explicitly)
+        auto add_printer_preset = [&printer_to_base_preset](const std::string &printer_name, Preset *preset, bool is_printer_specific) {
+            auto res = printer_to_base_preset.emplace(printer_name, std::make_pair(preset, is_printer_specific));
+            if (res.second) return;
+            std::pair<Preset *, bool> &current = res.first->second;
+            const bool is_better = is_printer_specific != current.second ? is_printer_specific : preset->name < current.first->name;
+            if (!is_better) return;
+            BOOST_LOG_TRIVIAL(info) << "create filament: printer " << printer_name << " uses preset " << preset->name << " instead of "
+                                    << current.first->name;
+            current = std::make_pair(preset, is_printer_specific);
+        };
+
         std::vector<std::pair<std::string, Preset *>> printer_name_to_filament_preset;
         if (iter != m_filament_choice_map.end()) {
             std::unordered_map<std::string, float> nozzle_diameter = nozzle_diameter_map;
@@ -1058,10 +1075,8 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
                                 << __FUNCTION__ << " compatible printer nozzle encounter exception and name is: " << visible_printer;
                             continue;
                         }
-                        // Add to the list of available printer-preset pairs
-                        printer_name_to_filament_preset.push_back(std::make_pair(visible_printer, preset));
-                        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "show compatible printer name: " << visible_printer
-                                                << " and preset name is: " << preset->name;
+                        // Generic preset: only a fallback for printers without a dedicated preset
+                        add_printer_preset(visible_printer, preset, false);
                     }
                     
                     continue;
@@ -1077,9 +1092,13 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
                         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " compatible printer nozzle encounter exception and name is: " << compatible_printer_name;
                         continue;
                     }
-                    printer_name_to_filament_preset.push_back(std::make_pair(compatible_printer_name,preset));
-                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "show compatible printer name: " << compatible_printer_name << "and preset name is: " << preset;
+                    add_printer_preset(compatible_printer_name, preset, true);
                 }
+            }
+            for (const auto &printer_and_preset : printer_to_base_preset) {
+                printer_name_to_filament_preset.push_back(std::make_pair(printer_and_preset.first, printer_and_preset.second.first));
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " show compatible printer name: " << printer_and_preset.first
+                                        << " and preset name is: " << printer_and_preset.second.first->name;
             }
         } else {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " not find filament_id corresponding to the type: and the type is" << filament_type;
