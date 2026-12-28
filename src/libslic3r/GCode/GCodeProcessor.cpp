@@ -559,8 +559,9 @@ size_t GCodeProcessor::TimeMachine::plan_klipper(bool lazy)
                 peak_cruise_v2 = std::min(sqr(block.feedrate_profile.cruise),
                                           0.5f * (mcr_start_v2 + reachable_mcr_v2));
             }
-            cruise_v2 = std::min({0.5f * (start_v2 + reachable_start_v2),
-                                  sqr(block.feedrate_profile.cruise), peak_cruise_v2});
+            // Not the std::min of a list, a library call with MSVC.
+            cruise_v2 = std::min(0.5f * (start_v2 + reachable_start_v2),
+                                 std::min(sqr(block.feedrate_profile.cruise), peak_cruise_v2));
             pending = 0;
         }
         // Until the forward pass, these fields hold v^2, not speeds; -1 marks
@@ -762,14 +763,7 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
             actual_speed_moves.push_back({
                 block.move_id,
                 std::nullopt,
-                (is_cruise_only || !has_deceleration) ? block.trapezoid.cruise_feedrate : block.feedrate_profile.exit,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt
+                (is_cruise_only || !has_deceleration) ? block.trapezoid.cruise_feedrate : block.feedrate_profile.exit
             });
         }
         g1_times_cache.push_back({ block.g1_line_id, block.remaining_internal_g1_lines, float(time) });
@@ -8449,11 +8443,11 @@ float GCodeProcessor::calc_vmax_junction_deviation(const TimeBlock& block, const
         if (sin_half < 1.0 && cos_half > 0.0) {
             const double radius = sin_half / (1.0 - sin_half);
             const double half_tan = 0.5 * sin_half / cos_half;
-            limit = std::min({limit,
-                radius * block.junction_deviation * block.acceleration,
-                radius * previous.junction_deviation * previous.acceleration,
-                half_tan * block.distance * block.acceleration,
-                half_tan * previous.distance * previous.acceleration});
+            // Not the std::min of a list, a library call with MSVC.
+            limit = std::min(limit, radius * block.junction_deviation * block.acceleration);
+            limit = std::min(limit, radius * previous.junction_deviation * previous.acceleration);
+            limit = std::min(limit, half_tan * block.distance * block.acceleration);
+            limit = std::min(limit, half_tan * previous.distance * previous.acceleration);
         }
         return std::sqrt(limit);
     }
@@ -8656,14 +8650,14 @@ void GCodeProcessor::process_filaments(CustomGCode::Type code)
 void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type, bool is_final)
 {
     // calculate times
-    std::vector<TimeMachine::ActualSpeedMove> actual_speed_moves;
     for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
         TimeMachine& machine = m_time_processor.machines[i];
         machine.klipper = m_flavor == gcfKlipper;
         machine.calculate_time(m_result, static_cast<PrintEstimatedStatistics::ETimeMode>(i), keep_last_n_blocks, additional_time, target_move_type, is_final);
-        if (static_cast<PrintEstimatedStatistics::ETimeMode>(i) == PrintEstimatedStatistics::ETimeMode::Normal)
-            actual_speed_moves = std::move(machine.actual_speed_moves);
     }
+    // Only filled for the normal mode, and cleared below to reuse its memory.
+    std::vector<TimeMachine::ActualSpeedMove>& actual_speed_moves =
+        m_time_processor.machines[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].actual_speed_moves;
 
     // actual_speed_moves holds, per block in move order, the moves to insert before the block's move and then an
     // entry without a position for that move; positioned entries after the last such entry are dropped.
@@ -8690,19 +8684,26 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
     }
     actual_speed_moves.erase(actual_speed_moves.begin() + kept, actual_speed_moves.end());
 
-    // Walks the blocks back to front, so each shifted move is moved once, into its final slot.
-    size_t read  = moves.size(); // one past the last move not yet placed
-    moves.resize(moves.size() + inserted_actual_speed_moves_count);
-    size_t write = moves.size(); // one past the last free slot
+    // Walks the blocks back to front, so each shifted move is moved once, into its final slot. Those past the end of the
+    // list are added at the end, which saves constructing empty moves there first.
+    const size_t old_size = moves.size();
+    size_t read  = old_size; // one past the last move not yet placed
+    size_t write = old_size + inserted_actual_speed_moves_count; // one past the last free slot
+    if (m_moves_past_end.size() < inserted_actual_speed_moves_count)
+        m_moves_past_end.resize(inserted_actual_speed_moves_count);
+    const auto place = [this, &moves, &write, old_size](const GCodeProcessorResult::MoveVertex& move) {
+        --write;
+        (write < old_size ? moves[write] : m_moves_past_end[write - old_size]) = move;
+    };
     m_actual_speed_id_map.clear();
     size_t entry = actual_speed_moves.size();
     while (entry > 0) {
         const unsigned int block_id = actual_speed_moves[--entry].move_id;
         assert(block_id < read);
         while (read > block_id + 1)
-            moves[--write] = moves[--read];
+            place(moves[--read]);
         const GCodeProcessorResult::MoveVertex block_move = moves[--read];
-        moves[--write] = block_move;
+        place(block_move);
         m_actual_speed_id_map.emplace_back(block_id, (unsigned int)write);
         for (; entry > 0 && actual_speed_moves[entry - 1].position.has_value(); --entry) {
             const TimeMachine::ActualSpeedMove& it = actual_speed_moves[entry - 1];
@@ -8710,18 +8711,20 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
             new_move.time = { 0.0f, 0.0f };
             new_move.position = *it.position;
             new_move.actual_feedrate = it.actual_feedrate;
-            new_move.delta_extruder = *it.delta_extruder;
-            new_move.feedrate = *it.feedrate;
-            new_move.width = *it.width;
-            new_move.height = *it.height;
-            new_move.mm3_per_mm = *it.mm3_per_mm;
-            new_move.fan_speed = *it.fan_speed;
-            new_move.temperature = *it.temperature;
+            new_move.delta_extruder = it.delta_extruder;
+            new_move.feedrate = it.feedrate;
+            new_move.width = it.width;
+            new_move.height = it.height;
+            new_move.mm3_per_mm = it.mm3_per_mm;
+            new_move.fan_speed = it.fan_speed;
+            new_move.temperature = it.temperature;
             new_move.internal_only = true;
-            moves[--write] = new_move;
+            place(new_move);
         }
     }
     assert(read == write);
+    moves.insert(moves.end(), m_moves_past_end.begin(), m_moves_past_end.begin() + inserted_actual_speed_moves_count);
+    actual_speed_moves.clear();
 
     // synchronize blocks' move_ids with after moves for actual speed insertion
     std::reverse(m_actual_speed_id_map.begin(), m_actual_speed_id_map.end());

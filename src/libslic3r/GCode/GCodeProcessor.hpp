@@ -962,15 +962,17 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             struct ActualSpeedMove
             {
                 unsigned int move_id{ 0 };
+                // Set for a move to insert, along with the values below it. Without it, the entry only gives the
+                // actual feedrate of the move move_id.
                 std::optional<Vec3f> position;
                 float actual_feedrate{ 0.0f };
-                std::optional<float> delta_extruder;
-                std::optional<float> feedrate;
-                std::optional<float> width;
-                std::optional<float> height;
-                std::optional<float> mm3_per_mm;
-                std::optional<float> fan_speed;
-                std::optional<float> temperature;
+                float delta_extruder{ 0.0f };
+                float feedrate{ 0.0f };
+                float width{ 0.0f };
+                float height{ 0.0f };
+                float mm3_per_mm{ 0.0f };
+                float fan_speed{ 0.0f };
+                float temperature{ 0.0f };
             };
 
             bool enabled;
@@ -1600,6 +1602,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // calculate_time()'s map from each block's move id to its index after the actual speed moves are inserted,
         // a member to reuse its capacity.
         std::vector<std::pair<unsigned int, unsigned int>> m_actual_speed_id_map;
+        // The moves that calculate_time() adds past the end of the list, kept between calls to reuse its memory.
+        std::vector<GCodeProcessorResult::MoveVertex> m_moves_past_end;
         UsedFilaments m_used_filaments;
 
         Print* m_print{ nullptr };
