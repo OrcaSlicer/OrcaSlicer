@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 #include <wx/event.h>
@@ -12,6 +13,7 @@
 #include <wx/timer.h>
 #include <wx/window.h>
 #include "libslic3r/CurveModel.hpp"
+#include "TouchpadInput.hpp"
 
 class wxReadOnlyDC;
 
@@ -105,6 +107,9 @@ private:
     bool m_middle_panning = false;
     bool m_touchpad_controls = false;
     bool m_automatic_touchpad_controls = false;
+#ifdef __WXMSW__
+    std::unique_ptr<TouchpadGestures> m_touchpad_gestures;
+#endif
     bool m_pan_gesture_active = false;
     bool m_zoom_gesture_active = false;
     wxTimer m_pan_timer;

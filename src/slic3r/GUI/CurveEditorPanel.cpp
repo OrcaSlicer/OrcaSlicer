@@ -337,6 +337,7 @@ CurveEditorPanel::CurveEditorPanel(wxWindow* parent, const CurveEditorAppearance
     });
 #ifdef __WXMSW__
     m_automatic_touchpad_controls = acquire_touchpad_input();
+    m_touchpad_gestures = std::make_unique<TouchpadGestures>(*this);
 #elif defined(__WXOSX__)
     m_automatic_touchpad_controls = true;
 #elif defined(__WXGTK__)
@@ -380,6 +381,7 @@ CurveEditorPanel::NativeScroll CurveEditorPanel::scroll_input([[maybe_unused]] b
     // keep both mappings without a manual mode switch. Magnification already uses
     // wxEVT_MAGNIFY where the backend supplies it.
 #ifdef __WXMSW__
+    if (const auto* gesture = TouchpadGestures::sending()) return {true, gesture->pixels};
     INPUT_MESSAGE_SOURCE source{};
     if (::GetCurrentInputMessageSource(&source) && source.deviceType != IMDT_UNAVAILABLE) {
         // IMDT_TOUCHPAD is absent from headers targeting Windows 7.
