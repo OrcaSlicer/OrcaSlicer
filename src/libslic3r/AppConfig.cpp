@@ -259,6 +259,15 @@ void AppConfig::set_defaults()
     if (get("preview_translucent_filaments").empty())
         set_bool("preview_translucent_filaments", true);
 
+    // ORCA: keep the colorblind preview colors of configs that had a colorblind color set. Only after the config is loaded
+    if (m_orig_version != Semver::invalid() && get("preview_color_scheme").empty()) {
+        const std::string color_set = get("ui_color_set");
+        if (color_set == "deutan" || color_set == "protan" || color_set == "tritan")
+            set("preview_color_scheme", "colorblind");
+        else
+            set("preview_color_scheme", "default");
+    }
+
     // ORCA: whether realistic view gives the opaque toolpaths a glossy highlight
     if (get(SETTING_OPENGL_REALISTIC_GLOSS).empty())
         set_bool(SETTING_OPENGL_REALISTIC_GLOSS, true);
