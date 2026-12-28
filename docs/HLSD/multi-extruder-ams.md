@@ -140,12 +140,19 @@ reported tray metadata is kept. It runs after the report's extruders, units and 
 Thus agents may report external-spool metadata, but do not have to invent empty slots just to make each
 toolhead's external-spool row visible.
 
-When a payload does report virtual trays, `vir_slot` replaces the holders as a whole: entries are placed
-by their id, holders it leaves out are dropped, and missing indices are filled with placeholders, so
-sparse or out-of-order reports do not shift a spool onto another toolhead. The agents of Klipper printers
-send one entry for each toolhead they report, and an entry with only its `id` when the printer says nothing
-about that spool. An empty placeholder represents the slot's existence, not a claim that the printer
-reported a loaded spool.
+A report's `vir_slot` replaces the holders as a whole. Entries are placed by id, omitted holders are dropped,
+and missing indices are filled with placeholders, so sparse or out-of-order reports do not shift a spool onto
+another toolhead. Slot 255, seeded at construction or reset, and slots grown from the live tool count are
+synthetic until a report fills them.
+
+The Bambu agent projects only the external holders its report carries. The Moonraker-family agents keep the
+latest filament read in their printer state and include it in each full status report. They send one holder per
+reported tool, marking a holder the printer has not reported with `tray_slot_placeholder`.
+
+A reported external holder without material data has unknown contents. The UI shows `?`, and the holder
+remains pickable and eligible for mapping and validation. A confirmed empty external holder is shown empty and
+cannot be picked, mapped or validated. Synthetic placeholders are excluded from automatic mapping and
+validation but remain addressable for multi-machine mapping.
 
 The sidebar's device-filament sync list is not the full device topology: unless the selected printer
 preset is a Bambu one, an external position is included only when the device reports filament data for
