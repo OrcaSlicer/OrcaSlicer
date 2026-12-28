@@ -315,7 +315,7 @@ private:
     int                                 m_timeout_count{0};
     int                                 m_print_error_code{0};
     bool                                m_is_in_sending_mode{ false };
-    bool                                m_flow_cali_locked{ false }; // Orca: Off and greyed out for a filament that can't be calibrated automatically
+    bool                                m_flow_cali_locked{ false }; // Orca: Off and greyed out for a print whose filaments can't be calibrated automatically
     bool                                m_ams_mapping_res{ false };
     bool                                m_ams_mapping_valid{ false };
     bool                                m_export_3mf_cancel{ false };

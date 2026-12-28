@@ -68,12 +68,17 @@ public:
     static bool load_filaments_blacklist_config();
     static CheckResult check_filaments_in_blacklist(const CheckFilamentInfo& info);
 
-    // The reason automatic flow dynamics calibration can't run for a filament on a printer model, from the
-    // prohibitions with calib_mode "auto_pa" (Bambu Studio checks them on its calibration page). Empty if none.
-    static wxString GetAutoFlowCaliProhibition(const std::string& model_id,
-                                               const std::string& fila_type,
-                                               const std::string& fila_name,
-                                               const std::string& fila_vendor);
+    struct AutoFlowCaliFilament
+    {
+        std::string type;
+        std::string name;
+        std::string vendor;
+    };
+
+    // The reason automatic flow dynamics calibration can't run for a print on a printer model, from the
+    // prohibitions with calib_mode "auto_pa" (Bambu Studio checks them on its calibration page). Empty unless
+    // every filament of the print matches one: with PLA and TPU, the PLA can still be calibrated.
+    static wxString GetAutoFlowCaliProhibition(const std::string& model_id, const std::vector<AutoFlowCaliFilament>& filaments);
 
 public:
     static nlohmann::json filaments_blacklist;

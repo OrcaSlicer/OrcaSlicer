@@ -11,7 +11,6 @@
 #include <set>
 #include <string>
 #include <vector>
-#include <wx/app.h>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 
 #include "DevFilaBlackList.h"
@@ -433,20 +432,13 @@ DevFilaBlacklist::CheckResult DevFilaBlacklist::check_filaments_in_blacklist(con
     return result;
 }
 
-wxString DevFilaBlacklist::GetAutoFlowCaliProhibition(const std::string& model_id,
-                                                      const std::string& fila_type,
-                                                      const std::string& fila_name,
-                                                      const std::string& fila_vendor)
+static wxString auto_flow_cali_prohibition(const std::string& model_id, const DevFilaBlacklist::AutoFlowCaliFilament& fila)
 {
-    // As in check_filaments_in_blacklist: with "skip AMS blacklist check" on, a prohibition is only a warning
-    const auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp); // null in a test that runs without Orca's app
-    if (app && app->app_config && app->app_config->get("skip_ams_blacklist_check") == "true") { return wxString(); }
-
-    CheckFilamentInfo info;
+    DevFilaBlacklist::CheckFilamentInfo info;
     info.model_id              = model_id;
-    info.fila_type             = fila_type;
-    info.fila_name             = fila_name.empty() ? fila_type : fila_name; // a name keeps the AMS lookup out of it
-    info.fila_vendor           = fila_vendor;
+    info.fila_type             = fila.type;
+    info.fila_name             = fila.name.empty() ? fila.type : fila.name; // a name keeps the AMS lookup out of it
+    info.fila_vendor           = fila.vendor;
     info.calib_mode            = "auto_pa";
     info.calib_mode_rules_only = true;
     info.ams_id                = -1; // not about a slot: the rules checked here name none
@@ -454,12 +446,23 @@ wxString DevFilaBlacklist::GetAutoFlowCaliProhibition(const std::string& model_i
 
     // check_filaments directly: check_filaments_in_blacklist returns nothing without a slot, and its preset check
     // is about the slot's filament
-    CheckResult result;
+    DevFilaBlacklist::CheckResult result;
     check_filaments(info, result);
     for (const auto& item : result.get_items_by_action("prohibition")) {
         if (!item.info_msg.empty()) { return item.info_msg; }
     }
     return wxString();
+}
+
+wxString DevFilaBlacklist::GetAutoFlowCaliProhibition(const std::string& model_id, const std::vector<AutoFlowCaliFilament>& filaments)
+{
+    wxString reason;
+    for (const auto& fila : filaments) {
+        const wxString fila_reason = auto_flow_cali_prohibition(model_id, fila);
+        if (fila_reason.empty()) { return wxString(); } // this filament can be calibrated, so the print can
+        if (reason.empty()) { reason = fila_reason; }
+    }
+    return reason;
 }
 
 }

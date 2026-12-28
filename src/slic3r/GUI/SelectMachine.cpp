@@ -3433,8 +3433,8 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
     wxString error_messgae;
     const bool can_timelapse = obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae);
 
-    // Orca: a filament of this print that the printer can't calibrate automatically (the filament blacklist's
-    // calib_mode "auto_pa" prohibitions, e.g. TPU on the H3C) locks Flow Dynamics Calibration Off.
+    // Orca: a print whose filaments the printer can't calibrate automatically (the filament blacklist's
+    // calib_mode "auto_pa" prohibitions, e.g. only TPU on the H3C) locks Flow Dynamics Calibration Off.
     const wxString flow_cali_lock = get_auto_flow_cali_prohibition(obj);
 
     for (auto item : m_checkbox_list) {
@@ -3445,7 +3445,7 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
             continue;
         }
         if (item.first == "flow_cali" && !flow_cali_lock.empty()) {
-            if (opt->getValue() != "off") opt->setValue("off");
+            opt->setValue("off");
             continue;
         }
         const std::string &val = config->get(obj->printer_type, item.first);
@@ -3465,11 +3465,9 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
         flow_cali->enable(false);
         flow_cali->update_tooltip(flow_cali_lock);
     } else if (was_locked) {
-        // the saved choice was loaded above; give back the tooltip update_option_opts set
+        // the saved choice was loaded above; update_option_opts gives back its tooltip
         flow_cali->enable(true);
-        flow_cali->update_tooltip(flow_cali->contain_opt("auto") ?
-                                      _L("This process determines the dynamic flow values to improve overall print quality.\n*Automatic mode: Skip if the filament was calibrated recently.") :
-                                      _L("This process determines the dynamic flow values to improve overall print quality."));
+        update_option_opts(obj);
     }
     if (was_locked != m_flow_cali_locked) { on_flow_cali_option_changed(); }
 
@@ -5816,16 +5814,18 @@ bool SelectMachineDialog::can_support_pa_auto_cali()
 wxString SelectMachineDialog::get_auto_flow_cali_prohibition(MachineObject* obj) const
 {
     if (!obj || !obj->is_support_pa_calibration) { return wxString(); }
+    // As in check_filaments_in_blacklist: with "skip AMS blacklist check" on, a prohibition is only a warning
+    if (wxGetApp().app_config && wxGetApp().app_config->get("skip_ams_blacklist_check") == "true") { return wxString(); }
 
+    std::vector<DevFilaBlacklist::AutoFlowCaliFilament> filaments;
     for (const FilamentInfo& fila : m_filaments) {
         std::string fila_name;
         if (wxGetApp().preset_bundle) {
             if (auto info = wxGetApp().preset_bundle->get_filament_by_filament_id(fila.filament_id)) { fila_name = info->filament_name; }
         }
-        const wxString reason = DevFilaBlacklist::GetAutoFlowCaliProhibition(obj->printer_type, boost::to_upper_copy(fila.type), fila_name, fila.brand);
-        if (!reason.empty()) { return reason; }
+        filaments.push_back({boost::to_upper_copy(fila.type), fila_name, fila.brand});
     }
-    return wxString();
+    return DevFilaBlacklist::GetAutoFlowCaliProhibition(obj->printer_type, filaments);
 }
 
 void SelectMachineDialog::reset_ams_material()
