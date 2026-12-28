@@ -1006,7 +1006,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             State prev;
             CustomGCodeTime gcode_time;
             std::vector<TimeBlock> blocks;
-            std::vector<G1LinesCacheItem> g1_times_cache;
+            // Kept in blocks, like GCodeProcessorResult::Moves.
+            using G1TimesCache = boost::container::deque<G1LinesCacheItem, void, boost::container::deque_options_t<boost::container::block_size<4096>>>;
+            G1TimesCache g1_times_cache;
             float first_layer_time;
             std::vector<ActualSpeedMove> actual_speed_moves;
             //BBS: prepare stage time before print model, including start gcode time and mostly same with start gcode time
