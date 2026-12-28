@@ -1246,6 +1246,8 @@ void SyncAmsInfoDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &resul
         }
         return;
     }
+    DeviceManager*       dev = wxGetApp().getDeviceManager();
+    const MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
     for (auto f = result.begin(); f != result.end(); f++) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "ams_mapping f id = " << f->id << ", tray_id = " << f->tray_id << ", color = " << f->color << ", type = " << f->type;
 
@@ -1259,12 +1261,8 @@ void SyncAmsInfoDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &resul
                 wxString ams_id;
                 wxColour ams_col;
 
-                if (f->tray_id == VIRTUAL_TRAY_MAIN_ID || f->tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
-                    ams_id = _L("Ext");
-                }
-
-                else if (f->tray_id >= 0) {
-                    ams_id = wxGetApp().transition_tridid(f->tray_id);
+                if (f->tray_id >= 0) {
+                    ams_id = wxGetApp().transition_tridid(f->tray_id, obj);
                     // ams_id = wxString::Format("%02d", f->tray_id + 1);
                 } else {
                     ams_id = "-";
@@ -1586,8 +1584,6 @@ bool SyncAmsInfoDialog::is_nozzle_type_match(DevExtderSystem data, wxString &err
                 used_extruders_flow[used_extruders[i]] = L("Standard");
             } else if (nozzle_volume_type == NozzleVolumeType::nvtTPUHighFlow) {
                 used_extruders_flow[used_extruders[i]] = L("TPU High Flow");
-            } else if (nozzle_volume_type == NozzleVolumeType::nvtTPU285) {
-                used_extruders_flow[used_extruders[i]] = L("TPU285");
             } else if (nozzle_volume_type == NozzleVolumeType::nvtE3DHighFlow) {
                 used_extruders_flow[used_extruders[i]] = L("E3D High Flow");
             } else {
@@ -1607,8 +1603,6 @@ bool SyncAmsInfoDialog::is_nozzle_type_match(DevExtderSystem data, wxString &err
             flow_type_of_machine.push_back(L("Standard"));
         } else if (it->GetNozzleFlowType() == NozzleFlowType::U_FLOW) {
             flow_type_of_machine.push_back(L("TPU High Flow"));
-        } else if (it->GetNozzleFlowType() == NozzleFlowType::T_FLOW) {
-            flow_type_of_machine.push_back(L("TPU285"));
         } else if (it->GetNozzleFlowType() == NozzleFlowType::E_FLOW) {
             flow_type_of_machine.push_back(L("E3D High Flow"));
         }

@@ -25,8 +25,10 @@
 #include <optional>
 #include "libvgcode/include/PathVertex.hpp"
 #include <libvgcode/include/Types.hpp>
+#include "libvgcode/include/Viewer.hpp"
 
 #include <array>
+#include <cassert>
 #include <optional>
 #include <cstdint>
 #include <float.h>
@@ -46,8 +48,11 @@ class PresetBundle;
 
 namespace GUI {
 
+enum class UIColorSet : unsigned char; // GUI_Colors.hpp
+
 class PartPlateList;
 class OpenGLManager;
+class ImGuiWrapper;
 
 static const float GCODE_VIEWER_SLIDER_SCALE = 0.6f;
 static const float SLIDER_DEFAULT_RIGHT_MARGIN  = 10.0f;
@@ -55,6 +60,7 @@ static const float SLIDER_DEFAULT_BOTTOM_MARGIN = 10.0f;
 // ORCA: match right margin to the vertical slider window width to prevent overlap.
 static inline const float SLIDER_RIGHT_MARGIN = IMSlider::vertical_slider_window_width();
 static const float SLIDER_BOTTOM_MARGIN = 64.0f;
+
 class GCodeViewer
 {
 public:
@@ -131,12 +137,40 @@ public:
             void set_color(const ColorRGBA& color) { m_model.set_color(color); }
 
             void render(int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
-            void render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
+            // Orca: Hide overhang properties when the loaded file has no metadata, rather than reporting false zeros.
+            void render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type, bool has_overhang_metadata);
             void on_change_color_mode(bool is_dark) { m_is_dark = is_dark; }
         };
 
         class GCodeWindow
         {
+            friend class GCodeViewer;
+            friend struct GCodeTextViewTestAccess;
+
+            // Source lines are one-based. Browsing is independent of the preview's current line.
+            class GCodeTextView
+            {
+            public:
+                void update(uint64_t line_count, uint64_t visible_count, uint64_t current_line);
+                void scroll_to(uint64_t first_line);
+                void scroll(int lines);
+
+                void resume_following() { m_following = true; }
+                void reset() { *this = GCodeTextView(); }
+                bool following() const { return m_following; }
+                uint64_t first_line() const { return m_first_line; }
+                uint64_t last_line() const { return m_visible_count == 0 ? 0 : m_first_line + m_visible_count - 1; }
+                uint64_t visible_count() const { return m_visible_count; }
+
+            private:
+                uint64_t max_first_line() const { return m_visible_count == 0 ? 1 : m_line_count - m_visible_count + 1; }
+
+                uint64_t m_line_count{0};
+                uint64_t m_visible_count{0};
+                uint64_t m_first_line{1};
+                bool m_following{true};
+            };
+
             struct Line
             {
                 std::string command;
@@ -144,8 +178,12 @@ public:
                 std::string comment;
             };
             bool m_is_dark = false;
-            uint64_t m_selected_line_id{ 0 };
-            size_t m_last_lines_size{ 0 };
+            GCodeTextView m_viewport;
+            uint64_t m_cached_first_line{0};
+            uint64_t m_selected_line_id{0};
+            uint64_t m_load_revision{0};
+            std::optional<uint64_t> m_requested_line;
+            uint64_t m_click_first_line_with_top_pin{0};
             std::string m_filename;
             boost::iostreams::mapped_file_source m_file;
             // map for accessing data in file by line number
@@ -153,12 +191,23 @@ public:
             // current visible lines
             std::vector<Line> m_lines;
 
+            void on_navigation_succeeded(uint64_t current_line);
+
         public:
             float m_scale = 1.0f;
             GCodeWindow() = default;
             ~GCodeWindow() { stop_mapping_file(); }
             void load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends);
+            void reset_view() {
+                m_viewport.reset();
+                m_cached_first_line = 0;
+                m_selected_line_id = 0;
+                m_requested_line.reset();
+                m_click_first_line_with_top_pin = 0;
+                ++m_load_revision;
+            }
             void reset() {
+                reset_view();
                 stop_mapping_file();
                 m_lines_ends.clear();
                 m_lines_ends.shrink_to_fit();
@@ -168,9 +217,9 @@ public:
                 m_filename.shrink_to_fit();
             }
 
-            //BBS: GUI refactor: add canvas size
-            //void render(float top, float bottom, uint64_t curr_line_id) const;
-            void render(float top, float bottom, float right, uint64_t curr_line_id) const;
+            void render(ImGuiWrapper& imgui, float top, float bottom, float right, uint64_t curr_line_id);
+            void resume_following() { m_viewport.resume_following(); }
+            std::optional<uint64_t> take_requested_line() { return std::exchange(m_requested_line, std::nullopt); }
             void on_change_color_mode(bool is_dark) { m_is_dark = is_dark; }
 
             void stop_mapping_file();
@@ -184,7 +233,7 @@ public:
         // The tool marker at the current move, drawn in 3D.
         void render_marker(const bool has_render_path, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
         // The marker's position window and the G-code window, both ImGui.
-        void render_overlay(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type);
+        void render_overlay(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type, bool has_overhang_metadata);
     };
     struct ExtruderFilament
     {
@@ -218,12 +267,14 @@ private:
     std::vector<int> m_plater_extruder;
     bool m_gl_data_initialized{ false };
     unsigned int m_last_result_id{ 0 };
+    bool m_gcode_ids_sorted{true};
     // Belt printers: the view the loaded result was converted for (see load_as_gcode).
     bool m_last_belt_show_designed{ true };
     // Belt printers: the print Z of each viewer layer, in the viewer's layer numbering.
     std::vector<double> m_belt_layer_zs;
     //BBS: save m_gcode_result as well
-    const GCodeProcessorResult* m_gcode_result;
+    const GCodeProcessorResult* m_gcode_result{ nullptr };
+    bool m_has_overhang_metadata{ false };
     std::array<unsigned int, static_cast<size_t>(EMoveType::Count)> m_move_type_counts{};
     std::array<std::array<float, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)>, static_cast<size_t>(EMoveType::Count)> m_move_type_times{};
     std::array<float, static_cast<size_t>(EMoveType::Count)> m_move_type_distances{};
@@ -424,10 +475,12 @@ private:
     bool m_contained_in_bed{ true };
 mutable bool m_no_render_path { false };
     bool m_is_dark = false;
+    // ORCA: color set of the palette in use, see update_ranges_colors()
+    UIColorSet m_ui_color_set{};
 
     bool  m_belt_view_enabled = false;
     bool  m_belt_show_designed = true;   // Designed (upright, back-transformed) view by default; off shows
-                                         // the raw machine-frame G-code (canvas view menu, hotkey B).
+                                         // the raw machine-frame G-code (preview menu, hotkey B).
     float m_belt_angle_deg = 0.f;
 
     libvgcode::Viewer m_viewer;
@@ -486,6 +539,8 @@ public:
     // void _render_calibration_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params, PartPlateList& partplate_list, OpenGLManager& opengl_manager);
     // void render_calibration_thumbnail(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params, PartPlateList& partplate_list, OpenGLManager& opengl_manager);
     bool has_data() const { return m_viewer.get_extrusion_roles_count() != 0; }
+    // Orca: Whether the loaded G-code carries overhang metadata, which the Overhang view needs.
+    bool has_overhang_metadata() const { return m_has_overhang_metadata; }
     // The id of the slice result last loaded, which tells whose toolpaths and layers the viewer and its
     // layer slider hold.
     unsigned int last_result_id() const { return m_last_result_id; }
@@ -522,6 +577,10 @@ public:
 
     const SequentialView& get_sequential_view() const { return m_sequential_view; }
     void update_sequential_view_current(unsigned int first, unsigned int last);
+    void resume_gcode_text_following() { m_sequential_view.gcode_window.resume_following(); }
+    void reset_gcode_text_view() { m_sequential_view.gcode_window.reset_view(); }
+    std::optional<uint64_t> take_gcode_line_request() { return m_sequential_view.gcode_window.take_requested_line(); }
+    bool navigate_to_gcode_line(uint64_t line_id);
 
     /* BBS IMSlider */
     IMSlider *get_moves_slider() { return m_moves_slider; }
@@ -572,6 +631,47 @@ public:
     static bool view_type_from_config_name(const std::string& name, libvgcode::EViewType& type);
     // ORCA: (config value, English label marked for translation) pairs for the "preview_default_view_type" preference
     static std::vector<std::pair<std::string, std::string>> default_view_type_choices();
+    // Orca: The view types the legend's menu offers, in order, without the first layer inspection entry. The Overhang
+    // view needs G-code with overhang metadata.
+    static std::vector<libvgcode::EViewType> view_type_menu(bool has_overhang_metadata);
+    static std::vector<libvgcode::EViewType> range_view_types(bool has_overhang_metadata);
+    // Orca: The view type the preview shows when `type` is asked for: Line Type for the Overhang view of G-code without
+    // overhang metadata, otherwise `type`.
+    static libvgcode::EViewType available_view_type(libvgcode::EViewType type, bool has_overhang_metadata);
+    // Orca: A line's overhang in percent and in degrees.
+    struct LineOverhang
+    {
+        float share;
+        float degree;
+    };
+    // Orca: The overhang of vertex `id`'s G-code line, none when no vertex of the line is measured. A line with a local
+    // profile is drawn as several vertices, each with the value and the width of its part, and reads as its largest one
+    // in each unit, which may be different parts. `vertex_at(i)` gives the vertex `i` of `count`.
+    template<typename VertexAt>
+    static std::optional<LineOverhang> line_overhang(size_t id, size_t count, const VertexAt &vertex_at)
+    {
+        assert(id < count);
+        const libvgcode::PathVertex &line = vertex_at(id);
+        const auto on_line = [&line, &vertex_at](size_t i) {
+            const libvgcode::PathVertex &vertex = vertex_at(i);
+            return vertex.gcode_id == line.gcode_id && vertex.type == line.type;
+        };
+        size_t first = id;
+        while (first > 0 && on_line(first - 1))
+            --first;
+        std::optional<LineOverhang> largest;
+        for (size_t i = first; i < count && on_line(i); ++i) {
+            const libvgcode::PathVertex &vertex = vertex_at(i);
+            if (!vertex.has_overhang())
+                continue;
+            const LineOverhang value{vertex.overhang_share(), vertex.overhang_degree()};
+            if (!largest)
+                largest = value;
+            else
+                largest = LineOverhang{std::max(largest->share, value.share), std::max(largest->degree, value.degree)};
+        }
+        return largest;
+    }
     void reset_visible(libvgcode::EViewType type) {
         if (type == libvgcode::EViewType::FeatureType) {
             auto roles = m_viewer.get_extrusion_roles();
@@ -596,6 +696,8 @@ public:
     float get_dim_previous_layers_brightness() const { return m_viewer.get_dim_previous_layers_brightness(); }
     // ORCA: draw the toolpaths of translucent filament colors translucent
     void set_translucent_filaments(bool value) { m_viewer.set_translucent_filaments(value); }
+    // ORCA: gives the range views (speed, flow, layer time...) the palette of the color set
+    void update_ranges_colors();
 
     // whether the mouse is holding either slider's handle
     bool is_slider_dragging() const { return m_layers_slider->is_dragging() || m_moves_slider->is_dragging(); }

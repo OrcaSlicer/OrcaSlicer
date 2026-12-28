@@ -717,6 +717,15 @@ public:
         Cross
     };
 
+    // Totals since the canvas was made, unlike the rates for the last second in RenderStats.
+    struct FrameCounts
+    {
+        uint64_t presented{ 0 }; // swapped to the screen
+        uint64_t scene{ 0 };     // drew the scene
+        uint64_t reused{ 0 };    // drew the cached scene instead
+        uint64_t unchanged{ 0 }; // reused, and identical to the frame on screen, so not presented
+    };
+
     struct ArrangeSettings
     {
         float distance           = 0.f;
@@ -772,8 +781,7 @@ private:
     bool m_in_render;
     // Set only during render_and_capture(): the frame is read back into it before the swap.
     wxImage* m_frame_capture{ nullptr };
-    // Frames presented so far; see presented_frames().
-    uint64_t m_presented_frames{ 0 };
+    FrameCounts m_frame_counts;
     // How many canvases are inside _render_frame() right now - see is_frame_in_progress().
     static int s_frames_in_progress;
     wxTimer m_timer;
@@ -1311,6 +1319,10 @@ public:
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
+    // What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
+    float get_canvas_corner_height() const;
+    // What the one layer mode and preview menu buttons take at the bottom-right corner of the sliced preview.
+    float get_preview_toolbar_height() const;
     // Right edge, in canvas pixels, of the bottom-left corner the 3D navigator and the round
     // canvas buttons own. An overlay along the bottom edge starts past it.
     float get_canvas_toolbar_right() const;
@@ -1328,7 +1340,12 @@ public:
     bool render_and_capture(wxImage& out, std::string& err);
     // How many frames this canvas has presented. While it stays the same, the frame on screen is the last
     // one presented, so a recording can reuse its capture of it instead of drawing another.
-    uint64_t presented_frames() const { return m_presented_frames; }
+    uint64_t presented_frames() const { return m_frame_counts.presented; }
+    const FrameCounts& frame_counts() const { return m_frame_counts; }
+    // Whether the canvas is shown with rendering on and has a frame asked for that it has yet to draw.
+    bool has_frame_pending() const;
+    // The keys whose key-down a canvas has had and whose key-up none has had yet.
+    static const std::set<int>& keys_down();
     bool is_rendering_enabled()
     {
         return m_enable_render;
@@ -1796,6 +1813,7 @@ private:
     void _render_assemble_view_toolbar() const;
     void _render_return_toolbar() const;
     void _render_canvas_toolbar();
+    void _render_preview_toolbar();
     void _render_section_view_panel(const ImVec2& bottom_left);
     void _render_separator_toolbar_right() const;
     void _render_separator_toolbar_left() const;

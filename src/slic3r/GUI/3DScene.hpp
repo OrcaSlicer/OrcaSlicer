@@ -167,6 +167,8 @@ public:
     ColorRGBA color;
     // Color used to render this volume.
     ColorRGBA render_color;
+    // When set, replaces the RGB of render_color (alpha kept) and hides any painting, e.g. to mark the parts a gizmo works on.
+    std::optional<ColorRGBA> color_override;
 
     struct CompositeID {
         CompositeID(int object_id, int volume_id, int instance_id) : object_id(object_id), volume_id(volume_id), instance_id(instance_id) {}
@@ -397,11 +399,13 @@ public:
 
     std::vector<GUI::GLModel> model_per_colors;
     bool                              IsTransparent();
+    void setShowBrim(bool flag) { m_bShowBrim = flag; }
     const std::vector<ColorRGBA>&     colors() const { return m_colors; }
     std::vector<ColorRGBA>&           colors() { return m_colors; }
 
 private:
     std::vector<ColorRGBA> m_colors;
+    bool m_bShowBrim = false;
 };
 
 typedef std::vector<GLVolume*> GLVolumePtrs;

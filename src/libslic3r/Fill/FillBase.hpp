@@ -94,8 +94,6 @@ struct FillParams
 
     // For Gyroid: when true, use the parameterized "optimized" variant.
     bool        gyroid_optimized { false };
-    // Rack printers: anchor the gyroid waves to the grid module itself, as Bambu Studio does.
-    bool        gyroid_grid_origin { false };
 
     // For TPMS: grade the density from the surface to the interior of the object. Density fraction.
     AdaptiveInfillMode     adaptive_infill_mode { AdaptiveInfillMode::Disabled };
@@ -128,6 +126,10 @@ struct FillParams
     // Orca: forced print order of surface fill loops/fragments for center-based patterns
     // (Concentric, Archimedean Chords, Octagram Spiral). Default keeps shortest-path ordering.
     SurfaceFillOrder fill_order { SurfaceFillOrder::Default };
+    // Orca: fill with lines in a single sweep across the holes.
+    bool            global_fill{ false };
+    // Orca: slices of the layer below, for the bridge patterns that depend on where a bridge is held.
+    const ExPolygons *lower_slices{ nullptr };
 
     float           horiz_move{0.0}; //move infill to get cross zag pattern
     bool            symmetric_infill_y_axis{false};

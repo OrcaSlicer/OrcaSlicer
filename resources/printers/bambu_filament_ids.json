@@ -1,5 +1,5 @@
 {
-  "bambustudio_commit": "23a3375",
+  "bambustudio_commit": "8e524a3",
   "filaments": {
     "OF0UJcb6": {
       "bambu_id": "GFG60",
@@ -299,6 +299,12 @@
       "bambu_id": "GFG50",
       "name": "Bambu PETG-CF",
       "type": "PETG-CF",
+      "vendor": "Bambu Lab"
+    },
+    "OFUF68Wv": {
+      "bambu_id": "GFA20",
+      "name": "Bambu PLA Palette",
+      "type": "PLA",
       "vendor": "Bambu Lab"
     },
     "OFUanySo": {
@@ -614,6 +620,6 @@
       "vendor": "Bambu Lab"
     }
   },
-  "generated": "2026-12-06",
+  "generated": "2026-11-21",
   "source": "https://github.com/bambulab/BambuStudio"
 }

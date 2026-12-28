@@ -7,10 +7,16 @@
 	"instantiation": "true",
 	"prime_tower_line_width": "0.6",
 	"include": [
-		"fdm_process_bbl_p3c_0_2_common"
+		"fdm_process_bbl_p3c_common"
 	],
-	"prime_tower_width": "60",
-	"bridge_line_width": "0",
+	"print_extruder_id": [
+		"1",
+		"1"
+	],
+	"print_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow"
+	],
 	"bridge_speed": [
 		"50",
 		"50"
@@ -77,6 +83,5 @@
 		"Bambu Lab P3C 0.2 nozzle"
 	],
 	"enable_arc_fitting": "disabled",
-	"top_bottom_infill_wall_overlap": "15%",
-	"initial_layer_infill_line_width": "0.6"
+	"prime_tower_width": "60"
 }

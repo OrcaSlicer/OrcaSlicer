@@ -72,7 +72,7 @@ class ManualNozzleCountDialog : public DPIDialog
 public:
     // supported_types lists the volume types the extruder physically provides; an empty set means "unknown", in which case no filtering is applied.
     ManualNozzleCountDialog(wxWindow *parent, NozzleVolumeType volume_type, int standard_count, int highflow_count, int e3d_count, int max_nozzle_count, bool force_no_zero,
-                            const std::set<NozzleVolumeType> &supported_types, int tpu285_count = 0);
+                            const std::set<NozzleVolumeType> &supported_types);
     ~ManualNozzleCountDialog() override = default;
     void on_dpi_changed(const wxRect &suggested_rect) override {}
     int  GetNozzleCount(NozzleVolumeType volume_type) const;
@@ -81,7 +81,6 @@ private:
     ComboBox        *m_standard_choice{nullptr};
     ComboBox        *m_highflow_choice{nullptr};
     ComboBox        *m_e3d_choice{nullptr};
-    ComboBox        *m_tpu285_choice{nullptr};
     Button          *m_confirm_btn{nullptr};
     wxStaticText    *m_error_label{nullptr};
 };
@@ -241,7 +240,8 @@ int getExtruderNozzleCountTotal(PresetBundle *preset_bundle, int extruder_id);
 void updateNozzleCountDisplay(PresetBundle *preset_bundle, int extruder_id, NozzleVolumeType volume_type);
 
 // Reset `extruder_nozzle_stats` to its baseline for the selected printer: each extruder gets
-// extruder_max_nozzle_count nozzles of its currently selected volume type. Called whenever the stats are
+// extruder_max_nozzle_count nozzles of its currently selected volume type, except that a Hybrid extruder
+// gets its profile's flow type per position when they differ and Standard otherwise. Called whenever the stats are
 // absent (the key is session-only — preset switches rebuild the edited config without it). Clears the
 // machine-provenance flag.
 void seedExtruderNozzleStats(PresetBundle *preset_bundle);

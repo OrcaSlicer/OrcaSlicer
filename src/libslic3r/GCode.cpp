@@ -3,9 +3,11 @@
 #include "BoundingBox.hpp"
 #include "Circle.hpp"
 #include "Config.hpp"
+#include "BambuFilamentIds.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "Flow.hpp"
 #include "GCode/ThumbnailData.hpp"
+#include "GCode/PurgeTower.hpp"
 #include "GCode/ToolOrdering.hpp"
 #include "GCode/SpiralVase.hpp"
 #include "GCode/PressureEqualizer.hpp"
@@ -27,6 +29,7 @@
 #include "PrintBase.hpp"
 #include "ConnectedBodies.hpp"
 #include "PrintConfig.hpp"
+#include "LaneLayout.hpp"
 #include "enum_bitmask.hpp"
 #include "libslic3r.h"
 #include "I18N.hpp"
@@ -39,6 +42,7 @@
 #include "EdgeGrid.hpp"
 #include "BeltTransform.hpp"
 #include "Geometry.hpp"
+#include "Geometry/ArcWelder.hpp"
 #include "Geometry/ConvexHull.hpp"
 #include "GCode/PrintExtents.hpp"
 #include "GCode/Thumbnails.hpp"
@@ -49,18 +53,17 @@
 #include "GCode/OrderingStrategies.hpp"
 #include "Print.hpp"
 #include "Utils.hpp"
-#include <boost/nowide/fstream.hpp>
-#include <nlohmann/json.hpp>
-#include <unordered_map>
 #include "ClipperUtils.hpp"
 #include "LocalesUtils.hpp"
 #include "libslic3r/format.hpp"
 #include "Time.hpp"
 #include "GCode/ExtrusionProcessor.hpp"
+#include "GCode/OverhangMetadata.hpp"
 #include <Eigen/Geometry>
 #include <Shiny/ShinyMacros.h>
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
@@ -210,7 +213,6 @@ LiftType lift_type_in_place(ZHopType z_hop_type)
 #define L(s) (s)
 #define _(s) Slic3r::I18N::translate(s)
 
-static const float g_min_purge_volume = 100.f;
 static const float g_purge_volume_one_time = 135.f;
 static const int g_max_flush_count = 4;
 static const size_t g_max_label_object = 64;
@@ -243,38 +245,6 @@ static int hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtil
 
 // Logical nozzle id for the *_nozzle_id placeholders. Null-safe: falls back to the
 // extruder id (single-nozzle equivalent) so existing printers are unaffected and we never crash.
-// Orca mints its own filament ids ("OFoiVqVM") and keeps Bambu's catalog ids ("GFA00") in
-// resources/printers/bambu_filament_ids.json. The network boundary translates them (BBLPrinterAgent); G-code
-// read by the printer firmware, such as "M1002 set_next_filament_id", needs Bambu's as well. An id without a
-// map row, or any id when the map cannot be read, is returned as it is.
-static std::vector<std::string> bambu_catalog_filament_ids(const std::vector<std::string> &orca_filament_ids)
-{
-    static const std::unordered_map<std::string, std::string> to_bambu = [] {
-        std::unordered_map<std::string, std::string> map;
-        const std::string path = resources_dir() + "/printers/bambu_filament_ids.json";
-        try {
-            boost::nowide::ifstream file(path);
-            if (file.is_open()) {
-                nlohmann::json doc;
-                file >> doc;
-                for (const auto &[orca_filament_id, row] : doc.at("filaments").items())
-                    map.emplace(orca_filament_id, row.at("bambu_id").get<std::string>());
-            }
-        } catch (const std::exception &e) {
-            BOOST_LOG_TRIVIAL(error) << "Bambu filament id map unreadable, ids pass through untranslated: " << e.what();
-            map.clear();
-        }
-        return map;
-    }();
-    std::vector<std::string> ids;
-    ids.reserve(orca_filament_ids.size());
-    for (const std::string &id : orca_filament_ids) {
-        const auto it = to_bambu.find(id);
-        ids.emplace_back(it == to_bambu.end() ? id : it->second);
-    }
-    return ids;
-}
-
 static int nozzle_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
                                            int filament_id, int extruder_id, int layer_id = -1)
 {
@@ -525,10 +495,17 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             coordf_t current_z        = gcodegen.layer() ? gcodegen.layer()->print_z : gcodegen.writer().get_position().z();
             const auto& tool_ordering = gcodegen.m_print->tool_ordering();
             const auto& cfg           = gcodegen.config();
-            const int heater          = imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(extruder_id));
+            // Filaments that one toolhead changes between share its heater.
+            const bool              per_toolhead = gcodegen.m_print->flushes_per_toolhead();
+            const std::vector<int> &filament_map = cfg.filament_map.values;
+            auto heater_of = [&](unsigned int filament_id) {
+                return per_toolhead && filament_id < filament_map.size() ? filament_map[filament_id] - 1 :
+                                                                           imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(filament_id));
+            };
+            const int heater          = heater_of(extruder_id);
             is_last_use               = tool_ordering.is_last_extrusion_layer(current_z, extruder_id);
             for (unsigned int f : tool_ordering.all_extruders())
-                if (is_last_use && imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(f)) == heater)
+                if (is_last_use && heater_of(f) == heater)
                     is_last_use = tool_ordering.is_last_extrusion_layer(current_z, f);
         }
 
@@ -604,11 +581,6 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // All of the retraction is to be done before the wipe
         if (retraction_length_remaining <= EPSILON) 
             return { retraction_length_before_wipe, 0., retraction_length_after_wipe };
-
-        // Rack printers follow Bambu Studio 2.9.2: 95 % of what is left is retracted along the wipe, however
-        // short the wipe path is, and the rest after it.
-        if (config.handle_hotend_as_extruder.value && !toolchange)
-            return { retraction_length_before_wipe, retraction_length_remaining * 0.95, retraction_length_after_wipe };
         
         // Calculate wipe speed
         // Orca: resolve the travel_speed slot via the Print-side per-layer resolver; the writer's
@@ -761,7 +733,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 }
 
                 // add tag for processor
-                gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start) + "\n";
+                gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, gcodegen.writer().is_bbl_printers()) + "\n";
                 //BBS: don't need to enable cooling makers when this is the last wipe. Because no more cooling layer will clean this "_WIPE"
                 //Softfever:
                 std::string cooling_mark = "";
@@ -770,16 +742,6 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
                 // Orca: set speed once because wipe_speed is constant for all segments.
                 gcode += gcodegen.writer().set_speed(_wipe_speed * 60, "", cooling_mark);
-                // Rack printers follow Bambu Studio 2.9.2: the wipe is an extrusion move at the acceleration the
-                // last extrusion left behind (the default one, or the first layer's), not at the travel acceleration.
-                if (gcodegen.config().handle_hotend_as_extruder.value && !toolchange) {
-                    const size_t nozzle       = gcodegen.get_nozzle_config_index(gcodegen.writer().filament()->id());
-                    const double default_acc  = gcodegen.config().default_acceleration.get_at(nozzle);
-                    const double first_acc    = gcodegen.config().initial_layer_acceleration.get_at(nozzle);
-                    if (default_acc > 0)
-                        gcode += gcodegen.writer().set_print_acceleration((unsigned int) floor(
-                            (gcodegen.on_first_layer() && first_acc > 0 ? first_acc : default_acc) + 0.5));
-                }
                 for (const Line& line : wipe_path.lines()) {
                     double segment_length = line.length();
                     double dE = length * (segment_length / wipe_dist);
@@ -790,7 +752,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                     );
                 }
                 // add tag for processor
-                gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End) + "\n";
+                gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, gcodegen.writer().is_bbl_printers()) + "\n";
                 gcodegen.set_last_pos(wipe_path.points.back());
             }
 
@@ -1138,14 +1100,6 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         return ";_FAN_MOVER_SKIP_START\n" + gcode + ";_FAN_MOVER_SKIP_END\n";
     }
 
-    static std::string mark_rack_filament_change(const FullPrintConfig &config, std::string gcode)
-    {
-        if (config.enable_pre_heating && config.handle_hotend_as_extruder)
-            return ";" + GCodeProcessor::Filament_Change_GCode_Start_Tag + "\n" +
-                gcode + ";" + GCodeProcessor::Filament_Change_GCode_End_Tag + "\n";
-        return gcode;
-    }
-
     std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::ToolChangeResult& tcr, int new_filament_id, double z) const
     {
         if (new_filament_id != -1 && new_filament_id != tcr.new_tool)
@@ -1159,7 +1113,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // Logical nozzle grouping for this print (null on paths that don't populate it).
         auto group_result = gcodegen.m_print->get_layered_nozzle_group_result();
 
-        bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() && (gcodegen.config().nozzle_diameter.size() > 1);
+        // nozzle_diameter has one entry per toolhead. A hotend rack changes nozzles on one toolhead, so it counts too.
+        bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() &&
+                                (gcodegen.config().nozzle_diameter.size() > 1 || gcodegen.config().handle_hotend_as_extruder.value);
 
         std::string gcode;
 
@@ -1258,8 +1214,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         const LiftType auto_lift_type = lift_type_in_place(
             ZHopType(gcodegen.config().z_hop_types.get_at(gcodegen.get_filament_config_index((int)gcodegen.writer().filament()->id()))));
 
-        // BBS: should be placed before toolchange parsing
-        std::string toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && !is_nozzle_change, false, auto_lift_type, true);
+        // BBS: should be placed before toolchange parsing. A nozzle change rams and retracts on its own, so the
+        // model retract stays short, unless the change only cools (idle travel) or switches the heater off: then
+        // the filament stays retracted through it.
+        const bool nc_cools_only = tcr.nozzle_change_result.zero_flush_idle_cooling || tcr.nozzle_change_result.heater_off_only;
+        std::string toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && (!is_nozzle_change || nc_cools_only), false, auto_lift_type, true);
         check_add_eol(toolchange_retract_str);
 
         //BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
@@ -1276,6 +1235,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // add nozzle change gcode into change filament gcode
         std::string nozzle_change_gcode_trans;
         if (is_nozzle_change) {
+            // Idle travel cooling and heater-off changes run with the part fan at full speed.
+            if (nc_cools_only)
+                nozzle_change_gcode_trans += "M106 S255\n";
+            // A heater-off change has no moves of its own.
+            if (!tcr.nozzle_change_result.heater_off_only) {
             // move to start_pos before nozzle change
             // Orca: travel_to() lifts to the object layer height to clear the print. That lift is
             // needed when arriving from the model, but is a wasted full-height Z bounce when the
@@ -1294,13 +1258,19 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 check_add_eol(nc_z_descend);
                 nozzle_change_gcode_trans += nc_z_descend;
             }
-            nozzle_change_gcode_trans += gcodegen.unretract();
+            // Idle travel cooling extrudes nothing, so the filament stays retracted.
+            if (!tcr.nozzle_change_result.zero_flush_idle_cooling)
+                nozzle_change_gcode_trans += gcodegen.unretract();
+            }
             nozzle_change_gcode_trans += transform_gcode(tcr.nozzle_change_result.gcode, tcr.nozzle_change_result.start_pos, wipe_tower_offset, wipe_tower_rotation);
+            if (!tcr.nozzle_change_result.heater_off_only) {
             gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.end_pos) + plate_origin_2d));
             gcodegen.m_wipe.reset_path();
             for (const Vec2f& wipe_pt : tcr.nozzle_change_result.wipe_path)
                 gcodegen.m_wipe.path.points.emplace_back(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(wipe_pt) + plate_origin_2d));
-            nozzle_change_gcode_trans += gcodegen.retract(tcr.is_tool_change, false, auto_lift_type, true);
+            if (!tcr.nozzle_change_result.zero_flush_idle_cooling)
+                nozzle_change_gcode_trans += gcodegen.retract(tcr.is_tool_change, false, auto_lift_type, true);
+            }
             end_filament_gcode_str = nozzle_change_gcode_trans + end_filament_gcode_str;
         }
 
@@ -1309,8 +1279,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // Lift to the layer Z so the toolchange can't hit taller printed parts. Only a custom macro or
         // a switch to another physical extruder (whose firmware Tn may dock) can travel. The
         // compacted_below_object descent below brings Z back down once over the tower.
-        const bool tool_may_travel = !change_filament_gcode.empty()
-            || (gcodegen.writer().filament() != nullptr && gcodegen.writer().filament()->extruder_id() != unsigned(new_extruder_id));
+        const bool extruder_changes = gcodegen.writer().filament() != nullptr
+            && gcodegen.writer().filament()->extruder_id() != unsigned(new_extruder_id);
+        const bool tool_may_travel  = !change_filament_gcode.empty() || extruder_changes;
         std::string restore_layer_z_str;
         if (compacted_below_object && tool_may_travel && gcodegen.writer().get_position().z() < current_z - EPSILON) {
             restore_layer_z_str += gcodegen.writer().travel_to_z(current_z, "Restore layer Z before toolchange");
@@ -1519,8 +1490,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             check_add_eol(toolchange_gcode_str);
             // Type1 wipe tower path (every BBL printer): bracket the same way set_extruder() does,
             // so FanMover doesn't split a G1 inside this custom gcode either.
-            toolchange_gcode_str = wrap_custom_gcode_for_fan_mover(gcodegen.config(),
-                mark_rack_filament_change(gcodegen.config(), std::move(toolchange_gcode_str)));
+            toolchange_gcode_str = wrap_custom_gcode_for_fan_mover(gcodegen.config(), toolchange_gcode_str);
 
             //BBS
             {
@@ -1563,9 +1533,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (position_before_toolchange)
             gcodegen.synchronize_toolchange_position(*position_before_toolchange, toolchange_gcode_str);
 
-        // A joined layer descends to the tower layer below it. With no macro and no nozzle change
-        // nothing has moved the head off the part yet, so travel over the tower before that descent.
-        if (joined_below_layer && !need_travel_after_change_filament_gcode && !is_nozzle_change) {
+        // With no change G-code, the head is still over the part, or wherever the firmware's Tn left a
+        // new extruder, so travel to the tower before the first wipe line. A joined layer needs the
+        // travel even after the tower printed its wall first, to be over the start before it descends.
+        if (!tcr.priming && !need_travel_after_change_filament_gcode &&
+            (extruder_changes || (!is_nozzle_change && (!tcr.is_finish_first || joined_below_layer)))) {
             std::string start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, tool_change_start_pos + plate_origin_2d), erMixed, "Move to start pos");
             check_add_eol(start_pos_str);
             wipe_next_start_point_str = start_pos_str;
@@ -1632,8 +1604,16 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             extra_unretract = gcodegen.m_config.filament_tower_interface_pre_extrusion_length.get_at(tcr.new_tool);
         else if (is_petg_pre_extrusion)
             extra_unretract = 2.f;
-        std::string toolchange_unretract_str = (extra_unretract > 0.f) ? gcodegen.unretract(extra_unretract) : gcodegen.unretract();
-        check_add_eol(toolchange_unretract_str);
+        // With the prime tower's diagonal side scrape the E deretract has to wait until after the scrape, while
+        // the Z unlift still comes first, so the scrape starts at the layer Z with the filament retracted.
+        std::string toolchange_unretract_str, side_scrape_unlift_str, side_scrape_deretract_str;
+        if (tcr.side_scrape) {
+            side_scrape_unlift_str    = gcodegen.writer().unlift();
+            side_scrape_deretract_str = gcodegen.unretract(extra_unretract, /*include_unlift=*/false);
+        } else {
+            toolchange_unretract_str = (extra_unretract > 0.f) ? gcodegen.unretract(extra_unretract) : gcodegen.unretract();
+            check_add_eol(toolchange_unretract_str);
+        }
 
         gcodegen.placeholder_parser().set("current_extruder", new_filament_id);
         gcodegen.placeholder_parser().set("current_filament_id", new_filament_id);
@@ -1672,7 +1652,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             check_add_eol(start_filament_gcode_str);
         }
 
-        start_filament_gcode_str = start_filament_gcode_str + wipe_next_start_point_str + toolchange_unretract_str;
+        // With the side scrape, filament_start only carries the Z unlift; the E deretract comes through the
+        // [wipe_tower_deretract_gcode] placeholder after the scrape.
+        start_filament_gcode_str = start_filament_gcode_str + wipe_next_start_point_str +
+                                   (tcr.side_scrape ? side_scrape_unlift_str : toolchange_unretract_str);
 
         // Orca: the custom change_filament_gcode lifts to the object layer height and the unretract
         // de-hops back to it, so every tower extrusion emitted after it (purge moves, and the wall
@@ -1689,6 +1672,23 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         config.set_key_value("restore_layer_z_before_toolchange", new ConfigOptionString(restore_layer_z_str));
         config.set_key_value("change_filament_gcode", new ConfigOptionString(toolchange_gcode_str));
         config.set_key_value("filament_start_gcode", new ConfigOptionString(start_filament_gcode_str));
+        config.set_key_value("wipe_tower_deretract_gcode", new ConfigOptionString(tcr.side_scrape ? side_scrape_deretract_str : std::string()));
+        // The two side scrape Z placeholders. The tower computed the scrape against the Z it planned this layer
+        // at, which wipe_tower_no_sparse_layers replaces by a compacted, lower Z.
+        double scrape_z_top = tcr.print_z;
+        double scrape_z_low = tcr.side_scrape_z_low;
+        if (tcr.side_scrape) {
+            if (m_sparse_layers_skipped && m_layer_idx >= 0 && size_t(m_layer_idx) < m_compacted_tower_z.size()) {
+                // Compacted tower: descend the requested depth below the printed tower top, but stay above the
+                // brim chamfer flare at the tower base.
+                scrape_z_top = m_compacted_tower_z[m_layer_idx];
+                scrape_z_low = std::max(scrape_z_top - double(tcr.side_scrape_depth),
+                                        compacted_tower_base_z() + double(tcr.side_scrape_min_height_above_base));
+            }
+            scrape_z_low = std::min(scrape_z_low, scrape_z_top);
+        }
+        config.set_key_value("wipe_tower_scrape_z_top", new ConfigOptionString(float_to_string_decimal_point(scrape_z_top, 3)));
+        config.set_key_value("wipe_tower_scrape_z_low", new ConfigOptionString(float_to_string_decimal_point(scrape_z_low, 3)));
         std::string tcr_gcode, tcr_escaped_gcode = gcodegen.placeholder_parser_process("tcr_rotated_gcode", tcr_rotated_gcode, new_filament_id, &config);
         unescape_string_cstyle(tcr_escaped_gcode, tcr_gcode);
         gcode += tcr_gcode;
@@ -1723,6 +1723,16 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (position_before_toolchange)
             gcodegen.synchronize_toolchange_position(*position_before_toolchange, gcode);
         return gcode;
+    }
+
+    double WipeTowerIntegration::compacted_tower_base_z() const
+    {
+        // compute_compacted_wipe_tower_z() holds the tower's base z (z_offset) until the first layer that really
+        // prints a tower, so the first larger entry is that layer's print z.
+        for (float z : m_compacted_tower_z)
+            if (z > m_compacted_tower_base_z + float(EPSILON))
+                return z;
+        return m_compacted_tower_base_z;
     }
 
     std::string WipeTowerIntegration::append_tcr2(GCode                             &gcodegen,
@@ -1771,6 +1781,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         const bool is_ramming       = (gcodegen.config().single_extruder_multi_material) ||
                                 (!gcodegen.config().single_extruder_multi_material &&
                                  gcodegen.config().filament_multitool_ramming.get_at(gcodegen.get_filament_config_index(tcr.initial_tool)));
+        // Stay retracted for a tool change whose outgoing tool extrudes nothing on the tower before the change retracts it again.
+        const bool unretract_on_arrival = tcr.unretract_on_arrival || tcr.priming || new_extruder_id < 0 || !needs_toolchange;
         // Orca: user-facing override (Printer Settings > Wipe tower > "Tool change on wipe tower").
         // Forces the toolhead to travel over the wipe tower before issuing Tx even on multi-toolhead
         // printers without ramming, where Orca would otherwise emit Tx in place (potentially over the part).
@@ -1803,7 +1815,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             if (!tcr.priming && gcodegen.last_pos_defined())
                 gcode += travel_to_tower_gap(gcodegen, gcodegen.last_pos(), start_wipe_pos);
             gcode += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
-            gcode += gcodegen.unretract();
+            gcode += unretract_on_arrival ? gcodegen.unretract() : gcodegen.writer().unlift();
         } else {
             // When this is multiextruder printer without any ramming, we can just change
             // the tool without travelling to the tower. The tower entry travel then lives
@@ -1814,8 +1826,22 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (will_go_down) {
             gcode += gcodegen.writer().retract();
             gcode += gcodegen.writer().travel_to_z(z, "Travel down to the last wipe tower layer.");
-            gcode += gcodegen.writer().unretract();
+            if (unretract_on_arrival)
+                gcode += gcodegen.writer().unretract();
         }
+
+        // Orca: retract and lift for the tower's travel between its tool change and the layer finish like for
+        // any travel, with the filament that crosses and at the tower Z, but without a wipe: the wipe path is on
+        // the object. A change without ramming that follows retracts that filament further, so it stays retracted.
+        std::string crossing_retraction;
+        std::string crossing_deretraction;
+        const auto retract_for_crossing = [&gcodegen, &crossing_retraction, &crossing_deretraction](bool deretract) {
+            gcodegen.m_wipe.reset_path();
+            crossing_retraction   = gcodegen.retract(false, false, LiftType::NormalLift, true);
+            crossing_deretraction = deretract ? gcodegen.unretract() : gcodegen.writer().unlift();
+        };
+        if (tcr.crossing_needs_retraction && tcr.is_finish_first)
+            retract_for_crossing(is_ramming || !needs_toolchange);
 
         std::string toolchange_gcode_str;
         std::string deretraction_str;
@@ -1880,6 +1906,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 deretraction_str += gcodegen.unretract();
             }
         }
+        if (tcr.crossing_needs_retraction && !tcr.is_finish_first)
+            retract_for_crossing(true);
 
         if (toolchange_temp_override > 0) {
             // new_extruder_id is the incoming filament id; resolve its per-variant config column.
@@ -2003,6 +2031,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         config.set_key_value("change_filament_gcode", new ConfigOptionString(toolchange_gcode_str));
         config.set_key_value("deretraction_from_wipe_tower_generator", new ConfigOptionString(deretraction_str));
         config.set_key_value("restore_layer_z_before_toolchange", new ConfigOptionString(restore_layer_z_str));
+        config.set_key_value("wipe_tower_crossing_retraction", new ConfigOptionString(crossing_retraction));
+        config.set_key_value("wipe_tower_crossing_deretraction", new ConfigOptionString(crossing_deretraction));
         config.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
         config.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
         config.set_key_value("toolchange_z", new ConfigOptionFloat(z));
@@ -2130,11 +2160,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
     std::string WipeTowerIntegration::prime(GCode &gcodegen)
     {
         std::string gcode;
-        if (gcodegen.wipe_tower_type() == WipeTowerType::Type2) {
-            for (const WipeTower::ToolChangeResult &tcr : m_priming) {
-                if (!tcr.extrusions.empty())
-                    gcode += append_tcr2(gcodegen, tcr, tcr.new_tool);
-            }
+        for (const WipeTower::ToolChangeResult &tcr : m_priming) {
+            if (!tcr.extrusions.empty())
+                gcode += append_tcr2(gcodegen, tcr, tcr.new_tool);
         }
         return gcode;
     }
@@ -2172,6 +2200,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 }
             }
         } else {
+            // A layer the tower dropped (see is_empty_wipe_tower_gcode()) has nothing to emit.
+            if (m_tool_changes[m_layer_idx].empty())
+                return gcode;
             // Calculate where the wipe tower layer will be printed. -1 means that print z will not change,
             // resulting in a wipe tower with sparse layers.
             double wipe_tower_z  = -1;
@@ -2206,6 +2237,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         assert(m_layer_idx >= 0);
         if (m_layer_idx >= (int) m_tool_changes.size())
             return true;
+        // Mixed nozzle sizes: the tower drops layers whose filler nozzle cannot lay down the base layer height
+        // (WipeTower::plan_tower_ladder()). Such a layer carries no result, and its tool changes go without it.
+        if (m_tool_changes[m_layer_idx].empty())
+            return true;
 
         bool   ignore_sparse = wipe_tower_layer_is_combined_away(m_tool_changes[m_layer_idx]);
         if (m_sparse_layers_skipped)
@@ -2231,7 +2266,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
     std::string WipeTowerIntegration::finalize(GCode &gcodegen)
     {
         std::string gcode;
-        if (gcodegen.wipe_tower_type() == WipeTowerType::Type2 && !m_final_purge.gcode.empty()) {
+        if (gcodegen.purge_tower().has_final_purge() && !m_final_purge.gcode.empty()) {
             if (std::abs(gcodegen.writer().get_position().z() - m_final_purge.print_z) > EPSILON)
                 gcode += gcodegen.change_layer(m_final_purge.print_z);
             gcode += append_tcr2(gcodegen, m_final_purge, -1);
@@ -2751,6 +2786,8 @@ WipeTowerType GCode::wipe_tower_type()
     return WipeTowerType::Type2;
 }
 
+const PurgeTower &GCode::purge_tower() { return Slic3r::purge_tower(wipe_tower_type()); }
+
 // Numbers the object instances and the connected bodies of the instances of several, for the processor to find those an
 // extrusion lies in.
 static void set_mass_locator(GCodeProcessor &processor, const Print &print)
@@ -2931,7 +2968,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
 
     BOOST_LOG_TRIVIAL(info) << boost::format("Will export G-code to %1% soon")%path;
 
-    GCodeProcessor::s_IsBBLPrinter = print->is_BBL_printer();
+    m_processor.set_machine(print->machine());
     m_writer.set_is_bbl_machine(print->is_BBL_printer());
     print->set_started(psGCodeExport);
 
@@ -3196,8 +3233,9 @@ namespace DoExport {
                                      const std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase>& nozzle_group_result = nullptr)
     {
         processor.reset();
-        // The streaming replay uses the grouping for slot resolution and for independently fed
-        // rack hotends. The result-field handover still happens at the end of do_export.
+        // Slot-resolution context for the streaming replay (reset() just cleared it). This is NOT
+        // the post-stream result-field handover at the end of do_export, which gates the richer
+        // change-time model and must stay after the stream.
         processor.initialize_from_context(nozzle_group_result);
         processor.initialize_result_moves();
         processor.apply_config(config);
@@ -3490,7 +3528,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     set_mass_locator(m_processor, print);
     const bool is_bbl_printers = print.is_BBL_printer();
     const bool skip_config_block = print.config().gcode_skip_config_block;
-    const WipeTowerType wipe_tower_type = print.wipe_tower_type();
+    const PurgeTower &tower = print.purge_tower();
     m_calib_config.clear();
     // Orca: Calibration overrides are reapplied after object/region settings in _extrude().
     // Keep inward wiping from masking retraction and pressure advance artifacts.
@@ -3511,6 +3549,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_last_layer_z = 0.f;
     m_max_layer_z  = 0.f;
     m_last_width = 0.f;
+    m_last_overhang_percentage = 0.f;
+    // Orca: Each export must establish its own reference-plane spacing, including zero on the first layer.
+    m_last_overhang_z_distance = -1.0f;
     m_last_layer_accumulated_mass = 0.0;
     m_is_role_based_fan_on.fill(false);
     m_role_based_fan_marker_layer.fill(-1);
@@ -3623,7 +3664,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         m_spiral_vase = make_unique<SpiralVase>(print.config());
 
     if (print.config().max_volumetric_extrusion_rate_slope.value > 0){
-    		m_pressure_equalizer = make_unique<PressureEqualizer>(print.config());
+        m_pressure_equalizer = make_unique<PressureEqualizer>(print.config(), print.config().gcode_overhangs.value, m_writer.is_bbl_printers());
     		m_enable_extrusion_role_markers = (bool)m_pressure_equalizer;
     } else
 	    m_enable_extrusion_role_markers = false;
@@ -3722,7 +3763,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             throw Slic3r::SlicingError(_(L("No object can be printed. It may be too small.")));
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
         // Orca: support all extruder priming
-        initial_extruder_id = (wipe_tower_type == WipeTowerType::Type2 && has_wipe_tower && !print.config().single_extruder_multi_material_priming) ?
+        initial_extruder_id = (tower.primes_every_extruder() && has_wipe_tower && !tower.primes_at_print_start(print.config())) ?
             // The priming towers will be skipped.
             tool_ordering.all_extruders().back() :
             // Don't skip the priming towers.
@@ -3846,6 +3887,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("initial_filament_id", (int) initial_extruder_id);
     this->placeholder_parser().set("initial_no_support_filament_id", (int) initial_non_support_extruder_id);
     this->placeholder_parser().set("initial_nozzle_id", first_nozzle_id_for_gcode_placeholder(group_result, (int) initial_extruder_id, extruder_id));
+    // Rack nozzle the first non-support filament starts on (H3C start G-code reads its diameter).
+    this->placeholder_parser().set("initial_no_support_nozzle_id",
+        first_nozzle_id_for_gcode_placeholder(group_result, (int) initial_non_support_extruder_id,
+                                              (int) get_extruder_id(initial_non_support_extruder_id)));
     this->placeholder_parser().set("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
     this->placeholder_parser().set("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
     //Orca: set the key for compatibilty, scalar values for the initial extruder (variant-aware)
@@ -3865,10 +3910,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("retraction_distances_when_ec", new ConfigOptionFloatsNullable(m_config.retraction_distances_when_ec));
     this->placeholder_parser().set("long_retractions_when_ec",new ConfigOptionBoolsNullable(m_config.long_retractions_when_ec));
 
-    // Bambu's catalog ids of the filaments, for G-code the printer firmware reads ("filament_ids" holds Orca's).
-    if (is_bbl_printers)
-        if (const auto *filament_ids = print.full_print_config().option<ConfigOptionStrings>("filament_ids"))
-            this->placeholder_parser().set("bambu_filament_ids", new ConfigOptionStrings(bambu_catalog_filament_ids(filament_ids->values)));
+    // Bambu's catalog ids of the filaments ("filament_ids" holds Orca's), for G-code the printer firmware reads,
+    // such as "M1002 set_next_filament_id". Only read where a profile's G-code names it.
+    if (const auto *filament_ids = print.full_print_config().option<ConfigOptionStrings>("filament_ids")) {
+        std::vector<std::string> bambu_ids;
+        bambu_ids.reserve(filament_ids->values.size());
+        for (const std::string &id : filament_ids->values)
+            bambu_ids.emplace_back(bambu_filament_id(id));
+        this->placeholder_parser().set("bambu_filament_ids", new ConfigOptionStrings(std::move(bambu_ids)));
+    }
 
     this->placeholder_parser().set("max_additional_fan", max_additional_fan);
     this->placeholder_parser().set("first_x_layer_fan_speed", new ConfigOptionFloats(m_config.first_x_layer_fan_speed));
@@ -3907,7 +3957,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("wipe_tower_center_pos_x", new ConfigOptionFloat(wipe_tower_wait_pos.x()));
     this->placeholder_parser().set("wipe_tower_center_pos_y", new ConfigOptionFloat(wipe_tower_wait_pos.y()));
     this->placeholder_parser().set("wipe_tower_center_pos_valid", new ConfigOptionBool(wipe_tower_wait_pos_valid));
-    this->placeholder_parser().set("has_single_extruder_multi_material_priming", wipe_tower_type == WipeTowerType::Type2 && has_wipe_tower && print.config().single_extruder_multi_material_priming);
+    this->placeholder_parser().set("has_single_extruder_multi_material_priming", tower.primes_at_print_start(print.config()) && has_wipe_tower);
     this->placeholder_parser().set("total_toolchanges", DoExport::resolve_total_toolchanges(print.wipe_tower_data(), print.tool_ordering()));
     this->placeholder_parser().set("num_extruders", int(print.config().nozzle_diameter.values.size()));
     this->placeholder_parser().set("retract_length", new ConfigOptionFloats(print.config().retraction_length));
@@ -4014,6 +4064,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         this->placeholder_parser().set("first_layer_print_min", new ConfigOptionFloats({bbox.min.x(), bbox.min.y()}));
         this->placeholder_parser().set("first_layer_print_max", new ConfigOptionFloats({bbox.max.x(), bbox.max.y()}));
         this->placeholder_parser().set("first_layer_print_size", new ConfigOptionFloats({ bbox.size().x(), bbox.size().y() }));
+        if (bbox.defined)
+            m_processor.result().first_layer_print_bbox = bbox;
 
         {  
             // use first layer convex_hull union with each object's bbox to check whether in head detect zone
@@ -4194,22 +4246,22 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         this->placeholder_parser().set("hold_chamber_temp_for_flat_print", new ConfigOptionBool(hold_chamber_temp_for_flat_print));
     }
 
-    this->placeholder_parser().set_deferred("print_time_total_sec", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Total_Sec_Placeholder));
-    this->placeholder_parser().set_deferred("print_time_day", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Day_Placeholder));
-    this->placeholder_parser().set_deferred("print_time_hour", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Hour_Placeholder));
-    this->placeholder_parser().set_deferred("print_time_minute", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Minute_Placeholder));
-    this->placeholder_parser().set_deferred("print_time_sec", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Sec_Placeholder));
-    this->placeholder_parser().set_deferred("used_filament_length", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_Length_Placeholder));
+    this->placeholder_parser().set_deferred("print_time_total_sec", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Total_Sec_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("print_time_day", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Day_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("print_time_hour", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Hour_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("print_time_minute", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Minute_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("print_time_sec", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Print_Time_Sec_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("used_filament_length", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_Length_Placeholder, m_writer.is_bbl_printers()));
     // The final print statistics are known only after the whole G-code is generated, so they are filled in during post-processing too.
     // The running extruded_* totals are left alone; profiles use them as numbers.
-    this->placeholder_parser().set_deferred("used_filament", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_Length_Placeholder));
-    this->placeholder_parser().set_deferred("print_time", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Normal_Print_Time_Placeholder));
-    this->placeholder_parser().set_deferred("normal_print_time", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Normal_Print_Time_Placeholder));
-    this->placeholder_parser().set_deferred("silent_print_time", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Silent_Print_Time_Placeholder));
-    this->placeholder_parser().set_deferred("total_weight", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Weight_Placeholder));
-    this->placeholder_parser().set_deferred("total_cost", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Cost_Placeholder));
-    this->placeholder_parser().set_deferred("total_wipe_tower_cost", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Wipe_Tower_Cost_Placeholder));
-    this->placeholder_parser().set_deferred("total_wipe_tower_filament", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Wipe_Tower_Filament_Placeholder));
+    this->placeholder_parser().set_deferred("used_filament", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Used_Filament_Length_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("print_time", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Normal_Print_Time_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("normal_print_time", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Normal_Print_Time_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("silent_print_time", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Silent_Print_Time_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("total_weight", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Weight_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("total_cost", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Cost_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("total_wipe_tower_cost", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Wipe_Tower_Cost_Placeholder, m_writer.is_bbl_printers()));
+    this->placeholder_parser().set_deferred("total_wipe_tower_filament", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Wipe_Tower_Filament_Placeholder, m_writer.is_bbl_printers()));
 
     // Sync variant-mapped params into placeholder_parser before processing start gcode
     update_placeholder_parser_with_variant_params();
@@ -4327,9 +4379,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         // Write information on the generator.
         file.write_format("; generated by %s on %s\n", Slic3r::header_slic3r_generated().c_str(), Slic3r::Utils::local_timestamp().c_str());
         if (is_bbl_printers)
-            file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Estimated_Printing_Time_Placeholder).c_str());
+            file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Estimated_Printing_Time_Placeholder, m_writer.is_bbl_printers()).c_str());
         //BBS: total layer number
-        file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Layer_Number_Placeholder).c_str());
+        file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Layer_Number_Placeholder, m_writer.is_bbl_printers()).c_str());
         //Orca: extra check for bbl printer
         if (is_bbl_printers) {
             if (print.calib_params().mode == CalibMode::Calib_None) { // Don't support skipping in cali mode
@@ -4452,7 +4504,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         file.write(set_object_info(&print));
 
     // adds tags for time estimators
-    file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::First_Line_M73_Placeholder).c_str());
+    file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::First_Line_M73_Placeholder, m_writer.is_bbl_printers()).c_str());
 
     // Emit machine envelope limits for the Marlin firmware.
     this->print_machine_envelope(file, print);
@@ -4473,7 +4525,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     }
 
     // adds tag for processor
-    file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(), ExtrusionEntity::role_to_string(erCustom).c_str());
+    file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, m_writer.is_bbl_printers()).c_str(), ExtrusionEntity::role_to_string(erCustom).c_str());
 
     // Orca: set chamber temperature at the beginning of gcode file
     if (activate_chamber_temp_control && max_chamber_temp > 0){
@@ -4505,6 +4557,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     if (is_bbl_printers) {
         m_writer.init_extruder(initial_non_support_extruder_id);
+        // The start G-code loads this filament into its hotend, so a later change back to that hotend flushes from it.
+        this->record_rack_nozzle_filament((int) initial_non_support_extruder_id);
         // add the missing filament start gcode in machine start gcode
         {
             DynamicConfig config;
@@ -4603,7 +4657,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     }
 
     // Orca: support extruder priming
-    if (wipe_tower_type != WipeTowerType::Type2 || ! (has_wipe_tower && print.config().single_extruder_multi_material_priming))
+    if (! (has_wipe_tower && tower.primes_at_print_start(print.config())))
     {
         // Set initial extruder only after custom start G-code.
         // Ugly hack: Do not set the initial extruder if the extruder is primed using the MMU priming towers at the edge of the print bed.
@@ -4685,7 +4739,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // SoftFever: calib
     if (print.calib_params().mode == CalibMode::Calib_PA_Line) {
         std::string gcode;
-        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
+        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change, m_writer.is_bbl_printers()) + "\n";
         if ((NOZZLE_CONFIG(outer_wall_acceleration) > 0 && NOZZLE_CONFIG(outer_wall_acceleration) > 0)) {
             gcode += m_writer.set_print_acceleration((unsigned int)floor(NOZZLE_CONFIG(outer_wall_acceleration) + 0.5));
         }
@@ -4850,7 +4904,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 //BBS
                 file.write(m_writer.travel_to_z(initial_layer_print_height + m_config.z_offset.value, "Move to the first layer height"));
 
-                if (wipe_tower_type == WipeTowerType::Type2 && print.config().single_extruder_multi_material_priming) {
+                if (tower.primes_at_print_start(print.config())) {
                     file.write(m_wipe_tower->prime(*this));
                     // Verify, whether the print overaps the priming extrusions.
                     BoundingBoxf bbox_print(get_print_extrusions_extents(print));
@@ -4937,7 +4991,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     }
 
     // adds tag for processor
-    file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(), ExtrusionEntity::role_to_string(erCustom).c_str());
+    file.write_format(";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, m_writer.is_bbl_printers()).c_str(), ExtrusionEntity::role_to_string(erCustom).c_str());
 
     // Mark the start of the machine end g-code so the usage-block builder closes its open blocks here and
     // ignores filament changes inside the end g-code. Same enable_pre_heating gate as the start marker →
@@ -5000,7 +5054,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     }
 
     // adds tags for time estimators
-    file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Last_Line_M73_Placeholder).c_str());
+    file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Last_Line_M73_Placeholder, m_writer.is_bbl_printers()).c_str());
     file.write_format("; EXECUTABLE_BLOCK_END\n\n");
 
     print.throw_if_canceled();
@@ -5051,7 +5105,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         file.write_format(
             ";%s\n",
             GCodeProcessor::reserved_tag(
-                GCodeProcessor::ETags::Estimated_Printing_Time_Placeholder)
+                GCodeProcessor::ETags::Estimated_Printing_Time_Placeholder, m_writer.is_bbl_printers())
             .c_str());
       file.write("\n");
     }
@@ -5209,24 +5263,149 @@ static bool prepares_overhang_estimator(const Layer &layer, bool overhang_fan)
     });
 }
 
-std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vector<GCode::LayerToPrint> &layers, bool overhang_fan)
+// Orca: The line the nozzle follows along `path`. The chords kept for wiping can lie well inside the printed arc, so
+// follow the arc, with an error below half a rounding unit of the percentage tag.
+static Polyline printed_centerline(const ExtrusionPath &path, bool allow_arcs)
+{
+    const Polyline3 &polyline = path.polyline;
+    if (!allow_arcs || path.z_contoured || polyline.fitting_result.empty())
+        return polyline.to_polyline();
+
+    Polyline centerline;
+    size_t next = 0;
+    for (const PathFittingData &segment : polyline.fitting_result) {
+        if (segment.path_type != EMovePathType::Arc_move_cw && segment.path_type != EMovePathType::Arc_move_ccw)
+            continue;
+        const ArcSegment &arc = segment.arc_data;
+        if (!arc.is_valid() || arc.length <= 0. || arc.radius <= 0. ||
+            segment.end_point_index >= polyline.points.size() || segment.start_point_index >= segment.end_point_index)
+            continue;
+        while (next <= segment.start_point_index)
+            centerline.points.push_back(polyline.points[next++].to_point());
+        const double sweep = std::min(arc.length / arc.radius, 2. * PI);
+        const size_t steps = Geometry::ArcWelder::arc_discretization_steps(
+            double(arc.radius), sweep, scale_(0.00025 * path.width));
+        const double step = (arc.direction == ArcDirection::Arc_Dir_CW ? -sweep : sweep) / steps;
+        for (size_t i = 1; i < steps; ++i) {
+            const double angle = arc.polar_start_theta + step * i;
+            centerline.points.emplace_back(arc.center.x() + arc.radius * std::cos(angle),
+                                           arc.center.y() + arc.radius * std::sin(angle));
+        }
+        next = segment.end_point_index;
+    }
+    while (next < polyline.points.size())
+        centerline.points.push_back(polyline.points[next++].to_point());
+    return centerline;
+}
+
+// Orca: Measure surfaces and external bridges against printed beads. Slice outlines include the empty space
+// inside sparse infill, so use the widths of the lower layer's extrusion paths. Offsetting and uniting a whole layer of
+// infill is slow: with `measured`, take only the parts of the beads that its surfaces and external bridges can reach.
+std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(
+    const Layer *layer, bool allow_arcs, const Layer *measured)
+{
+    Polylines measured_lines;
+    float measured_width = 0.f;
+    if (measured != nullptr) {
+        const auto add_measured = [&](const ExtrusionPath &path) {
+            if (!overhang_uses_printed_footprint(path.role()) || path.polyline.points.size() < 2)
+                return;
+            measured_width = std::max(measured_width, path.width);
+            measured_lines.push_back(printed_centerline(path, allow_arcs));
+            // A speed or fan change along a fitted path prints its chords.
+            if (!path.polyline.fitting_result.empty())
+                measured_lines.push_back(path.polyline.to_polyline());
+        };
+        for (const LayerRegion *region : measured->regions()) {
+            for_each_extrusion_path(region->perimeters, add_measured);
+            for_each_extrusion_path(region->fills, add_measured);
+        }
+    }
+    EdgeGrid::Grid measured_cells;
+    if (!measured_lines.empty())
+        measured_cells.create({}, measured_lines, scale_(1.));
+    const auto reached = [&](const Point &a, const Point &b, float width) {
+        bool found = false;
+        auto visitor = [&](coord_t row, coord_t col) {
+            const auto edges = measured_cells.cell_data_range(row, col);
+            found = edges.first != edges.second;
+            return !found;
+        };
+        if (measured_lines.empty())
+            return false;
+        // The square joins of a bead's outline stick out past half its width.
+        const double reach = scale_(0.5 * measured_width + width + EPSILON);
+        // Long lines in pieces: the box around a diagonal one would cover most of the layer.
+        const Vec2d  line   = (b - a).cast<double>();
+        const size_t pieces = 1 + size_t(line.norm() / scale_(5.));
+        for (size_t i = 0; i < pieces && !found; ++i) {
+            const Point from = a + (line * (double(i) / pieces)).cast<coord_t>();
+            const Point to   = a + (line * (double(i + 1) / pieces)).cast<coord_t>();
+            BoundingBox box(from.cwiseMin(to), from.cwiseMax(to));
+            box.offset(reach);
+            measured_cells.visit_cells_intersecting_box(box, visitor);
+        }
+        return found;
+    };
+
+    Polygons covered;
+    const auto add_path = [&](const ExtrusionPath &path) {
+        if (path.is_force_no_extrusion() || path.mm3_per_mm <= 0.0 || path.width <= EPSILON)
+            return;
+        Polyline  centerline = printed_centerline(path, allow_arcs);
+        Polylines runs;
+        if (measured == nullptr)
+            runs.push_back(std::move(centerline));
+        else {
+            bool in_run = false;
+            for (size_t i = 1; i < centerline.size(); ++i) {
+                const Point &a = centerline.points[i - 1];
+                const Point &b = centerline.points[i];
+                const bool   was_in_run = std::exchange(in_run, reached(a, b, path.width));
+                if (in_run && !was_in_run)
+                    runs.emplace_back(Points{a});
+                if (in_run)
+                    runs.back().points.push_back(b);
+            }
+        }
+        // A bead extends past its centerline endpoints. Butt caps leave artificial gaps at seams.
+        if (!runs.empty())
+            polygons_append(covered, offset(runs, float(scale_(path.width / 2)), DefaultLineJoinType,
+                                            DefaultLineMiterLimit, etOpenRound, scale_(0.00025 * path.width)));
+    };
+    if (layer != nullptr)
+        for (const LayerRegion *region : layer->regions()) {
+            for_each_extrusion_path(region->perimeters, add_path);
+            for_each_extrusion_path(region->fills, add_path);
+        }
+    return std::make_shared<const AABBTreeLines::LinesDistancer<Linef3>>(to_unscaled_linesf3(union_ex(covered)));
+}
+
+std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vector<GCode::LayerToPrint> &layers, bool overhang_fan,
+                                                                 bool metadata, bool allow_arcs)
 {
     std::vector<PrecomputedOverhangLayer> out;
-    for (const GCode::LayerToPrint &layer : layers)
-        if (layer.object_layer != nullptr && layer.object_layer->lower_layer != nullptr &&
-            prepares_overhang_estimator(*layer.object_layer, overhang_fan)) {
-            const LayerRegionPtrs &regions = layer.object_layer->regions();
-            const bool curled_lines = std::any_of(regions.begin(), regions.end(), [](const LayerRegion *region) {
-                return any_enabled(region->region().config().slowdown_for_curled_perimeters);
-            });
-            out.push_back(precompute_overhang_layer(layer.original_object, *layer.object_layer, curled_lines));
-        }
+    for (const GCode::LayerToPrint &layer : layers) {
+        if (layer.object_layer == nullptr || layer.object_layer->lower_layer == nullptr)
+            continue;
+        // Overhang metadata measures every layer with extrusions, the speed and fan estimate only the layers
+        // process_layer() prepares it for. Only those need its distances and curled edges.
+        const bool speed_data = prepares_overhang_estimator(*layer.object_layer, overhang_fan);
+        if (!speed_data && !(metadata && prepares_overhang_estimator(*layer.object_layer, true)))
+            continue;
+        const LayerRegionPtrs &regions = layer.object_layer->regions();
+        const bool curled_lines = std::any_of(regions.begin(), regions.end(), [](const LayerRegion *region) {
+            return any_enabled(region->region().config().slowdown_for_curled_perimeters);
+        });
+        out.push_back(precompute_overhang_layer(layer.original_object, *layer.object_layer, curled_lines, metadata, speed_data, allow_arcs));
+    }
     return out;
 }
 
 // Hands out the index of each layer to process_layers(), then computes the layers' overhang data in parallel.
 template<typename LayersAt>
-static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bool nop_layer, bool overhang_fan, LayersAt layers_at)
+static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bool nop_layer, bool overhang_fan,
+                                      bool metadata, bool allow_arcs, LayersAt layers_at)
 {
     return tbb::make_filter<void, PrecomputedLayer>(slic3r_tbb_filtermode::serial_in_order,
                [&next_index, layer_count, nop_layer](tbb::flow_control &fc) -> PrecomputedLayer {
@@ -5240,9 +5419,9 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                    return {};
                }) &
            tbb::make_filter<PrecomputedLayer, PrecomputedLayer>(slic3r_tbb_filtermode::parallel,
-               [layers_at, overhang_fan](PrecomputedLayer layer) -> PrecomputedLayer {
+               [layers_at, overhang_fan, metadata, allow_arcs](PrecomputedLayer layer) -> PrecomputedLayer {
                    if (layer.index != size_t(-1))
-                       layer.overhang_layers = precompute_overhang_layers(layers_at(layer.index), overhang_fan);
+                       layer.overhang_layers = precompute_overhang_layers(layers_at(layer.index), overhang_fan, metadata, allow_arcs);
                    return layer;
                });
 }
@@ -5266,7 +5445,7 @@ void GCode::process_layers(
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
-        overhang_fan_enabled(print.config(), m_enable_cooling_markers),
+        overhang_fan_enabled(print.config(), m_enable_cooling_markers), print.config().gcode_overhangs, !should_disable_arc_fitting(),
         [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print](PrecomputedLayer precomputed) -> LayerResult {
@@ -5371,7 +5550,7 @@ void GCode::process_layers(
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
-        overhang_fan_enabled(print.config(), m_enable_cooling_markers),
+        overhang_fan_enabled(print.config(), m_enable_cooling_markers), print.config().gcode_overhangs, !should_disable_arc_fitting(),
         [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
@@ -5861,7 +6040,7 @@ namespace ProcessLayer
                 if (gcode_type == CustomGCode::PausePrint) // Pause print
                 {
                     // add tag for processor
-                    gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Pause_Print) + "\n";
+                    gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Pause_Print, gcodegen.writer().is_bbl_printers()) + "\n";
                     //! FIXME_in_fw show message during print pause
                     //if (!pause_print_msg.empty())
                     //    gcode += "M117 " + pause_print_msg + "\n";
@@ -5869,7 +6048,7 @@ namespace ProcessLayer
                 }
                 else {
                     // add tag for processor
-                    gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Custom_Code) + "\n";
+                    gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Custom_Code, gcodegen.writer().is_bbl_printers()) + "\n";
                     if (gcode_type == CustomGCode::Template)    // Template Custom Gcode
                         gcode += gcodegen.placeholder_parser_process("template_custom_gcode", config.template_custom_gcode, current_extruder_id);
                     else                                        // custom Gcode
@@ -5988,6 +6167,11 @@ namespace Skirt {
 
 } // namespace Skirt
 
+static bool labels_objects_with_m486(GCodeFlavor flavor)
+{
+    return flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfRepRapFirmware;
+}
+
 // Orca: Klipper can't parse object names with spaces and other spetical characters
 std::string sanitize_instance_name(const std::string& name) {
     // Replace sequences of non-word characters with an underscore
@@ -6004,7 +6188,7 @@ std::string sanitize_instance_name(const std::string& name) {
     return result;
 }
 
-inline std::string get_instance_name(const PrintObject *object, size_t inst_id) {
+std::string get_instance_name(const PrintObject *object, size_t inst_id) {
     auto obj_name = sanitize_instance_name(object->model_object()->name);
     auto name = obj_name + "_id_" + std::to_string(object->get_id()) + "_copy_" + std::to_string(inst_id);
     return sanitize_instance_name(name);
@@ -6343,11 +6527,11 @@ LayerResult GCode::process_belt_brim_layer(
     // skip these layers entirely.
     {
         char buf[64];
-        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
+        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change, m_writer.is_bbl_printers()) + "\n";
         sprintf(buf, ";Z:%g\n", print_z);
         gcode += buf;
         const float band_height = float(height);
-        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), band_height);
+        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height, m_writer.is_bbl_printers()).c_str(), band_height);
         gcode += buf;
         m_last_layer_z = float(print_z);
         m_max_layer_z  = std::max(m_max_layer_z, m_last_layer_z);
@@ -6641,11 +6825,7 @@ std::string GCode::generate_timelapse_gcode(const Print &print, coordf_t print_z
     }
 
     if (!timelapse_gcode.empty()) {
-        // Rack printers, as Bambu Studio: the inline photo triggers the shutter where the head already is, so the
-        // tracked position stays valid. Clearing it would turn the next spiral lift into an XY travel followed by
-        // a lift and a descent at the target.
-        if (!(skip_pos_pick && m_config.handle_hotend_as_extruder.value))
-            m_writer.set_current_position_clear(false);
+        m_writer.set_current_position_clear(false);
 
         double temp_z_after_tool_change;
         if (GCodeProcessor::get_last_z_from_gcode(timelapse_gcode, temp_z_after_tool_change)) {
@@ -6845,14 +7025,14 @@ LayerResult GCode::process_layer(
     assert(is_decimal_separator_point()); // for the sprintfs
 
     // add tag for processor
-    gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
+    gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change, m_writer.is_bbl_printers()) + "\n";
     // export layer z
     char buf[80];
     sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", print_z);
     gcode += buf;
     // export layer height
     float height = first_layer ? static_cast<float>(print_z) : static_cast<float>(print_z) - m_last_layer_z;
-    sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), height);
+    sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height, m_writer.is_bbl_printers()).c_str(), height);
     gcode += buf;
     // update caches
     m_last_layer_z = static_cast<float>(print_z);
@@ -7166,9 +7346,22 @@ LayerResult GCode::process_layer(
     };
     
     const bool overhang_fan = overhang_fan_enabled(m_config, m_enable_cooling_markers);
-    for (const auto &layer_to_print : layers)
+    if (m_config.gcode_overhangs)
+        m_infill_overhang_estimator.forget_infill_footprints();
+    for (const auto &layer_to_print : layers) {
         if (layer_to_print.object_layer && prepares_overhang_estimator(*layer_to_print.object_layer, overhang_fan))
             m_extrusion_quality_estimator.prepare_for_new_layer(layer_to_print.original_object, layer_to_print.object_layer);
+        if (m_config.gcode_overhangs && layer_to_print.object_layer != nullptr) {
+            const PrecomputedOverhangLayer *precomputed =
+                m_extrusion_quality_estimator.precomputed_layer(layer_to_print.original_object, layer_to_print.object_layer);
+            m_wall_overhang_estimator.prepare_for_lower_layer(layer_to_print.original_object, layer_to_print.object_layer,
+                precomputed != nullptr ? precomputed->lower_boundaries : nullptr,
+                precomputed != nullptr ? precomputed->boundaries : nullptr);
+            if (precomputed != nullptr && precomputed->lower_infill_footprint)
+                m_infill_overhang_estimator.prepare_for_infill_layer(layer_to_print.original_object, layer_to_print.object_layer->lower_layer,
+                    precomputed->lower_infill_footprint);
+        }
+    }
 
     // Group extrusions by an extruder, then by an object, an island and a region.
     std::map<unsigned int, std::vector<ObjectByExtruder>> by_extruder;
@@ -7839,7 +8032,7 @@ LayerResult GCode::process_layer(
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
                                                           instance_name(inst) + "\n");
                         }
-                        else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        else if (labels_objects_with_m486(gflavor)) {
                             std::string str = std::string("M486 S") + std::to_string(inst.unique_id) + "\n";
                             m_writer.set_object_start_str(str);
                         }
@@ -7851,6 +8044,10 @@ LayerResult GCode::process_layer(
                 // And no side effect doing this even if `enable_overhang_speed` is off, so don't bother
                 // checking anything here.
                 m_extrusion_quality_estimator.set_current_object(&instance_to_print.print_object);
+                if (m_config.gcode_overhangs) {
+                    m_wall_overhang_estimator.set_current_object(&instance_to_print.print_object);
+                    m_infill_overhang_estimator.set_current_object(&instance_to_print.print_object);
+                }
 
                 // When starting a new object, use the external motion planner for the first travel move.
                 const Point &offset = instance_to_print.print_object.instances()[instance_to_print.instance_id].shift;
@@ -7956,6 +8153,8 @@ LayerResult GCode::process_layer(
                         return false;
                     };
                     {
+                        // Orca: first the waves, which the walls around them hold on to.
+                        gcode += this->extrude_infill(print, by_region_specific, false, true);
                         // Print perimeters of regions that has is_infill_first == false
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
@@ -7996,7 +8195,7 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
                                                         instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
                     }
@@ -8071,13 +8270,17 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
                                                           instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_start_str(std::string("M486 S") + std::to_string(inst.unique_id) + "\n");
                         }
                     }
                 }
 
                 m_extrusion_quality_estimator.set_current_object(&instance_to_print.print_object);
+                if (m_config.gcode_overhangs) {
+                    m_wall_overhang_estimator.set_current_object(&instance_to_print.print_object);
+                    m_infill_overhang_estimator.set_current_object(&instance_to_print.print_object);
+                }
 
                 const Point &offset = inst.shift;
                 std::pair<const PrintObject*, Point> this_object_copy(&instance_to_print.print_object, offset);
@@ -8238,6 +8441,9 @@ LayerResult GCode::process_layer(
                         continue;
                     m_sub_layer_flow_ratio = entry.sub_h / lh;
                     m_sub_layer_height     = entry.sub_h;
+                    // A mixed slot repeats its infill at each sub-Z. Use the actual region heights:
+                    // a gradient may collapse to one full-height pass or skip a component.
+                    m_repeated_sub_layer = entry.sub_z - entry.sub_h > print_z - lh + EPSILON;
                     m_nominal_z            = entry.sub_z;
                     // Use the same lazy-Z mechanism as change_layer(): set the flag so travel_to
                     // fires even when m_last_pos coincides with the first extrusion point,
@@ -8258,6 +8464,7 @@ LayerResult GCode::process_layer(
                         // Orca resolves infill-first per region inside extrude_perimeters()
                         // (unlike BBS, which branches on a single global flag), so mirror the
                         // main instance loop's ordering exactly.
+                        gcode += this->extrude_infill(print, by_region_specific, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional
                             && printer_structure == PrinterStructure::psI3
@@ -8300,7 +8507,7 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
                                                         instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
                     }
@@ -8309,6 +8516,7 @@ LayerResult GCode::process_layer(
 
             m_sub_layer_flow_ratio = 0.0;
             m_sub_layer_height     = 0.0;
+            m_repeated_sub_layer   = false;
         }
         // Flush any pending object end label before leaving the sublayer block, otherwise the
         // wipe tower's add_object_end_labels may consume it into a local temp string and the
@@ -8462,17 +8670,6 @@ void GCode::apply_print_config(const PrintConfig &print_config)
 void GCode::append_full_config(const Print &print, std::string &str)
 {
     DynamicPrintConfig cfg = print.full_print_config();
-    if (!print.config().handle_hotend_as_extruder)
-        cfg.erase("hotend_cooling_rate_on_rack");
-    if (print.config().prime_tower_line_width.value == 0.)
-        cfg.erase("prime_tower_line_width");
-    if (print.config().prime_tower_line_ironing.value)
-        cfg.erase("prime_tower_line_ironing");
-    if (print.config().prime_tower_feedrate_factor.value == 1.)
-        cfg.erase("prime_tower_feedrate_factor");
-    const auto &wipe_curves = print.config().filament_prime_tower_speed_factor_curve.values;
-    if (std::all_of(wipe_curves.begin(), wipe_curves.end(), [](const std::string &curve) { return curve.empty(); }))
-        cfg.erase("filament_prime_tower_speed_factor_curve");
     { // correct the flush_volumes_matrix with flush_multiplier values
         // Fast purge mode uses flush_multiplier_fast; Default is inert.
         std::vector<double> temp_cfg_flush_multiplier = (print.config().prime_volume_mode == PrimeVolumeMode::pvmFast)
@@ -8481,7 +8678,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         std::vector<double> temp_flush_volumes_matrix = cfg.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
         auto                temp_filament_color       = cfg.option<ConfigOptionStrings>("filament_colour")->values;
         size_t              heads_count_tmp           = temp_cfg_flush_multiplier.size(),
-               matrix_value_count                     = temp_flush_volumes_matrix.size() / temp_cfg_flush_multiplier.size(),
+               matrix_value_count                     = heads_count_tmp == 0 ? 0 : temp_flush_volumes_matrix.size() / heads_count_tmp,
                filament_count_tmp                     = temp_filament_color.size();
         if (filament_count_tmp * filament_count_tmp * heads_count_tmp == temp_flush_volumes_matrix.size()) {
             for (size_t idx = 0; idx < heads_count_tmp; ++idx) {
@@ -8509,6 +8706,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         // loaded presets, never consumed by slicing or firmware. Keep it out of the G-code config block so
         // the config key stays inert to g-code (byte-identical output).
         "filament_extruder_compatibility"sv,
+        "filament_dev_value_count"sv, // Slot boundaries belong to the project, not the G-code.
         // The fast-purge / prime-volume-mode keys are new static-member registrations. Excluding them from
         // the config block keeps registration byte-identical for the shipping fleet (default
         // prime_volume_mode==Default leaves the slicing body unchanged; only the config-dump would otherwise
@@ -8564,7 +8762,11 @@ void GCode::append_full_config(const Print &print, std::string &str)
         "printhost_password"sv,
         "printhost_port"sv
     });
-    auto is_banned = [](const std::string &key) {
+    // Orca: firmware that scans this block for "bed_temperature" (Anycubic Kobra) shows the enum name as the bed temperature.
+    const bool ban_bed_temperature_formula = !print.is_BBL_printer();
+    auto is_banned = [ban_bed_temperature_formula](const std::string &key) {
+        if (ban_bed_temperature_formula && key == "bed_temperature_formula")
+            return true;
         return banned_keys.find(key) != banned_keys.end();
     };
     // printer_asset_plugins and printer_plugins default to empty and are written only when set, so a
@@ -8575,16 +8777,8 @@ void GCode::append_full_config(const Print &print, std::string &str)
         const ConfigOption *opt = cfg.option(key);
         return opt->type() == coStrings && static_cast<const ConfigOptionStrings *>(opt)->values.empty();
     };
-    // A rack printer reads the options of its prime tower in single-diameter mode as well.
-    const auto *hotend_as_extruder = cfg.option<ConfigOptionBool>("handle_hotend_as_extruder");
-    const bool  rack_printer       = hotend_as_extruder != nullptr && hotend_as_extruder->value;
     std::ostringstream ss;
     for (const std::string& key : cfg.keys()) {
-        if (!rack_printer &&
-            (key == "prime_tower_tail_speed_factor" || key == "prime_tower_tail_slowdown_volume" ||
-             key == "filament_idle_travel_cooling_enabled" || key == "initial_layer_infill_line_width" || key == "min_temperature_when_ec" ||
-             key == "travel_short_distance_acceleration" || key == "sync_auxiliary_fan_to_second_fan"))
-            continue;
         if (!is_banned(key) && !cfg.option(key)->is_nil() && !is_empty_plugin_list(key)) {
             if (key == "wipe_tower_x" || key == "wipe_tower_y") {
                 ss << std::fixed << std::setprecision(3) << "; " << key << " = " << dynamic_cast<const ConfigOptionFloats*>(cfg.option(key))->get_at(print.get_plate_index()) << "\n";
@@ -8731,92 +8925,54 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
-// Rack printers: GCode::smooth_speed_discontinuity_area() of Bambu Studio 2.9.2 (set_speed_transition() and
-// split_and_mapping_speed(), preset "smooth_speed_discontinuity_area" on with "smooth_coefficient" 4 on the P3C).
-// A wall that meets an overhang wall slower by more than 10 mm/s does not change speed at once: it is cut into
-// steps of 0.4 mm, and the step that ends d mm from the slow wall prints no faster than
-// coefficient * (sqrt(slow speed / coefficient) + d)^2. A wall slowed at both ends ramps over half its length each.
-// Segment i runs from points[i] to points[i + 1] at points[i].speed. Returns whether a speed was changed.
-static bool rack_smooth_speed_transition(std::vector<ProcessedPoint> &points, const double prev_speed, const double next_speed,
-                                         const double coefficient)
-{
-    static constexpr double speed_step  = 10.;
-    static constexpr double step_length = 0.4;
-    if (points.size() < 2 || coefficient <= 0.)
-        return false;
-    std::vector<double> station(points.size(), 0.);
-    for (size_t i = 1; i < points.size(); ++ i)
-        station[i] = station[i - 1] + unscaled<double>((points[i].p - points[i - 1].p).cast<double>().head<2>().norm());
-    const double length = station.back();
-    if (length <= 0.)
-        return false;
-    const bool left  = prev_speed > 0. && points.front().speed - prev_speed > speed_step;
-    const bool right = next_speed > 0. && points[points.size() - 2].speed - next_speed > speed_step;
-    if (! left && ! right)
-        return false;
-    const double max_length = left && right ? 0.5 * length : length;
-    double       top_speed  = 0.;
-    for (size_t i = 0; i + 1 < points.size(); ++ i)
-        top_speed = std::max(top_speed, double(points[i].speed));
-    auto limit = [coefficient](const double slow_speed, const double distance) {
-        const double x = std::sqrt(slow_speed / coefficient) + distance;
-        return coefficient * x * x;
-    };
-    // Where the path is cut: every 0.4 mm from the slow wall until the ramp reaches the speed of the path.
-    std::vector<double> cuts;
-    auto add_cuts = [&](const double slow_speed, const bool from_end) {
-        for (int k = 1; k * step_length < max_length; ++ k) {
-            cuts.emplace_back(from_end ? length - k * step_length : k * step_length);
-            if (limit(slow_speed, k * step_length) >= top_speed)
-                break;
-        }
-        if (left && right)
-            cuts.emplace_back(0.5 * length);
-    };
-    if (left)
-        add_cuts(prev_speed, false);
-    if (right)
-        add_cuts(next_speed, true);
-    std::sort(cuts.begin(), cuts.end());
+// The mark in ExtrusionPath::overhang_degree for a fully overhanging wall that is not a straight line. Nothing else
+// sets overhang_degree, so any value other than its default of 0 works.
+static constexpr double FULLY_OVERHANGING_CURVE = 5.;
 
-    std::vector<ProcessedPoint> out;
-    std::vector<double>         out_station;
-    out.reserve(points.size() + cuts.size());
-    size_t cut = 0;
-    for (size_t i = 0; i < points.size(); ++ i) {
-        out.emplace_back(points[i]);
-        out_station.emplace_back(station[i]);
-        if (i + 1 == points.size())
-            break;
-        for (; cut < cuts.size() && cuts[cut] < station[i + 1] - 1e-4; ++ cut) {
-            if (cuts[cut] <= out_station.back() + 1e-4)
-                continue;
-            const double   t = (cuts[cut] - station[i]) / (station[i + 1] - station[i]);
-            ProcessedPoint point = points[i];
-            point.p = (points[i].p.cast<double>() + t * (points[i + 1].p - points[i].p).cast<double>()).cast<coord_t>();
-            out.emplace_back(point);
-            out_station.emplace_back(cuts[cut]);
+// Marks the fully overhanging walls that overhang_totally_speed applies to: an overhang that is not a straight line.
+// A straight one is the edge of a bridge, held at both ends like the bridge, so it keeps the bridge speed. Touching
+// overhang walls are one overhang, as the seam and the start of an Arachne loop cut an overhang in two, and either half
+// can be straight. A loop that overhangs all the way round is never straight.
+static void mark_fully_overhanging_curves(ExtrusionPaths &paths, bool closed)
+{
+    const size_t count = paths.size();
+    const auto   overhang = [&paths](size_t idx) { return paths[idx].role() == erOverhangPerimeter && !paths[idx].polyline.points.empty(); };
+    // Whether the path at idx carries on the overhang of the path before it.
+    const auto continues = [&paths, &overhang, count](size_t idx) {
+        const size_t prev = (idx + count - 1) % count;
+        return overhang(idx) && overhang(prev) &&
+               (paths[idx].polyline.first_point() - paths[prev].polyline.last_point()).cast<double>().norm() <= SCALED_EPSILON;
+    };
+    if (count == 0 || std::none_of(paths.begin(), paths.end(), [](const ExtrusionPath &path) {
+            return path.role() == erOverhangPerimeter && !path.polyline.points.empty();
+        }))
+        return;
+    // Start at a path that does not carry on an overhang, so that an overhang over the end of a loop is one run.
+    size_t start = 0;
+    if (closed) {
+        while (start < count && continues(start))
+            ++start;
+        if (start == count) {
+            for (ExtrusionPath &path : paths)
+                path.overhang_degree = FULLY_OVERHANGING_CURVE;
+            return;
         }
     }
-    bool changed = false;
-    for (size_t i = 0; i + 1 < out.size(); ++ i) {
-        const double begin = out_station[i];
-        const double end   = out_station[i + 1];
-        double       speed = out[i].speed;
-        if (left && begin < max_length - 1e-4)
-            // The step ends this far from the slow wall before the path.
-            speed = std::min(speed, limit(prev_speed, std::ceil(end / step_length - 1e-3) * step_length));
-        if (right && length - end < max_length - 1e-4)
-            // The step starts this far from the slow wall after the path.
-            speed = std::min(speed, limit(next_speed, std::ceil((length - begin) / step_length - 1e-3) * step_length));
-        if (speed < out[i].speed - 1e-3) {
-            out[i].speed = float(speed);
-            changed = true;
+    for (size_t done = 0; done < count;) {
+        const size_t first = (start + done) % count;
+        size_t       run   = 1;
+        if (overhang(first)) {
+            double length = paths[first].polyline.length();
+            for (; done + run < count && continues((start + done + run) % count); ++run)
+                length += paths[(start + done + run) % count].polyline.length();
+            const ExtrusionPath &last  = paths[(start + done + run - 1) % count];
+            const double         chord = (last.polyline.last_point() - paths[first].polyline.first_point()).cast<double>().norm();
+            if (chord + SCALED_EPSILON < length)
+                for (size_t idx = 0; idx < run; ++idx)
+                    paths[(start + done + idx) % count].overhang_degree = FULLY_OVERHANGING_CURVE;
         }
+        done += run;
     }
-    if (changed)
-        points = std::move(out);
-    return changed;
 }
 
 std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_ref,
@@ -8829,6 +8985,8 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     // get a copy; don't modify the orientation of the original loop object otherwise
     // next copies (if any) would not detect the correct orientation
     ExtrusionLoop loop = loop_ref;
+    // Before the seam splits an overhang.
+    mark_fully_overhanging_curves(loop.paths, true);
 
     bool is_hole = (loop.loop_role() & elrHole) == elrHole;
 
@@ -9007,36 +9165,8 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
                                    paths.front().role() == erOverhangPerimeter && is_outer_wall(loop_ref);
 
     if (!enable_seam_slope) {
-        // Rack printers smooth the speed of a wall next to an overhang wall as Bambu Studio 2.9.2, see
-        // rack_smooth_speed_transition(). The speed of the overhang wall is the one _extrude() gives it.
-        const bool rack_smooth_speed = m_config.handle_hotend_as_extruder.value && ! m_config.spiral_mode && speed == -1 &&
-                                       NOZZLE_CONFIG(enable_overhang_speed);
-        auto rack_overhang_wall_speed = [this](const ExtrusionPath &overhang) {
-            double wall_speed = 0.;
-            if (overhang.polyline.size() >= 2 &&
-                (overhang.polyline.last_point() - overhang.polyline.first_point()).cast<double>().norm() < overhang.polyline.length()) {
-                const double totally_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
-                if (totally_speed >= 0.5)
-                    wall_speed = totally_speed;
-            }
-            if (wall_speed == 0.)
-                wall_speed = FEATURE_SPEED(bridge, overhang.mm3_per_mm);
-            const double max_volumetric_speed = FILAMENT_CONFIG(filament_max_volumetric_speed);
-            if (max_volumetric_speed > 0. && overhang.mm3_per_mm > 0.)
-                wall_speed = std::min(wall_speed, max_volumetric_speed / overhang.mm3_per_mm);
-            return wall_speed;
-        };
         for (const ExtrusionPath& path : paths) {
-            m_rack_smooth_prev_speed = m_rack_smooth_next_speed = 0.;
-            if (rack_smooth_speed && (path.role() == erPerimeter || path.role() == erExternalPerimeter)) {
-                const size_t path_idx = &path - paths.data();
-                if (path_idx > 0 && paths[path_idx - 1].role() == erOverhangPerimeter)
-                    m_rack_smooth_prev_speed = rack_overhang_wall_speed(paths[path_idx - 1]);
-                if (path_idx + 1 < paths.size() && paths[path_idx + 1].role() == erOverhangPerimeter)
-                    m_rack_smooth_next_speed = rack_overhang_wall_speed(paths[path_idx + 1]);
-            }
             gcode += this->_extrude(path, description, speed_for_path(path));
-            m_rack_smooth_prev_speed = m_rack_smooth_next_speed = 0.;
             // Orca: Adaptive PA - dont adapt PA after the first multipath extrusion is completed
             // as we have already set the PA value to the average flow over the totality of the path
             // in the first extrude move
@@ -9196,7 +9326,13 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
         m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
     // Orca: end of multipath average mm3_per_mm value calculation
 
-    for (const ExtrusionPath &path : multipath.paths){
+    // Only a multipath with an overhang wall needs the copy for its marks.
+    ExtrusionPaths marked;
+    if (std::any_of(multipath.paths.begin(), multipath.paths.end(), [](const ExtrusionPath &path) { return path.role() == erOverhangPerimeter; })) {
+        marked = multipath.paths;
+        mark_fully_overhanging_curves(marked, false);
+    }
+    for (const ExtrusionPath &path : marked.empty() ? multipath.paths : marked){
         gcode += this->_extrude(path, description, speed);
         // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
         // as we have already set the PA value to the average flow over the totality of the path
@@ -9234,7 +9370,13 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
     m_multi_flow_segment_path_pa_set = false;
     m_multi_flow_segment_path_average_mm3_per_mm = 0;
     //    description += ExtrusionEntity::role_to_string(path.role());
-    std::string gcode = this->_extrude(path, description, speed);
+    std::string gcode;
+    if (path.role() == erOverhangPerimeter) {
+        ExtrusionPaths marked{path};
+        mark_fully_overhanging_curves(marked, false);
+        gcode = this->_extrude(marked.front(), description, speed);
+    } else
+        gcode = this->_extrude(path, description, speed);
     if (m_wipe.enable && FILAMENT_CONFIG(wipe)) {
         m_wipe.reset_path();
         m_wipe.path = path.polyline.to_polyline();
@@ -9280,9 +9422,8 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.perimeters.empty()) {
             m_config.apply(print.get_print_region(&region - &by_region.front()).config());
-            // BBS: for first layer, we always print wall firstly to get better bed adhesive force
-            // This behaviour is same with cura
-            const bool should_print = is_first_layer ? !is_infill_first
+            // BBS: walls first on the first layer for bed adhesion, unless the user asks otherwise
+            const bool should_print = is_first_layer && !m_config.first_layer_infill_first ? !is_infill_first
                 : (m_config.is_infill_first == is_infill_first);
             if (!should_print) continue;
 
@@ -9330,11 +9471,7 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                 // A loop shorter than the seam gap prints nothing and leaves the flag alone. m_config still
                 // holds the wall's own region and the calibration overrides.
                 if (gcode.size() != size_before)
-                    // Rack printers follow Bambu Studio 2.9.2, which knows no such rule: a travel shorter than
-                    // retraction_minimum_travel never retracts, also off an outer wall. In its two-wall "spiral vase"
-                    // of the multi-diameter mode that is every layer change: 6 retractions on a 20 mm cube, not 105.
-                    m_retract_after_last_path = m_config.retract_after_outer_wall.value && ! m_config.handle_hotend_as_extruder.value &&
-                                                is_outer_wall(*ee);
+                    m_retract_after_last_path = m_config.retract_after_outer_wall.value && is_outer_wall(*ee);
                 if (wipe_support)
                     wipe_support->append(*ee);
             }
@@ -9343,18 +9480,25 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
 }
 
 // Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
-std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing)
+// Orca: waves selects the fills to print before the walls, which are left out otherwise.
+std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing, bool waves)
 {
     std::string                                   gcode;
     std::vector<const ExtrusionEntity*>           extrusions;
     std::vector<std::unique_ptr<ExtrusionEntity>> reversed;
     const char*                                   extrusion_name = ironing ? "ironing" : "infill";
+    // Orca: waves print at a share of the external bridge speed, also with volumetric speeds.
+    auto wave_speed = [this](const ExtrusionEntity &entity) {
+        const ExtrusionPath *path = dynamic_cast<const ExtrusionPath*>(&entity);
+        return path == nullptr ? -1. : NOZZLE_CONFIG(wave_bridge_speed).get_abs_value(FEATURE_SPEED(bridge, this->extrusion_mm3_per_mm(*path, false)));
+    };
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.infills.empty()) {
             extrusions.clear();
             extrusions.reserve(region.infills.size());
             for (const ExtrusionEntity *ee : region.infills)
-                if ((ee->role() == erIroning) == ironing)
+                if ((ee->role() == erIroning) == ironing &&
+                    (ee->is_collection() && static_cast<const ExtrusionEntityCollection*>(ee)->print_before_walls) == waves)
                     extrusions.emplace_back(ee);
             if (! extrusions.empty()) {
                 m_config.apply(print.get_print_region(&region - &by_region.front()).config());
@@ -9370,8 +9514,13 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                         ExtrusionEntityCollection chained = own_copy ? std::move(static_cast<ExtrusionEntityCollection&>(*own_copy)) : ExtrusionEntityCollection(*eec);
                         if (!chained.no_sort)
                             chain_and_reorder_extrusion_entities(chained.entities, m_last_pos.to_point());
-                        for (ExtrusionEntity *ee : chained.entities)
-                            gcode += this->extrude_entity(*ee, extrusion_name);
+                        for (ExtrusionEntity *ee : chained.entities) {
+                            gcode += this->extrude_entity(*ee, extrusion_name, waves ? wave_speed(*ee) : -1.);
+                            // Orca: a wipe would drag the nozzle back along a soft line that hangs in the air, after each line of a
+                            // bridge printed in a fixed order.
+                            if (ee->role() == erBridgeInfill && ! ee->can_reverse())
+                                m_wipe.reset_path();
+                        }
                     } else
                         gcode += this->extrude_entity(*fill, extrusion_name);
                 }
@@ -9876,10 +10025,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     const size_t nozzle = get_nozzle_config_index(m_writer.filament()->id());
     if (m_config.default_acceleration.get_at(nozzle) > 0) {
         const ExtrusionRole role = path.role();
-        // Rack printers follow Bambu Studio 2.9.2, which has no bridge acceleration: bridges take the default
-        // acceleration and overhang walls the outer wall acceleration.
-        const bool   rack_printer        = m_config.handle_hotend_as_extruder.value;
-        const double bridge_acceleration = is_bridge(role) && !rack_printer ?
+        const double bridge_acceleration = is_bridge(role) ?
             m_config.bridge_acceleration.get_at(nozzle).get_abs_value(m_config.outer_wall_acceleration.get_at(nozzle)) : 0.;
         const double sparse_infill_acceleration = role == erInternalInfill ?
             m_config.sparse_infill_acceleration.get_at(nozzle).get_abs_value(m_config.default_acceleration.get_at(nozzle)) : 0.;
@@ -9898,8 +10044,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             acceleration = sparse_infill_acceleration;
         } else if (internal_solid_infill_acceleration > 0) {
             acceleration = internal_solid_infill_acceleration;
-        } else if (m_config.outer_wall_acceleration.get_at(nozzle) > 0 &&
-                   (is_external_perimeter(role) || (rack_printer && role == erOverhangPerimeter))) {
+        } else if (m_config.outer_wall_acceleration.get_at(nozzle) > 0 && is_external_perimeter(role)) {
             acceleration = m_config.outer_wall_acceleration.get_at(nozzle);
         } else if (m_config.inner_wall_acceleration.get_at(nozzle) > 0 && is_internal_perimeter(role)) {
             acceleration = m_config.inner_wall_acceleration.get_at(nozzle);
@@ -9939,16 +10084,6 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
     // calculate effective extrusion length per distance unit (e_per_mm)
     const double _mm3_per_mm = extrusion_mm3_per_mm(path, path_on_first_layer);
-    // Rack printers, as Bambu Studio: the volumetric speed limit is applied to the geometric volume of the path.
-    // Flow ratios scale the extruded amount but not the speed the limit allows.
-    const double _cap_mm3_per_mm = m_config.handle_hotend_as_extruder.value ? path.mm3_per_mm : _mm3_per_mm;
-
-    // Rack printers: a path of the first object layer over a raft with a gap. Bambu Studio 2.9.2 keeps the walls
-    // of that layer at their own speed and lays its bottom surface at the bridge speed.
-    const bool object_bottom_over_raft_gap = m_config.handle_hotend_as_extruder.value && ! path_on_first_layer &&
-        m_layer != nullptr && m_layer->object()->slicing_parameters().has_raft() &&
-        m_layer->object()->slicing_parameters().gap_raft_object > 0 &&
-        m_layer->print_z - path.height <= m_layer->object()->slicing_parameters().object_print_z_min + EPSILON;
 
     // Mixed-color sublayer: report the sub-layer height as the effective extrusion height.
     const float effective_height = m_sub_layer_flow_ratio > 0.0 ? static_cast<float>(m_sub_layer_height) : path.height;
@@ -9957,22 +10092,40 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // rather than e_per_mm3(), which would apply the ratio a second time.
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
 
-    // Rack printers follow Bambu Studio 2.9.2 (overhang_totally_speed): a fully overhanging wall that is not a
-    // straight bridge is printed at the slowest overhang speed instead of the bridge speed. Bambu Studio's
-    // P3C presets carry the same value for overhang_totally_speed and overhang_4_4_speed.
-    bool rack_overhang_totally_speed = false;
-    // set speed
-    if (speed == -1) {
-        if (path.role() == erOverhangPerimeter && m_config.handle_hotend_as_extruder.value && NOZZLE_CONFIG(enable_overhang_speed) &&
-            path.polyline.size() >= 2 &&
-            (path.polyline.last_point() - path.polyline.first_point()).cast<double>().norm() < path.polyline.length()) {
-            const double totally_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
-            if (totally_speed >= 0.5) {
-                speed = totally_speed;
-                rack_overhang_totally_speed = true;
-            }
+    // The speed that the overhang speeds in % refer to: the wall speed, limited by the volumetric speed and the scarf seam.
+    const auto overhang_ref_speed = [this, &path, _mm3_per_mm, sloped]() {
+        const double max_volumetric_speed = volumetric_speed_limit(path.role());
+        double ref_speed = is_external_perimeter(path.role()) ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
+        if (ref_speed == 0)
+            ref_speed = max_volumetric_speed / _mm3_per_mm;
+        if (max_volumetric_speed > 0)
+            ref_speed = std::min(ref_speed, max_volumetric_speed / _mm3_per_mm);
+        if (sloped)
+            ref_speed = std::min(ref_speed, m_config.scarf_joint_speed.get_abs_value(ref_speed));
+        return ref_speed;
+    };
+
+    // overhang_totally_speed: a fully overhanging wall that is not a straight line prints at this speed instead of the
+    // bridge speed, because nothing holds it up and it curls at bridge speed (#16577). A straight one is the edge of a
+    // bridge and keeps the bridge speed. 0 leaves both at the speed they get without this setting. Like the other
+    // overhang speeds, it is at most their reference wall speed, and with Slow down for curled perimeters at most the
+    // 75-87% overhang speed, so these walls don't print faster than the overhang before them.
+    bool use_overhang_totally_speed = false;
+    if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE &&
+        NOZZLE_CONFIG(enable_overhang_speed)) {
+        const double ref_speed     = overhang_ref_speed();
+        double       totally_speed = std::min(NOZZLE_CONFIG(overhang_totally_speed).get_abs_value(ref_speed), ref_speed);
+        if (totally_speed > 0. && NOZZLE_CONFIG(slowdown_for_curled_perimeters)) {
+            // A 75-87% speed of 0 is the wall speed, as in the overhang slow down below.
+            const double curled_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed);
+            totally_speed             = std::min(totally_speed, curled_speed < 0.5 ? ref_speed : curled_speed);
+        }
+        if (totally_speed > 0.) {
+            speed = totally_speed;
+            use_overhang_totally_speed = true;
         }
     }
+    // set speed
     if (speed == -1) {
         if (path.role() == erPerimeter) {
             speed = FEATURE_SPEED(inner_wall, _mm3_per_mm);
@@ -10002,10 +10155,6 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 : m_config.filament_ironing_speed.get_at(filament_idx);
         } else if (path.role() == erBottomSurface) {
             speed = FEATURE_SPEED(initial_layer_infill, _mm3_per_mm);
-            // Rack printers, as Bambu Studio 2.9.2: the first object layer over a raft bridges the gap above
-            // the raft interface, its bottom surface is laid at the bridge speed.
-            if (object_bottom_over_raft_gap)
-                speed = FEATURE_SPEED(bridge, _mm3_per_mm);
         } else if (path.role() == erGapFill) {
             speed = FEATURE_SPEED(gap_infill, _mm3_per_mm);
         } else if (path.role() == erSupportMaterial || path.role() == erSkirt || path.role() == erBrim) {
@@ -10025,7 +10174,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     }
 
     if (speed == 0)
-        speed = filament_max_volumetric_speed / _cap_mm3_per_mm;
+        speed = filament_max_volumetric_speed / _mm3_per_mm;
     // Use the belt-aware effective layer index when on a belt printer so
     // the speed fade tracks perpendicular distance from the plane on
     // belt printers; otherwise this falls back to the slicing layer id.
@@ -10046,14 +10195,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             m_belt_in_band = in_band;
         }
     };
-    if (path_on_first_layer || (object_layer_over_raft() && ! m_config.handle_hotend_as_extruder.value)) {
+    if (path_on_first_layer || object_layer_over_raft()) {
         //BBS: for solid infill of first layer, speed can be higher as long as
         //wall lines have be attached
         if (path.role() != erBottomSurface) {
-            // Rack printers follow Bambu Studio 2.9.2: everything laid on the bed but the bottom surface prints at
-            // the first layer speed, also the supports, the skirt and a sparse infill without a bottom shell.
-            const bool use_first_layer_speed = is_perimeter(path.role()) || path.role() == erBrim ||
-                                               (path_on_first_layer && m_config.handle_hotend_as_extruder.value);
+            const bool use_first_layer_speed = is_perimeter(path.role()) || path.role() == erBrim;
             speed = use_first_layer_speed ? FEATURE_SPEED(initial_layer, _mm3_per_mm) :
                                             FEATURE_SPEED(initial_layer_infill, _mm3_per_mm);
         }
@@ -10101,7 +10247,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     const double max_volumetric_speed = volumetric_speed_limit(path.role());
     if (max_volumetric_speed > 0) {
         // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
-        speed = std::min(speed, max_volumetric_speed / _cap_mm3_per_mm);
+        speed = std::min(speed, max_volumetric_speed / _mm3_per_mm);
     }
     // ORCA: resonance‑avoidance on short external perimeters
 {
@@ -10118,7 +10264,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         if (max_volumetric_speed > 0) {
             speed = std::min(
                 speed,
-                max_volumetric_speed / _cap_mm3_per_mm
+                max_volumetric_speed / _mm3_per_mm
             );
         }
 
@@ -10128,7 +10274,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         if (m_resonance_avoidance && speed < m_config.max_resonance_avoidance_speed.value) {
             // ORCA: a wall the volumetric limit keeps below "max" cannot be boosted, so it clamps down to "min".
             const bool can_boost = max_volumetric_speed <= 0 ||
-                                   m_config.max_resonance_avoidance_speed.value <= max_volumetric_speed / _cap_mm3_per_mm;
+                                   m_config.max_resonance_avoidance_speed.value <= max_volumetric_speed / _mm3_per_mm;
             if (!can_boost || speed < m_config.min_resonance_avoidance_speed.value +
                             ((m_config.max_resonance_avoidance_speed.value - m_config.min_resonance_avoidance_speed.value) / 2)) {
                 speed = std::min(speed, m_config.min_resonance_avoidance_speed.value);
@@ -10147,25 +10293,43 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // transition within the path requires point-by-point emission.
     bool path_overhang_fan_active = false;
     std::vector<ProcessedPoint> new_points {};
+    // Orca: Keep overhang metadata opt-in because every emitted value increases the final G-code size.
+    // Supports and the other unmeasured roles get none: the preview shows them as N/A.
+    const bool emit_overhangs = m_config.gcode_overhangs && GCodeProcessor::measures_overhang(path.role());
 
     const bool need_overhang_detection = NOZZLE_CONFIG(enable_overhang_speed) ||
         (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers);
 
     if (need_overhang_detection && !path_on_first_layer && !object_layer_over_raft() &&
         (is_bridge(path.role()) || is_perimeter(path.role()))) {
-            bool is_external = is_external_perimeter(path.role());
-            double ref_speed   = is_external ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
-            if (ref_speed == 0)
-                ref_speed = max_volumetric_speed / _cap_mm3_per_mm;
-
-            if (max_volumetric_speed > 0) {
-                ref_speed = std::min(ref_speed, max_volumetric_speed / _cap_mm3_per_mm);
-            }
-            if (sloped) {
-                ref_speed = std::min(ref_speed, m_config.scarf_joint_speed.get_abs_value(ref_speed));
-            }
+            const double ref_speed = overhang_ref_speed();
             
-            ConfigOptionPercents         overhang_overlap_levels({90, 75, 50, 25, 13, 0});
+            // Keep the legacy curve intact when mild-overhang slowdown is disabled.
+            const auto overhang_speed = [ref_speed](const FloatOrPercent &setting) {
+                const double value = setting.get_abs_value(ref_speed);
+                return FloatOrPercent{value < 0.5 ? ref_speed : value, false};
+            };
+            ConfigOptionPercents overhang_overlap_levels({90, 75, 50, 25, 13, 0});
+            ConfigOptionFloatsOrPercents dynamic_overhang_speeds(
+                {FloatOrPercent{ref_speed, false},
+                 overhang_speed(NOZZLE_CONFIG(overhang_1_4_speed)),
+                 overhang_speed(NOZZLE_CONFIG(overhang_2_4_speed)),
+                 overhang_speed(NOZZLE_CONFIG(overhang_3_4_speed)),
+                 overhang_speed(NOZZLE_CONFIG(overhang_4_4_speed)),
+                 FloatOrPercent{FEATURE_SPEED(bridge, _mm3_per_mm), false}});
+            const bool slow_curled_perimeters = NOZZLE_CONFIG(slowdown_for_curled_perimeters);
+            // Bridge infill keeps the bridge speed for its fully unsupported middle.
+            if (slow_curled_perimeters && path.role() != erBridgeInfill)
+                dynamic_overhang_speeds.values.back() = dynamic_overhang_speeds.values[4];
+
+            const double mild_overhang_speed = NOZZLE_CONFIG(overhang_0_4_speed).get_abs_value(ref_speed);
+            if (NOZZLE_CONFIG(enable_overhang_speed) && mild_overhang_speed >= 0.5) {
+                // Anchor 0% to the actual path speed (including resonance avoidance and small
+                // perimeter limits), while percentage settings still resolve against ref_speed.
+                dynamic_overhang_speeds.values.front() = FloatOrPercent{mild_overhang_speed, false};
+                dynamic_overhang_speeds.values.insert(dynamic_overhang_speeds.values.begin(), FloatOrPercent{speed, false});
+                overhang_overlap_levels.values.insert(overhang_overlap_levels.values.begin(), 100);
+            }
 
             // ORCA: Lets the path be split where the overhang fan switches, not only where the speed changes.
             // Bridges and overhang perimeters are cooled regardless of overlap.
@@ -10174,56 +10338,28 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 path.role() != erOverhangPerimeter)
                 fan_overlap_threshold = overhang_fan_overlap_threshold(FILAMENT_CONFIG(overhang_fan_threshold));
 
-            if (NOZZLE_CONFIG(slowdown_for_curled_perimeters)){
-                const FloatOrPercent fully_unsupported_speed = path.role() == erBridgeInfill ?
-                    FloatOrPercent{FEATURE_SPEED(bridge, _mm3_per_mm) * 100 / ref_speed, true} :
-                    (NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed) < 0.5 ?
-                         FloatOrPercent{100, true} :
-                         FloatOrPercent{NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true});
-                ConfigOptionFloatsOrPercents dynamic_overhang_speeds(
-                    {FloatOrPercent{100, true},
-                     (NOZZLE_CONFIG(overhang_1_4_speed).get_abs_value(ref_speed) < 0.5) ?
-                         FloatOrPercent{100, true} :
-                         FloatOrPercent{NOZZLE_CONFIG(overhang_1_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true},
-                     (NOZZLE_CONFIG(overhang_2_4_speed).get_abs_value(ref_speed) < 0.5) ?
-                         FloatOrPercent{100, true} :
-                         FloatOrPercent{NOZZLE_CONFIG(overhang_2_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true},
-                     (NOZZLE_CONFIG(overhang_3_4_speed).get_abs_value(ref_speed) < 0.5) ?
-                         FloatOrPercent{100, true} :
-                         FloatOrPercent{NOZZLE_CONFIG(overhang_3_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true},
-                     (NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed) < 0.5) ?
-                         FloatOrPercent{100, true} :
-                         FloatOrPercent{NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true},
-                     fully_unsupported_speed});
+            // ORCA: Overhang speeds above the wall speed only speed up when the user allows it, so profiles and projects
+            // that set them keep printing at the wall speed. Only paths printed at the wall speed itself are sped up:
+            // scarf seams, and walls whose speed small perimeters, slow-down layers or resonance avoidance changed, keep
+            // the speed those settings chose. The estimator leaves bridges and overhang walls at their own speed.
+            const bool allow_speedup = NOZZLE_CONFIG(enable_overhang_speed) && NOZZLE_CONFIG(allow_overhang_speedup) &&
+                sloped == nullptr && std::abs(speed - ref_speed) <= EPSILON;
+            const double volumetric_speed = max_volumetric_speed > 0 ? max_volumetric_speed / _mm3_per_mm :
+                                                                        std::numeric_limits<double>::infinity();
+            // ORCA: A wall and the contours of the layer below it are simplified separately: the wall by the
+            // resolution, or by Arachne within the maximum wall deviation if that is larger, and the contours when
+            // slicing by 0.0025mm (see params_base.resolution in PrintObjectSlice.cpp). Slicing skips that at the
+            // finest resolutions, where the 0.0025mm still counts as a small margin, as the tooltip says.
+            double wall_error = m_config.resolution.value;
+            if (m_config.wall_generator.value == PerimeterGeneratorType::Arachne)
+                wall_error = std::max(wall_error, m_config.wall_maximum_deviation.value);
+            const double contour_error = wall_error + 0.0025;
 
-                new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(path, overhang_overlap_levels, dynamic_overhang_speeds,
-                                                                              ref_speed, speed, NOZZLE_CONFIG(slowdown_for_curled_perimeters),
-                                                                              fan_overlap_threshold);
-        	}else{
-                ConfigOptionFloatsOrPercents dynamic_overhang_speeds(
-                                                                     {FloatOrPercent{100, true},
-                     (NOZZLE_CONFIG(overhang_1_4_speed).get_abs_value(ref_speed) < 0.5) ?
-                         FloatOrPercent{100, true} :
-                         FloatOrPercent{NOZZLE_CONFIG(overhang_1_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true},
-                     (NOZZLE_CONFIG(overhang_2_4_speed).get_abs_value(ref_speed) < 0.5) ?
-                         FloatOrPercent{100, true} :
-                         FloatOrPercent{NOZZLE_CONFIG(overhang_2_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true},
-                     (NOZZLE_CONFIG(overhang_3_4_speed).get_abs_value(ref_speed) < 0.5) ?
-                         FloatOrPercent{100, true} :
-                         FloatOrPercent{NOZZLE_CONFIG(overhang_3_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true},
-                      (NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed) < 0.5) ?
-                            FloatOrPercent{100, true} :
-                            FloatOrPercent{NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed) * 100 / ref_speed, true},
-                     FloatOrPercent{FEATURE_SPEED(bridge, _mm3_per_mm) * 100 / ref_speed, true}});
-
-                new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(path, overhang_overlap_levels, dynamic_overhang_speeds,
-                                                                              ref_speed, speed, NOZZLE_CONFIG(slowdown_for_curled_perimeters),
-                                                                              fan_overlap_threshold);
-            }
-            // Rack printers, as Bambu Studio 2.9.2 (GCode::get_path_speed()): a bridge is laid at the bridge speed
-            // along its whole length, also the lines of it that run next to the wall of the layer below.
-            const bool rack_bridge_speed = m_config.handle_hotend_as_extruder.value && path.role() == erBridgeInfill;
-            if (!NOZZLE_CONFIG(enable_overhang_speed) || rack_overhang_totally_speed || rack_bridge_speed)
+            new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
+                path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
+                allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
+            // A fully overhanging wall at overhang_totally_speed keeps it along its whole length.
+            if (!NOZZLE_CONFIG(enable_overhang_speed) || use_overhang_totally_speed)
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
             requires_segmented_extrusion = std::any_of(new_points.begin(), new_points.end(),
@@ -10232,28 +10368,29 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 !new_points.empty()) {
                 path_overhang_fan_active = new_points.front().overlap <= fan_overlap_threshold;
                 // An overhang-fan state change needs separate extrusion moves so the cooling buffer can insert
-                // the corresponding fan command between them.
+                // the corresponding fan command between them. No move starts at the last point, so its state does not
+                // count.
+                const auto last_point = std::prev(new_points.end());
                 requires_segmented_extrusion = requires_segmented_extrusion ||
-                    std::adjacent_find(new_points.begin(), new_points.end(), [fan_overlap_threshold](const ProcessedPoint &previous,
-                                                                                                      const ProcessedPoint &current) {
+                    std::adjacent_find(new_points.begin(), last_point, [fan_overlap_threshold](
+                                       const ProcessedPoint &previous, const ProcessedPoint &current) {
                         return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
-                    }) != new_points.end();
+                    }) != last_point;
             }
     }
 
-    // Rack printers: the speed transition of Bambu Studio 2.9.2 next to an overhang wall, smooth_coefficient 4 of
-    // its P3C presets times filament_velocity_adaptation_factor 1 of its filaments.
-    if ((m_rack_smooth_prev_speed > 0. || m_rack_smooth_next_speed > 0.) && sloped == nullptr && ! path_on_first_layer &&
-        ! path.z_contoured && path.polyline.size() >= 2) {
-        std::vector<ProcessedPoint> smooth_points = new_points;
-        if (smooth_points.empty())
-            for (const auto &point : path.polyline.points)
-                smooth_points.push_back({point, float(speed), 1.f});
-        if (rack_smooth_speed_transition(smooth_points, m_rack_smooth_prev_speed, m_rack_smooth_next_speed, 4.)) {
-            new_points                   = std::move(smooth_points);
-            requires_segmented_extrusion = true;
-        }
-    }
+    // Orca: Keep visualization independent of the speed/fan options: every emitted move is sampled
+    // without changing the toolpath geometry. The first layer and layers over a raft have no
+    // meaningful model-layer support reference.
+    const bool use_footprint = overhang_uses_printed_footprint(path.role());
+    const Layer *overhang_support_layer = m_layer != nullptr ? m_layer->lower_layer : nullptr;
+    // Later mixed passes rest on the preceding fill pass. Walls still follow the model contours.
+    const bool repeated_fill = use_footprint && m_repeated_sub_layer;
+    const bool can_estimate_metadata = !repeated_fill && !path_on_first_layer && !object_layer_over_raft() &&
+        (is_perimeter(path.role()) || (use_footprint && overhang_support_layer != nullptr));
+    ExtrusionQualityEstimator &metadata_estimator = use_footprint ? m_infill_overhang_estimator : m_wall_overhang_estimator;
+    if (emit_overhangs && can_estimate_metadata && use_footprint)
+        m_infill_overhang_estimator.select_infill_support(overhang_support_layer, !should_disable_arc_fitting());
 
     double F = speed * 60;  // convert mm/sec to mm/min
     
@@ -10331,27 +10468,112 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
     if (path.role() != m_last_processor_extrusion_role) {
         m_last_processor_extrusion_role = path.role();
-        sprintf(buf, ";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role).c_str(), ExtrusionEntity::role_to_string(m_last_processor_extrusion_role).c_str());
+        // Orca: The processor may have reset the value while handling an intervening non-model section
+        // (for example a wipe tower), so always emit the first value of a newly entered role.
+        if (emit_overhangs)
+            m_last_overhang_percentage = -1.0f;
+        sprintf(buf, ";%s%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, m_writer.is_bbl_printers()).c_str(), ExtrusionEntity::role_to_string(m_last_processor_extrusion_role).c_str());
         gcode += buf;
     }
 
     // Orca: must stay before the PA_CHANGE tag: Adaptive PA reads the line right after that tag.
     if (m_outer_overhang_tag_pending) {
         m_outer_overhang_tag_pending = false;
-        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Outer_Overhang_Wall) + "\n";
+        gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Outer_Overhang_Wall, m_writer.is_bbl_printers()) + "\n";
     }
 
     if (last_was_wipe_tower || m_last_width != path.width) {
         m_last_width = path.width;
-        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Width).c_str(), m_last_width);
+        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Width, m_writer.is_bbl_printers()).c_str(), m_last_width);
         gcode += buf;
     }
 
     if (last_was_wipe_tower || std::abs(m_last_height - effective_height) > EPSILON) {
         m_last_height = effective_height;
-        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height).c_str(), m_last_height);
+        sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height, m_writer.is_bbl_printers()).c_str(), m_last_height);
         gcode += buf;
     }
+
+    // Orca: The contour offset is measured between slice planes, not extrusion tops. Export their actual
+    // spacing per object so adaptive layers, differing object profiles and shifted slicing planes retain
+    // the correct angular denominator. Zero marks a missing reference and enables the legacy fallback.
+    if (emit_overhangs) {
+        const float z_distance = !repeated_fill && m_layer != nullptr && overhang_support_layer != nullptr ?
+            static_cast<float>(std::max(0.0, m_layer->slice_z - overhang_support_layer->slice_z)) : 0.0f;
+        if (std::abs(z_distance - m_last_overhang_z_distance) > EPSILON) {
+            sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Z_Distance, m_writer.is_bbl_printers()).c_str(), z_distance);
+            gcode += buf;
+            m_last_overhang_z_distance = z_distance;
+        }
+    }
+
+    // Orca: A move that extrudes nothing has no bead to measure. Adaptive PA also takes a G1 with an E anywhere in it
+    // for an extrusion, and the marker of a profile has one.
+    const bool emit_move_overhangs = emit_overhangs && !path.is_force_no_extrusion();
+    // Orca: Round percentages to one decimal and emit only changes to limit metadata growth.
+    const auto round_overhang = [](float percentage) {
+        return std::round(10.0f * std::clamp(percentage, 0.0f, GCodeProcessor::MAX_OVERHANG_PERCENTAGE)) * 0.1f;
+    };
+    auto append_overhang_percentage = [this, &gcode, emit_move_overhangs, &round_overhang](float percentage) {
+        if (!emit_move_overhangs)
+            return;
+        percentage = round_overhang(percentage);
+        if (std::abs(percentage - m_last_overhang_percentage) <= 0.01f)
+            return;
+        char overhang_buf[64];
+        sprintf(overhang_buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, m_writer.is_bbl_printers()).c_str(), percentage);
+        gcode += overhang_buf;
+        m_last_overhang_percentage = percentage;
+    };
+    // Profiles supplement the scalar maximum for readers that support local colors. Arc values are
+    // point samples; line values cover equal-length cells. Uniform data needs only the scalar tag.
+    // A run of equal cells is written once as value*count, with offsets counting cells, and each chunk
+    // stays a short comment line.
+    auto append_overhang_profile = [&](std::vector<float> &profile, GCodeProcessor::ETags tag) {
+        for (float &percentage : profile)
+            percentage = round_overhang(percentage);
+        append_overhang_percentage(profile.empty() ? 0.0f : *std::max_element(profile.begin(), profile.end()));
+        if (profile.empty() || std::all_of(profile.begin(), profile.end(), [&](float p) { return p == profile.front(); }))
+            return false;
+        constexpr size_t chunk_length = 96;
+        for (size_t offset = 0; offset < profile.size();) {
+            gcode += ";" + GCodeProcessor::reserved_tag(tag, m_writer.is_bbl_printers()) + std::to_string(profile.size()) + "," + std::to_string(offset);
+            for (size_t length = 0; length < chunk_length && offset < profile.size();) {
+                const size_t run_end = size_t(std::find_if(profile.begin() + offset, profile.end(),
+                    [&](float p) { return p != profile[offset]; }) - profile.begin());
+                const int written = run_end - offset > 1 ? sprintf(buf, ",%.1f*%zu", profile[offset], run_end - offset) :
+                                                           sprintf(buf, ",%.1f", profile[offset]);
+                gcode += buf;
+                length += size_t(written);
+                offset = run_end;
+            }
+            gcode += '\n';
+        }
+        return true;
+    };
+    const bool perimeter = is_perimeter(path.role());
+    const double cell_length = metadata_estimator.overhang_sample_spacing(path.width, perimeter);
+    const double outer_wall_tolerance = is_external_perimeter(path.role()) ? m_config.resolution.value + 0.0025 : 0.;
+    auto append_line_overhang = [&](const Vec3d &start, const Vec3d &end) {
+        if (!emit_move_overhangs)
+            return false;
+        if (!can_estimate_metadata) {
+            append_overhang_percentage(0.0f);
+            return false;
+        }
+        const size_t intervals = size_t(std::clamp(std::ceil((end - start).head<2>().norm() / cell_length), 1.0,
+            double(GCodeProcessor::MAX_OVERHANG_PROFILE_SAMPLES)));
+        auto profile = metadata_estimator.estimate_overhang_line_percentages(start, end, path.width, intervals,
+            perimeter, outer_wall_tolerance);
+        return append_overhang_profile(profile, GCodeProcessor::ETags::Overhang_Line);
+    };
+    // The space before the marker ends the last parameter for tools that rewrite one, such as the spiral vase.
+    auto bind_overhang_profile = [&](bool has_profile, GCodeProcessor::ETags marker) {
+        if (has_profile) {
+            assert(!gcode.empty() && gcode.back() == '\n');
+            gcode.insert(gcode.size() - 1, " ;" + GCodeProcessor::reserved_tag(marker, m_writer.is_bbl_printers()));
+        }
+    };
     
     // Orca: Dynamic PA
     // Post processor flag generation code segment when option to emit only at role changes is enabled
@@ -10367,7 +10589,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         bool isOverhangPerimeter = (path.role() == erOverhangPerimeter);
         if (m_multi_flow_segment_path_average_mm3_per_mm > 0) {
             sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
-                    GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
+                    GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change, m_writer.is_bbl_printers()).c_str(),
                     pa_config_index,
                     m_multi_flow_segment_path_average_mm3_per_mm,
                     acceleration_i,
@@ -10380,7 +10602,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                                     // is a zero mm3_mm path to force de-retraction to happen and we dont want
                                     // to issue a zero flow PA change command for this
             sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
-                    GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
+                    GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change, m_writer.is_bbl_printers()).c_str(),
                     pa_config_index,
                     _mm3_per_mm,
                     acceleration_i,
@@ -10491,7 +10713,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         gcode += buf;
                     }
                     sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
-                            GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
+                            GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change, m_writer.is_bbl_printers()).c_str(),
                             pa_config_index,
                             _mm3_per_mm,
                             acceleration_i,
@@ -10506,7 +10728,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         gcode += buf;
                     }
                     sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
-                            GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
+                            GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change, m_writer.is_bbl_printers()).c_str(),
                             pa_config_index,
                             _mm3_per_mm,
                             acceleration_i,
@@ -10550,6 +10772,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                     const double line_length = line.length() * SCALING_FACTOR;
                     if (line_length < EPSILON)
                         continue;
+                    const bool has_overhang_profile = append_line_overhang(unscaled(line.a), unscaled(line.b));
                     path_length += line_length;
                     auto dE = e_per_mm * line_length;
                     if (_needSAFC(path)) {
@@ -10596,6 +10819,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                             dE * e_ratio,
                             flow_description.empty() ? description : flow_description, path.is_force_no_extrusion());
                     }
+                    bind_overhang_profile(has_overhang_profile, GCodeProcessor::ETags::Overhang_Line_Apply);
                     check_and_insert_timelapse(line.b.to_point()); // Inline farthest-point snapshot
                 }
             } else {
@@ -10613,6 +10837,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                             const double line_length = line.length() * SCALING_FACTOR;
                             if (line_length < EPSILON)
                                 continue;
+                            const bool has_overhang_profile = append_line_overhang(
+                                unscaled(path.polyline.points[point_index - 1]), unscaled(path.polyline.points[point_index]));
                             auto dE = e_per_mm * line_length;
                             if (_needSAFC(path)) {
                                 auto oldE = dE;
@@ -10626,6 +10852,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                                 this->point_to_gcode(line.b),
                                 dE,
                                 flow_description.empty() ? description : flow_description, path.is_force_no_extrusion());
+                            bind_overhang_profile(has_overhang_profile, GCodeProcessor::ETags::Overhang_Line_Apply);
                             check_and_insert_timelapse(line.b); // Inline farthest-point snapshot
                         }
                         break;
@@ -10636,6 +10863,19 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         const double arc_length = fitting_result[fitting_index].arc_data.length * SCALING_FACTOR;
                         if (arc_length < EPSILON)
                             continue;
+                        bool has_overhang_arc_profile = false;
+                        // Orca: Preserve G2/G3 verbatim, but sample the fitted geometry for local preview colors.
+                        // A scalar maximum remains available to older readers and for constant profiles.
+                        if (emit_move_overhangs) {
+                            std::vector<float> profile;
+                            if (can_estimate_metadata) {
+                                const size_t intervals = size_t(std::clamp(std::ceil(arc_length / cell_length),
+                                    1.0, double(GCodeProcessor::MAX_OVERHANG_PROFILE_SAMPLES - 1)));
+                                profile = metadata_estimator.estimate_overhang_arc_percentages(
+                                    arc, path.width, intervals, perimeter, outer_wall_tolerance);
+                            }
+                            has_overhang_arc_profile = append_overhang_profile(profile, GCodeProcessor::ETags::Overhang_Arc);
+                        }
                         const Vec2d center_offset = this->point_to_gcode(arc.center) - this->point_to_gcode(arc.start_point);
                         auto dE = e_per_mm * arc_length;
                         if (_needSAFC(path)) {
@@ -10652,6 +10892,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                             dE,
                             arc.direction == ArcDirection::Arc_Dir_CCW,
                             flow_description.empty() ? description : flow_description, path.is_force_no_extrusion());
+                        // Bind the metadata to the arc even when ordinary comments are disabled.
+                        bind_overhang_profile(has_overhang_arc_profile, GCodeProcessor::ETags::Overhang_Arc_Apply);
                         check_and_insert_timelapse(arc.end_point); // Inline farthest-point snapshot
                         break;
                     }
@@ -10677,13 +10919,6 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         }
         m_writer.set_speed(gcode, last_set_speed, "", comment);
         Vec3d prev            = this->point_to_gcode_quantized(new_points[0].p);
-        bool pre_fan_enabled = false;
-        bool cur_fan_enabled = false;
-        if( m_enable_cooling_markers && enable_overhang_bridge_fan)
-            pre_fan_enabled = overhang_fan_active(new_points[0].overlap, overhang_fan_threshold, path.role());
-        
-        if(path.role() == erInternalBridgeInfill) // ORCA: Add support for separate internal bridge fan speed control
-            pre_fan_enabled = true;
 
         double path_length = 0.;
         for (size_t i = 1; i < new_points.size(); i++) {
@@ -10694,9 +10929,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             tag_belt_band(Point3((pre_processed_point.p + processed_point.p) / 2));
             if (m_enable_cooling_markers) {
                 if (enable_overhang_bridge_fan) {
-                    cur_fan_enabled = overhang_fan_active(processed_point.overlap, overhang_fan_threshold, path.role());
-                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, pre_fan_enabled && cur_fan_enabled);
-                    pre_fan_enabled = cur_fan_enabled;
+                    // A point's overlap, like its speed, is that of the segment leaving it. The next segment has no
+                    // say, or the fan would depend on which way the wall is printed.
+                    const bool overhang_fan = overhang_fan_active(pre_processed_point.overlap, overhang_fan_threshold,
+                                                                  path.role());
+                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, overhang_fan);
 
                     // ORCA: Add support for separate internal bridge fan speed control
                     append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, path.role() == erInternalBridgeInfill);
@@ -10708,6 +10945,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             const double line_length = (p - prev).norm();
             if(line_length < EPSILON)
                 continue;
+            // Orca: Sample the geometry itself, not the speed/fan overlap inflated for curled edges.
+            const bool has_overhang_profile = append_line_overhang(unscaled(pre_processed_point.p), unscaled(processed_point.p));
             path_length += line_length;
             double new_speed = pre_processed_point.speed * 60.0;
             
@@ -10722,7 +10961,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                             gcode += buf;
                         }
                         sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
-                                GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
+                                GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change, m_writer.is_bbl_printers()).c_str(),
                                 pa_config_index,
                                 _mm3_per_mm,
                                 acceleration_i,
@@ -10737,7 +10976,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                             gcode += buf;
                         }
                         sprintf(buf, ";%sT%u MM3MM:%g ACCEL:%u BR:%d RC:%d OV:%d\n",
-                                GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change).c_str(),
+                                GCodeProcessor::reserved_tag(GCodeProcessor::ETags::PA_Change, m_writer.is_bbl_printers()).c_str(),
                                 pa_config_index,
                                 _mm3_per_mm,
                                 acceleration_i,
@@ -10797,6 +11036,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 m_writer.extrude_to_xyz(gcode, dest3d, dE * e_ratio, flow_description.empty() ? description : flow_description);
             }
 
+            bind_overhang_profile(has_overhang_profile, GCodeProcessor::ETags::Overhang_Line_Apply);
             // Inline farthest-point snapshot on the segmented emission path. Inert unless the
             // farthest-point subsystem is on, matching the other paths.
             check_and_insert_timelapse(processed_point.p.to_point());
@@ -11011,13 +11251,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     } else { // ORCA: Handle short-travel acceleration and jerk for outer perimeters (if applicable)
         const bool is_short_travel = travel.length() < scale_(FILAMENT_CONFIG(retraction_minimum_travel));
 
-        // Rack printers, as Bambu Studio: a short travel to an outer wall has its own acceleration.
-        const double rack_short_travel_acceleration = m_config.handle_hotend_as_extruder.value ?
-            m_config.travel_short_distance_acceleration.get_at(m_writer.filament()->extruder_id()) : 0.;
         if (NOZZLE_CONFIG(default_acceleration) > 0) {
-            if (rack_short_travel_acceleration > 0 && is_short_travel && (role == erExternalPerimeter || role == erOverhangPerimeter)) {
-                acceleration_to_set = (unsigned int) floor(rack_short_travel_acceleration + 0.5);
-            } else if (role == erOverhangPerimeter && is_short_travel) {
+            if (role == erOverhangPerimeter && is_short_travel) {
                 const double bridge_acceleration  = m_config.get_abs_value_at("bridge_acceleration", get_nozzle_config_index(m_writer.filament()->id()));
 
                 if (bridge_acceleration > 0)
@@ -11338,14 +11573,7 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
         Wipe::RetractionValues wipeRetractions = m_wipe.calculateWipeRetractionLengths(*this, toolchange);
         gcode += toolchange ? m_writer.retract_for_toolchange(true, wipeRetractions.retraction_length_before_wipe) :
                               m_writer.retract(true, wipeRetractions.retraction_length_before_wipe);
-        const unsigned int acceleration_before_wipe = m_writer.last_acceleration();
         gcode += m_wipe.wipe(*this, wipeRetractions.retraction_length_during_wipe, toolchange, is_last_retraction);
-        // Rack printers: the wipe changed the acceleration (see Wipe::wipe()), so finish the retraction as Bambu
-        // Studio does and return to the acceleration of the travel that follows.
-        if (m_config.handle_hotend_as_extruder.value && !toolchange && m_writer.last_acceleration() != acceleration_before_wipe) {
-            gcode += m_writer.retract();
-            gcode += m_writer.set_travel_acceleration(acceleration_before_wipe);
-        }
 
         // Orca: wipeRetractions.retraction_length_after_wipe is not being used explicitly,
         // the remaining retraction after wipe is handled by the subsequent m_writer.retract() call
@@ -11489,7 +11717,7 @@ void GCode::update_placeholder_parser_with_variant_params()
 
 void GCode::record_rack_nozzle_filament(int filament_id)
 {
-    if (!m_config.handle_hotend_as_extruder.value || filament_id < 0)
+    if (filament_id < 0 || !m_print->topology()->has_nozzle_rack())
         return;
     const auto group_result = m_print->get_layered_nozzle_group_result();
     if (!group_result)
@@ -11635,8 +11863,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             && a < (int)pem.size() && b < (int)pem.size()
             && pem[a] == pem[b];
     };
+    // Ooze prevention does not cool a toolhead that only changes between filaments of its own.
+    const bool toolhead_changes_filament_only = m_writer.filament() != nullptr && m_print != nullptr && m_print->flushes_per_toolhead()
+        && int(m_writer.filament()->extruder_id()) == new_extruder_id;
     if (m_ooze_prevention.enable && m_writer.filament() != nullptr
-        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id))
+        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id) && !toolhead_changes_filament_only)
         gcode += m_ooze_prevention.pre_toolchange(*this);
 
     // BBS
@@ -11675,6 +11906,13 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     int old_filament_temp, old_filament_e_feedrate;
 
     float filament_area = float((M_PI / 4.f) * pow(m_config.filament_diameter.get_at(new_filament_id), 2));
+    // Flush volume for a toolhead whose filament from before the print is unknown.
+    auto flush_volume_from_unknown_filament = [&]() -> float {
+        if (m_print == nullptr || !m_print->flushes_per_toolhead())
+            return 0.f;
+        return float(lane_flush_volume_from_unknown_filament(m_config, new_extruder_id, new_filament_id));
+    };
+
     //BBS: add handling for filament change in start gcode
     int old_filament_id = -1;
     int old_extruder_id = -1;
@@ -11698,15 +11936,16 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
         //During the filament change, the extruder will extrude an extra length of grab_length for the corresponding detection, so the purge can reduce this length.
         float grab_purge_volume = m_config.grab_length.get_at(new_extruder_id) * 2.4;
-        // Rack printers swap the hotend of the one extruder. As Bambu Studio's switch_to_nozzle(), the flush
-        // follows the filament the incoming hotend holds: none when it is empty or still holds this filament.
-        const auto rack_group_result = m_config.handle_hotend_as_extruder.value ? m_print->get_layered_nozzle_group_result() : nullptr;
+        // On a printer with a hotend rack, each hotend keeps the filament it printed last, also while it is on the
+        // rack. A change to another hotend, on the same toolhead or another one, flushes from the filament in the
+        // incoming hotend: none when that hotend is empty or still holds this filament.
+        const auto rack_group_result = m_print->topology()->has_nozzle_rack() ? m_print->get_layered_nozzle_group_result() : nullptr;
         if (rack_group_result && m_writer.filament() == nullptr)
             // The start G-code loaded this filament.
             this->record_rack_nozzle_filament(old_filament_id);
-        const bool rack_hotend_swap = rack_group_result && old_extruder_id == new_extruder_id &&
+        const bool rack_hotend_change = rack_group_result &&
             !rack_group_result->are_filaments_same_nozzle(old_filament_id, (int) new_filament_id, m_layer_index);
-        if (rack_hotend_swap) {
+        if (rack_hotend_change) {
             const int new_nozzle_id         = rack_group_result->get_nozzle_id((int) new_filament_id, m_layer_index);
             const int filament_in_nozzle_id = m_rack_nozzle_status.get_filament_in_nozzle(new_nozzle_id);
             if (m_rack_nozzle_status.is_nozzle_empty(new_nozzle_id) || filament_in_nozzle_id < 0)
@@ -11721,7 +11960,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             //calc flush volume between the same extruder id
             int old_filament_id_in_new_extruder = m_writer.filament(new_extruder_id) != nullptr ? m_writer.filament(new_extruder_id)->id() : -1;
             if (old_filament_id_in_new_extruder == -1)
-                wipe_volume = 0;
+                wipe_volume = flush_volume_from_unknown_filament();
             else {
                 size_t flush_idx = size_t(old_filament_id_in_new_extruder) * number_of_extruders + new_filament_id;
                 wipe_volume = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
@@ -11743,7 +11982,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         old_retract_length = 0.f;
         old_retract_length_toolchange = 0.f;
         old_filament_temp = 0;
-        wipe_volume = 0.f;
+        // The first tool of the print.
+        wipe_volume = std::max(0.f, flush_volume_from_unknown_filament() - float(m_config.grab_length.get_at(new_extruder_id) * 2.4));
         old_filament_e_feedrate = 200;
     }
     this->record_rack_nozzle_filament((int) new_filament_id);
@@ -11900,7 +12140,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         toolchange_gcode_parsed = placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
         // toolchange_gcode_parsed is still read below (get_last_z_from_gcode, custom_gcode_changes_tool).
-        gcode += wrap_custom_gcode_for_fan_mover(m_config, mark_rack_filament_change(m_config, toolchange_gcode_parsed));
+        gcode += wrap_custom_gcode_for_fan_mover(m_config, toolchange_gcode_parsed);
 
         //BBS
         {
@@ -12066,45 +12306,48 @@ void GCode::assign_object_label_ids(Print &print)
 std::string GCode::set_object_info(Print *print) {
     const auto gflavor = print->config().gcode_flavor.value;
     if (print->is_BBL_printer() ||
-        (gflavor != gcfKlipper && gflavor != gcfMarlinLegacy && gflavor != gcfMarlinFirmware && gflavor != gcfRepRapFirmware))
+        (gflavor != gcfKlipper && !labels_objects_with_m486(gflavor)))
         return "";
-    std::ostringstream gcode;
-    // Orca: check if we are in pa calib mode
-    if (print->calib_mode() == CalibMode::Calib_PA_Pattern) {
+    // PA_Line draws its own pattern instead of the objects, so they never start or stop and a
+    // definition would name an object the printer never sees.
+    if (print->calib_mode() == CalibMode::Calib_PA_Line)
+        return "";
+    // PA_Pattern draws its pattern outside the objects, and Klipper's adaptive bed mesh and purge
+    // macros read the outlines to find the print, so every outline covers the pattern's area.
+    const bool is_pa_pattern = print->calib_mode() == CalibMode::Calib_PA_Pattern;
+    Polygon    pattern_area;
+    if (is_pa_pattern) {
         BoundingBoxf bbox_bed(print->config().printable_area.values);
         bbox_bed.offset(-25.0);
-        Polygon polygon_bed;
-        polygon_bed.append(Point(bbox_bed.min.x(), bbox_bed.min.y()));
-        polygon_bed.append(Point(bbox_bed.max.x(), bbox_bed.min.y()));
-        polygon_bed.append(Point(bbox_bed.max.x(), bbox_bed.max.y()));
-        polygon_bed.append(Point(bbox_bed.min.x(), bbox_bed.max.y()));
-        gcode << "EXCLUDE_OBJECT_DEFINE NAME="
-              << "Orca-PA-Calibration-Test"
-              << " CENTER=" << 0 << "," << 0 << " POLYGON=" << polygon_to_string(polygon_bed, print, true) << "\n";
-    } else if (print->calib_mode() == CalibMode::Calib_PA_Line) {
-        // PA_Line has only one object, no EXCLUDE_OBJECT_DEFINE needed
-    } else {
-        for (PrintObject* object : print->objects()) {
-            for (PrintInstance& inst : object->instances()) {
-                // Outlines are in plate coordinates. On a belt printer that is the frame after
-                // the slicing rotation has been undone and before the G-code axis remap and
-                // machine-frame shear: where the object stands on the belt, which is what an
-                // object picker shows. Klipper cancels by name, so nothing depends on more.
-                auto bbox      = inst.get_bounding_box();
-                auto center    = print->translate_to_print_space(Vec2d(bbox.center().x(), bbox.center().y()));
-                const std::string &inst_name = instance_name(inst);
-                if (gflavor == gcfKlipper) {
-                    gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
-                          << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";
-                } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
-                    gcode << "M486 S" << std::to_string(inst.unique_id);
-                    if (gflavor == gcfRepRapFirmware)
-                        gcode << " A"
-                              << "\"" << inst_name << "\"";
-                    else
-                        gcode << "\nM486 A" << inst_name;
-                    gcode << "\nM486 S-1\n";
-                }
+        pattern_area.append(Point(bbox_bed.min.x(), bbox_bed.min.y()));
+        pattern_area.append(Point(bbox_bed.max.x(), bbox_bed.min.y()));
+        pattern_area.append(Point(bbox_bed.max.x(), bbox_bed.max.y()));
+        pattern_area.append(Point(bbox_bed.min.x(), bbox_bed.max.y()));
+    }
+    std::ostringstream gcode;
+    for (PrintObject* object : print->objects()) {
+        for (PrintInstance& inst : object->instances()) {
+            // Outlines are in plate coordinates. On a belt printer that is the frame after
+            // the slicing rotation has been undone and before the G-code axis remap and
+            // machine-frame shear: where the object stands on the belt, which is what an
+            // object picker shows. Klipper cancels by name, so nothing depends on more.
+            auto bbox      = inst.get_bounding_box();
+            auto center    = print->translate_to_print_space(Vec2d(bbox.center().x(), bbox.center().y()));
+            const std::string &inst_name = instance_name(inst);
+            if (gflavor == gcfKlipper) {
+                gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
+                      << " POLYGON="
+                      << (is_pa_pattern ? polygon_to_string(pattern_area, print, true) :
+                                          polygon_to_string(inst.get_convex_hull_2d(), print))
+                      << "\n";
+            } else if (labels_objects_with_m486(gflavor)) {
+                gcode << "M486 S" << std::to_string(inst.unique_id);
+                if (gflavor == gcfRepRapFirmware)
+                    gcode << " A"
+                          << "\"" << inst_name << "\"";
+                else
+                    gcode << "\nM486 A" << inst_name;
+                gcode << "\nM486 S-1\n";
             }
         }
     }

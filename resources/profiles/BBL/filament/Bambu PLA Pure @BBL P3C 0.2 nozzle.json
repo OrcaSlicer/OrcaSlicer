@@ -200,7 +200,7 @@
 	"compatible_printers": [
 		"Bambu Lab P3C 0.2 nozzle"
 	],
-	"pre_start_fan_time": [
+	"filament_idle_travel_cooling_enabled": [
 		"0"
 	]
 }

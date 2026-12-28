@@ -517,7 +517,7 @@ bool MultiMachinePickPage::Show(bool show)
             dev->subscribe_device_list(std::vector<std::string>());
         }
     }
-    return wxDialog::Show(show);
+    return DPIDialog::Show(show);
 }
 
 } // namespace GUI

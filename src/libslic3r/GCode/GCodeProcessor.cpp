@@ -5,6 +5,7 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/CommonDefs.hpp"
 #include "ExtrusionEntity.hpp"
 #include "libslic3r/GCodeReader.hpp"
@@ -19,6 +20,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/format.hpp"
 #include "libslic3r/I18N.hpp"
 #include "libslic3r_version.h"
@@ -63,6 +65,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <utility>
 #include <charconv>
 #include <string>
 #include <string_view>
@@ -133,7 +136,17 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags = {
     "@TOTAL_COST@",
     "@TOTAL_WIPE_TOWER_COST@",
     "@TOTAL_WIPE_TOWER_FILAMENT@",
-    " OUTER_OVERHANG_WALL"
+    " OUTER_OVERHANG_WALL",
+    // Orca: Store the unsupported extrusion-width percentage for preview coloring.
+    " OVERHANG: ",
+    // Orca: Preserve the reference-plane spacing independently of the extrusion's HEIGHT tag.
+    " OVERHANG_Z_DISTANCE: ",
+    // Orca: Chunked local overhang samples for a fitted arc.
+    " OVERHANG_ARC: ",
+    // Orca: Inline marker binding the preceding samples to this exact arc command.
+    " OVERHANG_ARC_APPLY",
+    " OVERHANG_LINE: ",
+    " OVERHANG_LINE_APPLY"
 };
 
 const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
@@ -167,7 +180,13 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
     "@TOTAL_COST@",
     "@TOTAL_WIPE_TOWER_COST@",
     "@TOTAL_WIPE_TOWER_FILAMENT@",
-    " OUTER_OVERHANG_WALL"
+    " OUTER_OVERHANG_WALL",
+    "OVERHANG:",
+    "OVERHANG_Z_DISTANCE:",
+    "OVERHANG_ARC:",
+    "OVERHANG_ARC_APPLY",
+    "OVERHANG_LINE:",
+    "OVERHANG_LINE_APPLY"
 };
 
 
@@ -189,8 +208,6 @@ const std::string GCodeProcessor::Skippable_Type_Tag  = " SKIPTYPE: ";
 // NOZZLE_CHANGE_* and CP_TOOLCHANGE_WIPE tags carry an OF/NF/ON/NN or CT/FL payload and are
 // matched with starts_with.
 const std::string GCodeProcessor::Machine_Start_GCode_End_Tag = " MACHINE_START_GCODE_END";
-const std::string GCodeProcessor::Filament_Change_GCode_Start_Tag = " FilamentChangeGCodeStart";
-const std::string GCodeProcessor::Filament_Change_GCode_End_Tag = " FilamentChangeGCodeEnd";
 const std::string GCodeProcessor::Machine_End_GCode_Start_Tag = " MACHINE_END_GCODE_START";
 const std::string GCodeProcessor::Nozzle_Change_Start_Tag      = " NOZZLE_CHANGE_START";
 const std::string GCodeProcessor::Nozzle_Change_End_Tag        = " NOZZLE_CHANGE_END";
@@ -198,8 +215,6 @@ const std::string GCodeProcessor::Toolchange_Wipe_Tag          = " CP_TOOLCHANGE
 
 const float GCodeProcessor::Wipe_Width = 0.05f;
 const float GCodeProcessor::Wipe_Height = 0.05f;
-
-bool GCodeProcessor::s_IsBBLPrinter = true;
 
 static void set_option_value(ConfigOptionFloats& option, size_t id, float value)
 {
@@ -864,6 +879,15 @@ template<typename T>
     }
 }
 
+// Orca: parse_number() for overhang metadata, which an empty field never satisfies: the legacy floating-point
+// converter reads an empty field as zero. The other converters reject it themselves, so only a build with the legacy
+// one can tell the check from the parse.
+template<typename T>
+[[nodiscard]] static inline bool parse_overhang_number(const std::string_view sv, T &out)
+{
+    return !sv.empty() && parse_number(sv, out);
+}
+
 namespace {
 // Writes G-code to a file in blocks and records in lines_ends the file offset after every '\n'
 class GCodeFileWriter
@@ -1255,7 +1279,9 @@ void GCodeProcessor::run_post_process()
         return Slic3r::float_to_string_decimal_point(time, 2);
     };
 
-    auto format_line_M73_stop_float = [format_time_float](const std::string& mask, float time) {
+    auto format_line_M73_stop_float = [this, format_time_float](const std::string& mask, float time) {
+        if (this->m_disable_m73)
+            return std::string("");
         char line_M73[64];
         sprintf(line_M73, mask.c_str(), format_time_float(time).c_str());
         return std::string(line_M73);
@@ -1293,31 +1319,31 @@ void GCodeProcessor::run_post_process()
 
         if (line.length() > 1) {
             line = line.substr(1);
-            if (line == reserved_tag(ETags::First_Line_M73_Placeholder) || line == reserved_tag(ETags::Last_Line_M73_Placeholder)) {
+            if (line == machine_tag(ETags::First_Line_M73_Placeholder) || line == machine_tag(ETags::Last_Line_M73_Placeholder)) {
                 for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
                     const TimeMachine& machine = m_time_processor.machines[i];
                     if (machine.enabled) {
                         // export pair <percent, remaining time>
                         export_line.append_line(format_line_M73_main(machine.line_m73_main_mask.c_str(),
-                            (line == reserved_tag(ETags::First_Line_M73_Placeholder)) ? 0 : 100,
-                            (line == reserved_tag(ETags::First_Line_M73_Placeholder)) ? time_in_minutes(machine.time) : 0));
+                            (line == machine_tag(ETags::First_Line_M73_Placeholder)) ? 0 : 100,
+                            (line == machine_tag(ETags::First_Line_M73_Placeholder)) ? time_in_minutes(machine.time) : 0));
                         processed = true;
 
                         // export remaining time to next printer stop
-                        if (line == reserved_tag(ETags::First_Line_M73_Placeholder) && !machine.stop_times.empty()) {
+                        if (line == machine_tag(ETags::First_Line_M73_Placeholder) && !machine.stop_times.empty()) {
                             const int to_export_stop = time_in_minutes(machine.stop_times.front().elapsed_time);
                             export_line.append_line(format_line_M73_stop_int(machine.line_m73_stop_mask.c_str(), to_export_stop));
                             last_exported_stop[i] = to_export_stop;
                         }
                     }
                 }
-            } else if (line == reserved_tag(ETags::Estimated_Printing_Time_Placeholder)) {
+            } else if (line == machine_tag(ETags::Estimated_Printing_Time_Placeholder)) {
                 for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
                     const TimeMachine&                  machine = m_time_processor.machines[i];
                     PrintEstimatedStatistics::ETimeMode mode    = static_cast<PrintEstimatedStatistics::ETimeMode>(i);
                     if (mode == PrintEstimatedStatistics::ETimeMode::Normal || machine.enabled) {
                         char buf[128];
-                        if (!s_IsBBLPrinter)
+                        if (!m_machine.is_bambu())
                             // Orca: compatibility with klipper_estimator
                             sprintf(buf, "; estimated printing time (%s mode) = %s\n",
                                     (mode == PrintEstimatedStatistics::ETimeMode::Normal) ? "normal" : "silent",
@@ -1343,7 +1369,7 @@ void GCodeProcessor::run_post_process()
                 }
             }
             // Orca: write total layer number, this is used by Bambu printers only as of now
-            else if (line == reserved_tag(ETags::Total_Layer_Number_Placeholder)) {
+            else if (line == machine_tag(ETags::Total_Layer_Number_Placeholder)) {
                 char buf[128];
                 sprintf(buf, "; total layer number: %u\n", m_layer_id);
                 export_line.append_line(buf);
@@ -1390,8 +1416,8 @@ void GCodeProcessor::run_post_process()
         if (gcode_line.find('@') == std::string::npos)
             return processed;
 
-        auto replace_tag = [&gcode_line, &processed](ETags tag, const std::string& value) {
-            const std::string& placeholder = reserved_tag(tag);
+        auto replace_tag = [this, &gcode_line, &processed](ETags tag, const std::string& value) {
+            const std::string& placeholder = machine_tag(tag);
             size_t pos = gcode_line.find(placeholder);
             while (pos != std::string::npos) {
                 gcode_line.replace(pos, placeholder.length(), value);
@@ -1651,22 +1677,14 @@ void GCodeProcessor::run_post_process()
     // degrades to empty blocks (every dereference below is nil-guarded).
     auto layered_ngr = std::dynamic_pointer_cast<MultiNozzleUtils::LayeredNozzleGroupResult>(m_result.nozzle_group_result);
     ExtruderPreHeating::ExtruderUsageBlcok temp_construct_block; // constructed, then pushed after init
-    std::optional<int> rack_initial_filament;
-    unsigned int rack_change_start_id = 0;
 
     // Append a per-filament usage block at a filament change.
     auto handle_filament_change = [&](int filament_id, int cur_line_id, int nozzle_id) {
-        if (m_handle_hotend_as_extruder && static_cast<size_t>(filament_id) >= m_result.filaments_count)
-            return;
         // Skip filament changes emitted inside the machine start / end gcode. One forward pass assigns
         // the tag ids and tests them in the same loop, so inside the start gcode the end tag is unseen
         // and the id still holds the sentinel. That is why the first clause tests == and the second !=.
-        if (m_machine_start_gcode_end_line_id == (unsigned int) (-1)) {
-            if (m_handle_hotend_as_extruder)
-                rack_initial_filament = filament_id;
-            return;
-        }
-        if (m_machine_end_gcode_start_line_id != (unsigned int) (-1) && (unsigned int) (cur_line_id) > m_machine_end_gcode_start_line_id)
+        if ((m_machine_start_gcode_end_line_id == (unsigned int) (-1) && (unsigned int) (cur_line_id) < m_machine_start_gcode_end_line_id) ||
+            (m_machine_end_gcode_start_line_id != (unsigned int) (-1) && (unsigned int) (cur_line_id) > m_machine_end_gcode_start_line_id))
             return;
         if (!m_filament_blocks.empty())
             m_filament_blocks.back().upper_gcode_id = cur_line_id;
@@ -1725,22 +1743,8 @@ void GCodeProcessor::run_post_process()
             while (!tag.empty() && (tag.back() == '\n' || tag.back() == '\r'))
                 tag.remove_suffix(1);
             tag.remove_prefix(1); // strip leading ';'
-            if (tag == Machine_Start_GCode_End_Tag) {
-                m_machine_start_gcode_end_line_id = line_id;
-                if (rack_initial_filament)
-                    handle_filament_change(*rack_initial_filament, line_id, -1);
-                return;
-            }
+            if (tag == Machine_Start_GCode_End_Tag) { m_machine_start_gcode_end_line_id = line_id; return; }
             if (tag == Machine_End_GCode_Start_Tag) { m_machine_end_gcode_start_line_id = line_id; return; }
-            if (m_handle_hotend_as_extruder && tag == Filament_Change_GCode_Start_Tag) {
-                rack_change_start_id = line_id;
-                return;
-            }
-            if (m_handle_hotend_as_extruder && tag == Filament_Change_GCode_End_Tag && rack_change_start_id != 0) {
-                m_skippable_blocks.emplace_back(rack_change_start_id, line_id);
-                rack_change_start_id = 0;
-                return;
-            }
         }
 
         // filament-change commands: T<fid>, ;VT<fid>, M1020 S<fid>, each optionally " H<nozzle_id>"
@@ -1853,7 +1857,7 @@ void GCodeProcessor::run_post_process()
                             tag_line.remove_suffix(1);
                         // strip leading ';'
                         tag_line.remove_prefix(1);
-                        if (tag_line == reserved_tag(ETags::Layer_Change))
+                        if (tag_line == machine_tag(ETags::Layer_Change))
                             ++current_layer_id;
                         // Collect [start,end] output-line-id ranges of each SKIPPABLE region for the
                         // pre-heat injector. The `!empty()` guard on END avoids dereferencing .back()
@@ -1978,20 +1982,6 @@ void GCodeProcessor::run_post_process()
             remap(b.first);
             remap(b.second);
         }
-        if (m_handle_hotend_as_extruder) {
-            // Merge overlapping ranges so thermal commands can be moved outside every protected macro.
-            std::sort(m_skippable_blocks.begin(), m_skippable_blocks.end());
-            size_t count = 0;
-            for (const auto& block : m_skippable_blocks) {
-                if (block.second < block.first)
-                    continue;
-                if (count && block.first <= m_skippable_blocks[count - 1].second)
-                    m_skippable_blocks[count - 1].second = std::max(m_skippable_blocks[count - 1].second, block.second);
-                else
-                    m_skippable_blocks[count++] = block;
-            }
-            m_skippable_blocks.resize(count);
-        }
         remap(m_machine_start_gcode_end_line_id);
         remap(m_machine_end_gcode_start_line_id);
     }
@@ -2018,28 +2008,6 @@ void GCodeProcessor::run_second_pass_injection()
     // nothing (no idle windows / no usage blocks), the map stays empty and the rewrite below is a
     // byte-for-byte identity pass.
     TimeProcessor::InsertedLinesMap inserted_operation_lines;
-
-    // Rack printers, as Bambu Studio: tell the printer after each filament change how many are left ("M73 E<n>").
-    if (m_handle_hotend_as_extruder) {
-        int total_filament_changes = 0;
-        int curr_filament          = -1;
-        for (const auto &fb : m_filament_blocks) {
-            if (curr_filament != -1 && curr_filament != fb.filament_id)
-                ++ total_filament_changes;
-            curr_filament = fb.filament_id;
-        }
-        curr_filament = -1;
-        int filament_change_num = 0;
-        for (const auto &fb : m_filament_blocks) {
-            if (curr_filament != -1 && curr_filament != fb.filament_id) {
-                ++ filament_change_num;
-                inserted_operation_lines[fb.lower_gcode_id].emplace_back(
-                    "M73 E" + std::to_string(total_filament_changes - filament_change_num) + "\n",
-                    TimeProcessor::InsertLineType::FilamentChangePredict);
-            }
-            curr_filament = fb.filament_id;
-        }
-    }
 
     // The enable_pre_heating orchestration block. Build the injector from the reconciled first-pass
     // usage/skippable blocks (now in the final output-line-id space, sharing one coordinate with the
@@ -2102,7 +2070,6 @@ void GCodeProcessor::run_second_pass_injection()
                 m_has_filament_switcher,
                 m_filament_pre_cooling_temp,
                 m_hotend_cooling_rate,
-                m_hotend_cooling_rate_on_rack,
                 m_hotend_heating_rate,
                 m_skippable_blocks,
                 m_extruder_max_nozzle_count,
@@ -2112,7 +2079,6 @@ void GCodeProcessor::run_second_pass_injection()
                 m_machine_end_gcode_start_line_id,
                 m_result.extruder_types,
                 m_nozzle_diameter);
-            injector.set_min_temperature_when_ec(m_min_temperature_when_ec);
             injector.build_extruder_free_blocks(m_filament_blocks, m_extruder_blocks);
             injector.process_pre_cooling_and_heating(inserted_operation_lines);
 
@@ -2227,27 +2193,14 @@ void GCodeProcessor::handle_offsets_of_second_process(const TimeProcessor::Inser
 // X2D mixed-extruder-type workaround.
 void GCodeProcessor::PreCoolingInjector::process_pre_cooling_and_heating(TimeProcessor::InsertedLinesMap& inserted_operation_lines)
 {
-    if (handle_hotend_as_extruder &&
-        (machine_end_gcode_start_id == std::numeric_limits<unsigned int>::max() ||
-         machine_start_gcode_end_id >= machine_end_gcode_start_id))
-        return;
     bool is_multiple_nozzle = std::any_of(extruder_max_nozzle_count.begin(), extruder_max_nozzle_count.end(), [](auto& elem) { return elem > 1; });
     (void) is_multiple_nozzle; // computed but currently unused here
     auto get_nozzle_temp = [this](int filament_id, bool is_first_layer, bool from_or_to, bool consider_preheat_temperature_delta) {
         if (filament_id == -1)
-            return handle_hotend_as_extruder ? 0 : (from_or_to ? 140 : 0);
-        const auto& temperatures = is_first_layer ? filament_nozzle_temps_initial_layer : filament_nozzle_temps;
-        if (handle_hotend_as_extruder && static_cast<size_t>(filament_id) >= temperatures.size())
-            return 0;
-        const double temp = temperatures[filament_id];
-        if (consider_preheat_temperature_delta) {
-            if (handle_hotend_as_extruder) {
-                const double delta = static_cast<size_t>(filament_id) < filament_preheat_temperature_delta.size()
-                    ? filament_preheat_temperature_delta[filament_id] : 0.0;
-                return temp > 0 && std::isfinite(delta) ? (int) std::clamp(temp - delta, 0.0, temp) : 0;
-            }
+            return from_or_to ? 140 : 0; // default temp
+        double temp = (is_first_layer ? filament_nozzle_temps_initial_layer[filament_id] : filament_nozzle_temps[filament_id]);
+        if (consider_preheat_temperature_delta)
             return (int) (temp - filament_preheat_temperature_delta[filament_id]);
-        }
         else
             return (int) (temp);
     };
@@ -2269,22 +2222,14 @@ void GCodeProcessor::PreCoolingInjector::process_pre_cooling_and_heating(TimePro
         auto& extruder_free_blcoks = elem.second;
         for (auto iter = extruder_free_blcoks.begin(); iter != extruder_free_blcoks.end(); ++iter) {
             bool is_end = std::next(iter) == extruder_free_blcoks.end();
-            bool apply_pre_cooling = !handle_hotend_as_extruder || iter->last_filament_id >= 0;
-            bool apply_pre_heating = !is_end;
-            // Studio's PVA presets disable rack preheating.
-            if (handle_hotend_as_extruder && static_cast<size_t>(iter->next_filament_id) < filament_types.size() &&
-                filament_types[iter->next_filament_id] == "PVA")
-                apply_pre_heating = false;
+            bool apply_pre_cooling = true;
+            bool apply_pre_heating = is_end ? false : true;
             float curr_temp = get_nozzle_temp(iter->last_filament_id, false, true, false);
             float target_temp = get_nozzle_temp(iter->next_filament_id, false, false, !iter->ignore_cooling_before_tower);
             // X2D temporary workaround: only apply temp offset when extruder types are mixed
             if (has_filament_switcher && has_mixed_extruder_types && apply_pre_heating) {
                 float print_temp = get_nozzle_temp(iter->next_filament_id, false, false, false);
                 target_temp = std::min(target_temp, print_temp - switcher_temp_offset);
-            }
-            if (handle_hotend_as_extruder) {
-                apply_pre_cooling &= curr_temp > 0;
-                apply_pre_heating &= target_temp > 0;
             }
             inject_cooling_heating_command(inserted_operation_lines, *iter, curr_temp, target_temp, apply_pre_cooling, apply_pre_heating);
         }
@@ -2296,52 +2241,10 @@ void GCodeProcessor::PreCoolingInjector::process_pre_cooling_and_heating(TimePro
 // between per-extruder usages.
 void GCodeProcessor::PreCoolingInjector::build_extruder_free_blocks(const std::vector<ExtruderPreHeating::FilamentUsageBlock>& filament_usage_blocks, const std::vector<ExtruderPreHeating::ExtruderUsageBlcok>& extruder_usage_blocks)
 {
-    if (handle_hotend_as_extruder || extruder_usage_blocks.size() <= 1)
+    if (extruder_usage_blocks.size() <= 1)
         build_by_filament_blocks(filament_usage_blocks);
     else
         build_by_extruder_blocks(extruder_usage_blocks);
-
-    if (handle_hotend_as_extruder) {
-        // As Bambu Studio's attach_nc_bounds_if_gap_crosses_nozzle_change(): a parked hotend pre-heats to the full
-        // print temperature. Only a nozzle change on the prime tower hands a cold nozzle over to the filament and
-        // may stop the pre-heat short by filament_preheat_temperature_delta, and only when that nozzle change
-        // happens inside this idle gap and opens the occupancy the filament resumes in.
-        for (ExtruderFreeBlock &idle : m_extruder_free_blocks) {
-            idle.ignore_cooling_before_tower = true;
-            // The block spans from the end of the previous usage of the filament to the start of its next one.
-            const unsigned int prev_upper_gcode_id = idle.free_lower_gcode_id;
-            const unsigned int next_lower_gcode_id = idle.free_upper_gcode_id;
-            // The filament left its hotend at a nozzle change: the cool-down starts there, not at the T command.
-            const auto prev = std::find_if(filament_usage_blocks.begin(), filament_usage_blocks.end(),
-                [&idle, prev_upper_gcode_id](const ExtruderPreHeating::FilamentUsageBlock &fb) {
-                    return fb.filament_id >= 0 && fb.filament_id == idle.last_filament_id && fb.upper_gcode_id == prev_upper_gcode_id;
-                });
-            if (prev != filament_usage_blocks.end())
-                for (const ExtruderPreHeating::ExtruderUsageBlcok &nc : extruder_usage_blocks) {
-                    if (nc.end_filament != prev->filament_id || nc.end_id >= machine_end_gcode_start_id ||
-                        nc.start_id >= prev->upper_gcode_id || nc.end_id <= prev->lower_gcode_id)
-                        continue;
-                    if (nc.post_extrusion_start_id < nc.post_extrusion_end_id) {
-                        idle.partial_free_lower_id = nc.post_extrusion_start_id;
-                        idle.partial_free_upper_id = nc.post_extrusion_end_id;
-                    }
-                    if (nc.end_id < idle.free_upper_gcode_id)
-                        idle.free_lower_gcode_id = nc.end_id;
-                    break;
-                }
-            for (const ExtruderPreHeating::ExtruderUsageBlcok &nc : extruder_usage_blocks) {
-                if (nc.start_filament != idle.next_filament_id || nc.start_id <= machine_start_gcode_end_id)
-                    continue;
-                if (nc.start_id < prev_upper_gcode_id || nc.start_id >= next_lower_gcode_id || nc.end_id < next_lower_gcode_id)
-                    continue;
-                idle.ignore_cooling_before_tower = nc.ignore_cooling_before_tower;
-                break;
-            }
-        }
-        sort(m_extruder_free_blocks.begin(), m_extruder_free_blocks.end(), [](const auto& a, const auto& b) {
-            return a.free_lower_gcode_id < b.free_lower_gcode_id || (a.free_lower_gcode_id == b.free_lower_gcode_id && a.free_upper_gcode_id < b.free_upper_gcode_id);
-        });
-    }
 }
 
 // ConfigOptionVector::get_at() for the vectors copied out of the config.
@@ -2403,14 +2306,6 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
         return 0;
     };
 
-    // The rewrite inserts after the referenced line. Use the preceding line to stay
-    // outside the macro that changes the firmware's current and next hotend bindings.
-    auto before_skippable_block = [&](unsigned int gcode_id) {
-        while (const unsigned int start = find_skip_block_start(gcode_id))
-            gcode_id = start - 1;
-        return gcode_id;
-    };
-
     auto adjust_iter = [&](std::vector<GCodeProcessorResult::MoveVertex>::const_iterator iter,
                            const std::vector<GCodeProcessorResult::MoveVertex>::const_iterator& begin,
                            const std::vector<GCodeProcessorResult::MoveVertex>::const_iterator& end,
@@ -2438,12 +2333,7 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
         return iter;
     };
 
-    if ((!pre_cooling && !pre_heating) || block.free_upper_gcode_id <= block.free_lower_gcode_id)
-        return;
-
-    const unsigned int cooling_gcode_id = handle_hotend_as_extruder
-        ? before_skippable_block(block.free_lower_gcode_id) : block.free_lower_gcode_id;
-    if (handle_hotend_as_extruder && pre_cooling && cooling_gcode_id < machine_start_gcode_end_id)
+    if (!pre_cooling && !pre_heating && block.free_upper_gcode_id <= block.free_lower_gcode_id)
         return;
 
     auto move_iter_lower = std::lower_bound(moves.begin(), moves.end(), block.free_lower_gcode_id, gcode_move_comp);
@@ -2458,23 +2348,21 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
     else
         complete_free_time_gap = move_iter_upper->time[valid_machine_id] - std::prev(move_iter_lower)->time[valid_machine_id];
 
-    // Rack spans come from filament selections and do not describe a separate ramming phase.
-    const bool apply_cooling_when_partial_free = pre_cooling && !handle_hotend_as_extruder && is_pre_cooling_valid(block.last_filament_id);
+    auto partial_free_move_lower = std::lower_bound(moves.begin(), moves.end(), block.partial_free_lower_id, gcode_move_comp);
+    auto partial_free_move_upper = std::lower_bound(moves.begin(), moves.end(), block.partial_free_upper_id, gcode_move_comp); // closed iter
+    if (partial_free_move_lower == moves.end() || partial_free_move_upper == moves.begin())
+        return;
+    --partial_free_move_upper;
     float partial_free_time_gap = 0; // time of partial free
-    if (!handle_hotend_as_extruder) {
-        auto partial_free_move_lower = std::lower_bound(moves.begin(), moves.end(), block.partial_free_lower_id, gcode_move_comp);
-        auto partial_free_move_upper = std::lower_bound(moves.begin(), moves.end(), block.partial_free_upper_id, gcode_move_comp); // closed iter
-        if (partial_free_move_lower == moves.end() || partial_free_move_upper == moves.begin())
-            return;
-        --partial_free_move_upper;
-        if (partial_free_move_lower == moves.begin())
-            partial_free_time_gap = partial_free_move_upper->time[valid_machine_id];
-        else
-            partial_free_time_gap = partial_free_move_upper->time[valid_machine_id] - std::prev(partial_free_move_lower)->time[valid_machine_id];
-    }
+    if (partial_free_move_lower == moves.begin())
+        partial_free_time_gap = partial_free_move_upper->time[valid_machine_id];
+    else
+        partial_free_time_gap = partial_free_move_upper->time[valid_machine_id] - std::prev(partial_free_move_lower)->time[valid_machine_id];
 
     if (move_iter_lower >= move_iter_upper)
         return;
+
+    bool apply_cooling_when_partial_free = is_pre_cooling_valid(block.last_filament_id) && pre_cooling;
 
     if (apply_cooling_when_partial_free && partial_free_time_gap + complete_free_time_gap < inject_time_threshold)
         return;
@@ -2484,13 +2372,7 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
 
     int extruder_id = get_valid_extruder_id(block.last_nozzle_id);
     float ext_heating_rate = value_at_or_front(heating_rate, extruder_id, 1.0);
-    const float ext_cooling_rate = value_at_or_front(cooling_rate, extruder_id, 1.0);
-    const float parked_cooling_rate = handle_hotend_as_extruder
-        ? static_cast<float>(value_at_or_front(cooling_rate_on_rack, extruder_id, static_cast<double>(ext_cooling_rate)))
-        : ext_cooling_rate;
-    if (handle_hotend_as_extruder && (!(ext_heating_rate > 0) || !std::isfinite(ext_heating_rate)
-                                     || !(parked_cooling_rate > 0) || !std::isfinite(parked_cooling_rate)))
-        return;
+    float ext_cooling_rate = value_at_or_front(cooling_rate, extruder_id, 1.0);
 
     auto add_M104_lines = [&](int gcode_id, int target_extruder, int target_temp, int target_filament, bool skippable, int next_filament_idx, int next_nozzle_id, TimeProcessor::InsertLineType type, const std::string& comment = std::string()) {
         auto format_line_M104 = [&](int target_extruder, int target_temp, int target_filament, bool skippable, int next_filament_idx, int next_nozzle_id, const std::string& comment = std::string()) -> std::vector<std::string> {
@@ -2505,8 +2387,7 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
                 m632_line += " W\n";
                 buffer.emplace_back(std::move(m632_line));
             }
-            if (!handle_hotend_as_extruder || !skippable)
-                buffer.emplace_back("M400\n");
+            buffer.emplace_back("M400\n");
             std::string M104_line = "M104";
             if (handle_hotend_as_extruder) {
                 M104_line += (" I" + std::to_string(target_filament == -1 ? next_filament_idx : target_filament));
@@ -2516,8 +2397,6 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
 
             M104_line += " S" + std::to_string(target_temp);
             M104_line += " N0"; // N0 means the gcode is generated by slicer
-            if (handle_hotend_as_extruder)
-                M104_line += skippable ? " W" : " C";
 
             if (!comment.empty())
                 M104_line += " ;" + comment;
@@ -2536,27 +2415,21 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
             inserted_operation_lines[gcode_id].emplace_back(line, type);
     };
 
-    float idle_temperature = handle_hotend_as_extruder ? 0.f : 25.f;
-    // Rack printers, as Bambu Studio: the filament held by the parked hotend may set a floor ("min_temperature_when_ec").
-    if (handle_hotend_as_extruder && block.last_filament_id >= 0 && size_t(block.last_filament_id) < min_temperature_when_ec.size() &&
-        min_temperature_when_ec[block.last_filament_id] >= 0.)
-        idle_temperature = std::max(idle_temperature, float(min_temperature_when_ec[block.last_filament_id]));
+    constexpr float room_temperature = 25.f;
 
     if (apply_cooling_when_partial_free) {
         float max_cooling_temp = std::min(curr_temp, std::min(get_partial_free_cooling_thres(block.last_filament_id), partial_free_time_gap * ext_cooling_rate));
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": partial cooling for %1% %2%") % max_cooling_temp % curr_temp;
-        curr_temp = std::max(idle_temperature, curr_temp - max_cooling_temp); // set the temperature after doing cooling when post-extruding
+        curr_temp = std::max(room_temperature, curr_temp - max_cooling_temp); // set the temperature after doing cooling when post-extruding
         add_M104_lines(block.partial_free_lower_id, extruder_id, curr_temp, block.last_filament_id, false, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreCooling, "Multi extruder pre cooling in post extrusion");
     }
 
     if (pre_cooling && !pre_heating) {
         // only perform cooling
-        if (handle_hotend_as_extruder)
-            target_temp = block.next_filament_id < 0 ? idle_temperature : curr_temp - std::floor(complete_free_time_gap * parked_cooling_rate);
         if (target_temp >= curr_temp)
             return;
-        int clamped_target = std::max((int) idle_temperature, (int) target_temp);
-        add_M104_lines(cooling_gcode_id, extruder_id, clamped_target, block.last_filament_id, false, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreCooling, "Multi extruder pre cooling");
+        int clamped_target = std::max((int) room_temperature, (int) target_temp);
+        add_M104_lines(block.free_lower_gcode_id, extruder_id, clamped_target, block.last_filament_id, false, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreCooling, "Multi extruder pre cooling");
         return;
     }
     if (!pre_cooling && pre_heating) {
@@ -2565,13 +2438,6 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
             return;
         float heating_start_time = move_iter_upper->time[valid_machine_id] - (target_temp - curr_temp) / ext_heating_rate;
         auto heating_move_iter = std::upper_bound(move_iter_lower, move_iter_upper + 1, heating_start_time, [valid_machine_id = this->valid_machine_id](float time, const GCodeProcessorResult::MoveVertex& a) { return time < a.time[valid_machine_id]; });
-        if (handle_hotend_as_extruder) {
-            const auto anchor = heating_move_iter == move_iter_lower ? move_iter_lower : std::prev(heating_move_iter);
-            const auto heating_gcode_id = before_skippable_block(anchor->gcode_id);
-            if (heating_gcode_id >= block.free_lower_gcode_id)
-                add_M104_lines(heating_gcode_id, extruder_id, target_temp, block.next_filament_id, true, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreHeating, "Multi extruder pre heating");
-            return;
-        }
         if (heating_move_iter == move_iter_lower) {
             add_M104_lines(block.free_lower_gcode_id, extruder_id, target_temp, block.next_filament_id, true, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreHeating, "Multi extruder pre heating");
         } else {
@@ -2582,36 +2448,23 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
         return;
     }
     // perform cooling first and then perform heating
-    float mid_temp = std::max(idle_temperature, (curr_temp * ext_heating_rate + target_temp * parked_cooling_rate - complete_free_time_gap * parked_cooling_rate * ext_heating_rate) / (parked_cooling_rate + ext_heating_rate));
+    float mid_temp = std::max(room_temperature, (curr_temp * ext_heating_rate + target_temp * ext_cooling_rate - complete_free_time_gap * ext_cooling_rate * ext_heating_rate) / (ext_cooling_rate + ext_heating_rate));
     float heating_temp = target_temp - mid_temp;
     float heating_start_time = move_iter_upper->time[valid_machine_id] - heating_temp / ext_heating_rate;
     auto heating_move_iter = std::upper_bound(move_iter_lower, move_iter_upper + 1, heating_start_time, [valid_machine_id = this->valid_machine_id](float time, const GCodeProcessorResult::MoveVertex& a) { return time < a.time[valid_machine_id]; });
     if (heating_move_iter == move_iter_lower)
         return;
     --heating_move_iter;
-    unsigned int heating_gcode_id;
-    if (handle_hotend_as_extruder) {
-        heating_gcode_id = before_skippable_block(heating_move_iter->gcode_id);
-        if (heating_gcode_id <= block.free_lower_gcode_id)
-            return;
-        const auto after_anchor = std::upper_bound(move_iter_lower, heating_move_iter + 1, heating_gcode_id,
-            [](unsigned int id, const GCodeProcessorResult::MoveVertex& move) { return id < move.gcode_id; });
-        if (after_anchor == move_iter_lower)
-            return;
-        heating_move_iter = std::prev(after_anchor);
-    } else {
-        heating_move_iter = adjust_iter(heating_move_iter, move_iter_lower, move_iter_upper, false);
-        heating_gcode_id = heating_move_iter->gcode_id;
-    }
+    heating_move_iter = adjust_iter(heating_move_iter, move_iter_lower, move_iter_upper, false);
 
     // get the insert pos of heat cmd and recalculate time gap and delta temp
     float real_cooling_time = heating_move_iter->time[valid_machine_id] - move_iter_lower->time[valid_machine_id];
-    int real_delta_temp = std::min((int) (real_cooling_time * parked_cooling_rate), (int) curr_temp);
+    int real_delta_temp = std::min((int) (real_cooling_time * ext_cooling_rate), (int) curr_temp);
     if (real_delta_temp == 0)
         return;
-    int cooling_temp = std::max((int) idle_temperature, (int) curr_temp - real_delta_temp);
-    add_M104_lines(cooling_gcode_id, extruder_id, cooling_temp, block.last_filament_id, false, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreCooling, "Multi extruder pre cooling");
-    add_M104_lines(heating_gcode_id, extruder_id, target_temp, block.next_filament_id, true, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreHeating, "Multi extruder pre heating");
+    int cooling_temp = std::max((int) room_temperature, (int) curr_temp - real_delta_temp);
+    add_M104_lines(block.free_lower_gcode_id, extruder_id, cooling_temp, block.last_filament_id, false, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreCooling, "Multi extruder pre cooling");
+    add_M104_lines(heating_move_iter->gcode_id, extruder_id, target_temp, block.next_filament_id, true, block.next_filament_id, block.next_nozzle_id, TimeProcessor::InsertLineType::PreHeating, "Multi extruder pre heating");
 }
 
 // Single-extruder / A2L path. Idle windows are the gaps between consecutive per-filament usages on the
@@ -2621,22 +2474,20 @@ void GCodeProcessor::PreCoolingInjector::build_by_filament_blocks(const std::vec
 {
     m_extruder_free_blocks.clear();
 
-    // Filament selections represent independent hotends on a rack printer.
-    std::map<int, std::vector<ExtruderPreHeating::FilamentUsageBlock>> usage_by_idle_chain;
+    std::map<int, std::vector<ExtruderPreHeating::FilamentUsageBlock>> per_extruder_usage_blocks;
     for (auto& block : filament_usage_blocks_) {
-        const int idle_chain = handle_hotend_as_extruder ? block.filament_id : block.extruder_id;
-        usage_by_idle_chain[idle_chain].emplace_back(block);
+        per_extruder_usage_blocks[block.extruder_id].emplace_back(block);
     }
     ExtruderPreHeating::FilamentUsageBlock start_filament_block(-1, -1, -1, 0, machine_start_gcode_end_id);
     ExtruderPreHeating::FilamentUsageBlock end_filament_block(-1, -1, -1, machine_end_gcode_start_id, std::numeric_limits<unsigned int>::max());
 
-    for (auto& elem : usage_by_idle_chain) {
+    for (auto& elem : per_extruder_usage_blocks) {
         auto& blocks = elem.second;
         blocks.insert(blocks.begin(), start_filament_block);
         blocks.emplace_back(end_filament_block);
     }
 
-    for (auto& elem : usage_by_idle_chain) {
+    for (auto& elem : per_extruder_usage_blocks) {
         size_t extruder_id = elem.first;
         const auto& filament_blocks = elem.second;
 
@@ -2659,9 +2510,7 @@ void GCodeProcessor::PreCoolingInjector::build_by_filament_blocks(const std::vec
             m_extruder_free_blocks.emplace_back(block);
         }
     }
-    // A rack hotend gets its flag from the nozzle changes of the prime tower, see build_extruder_free_blocks().
-    for (auto& block : m_extruder_free_blocks)
-        block.ignore_cooling_before_tower = true;
+    std::for_each(m_extruder_free_blocks.begin(), m_extruder_free_blocks.end(), [](ExtruderFreeBlock& block) { block.ignore_cooling_before_tower = true; });
     sort(m_extruder_free_blocks.begin(), m_extruder_free_blocks.end(), [](const auto& a, const auto& b) {
         return a.free_lower_gcode_id < b.free_lower_gcode_id || (a.free_lower_gcode_id == b.free_lower_gcode_id && a.free_upper_gcode_id < b.free_upper_gcode_id);
     });
@@ -2743,6 +2592,30 @@ void GCodeProcessor::UsedFilaments::reset()
 
     total_volume_cache = 0.0f;
     total_volumes_per_filament.clear();
+
+    filament_retracted_volume.clear();
+    recent_toolchange = false;
+}
+
+double GCodeProcessor::UsedFilaments::apply_retraction_tracking(double extruded_volume, size_t filament_id, double parking_volume, double extra_loading_volume)
+{
+    if (filament_id >= filament_retracted_volume.size())
+        filament_retracted_volume.resize(filament_id + 1, parking_volume);
+
+    if (recent_toolchange) {
+        extruded_volume -= extra_loading_volume;
+        recent_toolchange = false;
+    }
+
+    filament_retracted_volume[filament_id] -= extruded_volume;
+
+    if (filament_retracted_volume[filament_id] < 0.0) {
+        const double net_extruded_volume = -filament_retracted_volume[filament_id];
+        filament_retracted_volume[filament_id] = 0.0;
+        return net_extruded_volume;
+    }
+
+    return 0.0;
 }
 
 void GCodeProcessor::UsedFilaments::increase_support_caches(double extruded_volume)
@@ -2875,10 +2748,13 @@ void GCodeProcessorResult::reset() {
 
     // moves and lines_ends grow with the print: free them, as no reset result reuses the capacity.
     clear_and_shrink(moves);
+    clear_and_shrink(overhang_line_profiles);
     plate_mass = {};
+    first_layer_print_bbox.reset();
     object_masses.clear();
     body_masses.clear();
     support_masses.clear();
+    has_overhang_metadata = false;
     clear_and_shrink(lines_ends);
     printable_area = Pointfs();
     //BBS: add bed exclude area
@@ -2963,32 +2839,6 @@ static unsigned int next_result_id(unsigned int &last_id)
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
     return ++ last_id;
-}
-
-bool GCodeProcessor::contains_reserved_tag(const std::string& gcode, std::string& found_tag)
-{
-    bool ret = false;
-
-    GCodeReader parser;
-    auto& _tags = s_IsBBLPrinter ? Reserved_Tags : Reserved_Tags_compatible;
-    parser.parse_buffer(gcode, [&ret, &found_tag, _tags](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
-        std::string comment = line.raw();
-        // Orca: an indented tag is processed as a tag too, see process_gcode_line()
-        comment.erase(0, std::min(comment.find_first_not_of(" \t"), comment.size()));
-        if (comment.length() > 2 && comment.front() == ';') {
-            comment = comment.substr(1);
-            for (const std::string& s : _tags) {
-                if (boost::starts_with(comment, s)) {
-                    ret = true;
-                    found_tag = comment;
-                    parser.quit_parsing();
-                    return;
-                }
-            }
-        }
-        });
-
-    return ret;
 }
 
 bool GCodeProcessor::contains_reserved_tags(const std::string& gcode, unsigned int max_count, std::vector<std::string>& found_tag, bool is_bbl_printer)
@@ -3215,6 +3065,7 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
     BoundingBox plate_printable_bbox = plate_printable_poly.bounding_box();
     if (plate_printable_poly.is_valid()) {
         plate_printable_bbox.offset(scale_(2.0)); // Expand the range to provide a tolerance
+        BuildVolume::open_edge(plate_printable_bbox, m_belt_open_edge);
     } else
         plate_printable_bbox.defined = false; //when this is used, the printable area config was missing, something wrong
 
@@ -3340,6 +3191,18 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     size_t filament_count = config.filament_diameter.values.size();
     m_result.filaments_count = filament_count;
 
+    // On SEMM printers using Type 2 wipe tower with filament ramming (e.g. Prusa MMU),
+    // filaments are parked in the cooling tube and oscillate during cooling/stamping/loading.
+    // Track per-filament retracted volume so those non-extruding moves are not billed as plastic.
+    const bool is_wipe_tower_type2 = !m_machine.is_bambu() && config.wipe_tower_type.value == WipeTowerType::Type2;
+    m_track_retracted_filament = config.single_extruder_multi_material && filament_count > 1
+                                 && config.enable_prime_tower && is_wipe_tower_type2
+                                 && config.enable_filament_ramming;
+    if (m_track_retracted_filament) {
+        m_parking_position   = static_cast<float>(config.parking_pos_retraction.value);
+        m_extra_loading_move = static_cast<float>(config.extra_loading_move.value);
+    }
+
     // Orca:
     m_is_XL_printer = is_XL_printer(config);
     m_preheat_time = config.preheat_time;
@@ -3355,6 +3218,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_nozzle_volume[idx] = config.nozzle_volume.values[idx];
 
     m_physical_extruder_map = config.physical_extruder_map.values;
+    m_is_imex = config.is_imex.value;
     // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
     m_extruder_max_nozzle_count = config.extruder_max_nozzle_count.values;
 
@@ -3366,13 +3230,10 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_filament_types[idx] = config.filament_type.get_at(idx);
     m_nozzle_diameter                    = config.nozzle_diameter.values;
     m_hotend_cooling_rate                = config.hotend_cooling_rate.values;
-    m_hotend_cooling_rate_on_rack        = config.hotend_cooling_rate_on_rack.values;
     m_hotend_heating_rate                = config.hotend_heating_rate.values;
     m_filament_pre_cooling_temp          = config.filament_pre_cooling_temperature.values;
     m_filament_preheat_temperature_delta = config.filament_preheat_temperature_delta.values;
-    m_min_temperature_when_ec            = config.min_temperature_when_ec.values;
     m_enable_pre_heating                 = config.enable_pre_heating.value;
-    m_handle_hotend_as_extruder           = config.handle_hotend_as_extruder.value;
     if (const ConfigOptionBool* has_switcher = config.option<ConfigOptionBool>("has_filament_switcher"))
         m_has_filament_switcher = has_switcher->value;
     m_result.extruder_types.resize(config.extruder_type.values.size());
@@ -3470,6 +3331,16 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_machine_frame_transform.init_from_config(config);
     m_result.machine_frame_transform_active = m_machine_frame_transform.is_active();
     m_belt_printer = config.belt_printer.value;
+    // The bed-area check compares G-code X and Y, so the open edge follows the axis remap. A belt axis
+    // remapped to G-code Z is never checked there and needs no opening.
+    m_belt_open_edge.reset();
+    if (const std::optional<BedOpenEdge> edge = BeltTransformPipeline::infinite_axis_edge(config))
+        for (const int gcode_axis : { 0, 1 }) {
+            const int remap = static_cast<int>((gcode_axis == 0 ? config.gcode_remap_x : config.gcode_remap_y).value);
+            // Values 0-2 are pos_x/y/z; neg_* and rev_* (3-8) flip the sign of the source axis remap % 3.
+            if (remap % 3 == edge->axis)
+                m_belt_open_edge = BedOpenEdge{ gcode_axis, edge->at_max != (remap >= 3) };
+        }
     m_belt_linear  = m_belt_printer ? std::optional<Matrix3d>(BeltTransformPipeline::build_gcode_back_transform(config).linear()) :
                                       std::nullopt;
 
@@ -3550,6 +3421,8 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (physical_extruder_map != nullptr) {
         m_physical_extruder_map = physical_extruder_map->values;
     }
+    if (const ConfigOptionBool* is_imex = config.option<ConfigOptionBool>("is_imex"); is_imex != nullptr)
+        m_is_imex = is_imex->value;
 
     // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
     const ConfigOptionIntsNullable* extruder_max_nozzle_count = config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
@@ -3563,8 +3436,6 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     const ConfigOptionFloatsNullable* hotend_cooling_rate = config.option<ConfigOptionFloatsNullable>("hotend_cooling_rate");
     if (hotend_cooling_rate != nullptr)
         m_hotend_cooling_rate = hotend_cooling_rate->values;
-    if (const auto* rate = config.option<ConfigOptionFloatsNullable>("hotend_cooling_rate_on_rack"))
-        m_hotend_cooling_rate_on_rack = rate->values;
 
     const ConfigOptionFloatsNullable* hotend_heating_rate = config.option<ConfigOptionFloatsNullable>("hotend_heating_rate");
     if (hotend_heating_rate != nullptr)
@@ -3577,8 +3448,6 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     const ConfigOptionFloatsNullable* filament_preheat_temperature_delta = config.option<ConfigOptionFloatsNullable>("filament_preheat_temperature_delta");
     if (filament_preheat_temperature_delta != nullptr)
         m_filament_preheat_temperature_delta = filament_preheat_temperature_delta->values;
-    if (const ConfigOptionFloats *min_temperature_when_ec = config.option<ConfigOptionFloats>("min_temperature_when_ec"))
-        m_min_temperature_when_ec = min_temperature_when_ec->values;
 
     const ConfigOptionBool* enable_pre_heating = config.option<ConfigOptionBool>("enable_pre_heating");
     if (enable_pre_heating != nullptr)
@@ -3736,6 +3605,22 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 
     const ConfigOptionPoints* extruder_offset = config.option<ConfigOptionPoints>("extruder_offset");
     const ConfigOptionBool* single_extruder_multi_material = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    const ConfigOptionBool* enable_prime_tower = config.option<ConfigOptionBool>("enable_prime_tower");
+    if (enable_prime_tower == nullptr)
+        enable_prime_tower = config.option<ConfigOptionBool>("wipe_tower");
+    const ConfigOptionEnum<WipeTowerType>* wipe_tower_type = config.option<ConfigOptionEnum<WipeTowerType>>("wipe_tower_type");
+    const ConfigOptionBool* enable_filament_ramming = config.option<ConfigOptionBool>("enable_filament_ramming");
+    const bool is_semm = single_extruder_multi_material != nullptr && single_extruder_multi_material->getBool();
+    const bool has_prime_tower = enable_prime_tower != nullptr && enable_prime_tower->getBool();
+    const bool is_type2 = !m_machine.is_bambu() && (wipe_tower_type == nullptr || wipe_tower_type->value == WipeTowerType::Type2);
+    const bool ramming_enabled = enable_filament_ramming == nullptr || enable_filament_ramming->getBool();
+    m_track_retracted_filament = is_semm && m_result.filaments_count > 1 && has_prime_tower && is_type2 && ramming_enabled;
+    if (m_track_retracted_filament) {
+        if (const ConfigOptionFloat* parking_pos = config.option<ConfigOptionFloat>("parking_pos_retraction"); parking_pos != nullptr)
+            m_parking_position = static_cast<float>(parking_pos->value);
+        if (const ConfigOptionFloat* extra_load = config.option<ConfigOptionFloat>("extra_loading_move"); extra_load != nullptr)
+            m_extra_loading_move = static_cast<float>(extra_load->value);
+    }
     if (extruder_offset != nullptr) {
         //BBS: for single extruder multi material, only use the offset of first extruder
         if (single_extruder_multi_material != nullptr && single_extruder_multi_material->getBool()) {
@@ -3954,6 +3839,9 @@ void GCodeProcessor::reset()
     m_flushing = false;
     m_virtual_flushing = false;
     m_wipe_tower = false;
+    m_track_retracted_filament = false;
+    m_parking_position = 0.0f;
+    m_extra_loading_move = 0.0f;
     // reset SKIPPABLE tracking + the collected ranges (stored on the member; see run_post_process).
     m_skippable = false;
     m_skippable_type = SkipType::stNone;
@@ -3978,12 +3866,19 @@ void GCodeProcessor::reset()
     m_fan_speed = 0.0f;
     m_z_offset = 0.0f;
     m_pressure_advance = 0.0f;
+    // Orca: Imported G-code without overhang tags is treated as fully supported.
+    m_overhang_percentage = 0.0f;
+    m_overhang_z_distance = 0.0f;
+    m_overhang_profile.clear();
+    m_overhang_profile_samples = 0;
+    m_open_overhang_line_profile = 0;
 
     m_extrusion_role = erNone;
 
     m_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_last_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_extruder_id = static_cast<unsigned char>(-1);
+    m_selected_tool = -1;
     // clear the multi-nozzle occupancy tracker between slices (the richer hotend-change model's only
     // mutable state). Inert for the single-nozzle fleet (never populated).
     m_nozzle_status_recorder = MultiNozzleUtils::NozzleStatusRecorder{};
@@ -4000,6 +3895,7 @@ void GCodeProcessor::reset()
     }
 
     m_physical_extruder_map.clear();
+    m_is_imex = false;
     m_extruder_max_nozzle_count = { 1 };
 
     // reset pre-heat / pre-cool injector estimator inputs to defaults. Repopulated by apply_config
@@ -4007,10 +3903,8 @@ void GCodeProcessor::reset()
     m_filament_types.clear();
     m_nozzle_diameter.clear();
     m_hotend_cooling_rate = m_hotend_heating_rate = { 2.f };
-    m_hotend_cooling_rate_on_rack = { 2.f };
     m_filament_pre_cooling_temp = { 0 };
     m_filament_preheat_temperature_delta.clear();
-    m_min_temperature_when_ec.clear();
     m_enable_pre_heating = false;
     m_handle_hotend_as_extruder = false;
     m_has_filament_switcher = false;
@@ -4116,7 +4010,7 @@ void GCodeProcessor::process_file(const std::string& filename, std::function<voi
             auto printer_model_opt = config.opt<ConfigOptionString>("printer_model");
             if (printer_model_opt && !printer_model_opt->value.empty()) {
                 // TODO: Orca hack, proper vendor check?
-                GCodeProcessor::s_IsBBLPrinter = boost::starts_with(printer_model_opt->value, "Bambu Lab");
+                m_machine = Machine::from_bambu_flag(boost::starts_with(printer_model_opt->value, "Bambu Lab"));
             }
 
             ConfigOptionStrings *filament_color = config.opt<ConfigOptionStrings>("filament_colour");
@@ -4661,8 +4555,12 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
 
     // extrusion role tag
-    if (boost::starts_with(comment, reserved_tag(ETags::Role))) {
-        set_extrusion_role(ExtrusionEntity::string_to_role(comment.substr(reserved_tag(ETags::Role).length())));
+    if (boost::starts_with(comment, machine_tag(ETags::Role))) {
+        set_extrusion_role(ExtrusionEntity::string_to_role(comment.substr(machine_tag(ETags::Role).length())));
+        // A measured role entered without a fresh reading must not inherit the model printed before
+        // a support or another unmeasured section.
+        if (!measures_overhang(m_extrusion_role))
+            m_overhang_percentage = 0.0f;
         if (m_extrusion_role == erExternalPerimeter)
             m_seams_detector.activate(true);
         m_processing_start_custom_gcode = (m_extrusion_role == erCustom && m_g1_line_id == 0);
@@ -4719,23 +4617,23 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
     }
     // wipe start tag
-    if (boost::starts_with(comment, reserved_tag(ETags::Wipe_Start))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Wipe_Start))) {
         m_wiping = true;
         return;
     }
 
     // wipe end tag
-    if (boost::starts_with(comment, reserved_tag(ETags::Wipe_End))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Wipe_End))) {
         m_wiping = false;
         return;
     }
 
-    if (boost::starts_with(comment, reserved_tag(ETags::Wipe_Tower_Start))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Wipe_Tower_Start))) {
         m_wipe_tower = true;
         return;
     }
 
-    if (boost::starts_with(comment, reserved_tag(ETags::Wipe_Tower_End))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Wipe_Tower_End))) {
         m_wipe_tower = false;
         m_used_filaments.process_wipe_tower_cache(this);
         return;
@@ -4815,20 +4713,103 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
 
     if (!producers_enabled || m_producer == EProducer::OrcaSlicer) {
         // height tag
-        if (boost::starts_with(comment, reserved_tag(ETags::Height))) {
-            if (!parse_number(comment.substr(reserved_tag(ETags::Height).size()), m_forced_height))
+        if (boost::starts_with(comment, machine_tag(ETags::Height))) {
+            if (!parse_number(comment.substr(machine_tag(ETags::Height).size()), m_forced_height))
                 BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid value for Height (" << comment << ").";
             return;
         }
         // width tag
-        if (boost::starts_with(comment, reserved_tag(ETags::Width))) {
-            if (!parse_number(comment.substr(reserved_tag(ETags::Width).size()), m_forced_width))
+        if (boost::starts_with(comment, machine_tag(ETags::Width))) {
+            if (!parse_number(comment.substr(machine_tag(ETags::Width).size()), m_forced_width))
                 BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid value for Width (" << comment << ").";
             return;
         }
+        // Orca: Accept only finite, nonnegative spacing. Invalid tags clear a stale override, and this
+        // auxiliary tag alone must not advertise overhang data when no percentages were provided.
+        if (boost::starts_with(comment, machine_tag(ETags::Overhang_Z_Distance))) {
+            float z_distance = 0.0f;
+            if (!parse_overhang_number(comment.substr(machine_tag(ETags::Overhang_Z_Distance).size()), z_distance) ||
+                !std::isfinite(z_distance) || z_distance < 0.0f) {
+                m_overhang_z_distance = 0.0f;
+                BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid Overhang Z distance (" << comment << ").";
+                return;
+            }
+            m_overhang_z_distance = z_distance;
+            return;
+        }
+        // Orca: Validate a temporary value before publishing it: parsing can partially succeed, and
+        // clamping alone does not reject NaN. Clear invalid readings so they cannot poison preview colors.
+        if (boost::starts_with(comment, machine_tag(ETags::Overhang))) {
+            // Orca: A new scalar reading supersedes any pending profile from preceding metadata,
+            // and starts a new line: the pieces of a split line carry no metadata between them.
+            m_overhang_profile.clear();
+            m_overhang_profile_samples = 0;
+            m_open_overhang_line_profile = 0;
+            float percentage = 0.0f;
+            if (!parse_overhang_number(comment.substr(machine_tag(ETags::Overhang).size()), percentage) ||
+                !std::isfinite(percentage)) {
+                m_overhang_percentage = 0.0f;
+                BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid value for Overhang (" << comment << ").";
+                return;
+            }
+            m_overhang_percentage = std::clamp(percentage, 0.0f, MAX_OVERHANG_PERCENTAGE);
+            m_result.has_overhang_metadata = true;
+            return;
+        }
+        // Uniform profiles arrive as total,offset,percentages... in ordered chunks, a run of equal cells as
+        // value*count. Validate complete numbers, bounds and ordering before allowing a profile into the preview.
+        const bool arc_profile = boost::starts_with(comment, machine_tag(ETags::Overhang_Arc));
+        if (arc_profile || boost::starts_with(comment, machine_tag(ETags::Overhang_Line))) {
+            const ETags type = arc_profile ? ETags::Overhang_Arc : ETags::Overhang_Line;
+            m_open_overhang_line_profile = 0;
+            std::string_view data = comment.substr(machine_tag(type).size());
+            const auto next_token = [&data]() {
+                const size_t comma = data.find(',');
+                const std::string_view token = data.substr(0, comma);
+                data = comma == std::string_view::npos ? std::string_view{} : data.substr(comma + 1);
+                return token;
+            };
+            // Orca: The legacy numeric parser supports int, not size_t. Keep the bounded header portable
+            // and reject missing fields before calling converters that require a nonempty string.
+            int total = 0;
+            int offset = 0;
+            bool valid = !data.empty() && data.back() != ',' && parse_overhang_number(next_token(), total) &&
+                !data.empty() && parse_overhang_number(next_token(), offset) && !data.empty() &&
+                total >= 2 && total <= MAX_OVERHANG_PROFILE_SAMPLES && offset >= 0;
+            if (valid && offset == 0) {
+                m_overhang_profile.clear();
+                m_overhang_profile_samples = total;
+                m_overhang_profile_type = type;
+            }
+            valid = valid && type == m_overhang_profile_type &&
+                total == m_overhang_profile_samples && offset == GCodeProcessorResult::overhang_cells(m_overhang_profile);
+            while (valid && !data.empty()) {
+                const std::string_view token = next_token();
+                const size_t star = token.find('*');
+                float percentage = 0.0f;
+                int count = 1;
+                const size_t cells = GCodeProcessorResult::overhang_cells(m_overhang_profile);
+                valid = parse_overhang_number(token.substr(0, star), percentage) && std::isfinite(percentage) &&
+                    percentage >= 0.0f && percentage <= MAX_OVERHANG_PERCENTAGE &&
+                    (star == std::string_view::npos ||
+                        (parse_overhang_number(token.substr(star + 1), count) && count >= 2)) &&
+                    cells + size_t(count) <= size_t(total);
+                // Keep runs, whether the G-code wrote equal cells as value*count or one by one.
+                if (valid && !m_overhang_profile.empty() && m_overhang_profile.back().percentage == percentage)
+                    m_overhang_profile.back().end_cell = uint32_t(cells + count);
+                else if (valid)
+                    m_overhang_profile.push_back({uint32_t(cells + count), percentage});
+            }
+            if (!valid) {
+                m_overhang_profile.clear();
+                m_overhang_profile_samples = 0;
+                BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid overhang profile (" << comment << ").";
+            }
+            return;
+        }
         // Orca: manual tool change tag
-        if (m_manual_filament_change && boost::starts_with(comment, reserved_tag(ETags::Manual_Tool_Change))) {
-            std::string_view tool_change_cmd = comment.substr(reserved_tag(ETags::Manual_Tool_Change).length());
+        if (m_manual_filament_change && boost::starts_with(comment, machine_tag(ETags::Manual_Tool_Change))) {
+            std::string_view tool_change_cmd = comment.substr(machine_tag(ETags::Manual_Tool_Change).length());
             if (boost::starts_with(tool_change_cmd, "T")) {
                 process_T(tool_change_cmd);
             }
@@ -4836,7 +4817,7 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     }
 
     // color change tag
-    if (boost::starts_with(comment, reserved_tag(ETags::Color_Change))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Color_Change))) {
         unsigned char filament_id = 0;
         static std::vector<std::string> Default_Colors = {
             "#0B2C7A", // { 0.043f, 0.173f, 0.478f }, // bluish
@@ -4907,7 +4888,7 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     }
 
     // pause print tag
-    if (comment == reserved_tag(ETags::Pause_Print)) {
+    if (comment == machine_tag(ETags::Pause_Print)) {
         store_move_vertex(EMoveType::Pause_Print);
         CustomGCode::Item item = { static_cast<double>(m_end_position[2]), CustomGCode::PausePrint, get_filament_id() + 1, "", ""};
         m_result.custom_gcode_per_print_z.emplace_back(item);
@@ -4917,7 +4898,7 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     }
 
     // custom code tag
-    if (comment == reserved_tag(ETags::Custom_Code)) {
+    if (comment == machine_tag(ETags::Custom_Code)) {
         store_move_vertex(EMoveType::Custom_GCode);
         CustomGCode::Item item = { static_cast<double>(m_end_position[2]), CustomGCode::Custom, get_filament_id() + 1, "", ""};
         m_result.custom_gcode_per_print_z.emplace_back(item);
@@ -4926,13 +4907,13 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     }
 
     // Orca: the next printing move starts an outer wall, whatever its role
-    if (comment == reserved_tag(ETags::Outer_Overhang_Wall)) {
+    if (comment == machine_tag(ETags::Outer_Overhang_Wall)) {
         m_outer_overhang_pending = true;
         return;
     }
 
     // layer change tag
-    if (comment == reserved_tag(ETags::Layer_Change)) {
+    if (comment == machine_tag(ETags::Layer_Change)) {
         ++m_layer_id;
         return;
     }
@@ -5448,6 +5429,11 @@ void GCodeProcessor::update_position_known_from_move(const GCodeReader::GCodeLin
 
 void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line, const std::optional<unsigned int>& remaining_internal_g1_lines)
 {
+    const bool new_profile = m_overhang_profile_samples != 0;
+    GCodeProcessorResult::OverhangRuns profile = take_overhang_profile(line, ETags::Overhang_Line);
+    Vec3f start = Vec3f::Zero();
+    if (!profile.empty() && !m_result.moves.empty())
+        start = m_result.moves.back().position;
     std::array<std::optional<double>, 4> g1_axes = { std::nullopt, std::nullopt, std::nullopt, std::nullopt };
     if (line.has_x()) g1_axes[X] = (double)line.x();
     if (line.has_y()) g1_axes[Y] = (double)line.y();
@@ -5464,6 +5450,39 @@ void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line, const std::o
             g1_feedrate = line.precise_value(F);
     }
     process_G1(g1_axes, g1_feedrate);
+    if (!new_profile && m_open_overhang_line_profile == 0)
+        return;
+    // Feedrate-only G1 commands may sit between the pieces of a split line.
+    if (!new_profile && !line.has_x() && !line.has_y() && !line.has_z() && !line.has_e())
+        return;
+    // A piece in a role the metadata does not measure ends the split line instead of extending it.
+    GCodeProcessorResult::MoveVertex *move = !m_result.moves.empty() && line.cmd() == "G1" && m_result.moves.back().gcode_id == m_line_id &&
+        m_result.moves.back().type == EMoveType::Extrude && measures_overhang(m_extrusion_role) ? &m_result.moves.back() : nullptr;
+    const unsigned int open_profile = std::exchange(m_open_overhang_line_profile, 0);
+    if (move == nullptr)
+        return;
+    // The planner processes the original G1 once. Only the renderer will subdivide its profile,
+    // including any actual-speed vertices inserted later by the time processor.
+    if (!profile.empty()) {
+        m_result.overhang_line_profiles.push_back({start, move->position, std::move(profile)});
+        move->overhang_profile_id = m_open_overhang_line_profile = static_cast<unsigned int>(m_result.overhang_line_profiles.size());
+        m_result.has_overhang_metadata = true;
+        return;
+    }
+    // The pressure equalizer and the fan mover split a G1 after the profile was written, keeping its marker on
+    // every piece. Extend the profile over the collinear pieces that follow, so each renders its own cells.
+    if (new_profile || open_profile == 0 || !has_inline_tag(line.comment(), ETags::Overhang_Line_Apply))
+        return;
+    GCodeProcessorResult::OverhangLineProfile &open = m_result.overhang_line_profiles[open_profile - 1];
+    const Vec3f chain = move->position - open.start;
+    const Vec3f covered = open.end - open.start;
+    const float chain_length_squared = chain.squaredNorm();
+    // Positions carry three decimals, so the previous end may sit a few microns off the extended line.
+    if (chain_length_squared <= covered.squaredNorm() || covered.dot(chain) <= 0.0f ||
+        (covered - chain * (covered.dot(chain) / chain_length_squared)).norm() > 0.01f)
+        return;
+    open.end = move->position;
+    move->overhang_profile_id = m_open_overhang_line_profile = open_profile;
 }
 
 void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes, const std::optional<double>& feedrate,
@@ -5575,19 +5594,32 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         }
     }
 
-    if (type == EMoveType::Extrude) {
-        float volume_extruded_filament = area_filament_cross_section * delta_pos[E];
-        float area_toolpath_cross_section = volume_extruded_filament / delta_xyz;
+    const double volume_extruded_filament = static_cast<double>(area_filament_cross_section) * static_cast<double>(delta_pos[E]);
+    double accounted_volume = 0.0;
+    if (m_track_retracted_filament) {
+        if (!m_flushing && delta_pos[E] != 0.0f) {
+            accounted_volume = m_used_filaments.apply_retraction_tracking(
+                volume_extruded_filament,
+                static_cast<size_t>(get_filament_id()),
+                static_cast<double>(area_filament_cross_section) * static_cast<double>(m_parking_position),
+                static_cast<double>(area_filament_cross_section) * static_cast<double>(m_extra_loading_move));
+        }
+    } else if (type == EMoveType::Extrude) {
+        accounted_volume = volume_extruded_filament;
+    }
 
-        if(m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role ==ExtrusionRole::erSupportTransition)
-            m_used_filaments.increase_support_caches(volume_extruded_filament);
-        else if (m_extrusion_role==ExtrusionRole::erWipeTower) {
-            m_used_filaments.increase_wipe_tower_caches(volume_extruded_filament);
-        }
-        else {
-            // save extruded volume to the cache
-            m_used_filaments.increase_model_caches(volume_extruded_filament);
-        }
+    if (accounted_volume > 0.0) {
+        if (m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role == ExtrusionRole::erSupportTransition)
+            m_used_filaments.increase_support_caches(accounted_volume);
+        else if (m_extrusion_role == ExtrusionRole::erWipeTower)
+            m_used_filaments.increase_wipe_tower_caches(accounted_volume);
+        else
+            m_used_filaments.increase_model_caches(accounted_volume);
+    }
+
+    float overhang_width_ratio = 0.f;
+    if (type == EMoveType::Extrude) {
+        float area_toolpath_cross_section = static_cast<float>(volume_extruded_filament) / delta_xyz;
         // volume extruded filament / tool displacement = area toolpath cross section
         m_mm3_per_mm = area_toolpath_cross_section;
 
@@ -5631,6 +5663,10 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         if (m_width == 0.0f)
             m_width = DEFAULT_TOOLPATH_WIDTH;
 
+        // Orca: The overhang angle uses the full width, whether tagged or derived from extrusion. Legacy G-code has
+        // no slice-plane spacing, which differs from the extrusion height when layers have different thicknesses.
+        if (measures_overhang(m_extrusion_role))
+            overhang_width_ratio = m_width / (m_overhang_z_distance > 0.0f ? m_overhang_z_distance : m_height);
         // clamp width to avoid artifacts which may arise from wrong values of m_height
         m_width = std::min(m_width, std::max(2.0f, 4.0f * m_height));
     }
@@ -6005,6 +6041,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
     // store move
     store_move_vertex(type);
+    m_result.moves.back().overhang_width_ratio = overhang_width_ratio;
 }
 
 void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
@@ -6336,8 +6373,63 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
     // do not save the move
 }
 
+bool GCodeProcessor::has_inline_tag(std::string_view comment, ETags tag)
+{
+    // Splitting on semicolons supports both an existing human-readable comment and an appended marker. The two tag
+    // dialects spell a marker alike but for its spacing, which trimming drops, so either dialect's marker matches.
+    const auto trim = [](std::string_view value) {
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
+            value.remove_prefix(1);
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
+            value.remove_suffix(1);
+        return value;
+    };
+    const std::string_view marker = trim(reserved_tag(tag, false));
+    while (!comment.empty()) {
+        const size_t separator = comment.find(';');
+        if (trim(comment.substr(0, separator)) == marker)
+            return true;
+        comment = separator == std::string_view::npos ? std::string_view{} : comment.substr(separator + 1);
+    }
+    return false;
+}
+
+GCodeProcessorResult::OverhangRuns GCodeProcessor::take_overhang_profile(const GCodeReader::GCodeLine& line, ETags type)
+{
+    if (m_overhang_profile_samples == 0)
+        return {};
+    // A profile is inert until an exact standalone marker in this motion's inline comment binds it.
+    const bool apply_overhang_profile = has_inline_tag(line.comment(), type == ETags::Overhang_Arc ?
+        ETags::Overhang_Arc_Apply : ETags::Overhang_Line_Apply);
+
+    // Feedrate-only G1 commands may be inserted between metadata and the extrusion.
+    if (type == ETags::Overhang_Line && !apply_overhang_profile &&
+        !line.has_x() && !line.has_y() && !line.has_z() && !line.has_e())
+        return {};
+
+    // Every motion consumes the candidate, marked or not. Missing chunks or a missing marker leave the scalar
+    // fallback untouched, so a removed or inserted line cannot carry a profile to an unmarked move.
+    GCodeProcessorResult::OverhangRuns overhang_profile;
+    if (apply_overhang_profile && m_overhang_profile_type == type)
+        overhang_profile.swap(m_overhang_profile);
+    else
+        m_overhang_profile.clear();
+    // Orca: An inline marker alone is not metadata: two empty containers also have matching sizes.
+    // Require the minimum valid profile length. A role the metadata does not measure stays N/A, whatever
+    // profile a foreign file attaches to it. The Overhang view becomes available once the profile colours an
+    // extrusion the result keeps.
+    if (!apply_overhang_profile || !measures_overhang(m_extrusion_role) || m_overhang_profile_samples < 2 ||
+        GCodeProcessorResult::overhang_cells(overhang_profile) != m_overhang_profile_samples)
+        overhang_profile.clear();
+    m_overhang_profile_samples = 0;
+    return overhang_profile;
+}
+
 void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool clockwise)
 {
+    const GCodeProcessorResult::OverhangRuns overhang_profile = take_overhang_profile(line, ETags::Overhang_Arc);
+    m_open_overhang_line_profile = 0;
+
     enum class EFitting { None, IJ, R };
     std::string_view axis_pos_I;
     std::string_view axis_pos_J;
@@ -6487,15 +6579,16 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
     };
 
     // Orca: see m_smooth_arc. Other firmware splits an arc into segments it plans like any other moves.
-    if (s_IsBBLPrinter && m_flavor != gcfKlipper) {
+    if (m_machine.is_bambu() && m_flavor != gcfKlipper) {
         const auto tangent = [clockwise](const Vec3d& radial) {
             return Vec3f(clockwise ? Vec3f(radial.y(), -radial.x(), 0.0f) : Vec3f(-radial.y(), radial.x(), 0.0f)).normalized();
         };
         m_smooth_arc = SmoothArc{ float(arc.start_radius()), tangent(rel_arc_start), tangent(rel_arc_end), true, false };
     }
 
-    auto internal_only_g1_line = [this](const AxisCoords& target, bool has_z, const std::optional<float>& feedrate,
-        const std::optional<float>& extrusion, const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt) {
+    auto internal_only_g1_line = [this, &overhang_profile](const AxisCoords& target, bool has_z, const std::optional<float>& feedrate,
+        const std::optional<float>& extrusion, double start_fraction, double end_fraction,
+        const std::optional<unsigned int>& remaining_internal_g1_lines = std::nullopt) {
           std::array<std::optional<double>, 4> g1_axes = { target[X], target[Y], std::nullopt, std::nullopt };
           std::optional<double> g1_feedrate = std::nullopt;
           if (has_z)
@@ -6504,11 +6597,47 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
               g1_axes[E] = target[E];
           if (feedrate.has_value())
               g1_feedrate = (double)*feedrate / MMMIN_TO_MMSEC;
+          // Orca: Reuse the existing timing/geometry tessellation exactly. Each preview segment gets
+          // its local maximum, including interior profile samples so narrow unsupported patches survive.
+          // Interpolate boundary readings because profile spacing need not match firmware segmentation.
+          const float fallback = m_overhang_percentage;
+          if (const size_t samples = GCodeProcessorResult::overhang_cells(overhang_profile); samples >= 2) {
+              const double last = double(samples - 1);
+              const double begin = std::clamp(start_fraction, 0.0, 1.0) * last;
+              const double end = std::clamp(end_fraction, 0.0, 1.0) * last;
+              const auto at = [&overhang_profile](size_t i) { return GCodeProcessorResult::overhang_run(overhang_profile, i)->percentage; };
+              // The cap stands for no lower edge within reach, not for a distance: between it and a measured sample, a
+              // chord end reads the nearer of the two instead of a blend. A wall clamped at ten widths reads the same
+              // cap, and stands for no one distance either.
+              const auto interpolate = [&at, samples](double position) {
+                  const size_t i = size_t(position);
+                  const size_t next = std::min(i + 1, samples - 1);
+                  const float here = at(i);
+                  const float there = at(next);
+                  if (here != there && std::max(here, there) >= MAX_OVERHANG_PERCENTAGE)
+                      return position - double(i) < 0.5 ? here : there;
+                  return here + float(position - i) * (there - here);
+              };
+              m_overhang_percentage = std::max(interpolate(begin), interpolate(end));
+              // The interior samples from..to, a run at a time.
+              const size_t from = size_t(std::ceil(begin));
+              const size_t to   = size_t(end);
+              for (auto run = GCodeProcessorResult::overhang_run(overhang_profile, from); from <= to; ++run) {
+                  m_overhang_percentage = std::max(m_overhang_percentage, run->percentage);
+                  if (run->end_cell > to)
+                      break;
+              }
+          }
           if (m_smooth_arc)
               m_smooth_arc->last_chord = !remaining_internal_g1_lines.has_value();
           process_G1(g1_axes, g1_feedrate, G1DiscretizationOrigin::G2G3, remaining_internal_g1_lines);
           if (m_smooth_arc)
               m_smooth_arc->first_chord = false;
+          m_overhang_percentage = fallback;
+          // The profile is overhang metadata once it colours an extrusion of this arc that the result keeps.
+          if (!overhang_profile.empty() && !m_result.moves.empty() && m_result.moves.back().gcode_id == m_line_id &&
+              m_result.moves.back().type == EMoveType::Extrude)
+              m_result.has_overhang_metadata = true;
     };
 
     if (m_flavor == gcfMarlinFirmware) {
@@ -6570,14 +6699,15 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
 
                 m_start_position = m_end_position; // this is required because we are skipping the call to process_gcode_line()
                 internal_only_g1_line(adjust_target(arc_target, prev_target), z_per_segment != 0.0, (i == 1) ? feedrate : std::nullopt,
-                    extrusion, segments - i);
+                    extrusion, double(i - 1) / segments, double(i) / segments, segments - i);
                 prev_target = arc_target;
             }
         }
 
         // Ensure last segment arrives at target location.
         m_start_position = m_end_position; // this is required because we are skipping the call to process_gcode_line()
-        internal_only_g1_line(adjust_target(end_position, prev_target), arc.delta_z() != 0.0, (segments == 1) ? feedrate : std::nullopt, extrusion);
+        internal_only_g1_line(adjust_target(end_position, prev_target), arc.delta_z() != 0.0, (segments == 1) ? feedrate : std::nullopt,
+            extrusion, double(segments - 1) / segments, 1.0);
     }
     else {
         // calculate arc segments
@@ -6637,13 +6767,14 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
 
             m_start_position = m_end_position; // this is required because we are skipping the call to process_gcode_line()
             internal_only_g1_line(adjust_target(arc_target, prev_target), z_per_segment != 0.0, (i == 1) ? feedrate : std::nullopt,
-                extrusion, segments - i);
+                extrusion, double(i - 1) / segments, double(i) / segments, segments - i);
             prev_target = arc_target;
         }
 
         // Ensure last segment arrives at target location.
         m_start_position = m_end_position; // this is required because we are skipping the call to process_gcode_line()
-        internal_only_g1_line(adjust_target(end_position, prev_target), arc.delta_z() != 0.0, (segments == 1) ? feedrate : std::nullopt, extrusion);
+        internal_only_g1_line(adjust_target(end_position, prev_target), arc.delta_z() != 0.0, (segments == 1) ? feedrate : std::nullopt,
+            extrusion, double(segments - 1) / segments, 1.0);
     }
 
     m_smooth_arc.reset();
@@ -6669,7 +6800,7 @@ void GCodeProcessor::process_G29(const GCodeReader::GCodeLine& line)
 {
     // Firmware may split one bed-leveling sequence across multiple G29 subcommands.
     constexpr float g29_time = 260.0f;
-    const bool should_add_time = !s_IsBBLPrinter || m_measure_g29_time;
+    const bool should_add_time = !m_machine.is_bambu() || m_measure_g29_time;
     if (should_add_time && !m_g29_time_added) {
         simulate_st_synchronize(g29_time);
         m_g29_time_added = true;
@@ -6887,10 +7018,24 @@ void GCodeProcessor::process_M83(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::process_M104(const GCodeReader::GCodeLine& line)
 {
-    int filament_id = get_filament_id();
     float new_temp;
     if (line.has_value('S', new_temp))
-        m_extruder_temps[filament_id] = new_temp;
+        set_nozzle_temperature(line, new_temp);
+}
+
+void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
+{
+    const int filament_id = get_filament_id();
+    float     tool;
+    // Bambu firmware numbers its physical extruders and IDEX printers their heads, so T is not read there.
+    if (m_machine.is_bambu() || m_is_imex || !line.has_value('T', tool) ||
+        static_cast<int>(tool) == (m_selected_tool >= 0 ? m_selected_tool : filament_id)) {
+        m_extruder_temps[filament_id] = temperature;
+        return;
+    }
+    // Another tool: it heats the filament of the same number, if there is one.
+    if (tool >= 0.f && static_cast<size_t>(tool) < m_extruder_temps.size())
+        m_extruder_temps[static_cast<size_t>(tool)] = temperature;
 }
 
 void GCodeProcessor::process_VM104(const GCodeReader::GCodeLine& line)
@@ -7028,20 +7173,9 @@ void GCodeProcessor::process_M109(const GCodeReader::GCodeLine& line)
 {
     if (m_flavor == gcfKlipper)
         simulate_st_synchronize();
-    int filament_id = get_filament_id();
     float new_temp;
-    if (line.has_value('R', new_temp)) {
-        float val;
-        if (line.has_value('T', val)) {
-            size_t eid = static_cast<size_t>(val);
-            if (eid < m_extruder_temps.size())
-                m_extruder_temps[eid] = new_temp;
-        }
-        else
-            m_extruder_temps[filament_id] = new_temp;
-    }
-    else if (line.has_value('S', new_temp))
-        m_extruder_temps[filament_id] = new_temp;
+    if (line.has_value('R', new_temp) || line.has_value('S', new_temp))
+        set_nozzle_temperature(line, new_temp);
 }
 
 void GCodeProcessor::process_VM109(const GCodeReader::GCodeLine& line)
@@ -7404,7 +7538,13 @@ void GCodeProcessor::process_M702(const GCodeReader::GCodeLine& line)
         // M702 C is expected to be sent by the custom end G-code when finalizing a print.
         // The MK3 unit shall unload and park the active filament into the MMU2 unit.
         m_time_processor.extruder_unloaded = true;
-        simulate_st_synchronize(get_filament_unload_time(filament_id));
+        const float unload_time = get_filament_unload_time(filament_id);
+        if (filament_id >= 0) {
+            m_result.lock();
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(filament_id)] += unload_time;
+            m_result.unlock();
+        }
+        simulate_st_synchronize(unload_time);
     }
 }
 
@@ -7494,6 +7634,7 @@ void GCodeProcessor::process_T(const std::string_view command, int nozzle_id)
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
         }
         else {
+            m_selected_tool = static_cast<int>(eid);
             if (eid >= m_result.filaments_count) {
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
                 return;
@@ -7633,11 +7774,9 @@ std::optional<MultiNozzleUtils::NozzleInfo> GCodeProcessor::resolve_target_nozzl
 
 void GCodeProcessor::process_filament_change(int id, int nozzle_id)
 {
-    // Independent rack hotends need their grouping during streaming to distinguish swapping a
-    // loaded hotend from unloading filament. The existing result-field gate covers other printers.
-    const auto& nozzle_group = m_handle_hotend_as_extruder && m_nozzle_group_result
-        ? m_nozzle_group_result : m_result.nozzle_group_result;
-    if (!use_multi_nozzle_change_time_model() || !nozzle_group) {
+    // Gate: outside the multi-nozzle context, or when the nozzle-grouping result is not available
+    // (e.g. re-importing a bare g-code file), run the existing single-arg model byte-for-byte.
+    if (!use_multi_nozzle_change_time_model() || !m_result.nozzle_group_result) {
         // Orca: occupancy bookkeeping is deliberately decoupled from the gated change-time model:
         // the per-slot machine-limit resolution needs the recorder during the streaming pass,
         // where the richer time model stays byte-frozen behind the result-field gate above.
@@ -7663,7 +7802,7 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
         m_last_filament_id[prev_extruder_id] = static_cast<unsigned char>(prev_filament_id);
 
     // Resolve the destination nozzle: by explicit H<nozzle> id first, else the filament's first nozzle.
-    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*nozzle_group, id, nozzle_id);
+    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*m_result.nozzle_group_result, id, nozzle_id);
     if (!target_nozzle_info)
         return;
 
@@ -7675,9 +7814,8 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
     const int old_filament_in_nozzle   = m_nozzle_status_recorder.get_filament_in_nozzle(new_nozzle_id_in_extruder);
     const int old_filament_in_extruder = m_nozzle_status_recorder.get_filament_in_nozzle(old_nozzle_id_in_extruder);
 
-    const bool nozzle_change = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
-    const bool extruder_change = new_extruder_id != old_extruder_id || (m_handle_hotend_as_extruder && nozzle_change);
-    const bool nozzle_in_extruder_change = !m_handle_hotend_as_extruder && nozzle_change;
+    const bool extruder_change          = new_extruder_id != old_extruder_id;
+    const bool nozzle_in_extruder_change = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
     const bool filament_in_nozzle_change = new_filament_id != old_filament_in_nozzle;
 
     // Orca: attribute the accumulated volume usage to the OLD extruder before switching state. Unlike
@@ -7700,11 +7838,14 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
             const float t = get_filament_unload_time(static_cast<size_t>(old_filament_in_extruder));
             extra_time += t;
             m_result.print_statistics.total_filament_unload_time += t; // Orca-only stat
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(old_filament_in_extruder)] += t;
         }
         m_time_processor.extruder_unloaded = false;
         const float t = get_filament_load_time(static_cast<size_t>(new_filament_id));
         extra_time += t;
         m_result.print_statistics.total_filament_load_time += t;       // Orca-only stat
+        if (new_filament_id >= 0)
+            m_result.print_statistics.load_time_per_filament[static_cast<size_t>(new_filament_id)] += t;
         if (filament_in_nozzle_change && old_filament_in_nozzle != -1)
             m_result.print_statistics.total_flush_filament_changes += 1;
     }
@@ -7783,6 +7924,7 @@ void GCodeProcessor::process_filament_change(int id)
     else {
         if (prev_extruder_id == -1) {
             // initialize
+            m_used_filaments.on_toolchange();
             m_extruder_id = next_extruder_id;
             m_filament_id[next_extruder_id] = next_filament_id;
             m_time_processor.extruder_unloaded = false;
@@ -7828,6 +7970,11 @@ void GCodeProcessor::process_filament_change(int id)
         m_result.print_statistics.total_extruder_changes += extruder_changes_delta;
         m_result.print_statistics.total_filament_load_time += filament_load_time_delta;
         m_result.print_statistics.total_filament_unload_time += filament_unload_time_delta;
+        // Every load here is of next_filament_id and every unload of prev_filament_id.
+        if (filament_load_time_delta > 0.0f && next_filament_id >= 0)
+            m_result.print_statistics.load_time_per_filament[static_cast<size_t>(next_filament_id)] += filament_load_time_delta;
+        if (filament_unload_time_delta > 0.0f && prev_filament_id >= 0)
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(prev_filament_id)] += filament_unload_time_delta;
         m_result.print_statistics.total_tool_change_time += tool_change_time_delta;
         m_result.unlock();
     }
@@ -7957,7 +8104,9 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, 
         std::max<unsigned int>(1, m_layer_id) - 1,
         internal_only,
         m_object_label_id,
-        m_print_z
+        m_print_z,
+        // Orca: Snapshot the active percentage on every move so libvgcode can split color spans.
+        measures_overhang(m_extrusion_role) ? m_overhang_percentage : NO_OVERHANG_PERCENTAGE
     });
 
     if (type == EMoveType::Seam) {
@@ -8454,6 +8603,7 @@ void GCodeProcessor::process_filaments(CustomGCode::Type code)
         m_used_filaments.process_wipe_tower_cache(this);
         m_used_filaments.process_support_cache(this);
         m_used_filaments.process_total_volume_cache(this);
+        m_used_filaments.on_toolchange();
         //BBS: reset remaining filament
         size_t last_extruder_id = get_extruder_id();
         m_remaining_volume[last_extruder_id] = m_nozzle_volume[last_extruder_id];

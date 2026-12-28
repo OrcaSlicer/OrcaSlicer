@@ -1,7 +1,7 @@
 {
 	"name": "Bambulab",
 	"url": "http://www.bambulab.com/Parameters/vendor/BBL.json",
-	"version": "02.08.00.26",
+	"version": "02.08.00.21",
 	"force_update": "0",
 	"description": "the initial version of BBL configurations",
 	"machine_model_list": [
@@ -92,6 +92,10 @@
 			"sub_path": "filament/fdm_filament_template_p3c.json"
 		},
 		{
+			"name": "fdm_filament_template_p3c_tpu285",
+			"sub_path": "filament/fdm_filament_template_p3c_tpu285.json"
+		},
+		{
 			"name": "fdm_filament_abs",
 			"sub_path": "filament/fdm_filament_abs.json"
 		},
@@ -158,10 +162,6 @@
 		{
 			"name": "fdm_filament_tpu",
 			"sub_path": "filament/fdm_filament_tpu.json"
-		},
-		{
-			"name": "fdm_filament_template_p3c_tpu285",
-			"sub_path": "filament/fdm_filament_template_p3c_tpu285.json"
 		},
 		{
 			"name": "Bambu ABS @base",
@@ -9490,10 +9490,6 @@
 		{
 			"name": "fdm_process_common",
 			"sub_path": "process/fdm_process_common.json"
-		},
-		{
-			"name": "fdm_process_bbl_p3c_0_2_common",
-			"sub_path": "process/fdm_process_bbl_p3c_0_2_common.json"
 		},
 		{
 			"name": "fdm_process_dual_common",

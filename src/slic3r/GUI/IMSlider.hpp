@@ -91,6 +91,7 @@ public:
     void SetMaxValue(const int max_value);
     void SetKoefForLabels(const double koef) { m_label_koef = koef; }
     void SetSliderValues(const std::vector<double> &values);
+    int GetTickFromValue(double value) { return get_tick_from_value(value, true); }
     void SetSliderAlternateValues(const std::vector<double> &values) { m_alternate_values = values; }
 
     CustomGCode::Info GetTicksValues() const;
@@ -141,6 +142,12 @@ public:
     // from the dirty flag, which is raised and consumed inside a single frame
     bool is_dragging() const;
     void set_as_dirty(bool dirty = true) { m_dirty = dirty; }
+    bool consume_user_interaction()
+    {
+        const bool interacted = m_user_interaction;
+        m_user_interaction = false;
+        return interacted;
+    }
     bool is_need_post_tick_event() { return m_is_need_post_tick_changed_event; }
     void reset_post_tick_event(bool val = false) {
         m_is_need_post_tick_changed_event = val;
@@ -152,6 +159,8 @@ public:
     void set_scale(float scale = 1.0);
     // ORCA: expose vertical slider width for right-margin alignment in the preview UI.
     static float vertical_slider_window_width();
+    // ORCA: space to keep free below the vertical slider, in pixels
+    void set_bottom_margin(float margin) { m_bottom_margin = margin; }
     void on_change_color_mode(bool is_dark);
     void set_menu_enable(bool enable = true) { m_menu_enable = enable; }
 
@@ -200,6 +209,7 @@ private:
 
     // Use those values to disable selection of active extruders
     bool m_is_dark = false;
+    float m_bottom_margin = 0.0f;
 
     int  m_min_value;
     int  m_max_value;
@@ -207,6 +217,7 @@ private:
     int  m_higher_value;
     int  m_one_layer_value; // ORCA
     bool m_dirty = false;
+    bool m_user_interaction = false;
     // the ImGui id of the slider widget, as of its last render
     unsigned int m_imgui_id = 0;
 
@@ -222,14 +233,6 @@ private:
     bool m_is_wipe_tower      = false; // This flag indicates that there is multiple extruder print with wipe tower
 
     /* BBS slider images */
-    void *m_one_layer_on_id;
-    void *m_one_layer_on_hover_id;
-    void *m_one_layer_off_id;
-    void *m_one_layer_off_hover_id;
-    void* m_one_layer_on_dark_id;
-    void* m_one_layer_on_hover_dark_id;
-    void* m_one_layer_off_dark_id;
-    void* m_one_layer_off_hover_dark_id;
     void *m_pause_icon_id;
     void *m_custom_icon_id;
     void *m_delete_icon_id;

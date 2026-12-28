@@ -175,7 +175,8 @@ class TestVariantScheme(unittest.TestCase):
     def test_the_variant_names_are_read_from_the_engine(self):
         extruder_types, volume_types, legacy, extruder_legacy = apt._variant_names()
         self.assertEqual(extruder_types, {"Direct Drive", "Bowden"})
-        self.assertEqual(volume_types, {"Standard", "High Flow", "TPU High Flow", "E3D High Flow", "Extra High Flow", "TPU285"})
+        self.assertEqual(volume_types, {"Standard", "High Flow", "TPU High Flow", "E3D High Flow", "Extra High Flow",
+                                        "TPU285"})
         # Hybrid is an enum value no variant string may name.
         self.assertNotIn("Hybrid", volume_types)
         self.assertEqual(legacy, {"Normal": "Standard", "Big Traffic": "High Flow"})
@@ -1211,18 +1212,18 @@ class TestVariantNames(TreeCase):
         self.assertIn('default_nozzle_volume_type names "Hybrid"', out)
 
     def test_bbl_is_held_to_the_enums_like_every_bundle(self):
-        # E3D High Flow passes because the engine's enum has it; Turbo is a name no enum has.
+        # E3D High Flow passes because the engine's enum has it; Turbo Flow is a name no enum has.
         self.preset("machine/M.json", vendor="BBL", extruder_type=["Direct Drive"],
                     extruder_variant_list=["Direct Drive Standard,Direct Drive E3D High Flow"],
                     printer_extruder_id=["1", "1"],
                     printer_extruder_variant=["Direct Drive Standard",
                                               "Direct Drive E3D High Flow"])
         self.preset("process/P.json", vendor="BBL", instantiation="true",
-                    print_extruder_variant=["Direct Drive Turbo"])
+                    print_extruder_variant=["Direct Drive Turbo Flow"])
         errors, out = self.names("BBL")
         self.assertEqual(errors, 1, out)
         self.assertNotIn('holds "Direct Drive E3D High Flow"', out)
-        self.assertIn('"Turbo" is not a nozzle volume type the enum has', out)
+        self.assertIn('"Turbo Flow" is not a nozzle volume type the enum has', out)
 
     def test_a_list_may_not_name_one_variant_twice(self):
         self.preset("filament/F.json",

@@ -1,9 +1,11 @@
 #pragma once
 #include "libslic3r/calib.hpp"
 #include "../GUI/DeviceManager.hpp"
+#include "../GUI/DeviceCore/DevNozzleSystem.h"
 #include "../GUI/Jobs/PrintJob.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include <map>
 #include <string>
 #include <memory>
 #include <wx/string.h>
@@ -18,6 +20,16 @@ namespace GUI {
 extern const double MIN_PA_K_VALUE;
 extern const double MAX_PA_K_VALUE;
 
+// A calibration's nozzle_pos_id for a rack (H3C) hotend is RACK_NOZZLE_POS_BASE | its 0-based rack slot.
+constexpr int RACK_NOZZLE_SLOT_MASK = 0x0f;
+inline bool is_rack_nozzle_pos(int nozzle_pos_id) { return nozzle_pos_id >= RACK_NOZZLE_POS_BASE; }
+// the 1-based hotend number the printer shows
+inline int rack_hotend_number(int nozzle_pos_id) { return (nozzle_pos_id & RACK_NOZZLE_SLOT_MASK) + 1; }
+inline bool is_high_flow_volume(NozzleVolumeType type)
+{
+    return type == NozzleVolumeType::nvtHighFlow || type == NozzleVolumeType::nvtTPUHighFlow || type == NozzleVolumeType::nvtE3DHighFlow;
+}
+
 class CalibInfo
 {
 public:
@@ -26,6 +38,8 @@ public:
     int                                ams_id = 0;
     int                                slot_id = 0;
     float                              nozzle_diameter = 0.0f;
+    int                                nozzle_pos_id = -1; // -1: none; 0/1: the toolhead's nozzle; 0x10 + n: rack nozzle n
+    std::string                        nozzle_sn;
     ExtruderType                       extruder_type{ExtruderType::etDirectDrive};
     NozzleVolumeType                   nozzle_volume_type;
     Calib_Params                       params;
@@ -44,6 +58,9 @@ class CalibUtils
 public:
     CalibUtils(){};
     static std::unique_ptr<Worker> print_worker;
+
+    // The progress indicator's controls must still be alive when this runs.
+    static void stop_print_worker();
 
     static CalibMode get_calib_mode_by_name(const std::string name, int &cali_stage);
 
@@ -66,9 +83,18 @@ public:
 
     static void calib_pa_pattern(const CalibInfo &calib_info, Model &model);
 
+    // calib_info sorted by object index: filament n prints the n-th selected object.
     static void set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &calib_info, DynamicPrintConfig &full_config, Model &model);
 
+    // The auto PA template for the printer, and how many of its objects each extruder has. Every slot of a
+    // direct-connected rack's AMS feeds its own hotend of the one extruder, so its template has one for each.
+    static std::string get_auto_pa_template_path(MachineObject &obj);
+    static int         get_auto_pa_object_num(MachineObject &obj);
+
     static bool calib_generic_auto_pa_cali(const std::vector<CalibInfo> &calib_info, wxString & error_message);
+
+    // printer slots keyed by tray id (DevFilaSystem::GetTrayIdByAmsSlotId), as Bambu Studio CalibUtils
+    static std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     static bool calib_generic_PA(const CalibInfo &calib_info, wxString &error_message);
     static void calib_temptue(const CalibInfo &calib_info, wxString &error_message);
     static void calib_max_vol_speed(const CalibInfo &calib_info, wxString &error_message);

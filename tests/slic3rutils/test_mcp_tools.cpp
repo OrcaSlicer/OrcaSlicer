@@ -1240,7 +1240,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         if (!c.listed)
             expected.push_back(c.key);
     CHECK(names == expected);
-    REQUIRE(names.size() == 92);
+    REQUIRE(names.size() == 106);
     CHECK(std::set<std::string>(names.begin(), names.begin() + 4) ==
           std::set<std::string>{"window_save_screenshot", "script_toggle_panel", "settings_toggle_developer_mode", "view_toggle_activity_panel"});
     // Each Design command under its heading, heading by heading in the order tool_list's description indexes them.
@@ -1264,7 +1264,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         INFO(c->key);
         CHECK(item.at("does") == (c->description.size() <= 300 ? c->description : first_sentence(c->description)));
     }
-    CHECK(unlisted_commands(catalog, "design").at("items").size() == 88);
+    CHECK(unlisted_commands(catalog, "design").at("items").size() == 102);
     // The groups the refusal names: every place's and Design.
     try {
         unlisted_commands(catalog, "commands");

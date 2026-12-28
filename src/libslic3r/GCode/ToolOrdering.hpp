@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <optional>
 #include <tuple>
 #include <set>
 #include <unordered_map>
@@ -295,6 +296,7 @@ public:
         m_stats_by_single_extruder.clear();
         m_stats_by_multi_extruder_best.clear();
         m_stats_by_multi_extruder_curr.clear();
+        m_filament_sequence_on_toolheads = nullptr;
     }
 
     // Only valid for non-sequential print:
@@ -327,6 +329,13 @@ public:
     std::vector<LayerTools>& layer_tools() { return m_layer_tools; }
     bool 				has_wipe_tower() const { return ! m_layer_tools.empty() && m_first_printing_extruder != (unsigned int)-1 && m_layer_tools.front().has_wipe_tower; }
 
+    // For a printer that flushes per toolhead: the 0-based filaments in the order they would be
+    // printed if filament f fed the 1-based toolhead toolhead_of_filament[f]. Empty otherwise.
+    std::vector<unsigned int> filament_sequence_on_toolheads(const std::vector<int> &toolhead_of_filament) const
+    {
+        return m_filament_sequence_on_toolheads ? m_filament_sequence_on_toolheads(toolhead_of_filament) : std::vector<unsigned int>();
+    }
+
     int                 get_most_used_extruder() const { return most_used_extruder; }
 
     // Logical (extruder, nozzle) grouping of the used filaments, built during reorder.
@@ -340,6 +349,10 @@ public:
     // object's plan continues from the nozzle state the previous object ended with.
     const MultiNozzleUtils::NozzleStatusRecorder &get_nozzle_status() const { return m_nozzle_status; }
     void set_nozzle_status(const MultiNozzleUtils::NozzleStatusRecorder &status) { m_initial_nozzle_status = status; m_nozzle_status = status; }
+
+    // The grouping of the Nozzle Manual mode: each used filament (0-based) on the nozzle filament_nozzle_map names.
+    // Nothing when the maps can't be honoured.
+    static std::optional<MultiNozzleUtils::LayeredNozzleGroupResult> get_nozzle_manual_filament_maps(const Print& print, const std::vector<unsigned int>& used_filaments);
     /*
     * called in single extruder mode, the value in map are all 0
     * called in dual extruder mode, the value in map will be 0 or 1
@@ -395,6 +408,7 @@ private:
     std::vector<unsigned int> generate_first_layer_tool_order(const PrintObject& object);
 
     std::vector<LayerTools>    m_layer_tools;
+    std::function<std::vector<unsigned int>(const std::vector<int> &)> m_filament_sequence_on_toolheads;
     // First printing extruder, including the multi-material priming sequence.
     unsigned int               m_first_printing_extruder = (unsigned int)-1;
     // Final printing extruder.

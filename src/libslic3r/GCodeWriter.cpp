@@ -612,7 +612,9 @@ std::string GCodeWriter::set_pressure_advance(double pa, int tool) const
             gcode << " EXTRUDER=extruder" << tool;
         else if (tool == 0)
             gcode << " EXTRUDER=extruder";
-        gcode << "; Override pressure advance value\n";
+        // Keep the space before ';': Anycubic's Klipper port otherwise reads the value as "0.04;"
+        // and sets pressure advance to 0.
+        gcode << " ; Override pressure advance value\n";
     } else if (FLAVOR_IS(gcfRepRapFirmware)) {
         // RRF: M572 D<n> targets a specific extruder; a bare M572 applies to whatever tool is
         // currently selected and errors when there isn't one. Callers with no tool index keep
@@ -795,7 +797,7 @@ std::string GCodeWriter::toolchange_prefix() const
     // Orca: the manual-filament-change tag must stay ahead of the flavor selection so
     // MMU manual-change handling keeps working.
     if (config.manual_filament_change)
-        return ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change) + "T";
+        return ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change, m_is_bbl_printers) + "T";
     return FLAVOR_IS(gcfMakerWare) ? "M135 T" :
            FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
 }
@@ -1222,8 +1224,7 @@ std::string GCodeWriter::_spiral_travel_to_z(double z, const Vec2d &ij_offset, c
                                  : this->config.travel_speed.get_at(m_cached_extruder_idx);
     }
 
-    // Rack printers, as Bambu Studio: the spiral lift is always one G3 arc, also with arc fitting disabled.
-    if (this->config.enable_arc_fitting.value == ArcFittingMode::Disabled && !this->config.handle_hotend_as_extruder.value) { // Orca: if arc fitting is disabled, approximate the arc with small linear segments
+    if (this->config.enable_arc_fitting.value == ArcFittingMode::Disabled) { // Orca: if arc fitting is disabled, approximate the arc with small linear segments
         const double z_start = m_pos(2); // starting Z height
 
         const double px = m_pos(0) - m_x_offset;        // take plate offset into consideration
@@ -1607,7 +1608,7 @@ std::string GCodeWriter::set_fan(unsigned int speed) const
 std::string GCodeWriter::set_additional_fan(unsigned int speed, bool sync_second_fan)
 {
     const std::string gcode = set_additional_fan(speed);
-    // The second auxiliary fan of Bambu Lab printers is fan 10 (Bambu Studio's AUX_FAN_OPTIONAL_GCODE_INDEX).
+    // The second auxiliary fan of Bambu Lab printers is fan 10. Without it, it stays off while the auxiliary fan runs.
     return sync_second_fan ? gcode + "M106 P10" + gcode.substr(std::string("M106 P2").size()) : gcode;
 }
 

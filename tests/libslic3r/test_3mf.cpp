@@ -9,6 +9,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Format/STL.hpp"
@@ -690,6 +691,49 @@ TEST_CASE("A plate's G-code statistics are stored next to its G-code", "[3mf]")
         CHECK(stored == plate.statistics);
 }
 
+TEST_CASE("A rack hotend's own diameter is stored in slice_info", "[3mf][MultiNozzle]")
+{
+    Model        model;
+    ModelObject* object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    ScopedTemporaryDir backup_dir("orca_rack_diameter_src");
+    model.set_backup_path(backup_dir.string());
+
+    // One extruder with a nine-hotend rack, configured as 0.4, and a filament sliced for a 0.6 hotend in it.
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    cfg.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    cfg.set_deserialize_strict("nozzle_diameter", "0.4");
+    FilamentInfo filament;
+    filament.id              = 0;
+    filament.type            = "PETG";
+    filament.color           = "#C0C0C0";
+    filament.used_for_object = true;
+    filament.nozzle_diameter = 0.6;
+
+    PlateData plate;
+    plate.plate_index     = 0;
+    plate.is_sliced_valid = true;
+    plate.slice_filaments_info.push_back(filament);
+    ScopedTemporaryFile file(".3mf");
+    const std::string   path = file.string();
+    StoreParams         sp;
+    sp.path     = path.c_str();
+    sp.model    = &model;
+    sp.config   = &cfg;
+    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+
+    std::string slice_info;
+    REQUIRE(read_cad_recipe_entry(path, slice_info, "Metadata/slice_info.config"));
+    std::smatch filament_tag;
+    REQUIRE(std::regex_search(slice_info, filament_tag,
+                              std::regex("<filament id=\"1\"[^>]* nozzle_diameter=\"([0-9.]+)\"[^>]*/>")));
+    INFO(filament_tag.str());
+    CHECK_THAT(std::stod(filament_tag[1].str()), Catch::Matchers::WithinAbs(0.6, 1e-9));
+}
+
 TEST_CASE("A project with a plate id below 1 fails to load", "[3mf][Regression]")
 {
     const int plate_id = GENERATE(0, -1);
@@ -1160,7 +1204,7 @@ SCENARIO("a project saved under the pre-rename recipe name still loads", "[3mf][
 
 // .3mf multi-nozzle round-trip.
 // Locks the load/save handling for the H2C multi-nozzle plate metadata:
-//   * filament_volume_maps  -> plate config "filament_volume_map" (TPU285 preserved, legacy clamp otherwise)
+//   * filament_volume_maps  -> plate config "filament_volume_map" (with the >1 -> 0 clamp)
 //   * nozzle_volume_type    -> PlateData::nozzle_volume_types (previously write-only)
 // and pins the deliberately-lossy keys (enable_filament_dynamic_map) so a future change has to
 // consciously unpin them. Uses a store_bbs_3mf -> load_bbs_3mf cycle (no external fixture needed).
@@ -1176,11 +1220,11 @@ SCENARIO("H2C multi-nozzle .3mf round-trip", "[3mf][MultiNozzle]") {
         ScopedTemporaryDir backup_dir("orca_mn");
         model.set_backup_path(backup_dir.string());
 
-        // Global (printer) config: cover both the legacy type and TPU285's serialized value 4.
-        const auto volume_type = GENERATE(nvtHighFlow, nvtTPU285);
+        // Global (printer) config: give nozzle_volume_type a non-default value so the slice_info
+        // read-back is a meaningful assertion (High Flow == 1).
         DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
         config.set_key_value("nozzle_volume_type",
-                             new ConfigOptionEnumsGeneric({ (int) volume_type }));
+                             new ConfigOptionEnumsGeneric({ (int) NozzleVolumeType::nvtHighFlow }));
 
         PlateData* plate = new PlateData();
         plate->plate_index      = 0;
@@ -1188,8 +1232,9 @@ SCENARIO("H2C multi-nozzle .3mf round-trip", "[3mf][MultiNozzle]") {
         plate->filament_maps    = { 1, 2, 1 }; // slice_info uses this; keep it == model_settings' value
         plate->config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
         plate->config.set_key_value("filament_map", new ConfigOptionInts({ 1, 2, 1 }));
-        // Retain the existing Hybrid/TPU High Flow import clamp, but preserve TPU285.
-        plate->config.set_key_value("filament_volume_map", new ConfigOptionInts({ 0, 2, 1, 3, 4 }));
+        // Deliberately include out-of-range volume-type ids (2 == Hybrid, 3 == TPU High Flow):
+        // the loader must clamp them back to Standard (0).
+        plate->config.set_key_value("filament_volume_map", new ConfigOptionInts({ 0, 2, 1, 3 }));
         // Known-lossy: a true value must NOT survive the round-trip (slice_info hardcodes false,
         // model_settings never writes it).
         plate->config.set_key_value("enable_filament_dynamic_map", new ConfigOptionBool(true));
@@ -1228,13 +1273,13 @@ SCENARIO("H2C multi-nozzle .3mf round-trip", "[3mf][MultiNozzle]") {
                 REQUIRE(fmap != nullptr);
                 REQUIRE(fmap->values == std::vector<int>({ 1, 2, 1 }));
 
-                // filament_volume_map retains TPU285 while keeping the legacy clamp.
+                // filament_volume_map (model_settings) with the >1 -> 0 clamp
                 auto* fvmap = rt->config.option<ConfigOptionInts>("filament_volume_map");
                 REQUIRE(fvmap != nullptr);
-                REQUIRE(fvmap->values == std::vector<int>({ 0, 0, 1, 0, 4 }));
+                REQUIRE(fvmap->values == std::vector<int>({ 0, 0, 1, 0 }));
 
                 // nozzle_volume_type read-back into PlateData::nozzle_volume_types
-                REQUIRE(rt->nozzle_volume_types == std::to_string(int(volume_type)));
+                REQUIRE(rt->nozzle_volume_types == "1");
 
                 // enable_filament_dynamic_map pinned lossy: model_settings never serializes it and
                 // slice_info hardcodes false, so the `true` we set is dropped. Pinned here
@@ -2997,6 +3042,45 @@ TEST_CASE("A text part's arc radius that is not a number is dropped on load", "[
     CHECK_FALSE(loaded.text_configuration->style.prop.arc_radius.has_value());
 }
 
+TEST_CASE("Plate JSON preserves first-layer print bounds and reads older metadata", "[3mf][PlateBBox]")
+{
+    PlateBBoxData plate;
+    plate.bbox_all = {-15.0, -13.0, 15.0, -8.0};
+    plate.first_layer_print_min = {-30.0, -37.0};
+    plate.first_layer_print_max = {30.0, -4.0};
+
+    BBoxData object{};
+    object.id = 1;
+    object.bbox = plate.bbox_all;
+    object.name = "part";
+    object.area = 10.0f;
+    object.layer_height = 0.2f;
+    plate.bbox_objs.push_back(object);
+
+    nlohmann::json json;
+    plate.to_json(json);
+    REQUIRE(json.contains("first_layer_print_min"));
+    REQUIRE(json.contains("first_layer_print_max"));
+
+    PlateBBoxData restored;
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min == plate.first_layer_print_min);
+    CHECK(restored.first_layer_print_max == plate.first_layer_print_max);
+    CHECK(restored.bbox_all == plate.bbox_all);
+
+    json.erase("first_layer_print_min");
+    json.erase("first_layer_print_max");
+    PlateBBoxData legacy;
+    REQUIRE_NOTHROW(legacy.from_json(json));
+    CHECK(legacy.first_layer_print_min.empty());
+    CHECK(legacy.first_layer_print_max.empty());
+
+    // Reading legacy data into a reused result must not retain an earlier plate's bounds.
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min.empty());
+    CHECK(restored.first_layer_print_max.empty());
+}
+
 TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round trip", "[3mf][SpiralVase]")
 {
     ScopedSlic3rTemporaryDir temporary_dir("orca_range_spiral");
@@ -3055,4 +3139,47 @@ TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round
         CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
         CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
     }
+}
+
+TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[3mf][Machine]")
+{
+    const auto stored_object_name = [](const Machine &machine) {
+        ScopedTemporaryFile gcode(".gcode");
+        save_string_file(gcode.path(), "G1 X10 Y10 E1\n");
+
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->name        = "Cube";
+        object->add_volume(make_cube(10., 10., 10.));
+        object->add_instance();
+        ScopedTemporaryDir backup_dir("orca_machine_src");
+        model.set_backup_path(backup_dir.string());
+
+        DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+        cfg.set_deserialize_strict({ { "gcode_flavor", "klipper" } });
+        PlateData plate;
+        plate.plate_index     = 0;
+        plate.gcode_file      = gcode.string();
+        plate.is_sliced_valid = true;
+        plate.objects_and_instances.emplace_back(0, 0);
+        ScopedTemporaryFile file(".3mf");
+        const std::string   path = file.string();
+        StoreParams         sp;
+        sp.path     = path.c_str();
+        sp.model    = &model;
+        sp.config   = &cfg;
+        sp.machine  = machine;
+        sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::WithGcode;
+        sp.plate_data_list.push_back(&plate);
+        REQUIRE(store_bbs_3mf(sp));
+
+        std::string slice_info;
+        REQUIRE(read_cad_recipe_entry(path, slice_info, "Metadata/slice_info.config"));
+        const std::string name_attr = "name=\"";
+        const size_t      begin     = slice_info.find(name_attr, slice_info.find("<object "));
+        REQUIRE(begin != std::string::npos);
+        return slice_info.substr(begin + name_attr.size(), slice_info.find('"', begin + name_attr.size()) - begin - name_attr.size());
+    };
+    CHECK(stored_object_name(Machine::from_bambu_flag(false)) == "Cube_id_0_copy_0");
+    CHECK(stored_object_name(Machine::from_bambu_flag(true)) == "Cube");
 }

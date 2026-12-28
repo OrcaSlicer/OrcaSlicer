@@ -131,11 +131,10 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
         for (const auto& nozzle_info : nozzle_list) {
             json fila_item_jj;
             fila_item_jj["id"] = (fila.id + 1);
-            const bool left_extruder = !m_obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack() && nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID;
-            fila_item_jj["direction"] = left_extruder ? 1 : 2;
+            fila_item_jj["direction"] = (nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID ? 1 : 2);
             fila_item_jj["group"] = nozzle_info.group_id;
             fila_item_jj["nozzle_d"] = s_get_diameter_str(nozzle_info.diameter);
-            fila_item_jj["nozzle_v"] = DevNozzle::ToV0FilamentNozzleVolumeString(nozzle_info.volume_type);
+            fila_item_jj["nozzle_v"] = (nozzle_info.volume_type == NozzleVolumeType::nvtHighFlow) ? "High Flow" : "Standard";
             fila_item_jj["cate"] = fila.filament_id;
             fila_item_jj["color"] = fila.color;
             filament_info_jj.push_back(fila_item_jj);
@@ -233,8 +232,6 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
             nozzle_info["vol"] = "Standard";
         } else if(used_logic_nozzle.volume_type == NozzleVolumeType::nvtTPUHighFlow){
             nozzle_info["vol"] = "TPU Flow";
-        } else if (used_logic_nozzle.volume_type == NozzleVolumeType::nvtTPU285) {
-            nozzle_info["vol"] = "TPU285";
         } else {
             assert(0);
             continue;
@@ -272,7 +269,11 @@ void DevNozzleMappingCtrl::ParseAutoNozzleMapping(const json& print_jj)
             }
 
             m_flush_weight_base = GetFlushWeight(m_obj);
-            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result;
+            if (m_result == "success")
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result;
+            else
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result << ", reason: " << m_mqtt_reason
+                                         << ", errno: " << m_errno;
         }
     }
 }

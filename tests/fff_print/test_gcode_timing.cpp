@@ -6,10 +6,10 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/catch_message.hpp>
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
-#include "libslic3r/Utils.hpp"
 
 #include "test_utils.hpp"
 
@@ -60,14 +60,8 @@ FullPrintConfig make_config(double load_time, double unload_time, double tool_ch
 
 void run_processor(GCodeProcessor& proc, const FullPrintConfig& config, const char* gcode, bool is_bbl_printer = true)
 {
-    // reserved_tag() selects between two tag tables based on this shared static, and
-    // other tests in the binary mutate it -- pin it so role tags are parsed
-    // deterministically regardless of test execution order.
-    const bool previous_is_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    GCodeProcessor::s_IsBBLPrinter = is_bbl_printer;
-    const ScopeGuard restore_flag([previous_is_bbl_printer] {
-        GCodeProcessor::s_IsBBLPrinter = previous_is_bbl_printer;
-    });
+    // The machine picks the tag table the role tags are parsed with.
+    proc.set_machine(Machine::from_bambu_flag(is_bbl_printer));
     ScopedTemporaryFile temp(".gcode");
     {
         std::ofstream os(temp.string());
@@ -481,36 +475,6 @@ TEST_CASE("Per-slot machine limits follow the active nozzle", "[GCodeTiming][Mul
         REQUIRE_THAT(times[1], Catch::Matchers::WithinRel(100.0 / 200.0, 0.10));
         REQUIRE_THAT(times[2], Catch::Matchers::WithinRel(101.0 / 200.0, 0.10));
     }
-}
-
-TEST_CASE("Revisiting a loaded rack hotend costs a tool change", "[GCodeTiming][MultiNozzle]")
-{
-    const bool rack_hotends = GENERATE(false, true);
-    CAPTURE(rack_hotends);
-    constexpr double load_time = 15.;
-    constexpr double unload_time = 28.;
-    constexpr double switch_time = 4.;
-    FullPrintConfig config = make_config(load_time, unload_time, switch_time);
-    config.extruder_max_nozzle_count.values = {2};
-    config.handle_hotend_as_extruder.value = rack_hotends;
-
-    std::vector<MultiNozzleUtils::NozzleInfo> nozzles(2);
-    for (int i = 0; i < 2; ++i) {
-        nozzles[i].diameter = "0.4";
-        nozzles[i].volume_type = nvtStandard;
-        nozzles[i].extruder_id = 0;
-        nozzles[i].group_id = i;
-    }
-    const auto groups = MultiNozzleUtils::LayeredNozzleGroupResult::create({0, 1}, nozzles, {0, 1});
-    REQUIRE(groups.has_value());
-    GCodeProcessor processor;
-    processor.initialize_from_context(std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(*groups));
-    run_processor(processor, config, "T0\nG1 X10 F600\nT1\nG1 X20\nT0\nG1 X30\nT1\nG1 X40\n");
-
-    const auto& stats = processor.get_result().print_statistics;
-    CHECK_THAT(stats.total_filament_load_time, WithinAbs((rack_hotends ? 2 : 4) * load_time, 1e-4));
-    CHECK_THAT(stats.total_filament_unload_time, WithinAbs((rack_hotends ? 1 : 3) * unload_time, 1e-4));
-    CHECK_THAT(stats.total_tool_change_time, WithinAbs(rack_hotends ? 3 * switch_time : 0., 1e-4));
 }
 
 // Junction planning decides the speeds the "actual speed" / "actual flow" preview shows. Per-axis

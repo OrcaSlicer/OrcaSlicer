@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-BVOH @Namma ANA 600X",
+  "renamed_from": "Namma N-BVOH @Namma ANA 600",
+  "inherits": "fdm_filament_bvoh",
+  "from": "system",
+  "setting_id": "N1UvtdhtVPB4nkuU",
+  "filament_id": "OFyWQw0o",
+  "instantiation": "true",
+  "pressure_advance": ["0.015"],
+  "compatible_printers": ["Namma ANA 600X 0.8 nozzle", "Namma ANA 600X 0.8 nozzle - COPY MODE", "Namma ANA 600X 0.8 nozzle - MIRROR MODE", "Namma ANA 600X 1.0 nozzle", "Namma ANA 600X 1.0 nozzle - COPY MODE", "Namma ANA 600X 1.0 nozzle - MIRROR MODE"]
+}
