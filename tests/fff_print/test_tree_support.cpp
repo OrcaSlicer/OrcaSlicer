@@ -3119,6 +3119,74 @@ TEST_CASE("Organic branches merge where the thicker one covers the thinner one w
     }
 }
 
+TEST_CASE("Organic branches of a wide support merge with those within reach of them only", "[TreeSupport][Organic]")
+{
+    using namespace Slic3r::TreeSupport3D;
+    Model model;
+    Print print;
+    DynamicPrintConfig settings = organic_tdd::config("hollow");
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., 4.)}, print, model, settings, nullptr, false);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    const TreeSupportSettings config(TreeSupportMeshGroupSettings(object), object.slicing_parameters());
+    const BuildVolume bed({Vec2d(0., 0.), Vec2d(200., 0.), Vec2d(200., 200.), Vec2d(0., 200.)}, 200., {}, {});
+    TreeModelVolumes volumes(object, bed, config.maximum_move_distance, config.maximum_move_distance_slow, 0,
+#ifdef SLIC3R_TREESUPPORTS_PROGRESS
+        1., 0.,
+#endif
+        {});
+    volumes.precalculate(object, object.layer_count() - 1, [] {});
+    const LayerIndex layer_idx = 40;
+    REQUIRE(config.increase_radius_until_layer >= 20);
+    SupportElementState thin{}, thick{};
+    thin.effective_radius_height  = thin.distance_to_top  = 5;
+    thick.effective_radius_height = thick.distance_to_top = 20;
+    const coord_t covered = support_element_radius(config, thick) - support_element_radius(config, thin);
+    // A grid of 12 x 12 places 10 mm apart, by turns a thick branch with a thin one its body covers, though their areas
+    // lie apart, a thick branch with a thin one out of its reach, and a chain of a thin, a thick and a thin one.
+    std::vector<SupportElementMerging> branches;
+    const auto add = [&](SupportElementState state, const Point &at) {
+        state.layer_idx       = layer_idx - 1;
+        state.target_height   = state.layer_idx + state.distance_to_top;
+        state.to_buildplate   = true;
+        state.target_position = state.next_position = at;
+        Polygon circle = make_circle_num_segments(double(covered) / 3., 64);
+        circle.translate(at);
+        SupportElementMerging &added = branches.emplace_back();
+        added.state                 = state;
+        added.areas.influence_areas = added.areas.to_bp_areas = added.areas.to_model_areas = { circle };
+        added.parents.emplace_back(int32_t(branches.size() - 1));
+        added.set_bbox(get_extents(circle));
+    };
+    const Point beside(covered, coord_t(0)), apart(2 * covered, coord_t(0));
+    std::vector<size_t> expected;
+    for (int i = 0; i < 12; ++ i)
+        for (int j = 0; j < 12; ++ j) {
+            const Point at = Point::new_scale(60. + 10. * i, 60. + 10. * j);
+            add(thick, at);
+            switch ((i + j) % 3) {
+            case 0: add(thin, at + beside); expected.push_back(2); break;
+            case 1: add(thin, at + apart); expected.insert(expected.end(), { 1, 1 }); break;
+            case 2: add(thin, at + beside); add(thin, at - beside); expected.push_back(3); break;
+            }
+        }
+    const size_t total = branches.size();
+    merge_influence_areas(volumes, config, layer_idx, branches, [] {});
+    std::vector<size_t>  found;
+    std::vector<int32_t> parents;
+    for (const SupportElementMerging &branch : branches)
+        if (! branch.areas.influence_areas.empty()) {
+            found.push_back(branch.parents.size());
+            parents.insert(parents.end(), branch.parents.begin(), branch.parents.end());
+        }
+    std::sort(expected.begin(), expected.end());
+    std::sort(found.begin(), found.end());
+    std::sort(parents.begin(), parents.end());
+    CHECK(found == expected);
+    CHECK(parents.size() == total);
+    CHECK(std::adjacent_find(parents.begin(), parents.end()) == parents.end());
+}
+
 TEST_CASE("Organic repeated propagation keeps influence areas compact while they grow", "[TreeSupport][Network][AreaComplexity]")
 {
     using namespace Slic3r::TreeSupport3D;

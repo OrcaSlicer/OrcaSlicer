@@ -377,6 +377,10 @@ struct SupportElementMerging {
 // layer_idx - 1.
 bool merge_influence_areas_two_elements(const TreeModelVolumes &volumes, const TreeSupportSettings &config,
     LayerIndex layer_idx, SupportElementMerging &dst, SupportElementMerging &src);
+// Merge the branches of a layer that may merge, see merge_influence_areas_two_elements(). Those merged into others are
+// left empty.
+void merge_influence_areas(const TreeModelVolumes &volumes, const TreeSupportSettings &config, LayerIndex layer_idx,
+    std::vector<SupportElementMerging> &influence_areas, std::function<void()> throw_on_cancel);
 
 // Propagate and validate the influence area of one branch for the next layer down.
 [[nodiscard]] std::optional<SupportElementState> increase_single_area(const TreeModelVolumes &volumes,

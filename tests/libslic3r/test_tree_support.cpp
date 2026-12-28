@@ -20,7 +20,9 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <tbb/parallel_for.h>
 #include <tbb/task_arena.h>
+#include <tbb/task_group.h>
 
 #include "libslic3r/Support/OrganicToolpaths.hpp"
 #include "libslic3r/Support/SupportCommon.hpp"
@@ -1462,7 +1464,7 @@ TEST_CASE("Organic bodies fill holes that the body above covers", "[TreeSupport]
     // Trunk A merges into a body without a hole on the top layer, as a branch inside a hollow trunk
     // merges into it. The hole of trunk B goes on to the top. The model passes through trunk C. The hole
     // of trunk D narrows on the top layer to 1.5 mm. The slits of trunks E and F close on the top layer,
-    // the one of trunk G goes on to the top.
+    // the one of trunk G goes on to the top. The model reaches 0.05 mm into the hole of trunk H, at its side.
     std::vector<SupportGeneratorLayer> storage(3);
     std::vector<Polygons> model(3);
     for (size_t i = 0; i < storage.size(); ++i) {
@@ -1478,8 +1480,9 @@ TEST_CASE("Organic bodies fill holes that the body above covers", "[TreeSupport]
         append(layer.polygons, top ? Polygons{disc(80., 5.)} : slit(80.));
         append(layer.polygons, top ? Polygons{disc(100., 5.)} : notched(100.));
         append(layer.polygons, notched(120.));
+        append(layer.polygons, top ? Polygons{disc(140., 5.)} : hollow(140.));
         if (! top)
-            model[i] = {disc(40., 0.5)};
+            model[i] = {disc(40., 0.5), disc(143.45, 0.5)};
     }
     SupportGeneratorLayersPtr bodies;
     for (SupportGeneratorLayer &layer : storage)
@@ -1492,8 +1495,9 @@ TEST_CASE("Organic bodies fill holes that the body above covers", "[TreeSupport]
         CHECK_THAT(area(intersection(body, {disc(0., 5.)})), Catch::Matchers::WithinRel(area(disc(0., 5.)), 0.001));
         // trunk B keeps the hole that goes on above it,
         CHECK_FALSE(contains(body, Point::new_scale(22.5, 0.)));
-        // and so does trunk C, through which the model passes.
+        // and so do trunk C, through which the model passes, and trunk H, whose hole it only just reaches into.
         CHECK_FALSE(contains(body, Point::new_scale(42.5, 0.)));
+        CHECK_FALSE(contains(body, Point::new_scale(138., 0.)));
         // The hole of trunk D narrows to the hole above it.
         CHECK(contains(body, Point::new_scale(62.5, 0.)));
         CHECK_FALSE(contains(body, Point::new_scale(61.25, 0.)));
@@ -1753,7 +1757,9 @@ TEST_CASE("Organic bodies widen under a roof only as far as it hangs near them",
     // roof 0.4 mm wide reaching 1.1 mm beyond it, which the tip widens toward until it holds it. 8 mm away a trunk 2 mm
     // across holds a square of the same roof all over, farther from the strip than the bodies near it widen. The roof
     // printed in lines or in loops, the tip widens as far with the trunk as without it: the part of the roof the trunk
-    // holds never hangs, so it keeps the tip widening no step longer.
+    // holds never hangs, so it keeps the tip widening no step longer. Behind the tip a post 0.8 mm across holds
+    // another square all over, a little farther from where the strip hangs than the bodies near it widen, 2.1 mm, and
+    // stays as it is.
     const bool lines = GENERATE(false, true);
     CAPTURE(lines);
     const coord_t   line_width = scaled<coord_t>(0.42), tip_radius = scaled<coord_t>(0.4);
@@ -1761,12 +1767,13 @@ TEST_CASE("Organic bodies widen under a roof only as far as it hangs near them",
     const double    reach      = 0.63;
     const size_t    num_layers = 20, roof_layer = num_layers - 1;
     const Polygon   strip      = rectangle(0., -0.2, 1.5, 0.4);
+    const Polygon   post       = disc(-2.4, 0.4);
     const Polygons  near_tip{ rectangle(-3., -3., 6., 6.) };
     // The layers of the bodies near the tip once widened.
     const auto widen = [&](const bool trunk) {
         std::vector<SupportGeneratorLayer> storage(roof_layer);
         std::vector<Polygons> roofs(num_layers), model(num_layers);
-        roofs[roof_layer] = { strip };
+        roofs[roof_layer] = { strip, rectangle(-2.9, -0.5, 1., 1.) };
         if (trunk)
             roofs[roof_layer].push_back(rectangle(-8.5, -0.5, 1., 1.));
         SupportGeneratorLayersPtr bodies(num_layers, nullptr);
@@ -1775,7 +1782,7 @@ TEST_CASE("Organic bodies widen under a roof only as far as it hangs near them",
             layer.bottom_z = 1. + 0.12 * double(i);
             layer.print_z  = layer.bottom_z + 0.12;
             layer.height   = 0.12;
-            layer.polygons = { disc(0., 0.4) };
+            layer.polygons = { disc(0., 0.4), post };
             if (trunk)
                 layer.polygons.push_back(disc(-8., 1.));
             bodies[i] = &layer;
@@ -1798,6 +1805,8 @@ TEST_CASE("Organic bodies widen under a roof only as far as it hangs near them",
         CAPTURE(i, area(alone[i]), area(beside[i]));
         CHECK(area(diff(beside[i], alone[i])) < tolerance);
         CHECK(area(diff(alone[i], beside[i])) < tolerance);
+        CHECK(area(diff(intersection(beside[i], Polygons{ rectangle(-3., -3., 1.45, 6.) }), Polygons{ post })) <
+            tolerance);
     }
 }
 
@@ -4741,6 +4750,41 @@ TEST_CASE("Organic bodies merged going up narrow down into their trunks by the b
         CHECK(diff(storage[i].polygons, union_(merged, branches)).empty());
 }
 
+TEST_CASE("Organic bodies kept whole going down take along what joins their trunks below", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rectangle = [](double left, double right, double half) {
+        return Polygon({ Point::new_scale(left, - half), Point::new_scale(right, - half),
+            Point::new_scale(right, half), Point::new_scale(left, half) });
+    };
+    // Two trunks 2 mm by 6 mm, 1 mm apart, merging going up into one body on layer 10. A branch 4 mm long joins the
+    // second trunk on layers 7 to 9 only, one body with both trunks there, as the gap between them is kept filled, so
+    // the body goes on down with it. A branch angle moving a wall by 0.1 mm a layer.
+    const size_t num_layers = 14, merge_layer = 10, branch_layer = 7;
+    const double move = 0.1;
+    std::vector<SupportGeneratorLayer> storage(num_layers);
+    SupportGeneratorLayersPtr          bodies(num_layers + 1, nullptr);
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        SupportGeneratorLayer &layer = storage[i];
+        layer.bottom_z = 0.02 * double(i);
+        layer.print_z  = layer.bottom_z + 0.02;
+        layer.height   = 0.02;
+        layer.polygons = i >= merge_layer ? Polygons{ rectangle(0., 5., 3.) } :
+            Polygons{ rectangle(0., 2., 3.), rectangle(3., i < branch_layer ? 5. : 9., 3.) };
+        bodies[i] = &layer;
+    }
+    organic_keep_merged_bodies_whole(bodies, std::vector<Polygons>(num_layers + 1), scaled<coord_t>(move),
+        scaled<coord_t>(0.4), 0);
+    for (size_t i = 0; i < branch_layer; ++ i) {
+        CAPTURE(i);
+        const double end = 9. - move * double(branch_layer - i);
+        CHECK(contains(storage[i].polygons, Point::new_scale(2.5, 0.)));
+        CHECK(contains(storage[i].polygons, Point::new_scale(end - 0.05, 0.)));
+        CHECK_FALSE(contains(storage[i].polygons, Point::new_scale(end + 0.05, 0.)));
+    }
+}
+
 TEST_CASE("Organic bodies merged going up stand on their trunks where these lean apart going down", "[TreeSupport][Material][Regression]")
 {
     using namespace Slic3r;
@@ -5138,6 +5182,330 @@ TEST_CASE("Organic trees inside hollow bodies stop when the slicing is cancelled
             {}, [] { throw CanceledException(); });
     };
     CHECK_THROWS_AS(grow(), CanceledException);
+}
+
+// Many bodies of a wide support side by side: the passes over the bodies look at each of them side by side with the
+// others, and by what lies near it only. Lines 0.4 mm wide, layers 0.2 mm, tips 0.8 mm across, a branch angle of 40
+// degrees. The bodies stand at the places of a grid, 14 mm apart.
+namespace many_bodies {
+
+using namespace Slic3r;
+
+constexpr double line_width = 0.4, layer_height = 0.2;
+constexpr size_t count = 20, num_layers = 24, roof_layer = num_layers - 1;
+
+static coord_t branch_move() { return scaled<coord_t>(std::tan(40. * PI / 180.) * layer_height); }
+
+static Vec2d place(const size_t k) { return Vec2d(14. * double(k % 5), 14. * double(k / 5)); }
+
+static Polygon rectangle(const size_t k, const double x, const double y, const double size_x, const double size_y)
+{
+    const Vec2d low = place(k) + Vec2d(x, y), high = low + Vec2d(size_x, size_y);
+    return Polygon({ Point::new_scale(low.x(), low.y()), Point::new_scale(high.x(), low.y()),
+        Point::new_scale(high.x(), high.y()), Point::new_scale(low.x(), high.y()) });
+}
+
+static Polygon disc(const size_t k, const double x, const double y, const double radius)
+{
+    Polygon circle = make_circle_num_segments(scale_(radius), 48);
+    circle.translate(Point::new_scale(place(k).x() + x, place(k).y() + y));
+    return circle;
+}
+
+struct Layers {
+    std::vector<Polygons> bodies, solid, roofs, model;
+    Layers() : bodies(num_layers), solid(num_layers), roofs(num_layers), model(num_layers) {}
+};
+
+using Add    = std::function<void(Layers &, size_t)>;
+using Passes = std::function<void(SupportGeneratorLayersPtr &, const Layers &)>;
+
+// The layers of the places given, as the passes leave them.
+static std::vector<SupportGeneratorLayer> run(const Add &add, const Passes &passes, const size_t first,
+    const size_t last)
+{
+    Layers from;
+    for (size_t k = first; k < last; ++ k)
+        add(from, k);
+    std::vector<SupportGeneratorLayer> layers(roof_layer);
+    SupportGeneratorLayersPtr          bodies(num_layers, nullptr);
+    for (size_t i = 0; i < roof_layer; ++ i) {
+        layers[i].bottom_z       = layer_height * double(i);
+        layers[i].print_z        = layers[i].bottom_z + layer_height;
+        layers[i].height         = layer_height;
+        layers[i].polygons       = from.bodies[i];
+        layers[i].solid_polygons = from.solid[i];
+        bodies[i]                = &layers[i];
+    }
+    passes(bodies, from);
+    return layers;
+}
+
+// Whether the passes leave of all the bodies together what they leave of those of each place alone, widened if told.
+// tips tells the layer the trees of a place start on, if any: they lie there as they do alone, and each tree stands on
+// the layer below, on another or on a wall. Which of the trees going down merge first may differ: many stand as far
+// apart.
+static void check(const Add &add, const Passes &passes, const std::function<std::optional<size_t>(size_t)> &tips,
+    const bool widened)
+{
+    // Another object failing stops the loops in parallel of this one from the start: what the passes do outside of
+    // them, as organic_limit_hollow_bodies() does going over the layers, still ends without an error.
+    bool                    failed = false;
+    tbb::task_group_context context;
+    tbb::parallel_for(0, 1, [&](int) {
+        context.cancel_group_execution();
+        try {
+            run(add, passes, 0, count);
+        } catch (...) {
+            failed = true;
+        }
+    }, context);
+    CHECK_FALSE(failed);
+    const std::vector<SupportGeneratorLayer> together = run(add, passes, 0, count);
+    // The trees and the walls of each layer under trees.
+    std::vector<Polygons>                    holding(roof_layer);
+    for (size_t i = 0; i + 1 < roof_layer; ++ i)
+        if (! together[i + 1].inner_trees.empty()) {
+            holding[i] = diff(together[i].polygons, offset(together[i].polygons, - scaled<float>(line_width)));
+            append(holding[i], together[i].inner_trees);
+        }
+    for (size_t k = 0; k < count; ++ k) {
+        const std::vector<SupportGeneratorLayer> alone = run(add, passes, k, k + 1);
+        const std::optional<size_t>              top   = tips(k);
+        Layers                                   before;
+        add(before, k);
+        const Vec2d    at = place(k);
+        const Polygons cell{ Polygon({ Point::new_scale(at.x() - 2., at.y() - 2.),
+            Point::new_scale(at.x() + 11., at.y() - 2.), Point::new_scale(at.x() + 11., at.y() + 11.),
+            Point::new_scale(at.x() - 2., at.y() + 11.) }) };
+        const auto differs = [&cell](const Polygons &wide, const Polygons &single) {
+            const Polygons here = intersection(wide, cell);
+            return unscaled(unscaled(area(diff(here, single)) + area(diff(single, here))));
+        };
+        bool wider = false;
+        for (size_t i = 0; i < roof_layer; ++ i) {
+            const SupportGeneratorLayer &wide = together[i], &single = alone[i];
+            CAPTURE(k, i);
+            CHECK(differs(wide.solid_polygons, single.solid_polygons) < 0.001);
+            CHECK(differs(wide.solid_slivers.value_or(Polygons()), single.solid_slivers.value_or(Polygons())) < 0.001);
+            const Polygons trees = intersection(wide.inner_trees, cell);
+            if (! top.has_value() || i > *top)
+                CHECK(trees.empty());
+            else if (i == *top) {
+                CHECK_FALSE(trees.empty());
+                CHECK(differs(wide.inner_trees, single.inner_trees) < 0.001);
+            }
+            // The first layer holds the feet of the trees too.
+            if (i > 0) {
+                CHECK(differs(wide.polygons, single.polygons) < 0.001);
+                const ExPolygons standing = union_ex(trees);
+                CHECK(std::none_of(standing.begin(), standing.end(), [&below = holding[i - 1]](const ExPolygon &tree) {
+                    return intersection(to_polygons(tree), below).empty(); }));
+            }
+            wider |= ! diff(single.polygons, offset(before.bodies[i], scaled<float>(0.1))).empty();
+        }
+        CAPTURE(k);
+        if (widened)
+            CHECK(wider);
+    }
+}
+
+} // namespace many_bodies
+
+TEST_CASE("Organic hollow bodies are limited and get their trees side by side as each of them alone", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r::TreeSupport3D;
+    using namespace many_bodies;
+    TreeSupportSettings settings;
+    settings.support_line_width               = scaled<coord_t>(line_width);
+    settings.layer_height                     = scaled<coord_t>(layer_height);
+    settings.min_radius                       = scaled<coord_t>(0.4);
+    settings.maximum_move_distance            = branch_move();
+    settings.maximum_move_distance_slow       = scaled<coord_t>(std::tan(25. * PI / 180.) * layer_height);
+    settings.branch_radius_increase_per_layer = scaled<double>(std::tan(5. * PI / 180.) * layer_height);
+    settings.support_rests_on_model           = false;
+    const std::vector<double> angles{ PI / 4. };
+    // Not limited, a body stepping in leaves its walls over nothing.
+    const bool limited = GENERATE(true, false);
+    CAPTURE(limited);
+    // The bodies of a place are a little larger than those of the places before it.
+    const auto add = [](Layers &to, const size_t k) {
+        const double size = 5. + 0.25 * double(k);
+        for (size_t i = 0; i < roof_layer; ++ i) {
+            const double above = double(i) - 12.;
+            switch (k % 4) {
+            case 0: // Under a roof over its inside, with the model through it.
+                to.bodies[i].push_back(rectangle(k, 0., 0., size, size));
+                to.model[i].push_back(rectangle(k, 2., 2., 0.6, 0.6));
+                to.bodies[i] = diff(to.bodies[i], Polygons{ rectangle(k, 1.8, 1.8, 1., 1.) });
+                break;
+            case 1: // Two branches merging, which end below the roofs.
+                if (i < 19)
+                    append(to.bodies[i], union_(Polygons{ disc(k, size / 2. + std::min(0., 0.12 * above), 3., 1.2),
+                        disc(k, size / 2. + std::max(0., - 0.12 * above), 3., 1.2) }));
+                break;
+            case 2: // Stepping in halfway up, so that the walls above stand over the inside, a part of it solid.
+                to.bodies[i].push_back(i < 12 ? rectangle(k, 0., 0., size, size) :
+                    rectangle(k, 1.5, 1.5, size - 3., size - 3.));
+                to.solid[i].push_back(rectangle(k, 1.8, 1.8, 0.9, size - 3.6));
+                to.solid[i].push_back(rectangle(k, size - 2.4, 1.8, 0.1, 1.));
+                break;
+            case 3: // Two bodies under one roof.
+                to.bodies[i].push_back(rectangle(k, 0., 0., size / 2. - 0.3, size));
+                to.bodies[i].push_back(rectangle(k, size / 2., 0., size / 2., size));
+                break;
+            }
+        }
+        if (k % 4 == 0 || k % 4 == 3)
+            to.roofs[roof_layer].push_back(rectangle(k, 0.5, 0.5, size - 1., size - 1.));
+    };
+    const auto passes = [&](SupportGeneratorLayersPtr &bodies, const Layers &from) {
+        const coord_t width = settings.support_line_width;
+        if (limited)
+            organic_limit_hollow_bodies(bodies, from.roofs, from.model, false, width, branch_move(), width / 2, 0);
+        organic_grow_trees_inside_hollow_bodies(bodies, from.roofs, from.model, settings, scaled<coord_t>(0.8), width,
+            angles);
+    };
+    check(add, passes, [limited](const size_t k) -> std::optional<size_t> {
+        if (k % 4 == 0 || k % 4 == 3)
+            return roof_layer - 1;
+        return k % 4 == 2 && ! limited ? std::optional<size_t>(11) : std::nullopt;
+    }, false);
+}
+
+TEST_CASE("Organic bodies under many roofs of a layer widen side by side as those under each roof alone", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r::TreeSupport3D;
+    using namespace many_bodies;
+    // The bodies of all the roofs of a layer widen by the same steps, so the places are alike: tips under a strip of
+    // roof with the model between two of them, and tips beside a wide body under one roof.
+    const auto add = [](Layers &to, const size_t k) {
+        for (size_t i = 0; i < roof_layer; ++ i) {
+            for (const double x : { 0.5, 2.2, 3.9 })
+                to.bodies[i].push_back(disc(k, x, 1., 0.4));
+            to.model[i].push_back(rectangle(k, 1.3, 0.2, 0.1, 1.6));
+            to.bodies[i].push_back(rectangle(k, 0., 4., 3., 5.));
+            for (const double y : { 4.5, 6.2, 7.9 })
+                to.bodies[i].push_back(disc(k, 4.7, y, 0.4));
+        }
+        to.roofs[roof_layer].push_back(rectangle(k, 0.1, 0.6, 4.2, 0.8));
+        to.roofs[roof_layer].push_back(rectangle(k, 0.5, 4.2, 4.6, 4.5));
+    };
+    const std::vector<double> angles = GENERATE(std::vector<double>{ PI / 4. }, std::vector<double>{});
+    CAPTURE(angles.size());
+    check(add, [&angles](SupportGeneratorLayersPtr &bodies, const Layers &from) {
+        organic_widen_bodies_under_roofs(bodies, from.roofs, from.model, {}, true, scaled<coord_t>(line_width),
+            scaled<coord_t>(0.4), branch_move(), scaled<coord_t>(0.8), angles);
+    }, [](size_t) { return std::nullopt; }, true);
+}
+
+TEST_CASE("Organic trees lean into the walls of a hollow body beside a roof of the layer as they do without it", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rectangle = [](double x, double y, double width, double depth) {
+        return Polygon({ Point::new_scale(x, y), Point::new_scale(x + width, y), Point::new_scale(x + width, y + depth),
+            Point::new_scale(x, y + depth) });
+    };
+    // Lines 0.4 mm wide, layers 0.2 mm, tips 0.8 mm across, a branch angle of 40 degrees. The trees under a roof over
+    // one end of a hollow body 14 mm long lean to its walls, 2.5 mm away at most, and go into them on the layers below.
+    // On some of those layers a small roof lies over the other end of the body: the walls beside it print, so the trees
+    // end in them all the same.
+    const double line_width = 0.4, layer_height = 0.2;
+    const size_t num_layers = 24, roof_layer = num_layers - 1;
+    TreeSupportSettings settings;
+    settings.support_line_width               = scaled<coord_t>(line_width);
+    settings.layer_height                     = scaled<coord_t>(layer_height);
+    settings.min_radius                       = scaled<coord_t>(0.4);
+    settings.maximum_move_distance            = scaled<coord_t>(std::tan(40. * PI / 180.) * layer_height);
+    settings.maximum_move_distance_slow       = scaled<coord_t>(std::tan(25. * PI / 180.) * layer_height);
+    settings.branch_radius_increase_per_layer = scaled<double>(std::tan(5. * PI / 180.) * layer_height);
+    settings.support_rests_on_model           = false;
+    const Polygons end{ rectangle(-1., -1., 7., 7.) };
+    const auto     trees = [&](const bool beside) {
+        std::vector<SupportGeneratorLayer> storage(roof_layer);
+        std::vector<Polygons>              roofs(num_layers), model(num_layers);
+        SupportGeneratorLayersPtr          bodies(num_layers, nullptr);
+        roofs[roof_layer] = { rectangle(0.5, 0.5, 4., 4.) };
+        for (size_t i = 0; i < storage.size(); ++ i) {
+            SupportGeneratorLayer &layer = storage[i];
+            layer.bottom_z = layer_height * double(i);
+            layer.print_z  = layer.bottom_z + layer_height;
+            layer.height   = layer_height;
+            layer.polygons = { rectangle(0., 0., 14., 5.) };
+            bodies[i]      = &layer;
+            if (beside && i > 4 && i < 20)
+                roofs[i] = { rectangle(12., 2., 1., 1.) };
+        }
+        organic_grow_trees_inside_hollow_bodies(bodies, roofs, model, settings, scaled<coord_t>(0.8),
+            settings.support_line_width, { PI / 4. });
+        std::vector<Polygons> at_end;
+        for (const SupportGeneratorLayer &layer : storage)
+            at_end.push_back(intersection(layer.inner_trees, end));
+        return at_end;
+    };
+    const std::vector<Polygons> without = trees(false), with = trees(true);
+    CHECK_FALSE(without.back().empty());
+    // 0.001 mm2.
+    const double tolerance = scaled<double>(scaled<double>(0.001));
+    for (size_t i = 0; i < roof_layer; ++ i) {
+        CAPTURE(i, area(without[i]), area(with[i]));
+        CHECK(area(diff(without[i], with[i])) + area(diff(with[i], without[i])) < tolerance);
+    }
+}
+
+TEST_CASE("Organic trees that touch before the bed inside a hollow body become one, each with the nearest", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rectangle = [](double x, double y, double width, double depth) {
+        return Polygon({ Point::new_scale(x, y), Point::new_scale(x + width, y), Point::new_scale(x + width, y + depth),
+            Point::new_scale(x, y + depth) });
+    };
+    // Lines 0.4 mm wide, layers 0.2 mm, tips 0.8 mm across, a preferred angle of 25 degrees. Contacts 0.8 mm wide lie
+    // over the inside of a wide hollow body, 6 mm above the bed: four pairs, 2.2 mm apart, and one contact alone among
+    // them. A tree stands under each. Those of a pair, 1.4 mm from each other, move together by 0.09 mm a layer each.
+    const double line_width = 0.4, layer_height = 0.2, half = 0.4, apart = 2.2, y = 8.;
+    const size_t num_layers = 30, roof_layer = num_layers - 1;
+    TreeSupportSettings settings;
+    settings.support_line_width               = scaled<coord_t>(line_width);
+    settings.layer_height                     = scaled<coord_t>(layer_height);
+    settings.min_radius                       = scaled<coord_t>(0.4);
+    settings.maximum_move_distance            = scaled<coord_t>(std::tan(40. * PI / 180.) * layer_height);
+    settings.maximum_move_distance_slow       = scaled<coord_t>(std::tan(25. * PI / 180.) * layer_height);
+    settings.branch_radius_increase_per_layer = scaled<double>(std::tan(5. * PI / 180.) * layer_height);
+    settings.support_rests_on_model           = false;
+    const std::vector<double> pairs{ 8., 17., 35., 44. };
+    const double              alone = 26.;
+    std::vector<SupportGeneratorLayer> storage(roof_layer);
+    std::vector<Polygons>              roofs(num_layers), model(num_layers);
+    SupportGeneratorLayersPtr          bodies(num_layers, nullptr);
+    const auto contact = [&](const double x) { return rectangle(x - half, y - half, 2. * half, 2. * half); };
+    for (const double x : pairs) {
+        append(roofs[roof_layer], Polygons{ contact(x), contact(x + apart) });
+        if (x == 17.)
+            roofs[roof_layer].push_back(contact(alone));
+    }
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        SupportGeneratorLayer &layer = storage[i];
+        layer.bottom_z = layer_height * double(i);
+        layer.print_z  = layer.bottom_z + layer_height;
+        layer.height   = layer_height;
+        layer.polygons = { rectangle(0., 0., 54., 16.) };
+        bodies[i]      = &layer;
+    }
+    organic_grow_trees_inside_hollow_bodies(bodies, roofs, model, settings, scaled<coord_t>(0.8),
+        settings.support_line_width, { PI / 4. });
+    const auto trees_at = [&storage, &rectangle](const size_t layer, const double x) {
+        return union_ex(intersection(storage[layer].inner_trees, Polygons{ rectangle(x - 2., 5., 6.2, 6.) })).size();
+    };
+    CHECK(trees_at(roof_layer - 1, alone) == 1);
+    CHECK(trees_at(1, alone) == 1);
+    for (const double x : pairs) {
+        CAPTURE(x);
+        CHECK(trees_at(roof_layer - 1, x) == 2);
+        CHECK(trees_at(1, x) == 1);
+    }
 }
 
 TEST_CASE("Organic trees inside hollow bodies hold the loops a roof prints beside a base interface and along a part narrower than a line", "[TreeSupport][Material][Regression]")
