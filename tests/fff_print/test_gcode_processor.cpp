@@ -199,7 +199,8 @@ TEST_CASE("A belt start G-code purge line does not take the belt advance as its 
 
     std::vector<const GCodeProcessorResult::MoveVertex*> lines;
     for (const GCodeProcessorResult::MoveVertex &move : result.moves)
-        if (move.type == EMoveType::Extrude)
+        // Skip the actual speed moves the time estimate inserts
+        if (move.type == EMoveType::Extrude && !move.internal_only)
             lines.push_back(&move);
     REQUIRE(lines.size() == 2);
 
