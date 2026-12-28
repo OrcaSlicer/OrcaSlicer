@@ -5483,7 +5483,24 @@ std::map<int, std::set<NozzleVolumeType>> filament_unprintable_flow(const Config
                                                                     const std::vector<unsigned int> &used_filaments)
 {
     std::map<int, std::set<NozzleVolumeType>> ret;
-    // A filament that declares no extruder variants carries no flow restriction.
+    // A TPU285 hotend has a 2.85 mm filament path and no other hotend takes 2.85 mm filament, whatever flow types the
+    // filament's settings are for: a user copy of a 1.75 mm preset set to 2.85 mm keeps its 1.75 mm variants. A printer
+    // that offers no TPU285 hotend feeds its one filament size to every hotend, so its filaments get no size restriction.
+    std::set<NozzleVolumeType> printer_flows;
+    for (const std::string &variant : extruder_variant_list)
+        if (const NozzleVolumeType volume = convert_to_nvt_type(variant); volume != nvtHybrid)
+            printer_flows.insert(volume);
+    const ConfigOptionFloats *filament_diameters = full_config.option<ConfigOptionFloats>("filament_diameter");
+    if (filament_diameters != nullptr && printer_flows.count(nvtTPU285) != 0)
+        for (unsigned int filament : used_filaments) {
+            if (filament >= filament_diameters->size())
+                continue;
+            for (NozzleVolumeType volume : printer_flows)
+                if (!FilamentGroupUtils::filament_diameter_matches_nozzle_volume(float(filament_diameters->get_at(filament)), volume))
+                    ret[int(filament)].insert(volume);
+        }
+
+    // A filament that declares no extruder variants carries no further flow restriction.
     const ConfigOptionStrings *filament_variant_opt = full_config.option<ConfigOptionStrings>("filament_extruder_variant");
     if (filament_variant_opt == nullptr)
         return ret;

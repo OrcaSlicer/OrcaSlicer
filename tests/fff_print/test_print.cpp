@@ -4819,6 +4819,35 @@ TEST_CASE("Validation accepts 2.85 mm filament on a Standard hotend of a printer
     CHECK(err.string.empty());
 }
 
+// A TPU285 hotend has a 2.85 mm filament path and no other hotend takes 2.85 mm filament, whatever flow types the
+// filament's settings are for.
+TEST_CASE("A filament can't print on the flow types of the other filament size", "[Print][TPU285]")
+{
+    const std::vector<std::string> with_tpu285{"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive TPU285"};
+    const std::vector<std::string> without_tpu285{"Direct Drive Standard", "Direct Drive High Flow"};
+    // Filament 1 has settings for every flow type, so only its size restricts it. Filament 2 is 2.85 mm with Standard
+    // settings only, and is not used.
+    const auto unprintable = [](double diameter, bool declares_variants, const std::vector<std::string> &printer_variants) {
+        DynamicPrintConfig config;
+        config.set_key_value("filament_diameter", new ConfigOptionFloats({diameter, 2.85}));
+        if (declares_variants) {
+            config.set_key_value("filament_extruder_variant",
+                                 new ConfigOptionStrings({"Direct Drive Standard", "Direct Drive High Flow", "Direct Drive TPU285",
+                                                          "Direct Drive Standard"}));
+            config.set_key_value("filament_self_index", new ConfigOptionInts({1, 1, 1, 2}));
+        }
+        return filament_unprintable_flow(config, printer_variants, {0});
+    };
+    using Flows = std::map<int, std::set<NozzleVolumeType>>;
+    for (const bool declares_variants : {true, false}) {
+        CAPTURE(declares_variants);
+        CHECK(unprintable(2.85, declares_variants, with_tpu285) == Flows{{0, {nvtStandard, nvtHighFlow}}});
+        CHECK(unprintable(1.75, declares_variants, with_tpu285) == Flows{{0, {nvtTPU285}}});
+        // A printer with no TPU285 hotend takes its one filament size on every hotend.
+        CHECK(unprintable(2.85, declares_variants, without_tpu285).empty());
+    }
+}
+
 const std::vector<std::string> P3C_TPU285_PRESETS = {
     "Bambu TPU 75A(2.85mm) @BBL P3C",          "Bambu TPU 75A(2.85mm) @BBL P3C 0.6 nozzle",
     "Bambu TPU 75A(2.85mm) @BBL P3C 0.8 nozzle", "Generic TPU(2.85mm) @BBL P3C 0.4 nozzle",
