@@ -1079,6 +1079,7 @@ protected:
     double feature_speed(double speed, const ConfigOptionFloatsOrPercentsNullable &volumetric_flow, double mm3_per_mm) const;
     // Max flow in mm³/s of a path with this role, 0 for no limit.
     double volumetric_speed_limit(ExtrusionRole role) const;
+    double fully_overhanging_wall_speed(double ref_speed) const;
     bool _needSAFC(const ExtrusionPath &path);
     void print_machine_envelope(GCodeOutputStream& file, Print& print);
     void _print_first_layer_bed_temperature(GCodeOutputStream &file, Print &print, const std::string &gcode, unsigned int first_printing_extruder_id, bool wait);

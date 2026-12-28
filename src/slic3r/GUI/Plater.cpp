@@ -6510,7 +6510,7 @@ void Sidebar::on_bed_type_change(BedType bed_type)
  * Return Value:
  * - Map key encoding:
  *   - Virtual trays: 0x10000 + vt_tray.id (first/main extruder), or just vt_tray.id (secondary)
- *   - AMS trays: 0x10000 + (ams_id * 4 + slot_id) (main extruder), or (ams_id * 4 + slot_id) (secondary)
+ *   - AMS trays use the rack tray address or ams_id * 4 + slot_id, plus 0x10000 on the main extruder.
  *   - The 0x10000 flag indicates the main/right extruder
  * - Map value: DynamicPrintConfig with filament properties (id, type, color, etc.)
  *
@@ -6583,13 +6583,13 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     for (auto ams : list) {
         int ams_id   = std::stoi(ams.first);
         int extruder = ams.second->GetExtruderId() ? 0 : 0x10000; // Main (first) extruder at right
-        const bool is_ams_3p = ams.second->GetAmsType() == DevAmsType::ZMULTI_B;
         for (auto tray : ams.second->GetTrays()) {
-            const int slot_id = std::stoi(tray.first);
-            const int tray_index = is_ams_3p ? AMS_3P_TRAY_INDEX_OFFSET + slot_id : ams_id * 4 + slot_id;
-            const std::string name = is_ams_3p ? into_u8(ams.second->GetDisplayName()) + "-" + std::to_string(slot_id + 1)
-                                               : get_ams_name(ams_id, slot_id);
-            filament_ams_list.emplace(extruder + tray_index, build_tray_config(*tray.second, name, ams.first, tray.first));
+            int  slot_id = std::stoi(tray.first);
+            // A four-slot stride overlaps adjacent rack units. Use their reported tray addresses.
+            const int index = ams.second->GetSidebarTrayId(slot_id);
+            const auto name = ams.second->IsRackConnected() ? into_u8(wxGetApp().transition_tridid(index, obj))
+                                                            : get_ams_name(ams_id, slot_id);
+            filament_ams_list.emplace(extruder + index, build_tray_config(*tray.second, name, ams.first, tray.first));
         }
     }
     return filament_ams_list;

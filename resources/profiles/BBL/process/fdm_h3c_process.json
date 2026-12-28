@@ -129,6 +129,10 @@
 		"10",
 		"10"
 	],
+	"overhang_totally_speed": [
+		"10",
+		"10"
+	],
 	"small_perimeter_speed": [
 		"50%",
 		"50%"

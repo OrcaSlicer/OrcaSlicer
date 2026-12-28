@@ -74,7 +74,6 @@
 #include "wxExtensions.hpp"
 
 #include "DeviceCore/DevManager.h"
-#include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 
 // A workaround for a set of issues related to text fitting into gtk widgets:
@@ -129,11 +128,6 @@ PresetComboBox::PresetComboBox(wxWindow* parent, Preset::Type preset_type, const
     m_em_unit(em_unit(this)),
     m_preset_bundle(preset_bundle ? preset_bundle : wxGetApp().preset_bundle)
 {
-#ifdef __WXMSW__
-    if (preset_type == Preset::TYPE_FILAMENT)
-        SetFont(Label::Body_13);
-#endif // __WXMSW__
-
     switch (m_type)
     {
     case Preset::TYPE_PRINT: {
