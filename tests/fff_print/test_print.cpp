@@ -4704,21 +4704,26 @@ TEST_CASE("Validation counts a TPU285 hotend in the first rack position", "[Prin
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
         SKIP("shipped profiles not present: " << PROFILES_DIR);
-    const auto [filament, map_mode] = GENERATE(table<std::string, std::string>({
-        {P3C_TPU, "Auto For Flush"},
-        {P3C_PLA, "Auto For Match"},
+    // The printer has a 0.4 nozzle, so the grouping leaves out the six 0.6 Standard hotends and only the 0.4 TPU285
+    // hotend in the first position is usable.
+    const auto [filament, map_mode, expected] = GENERATE_COPY(table<std::string, std::string, SizeCheck>({
+        {P3C_TPU, "Auto For Flush", SizeCheck::Accepted},
+        {P3C_PLA, "Auto For Match", SizeCheck::NoHotend},
     }));
     CAPTURE(filament, map_mode);
     DynamicPrintConfig config = p3c_config(filament, "Hybrid", "Standard#6|TPU285#1");
-    set_rack_slots(config, {{nvtTPU285, 0.4}, {nvtStandard, 0.4}, {nvtStandard, 0.4}, {nvtStandard, 0.4},
-                            {nvtStandard, 0.4}, {nvtStandard, 0.4}, {nvtStandard, 0.4}});
+    set_rack_slots(config, {{nvtTPU285, 0.4}, {nvtStandard, 0.6}, {nvtStandard, 0.6}, {nvtStandard, 0.6},
+                            {nvtStandard, 0.6}, {nvtStandard, 0.6}, {nvtStandard, 0.6}});
     config.set_deserialize_strict("filament_map_mode", map_mode);
+    config.set_key_value("multi_nozzle_diameter_mode", new ConfigOptionBool(false));
+    REQUIRE_THAT(config.opt_float("nozzle_diameter", 0), Catch::Matchers::WithinAbs(0.4, 1e-6));
     Print print;
     Model model;
     apply_centered_cube(print, model, config);
     REQUIRE(print.topology()->nozzles.size() == 7);
     REQUIRE(print.topology()->nozzles.front().flow_type == nvtTPU285);
-    check_size_error(print.validate(), SizeCheck::Accepted);
+    REQUIRE_THAT(print.topology()->nozzles.front().diameter, Catch::Matchers::WithinAbs(0.4, 1e-6));
+    check_size_error(print.validate(), expected);
 }
 
 // With multi nozzle diameter mode off the slice is for the printer's nozzle diameter, and the grouping uses no hotend of
