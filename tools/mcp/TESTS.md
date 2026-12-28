@@ -113,7 +113,7 @@ below the table. `start()` reads each setting, changes only those that differ, a
 | Printer, process, filament slots | the test's: by default the default printer's, with one slot | `preset_select`, `filament_add`, `filament_delete`; mixed slots deleted |
 | Slot colours | slot n takes `SLOT_COLOURS[n-1]`: `#26A69A`, `#00C1AE`, `#F4E2C1`, `#ED1C24`, … | `filament_set_colour` |
 | Flushing | multiplier 0.3, prime volume mode Default where the printer offers one, Auto-flush on All (a preference: the volumes follow the colours) | `filament_set_flushing` |
-| Plate type | a new folder's for the printer: High Temp Plate on the Klipper printer, Cool Plate on the X1 Carbon | `project_set_settings {values: {curr_bed_type: ...}}` |
+| Plate type | a new folder's for the printer: High Temp Plate on the Klipper printer, Textured PEI Plate on the X1 Carbon | `project_set_settings {values: {curr_bed_type: ...}}` |
 | Preferences | a new folder's value for every key `preferences_get` lists, except those it marks refused | one `preferences_set` with the keys that differ |
 | Mode | Simple | `settings_set_mode {mode: "simple"}` |
 | Display switches | labels, overhangs, outline and wireframe off; gridlines, axes, the navigator, the G-code window and the IDEX toolhead on; perspective | `view_set` |
