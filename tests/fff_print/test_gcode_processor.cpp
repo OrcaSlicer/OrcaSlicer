@@ -191,6 +191,8 @@ TEST_CASE("A belt start G-code purge line does not take the belt advance as its 
     GCodeProcessor processor;
     processor.set_machine(Machine::from_bambu_flag(false));
     processor.apply_config(FullPrintConfig{});
+    // G92 Z0 runs the time estimate, which needs the dummy first move
+    processor.initialize_result_moves();
     processor.process_buffer(gcode);
     const GCodeProcessorResult &result = processor.get_result();
     REQUIRE_THAT(result.belt_tilt_angle, WithinAbs(is_belt ? 45. : 0., 1e-6));
