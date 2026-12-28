@@ -84,6 +84,13 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        int            GetNozzlePosId() const;// physical position id: rack nozzle -> id + 0x10, else id
        NozzleType     GetNozzleType() const { return m_nozzle_type; }
        NozzleFlowType GetNozzleFlowType() const { return m_nozzle_flow; }
+       // True only for a non-empty canonical flow_class outside the values this build knows.
+       // Such a nozzle keeps NONE_FLOWTYPE but is treated as a flow wildcard when matching.
+       bool           IsFlowUnfamiliar() const { return m_flow_unfamiliar; }
+       // True when flow_class is absent and the type is material-only, so no flow was reported.
+       bool           IsFlowNotReported() const { return m_flow_not_reported; }
+       // Unfamiliar or unreported flow skips flow equality checks without accepting explicit NONE.
+       bool           IsFlowWildcard() const { return m_flow_unfamiliar || m_flow_not_reported; }
        NozzleDiameterType GetNozzleDiameterType() const;
        float          GetNozzleDiameter() const { return m_diameter; }
        float          GetNozzleWear() const { return m_wear; }
@@ -146,6 +153,8 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        bool m_is_exist = true; // canonical status lists existing nozzles; default present
        NozzleCondition m_condition = NozzleCondition::Normal;
        bool m_metadata_reliable = true;
+       bool m_flow_unfamiliar = false;
+       bool m_flow_not_reported = false;
        ToolKind m_tool_kind = ToolKind::Hotend;
 
        float m_wear = 0.0f;

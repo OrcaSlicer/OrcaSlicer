@@ -11,14 +11,14 @@
    "allows_slot_edit_while_printing": true,
    "can_skip_air_purification": false,
    "checks_timelapse_storage": true,
-   "is_nozzle_flow_type_supported": false,
+   "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": false,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -91,14 +91,14 @@
    "allows_slot_edit_while_printing": true,
    "can_skip_air_purification": false,
    "checks_timelapse_storage": true,
-   "is_nozzle_flow_type_supported": false,
+   "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": false,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -171,14 +171,14 @@
    "allows_slot_edit_while_printing": true,
    "can_skip_air_purification": false,
    "checks_timelapse_storage": true,
-   "is_nozzle_flow_type_supported": false,
+   "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": false,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -252,14 +252,14 @@
    "allows_slot_edit_while_printing": true,
    "can_skip_air_purification": false,
    "checks_timelapse_storage": true,
-   "is_nozzle_flow_type_supported": false,
+   "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": false,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -332,14 +332,14 @@
    "allows_slot_edit_while_printing": true,
    "can_skip_air_purification": false,
    "checks_timelapse_storage": true,
-   "is_nozzle_flow_type_supported": false,
+   "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": false,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -412,14 +412,14 @@
    "allows_slot_edit_while_printing": true,
    "can_skip_air_purification": false,
    "checks_timelapse_storage": true,
-   "is_nozzle_flow_type_supported": false,
+   "is_nozzle_flow_type_supported": true,
    "job_blocks_tool_switch": false,
    "offers_camera_recording": true,
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {

@@ -18,7 +18,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -116,7 +116,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -214,7 +214,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -313,7 +313,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -411,7 +411,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {
@@ -509,7 +509,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "selects_pa_entry": true,
-   "shows_chamber_temp": true
+   "shows_chamber_temp": false
   },
   "nozzles": [
    {

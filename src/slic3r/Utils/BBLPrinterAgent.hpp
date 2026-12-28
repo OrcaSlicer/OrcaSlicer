@@ -32,9 +32,10 @@ public:
     };
 
     struct OutgoingContext {
-        bool                       has_topology      = false;
-        bool                       per_tool_known    = false;
-        bool                       per_tool_commands = false;
+        bool                       has_topology             = false;
+        bool                       per_tool_known           = false;
+        bool                       per_tool_commands        = false;
+        bool                       cooling_filter_supported = false;
         std::map<int, std::string> unit_models;               // ams_id -> manifest model
         std::map<int, int>         unit_lane_counts;          // ams_id -> manifest lane_count
     };
