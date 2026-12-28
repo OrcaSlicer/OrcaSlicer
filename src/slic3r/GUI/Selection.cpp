@@ -14,6 +14,7 @@
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SelectionClipboard.hpp"
+#include "libslic3r/SelectionClipboardApply.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Color.hpp"
@@ -3253,9 +3254,8 @@ void Selection::paste_volumes(const ModelObject& source, ObjectID local_source)
         {
             // keep the part's real size and orientation in the new object
             dst_volume->set_transformation(vol_linear_correction * src_volume->get_matrix());
-            // if the volume comes from another object, apply the offset as done when adding modifiers
-            // see ObjectList::load_generic_subobject()
-            total_bb.merge(dst_volume->mesh().bounding_box().transformed(dst_volume->get_matrix()));
+            // Measure in the same world axes as the destination instance's box, without its translation.
+            total_bb.merge(dst_volume->mesh().transformed_bounding_box(dst_matrix * dst_volume->get_matrix()));
         }
 
         volumes.push_back(dst_volume);
@@ -3268,13 +3268,11 @@ void Selection::paste_volumes(const ModelObject& source, ObjectID local_source)
         if (const auto it = new_volume_ids.find(volume->painted_modifier_host); volume->is_painted_modifier() && it != new_volume_ids.end())
             volume->painted_modifier_host = it->second;
 
-    // keeps relative position of multivolume selections
-    if (!from_same_object)
-    {
-        for (ModelVolume* v : volumes)
-        {
-            v->set_offset((v->get_offset() - total_bb.center()) + dst_matrix.inverse() * (Vec3d(dst_instance_bb.max(0), dst_instance_bb.min(1), dst_instance_bb.min(2)) + 0.5 * total_bb.size() - dst_instance->get_transformation().get_offset()));
-        }
+    if (!from_same_object && total_bb.defined) {
+        const Vec3d corner(dst_instance_bb.max.x(), dst_instance_bb.min.y(), dst_instance_bb.min.z());
+        const Vec3d shift = dst_matrix.inverse().linear() * (corner - dst_instance->get_offset() - total_bb.min);
+        for (ModelVolume* volume : volumes)
+            volume->translate(shift);
     }
 
     wxGetApp().obj_list()->paste_volumes_into_list(dst_obj_idx, volumes);
@@ -3298,9 +3296,23 @@ void Selection::paste_objects(const ModelObjectPtrs& sources)
 
     const Vec3d center = bounds.center();
     const Vec3d start = plate->intersects(bounds) ? center : plate->get_build_volume().center();
-    const Vec2f cell = wxGetApp().plater()->canvas3D()->get_nearest_empty_cell(
-        {start.x(), start.y()}, {bounds.size().x() + 1, bounds.size().y() + 1});
-    const Vec3d shift{cell.x() - center.x(), cell.y() - center.y(), 0.0};
+    Polygon bed = plate->get_shared_printable_polygon();
+    if (bed.empty())
+        bed = Polygon::new_scale(plate->get_shape());
+    std::vector<BoundingBoxf3> occupied = plate->get_exclude_areas();
+    for (const ModelObject* object : m_model->objects)
+        for (size_t i = 0; i < object->instances.size(); ++i) {
+            const auto box = object->instance_convex_hull_bounding_box(i);
+            if (plate->intersects(box))
+                occupied.push_back(box);
+        }
+    auto position = clipboard_paste_center(bed, start.head<2>(), bounds.size().head<2>(), occupied);
+    if (!position) {
+        // Keep paste available on a full plate, with the usual offset for manual placement.
+        const double offset = wxGetApp().plater()->canvas3D()->get_size_proportional_to_max_bed_size(0.05);
+        position = start.head<2>() + Vec2d(offset, offset);
+    }
+    const Vec3d shift{position->x() - center.x(), position->y() - center.y(), 0.0};
 
     std::vector<size_t> object_idxs;
     object_idxs.reserve(sources.size());

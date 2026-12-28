@@ -10,10 +10,12 @@
 #include <string_view>
 #include <variant>
 
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/EmbossShape.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -221,4 +223,42 @@ TEST_CASE("Pasting into a part respects region inheritance without copying objec
     CHECK_FALSE(result.has("wall_loops"));
     REQUIRE(result.has("sparse_infill_density"));
     CHECK(result.opt_serialize("sparse_infill_density") == "15%");
+}
+
+TEST_CASE("Pasted groups clear every occupied footprint on successive pastes", "[SelectionClipboard]")
+{
+    const Polygon bed = Polygon::new_scale({{0, 0}, {250, 0}, {250, 250}, {0, 250}});
+    const Vec2d size(50., 40.);
+    const Vec2d start(60., 65.);
+    std::vector<BoundingBoxf3> occupied{
+        {Vec3d(43., 58., 0.), Vec3d(67., 72., 36.)},
+        {Vec3d(90., 60., 0.), Vec3d(116., 83., 18.)},
+        {Vec3d(130., 12., 0.), Vec3d(150., 32., 18.)}};
+    for (int i = 0; i < 5; ++i) {
+        const auto center = clipboard_paste_center(bed, start, size, occupied);
+        REQUIRE(center);
+        const Vec2d min = *center - size * 0.5;
+        const Vec2d max = *center + size * 0.5;
+        CHECK(min.minCoeff() >= 0.);
+        CHECK(max.maxCoeff() <= 250.);
+        const BoundingBoxf pasted(min, max);
+        for (const auto& box : occupied)
+            CHECK_FALSE(pasted.overlap(BoundingBoxf(box.min.head<2>(), box.max.head<2>())));
+        occupied.emplace_back(Vec3d(min.x(), min.y(), 0.), Vec3d(max.x(), max.y(), 12.));
+    }
+}
+
+TEST_CASE("The paste position considers the plate outline and rejects a footprint that cannot fit", "[SelectionClipboard]")
+{
+    const Polygon bed = Polygon::new_scale({{300, 50}, {350, 0}, {400, 50}, {350, 100}});
+    const auto near_edge = clipboard_paste_center(bed, {309., 50.}, {20., 20.}, {});
+    REQUIRE(near_edge);
+    CHECK_THAT(near_edge->x(), Catch::Matchers::WithinAbs(320., 1e-5));
+    CHECK_THAT(near_edge->y(), Catch::Matchers::WithinAbs(50., 1e-5));
+    const auto centered = clipboard_paste_center(bed, {350., 50.}, {20., 20.}, {});
+    REQUIRE(centered);
+    CHECK_THAT((*centered - Vec2d(350., 50.)).norm(), Catch::Matchers::WithinAbs(0., 1e-5));
+    CHECK_FALSE(clipboard_paste_center(bed, {350., 50.}, {80., 80.}, {}));
+    const BoundingBoxf3 full_plate(Vec3d(300., 0., 0.), Vec3d(400., 100., 1.));
+    CHECK_FALSE(clipboard_paste_center(bed, {350., 50.}, {5., 5.}, {full_plate}));
 }

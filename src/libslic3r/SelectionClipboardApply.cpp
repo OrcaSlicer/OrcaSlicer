@@ -1,10 +1,56 @@
 #include "SelectionClipboardApply.hpp"
 
+#include "BoundingBox.hpp"
+#include "ClipperUtils.hpp"
 #include "Config.hpp"
+#include "ExPolygon.hpp"
+#include "Point.hpp"
+#include "Polygon.hpp"
 #include "PrintConfig.hpp"
 #include "SelectionClipboard.hpp"
 
+#include <algorithm>
+#include <optional>
+#include <vector>
+
 namespace Slic3r {
+
+std::optional<Vec2d> clipboard_paste_center(const Polygon& bed, const Vec2d& start, const Vec2d& size,
+                                           const std::vector<BoundingBoxf3>& occupied)
+{
+    if (bed.empty())
+        return {};
+
+    // A center is usable when every corner of the group's box fits on the plate.
+    // Shifting its outline also handles round and polygonal plates.
+    const Vec2d half = 0.5 * size;
+    Polygons centers{bed};
+    const BoundingBoxf footprint(-half, half);
+    for (int i = 0; i < 4; ++i) {
+        Polygons shifted{bed};
+        shifted.front().translate(Point::new_scale(-footprint[i]));
+        centers = intersection(centers, shifted);
+        if (centers.empty())
+            return {};
+    }
+
+    // Exclude every position where the box would touch any existing instance.
+    // A center-point check alone permits a small copy to overlap a larger object.
+    const Vec2d clearance = half + Vec2d::Ones();
+    Polygons blocked;
+    for (const auto& box : occupied)
+        if (box.defined)
+            blocked.emplace_back(BoundingBox(Point::new_scale(box.min.head<2>() - clearance),
+                                             Point::new_scale(box.max.head<2>() + clearance)).polygon());
+
+    const ExPolygons free = diff_ex(centers, blocked);
+    if (free.empty())
+        return {};
+    const Point from = Point::new_scale(start);
+    if (std::any_of(free.begin(), free.end(), [&](const auto& region) { return region.contains(from); }))
+        return start;
+    return unscale(projection_onto(free, from));
+}
 
 DynamicPrintConfig clipboard_target_config(const ClipboardProcessSettings& settings, ClipboardProcessSettings::Level level,
                                            const ModelConfig& target, const ModelConfig& parent,
