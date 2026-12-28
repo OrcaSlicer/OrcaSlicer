@@ -20,12 +20,6 @@
 	"filament_max_volumetric_speed": [
 		"10"
 	],
-	"filament_retract_length_toolchange": [
-		"nil"
-	],
-	"filament_retract_restart_extra_toolchange": [
-		"nil"
-	],
 	"filament_retraction_length": [
 		"2.3"
 	],
