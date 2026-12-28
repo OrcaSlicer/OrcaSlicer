@@ -480,7 +480,7 @@ multi-tool printer of no Bambu Lab vendor the
 automatic filament map prints filament n on tool n (`bed_exclusion_extruder_for_filament()`), so `filament_slot` picks
 the extruder. Tool 2 is given a 0.6 nozzle, so that what a test takes from its extruder differs from tool 1's: the max
 volumetric speed tower's own `layer_height` is 0.8 × its extruder's nozzle and its `outer_wall_line_width` 1.75 ×, and
-every entry of the printer's `max_layer_height` below that layer height is raised to it (`Plater::calib_max_vol_speed()`;
+every entry of the printer's `max_layer_height` below that layer height is raised to it (`CalibMaxVolSpeed::prepare()`;
 the ToolChanger's is 0.32 on every tool). The nozzle edit is kept into each test with `preset_changes: "keep"`, and each
 test starts from `project_new {discard_changes: true, preset_changes: "discard"}` and the edit made again: a test that
 kept the previous one's `spiral_mode` would ask the spiral mode question. TC PLA holds three entries of each per-variant
@@ -587,7 +587,7 @@ Retraction"}` lists exactly the ten keys of that group (`publishable_printer_ret
   the top one may be thinner to end at the cube's top, so both are left out of the 0.16 steps.
 - How `gcode_config` writes a name (print, step 2): with quotes or without. The reader drops them, so the check holds
   either way.
-- The towers' heights (temperature, step 2; other tests, row 1). `Plater::calib_temp()` keeps the blocks from
+- The towers' heights (temperature, step 2; other tests, row 1). `CalibTempTower::prepare()` keeps the blocks from
   `(500 - end) / 5 + 1` down to `(500 - start) / 5` blocks of 10 mm and drops what is left on the bed, so 252 and 232,
   rounded to 250 and 230, leave five blocks, 50 mm. The max volumetric structure is cut at `(end - start + 1) / step`
   mm, 22 mm. Both assume the model is taller than the cut.
