@@ -15,7 +15,7 @@ class DevHMSItem;
 class DevHMS
 {
 public:
-    DevHMS(MachineObject* obj) : m_object(obj) {}
+    DevHMS(MachineObject* obj);
 
 public:
     void                           ParseHMSItems(const nlohmann::json& hms_json);

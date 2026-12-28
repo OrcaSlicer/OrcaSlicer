@@ -11,7 +11,7 @@ using namespace Slic3r;
 TEST_CASE("Imported names preserve Unicode and XML escaping characters", "[ImportNames]")
 {
     // Ampersands need XML escaping at serialization, not destructive renaming.
-    const std::vector<std::string> names{u8"Шов & тело", u8"部品2", "Same", "Same", ""};
+    const std::vector<std::string> names{"Шов & тело", "部品2", "Same", "Same", ""};
     CHECK(sanitize_import_names(names, "_") == names);
     for (const auto& name : names)
         CHECK_FALSE(has_unsupported_name_characters(name));
@@ -51,13 +51,13 @@ TEST_CASE("Names emptied by cleaning receive a usable fallback", "[ImportNames]"
 TEST_CASE("Name validation rejects unsupported replacement and malformed Unicode", "[ImportNames]")
 {
     CHECK(valid_import_name_replacement("_slash_"));
-    CHECK(valid_import_name_replacement(u8"替换"));
+    CHECK(valid_import_name_replacement("替换"));
     CHECK_FALSE(valid_import_name_replacement(""));
     CHECK_FALSE(valid_import_name_replacement("x/y"));
     CHECK_FALSE(valid_import_name_replacement(std::string("x\x01", 2)));
     CHECK_THROWS_AS(sanitize_import_names({"A/B"}, "/"), std::invalid_argument);
     CHECK_THROWS_AS(sanitize_import_names({std::string("\xc3\x28", 2)}, "_"), std::invalid_argument);
     CHECK(has_unsupported_name_characters(std::string("x\x01", 2)));
-    CHECK(has_unsupported_name_characters(u8"x\ufffe"));
+    CHECK(has_unsupported_name_characters("x\ufffe"));
     CHECK_FALSE(has_unsupported_name_characters("\t\n\r"));
 }

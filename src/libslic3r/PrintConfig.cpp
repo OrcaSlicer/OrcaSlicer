@@ -1696,7 +1696,7 @@ void PrintConfigDef::init_common_params()
     def = this->add("preferred_orientation", coFloat);
     def->label = L("Preferred orientation");
     def->tooltip = L("Automatically orient STL files on the Z axis upon initial import.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->max = 360;
     def->min = -360;
     def->mode = comAdvanced;
@@ -1878,7 +1878,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("supertack_plate_temp", coInts);
     def->label = L("Other layers");
     def->tooltip = L("This is the bed temperature for layers except for the first one. A value of 0 means the filament does not support printing on the Cool Plate SuperTack.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Bed temperature");
     def->min = 0;
     def->max = 120;
@@ -1887,7 +1887,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("cool_plate_temp", coInts);
     def->label = L("Other layers");
     def->tooltip = L("This is the bed temperature for layers except for the first one. A value of 0 means the filament does not support printing on the Cool Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Bed temperature");
     def->min = 0;
     def->max = 300;
@@ -1896,7 +1896,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("textured_cool_plate_temp", coInts);
     def->label = L("Other layers");
     def->tooltip = L("This is the bed temperature for layers except for the first one. A value of 0 means the filament does not support printing on the Textured Cool Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Bed temperature");
     def->min = 0;
     def->max = 300;
@@ -1905,7 +1905,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("eng_plate_temp", coInts);
     def->label = L("Other layers");
     def->tooltip = L("This is the bed temperature for layers except for the first one. A value of 0 means the filament does not support printing on the Engineering Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Bed temperature");
     def->min = 0;
     def->max = 300;
@@ -1914,7 +1914,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("hot_plate_temp", coInts);
     def->label = L("Other layers");
     def->tooltip = L("This is the bed temperature for layers except for the first one. A value of 0 means the filament does not support printing on the High Temp Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Bed temperature");
     def->min = 0;
     def->max = 300;
@@ -1923,7 +1923,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("textured_plate_temp", coInts);
     def->label = L("Other layers");
     def->tooltip = L("This is the bed temperature for layers except for the first one. A value of 0 means the filament does not support printing on the Textured PEI Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Bed temperature");
     def->min = 0;
     def->max = 300;
@@ -1933,7 +1933,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->full_label = L("First layer bed temperature");
     def->tooltip = L("This is the bed temperature of the first layer. A value of 0 means the filament does not support printing on the Cool Plate SuperTack.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = 120;
     def->set_default_value(new ConfigOptionInts{ 35 });
@@ -1942,7 +1942,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->full_label = L("First layer bed temperature");
     def->tooltip = L("This is the bed temperature of the first layer. A value of 0 means the filament does not support printing on the Cool Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = 120;
     def->set_default_value(new ConfigOptionInts{ 35 });
@@ -1951,7 +1951,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->full_label = L("First layer bed temperature");
     def->tooltip = L("This is the bed temperature of the first layer. A value of 0 means the filament does not support printing on the Textured Cool Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = 120;
     def->set_default_value(new ConfigOptionInts{ 40 });
@@ -1960,7 +1960,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->full_label = L("First layer bed temperature");
     def->tooltip = L("This is the bed temperature of the first layer. A value of 0 means the filament does not support printing on the Engineering Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = 300;
     def->set_default_value(new ConfigOptionInts{ 45 });
@@ -1969,7 +1969,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->full_label = L("First layer bed temperature");
     def->tooltip = L("This is the bed temperature of the first layer. A value of 0 means the filament does not support printing on the High Temp Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->max = 300;
     def->set_default_value(new ConfigOptionInts{ 45 });
 
@@ -1977,7 +1977,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->full_label = L("First layer bed temperature");
     def->tooltip = L("This is the bed temperature of the first layer. A value of 0 means the filament does not support printing on the Textured PEI Plate.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = 300;
     def->set_default_value(new ConfigOptionInts{45});
@@ -2225,7 +2225,7 @@ void PrintConfigDef::init_fff_params()
         " - The absolute coordinates + Model rotation: If Align directions to model is enabled\n"
         " - The optimal automatic angle + this value: If 'Relative Bridge Angle' is enabled\n\n"
         "Use 180° for zero absolute angle.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 180;
     def->mode = comAdvanced;
@@ -2242,7 +2242,7 @@ void PrintConfigDef::init_fff_params()
         " - The absolute coordinates + Model rotation: If Align directions to model is enabled\n"
         " - The optimal automatic angle + this value: If 'Relative Bridge Angle' is enabled\n\n"
         "Use 180° for zero absolute angle.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 180;
     def->mode = comAdvanced;
@@ -2602,9 +2602,9 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("overhang_0_4_speed", coFloatsOrPercents);
     // TRN Overhang speed setting: the range of the wall line width that is unsupported.
-    def->label = L(u8"0–10%");
+    def->label = L("0–10%");
     def->category = L("Speed");
-    def->full_label = L(u8"0–10%");
+    def->full_label = L("0–10%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution "
                      "plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne "
@@ -2624,9 +2624,9 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("overhang_1_4_speed", coFloatsOrPercents);
     // TRN Overhang speed setting: the range of the wall line width that is unsupported.
-    def->label = L(u8"10–25%");
+    def->label = L("10–25%");
     def->category = L("Speed");
-    def->full_label = L(u8"10–25%");
+    def->full_label = L("10–25%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, "
                      "speed is linearly interpolated from the preceding control point to this value. "
@@ -2644,9 +2644,9 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("overhang_2_4_speed", coFloatsOrPercents);
     // TRN Overhang speed setting: the range of the wall line width that is unsupported.
-    def->label = L(u8"25–50%");
+    def->label = L("25–50%");
     def->category = L("Speed");
-    def->full_label = L(u8"25–50%");
+    def->full_label = L("25–50%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, "
                      "speed is linearly interpolated from the preceding control point to this value. "
@@ -2664,9 +2664,9 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("overhang_3_4_speed", coFloatsOrPercents);
     // TRN Overhang speed setting: the range of the wall line width that is unsupported.
-    def->label = L(u8"50–75%");
+    def->label = L("50–75%");
     def->category = L("Speed");
-    def->full_label = L(u8"50–75%");
+    def->full_label = L("50–75%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, "
                      "speed is linearly interpolated from the preceding control point to this value. "
@@ -2684,9 +2684,9 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
     // TRN Overhang speed setting: the range of the wall line width that is unsupported.
-    def->label = L(u8"75–87%");
+    def->label = L("75–87%");
     def->category = L("Speed");
-    def->full_label = L(u8"75–87%");
+    def->full_label = L("75–87%");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, "
                      "speed is linearly interpolated from the preceding control point to this value. "
@@ -2896,7 +2896,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Maximum angle to let a brim ear appear.\n"
                      "If set to 0, no brim will be created.\n"
                      "If set to ~180, brim will be created on everything but straight sections.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 180;
     def->mode = comAdvanced;
@@ -3021,7 +3021,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Normal printing");
     def->category = L("Speed");
     def->tooltip = L("This is the default acceleration for both normal printing and travel after the first layer.");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3031,7 +3031,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Travel");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of travel moves.");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3040,7 +3040,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("initial_layer_travel_acceleration", coFloatsOrPercents);
     def->label = L("First layer travel");
     def->tooltip = L("Travel acceleration of first layer.\nThe percentage value is relative to Travel Acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L("mm/s² or %");
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "travel_acceleration";
@@ -3051,7 +3051,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Bridge");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of bridges. If the value is expressed as a percentage (e.g. 50%), it will be calculated based on the outer wall acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L("mm/s² or %");
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "outer_wall_acceleration";
@@ -3657,7 +3657,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("First layer volumetric speed");
     def->category = L("Speed");
     def->tooltip = walls_flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3668,7 +3668,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("First layer infill volumetric speed");
     def->category = L("Speed");
     def->tooltip = flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3679,7 +3679,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Outer wall volumetric speed");
     def->category = L("Speed");
     def->tooltip = external_flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3690,7 +3690,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Inner wall volumetric speed");
     def->category = L("Speed");
     def->tooltip = flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3701,7 +3701,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Sparse infill volumetric speed");
     def->category = L("Speed");
     def->tooltip = flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3712,7 +3712,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Internal solid infill volumetric speed");
     def->category = L("Speed");
     def->tooltip = flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3723,7 +3723,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Top surface volumetric speed");
     def->category = L("Speed");
     def->tooltip = top_flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3734,7 +3734,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Gap infill volumetric speed");
     def->category = L("Speed");
     def->tooltip = flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3745,7 +3745,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Support volumetric speed");
     def->category = L("Speed");
     def->tooltip = flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3756,7 +3756,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Support interface volumetric speed");
     def->category = L("Speed");
     def->tooltip = flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3767,7 +3767,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("External bridge volumetric speed");
     def->category = L("Speed");
     def->tooltip = external_flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -3778,7 +3778,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Internal bridge volumetric speed");
     def->category = L("Speed");
     def->tooltip = flow_tooltip;
-    def->sidetext = L(u8"mm³/s or %");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s or %");	// cubic millimeters per second, CIS languages need translation
     def->min = 0.1;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -4197,7 +4197,7 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->min = 0;
     def->max = max_temp;
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->set_default_value(new ConfigOptionIntsNullable{0});
 
     // Fast-purge flush temperature: used only when prime_volume_mode==Fast.
@@ -4210,7 +4210,7 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->min = 0;
     def->max = max_temp;
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->set_default_value(new ConfigOptionIntsNullable{0});
 
     def = this->add("filament_flush_volumetric_speed", coFloats);
@@ -4220,13 +4220,13 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->min = 0;
     def->max = 200;
-    def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
 
     def = this->add("filament_max_volumetric_speed", coFloats);
     def->label = L("Max volumetric speed");
     def->tooltip = L("This setting is the volume of filament that can be melted and extruded per second. Printing speed is limited by max volumetric speed, in case of too high and unreasonable speed setting. This value cannot be zero.");
-    def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 2. });
@@ -4237,7 +4237,7 @@ void PrintConfigDef::init_fff_params()
                      "and top surfaces that are not ironed. It applies on top of the max volumetric speed. 0 means no extra limit.\n\n"
                      "Set it to the highest flow at which this material still prints glossy, to keep the surface finish while the "
                      "rest of the print runs at the max volumetric speed.");
-    def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 0. });
@@ -4453,7 +4453,7 @@ void PrintConfigDef::init_fff_params()
                      "the nozzle may not be known, and the filament pressure is likely not yet stable. "
                      "Before purging the print head into an infill or a sacrificial object, Orca Slicer will always prime "
                      "this amount of material into the wipe tower to produce successive infill or sacrificial object extrusions reliably.");
-    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
+    def->sidetext = L("mm³");	// cubic millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 15. });
@@ -4461,7 +4461,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_cooling_before_tower", coFloats);
     def->label = L("Wipe tower cooling");
     def->tooltip = L("Temperature drop before entering the wipe tower.");
-    def->sidetext = L(u8"\u2103" /* °C */); // degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */); // degrees Celsius, CIS languages need translation
     def->mode = comDevelop;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable { 10. });
@@ -4485,7 +4485,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_tower_ironing_area", coFloats);
     def->label = L("Tower ironing area");
     def->tooltip = L("Ironing area for prime tower interface layer (where different materials meet).");
-    def->sidetext = L(u8"mm²");	// square millimeters, CIS languages need translation
+    def->sidetext = L("mm²");	// square millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 4. });
@@ -4501,7 +4501,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_tower_interface_print_temp", coInts);
     def->label = L("Interface layer print temperature");
     def->tooltip = L("Print temperature for prime tower interface layer (where different materials meet). If set to -1, use max recommended nozzle temperature.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = -1;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInts { -1 });
@@ -4532,7 +4532,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_multitool_ramming_volume", coFloats);
     def->label = L("Multi-tool ramming volume");
     def->tooltip = L("The volume to be rammed before the tool change.");
-    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
+    def->sidetext = L("mm³");	// cubic millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 10. });
@@ -4540,7 +4540,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_multitool_ramming_flow", coFloats);
     def->label = L("Multi-tool ramming flow");
     def->tooltip = L("Flow used for ramming the filament before the tool change.");
-    def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
+    def->sidetext = L("mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 10. });
@@ -4548,7 +4548,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_density", coFloats);
     def->label = L("Density");
     def->tooltip = L("Filament density, for statistical purposes only.");
-    def->sidetext = L(u8"g/cm³");	// grams per cubic centimeter, CIS languages need translation
+    def->sidetext = L("g/cm³");	// grams per cubic centimeter, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 0. });
@@ -4669,7 +4669,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("temperature_vitrification", coInts);
     def->label = L("Softening temperature");
     def->tooltip = L("The material softens at this temperature, so when the bed temperature is equal to or greater than this, it\'s highly recommended to open the front door and/or remove the upper glass to avoid clogs.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionInts{ 100 });
 
@@ -4678,7 +4678,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("fins_extrude_safe_temp", coInts);
     def->label = L("Fin extrude safe temperature");
     def->tooltip = L("Safe hotend temperature for fin extrusion. 0 means disabled. Accessible in custom G-code via fins_extrude_safe_temp.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->mode = comAdvanced;
     def->min = 0;
     def->max = 350;
@@ -4719,7 +4719,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Sparse infill direction");
     def->category = L("Strength");
     def->tooltip = L("This is the angle for sparse infill pattern, which controls the start or main direction of lines.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 360;
     def->mode = comAdvanced;
@@ -4729,7 +4729,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Solid infill direction");
     def->category = L("Strength");
     def->tooltip = L("Angle for solid infill pattern, which controls the start or main direction of line.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 360;
     def->mode = comAdvanced;
@@ -4739,7 +4739,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top layer direction");
     def->category = L("Strength");
     def->tooltip = L("Fixed angle for the top solid infill and ironing lines.\nSet to -1 to follow the default solid infill direction.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = -1;
     def->max = 360;
     def->mode = comSimple;
@@ -4749,7 +4749,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Bottom layer direction");
     def->category = L("Strength");
     def->tooltip = L("Fixed angle for the bottom solid infill lines.\nSet to -1 to follow the default solid infill direction.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = -1;
     def->max = 360;
     def->mode = comSimple;
@@ -4966,7 +4966,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top surface");
     def->category = L("Speed");
     def->tooltip = L("This is the acceleration of top surface infill. Using a lower value may improve top surface quality.");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -4976,7 +4976,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Outer wall");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of outer wall: using a lower value can improve quality.");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -4986,7 +4986,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Inner wall");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of inner walls.");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -4996,7 +4996,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Sparse infill");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of sparse infill. If the value is expressed as a percentage (e.g. 100%), it will be calculated based on the default acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L("mm/s² or %");
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "default_acceleration";
@@ -5007,7 +5007,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Internal solid infill");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of internal solid infill. If the value is expressed as a percentage (e.g. 100%), it will be calculated based on the default acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L("mm/s² or %");
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "default_acceleration";
@@ -5018,7 +5018,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->category = L("Speed");
     def->tooltip = L("This is the printing acceleration for the first layer. Using limited acceleration can improve build plate adhesion.");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->nullable = true;
@@ -5204,7 +5204,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->full_label = L("First layer nozzle temperature");
     def->tooltip = L("Nozzle temperature for printing the first layer with this filament");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = max_temp;
     def->set_default_value(new ConfigOptionInts { 200 });
@@ -5864,7 +5864,7 @@ void PrintConfigDef::init_fff_params()
                       "Advanced syntax is supported: '+5' rotates +5° every layer; '+5#5' rotates +5° every 5 layers. See the Wiki for details.\n\n"
                       "When a template is set, the standard infill direction setting is ignored.\n\n"
                       "Note: some infill patterns (e.g., Gyroid) control rotation themselves; use with care.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 
@@ -5876,7 +5876,7 @@ void PrintConfigDef::init_fff_params()
                       "The template is a comma-separated list of angles in degrees, e.g. '0,90'. "
                       "The first angle is applied to the first layer, the second angle to the second layer, and so on. "
                       "If there are more layers than angles, the angles will be repeated.\n\nNote that not all solid infill patterns support rotation.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 
@@ -6000,7 +6000,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Lateral lattice angle 1");
     def->category = L("Strength");
     def->tooltip  = L("The angle of the first set of Lateral lattice elements in the Z direction. Zero is vertical.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = -75;
     def->max      = 75;
     def->mode     = comAdvanced;
@@ -6010,7 +6010,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Lateral lattice angle 2");
     def->category = L("Strength");
     def->tooltip  = L("The angle of the second set of Lateral lattice elements in the Z direction. Zero is vertical.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = -75;
     def->max      = 75;
     def->mode     = comAdvanced;
@@ -6020,7 +6020,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Infill overhang angle");
     def->category = L("Strength");
     def->tooltip  = L("The angle of the infill angled lines. 60° will result in a pure honeycomb.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = 15;
     def->max      = 75;
     def->mode     = comAdvanced;
@@ -6030,7 +6030,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Lightning overhang angle");
     def->category = L("Strength");
     def->tooltip  = L("Maximum overhang angle for Lightning infill support propagation.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = 5;
     def->max      = 85;
     def->mode     = comExpert;
@@ -6041,7 +6041,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Strength");
     def->tooltip  = L("Controls how aggressively short or unsupported Lightning branches are pruned.\n"
                       "This angle is converted internally to a per-layer distance.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = 5;
     def->max      = 85;
     def->mode     = comExpert;
@@ -6051,7 +6051,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Straightening angle");
     def->category = L("Strength");
     def->tooltip  = L("Maximum straightening angle used to simplify Lightning branches.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = 5;
     def->max      = 85;
     def->mode     = comExpert;
@@ -6225,7 +6225,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("interlocking_orientation", coFloat);
     def->label    = L("Interlocking direction");
     def->tooltip  = L("Orientation of interlock beams.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = 0;
     def->max      = 360;
     def->category = L("Advanced");
@@ -6333,7 +6333,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Ironing angle offset");
     def->category = L("Quality");
     def->tooltip  = L("The angle of ironing lines offset from the top surface.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = 0;
     def->max      = 359;
     def->mode     = comAdvanced;
@@ -6369,7 +6369,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip  = L("Reduce the height of top-surface perimeters to match the model edge height.\n"
                       "Affects perimeters with a slope greater than this angle (degrees).\n"
                       "A reasonable value is 35. Set to 0 to disable.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min      = 0;
     def->max      = 90;
     def->mode     = comExpert;
@@ -6519,7 +6519,7 @@ void PrintConfigDef::init_fff_params()
             (void)L("Maximum acceleration of the Y axis");
             (void)L("Maximum acceleration of the Z axis");
             (void)L("Maximum acceleration of the E axis");
-            def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+            def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
             def->min = 0;
             def->mode = comSimple;
             def->set_default_value(new ConfigOptionFloats(axis.max_acceleration));
@@ -6614,7 +6614,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Maximum acceleration for extruding (M204 P)");
     //                 "Marlin (legacy) firmware flavor will use this also "
     //                 "as travel acceleration (M204 T).");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->readonly = false;
     def->mode = comSimple;
@@ -6626,7 +6626,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Maximum acceleration for retracting");
     def->category = L("Machine limits");
     def->tooltip = L("Maximum acceleration for retracting (M204 R)");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->readonly = false;
     def->mode = comSimple;
@@ -6637,7 +6637,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Maximum acceleration for travel");
     def->category = L("Machine limits");
     def->tooltip = L("Maximum acceleration for travel (M204 T), it only applies to Marlin 2.");
-    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->readonly = false;
     def->mode = comAdvanced;
@@ -6752,7 +6752,7 @@ void PrintConfigDef::init_fff_params()
                      "A value of 10-15 mm³/s² is a good starting point for direct drive extruders and 5-10 mm³/s² for Bowden style.\n\n"
                      "This feature is known as Pressure Equalizer in Prusa slicer.\n\n"
                      "Note: this parameter disables arc fitting.");
-    def->sidetext = L(u8"mm³/s²");	// cubic millimeters per second per second, CIS languages need translation
+    def->sidetext = L("mm³/s²");	// cubic millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
@@ -6904,7 +6904,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("nozzle_volume", coFloats);
     def->label = L("Nozzle volume");
     def->tooltip = L("Volume of nozzle between the filament cutter and the end of the nozzle");
-    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
+    def->sidetext = L("mm³");	// cubic millimeters, CIS languages need translation
     def->mode = comAdvanced;
     def->readonly = false;
     def->nullable = true;
@@ -6992,7 +6992,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Maximum angle of overhangs to allow after making more steep overhangs printable."
                      "90° will not change the model at all and allow any overhang, while 0 will "
                      "replace all overhangs with conical material.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->mode = comAdvanced;
     def->min = 0.;
     def->max = 90.;
@@ -7003,7 +7003,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     def->tooltip = L("Maximum area of a hole in the base of the model before it's filled by conical material. "
                      "A value of 0 will fill all the holes in the model base.");
-    def->sidetext = L(u8"mm²");	// square millimeters, CIS languages need translation
+    def->sidetext = L("mm²");	// square millimeters, CIS languages need translation
     def->mode = comAdvanced;
     def->min = 0.;
     def->set_default_value(new ConfigOptionFloat(0.));
@@ -7336,7 +7336,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("travel_slope", coFloats);
     def->label = L("Traveling angle");
     def->tooltip = L("Traveling angle for Slope and Spiral Z-hop type. Setting it to 90° results in Normal Lift.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->mode = comAdvanced;
     def->min = 1;
     def->max = 90;
@@ -7713,7 +7713,7 @@ void PrintConfigDef::init_fff_params()
         "This option sets the threshold angle for applying a conditional scarf joint seam.\nIf the maximum angle within the perimeter loop "
         "exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used.");
     def->mode = comAdvanced;
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 180;
     def->set_default_value(new ConfigOptionInt(155));
@@ -7888,7 +7888,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Skirt start point");
     def->category = L("Support");
     def->tooltip = L("Angle from the object center to skirt start point. Zero is the most right position, counter clockwise is positive angle.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = -180;
     def->max = 180;
     def->mode = comAdvanced;
@@ -7976,7 +7976,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Minimum sparse infill threshold");
     def->category = L("Strength");
     def->tooltip = L("Sparse infill areas which are smaller than this threshold value are replaced by internal solid infill.");
-    def->sidetext = L(u8"mm²");	// square millimeters, CIS languages need translation
+    def->sidetext = L("mm²");	// square millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(15));
@@ -8109,7 +8109,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Temperature difference to be applied when an extruder is not active. "
                      "The value is not used when 'idle_temperature' in filament settings "
                      "is set to non-zero value.");
-    def->sidetext = L(u8"\u2206\u2103" /* ∆°C */);	// delta degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2206\u2103" /* ∆°C */);	// delta degrees Celsius, CIS languages need translation
     def->min = -max_temp;
     def->max = max_temp;
     def->mode = comAdvanced;
@@ -8545,7 +8545,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Pattern angle");
     def->category = L("Support");
     def->tooltip = L("Use this setting to rotate the support pattern on the horizontal plane.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 359;
     def->mode = comAdvanced;
@@ -8837,7 +8837,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Threshold angle");
     def->category = L("Support");
     def->tooltip = L("Support will be generated for overhangs whose slope angle is below the threshold. The smaller this value is, the steeper the overhang that can be printed without support.\n\nNote: If set to 0, normal supports use the Threshold overlap instead, while tree supports fall back to a default value of 30.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 90;
     def->mode = comSimple;
@@ -8861,7 +8861,7 @@ void PrintConfigDef::init_fff_params()
                      "A positive value tilts the plate so the +X side is higher, shifting gravity toward -X and increasing overhangs on the +X side. "
                      "A negative value tilts the -X side higher. Set to 0 for no X-axis tilt. "
                      "In belt printer mode, this is automatically synced to the belt angle.");
-    def->sidetext = u8"\u00B0";
+    def->sidetext = "\u00B0";
     def->min = -89;
     def->max = 89;
     def->mode = comExpert;
@@ -8873,7 +8873,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Tilt angle of the build plate along the Y axis. "
                      "A positive value tilts the plate so the +Y side is higher, shifting gravity toward -Y and increasing overhangs on the +Y side. "
                      "A negative value tilts the -Y side higher. Set to 0 for no Y-axis tilt.");
-    def->sidetext = u8"\u00B0";
+    def->sidetext = "\u00B0";
     def->min = -89;
     def->max = 89;
     def->mode = comExpert;
@@ -9018,7 +9018,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Support");
     def->tooltip = L("This setting determines the maximum overhang angle that the branches of tree support are allowed to make. "
                      "If the angle is increased, the branches can be printed more horizontally, allowing them to reach farther.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 60;
     def->mode = comAdvanced;
@@ -9029,7 +9029,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Support");
     def->tooltip = L("This setting determines the maximum overhang angle that the branches of tree support are allowed to make. "
                      "If the angle is increased, the branches can be printed more horizontally, allowing them to reach farther.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 60;
     def->mode = comAdvanced;
@@ -9041,7 +9041,7 @@ void PrintConfigDef::init_fff_params()
     // TRN PrintSettings: "Organic supports" > "Preferred Branch Angle"
     def->tooltip = L("The preferred angle of the branches, when they do not have to avoid the model. "
                      "Use a lower angle to make them more vertical and more stable. Use a higher angle for branches to merge faster.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 10;
     def->max = 85;
     def->mode = comAdvanced;
@@ -9123,7 +9123,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("The angle of the branches' diameter as they gradually become thicker towards the bottom. "
                      "An angle of 0 will cause the branches to have uniform thickness over their length. "
                      "A bit of an angle can increase stability of the organic support.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->min = 0;
     def->max = 15;
     def->mode = comAdvanced;
@@ -9221,7 +9221,7 @@ void PrintConfigDef::init_fff_params()
                      "This may be useful if your printer does not support M141/M191 commands, or if you desire "
                      "to handle heat soaking in the print start macro if no active chamber heater is installed."
                     );
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Chamber temperature");
     def->min = 0;
     def->max = max_temp;
@@ -9236,7 +9236,7 @@ void PrintConfigDef::init_fff_params()
                      "or a heat soak macro, like this:\nPRINT_START (other variables) CHAMBER_MIN_TEMP=[chamber_minimal_temperature]\n\n"
                      "Unlike the \"Target\" chamber temperature, this option does not emit any M141/M191 commands; it only exposes "
                      "the value to your custom G-code. It should not exceed the \"Target\" chamber temperature.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Chamber minimal temperature");
     def->min = 0;
     def->max = max_temp;
@@ -9245,7 +9245,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("nozzle_temperature", coInts);
     def->label = L("Other layers");
     def->tooltip = L("Nozzle temperature after the first layer");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->full_label = L("Nozzle temperature");
     def->min = 0;
     def->max = max_temp;
@@ -9254,7 +9254,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("nozzle_temperature_range_low", coInts);
     def->label = L("Min");
     //def->tooltip = L("");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = max_temp;
     def->set_default_value(new ConfigOptionInts { 190 });
@@ -9262,7 +9262,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("nozzle_temperature_range_high", coInts);
     def->label = L("Max");
     //def->tooltip = L("");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = max_temp;
     def->set_default_value(new ConfigOptionInts { 240 });
@@ -9483,7 +9483,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("prime_volume", coFloat);
     def->label = L("Prime volume");
     def->tooltip = L("This is the volume of material to prime the extruder with on the tower.");
-    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
+    def->sidetext = L("mm³");	// cubic millimeters, CIS languages need translation
     def->min = 1.0;
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(45.));
@@ -9531,7 +9531,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("wipe_tower_rotation_angle", coFloat);
     def->label = L("Wipe tower rotation angle");
     def->tooltip = L("Wipe tower rotation angle with respect to X axis.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
 
@@ -9550,7 +9550,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Stabilization cone apex angle");
     def->tooltip = L("Angle at the apex of the cone that is used to stabilize the wipe tower. "
                      "Larger angle means wider base.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->mode = comAdvanced;
     def->min = 0.;
     def->max = 90.;
@@ -9909,7 +9909,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Idle temperature");
     def->tooltip = L("Nozzle temperature when the tool is currently not used in multi-tool setups. "
                      "This is only used when 'Ooze prevention' is active in Print Settings. Set to 0 to disable.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min = 0;
     def->max = max_temp;
     def->set_default_value(new ConfigOptionInts{0});
@@ -10044,7 +10044,7 @@ void PrintConfigDef::init_fff_params()
         " an angle greater than this setting will not have transitions and no walls will be "
         "printed in the center to fill the remaining space. Reducing this setting reduces "
         "the number and length of these center walls, but may leave gaps or overextrude.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->mode = comAdvanced;
     def->min = 1.;
     def->max = 59.;
@@ -10266,7 +10266,7 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Extruder change");
     def->tooltip  = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled.");
     def->mode     = comAdvanced;
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min      = 0;
     def->nullable = true;
     def->set_default_value(new ConfigOptionIntsNullable{0});
@@ -10296,7 +10296,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L(
         "To prevent oozing, the nozzle temperature will be cooled during ramming. 0 means disabled.\n\nNote: only a cooldown command and fan activation are triggered, reaching the target temperature is not guaranteed.");
     def->mode     = comAdvanced;
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->min      = 0;
     def->nullable = true;
     def->set_default_value(new ConfigOptionIntsNullable{0});
@@ -10363,7 +10363,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_preheat_temperature_delta", coFloats);
     def->label = L("Preheat temperature delta");
     def->tooltip = L("Temperature delta applied during pre-heating before tool change.");
-    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->sidetext = L("\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
     def->mode = comDevelop;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{0});
@@ -14488,19 +14488,19 @@ CLITransformConfigDef::CLITransformConfigDef()
     def = this->add("rotate", coFloat);
     def->label = L("Rotate");
     def->tooltip = L("Rotation angle around the Z axis in degrees.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->set_default_value(new ConfigOptionFloat(0));
 
     def = this->add("rotate_x", coFloat);
     def->label = L("Rotate around X");
     def->tooltip = L("Rotation angle around the X axis in degrees.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->set_default_value(new ConfigOptionFloat(0));
 
     def = this->add("rotate_y", coFloat);
     def->label = L("Rotate around Y");
     def->tooltip = L("Rotation angle around the Y axis in degrees.");
-    def->sidetext = u8"°";	// degrees, don't need translation
+    def->sidetext = "°";	// degrees, don't need translation
     def->set_default_value(new ConfigOptionFloat(0));
 
     // The --ground-* options choose from the faces the "Lay on Face" gizmo offers. Like the other

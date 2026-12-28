@@ -80,8 +80,8 @@ namespace GUI {
 
 #ifdef __APPLE__
         // FIXME: maybe should be using GUI::shortkey_ctrl_prefix() or equivalent?
-        m_control_back->SetToolTip(_L("Click to return") + "(" + u8"\u2318+" /* u8"⌘+" */ + _L("Left Arrow") + ")");
-        m_control_forward->SetToolTip(_L("Click to continue") + "(" + u8"\u2318+"  /* u8"⌘+" */ + _L("Right Arrow") + ")");
+        m_control_back->SetToolTip(_L("Click to return") + "(" + "\u2318+" /* "⌘+" */ + _L("Left Arrow") + ")");
+        m_control_forward->SetToolTip(_L("Click to continue") + "(" + "\u2318+"  /* "⌘+" */ + _L("Right Arrow") + ")");
 #else
         // FIXME: maybe should be using GUI::shortkey_alt_prefix() or equivalent?
         m_control_back->SetToolTip(_L("Click to return") + "(" + _L("Alt+") + _L("Left Arrow") + ")");

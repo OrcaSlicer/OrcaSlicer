@@ -307,7 +307,7 @@ std::string KeyChord::modifier_prefix(int modifier)
         return shortkey_alt_prefix();
 #ifdef __APPLE__
     if (modifier == wxMOD_RAW_CONTROL)
-        return u8"⌃+";
+        return "⌃+";
 #endif
     return {};
 }

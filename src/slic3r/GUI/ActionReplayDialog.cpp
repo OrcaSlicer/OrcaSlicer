@@ -334,7 +334,7 @@ nlohmann::json ActionReplayDialog::localized_strings() const
     // every platform, which the Mac writes ⌃.
     const std::string ctrl = shortkey_ctrl_prefix();
 #ifdef __APPLE__
-    const std::string control = u8"\u2303+", enter = "Return";
+    const std::string control = "\u2303+", enter = "Return";
 #else
     const std::string control = ctrl, enter = "Enter";
 #endif

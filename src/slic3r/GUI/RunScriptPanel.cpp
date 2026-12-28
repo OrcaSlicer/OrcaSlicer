@@ -103,7 +103,7 @@ json page_strings()
 {
     const std::string ctrl = shortkey_ctrl_prefix();
 #ifdef __APPLE__
-    const std::string control = u8"⌃+";
+    const std::string control = "⌃+";
 #else
     const std::string control = ctrl;
 #endif
