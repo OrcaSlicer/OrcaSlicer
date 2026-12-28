@@ -635,7 +635,8 @@ TEST_CASE("The walls foundation lies under the walls in every vertical shell thi
     const float      width       = float(object.get_layer(15)->regions().front()->flow(frPerimeter).scaled_width());
     const ExPolygons tower       = object.get_layer(15)->lslices;
     const ExPolygons under_walls = diff_ex(tower, offset_ex(tower, - 3.f * width));
-    const ExPolygons inside      = offset_ex(tower, - 4.f * width);
+    // The foundation reaches one line further in than the walls, for them to have an anchor.
+    const ExPolygons inside      = offset_ex(tower, - 5.f * width);
     REQUIRE(area(inside) > 0.);
     // The layer below the shoulder, and one below its solid shell where only the walls get a foundation.
     for (const int idx_layer : {13, 10}) {
@@ -647,6 +648,26 @@ TEST_CASE("The walls foundation lies under the walls in every vertical shell thi
         CHECK(area(diff_ex(under_walls, solid)) < 0.1 * area(under_walls));
         CHECK(area(intersection_ex(inside, solid)) < 0.1 * area(inside));
     }
+}
+
+TEST_CASE("A top surface narrower than two lines gets no sub-top surface below it", "[PrintObject][Regression]")
+{
+    // The three walls take 1.2 mm of the ledge around the tower, which leaves its infill narrower or wider than two lines.
+    const auto [ledge, sub_top] = GENERATE(std::pair<double, bool>{1.5, false}, std::pair<double, bool>{3., true});
+    CAPTURE(ledge);
+    auto config = internal_bridge_config("grid", 1);
+    config.set_deserialize_strict({{"ensure_walls_foundation", true}, {"wall_generator", "classic"}, {"wall_loops", 3}, {"top_shell_layers", 4}});
+    TriangleMesh mesh = make_cube(20. + 2. * ledge, 20. + 2. * ledge, 3);
+    // Tall enough for the solid infill below its own top surface to stay clear of the ledge.
+    TriangleMesh tower = make_cube(20, 20, 3);
+    tower.translate(float(ledge), float(ledge), 3);
+    mesh.merge(tower);
+    Print print;
+    init_and_process_print({mesh}, print, config);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 30);
+    REQUIRE(fill_surface_area(*object.get_layer(14), stTop) > 0.);
+    CHECK((fill_surface_area(*object.get_layer(13), stSubTop) > 0.) == sub_top);
 }
 
 TEST_CASE("Enabling separated infill recomputes body origins", "[PrintObject][InternalBridge][Regression]")
