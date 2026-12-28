@@ -550,9 +550,9 @@ Moonraker's lane data (AFC, Happy Hare), Happy Hare's own object, Klipper's obje
 `print_task_config`, which tells of one spool per tool. Lane data with no filament loaded gives way to
 either object after it when that reports filament, and is used when neither does. The Qidi agent asks only
 for its Box. Every report carries the slots whole, as `ams` and `vir_slot` with a spool holder for each
-reported tool. An empty slot has OPCP's empty form. A holder the printer does not report carries its `id`
-and the synthetic `tray_slot_placeholder` marker. A box is named after its source, and the topology in
-the manifest says which tools it feeds.
+reported tool. An empty slot has OPCP's empty form. A holder whose spool the printer does not name
+has its `id` alone, which leaves its contents unknown and still lets a print be mapped to it. A box is named
+after its source, and the topology in the manifest says which tools it feeds.
 
 `FilamentSyncMode` says who starts a read:
 

@@ -439,7 +439,8 @@ json tray_json(const std::string& id, const AmsTrayData& tray)
     return out;
 }
 
-// The slot group, always whole: every unit, and one spool holder per tool.
+// The slot group, always whole: every unit, and one spool holder per tool. A holder whose spool the printer does not
+// name has its id alone, OPCP's form for unknown contents, so that a print can still be mapped to it.
 void add_slots(json& print, const PrinterState& state)
 {
     // While the tools are held back only tool 0's holder is sent: the app marks holders up to its tool count.
@@ -451,7 +452,7 @@ void add_slots(json& print, const PrinterState& state)
         const AmsTrayData* spool = holder(state, i);
         if (spool != nullptr && spool->has_filament && spool->remain >= 0 && spool->remain <= 100)
             has_level = true;
-        holders.push_back(spool != nullptr ? tray_json(id, *spool) : json{{"id", id}, {"tray_slot_placeholder", "1"}});
+        holders.push_back(spool != nullptr ? tray_json(id, *spool) : json{{"id", id}});
     }
     print["vir_slot"] = std::move(holders);
 

@@ -286,7 +286,8 @@ TEST_CASE("A repeated Moonraker full snapshot keeps reported external holders", 
     printer.play();
 
     REQUIRE(object.vt_slot.size() == 1);
-    CHECK(object.vt_slot[0].is_slot_placeholder);
+    CHECK_FALSE(object.vt_slot[0].is_slot_placeholder);
+    CHECK_FALSE(object.vt_slot[0].is_empty);
 
     // First report an unnamed spool, then a confirmed empty holder. Store each
     // once and send two full reports without reading the filament again.
