@@ -4,6 +4,7 @@
 #include "SelectionClipboardTransport.hpp"
 #include "SelectionClipboardUI.hpp"
 #include "libslic3r/SelectionClipboardFilaments.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -963,12 +964,16 @@ std::optional<wxString> paste_cell_value(ObjectGridTable::ObjectGridCol& column,
                 if (!source || size_t(index) > source->size())
                     return {};
                 const auto target = clipboard_project_filaments(*wxGetApp().preset_bundle);
-                const int from = static_cast<int>(index - 1);
-                const ClipboardFilamentReferences references{{from}, {}};
-                const auto mapping = clipboard_filament_mapping(parent, references, *source, target);
-                if (!mapping || !mapping->count(from))
-                    return {};
-                index = mapping->at(from);
+                // Slot identity is unambiguous in the same ordered catalog, even for duplicate colours.
+                --index;
+                if (*source != target) {
+                    const int from = static_cast<int>(index);
+                    const ClipboardFilamentReferences references{{from}, {}};
+                    const auto mapping = clipboard_filament_mapping(parent, references, *source, target);
+                    if (!mapping || !mapping->count(from))
+                        return {};
+                    index = mapping->at(from);
+                }
             }
             if (index >= column.choice_count)
                 return {};
@@ -985,6 +990,26 @@ std::optional<wxString> paste_cell_value(ObjectGridTable::ObjectGridCol& column,
         value = wxString::Format("%.17g", numeric);
     }
     return value;
+}
+
+// The grid formats numbers to two decimals, indents part names and draws checkboxes as icons.
+bool cell_has_value(ObjectGridTable& table, int row, int col, const wxString& value)
+{
+    const auto& entry  = *table.get_grid_row(row - 1);
+    const auto& column = *table.get_grid_col(col);
+    if (col == ObjectGridTable::col_name)
+        return entry.name.value == into_u8(value);
+    if (col == ObjectGridTable::col_filaments) {
+        const int index = std::max(1, entry.filaments.value) - 1;
+        return index < column.choice_count && column.choices[index] == value;
+    }
+    if (column.type == coBool)
+        return table.GetValueAsBool(row, col) == (value == "1");
+    if (column.type == coFloat || column.type == coPercent) {
+        double number;
+        return value.ToDouble(&number) && table.GetValueAsDouble(row, col) == number;
+    }
+    return table.GetValue(row, col) == value;
 }
 
 } // namespace
@@ -1053,8 +1078,8 @@ void ObjectGrid::copy_cell_to_clipboard()
         value = std::to_string(static_cast<int>(static_cast<const ConfigOptionEnum<BrimType>&>(option).value));
     } else if (column.type == coString) {
         value = static_cast<const ConfigOptionString&>(option).value;
-    } else if (col == ObjectGridTable::col_speed_perimeter) {
-        value = std::to_string(table->GetValueAsDouble(row, col));
+    } else if (column.type == coFloat || column.type == coPercent) {
+        value = float_to_string_decimal_point(table->GetValueAsDouble(row, col), -1, true);
     } else {
         value = option.serialize();
     }
@@ -1117,12 +1142,17 @@ void ObjectGrid::paste_cell_from_clipboard()
     const auto value = paste_cell_value(column, col, cell, filaments, this);
     if (!value)
         return;
-    Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Paste settings"));
+    std::optional<Plater::TakeSnapshot> snapshot;
     for (const int row : rows) {
+        if (cell_has_value(*table, row, col, *value))
+            continue;
+        if (!snapshot)
+            snapshot.emplace(wxGetApp().plater(), _u8L("Paste settings"));
         table->SetValue(row, col, *value);
         table->OnCellValueChanged(row, col);
     }
-    ForceRefresh();
+    if (snapshot)
+        ForceRefresh();
 }
 
 void ObjectGrid::OnKeyUp( wxKeyEvent& event )
@@ -1603,7 +1633,7 @@ void ObjectGridTable::SetValue( int row, int col, const wxString& value )
 
             double double_value;
             value.ToDouble(&double_value);
-            option_values->values.at(0) = (float) double_value;
+            option_values->values.at(0) = double_value;
 
             update_value_to_config(grid_row->config, grid_col->key, *option_values, option_ori_values);
         } else {
@@ -1612,7 +1642,7 @@ void ObjectGridTable::SetValue( int row, int col, const wxString& value )
 
             double double_value;
             value.ToDouble(&double_value);
-            option_value.value = (float) double_value;
+            option_value.value = double_value;
 
             update_value_to_config(grid_row->config, grid_col->key, option_value, option_ori_value);
         }
@@ -1634,7 +1664,7 @@ void ObjectGridTable::SetValue( int row, int col, const wxString& value )
         ConfigOptionFloat &option_value = dynamic_cast<ConfigOptionFloat &>((*grid_row)[(GridColType)col]);
         ConfigOptionFloat &option_ori_value = dynamic_cast<ConfigOptionFloat &>((*grid_row)[(GridColType)(col+1)]);
 
-        option_value.value = (float)double_value;
+        option_value.value = double_value;
 
         update_value_to_config(grid_row->config, grid_col->key, option_value, option_ori_value);
     }
