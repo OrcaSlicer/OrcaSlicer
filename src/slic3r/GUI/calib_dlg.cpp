@@ -38,6 +38,7 @@
 #include "Widgets/DialogButtons.hpp"
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <cmath>
 #include <wx/string.h>
@@ -126,13 +127,14 @@ bool is_belt_printer_selected()
 }
 
 // Routes a validated dialog's parameters to the selected calibration's preparation. The dialog
-// closes on success and stays open with the refusal's reason shown when preparation refuses.
+// closes on success or when the user cancelled preparation; when preparation refuses for any other
+// reason it stays open with the refusal's reason shown.
 void prepare_calibration_from_dialog(wxDialog& dialog, Plater& plater, const CalibrationEntryHandle& entry,
                                      const Calib_Params& params)
 {
     if (entry != nullptr && entry->project_calibration() != nullptr) {
         const Ops::Outcome<Ops::Done> prepared = entry->project_calibration()->prepare(plater, params, Ops::Prompts::Ask);
-        if (!prepared) {
+        if (!prepared && std::string_view(prepared.refusal().code) != "cancelled") {
             MessageDialog msg_dlg(nullptr, prepared.refusal().translated(), wxEmptyString, wxICON_WARNING | wxOK);
             msg_dlg.ShowModal();
             return;
