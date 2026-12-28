@@ -1210,7 +1210,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 } else if (params.extrusion_role == erTopSolidInfill) {
                     params.role_speed = region_config.top_surface_speed.get_at(role_extruder_id);
                     params.role_volumetric_flow = region_config.top_surface_volumetric_flow.get_at(role_extruder_id);
-                } else if (params.extrusion_role == erSolidInfill) {
+                } else if (params.extrusion_role == erSolidInfill || params.extrusion_role == erSubTopSolidInfill) {
                     params.role_speed = region_config.internal_solid_infill_speed.get_at(role_extruder_id);
                     params.role_volumetric_flow = region_config.internal_solid_infill_volumetric_flow.get_at(role_extruder_id);
                 }
@@ -1411,7 +1411,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	if (layer.object()->config().detect_narrow_internal_solid_infill) {
 		size_t surface_fills_size = surface_fills.size();
 		for (size_t i = 0; i < surface_fills_size; i++) {
-			if (surface_fills[i].surface.surface_type != stInternalSolid)
+			if (! surface_fills[i].surface.is_solid_infill())
 				continue;
 
 			ExPolygons normal_infill;
@@ -1431,7 +1431,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 				params.pattern = ipConcentricInternal;
 				surface_fills.emplace_back(params);
 				surface_fills.back().region_id = surface_fills[i].region_id;
-				surface_fills.back().surface.surface_type = stInternalSolid;
+				surface_fills.back().surface.surface_type = surface_fills[i].surface.surface_type;
 				surface_fills.back().surface.thickness = surface_fills[i].surface.thickness;
                 surface_fills.back().region_id_group       = surface_fills[i].region_id_group;
                 surface_fills.back().no_overlap_expolygons = surface_fills[i].no_overlap_expolygons;
