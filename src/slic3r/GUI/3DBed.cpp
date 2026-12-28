@@ -418,7 +418,9 @@ void Bed3D::render_internal(GLCanvas3D& canvas, const Transform3d& view_matrix, 
     case Type::Custom: { render_custom(canvas, view_matrix, projection_matrix, bottom); break; }
     }
 
-    render_gravity_arrow(view_matrix, projection_matrix);
+    // Hide the tilt line together with the axes.
+    if (show_axes)
+        render_gravity_arrow(view_matrix, projection_matrix);
 
     glsafe(::glDisable(GL_DEPTH_TEST));
 }
