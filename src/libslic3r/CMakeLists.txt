@@ -90,6 +90,8 @@ set(lisbslic3r_sources
     BridgeDetector.hpp
     BeltBrim.cpp
     BeltBrim.hpp
+    BambuFilamentIds.cpp
+    BambuFilamentIds.hpp
     BeltGCode.cpp
     BeltGCode.hpp
     BeltPurge.cpp
@@ -321,6 +323,8 @@ set(lisbslic3r_sources
     GCode/ToolOrdering.hpp
     GCode/OrderingStrategies.cpp
     GCode/OrderingStrategies.hpp
+    GCode/PurgeTower.cpp
+    GCode/PurgeTower.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
     GCode/WipeTower.cpp

@@ -58,6 +58,7 @@
 #include "Widgets/LabeledCheckBox.hpp" // ORCA
 #include "Widgets/ComboBox.hpp"
 
+class Label;
 class TabCtrl;
 class ModeSwitchButton;
 class SwitchButton;
@@ -893,6 +894,7 @@ private:
     ExtruderLayerHeightRemapper m_layer_height_remapper;
 
     IMEXModesCtrl*      m_imex_modes_ctrl               {nullptr};
+    ::Label*            m_lane_feeds_summary            {nullptr};
 public:
 	ScalableButton*	m_reset_to_filament_color = nullptr;
 
@@ -939,6 +941,8 @@ public:
 	void		on_value_change(const std::string& opt_key, const boost::any& value) override;
 
 	wxSizer*	create_bed_shape_widget(wxWindow* parent);
+	wxSizer*	create_lane_feeds_widget(wxWindow* parent, std::weak_ptr<ConfigOptionsGroup> optgroup);
+	void		update_lane_feeds_summary();
 	void		cache_extruder_cnt(const DynamicPrintConfig* config = nullptr);
 	bool		apply_extruder_cnt_from_cache();
 	void		refresh_printer_agent_dropdown() const;
