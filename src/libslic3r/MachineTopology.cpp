@@ -19,6 +19,14 @@ bool MachineTopology::has_nozzle_rack() const
     return std::any_of(tools.begin(), tools.end(), [](const Tool &tool) { return tool.nozzle_positions > 1; });
 }
 
+std::vector<int> MachineTopology::tool_positions() const
+{
+    std::vector<int> positions;
+    for (const Tool &tool : tools)
+        positions.push_back(tool.nozzle_positions);
+    return positions;
+}
+
 bool MachineTopology::lanes_pick_tools() const
 {
     return tools.size() > 1 &&
@@ -252,10 +260,7 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
         t.material_units = reported->material_units;
     } else {
         // lane_feeds gives the first unit, a lane per entry.
-        std::vector<int> tool_positions;
-        for (const MachineTopology::Tool &tool : t.tools)
-            tool_positions.push_back(tool.nozzle_positions);
-        const std::vector<LaneFeed> lanes = reads_lane_feeds(config, reported) ? parse_lane_feed_list(config.lane_feeds.value, tool_positions) :
+        const std::vector<LaneFeed> lanes = reads_lane_feeds(config, reported) ? parse_lane_feed_list(config.lane_feeds.value, t.tool_positions()) :
                                                                                  std::vector<LaneFeed>();
         if (!lanes.empty()) {
             std::vector<int> lane_feeds;
@@ -324,9 +329,33 @@ static MachineTopology describe_printer_config(const ConfigBase &printer_config)
 
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
 {
+    // The plate icons ask on every frame, so describe the topology only where it can change the answer: neither flag is
+    // set, and a tool can hold several nozzles or the lanes can pick the tools.
+    if (groups_filaments_onto_nozzles || takes_filament_mapping)
+        return true;
+    if (!has_multi_nozzle_extruder(printer_config))
+        return !configured_lane_feeds(printer_config).empty();
     // The filament switcher changes only the extruder_ams_count units, which have no lane_feeds, so it does not change
     // the answer.
     return filament_map_assigns_tools(describe_printer_config(printer_config), groups_filaments_onto_nozzles, takes_filament_mapping);
+}
+
+std::vector<int> toolhead_positions(const ConfigBase &printer_config)
+{
+    return describe_printer_config(printer_config).tool_positions();
+}
+
+std::vector<LaneFeed> default_lane_feeds(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
+{
+    DynamicPrintConfig config = printer_config;
+    config.set_key_value("lane_feeds", new ConfigOptionString());
+    const MachineTopology topology = describe_printer_config(config);
+    if (filament_map_assigns_tools(topology, groups_filaments_onto_nozzles, takes_filament_mapping))
+        return {};
+    std::vector<LaneFeed> lanes(topology.tools.size());
+    for (size_t i = 0; i < lanes.size(); ++i)
+        lanes[i].toolhead = int(i) + 1;
+    return lanes;
 }
 
 // The toolhead (1-based) of each lane of the units in order, empty when a lane has no single tool among the

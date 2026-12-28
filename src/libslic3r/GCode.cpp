@@ -4,6 +4,7 @@
 #include "BoundingBox.hpp"
 #include "Circle.hpp"
 #include "Config.hpp"
+#include "BambuFilamentIds.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "Flow.hpp"
 #include "GCode/ThumbnailData.hpp"
@@ -3942,6 +3943,16 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("retraction_distances_when_ec", new ConfigOptionFloatsNullable(m_config.retraction_distances_when_ec));
     this->placeholder_parser().set("long_retractions_when_ec",new ConfigOptionBoolsNullable(m_config.long_retractions_when_ec));
 
+    // Bambu's catalog ids of the filaments ("filament_ids" holds Orca's), for G-code the printer firmware reads,
+    // such as "M1002 set_next_filament_id". Only read where a profile's G-code names it.
+    if (const auto *filament_ids = print.full_print_config().option<ConfigOptionStrings>("filament_ids")) {
+        std::vector<std::string> bambu_ids;
+        bambu_ids.reserve(filament_ids->values.size());
+        for (const std::string &id : filament_ids->values)
+            bambu_ids.emplace_back(bambu_filament_id(id));
+        this->placeholder_parser().set("bambu_filament_ids", new ConfigOptionStrings(std::move(bambu_ids)));
+    }
+
     this->placeholder_parser().set("max_additional_fan", max_additional_fan);
     this->placeholder_parser().set("first_x_layer_fan_speed", new ConfigOptionFloats(m_config.first_x_layer_fan_speed));
     this->placeholder_parser().set("close_additional_fan_first_x_layers", new ConfigOptionInts(m_config.close_additional_fan_first_x_layers));
@@ -4535,7 +4546,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (m_config.auxiliary_fan.value && print.config().close_fan_the_first_x_layers.get_at(initial_extruder_id)) {
         file.write(m_writer.set_fan(0));
         //BBS: disable additional fan
-        file.write(m_writer.set_additional_fan(0));
+        file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
     }
 
     std::string machine_start_gcode = this->placeholder_parser_process("machine_start_gcode", print.config().machine_start_gcode.value, initial_extruder_id);
@@ -4579,6 +4590,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     if (is_bbl_printers) {
         m_writer.init_extruder(initial_non_support_extruder_id);
+        // The start G-code loads this filament into its hotend, so a later change back to that hotend flushes from it.
+        this->record_rack_nozzle_filament((int) initial_non_support_extruder_id);
         // add the missing filament start gcode in machine start gcode
         {
             DynamicConfig config;
@@ -5002,7 +5015,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     file.write(m_writer.set_fan(0));
     //BBS: make sure the additional fan is closed when end
     if(m_config.auxiliary_fan.value)
-        file.write(m_writer.set_additional_fan(0));
+        file.write(m_writer.set_additional_fan(0, m_config.sync_auxiliary_fan_to_second_fan.value));
     if (is_bbl_printers) {
         //BBS: close spaghetti detector
         //Note: M981 is also used to tell xcam the last layer is finished, so we need always send it even if spaghetti option is disabled.
@@ -8945,6 +8958,56 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
+// The mark in ExtrusionPath::overhang_degree for a fully overhanging wall that is not a straight line. Nothing else
+// sets overhang_degree, so any value other than its default of 0 works.
+static constexpr double FULLY_OVERHANGING_CURVE = 5.;
+
+// Marks the fully overhanging walls that overhang_totally_speed applies to: an overhang that is not a straight line.
+// A straight one is the edge of a bridge, held at both ends like the bridge, so it keeps the bridge speed. Touching
+// overhang walls are one overhang, as the seam and the start of an Arachne loop cut an overhang in two, and either half
+// can be straight. A loop that overhangs all the way round is never straight.
+static void mark_fully_overhanging_curves(ExtrusionPaths &paths, bool closed)
+{
+    const size_t count = paths.size();
+    const auto   overhang = [&paths](size_t idx) { return paths[idx].role() == erOverhangPerimeter && !paths[idx].polyline.points.empty(); };
+    // Whether the path at idx carries on the overhang of the path before it.
+    const auto continues = [&paths, &overhang, count](size_t idx) {
+        const size_t prev = (idx + count - 1) % count;
+        return overhang(idx) && overhang(prev) &&
+               (paths[idx].polyline.first_point() - paths[prev].polyline.last_point()).cast<double>().norm() <= SCALED_EPSILON;
+    };
+    if (count == 0 || std::none_of(paths.begin(), paths.end(), [](const ExtrusionPath &path) {
+            return path.role() == erOverhangPerimeter && !path.polyline.points.empty();
+        }))
+        return;
+    // Start at a path that does not carry on an overhang, so that an overhang over the end of a loop is one run.
+    size_t start = 0;
+    if (closed) {
+        while (start < count && continues(start))
+            ++start;
+        if (start == count) {
+            for (ExtrusionPath &path : paths)
+                path.overhang_degree = FULLY_OVERHANGING_CURVE;
+            return;
+        }
+    }
+    for (size_t done = 0; done < count;) {
+        const size_t first = (start + done) % count;
+        size_t       run   = 1;
+        if (overhang(first)) {
+            double length = paths[first].polyline.length();
+            for (; done + run < count && continues((start + done + run) % count); ++run)
+                length += paths[(start + done + run) % count].polyline.length();
+            const ExtrusionPath &last  = paths[(start + done + run - 1) % count];
+            const double         chord = (last.polyline.last_point() - paths[first].polyline.first_point()).cast<double>().norm();
+            if (chord + SCALED_EPSILON < length)
+                for (size_t idx = 0; idx < run; ++idx)
+                    paths[(start + done + idx) % count].overhang_degree = FULLY_OVERHANGING_CURVE;
+        }
+        done += run;
+    }
+}
+
 std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_ref,
                                 const std::string&                         description,
                                 double                                     speed,
@@ -8955,6 +9018,8 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     // get a copy; don't modify the orientation of the original loop object otherwise
     // next copies (if any) would not detect the correct orientation
     ExtrusionLoop loop = loop_ref;
+    // Before the seam splits an overhang.
+    mark_fully_overhanging_curves(loop.paths, true);
 
     bool is_hole = (loop.loop_role() & elrHole) == elrHole;
 
@@ -9294,7 +9359,13 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
         m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
     // Orca: end of multipath average mm3_per_mm value calculation
 
-    for (const ExtrusionPath &path : multipath.paths){
+    // Only a multipath with an overhang wall needs the copy for its marks.
+    ExtrusionPaths marked;
+    if (std::any_of(multipath.paths.begin(), multipath.paths.end(), [](const ExtrusionPath &path) { return path.role() == erOverhangPerimeter; })) {
+        marked = multipath.paths;
+        mark_fully_overhanging_curves(marked, false);
+    }
+    for (const ExtrusionPath &path : marked.empty() ? multipath.paths : marked){
         gcode += this->_extrude(path, description, speed);
         // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
         // as we have already set the PA value to the average flow over the totality of the path
@@ -9332,7 +9403,13 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
     m_multi_flow_segment_path_pa_set = false;
     m_multi_flow_segment_path_average_mm3_per_mm = 0;
     //    description += ExtrusionEntity::role_to_string(path.role());
-    std::string gcode = this->_extrude(path, description, speed);
+    std::string gcode;
+    if (path.role() == erOverhangPerimeter) {
+        ExtrusionPaths marked{path};
+        mark_fully_overhanging_curves(marked, false);
+        gcode = this->_extrude(marked.front(), description, speed);
+    } else
+        gcode = this->_extrude(path, description, speed);
     if (m_wipe.enable && FILAMENT_CONFIG(wipe)) {
         m_wipe.reset_path();
         m_wipe.path = path.polyline.to_polyline();
@@ -10048,6 +10125,39 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // rather than e_per_mm3(), which would apply the ratio a second time.
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
 
+    // The speed that the overhang speeds in % refer to: the wall speed, limited by the volumetric speed and the scarf seam.
+    const auto overhang_ref_speed = [this, &path, _mm3_per_mm, sloped]() {
+        const double max_volumetric_speed = volumetric_speed_limit(path.role());
+        double ref_speed = is_external_perimeter(path.role()) ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
+        if (ref_speed == 0)
+            ref_speed = max_volumetric_speed / _mm3_per_mm;
+        if (max_volumetric_speed > 0)
+            ref_speed = std::min(ref_speed, max_volumetric_speed / _mm3_per_mm);
+        if (sloped)
+            ref_speed = std::min(ref_speed, m_config.scarf_joint_speed.get_abs_value(ref_speed));
+        return ref_speed;
+    };
+
+    // overhang_totally_speed: a fully overhanging wall that is not a straight line prints at this speed instead of the
+    // bridge speed, because nothing holds it up and it curls at bridge speed (#16577). A straight one is the edge of a
+    // bridge and keeps the bridge speed. 0 leaves both at the speed they get without this setting. Like the other
+    // overhang speeds, it is at most their reference wall speed, and with Slow down for curled perimeters at most the
+    // 75-87% overhang speed, so these walls don't print faster than the overhang before them.
+    bool use_overhang_totally_speed = false;
+    if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE &&
+        NOZZLE_CONFIG(enable_overhang_speed)) {
+        const double ref_speed     = overhang_ref_speed();
+        double       totally_speed = std::min(NOZZLE_CONFIG(overhang_totally_speed).get_abs_value(ref_speed), ref_speed);
+        if (totally_speed > 0. && NOZZLE_CONFIG(slowdown_for_curled_perimeters)) {
+            // A 75-87% speed of 0 is the wall speed, as in the overhang slow down below.
+            const double curled_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed);
+            totally_speed             = std::min(totally_speed, curled_speed < 0.5 ? ref_speed : curled_speed);
+        }
+        if (totally_speed > 0.) {
+            speed = totally_speed;
+            use_overhang_totally_speed = true;
+        }
+    }
     // set speed
     if (speed == -1) {
         if (path.role() == erPerimeter) {
@@ -10225,17 +10335,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
     if (need_overhang_detection && !path_on_first_layer && !object_layer_over_raft() &&
         (is_bridge(path.role()) || is_perimeter(path.role()))) {
-            bool is_external = is_external_perimeter(path.role());
-            double ref_speed   = is_external ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
-            if (ref_speed == 0)
-                ref_speed = max_volumetric_speed / _mm3_per_mm;
-
-            if (max_volumetric_speed > 0) {
-                ref_speed = std::min(ref_speed, max_volumetric_speed / _mm3_per_mm);
-            }
-            if (sloped) {
-                ref_speed = std::min(ref_speed, m_config.scarf_joint_speed.get_abs_value(ref_speed));
-            }
+            const double ref_speed = overhang_ref_speed();
             
             // Keep the legacy curve intact when mild-overhang slowdown is disabled.
             const auto overhang_speed = [ref_speed](const FloatOrPercent &setting) {
@@ -10291,7 +10391,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
                 allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
-            if (!NOZZLE_CONFIG(enable_overhang_speed))
+            // A fully overhanging wall at overhang_totally_speed keeps it along its whole length.
+            if (!NOZZLE_CONFIG(enable_overhang_speed) || use_overhang_totally_speed)
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
             requires_segmented_extrusion = std::any_of(new_points.begin(), new_points.end(),
@@ -11647,6 +11748,17 @@ void GCode::update_placeholder_parser_with_variant_params()
     }
 }
 
+void GCode::record_rack_nozzle_filament(int filament_id)
+{
+    if (filament_id < 0 || !m_print->topology()->has_nozzle_rack())
+        return;
+    const auto group_result = m_print->get_layered_nozzle_group_result();
+    if (!group_result)
+        return;
+    if (const auto nozzle = group_result->get_nozzle_for_filament(filament_id, m_layer_index))
+        m_rack_nozzle_status.set_nozzle_status(nozzle->group_id, filament_id, nozzle->extruder_id);
+}
+
 std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool by_object, int toolchange_temp_override, bool defer_temp_wait)
 {
     int new_extruder_id = get_extruder_id(new_filament_id);
@@ -11857,7 +11969,27 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
         //During the filament change, the extruder will extrude an extra length of grab_length for the corresponding detection, so the purge can reduce this length.
         float grab_purge_volume = m_config.grab_length.get_at(new_extruder_id) * 2.4;
-        if (old_extruder_id != new_extruder_id) {
+        // On a printer with a hotend rack, each hotend keeps the filament it printed last, also while it is on the
+        // rack. A change to another hotend, on the same toolhead or another one, flushes from the filament in the
+        // incoming hotend: none when that hotend is empty or still holds this filament.
+        const auto rack_group_result = m_print->topology()->has_nozzle_rack() ? m_print->get_layered_nozzle_group_result() : nullptr;
+        if (rack_group_result && m_writer.filament() == nullptr)
+            // The start G-code loaded this filament.
+            this->record_rack_nozzle_filament(old_filament_id);
+        const bool rack_hotend_change = rack_group_result &&
+            !rack_group_result->are_filaments_same_nozzle(old_filament_id, (int) new_filament_id, m_layer_index);
+        if (rack_hotend_change) {
+            const int new_nozzle_id         = rack_group_result->get_nozzle_id((int) new_filament_id, m_layer_index);
+            const int filament_in_nozzle_id = m_rack_nozzle_status.get_filament_in_nozzle(new_nozzle_id);
+            if (m_rack_nozzle_status.is_nozzle_empty(new_nozzle_id) || filament_in_nozzle_id < 0)
+                wipe_volume = 0;
+            else {
+                size_t flush_idx = size_t(filament_in_nozzle_id) * number_of_extruders + new_filament_id;
+                wipe_volume = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
+                wipe_volume *= m_config.flush_multiplier.get_at(new_extruder_id);
+            }
+        }
+        else if (old_extruder_id != new_extruder_id) {
             //calc flush volume between the same extruder id
             int old_filament_id_in_new_extruder = m_writer.filament(new_extruder_id) != nullptr ? m_writer.filament(new_extruder_id)->id() : -1;
             if (old_filament_id_in_new_extruder == -1)
@@ -11887,6 +12019,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         wipe_volume = std::max(0.f, flush_volume_from_unknown_filament() - float(m_config.grab_length.get_at(new_extruder_id) * 2.4));
         old_filament_e_feedrate = 200;
     }
+    this->record_rack_nozzle_filament((int) new_filament_id);
     float wipe_length = wipe_volume / filament_area;
     int new_filament_e_feedrate = (int)(60.0 * m_config.filament_max_volumetric_speed.get_at(new_fi) / filament_area);
     new_filament_e_feedrate = new_filament_e_feedrate == 0 ? 100 : new_filament_e_feedrate;

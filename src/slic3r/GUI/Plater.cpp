@@ -6251,7 +6251,7 @@ void Sidebar::on_bed_type_change(BedType bed_type)
  * Return Value:
  * - Map key encoding:
  *   - Virtual trays: 0x10000 + vt_tray.id (first/main extruder), or just vt_tray.id (secondary)
- *   - AMS trays: 0x10000 + (ams_id * 4 + slot_id) (main extruder), or (ams_id * 4 + slot_id) (secondary)
+ *   - AMS trays use the rack tray address or ams_id * 4 + slot_id, plus 0x10000 on the main extruder.
  *   - The 0x10000 flag indicates the main/right extruder
  * - Map value: DynamicPrintConfig with filament properties (id, type, color, etc.)
  *
@@ -6326,11 +6326,11 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         int extruder = ams.second->GetExtruderId() ? 0 : 0x10000; // Main (first) extruder at right
         for (auto tray : ams.second->GetTrays()) {
             int  slot_id = std::stoi(tray.first);
-            const int tray_index = ams.second->GetAmsType() == DevAmsType::ZMULTI_A ||
-                                   ams.second->GetAmsType() == DevAmsType::ZMULTI_B
-                                       ? ams.second->GetTrayId(slot_id) : ams_id * 4 + slot_id;
-            filament_ams_list.emplace(extruder + tray_index,
-                                      build_tray_config(*tray.second, get_ams_name(ams_id, slot_id), std::to_string(ams_id), std::to_string(slot_id)));
+            // A four-slot stride overlaps adjacent rack units. Use their reported tray addresses.
+            const int index = ams.second->GetSidebarTrayId(slot_id);
+            const auto name = ams.second->IsRackConnected() ? into_u8(wxGetApp().transition_tridid(index, obj))
+                                                            : get_ams_name(ams_id, slot_id);
+            filament_ams_list.emplace(extruder + index, build_tray_config(*tray.second, name, ams.first, tray.first));
         }
     }
     return filament_ams_list;
@@ -20566,7 +20566,14 @@ void Plater::remove_selected()
 
     //BBS delete current selected
     // p->view3D->delete_selected();
-    p->get_current_canvas3D()->delete_selected();
+    // A selected painted modifier selects its whole instance in the scene: delete what the object list selects.
+    ObjectList *obj_list = p->sidebar->obj_list();
+    wxDataViewItemArray sels;
+    obj_list->GetSelections(sels);
+    if (std::any_of(sels.begin(), sels.end(), [obj_list](const wxDataViewItem &item) { return obj_list->is_painted_modifier_item(item); }))
+        obj_list->remove();
+    else
+        p->get_current_canvas3D()->delete_selected();
 }
 
 void Plater::increase_instances(size_t num)

@@ -127,15 +127,6 @@ float string_to_float(const std::string& str_value) {
     return value;
 }
 
-int get_tray_id_by_ams_id_and_slot_id(int ams_id, int slot_id)
-{
-    if (ams_id >= 240 && ams_id <= 255)
-        return ams_id;
-    if (ams_id == 32 || ams_id == 33)
-        return Slic3r::ams_3h_tray_index(ams_id, slot_id);
-    return ams_id * 4 + slot_id;
-}
-
 namespace {
 
 // Stringing-prone filament IDs per nozzle-diameter bucket.
@@ -297,8 +288,48 @@ wxString Slic3r::get_stage_string(int stage)
         return _L("Measuring Surface");
     case 58:
         return _L("Thermal Preconditioning for first layer optimization");
+    case 59:
+        return _L("Homing Blade Holder");
+    case 60:
+        return _L("Calibrating Camera Offset");
+    case 61:
+        return _L("Calibrating Blade Holder Position");
+    case 62:
+        return _L("Hotend Pick and Place Test");
+    case 63:
+        return _L("Waiting for the Chamber temperature to equalize");
+    case 64:
+        return _L("Preparing Hotend");
     case 65:
         return _L("Calibrating the detection position of nozzle clumping"); // N7
+    case 66:
+        return _L("Purifying the chamber air");
+    case 67:
+        return _L("Measuring Rotary Attachment");
+    case 68:
+        return _L("The toolhead moves above the purge chute");
+    case 69:
+        return _L("Cooling down the nozzle");
+    case 70:
+        return _L("The toolhead moves to the center of the heatbed");
+    case 71:
+        return _L("Active Arc Fitting");
+    case 72:
+        return _L("Hotend Type Detection");
+    case 73:
+        return _L("Build plate alignment detection");
+    case 74:
+        return _L("Heatbed surface foreign object detection");
+    case 75:
+        return _L("Heatbed underside foreign object detection");
+    case 76:
+        return _L("Pre-extrusion before printing");
+    case 77:
+        return _L("Preparing AMS");
+    case 82:
+        // Not named by Bambu. The H3C reports it before Flow Dynamics calibration lines: a timed
+        // countdown with the nozzle and bed held at a fixed temperature and the toolhead still.
+        return _L("Waiting for temperatures to settle");
     default:
         BOOST_LOG_TRIVIAL(info) << "stage = " << stage;
     }
@@ -1295,7 +1326,8 @@ int MachineObject::get_bed_temperature_limit()
 
 bool MachineObject::is_filament_installed()
 {
-    if (m_extder_system->GetTotalExtderCount() > 0) {
+    // The count comes from the report's state, the list from its entries, which can disagree
+    if (m_extder_system->GetTotalExtderCount() > 0 && m_extder_system->m_extders.size() > MAIN_EXTRUDER_ID) {
         // right//or single
         auto ext = m_extder_system->m_extders[MAIN_EXTRUDER_ID];
         if (ext.m_ext_has_filament) {
@@ -1303,7 +1335,7 @@ bool MachineObject::is_filament_installed()
         }
     }
     /*left*/
-    if (m_extder_system->GetTotalExtderCount() > 1) {
+    if (m_extder_system->GetTotalExtderCount() > 1 && m_extder_system->m_extders.size() > DEPUTY_EXTRUDER_ID) {
         auto ext = m_extder_system->m_extders[DEPUTY_EXTRUDER_ID];
         if (ext.m_ext_has_filament) {
             return true;
@@ -3760,6 +3792,14 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
                         ExtderSystemParser::ParseV1_0(jj, m_extder_system);
 
+                        // Orca: a printer agent other than Bambu's reports every toolhead apart from the extruder system
+                        DevAgentToolheads toolheads = DevAgentToolheads::Parse(jj);
+                        if (targ_nozzle_id_from_pc != INVALID_EXTRUDER_ID && !toolheads.list.empty() &&
+                            DevAgentToolheads::SwitchEnded(m_agent_toolheads, toolheads)) {
+                            targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
+                        }
+                        m_agent_toolheads = std::move(toolheads);
+
                         if (jj.contains("chamber_temper")) {
                             if (jj["chamber_temper"].is_number()) {
                                 chamber_temp = jj["chamber_temper"].get<float>();
@@ -4739,7 +4779,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                 }
 
                                 if (this->is_support_new_auto_cali_method)
-                                    pa_calib_result.tray_id = get_tray_id_by_ams_id_and_slot_id(pa_calib_result.ams_id, pa_calib_result.slot_id);
+                                    pa_calib_result.tray_id = m_fila_system->GetCalibrationTrayId(pa_calib_result.ams_id, pa_calib_result.slot_id);
                                 else
                                     pa_calib_result.tray_id = (*it)["tray_id"].get<int>();
 
