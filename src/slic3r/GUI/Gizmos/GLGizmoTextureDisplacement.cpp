@@ -7199,7 +7199,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         ImGui::PushID(uid);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, na ? style.Alpha * 0.32f : style.Alpha);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
-        ImGui::PushStyleColor(ImGuiCol_Button, active ? ImGuiWrapper::to_ImU32(colors.main_fixed, 0.22f) : ImGuiWrapper::to_ImU32(colors.transparent));
+        ImGui::PushStyleColor(ImGuiCol_Button, active ? colors.checked_bg : colors.transparent);
         if (na) {
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.f, 0.f, 0.f, 0.f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.f, 0.f, 0.f, 0.f));
@@ -7402,8 +7402,8 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             if (m > 0)
                 ImGui::SameLine();
             const bool on = m_panel_mode == m;
-            ImGui::PushStyleColor(ImGuiCol_Button, on ? orca : ImVec4(0.f, 0.f, 0.f, 0.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGuiWrapper::to_ImU32(colors.main_fixed, on ? 1.f : 0.25f));
+            ImGui::PushStyleColor(ImGuiCol_Button, on ? colors.main : ImVec4(0.f, 0.f, 0.f, 0.f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? colors.main_hover : colors.checked_bg);
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, orca);
             ImGui::PushStyleColor(ImGuiCol_Text, on ? colors.white : style.Colors[ImGuiCol_TextDisabled]);
             const bool clicked = ImGui::Button((labels[m] + "##panel_mode").c_str(), ImVec2(seg_w[m], frame_h));
@@ -7828,8 +7828,8 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                 const std::string not_painted = _u8L("not painted");
                 const float right_w = (painted ? 0.f : ImGui::CalcTextSize(not_painted.c_str()).x + gap_s) + 4.f * frame_h + 3.f * gap_s;
                 const float name_w  = std::max(frame_h, ImGui::GetWindowContentRegionMax().x - card_pad - ImGui::GetCursorPosX() - gap_s - right_w);
-                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGuiWrapper::to_ImU32(colors.main_fixed, 0.2f));
-                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImGuiWrapper::to_ImU32(colors.main_fixed, 0.35f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGuiWrapper::with_alpha(colors.main_fixed, 0.2f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImGuiWrapper::with_alpha(colors.main_fixed, 0.35f));
                 ImGui::AlignTextToFramePadding();
                 const std::string shown = ellipsize(layer_name(layer), name_w - 2.f * style.FramePadding.x);
                 if (ImGui::Selectable((shown + "##name").c_str(), false, 0, ImVec2(name_w, frame_h)))
