@@ -1,9 +1,9 @@
 #ifndef slic3r_FilamentMapDialog_hpp_
 #define slic3r_FilamentMapDialog_hpp_
 
-#include "libslic3r/PrintConfig.hpp"
 #include "FilamentMapPanel.hpp"
 #include <string>
+#include "libslic3r/PrintConfig.hpp"
 #include <vector>
 #include <wx/panel.h>
 #include <wx/string.h>
@@ -54,7 +54,9 @@ public:
         bool machine_synced,
         bool show_default=true,
         bool with_checkbox = false,
-        const std::vector<int> &filament_nozzle_map = {}
+        const std::vector<int> &filament_nozzle_map = {},
+        // The filaments of each plate the map is for, when it is for several.
+        const std::vector<std::vector<int>> &plate_filaments = {}
     );
 
     FilamentMapMode get_mode();

@@ -1,4 +1,3 @@
-#include "libslic3r/PrintConfig.hpp"
 #include "FilamentMapDialog.hpp"
 #include "PartPlate.hpp"
 #include "Widgets/Button.hpp"
@@ -8,6 +7,7 @@
 #include "GUI_App.hpp"
 #include "CapsuleButton.hpp"
 #include "MsgDialog.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Config.hpp"
 #include <cstddef>
@@ -209,14 +209,18 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
     }
 
     std::vector<int> filament_lists;
+    std::vector<std::vector<int>> plate_filaments;
     if (is_slice_all) {
+        for (const PartPlate *plate : plater_ref->get_partplate_list().get_plate_list())
+            plate_filaments.push_back(plate->get_extruders(true));
         // A mixed slot prints with the nozzles of its component filaments.
         for (size_t i = 0; i < filament_colors.size(); ++i)
             if (!preset->is_mixed_filament(i))
                 filament_lists.push_back(int(i) + 1);
     }
     else {
-        filament_lists = partplate_ref->get_extruders();
+        // The rack page also shows the filaments of the plate's filament changes, since slicing checks their hotends too.
+        filament_lists = partplate_ref->get_extruders(selected_printer_has_one_tool_rack());
     }
 
     // Bambu Studio: a rack printer keeps the AMS group of the manual grouping in the plate's filament_nozzle_map.
@@ -235,7 +239,8 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
         plater_ref->get_machine_sync_status(),
         false,
         false,
-        applied_nozzle_maps
+        applied_nozzle_maps,
+        plate_filaments
     );
     auto ret = map_dlg.ShowModal();
 
@@ -296,7 +301,8 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
                                      bool                            machine_synced,
                                      bool                            show_default,
                                      bool                            with_checkbox,
-                                     const std::vector<int>         &filament_nozzle_map)
+                                     const std::vector<int>         &filament_nozzle_map,
+                                     const std::vector<std::vector<int>> &plate_filaments)
     : wxDialog(parent, wxID_ANY, _L("Filament grouping"), wxDefaultPosition, wxDefaultSize,wxDEFAULT_DIALOG_STYLE)
     , m_filament_color(filament_color)
     , m_filament_type(filament_type)
@@ -364,7 +370,9 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
         // has nothing to customize.
         if (m_show_manual && !multi_nozzle_diameter_mode_enabled(full_config)) {
             m_hotend_panel = new FilamentMapRackPanel(this, m_filament_color, m_filament_type, filaments, filament_nozzle_map,
-                                                     filament_volume_map, selected_printer_rack_hotends());
+                                                     filament_volume_map, selected_printer_rack_hotends(), plate_filaments,
+                                                     mode == fmmNozzleManual);
+            SetMaxClientSize(wxSize(m_hotend_panel->GetMinSize().x, -1));
             m_manual_map_panel = m_hotend_panel;
             SetTitle(_L("Set filament placement"));
         } else if (m_show_manual) {

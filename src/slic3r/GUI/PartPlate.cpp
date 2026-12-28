@@ -5943,6 +5943,12 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
         std::vector<int> f_map = wxGetApp().plater()->get_global_filament_map();
         std::fill(f_map.begin(), f_map.end(), 1);
         wxGetApp().plater()->set_global_filament_map(f_map);
+        // A project's plates load before its printer is selected, so a map per rack hotend, with every filament on the one
+        // tool, can already be the new printer's own.
+        const std::vector<int> plate_map = get_filament_maps();
+        if (get_filament_map_mode() == fmmNozzleManual && selected_printer_has_one_tool_rack() &&
+            std::all_of(plate_map.begin(), plate_map.end(), [](int tool) { return tool == 1; }))
+            return;
         // clear filament map and mode in single extruder mode
         clear_filament_map();
         //clear_filament_map_mode();
@@ -5951,45 +5957,29 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
     }
 }
 
-// The hotend a per-hotend map gives a new filament: the first installed hotend of the selected printer's rack with room
-// for one more of the filaments nozzle_map places, else the first installed one, with its flow type. None when the
-// printer's one tool has no rack or no hotend is installed.
-static std::optional<std::pair<int, int>> new_filament_hotend(const RackHotends &rack, const std::vector<int> &nozzle_map)
+// Puts the filaments added to a plate's custom rack map from index first on a hotend of the rack.
+static void place_new_filaments_on_hotends(PartPlate &plate, size_t first)
 {
-    int first = -1;
-    for (size_t idx = 0; idx < rack.hotends.size(); ++idx) {
-        if (!rack.hotends[idx].installed)
-            continue;
-        if (first < 0)
-            first = int(idx);
-        if (std::count(nozzle_map.begin(), nozzle_map.end(), int(idx)) < rack.capacities[idx])
-            return std::make_pair(int(idx), int(rack.hotends[idx].volume_type));
-    }
-    if (first < 0)
-        return std::nullopt;
-    return std::make_pair(first, int(rack.hotends[size_t(first)].volume_type));
-}
-
-// Puts the filaments added to a per-hotend map from index first on a hotend of the rack.
-static void place_new_filaments_on_hotends(DynamicPrintConfig &config, size_t first)
-{
-    if (!config.has("filament_nozzle_map") || !config.has("filament_volume_map"))
+    std::vector<int> nozzle_map = plate.get_filament_nozzle_maps();
+    std::vector<int> volume_map = plate.get_filament_volume_maps();
+    if (first >= nozzle_map.size() || !selected_printer_has_one_tool_rack())
         return;
-    std::vector<int> &nozzle_map = config.option<ConfigOptionInts>("filament_nozzle_map")->values;
-    std::vector<int> &volume_map = config.option<ConfigOptionInts>("filament_volume_map")->values;
-    if (first >= nozzle_map.size())
-        return;
-    // A multi-diameter rack can mix explicit choices and Auto. Adding a filament is not a slot choice.
-    if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->multi_nozzle_diameter_mode()) {
-        std::fill(nozzle_map.begin() + first, nozzle_map.end(), -1);
+    std::vector<int> unplaced = nozzle_map;
+    std::fill(unplaced.begin() + static_cast<std::ptrdiff_t>(first), unplaced.end(), -1);
+    if (wxGetApp().preset_bundle->multi_nozzle_diameter_mode()) {
+        plate.set_filament_nozzle_maps(unplaced);
         return;
     }
-    const RackHotends rack = selected_printer_rack_hotends();
-    for (size_t idx = first; idx < nozzle_map.size() && idx < volume_map.size(); ++idx)
-        if (const auto hotend = new_filament_hotend(rack, std::vector<int>(nozzle_map.begin(), nozzle_map.begin() + idx))) {
-            nozzle_map[idx] = hotend->first;
-            volume_map[idx] = hotend->second;
+    const CustomRackMap map = custom_rack_map(plate, std::move(unplaced), true);
+    if (volume_map.size() != nozzle_map.size())
+        volume_map.assign(map.volume_map.begin(), map.volume_map.begin() + static_cast<std::ptrdiff_t>(nozzle_map.size()));
+    for (size_t idx = first; idx < nozzle_map.size(); ++idx)
+        if (map.nozzle_map[idx] >= 0) {
+            nozzle_map[idx] = map.nozzle_map[idx];
+            volume_map[idx] = map.volume_map[idx];
         }
+    plate.set_filament_nozzle_maps(nozzle_map);
+    plate.set_filament_volume_maps(volume_map);
 }
 
 void PartPlate::set_filament_count(int filament_count)
@@ -6012,7 +6002,7 @@ void PartPlate::set_filament_count(int filament_count)
     }
 
     if (get_filament_map_mode() == fmmNozzleManual)
-        place_new_filaments_on_hotends(m_config, old_count);
+        place_new_filaments_on_hotends(*this, old_count);
 }
 
 void PartPlate::on_filament_added()
@@ -6044,7 +6034,7 @@ void PartPlate::on_filament_added()
     }
 
     if (get_filament_map_mode() == fmmNozzleManual && m_config.has("filament_nozzle_map"))
-        place_new_filaments_on_hotends(m_config, m_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() - 1);
+        place_new_filaments_on_hotends(*this, m_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() - 1);
 }
 
 void PartPlate::on_filament_deleted(int filament_count, int filament_id)
