@@ -107,6 +107,7 @@
 #include "DeviceCore/DevCtrl.h"
 #include "DeviceCore/DevFan.h"
 #include "DeviceCore/DevFilaSystem.h"
+#include "DeviceCore/DevFilamentBoxHeater.h"
 #include "DeviceCore/DevLamp.h"
 #include "DeviceCore/DevStorage.h"
 
@@ -2149,6 +2150,21 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     m_tempCtrl_chamber->SetBorderColor(tempinput_border_colour);
     sizer->Add(m_tempCtrl_chamber, 0, wxEXPAND | wxALL, 1);
 
+    m_line_filament_box = new StaticLine(parent);
+    m_line_filament_box->SetLineColour(STATIC_BOX_LINE_COL);
+    sizer->Add(m_line_filament_box, 0, wxEXPAND | wxLEFT | wxRIGHT, 12);
+
+    m_tempCtrl_filament_box = new TempInput(parent, wxWindow::NewControlId(), TEMP_BLANK_STR, TempInputType::TEMP_OF_NORMAL_TYPE, TEMP_BLANK_STR,
+        wxString("monitor_box_temp"), wxString("monitor_box_temp_active"), wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_filament_box->SetMinTemp(0);
+    m_tempCtrl_filament_box->SetMinSize(TEMP_CTRL_MIN_SIZE_ALIGN_ONE_ICON);
+    m_tempCtrl_filament_box->SetBorderWidth(FromDIP(2));
+    m_tempCtrl_filament_box->SetTextColor(tempinput_text_colour);
+    m_tempCtrl_filament_box->SetBorderColor(tempinput_border_colour);
+    sizer->Add(m_tempCtrl_filament_box, 0, wxEXPAND | wxALL, 1);
+    m_line_filament_box->Hide();
+    m_tempCtrl_filament_box->Hide();
+
     m_misc_ctrl_sizer = create_misc_control(parent);
     sizer->Add(m_misc_ctrl_sizer, 0, wxEXPAND, 0);
     return sizer;
@@ -2992,9 +3008,11 @@ void StatusPanel::wire_controls()
         } else if (id == m_tempCtrl_chamber->GetType()) {
             if (!m_tempCtrl_chamber->IsOnChanging()) {
                 m_tempCtrl_chamber->SetOnChanging();
-                on_set_chamber_temp();
+                on_set_chamber_temp(e.GetExtraLong());
                 m_tempCtrl_chamber->ReSetOnChanging();
             }
+        } else if (id == m_tempCtrl_filament_box->GetType()) {
+            on_set_filament_box_temp(e.GetExtraLong());
         }
     });
 
@@ -3016,8 +3034,6 @@ void StatusPanel::wire_controls()
     m_tempCtrl_nozzle->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
     m_tempCtrl_nozzle_deputy->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
     m_tempCtrl_nozzle_deputy->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-    m_tempCtrl_chamber->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_kill_focus), NULL, this);
-    m_tempCtrl_chamber->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_set_focus), NULL, this);
     m_switch_lamp->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_lamp_switch), NULL, this);
     //m_switch_nozzle_fan->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_nozzle_fan_switch), NULL, this); // TODO
     //m_switch_printing_fan->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_nozzle_fan_switch), NULL, this);
@@ -3570,6 +3586,7 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
             ctrl->Enable(false);
         m_tempCtrl_bed->Enable(false);
         m_tempCtrl_chamber->Enable(false);
+        m_tempCtrl_filament_box->Enable(false);
         m_switch_speed->Enable(false);
         m_switch_speed->SetValue(false);
         m_switch_lamp->Enable(false);
@@ -3584,6 +3601,7 @@ void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
             ctrl->Enable();
         m_tempCtrl_bed->Enable();
         m_tempCtrl_chamber->Enable();
+        m_tempCtrl_filament_box->Enable();
         m_switch_speed->Enable();
         m_switch_speed->SetValue(true);
         m_switch_lamp->Enable();
@@ -3763,7 +3781,7 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
         else
         {
             /*update temprature if not input temp target*/
-            if (!cham_temp_input) { m_tempCtrl_chamber->SetTagTemp(obj->chamber_temp_target); }
+            if (!m_tempCtrl_chamber->IsEditing()) { m_tempCtrl_chamber->SetTagTemp(obj->chamber_temp_target); }
         }
     }
     else
@@ -3782,10 +3800,42 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
         m_tempCtrl_chamber->SetIconNormal();
     }
 
+    if (update_filament_box_temp(obj))
+        to_update_layout = true;
+
     if (to_update_layout)
     {
         this->Layout();
     }
+}
+
+bool StatusPanel::update_filament_box_temp(MachineObject* obj)
+{
+    // Only the first box has a control
+    const std::vector<DevFilamentBoxHeater>& heaters  = obj->GetFilamentBoxHeaters();
+    const bool                               relayout = m_tempCtrl_filament_box->IsShown() == heaters.empty();
+    if (relayout) {
+        m_line_filament_box->Show(!heaters.empty());
+        m_tempCtrl_filament_box->Show(!heaters.empty());
+    }
+    if (heaters.empty())
+        return relayout;
+
+    const DevFilamentBoxHeater& heater = heaters.front();
+    m_tempCtrl_filament_box->SetMaxTemp(heater.max_temp);
+    m_tempCtrl_filament_box->SetCurrTemp(heater.cur_temp);
+    // Keep the target being typed, or just sent and not yet reported back. Focus alone does not hold it: the last field
+    // keeps the focus after Enter, and a target set elsewhere must still show.
+    if (m_temp_filament_box_timeout > 0)
+        m_temp_filament_box_timeout--;
+    else if (!m_tempCtrl_filament_box->IsEditing())
+        m_tempCtrl_filament_box->SetTagTemp(heater.target_temp);
+
+    if (heater.target_temp - heater.cur_temp >= TEMP_THRESHOLD_VAL)
+        m_tempCtrl_filament_box->SetIconActive();
+    else
+        m_tempCtrl_filament_box->SetIconNormal();
+    return relayout;
 }
 
 bool StatusPanel::shows_toolhead_list(const MachineObject* obj)
@@ -5038,20 +5088,37 @@ void StatusPanel::on_set_nozzle_temp(int nozzle_id)
     }
 }
 
-void StatusPanel::on_set_chamber_temp()
+void StatusPanel::on_set_filament_box_temp(long temp)
+{
+    if (!obj || temp < 0 || obj->GetFilamentBoxHeaters().empty())
+        return;
+    set_hold_count(m_temp_filament_box_timeout);
+    if (temp > m_tempCtrl_filament_box->get_max_temp()) {
+        temp = m_tempCtrl_filament_box->get_max_temp();
+        m_tempCtrl_filament_box->Warning(false);
+    }
+    m_tempCtrl_filament_box->SetTagTemp(static_cast<int>(temp));
+    obj->command_set_filament_box(obj->GetFilamentBoxHeaters().front().id, static_cast<int>(temp));
+}
+
+void StatusPanel::on_set_chamber_temp(long chamber_temp)
 {
     if (!obj) {return;}
 
-    wxString str = m_tempCtrl_chamber->GetTextCtrl()->GetValue();
     try {
-        long chamber_temp;
-        if (str.ToLong(&chamber_temp) && obj) {
+        if (chamber_temp >= 0) {
+            // Leaving the field sends a target that Enter refuses, and the printer would drop it without a message
+            if (chamber_temp != 0 && chamber_temp < m_tempCtrl_chamber->get_min_temp()) {
+                m_tempCtrl_chamber->SetTagTemp(obj->chamber_temp_target);
+                m_tempCtrl_chamber->Warning(true, TempInput::WARNING_TOO_LOW);
+                return;
+            }
             set_hold_count(m_temp_chamber_timeout);
             if (chamber_temp > m_tempCtrl_chamber->get_max_temp()) {
                 chamber_temp = m_tempCtrl_chamber->get_max_temp();
-                m_tempCtrl_chamber->SetTagTemp(wxString::Format("%d", chamber_temp));
                 m_tempCtrl_chamber->Warning(false);
             }
+            m_tempCtrl_chamber->SetTagTemp(static_cast<int>(chamber_temp));
 
             if(obj->is_in_printing() && obj->GetFan()->GetSupportAirduct() && obj->GetFan()->is_at_cooling_mode())
             {
@@ -5604,18 +5671,6 @@ void StatusPanel::on_fan_changed(wxCommandEvent& event)
     set_hold_count(this->m_switch_cham_fan_timeout);
 }
 
-void StatusPanel::on_cham_temp_kill_focus(wxFocusEvent& event)
-{
-    event.Skip();
-    cham_temp_input = false;
-}
-
-void StatusPanel::on_cham_temp_set_focus(wxFocusEvent& event)
-{
-    event.Skip();
-    cham_temp_input = true;
-}
-
 void StatusPanel::on_bed_temp_kill_focus(wxFocusEvent &event)
 {
     event.Skip();
@@ -5980,6 +6035,7 @@ void StatusPanel::set_default()
     m_temp_nozzle_deputy_timeout = 0;
     m_temp_bed_timeout = 0;
     m_temp_chamber_timeout = 0;
+    m_temp_filament_box_timeout = 0;
     m_switch_nozzle_fan_timeout = 0;
     m_switch_printing_fan_timeout = 0;
     m_switch_cham_fan_timeout = 0;
@@ -5992,6 +6048,8 @@ void StatusPanel::set_default()
     m_bitmap_vcamera_img->Hide();
     m_setting_button->Show();
     m_tempCtrl_chamber->Show();
+    m_line_filament_box->Hide();
+    m_tempCtrl_filament_box->Hide();
     m_options_btn->Show();
     m_safety_btn->Show();
     m_parts_btn->Show();
@@ -6164,6 +6222,8 @@ void StatusPanel::msw_rescale()
     m_tempCtrl_bed->Rescale();
     m_tempCtrl_chamber->SetMinSize(size);
     m_tempCtrl_chamber->Rescale();
+    m_tempCtrl_filament_box->SetMinSize(size);
+    m_tempCtrl_filament_box->Rescale();
 
     for(int i = 0; i < m_extruder_book->GetPageCount(); i++)
     {
