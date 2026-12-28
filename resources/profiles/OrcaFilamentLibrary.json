@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.36",
+	"version": "02.04.00.37",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -67,6 +67,10 @@
 		{
 			"name": "fdm_filament_pla",
 			"sub_path": "filament/base/fdm_filament_pla.json"
+		},
+		{
+			"name": "fdm_filament_pom",
+			"sub_path": "filament/base/fdm_filament_pom.json"
 		},
 		{
 			"name": "fdm_filament_pp",
@@ -1343,6 +1347,10 @@
 		{
 			"name": "fdm_filament_pla_silk",
 			"sub_path": "filament/base/fdm_filament_pla_silk.json"
+		},
+		{
+			"name": "Generic POM @System",
+			"sub_path": "filament/Generic POM @System.json"
 		},
 		{
 			"name": "FILL3D PP @base",
