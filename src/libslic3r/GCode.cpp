@@ -117,6 +117,7 @@
 
 #include "SVG.hpp"
 
+#include <tbb/concurrent_queue.h>
 #include <tbb/parallel_for.h>
 #include <vector>
 #include "calib.hpp"
@@ -5448,19 +5449,35 @@ static auto cooled_layers(CoolingBuffer &cooling_buffer)
                });
 }
 
-// Parses the G-code of the layers in parallel, then writes them and estimates their time in order, and last adds up
-// the masses of their extrusions in order.
+// Parses the G-code of the layers in parallel, then estimates their time in order, and last writes them and adds up the
+// masses of their extrusions in order.
 template<typename OutputStream>
 static auto layers_output(OutputStream &output_stream)
 {
     using Parsed = GCodeReader::ParsedBuffer;
     using Masses = std::vector<GCodeProcessor::ExtrusionMass>;
+    struct Estimated
+    {
+        Parsed gcode;
+        Masses masses;
+    };
+    // The masses of a layer take megabytes. Reusing the memory of the layers already written spares the estimate, the slowest
+    // stage, from growing and touching new memory for each layer.
+    auto spare_masses = std::make_shared<tbb::concurrent_queue<Masses>>();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
                [](std::string gcode) { return Parsed(std::move(gcode)); }) &
-           tbb::make_filter<Parsed, Masses>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream](const Parsed &gcode) { return output_stream.write(gcode); }) &
-           tbb::make_filter<Masses, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream](const Masses &masses) { output_stream.add_masses(masses); });
+           tbb::make_filter<Parsed, Estimated>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream, spare_masses](Parsed gcode) {
+                   Masses masses;
+                   spare_masses->try_pop(masses);
+                   output_stream.estimate(gcode, masses);
+                   return Estimated{std::move(gcode), std::move(masses)};
+               }) &
+           tbb::make_filter<Estimated, void>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream, spare_masses](Estimated layer) {
+                   output_stream.write_estimated(layer.gcode, layer.masses);
+                   spare_masses->push(std::move(layer.masses));
+               });
 }
 
 // Whether the overhang fan can switch on for any filament.
@@ -9668,10 +9685,10 @@ void GCode::GCodeOutputStream::write(const char *what)
     }
 }
 
-std::vector<GCodeProcessor::ExtrusionMass> GCode::GCodeOutputStream::write(const GCodeReader::ParsedBuffer &what)
+void GCode::GCodeOutputStream::write_estimated(const GCodeReader::ParsedBuffer &what, const std::vector<GCodeProcessor::ExtrusionMass> &masses)
 {
     this->write_to_file(what.text().c_str());
-    return m_processor.process_buffer(what);
+    m_processor.add_masses(masses);
 }
 
 void GCode::GCodeOutputStream::write_to_file(const char *what)

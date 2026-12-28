@@ -1694,9 +1694,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
         }
         void process_buffer(const std::string& buffer);
-        // Returns the masses of the extrusions, for add_masses() to add up in the same order. It may run on another thread
+        // Replaces masses by those of the extrusions, for add_masses() to add up in the same order. It may run on another thread
         // than this one, as only it, reset() and finalize() use the summed masses.
-        std::vector<ExtrusionMass> process_buffer(const GCodeReader::ParsedBuffer& buffer);
+        void process_buffer(const GCodeReader::ParsedBuffer& buffer, std::vector<ExtrusionMass>& masses);
         void add_masses(const std::vector<ExtrusionMass>& masses);
         void finalize(bool post_process);
 

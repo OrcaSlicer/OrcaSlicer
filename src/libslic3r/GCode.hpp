@@ -456,9 +456,10 @@ protected:
         // Write a string into a file.
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
-        // Returns the masses of the extrusions, for add_masses().
-        std::vector<GCodeProcessor::ExtrusionMass> write(const GCodeReader::ParsedBuffer& what);
-        void add_masses(const std::vector<GCodeProcessor::ExtrusionMass>& masses) { m_processor.add_masses(masses); }
+        // The two halves of write(), which can run on different threads: the first one collects the masses of the extrusions,
+        // the second one writes the string into a file and adds up these masses.
+        void estimate(const GCodeReader::ParsedBuffer& what, std::vector<GCodeProcessor::ExtrusionMass>& masses) { m_processor.process_buffer(what, masses); }
+        void write_estimated(const GCodeReader::ParsedBuffer& what, const std::vector<GCodeProcessor::ExtrusionMass>& masses);
 
         // Write a string into a file.
         // Add a newline, if the string does not end with a newline already.
