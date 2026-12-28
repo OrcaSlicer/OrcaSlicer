@@ -68,6 +68,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <charconv>
 #include <cstdlib>
@@ -1473,14 +1474,22 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
             }
         }
 
-        // Filament box temperature - UI sends "temp" field
+        // Filament box temperature - UI sends the "id" of the reported heater and "temp" fields
         if (cmd == "set_filament_box_temp") {
-            return set_device_heater(dev_id, filament_box_heater(), json["print"]["temp"]);
+            const std::vector<DeviceHeater> heaters = filament_box_heaters();
+            if (heaters.empty()) {
+                return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+            }
+            const auto& id = json["print"]["id"];
+            if (!id.is_number_integer() || id.get<long long>() < 0 || id.get<long long>() >= static_cast<long long>(heaters.size())) {
+                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            }
+            return set_device_heater(dev_id, heaters[id.get<size_t>()], json["print"]["temp"]);
         }
 
         // Chamber temperature - UI sends "ctt_val" field
         if (cmd == "set_ctt") {
-            return set_device_heater(dev_id, chamber_heater(), json["print"]["ctt_val"]);
+            return set_device_heater(dev_id, connected_chamber_heater(), json["print"]["ctt_val"]);
         }
 
         // Nozzle temperature - UI sends "target_temp" and "extruder_index" fields
@@ -1546,7 +1555,10 @@ int MoonrakerPrinterAgent::set_device_heater(const std::string& dev_id, const De
     if (space == std::string::npos) {
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
-    if (!temp.is_number_integer() || temp.get<long long>() < 0 || temp.get<long long>() > heater.max_temp) {
+    if (!temp.is_number_integer()) {
+        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+    }
+    if (const auto target = temp.get<long long>(); target != 0 && (target < std::max(heater.min_temp, 0) || target > heater.max_temp)) {
         return BAMBU_NETWORK_ERR_INVALID_RESULT;
     }
     {
@@ -1813,6 +1825,48 @@ bool MoonrakerPrinterAgent::fetch_object_list(const std::string&     base_url,
     }
 
     return !objects.empty();
+}
+
+int MoonrakerPrinterAgent::heater_min_target(const nlohmann::json& settings, const std::string& object)
+{
+    double lowest = 0;
+    if (settings.is_object() && settings.contains(object) && settings[object].is_object()) {
+        for (const char* option : {"min_temp", "target_min_temp"}) {
+            if (settings[object].contains(option) && settings[object][option].is_number()) {
+                lowest = std::max(lowest, settings[object][option].get<double>());
+            }
+        }
+    }
+    return static_cast<int>(std::ceil(lowest));
+}
+
+void MoonrakerPrinterAgent::refresh_chamber_min_temp(const std::string& base_url, const std::string& api_key)
+{
+    const std::string object   = chamber_heater().object;
+    int               min_temp = 0;
+    if (available_objects.count(object) != 0) {
+        nlohmann::json json;
+        std::string    error;
+        // Gives up once the status stream, the only caller, stops
+        if (get_json(join_url(base_url, "/printer/objects/query?configfile=settings"), api_key, [this] { return ws_stop.load(); }, json, error)) {
+            const nlohmann::json::json_pointer settings("/result/status/configfile/settings");
+            if (json.contains(settings)) {
+                min_temp = heater_min_target(json[settings], object);
+            }
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: the chamber heater's limits could not be read: " << error;
+        }
+    }
+    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+    chamber_min_temp = min_temp;
+}
+
+MoonrakerPrinterAgent::DeviceHeater MoonrakerPrinterAgent::connected_chamber_heater() const
+{
+    DeviceHeater                          heater = chamber_heater();
+    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+    heater.min_temp = chamber_min_temp;
+    return heater;
 }
 
 bool MoonrakerPrinterAgent::fetch_has_free_storage(const std::string&           base_url,
@@ -2187,7 +2241,9 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                         subscribe_objects.insert(name);
                     }
                 }
-                for (const DeviceHeater& heater : {chamber_heater(), filament_box_heater()}) {
+                std::vector<DeviceHeater> heaters = filament_box_heaters();
+                heaters.push_back(chamber_heater());
+                for (const DeviceHeater& heater : heaters) {
                     if (this->available_objects.count(heater.object) != 0) {
                         subscribe_objects.insert(heater.object);
                     }
@@ -2214,9 +2270,12 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 subscribe_objects.insert(filaments.begin(), filaments.end());
             }
 
-            // Queried before the subscription, so the first status push already carries the storage state
+            // Queried before the subscription, so the first status push already carries the storage state and the chamber's range
             if (!ws_stop.load()) {
                 refresh_storage(base_url, api_key);
+            }
+            if (!ws_stop.load()) {
+                refresh_chamber_min_temp(base_url, api_key);
             }
             auto last_storage_check = std::chrono::steady_clock::now();
             std::chrono::steady_clock::time_point next_filament_read{};
@@ -2501,10 +2560,10 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
                                                  find_chamber_sensor(available_objects, chamber_sensor()), &tool_select_tracker,
                                                  job_estimated_time);
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
-    if (auto box = filament_box_report(status_cache, available_objects, filament_box_heater()); !box.is_null()) {
-        payload["print"]["filament_box_heater"] = std::move(box);
+    if (auto boxes = filament_box_report(status_cache, available_objects, filament_box_heaters()); !boxes.empty()) {
+        payload["print"]["filament_box_heaters"] = std::move(boxes);
     }
-    payload["print"].update(chamber_heater_report(status_cache, available_objects, chamber_heater()));
+    payload["print"].update(chamber_heater_report(status_cache, available_objects, connected_chamber_heater()));
     // Every push also sets the filament level display from home_flag bit 7, so it has to stay on here.
     if (reports_filament_level.load()) {
         payload["print"]["home_flag"] = payload["print"]["home_flag"].get<int>() | (1 << 7);
@@ -2527,14 +2586,19 @@ static std::optional<int> heater_degrees(const nlohmann::json&        status,
     return static_cast<int>(std::lround(status[object][field].get<double>()));
 }
 
-nlohmann::json MoonrakerPrinterAgent::filament_box_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater)
+nlohmann::json MoonrakerPrinterAgent::filament_box_report(const nlohmann::json&            status,
+                                                          const std::set<std::string>&     objects,
+                                                          const std::vector<DeviceHeater>& heaters)
 {
-    const std::optional<int> temp   = heater_degrees(status, objects, heater.object, "temperature");
-    const std::optional<int> target = heater_degrees(status, objects, heater.object, "target");
-    if (!temp || !target) {
-        return nullptr;
+    nlohmann::json report = nlohmann::json::array();
+    for (size_t id = 0; id < heaters.size(); ++id) {
+        const std::optional<int> temp   = heater_degrees(status, objects, heaters[id].object, "temperature");
+        const std::optional<int> target = heater_degrees(status, objects, heaters[id].object, "target");
+        if (temp && target) {
+            report.push_back({{"id", id}, {"temp", *temp}, {"target", *target}, {"max", heaters[id].max_temp}});
+        }
     }
-    return {{"temp", *temp}, {"target", *target}, {"max", heater.max_temp}};
+    return report;
 }
 
 nlohmann::json MoonrakerPrinterAgent::chamber_heater_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater)
@@ -2549,7 +2613,7 @@ nlohmann::json MoonrakerPrinterAgent::chamber_heater_report(const nlohmann::json
     }
     return {{"ctt", *target},
             {"support_chamber_temp_edit", true},
-            {"support_chamber_temp_edit_range", nlohmann::json::array({0, heater.max_temp})}};
+            {"support_chamber_temp_edit_range", nlohmann::json::array({heater.min_temp, heater.max_temp})}};
 }
 
 std::string MoonrakerPrinterAgent::thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename)

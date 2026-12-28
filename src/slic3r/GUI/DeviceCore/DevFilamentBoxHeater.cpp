@@ -2,20 +2,22 @@
 
 #include <nlohmann/json.hpp>
 
-#include <optional>
+#include <vector>
 
 namespace Slic3r
 {
 
-std::optional<DevFilamentBoxHeater> DevFilamentBoxHeater::Parse(const nlohmann::json& print_json)
+std::vector<DevFilamentBoxHeater> DevFilamentBoxHeater::Parse(const nlohmann::json& print_json)
 {
-    if (!print_json.is_object() || !print_json.contains("filament_box_heater"))
-        return std::nullopt;
-    const nlohmann::json& report  = print_json["filament_box_heater"];
-    const auto            integer = [&](const char* key) { return report.contains(key) && report[key].is_number_integer(); };
-    if (!report.is_object() || !integer("temp") || !integer("target") || !integer("max"))
-        return std::nullopt;
-    return DevFilamentBoxHeater{report["temp"].get<int>(), report["target"].get<int>(), report["max"].get<int>()};
+    std::vector<DevFilamentBoxHeater> heaters;
+    if (!print_json.is_object() || !print_json.contains("filament_box_heaters") || !print_json["filament_box_heaters"].is_array())
+        return heaters;
+    for (const nlohmann::json& item : print_json["filament_box_heaters"]) {
+        const auto integer = [&item](const char* key) { return item.contains(key) && item[key].is_number_integer(); };
+        if (integer("id") && integer("temp") && integer("target") && integer("max"))
+            heaters.push_back({item["id"].get<int>(), item["temp"].get<int>(), item["target"].get<int>(), item["max"].get<int>()});
+    }
+    return heaters;
 }
 
 } // namespace Slic3r

@@ -3740,25 +3740,27 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
 
 bool StatusPanel::update_filament_box_temp(MachineObject* obj)
 {
-    const std::optional<DevFilamentBoxHeater>& heater   = obj->GetFilamentBoxHeater();
-    const bool                                 relayout = m_tempCtrl_filament_box->IsShown() != heater.has_value();
+    // Only the first box has a control
+    const std::vector<DevFilamentBoxHeater>& heaters  = obj->GetFilamentBoxHeaters();
+    const bool                               relayout = m_tempCtrl_filament_box->IsShown() == heaters.empty();
     if (relayout) {
-        m_line_filament_box->Show(heater.has_value());
-        m_tempCtrl_filament_box->Show(heater.has_value());
+        m_line_filament_box->Show(!heaters.empty());
+        m_tempCtrl_filament_box->Show(!heaters.empty());
     }
-    if (!heater)
+    if (heaters.empty())
         return relayout;
 
-    m_tempCtrl_filament_box->SetMaxTemp(heater->max_temp);
-    m_tempCtrl_filament_box->SetCurrTemp(heater->cur_temp);
+    const DevFilamentBoxHeater& heater = heaters.front();
+    m_tempCtrl_filament_box->SetMaxTemp(heater.max_temp);
+    m_tempCtrl_filament_box->SetCurrTemp(heater.cur_temp);
     // Keep the target being typed, or just sent and not yet reported back. Focus alone does not hold it: the last field
     // keeps the focus after Enter, and a target set elsewhere must still show.
     if (m_temp_filament_box_timeout > 0)
         m_temp_filament_box_timeout--;
     else if (!m_tempCtrl_filament_box->IsEditing())
-        m_tempCtrl_filament_box->SetTagTemp(heater->target_temp);
+        m_tempCtrl_filament_box->SetTagTemp(heater.target_temp);
 
-    if (heater->target_temp - heater->cur_temp >= TEMP_THRESHOLD_VAL)
+    if (heater.target_temp - heater.cur_temp >= TEMP_THRESHOLD_VAL)
         m_tempCtrl_filament_box->SetIconActive();
     else
         m_tempCtrl_filament_box->SetIconNormal();
@@ -5042,7 +5044,7 @@ void StatusPanel::on_set_nozzle_temp(int nozzle_id)
 
 void StatusPanel::on_set_filament_box_temp(long temp)
 {
-    if (!obj || temp < 0)
+    if (!obj || temp < 0 || obj->GetFilamentBoxHeaters().empty())
         return;
     set_hold_count(m_temp_filament_box_timeout);
     if (temp > m_tempCtrl_filament_box->get_max_temp()) {
@@ -5050,7 +5052,7 @@ void StatusPanel::on_set_filament_box_temp(long temp)
         m_tempCtrl_filament_box->Warning(false);
     }
     m_tempCtrl_filament_box->SetTagTemp(static_cast<int>(temp));
-    obj->command_set_filament_box(static_cast<int>(temp));
+    obj->command_set_filament_box(obj->GetFilamentBoxHeaters().front().id, static_cast<int>(temp));
 }
 
 void StatusPanel::on_set_chamber_temp()
@@ -5061,6 +5063,12 @@ void StatusPanel::on_set_chamber_temp()
     try {
         long chamber_temp;
         if (str.ToLong(&chamber_temp) && obj) {
+            // Leaving the field sends a target that Enter refuses, and the printer would drop it without a message
+            if (chamber_temp != 0 && chamber_temp < m_tempCtrl_chamber->get_min_temp()) {
+                m_tempCtrl_chamber->SetTagTemp(obj->chamber_temp_target);
+                m_tempCtrl_chamber->Warning(true, TempInput::WARNING_TOO_LOW);
+                return;
+            }
             set_hold_count(m_temp_chamber_timeout);
             if (chamber_temp > m_tempCtrl_chamber->get_max_temp()) {
                 chamber_temp = m_tempCtrl_chamber->get_max_temp();

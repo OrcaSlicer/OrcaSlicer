@@ -67,18 +67,26 @@ TEST_CASE("An extruder status with filam_bak keeps its backup slots", "[DevExtde
     CHECK(extruders[0].GetFilamBackup() == std::vector<int>{1, 2});
 }
 
-TEST_CASE("A printer agent's filament box heater is read from the status report", "[DevFilamentBoxHeater]")
+TEST_CASE("A printer agent's filament box heaters are read from the status report", "[DevFilamentBoxHeater]")
 {
-    const auto heater = DevFilamentBoxHeater::Parse({{"filament_box_heater", {{"temp", 27}, {"target", 50}, {"max", 65}}}});
-    REQUIRE(heater.has_value());
-    CHECK(heater->cur_temp == 27);
-    CHECK(heater->target_temp == 50);
-    CHECK(heater->max_temp == 65);
+    const auto parse = [](const char* print) { return DevFilamentBoxHeater::Parse(json::parse(print)); };
 
-    // No report, or one of the wrong shape, so the Device tab shows no control
-    CHECK_FALSE(DevFilamentBoxHeater::Parse(json::object()).has_value());
-    CHECK_FALSE(DevFilamentBoxHeater::Parse({{"filament_box_heater", 3}}).has_value());
-    CHECK_FALSE(DevFilamentBoxHeater::Parse({{"filament_box_heater", {{"temp", 27}, {"target", 50}}}}).has_value());
+    // An entry of the wrong shape is left out, without its neighbours
+    const auto heaters = parse(R"({"filament_box_heaters": [
+        {"id": 0, "temp": 27, "target": 50, "max": 65}, {"id": 1, "temp": 27, "target": 50}, 3,
+        {"id": 2, "temp": 30, "target": 0, "max": 70}]})");
+    REQUIRE(heaters.size() == 2);
+    CHECK(heaters[0].id == 0);
+    CHECK(heaters[0].cur_temp == 27);
+    CHECK(heaters[0].target_temp == 50);
+    CHECK(heaters[0].max_temp == 65);
+    CHECK(heaters[1].id == 2);
+    CHECK(heaters[1].max_temp == 70);
+
+    // No report, or not a list, so the Device tab shows no control
+    CHECK(parse("{}").empty());
+    CHECK(parse(R"({"filament_box_heaters": 3})").empty());
+    CHECK(parse(R"({"filament_box_heaters": {"id": 0, "temp": 27, "target": 50, "max": 65}})").empty());
 }
 
 TEST_CASE("A printer agent's toolheads are read from the status report", "[DevExtderSystem][Toolheads]")

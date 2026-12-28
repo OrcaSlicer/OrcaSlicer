@@ -134,7 +134,7 @@ private:
     DevAgentToolheads m_agent_toolheads;
     DevNozzleSystem*  m_nozzle_system;
     std::shared_ptr<DevFilaSystem> m_fila_system;
-    std::optional<DevFilamentBoxHeater> m_filament_box_heater;
+    std::vector<DevFilamentBoxHeater> m_filament_box_heaters;
     DevFilaSwitch*    m_fila_switch;
     DevFan*           m_fan;
     DevBed *          m_bed;
@@ -393,7 +393,7 @@ public:
     // Orca: every toolhead of a printer agent other than Bambu's that reports them; empty otherwise
     const DevAgentToolheads& GetAgentToolheads() const { return m_agent_toolheads; }
     // Orca: the filament box heater of a printer agent other than Bambu's that reports one; empty otherwise
-    const std::optional<DevFilamentBoxHeater>& GetFilamentBoxHeater() const { return m_filament_box_heater; }
+    const std::vector<DevFilamentBoxHeater>& GetFilamentBoxHeaters() const { return m_filament_box_heaters; }
     std::weak_ptr<DevExtensionTool> GetExtensionTool() const { return m_extension_tool; }
 
     DevNozzleSystem* GetNozzleSystem() const { return m_nozzle_system;}
@@ -817,7 +817,7 @@ public:
     int command_set_nozzle_new(int nozzle_id, int temp);
     int command_refresh_nozzle();
     int command_set_chamber(int temp);
-    int command_set_filament_box(int temp);
+    int command_set_filament_box(int id, int temp);
     // Whether the job may be resumed only at the printer, as certain processing tasks (such as laser) are:
     // check_resume_condition()'s rule, which it tells the person in a dialog.
     bool resume_only_at_printer() const;

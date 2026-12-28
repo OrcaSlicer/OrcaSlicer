@@ -135,6 +135,7 @@ public:
     wxString GetTagTemp() { return text_ctrl->GetValue(); }
     wxString GetCurrTemp() { return GetLabel(); }
     int get_max_temp() { return max_temp; }
+    int get_min_temp() const { return min_temp; }
     void SetLabel(const wxString &label) override;
 
     void SetTextColor(StateColor const &color);
