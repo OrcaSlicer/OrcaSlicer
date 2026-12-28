@@ -5214,10 +5214,16 @@ void PrintObject::discover_horizontal_shells()
             Polygons solid;
         };
         std::vector<TopShell> top_shells;
+        // stBottom and stBottomBridge areas to project to the layers above.
+        struct BottomShell
+        {
+            size_t                  layer_id;
+            std::array<Polygons, 2> solid;
+        };
+        std::vector<BottomShell> bottom_shells;
 
-        // The bottom areas change the layers above before these are visited, thus the layers go one after another.
-        for (size_t i = 0; i < m_layers.size(); ++ i) {
-            m_print->throw_if_canceled();
+        // Collects the areas of a layer, once the layers below are projected to it.
+        auto collect_shells = [this, region_id, &top_shells, &bottom_shells](size_t i) {
             Layer 					*layer  = m_layers[i];
             LayerRegion             *layerm = layer->regions()[region_id];
             const PrintRegionConfig &region_config = layerm->region().config();
@@ -5232,9 +5238,9 @@ void PrintObject::discover_horizontal_shells()
 
             // If ensure_vertical_shell_thickness, then the rest has already been performed by discover_vertical_shells().
             if (region_config.ensure_vertical_shell_thickness.value == evstAll)
-                continue;
+                return;
 
-            coordf_t bottom_z = layer->bottom_z();
+            BottomShell bottom_shell{ i, {} };
             for (size_t idx_surface_type = 0; idx_surface_type < 3; ++ idx_surface_type) {
                 m_print->throw_if_canceled();
                 SurfaceType type = (idx_surface_type == 0) ? stTop : (idx_surface_type == 1) ? stBottom : stBottomBridge;
@@ -5266,18 +5272,38 @@ void PrintObject::discover_horizontal_shells()
                     continue;
 //                Slic3r::debugf "Layer %d has %s surfaces\n", $i, ($type == stTop) ? 'top' : 'bottom';
 
-                if (type == stTop) {
+                if (type == stTop)
                     top_shells.push_back({ i, std::move(solid) });
-                    continue;
-                }
-
-                // Scatter the bottom regions to the layers above.
-                for (int n = int(i) + 1; n < int(m_layers.size()) && (n - int(i) < num_solid_layers ||
-                         m_layers[n]->bottom_z() - bottom_z < region_config.bottom_shell_thickness.value - EPSILON); ++ n)
-                    if (! project_horizontal_shell(*layerm, *m_layers[n]->regions()[region_id], solid))
-                        break;
+                else
+                    bottom_shell.solid[idx_surface_type - 1] = std::move(solid);
             } // foreach type (stTop, stBottom, stBottomBridge)
-        } // for each layer
+            if (! bottom_shell.solid[0].empty() || ! bottom_shell.solid[1].empty())
+                bottom_shells.push_back(std::move(bottom_shell));
+        };
+
+        // Scatter the bottom regions to the layers above. They also change the bottom regions there, thus a layer has to wait until
+        // the layer below is projected to it and to the next one. Therefore a layer starts every second step and proceeds by one
+        // layer in each step. This way every layer receives the projections in the order of the layers they come from, one per step.
+        for (size_t step = 0; step < 2 * m_layers.size() || ! bottom_shells.empty(); ++ step) {
+            m_print->throw_if_canceled();
+            if (step % 2 == 0 && step / 2 < m_layers.size())
+                collect_shells(step / 2);
+            tbb::parallel_for(size_t(0), bottom_shells.size(), [this, region_id, step, &bottom_shells](size_t idx) {
+                auto &[layer_id, solids] = bottom_shells[idx];
+                const LayerRegion       *layerm        = m_layers[layer_id]->regions()[region_id];
+                const PrintRegionConfig &region_config = layerm->region().config();
+                const size_t             distance      = step - 2 * layer_id + 1;
+                const size_t             neighbor_id   = layer_id + distance;
+                const bool               in_reach      = neighbor_id < m_layers.size() &&
+                    (int(distance) < region_config.bottom_shell_layers.value ||
+                     m_layers[neighbor_id]->bottom_z() - m_layers[layer_id]->bottom_z() < region_config.bottom_shell_thickness.value - EPSILON);
+                for (Polygons &solid : solids)
+                    if (! solid.empty() && ! (in_reach && project_horizontal_shell(*layerm, *m_layers[neighbor_id]->regions()[region_id], solid)))
+                        solid.clear();
+            });
+            bottom_shells.erase(std::remove_if(bottom_shells.begin(), bottom_shells.end(),
+                [](const BottomShell &shell) { return shell.solid[0].empty() && shell.solid[1].empty(); }), bottom_shells.end());
+        }
 
         // Scatter the top regions to the layers below. A layer takes them from the nearest layer above first, and nothing changes
         // the area of a layer but its own projections, so all projections over the same distance are independent.
