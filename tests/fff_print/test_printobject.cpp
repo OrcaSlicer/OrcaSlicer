@@ -1136,3 +1136,29 @@ TEST_CASE("Fuzzy skin painting drops XY size compensation", "[PrintObject][Fuzzy
     CHECK(two_parts_compensated.area_mm2 < two_parts_uncompensated.area_mm2 - 1.);
     CHECK_FALSE(two_parts_compensated.warned_about_compensation);
 }
+
+TEST_CASE("Infill combination with a raft survives a first object layer above the combination limit", "[PrintObject][Regression]")
+{
+    Print print;
+    Model model;
+    init_print({make_cube(20, 20, 5)}, print, model, {
+        { "layer_height",                        0.25 },
+        { "initial_layer_print_height",          0.25 },
+        { "raft_layers",                         2 },
+        { "nozzle_diameter",                     "0.4" },
+        { "sparse_infill_density",               "15%" },
+        { "infill_combination",                  true },
+        { "infill_combination_max_layer_height", "50%" }
+    });
+    REQUIRE_NOTHROW(print.process());
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() > 0);
+    REQUIRE(object.get_layer(0)->id() == 2);
+    // Every layer is taller than the 0.2 mm limit, so nothing may be combined.
+    for (const Layer *layer : object.layers())
+        for (const LayerRegion *layerm : layer->regions()) {
+            CHECK(layerm->fill_surfaces.filter_by_type(stInternalVoid).empty());
+            for (const Surface *surface : layerm->fill_surfaces.filter_by_type(stInternal))
+                CHECK(surface->thickness_layers == 1);
+        }
+}
