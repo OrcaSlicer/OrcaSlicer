@@ -47,6 +47,10 @@ namespace Slic3r
             float diameter{0.f};
         };
 
+        // A 2.85mm filament prints only on the dedicated TPU285 hotend, and that hotend takes nothing
+        // else. Unknown diameters (0) are not restricted.
+        bool filament_diameter_matches_nozzle_volume(float filament_diameter, NozzleVolumeType volume_type);
+
         struct MachineFilamentInfo: public FilamentInfo {
             int extruder_id;
             bool is_extended;

@@ -2351,6 +2351,37 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
+    // A TPU285 hotend has a 2.85 mm filament path and no other hotend takes 2.85 mm filament. On a printer that offers
+    // one, a filament with no installed hotend of its size would fail grouping, or be grouped onto a hotend of the other
+    // size and extruded for the wrong diameter. A filament the manual map pins to a flow type only counts that type.
+    bool offers_tpu285 = false;
+    for (int extruder = 0; extruder < int(nozzles) && !offers_tpu285; ++extruder)
+        offers_tpu285 = get_extruder_supported_nozzle_volume_types(m_full_print_config, extruder).count(nvtTPU285) != 0;
+    if (offers_tpu285) {
+        std::set<NozzleVolumeType> installed;
+        for (const MachineTopology::Nozzle &nozzle : this->topology()->nozzles)
+            if (nozzle.installed)
+                installed.insert(nozzle.flow_type);
+        const bool pinned_flow = m_config.filament_map_mode == fmmManual || m_config.filament_map_mode == fmmNozzleManual;
+        for (unsigned int filament : used_filaments()) {
+            const NozzleVolumeType pinned = pinned_flow && filament < m_config.filament_volume_map.size() ?
+                                                NozzleVolumeType(m_config.filament_volume_map.values[filament]) :
+                                                nvtHybrid;
+            const float diameter = float(m_config.filament_diameter.get_at(filament));
+            if (!installed.empty() && std::none_of(installed.begin(), installed.end(), [pinned, diameter](NozzleVolumeType type) {
+                    return (pinned == nvtHybrid || pinned == type) && FilamentGroupUtils::filament_diameter_matches_nozzle_volume(diameter, type);
+                })) {
+                StringObjectException err;
+                // TRN %1% is the filament number as shown in the filament list, starting from 1. TPU285 is the name of a hotend type.
+                err.string  = Slic3r::format(L("Filament %1% has no hotend it can print on, because 2.85 mm filament prints only on a "
+                                               "TPU285 hotend and a TPU285 hotend prints no other filament size."),
+                                             filament + 1);
+                err.opt_key = "filament_diameter";
+                return err;
+            }
+        }
+    }
+
     // IDEX/IQEX: block multi-color in non-primary parallel modes when the active
     // configuration can't physically support it (no within-gantry toolchange path
     // or MMU lane sharing). See imex_multicolor_block_reason() for the full rule.
