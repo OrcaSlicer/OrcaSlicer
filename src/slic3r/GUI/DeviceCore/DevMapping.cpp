@@ -52,18 +52,18 @@ namespace Slic3r
         }
     }
 
-    // True when obj->vt_slot actually carries this virtual tray id as a reported spool. A synthetic
-    // topology filler (is_slot_placeholder) only makes the slot addressable and does not count.
-    static bool _has_virtual_tray_slot(const MachineObject* obj, const std::string& tray_id)
+    // The reported virtual tray with this id, or nullptr. A synthetic topology filler
+    // (is_slot_placeholder) only makes the slot addressable and does not count as reported.
+    static const DevAmsTray* _reported_virtual_tray_slot(const MachineObject* obj, const std::string& tray_id)
     {
         if (obj == nullptr || tray_id.empty())
-            return false;
+            return nullptr;
         for (const auto& tray : obj->vt_slot)
         {
             if (!tray.is_slot_placeholder && tray.id == tray_id)
-                return true;
+                return &tray;
         }
-        return false;
+        return nullptr;
     }
 
     // A generic printer may expose one AMS unit / external slot per extruder. When both legacy
@@ -87,6 +87,14 @@ namespace Slic3r
     {
         if (result.empty()) return false;
 
+        // An invalid target is fully unmapped, so validating the same result again stays rejected
+        // instead of reading stale target identifiers as an already-unmapped entry.
+        const auto clear_target = [](FilamentInfo& info) {
+            info.tray_id = -1;
+            info.ams_id.clear();
+            info.slot_id.clear();
+        };
+
         for (int i = 0; i < result.size(); i++)
         {
             // invalid mapping result
@@ -96,6 +104,8 @@ namespace Slic3r
                 {
                     return false;
                 }
+                clear_target(result[i]);
+                return false;
             }
             else
             {
@@ -103,12 +113,13 @@ namespace Slic3r
                 auto ams_item = obj->GetFilaSystem()->GetAmsById(result[i].ams_id);
                 if (ams_item == nullptr)
                 {
-                    // A virtual (external spool) tray is not an AMS unit: the printer accepts whichever
-                    // per-extruder slots it reported.
-                    const bool is_virtual_tray = _has_virtual_tray_slot(obj, result[i].ams_id);
-                    if (!is_virtual_tray)
+                    // A reported external holder may have unknown contents.
+                    // A missing, synthetic or confirmed empty holder is invalid.
+                    const DevAmsTray* virtual_tray =
+                        _reported_virtual_tray_slot(obj, result[i].ams_id);
+                    if (virtual_tray == nullptr || virtual_tray->is_empty)
                     {
-                        result[i].tray_id = -1;
+                        clear_target(result[i]);
                         return false;
                     }
                 }
@@ -119,14 +130,14 @@ namespace Slic3r
                         auto tray_item = ams_item->GetTrays().find(result[i].slot_id);
                         if (tray_item == ams_item->GetTrays().end())
                         {
-                            result[i].tray_id = -1;
+                            clear_target(result[i]);
                             return false;
                         }
                         else
                         {
                             if (!tray_item->second->has_spool())
                             {
-                                result[i].tray_id = -1;
+                                clear_target(result[i]);
                                 return false;
                             }
                         }
@@ -225,8 +236,8 @@ namespace Slic3r
         {
             for (auto tray : obj->vt_slot)
             {
-                // A synthetic topology filler is not a reported external spool, and an empty one has
-                // nothing to print, so neither is a mapping candidate.
+                // A reported id-only holder remains a candidate. Synthetic
+                // placeholders and confirmed empty holders do not.
                 if (tray.is_slot_placeholder || tray.is_empty)
                 {
                     continue;

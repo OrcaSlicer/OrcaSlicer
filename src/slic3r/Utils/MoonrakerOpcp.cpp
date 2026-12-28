@@ -451,7 +451,7 @@ void add_slots(json& print, const PrinterState& state)
         const AmsTrayData* spool = holder(state, i);
         if (spool != nullptr && spool->has_filament && spool->remain >= 0 && spool->remain <= 100)
             has_level = true;
-        holders.push_back(spool != nullptr ? tray_json(id, *spool) : json{{"id", id}});
+        holders.push_back(spool != nullptr ? tray_json(id, *spool) : json{{"id", id}, {"tray_slot_placeholder", "1"}});
     }
     print["vir_slot"] = std::move(holders);
 
