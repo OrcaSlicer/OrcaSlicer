@@ -175,6 +175,11 @@ DevFirmwareVersionInfo DevNozzle::GetFirmwareInfo() const
     return DevFirmwareVersionInfo();
 }
 
+std::string DevNozzle::GetSerialNumber() const
+{
+    return m_sn.empty() ? GetFirmwareInfo().sn : m_sn;
+}
+
 // ---- DevNozzle: location ----------------------------------------------------------------------------
 
 int DevNozzle::GetLogicExtruderId() const
@@ -301,6 +306,15 @@ const std::vector<DevNozzle> DevNozzleSystem::CollectNozzles(int ext_loc, Nozzle
     }
 
     return result;
+}
+
+bool DevNozzleSystem::IsMatchingHotendAt(int addr_id, NozzleFlowType flow_type, float diameter) const
+{
+    for (const DevNozzle& nozzle : CollectNozzles(MAIN_EXTRUDER_ID, flow_type, diameter)) {
+        if (nozzle.GetAddrId() == addr_id)
+            return true;
+    }
+    return false;
 }
 
 std::vector<MultiNozzleUtils::NozzleGroupInfo> DevNozzleSystem::GetNozzleGroups() const
@@ -661,6 +675,9 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_current_temp = DevUtil::get_flag_bits(temp, 0, 16);
                 nozzle_obj.m_target_temp  = DevUtil::get_flag_bits(temp, 16, 16);
             }
+            if (njon.contains("sn") && njon["sn"].is_string()) {
+                nozzle_obj.m_sn = njon["sn"].get<std::string>();
+            }
             if (njon.contains("c_t") && njon["c_t"].is_number_integer()) {
                 nozzle_obj.m_nozzle_switch_count = njon["c_t"].get<int>();
             }
@@ -701,6 +718,15 @@ std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
         if (nozzle.GetAddrId().has_value() && nozzle.GetAddrId().value() == addr_id) { return nozzle; }
     }
     return std::nullopt;
+}
+
+DevNozzle DevNozzleSystem::GetNozzleByIdCode(int id_code) const
+{
+    if (id_code >= RACK_NOZZLE_POS_BASE && m_nozzle_rack->IsDirectConnectedRack()) {
+        // a hotend the toolhead picked up keeps its address but leaves the rack map
+        return GetNozzleByAddrId(id_code - RACK_NOZZLE_POS_BASE).value_or(DevNozzle());
+    }
+    return GetNozzleByPosId(id_code);
 }
 
 std::optional<int> DevNozzleSystem::GetMountedNozzleAddrId(int ext_id) const
@@ -803,29 +829,41 @@ std::vector<DevNozzleSystem::RackHotendSlot> DevNozzleSystem::GetRackHotendSlots
     return slots;
 }
 
-// The other direction: slot n of the rack's own AMS and external spool 255 - n feed hotend n; any other AMS
-// feeds the hotend that lists it in bind_ams. The hotend may be in the rack or on the toolhead.
-std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+bool DevNozzleSystem::IsRackOnSoleExtruder() const
+{
+    return m_nozzle_rack->IsDirectConnectedRack() && m_owner && !m_owner->is_multi_extruders();
+}
+
+// The other direction: slot n of the rack's own AMS and external spool 255 - n feed position n; any other AMS
+// feeds the hotend that lists it in bind_ams.
+std::optional<int> DevNozzleSystem::GetRackPositionByBindSlot(const DevAmsSlotId& slot) const
 {
     if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
     auto fila_sys = m_owner->GetFilaSystem();
     if (!fila_sys) { return std::nullopt; }
 
-    auto existing = [this](int addr) -> std::optional<int> {
-        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount() && GetNozzleByAddrId(addr)) { return addr; }
+    auto in_rack = [this](int addr) -> std::optional<int> {
+        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount()) { return addr; }
         return std::nullopt;
     };
 
-    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return existing(255 - slot.first); }
+    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return in_rack(255 - slot.first); }
 
     const DevAms* ams = fila_sys->GetAmsById(std::to_string(slot.first));
     if (!ams) { return std::nullopt; }
-    if (ams->IsRackConnected()) { return existing(slot.second); }
+    if (ams->IsRackConnected()) { return in_rack(slot.second); }
 
     for (int addr = 0; addr < m_nozzle_rack->GetTotalRackNozzleCount(); ++addr) {
         const std::optional<DevNozzle> nozzle = GetNozzleByAddrId(addr);
         if (nozzle && nozzle->IsInBindAms(slot.first)) { return addr; }
     }
     return std::nullopt;
+}
+
+// The hotend may be in the rack or on the toolhead. Empty when the position the slot feeds holds none.
+std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+{
+    const std::optional<int> addr = GetRackPositionByBindSlot(slot);
+    return addr && GetNozzleByAddrId(*addr) ? addr : std::nullopt;
 }
 };
