@@ -30,6 +30,12 @@
 	"filament_settings_id": [
 		"Flashforge ABS Basic @FF G4 0.25 nozzle"
 	],
+	"textured_plate_temp": [
+		"100"
+	],
+	"textured_plate_temp_initial_layer": [
+		"100"
+	],
 	"compatible_printers": [
 		"Flashforge Guider4 0.25 nozzle"
 	],
