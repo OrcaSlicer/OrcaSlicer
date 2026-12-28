@@ -43,6 +43,19 @@ using Slic3r::GUI::CalibrationSessionHost;
 using Slic3r::GUI::CalibrationSessionLifetime;
 using Slic3r::GUI::CalibrationSubscription;
 using Slic3r::GUI::DeviceCalibration;
+using Slic3r::GUI::kBuiltinCalibrationIdCornering;
+using Slic3r::GUI::kBuiltinCalibrationIdDeviceExtrusion;
+using Slic3r::GUI::kBuiltinCalibrationIdDeviceHardware;
+using Slic3r::GUI::kBuiltinCalibrationIdFlowRatio;
+using Slic3r::GUI::kBuiltinCalibrationIdInputShapingDamping;
+using Slic3r::GUI::kBuiltinCalibrationIdInputShapingFrequency;
+using Slic3r::GUI::kBuiltinCalibrationIdMaxVolumetric;
+using Slic3r::GUI::kBuiltinCalibrationIdPressureAdvance;
+using Slic3r::GUI::kBuiltinCalibrationIdPrinterFlowRate;
+using Slic3r::GUI::kBuiltinCalibrationIdPrinterPressureAdvance;
+using Slic3r::GUI::kBuiltinCalibrationIdRetraction;
+using Slic3r::GUI::kBuiltinCalibrationIdTemperature;
+using Slic3r::GUI::kBuiltinCalibrationIdVfa;
 using Slic3r::GUI::HostedCalibrationPage;
 using Slic3r::GUI::PrinterCalibration;
 using Slic3r::GUI::ProjectCalibration;
@@ -621,18 +634,18 @@ TEST_CASE("Adding and removing a dynamic calibration leaves the built-ins unchan
     REQUIRE(after.size() == before.size() + 1);
     CHECK(std::equal(before.begin(), before.end(), after.begin()));
     CHECK(after.back() == "orca.calibration.test.dynamic");
-    CHECK(registry.find("orca.calibration.temperature") != nullptr);
+    CHECK(registry.find(kBuiltinCalibrationIdTemperature) != nullptr);
 }
 
 TEST_CASE("The calibration registry refuses a duplicate built-in id without changing the original", "[CalibrationRegistry]")
 {
     CalibrationRegistry&    registry    = Slic3r::GUI::calibration_registry();
-    const CalibrationEntryHandle temperature = registry.find("orca.calibration.temperature");
+    const CalibrationEntryHandle temperature = registry.find(kBuiltinCalibrationIdTemperature);
     REQUIRE(temperature != nullptr);
 
     CalibrationEntry duplicate = *temperature;
     CHECK_FALSE(registry.add(std::move(duplicate)));
-    CHECK(registry.find("orca.calibration.temperature") == temperature);
+    CHECK(registry.find(kBuiltinCalibrationIdTemperature) == temperature);
 }
 
 TEST_CASE("Pressure advance calibration accepts fine ranges through the shared parameter rules", "[CalibrationRegistry]")
@@ -646,7 +659,7 @@ TEST_CASE("Pressure advance calibration accepts fine ranges through the shared p
         params.step  = 0.001;
         CHECK(check_calib_params(params, printer) == CalibParamsError::None);
     }
-    CHECK(find_calibration("orca.calibration.pressure_advance") != nullptr);
+    CHECK(find_calibration(kBuiltinCalibrationIdPressureAdvance) != nullptr);
 }
 
 TEST_CASE("A calibration entry reads its identity from its workflow", "[CalibrationRegistry]")
@@ -833,15 +846,15 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
         const char* id;
     };
     const Expected expected[] = {
-        {CalibrationSessionLifetime::Cached, "orca.calibration.temperature"},
-        {CalibrationSessionLifetime::Cached, "orca.calibration.max_volumetric"},
-        {CalibrationSessionLifetime::Cached, "orca.calibration.pressure_advance"},
-        {CalibrationSessionLifetime::Cached, "orca.calibration.flow_ratio"},
-        {CalibrationSessionLifetime::Cached, "orca.calibration.retraction"},
-        {CalibrationSessionLifetime::Fresh, "orca.calibration.cornering"},
-        {CalibrationSessionLifetime::Fresh, "orca.calibration.input_shaping.frequency"},
-        {CalibrationSessionLifetime::Fresh, "orca.calibration.input_shaping.damping"},
-        {CalibrationSessionLifetime::Cached, "orca.calibration.vfa"},
+        {CalibrationSessionLifetime::Cached, kBuiltinCalibrationIdTemperature},
+        {CalibrationSessionLifetime::Cached, kBuiltinCalibrationIdMaxVolumetric},
+        {CalibrationSessionLifetime::Cached, kBuiltinCalibrationIdPressureAdvance},
+        {CalibrationSessionLifetime::Cached, kBuiltinCalibrationIdFlowRatio},
+        {CalibrationSessionLifetime::Cached, kBuiltinCalibrationIdRetraction},
+        {CalibrationSessionLifetime::Fresh, kBuiltinCalibrationIdCornering},
+        {CalibrationSessionLifetime::Fresh, kBuiltinCalibrationIdInputShapingFrequency},
+        {CalibrationSessionLifetime::Fresh, kBuiltinCalibrationIdInputShapingDamping},
+        {CalibrationSessionLifetime::Cached, kBuiltinCalibrationIdVfa},
     };
 
     const CalibrationRegistry&                registry = Slic3r::GUI::calibration_registry();
@@ -880,12 +893,12 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
         ++entry_it;
     }
     REQUIRE(entry_it != entries.end());
-    CHECK((*entry_it)->id() == std::string_view("orca.calibration.device.hardware"));
+    CHECK((*entry_it)->id() == std::string_view(kBuiltinCalibrationIdDeviceHardware));
     CHECK((*entry_it)->device_calibration() != nullptr);
     CHECK((*entry_it)->project_calibration() == nullptr);
     ++entry_it;
     REQUIRE(entry_it != entries.end());
-    CHECK((*entry_it)->id() == std::string_view("orca.calibration.device.extrusion"));
+    CHECK((*entry_it)->id() == std::string_view(kBuiltinCalibrationIdDeviceExtrusion));
     CHECK((*entry_it)->device_calibration() != nullptr);
     CHECK((*entry_it)->project_calibration() == nullptr);
     ++entry_it;
@@ -901,7 +914,7 @@ TEST_CASE("The built-in device calibration dialogs are ordered and expose their 
     const std::vector<CalibrationEntryHandle> devices  = registry.device_dialogs();
     REQUIRE(devices.size() == 2);
 
-    REQUIRE(devices[0]->id() == std::string_view("orca.calibration.device.hardware"));
+    REQUIRE(devices[0]->id() == std::string_view(kBuiltinCalibrationIdDeviceHardware));
     CHECK(devices[0]->provider() == std::string_view("orca"));
     REQUIRE(devices[0]->device_calibration() != nullptr);
     CHECK(devices[0]->device_calibration()->id() == devices[0]->id());
@@ -911,9 +924,9 @@ TEST_CASE("The built-in device calibration dialogs are ordered and expose their 
     CHECK(devices[0]->menu_label.empty());
     CHECK(devices[0]->panel_label.empty());
     CHECK(devices[0]->lifetime == CalibrationSessionLifetime::Cached);
-    CHECK(registry.find("orca.calibration.device.hardware") == devices[0]);
+    CHECK(registry.find(kBuiltinCalibrationIdDeviceHardware) == devices[0]);
 
-    REQUIRE(devices[1]->id() == std::string_view("orca.calibration.device.extrusion"));
+    REQUIRE(devices[1]->id() == std::string_view(kBuiltinCalibrationIdDeviceExtrusion));
     CHECK(devices[1]->provider() == std::string_view("orca"));
     REQUIRE(devices[1]->device_calibration() != nullptr);
     CHECK(devices[1]->device_calibration()->id() == devices[1]->id());
@@ -923,7 +936,7 @@ TEST_CASE("The built-in device calibration dialogs are ordered and expose their 
     CHECK(devices[1]->menu_label.empty());
     CHECK(devices[1]->panel_label.empty());
     CHECK(devices[1]->lifetime == CalibrationSessionLifetime::Cached);
-    CHECK(registry.find("orca.calibration.device.extrusion") == devices[1]);
+    CHECK(registry.find(kBuiltinCalibrationIdDeviceExtrusion) == devices[1]);
 }
 
 TEST_CASE("The built-in calibration registry exposes the hosted printer wizard pages in panel order", "[CalibrationRegistry]")
@@ -932,7 +945,7 @@ TEST_CASE("The built-in calibration registry exposes the hosted printer wizard p
     const std::vector<CalibrationEntryHandle> hosted   = registry.hosted_pages();
     REQUIRE(hosted.size() == 2);
 
-    REQUIRE(hosted[0]->id() == std::string_view("orca.calibration.printer.pressure_advance"));
+    REQUIRE(hosted[0]->id() == std::string_view(kBuiltinCalibrationIdPrinterPressureAdvance));
     CHECK(hosted[0]->provider() == std::string_view("orca"));
     REQUIRE(hosted[0]->printer_calibration() != nullptr);
     CHECK(hosted[0]->printer_calibration()->id() == hosted[0]->id());
@@ -941,7 +954,7 @@ TEST_CASE("The built-in calibration registry exposes the hosted printer wizard p
     CHECK(hosted[0]->panel_label == "Flow Dynamics");
     CHECK(hosted[0]->translate_metadata);
 
-    CHECK(hosted[1]->id() == std::string_view("orca.calibration.printer.flow_rate"));
+    CHECK(hosted[1]->id() == std::string_view(kBuiltinCalibrationIdPrinterFlowRate));
     CHECK(hosted[1]->provider() == std::string_view("orca"));
     REQUIRE(hosted[1]->printer_calibration() != nullptr);
     CHECK(hosted[1]->printer_calibration()->id() == hosted[1]->id());
@@ -950,8 +963,8 @@ TEST_CASE("The built-in calibration registry exposes the hosted printer wizard p
     CHECK(hosted[1]->panel_label == "Flow ratio");
     CHECK(hosted[1]->translate_metadata);
 
-    CHECK(registry.find("orca.calibration.printer.pressure_advance") == hosted[0]);
-    CHECK(registry.find("orca.calibration.printer.flow_rate") == hosted[1]);
+    CHECK(registry.find(kBuiltinCalibrationIdPrinterPressureAdvance) == hosted[0]);
+    CHECK(registry.find(kBuiltinCalibrationIdPrinterFlowRate) == hosted[1]);
 }
 
 TEST_CASE("A third hosted calibration registers after the built-ins with its own panel metadata", "[CalibrationRegistry]")
@@ -968,8 +981,8 @@ TEST_CASE("A third hosted calibration registers after the built-ins with its own
 
     const std::vector<CalibrationEntryHandle> hosted = registry.hosted_pages();
     REQUIRE(hosted.size() == 3);
-    CHECK(hosted[0]->id() == std::string_view("orca.calibration.printer.pressure_advance"));
-    CHECK(hosted[1]->id() == std::string_view("orca.calibration.printer.flow_rate"));
+    CHECK(hosted[0]->id() == std::string_view(kBuiltinCalibrationIdPrinterPressureAdvance));
+    CHECK(hosted[1]->id() == std::string_view(kBuiltinCalibrationIdPrinterFlowRate));
     REQUIRE(hosted[2]->id() == std::string_view(id));
     CHECK(hosted[2] == registry.find(id));
     CHECK(hosted[2]->panel_label == "Third hosted calibration");
@@ -1199,17 +1212,17 @@ TEST_CASE("Replacing a project calibration by id updates id lookup and dispatch"
 
 TEST_CASE("The calibration session boundary dispatches device sessions only to the device callback", "[CalibrationRegistry]")
 {
-    const std::optional<CalibrationSession> hardware = find_calibration_session("orca.calibration.device.hardware");
+    const std::optional<CalibrationSession> hardware = find_calibration_session(kBuiltinCalibrationIdDeviceHardware);
     REQUIRE(hardware.has_value());
     REQUIRE(hardware->entry != nullptr);
     CHECK(hardware->entry->device_calibration() != nullptr);
-    CHECK(hardware->entry->id() == std::string_view("orca.calibration.device.hardware"));
+    CHECK(hardware->entry->id() == std::string_view(kBuiltinCalibrationIdDeviceHardware));
 
-    const std::optional<CalibrationSession> extrusion = find_calibration_session("orca.calibration.device.extrusion");
+    const std::optional<CalibrationSession> extrusion = find_calibration_session(kBuiltinCalibrationIdDeviceExtrusion);
     REQUIRE(extrusion.has_value());
     REQUIRE(extrusion->entry != nullptr);
     CHECK(extrusion->entry->device_calibration() != nullptr);
-    CHECK(extrusion->entry->id() == std::string_view("orca.calibration.device.extrusion"));
+    CHECK(extrusion->entry->id() == std::string_view(kBuiltinCalibrationIdDeviceExtrusion));
 
     int         dialogs_activated = 0;
     int         pages_activated   = 0;
@@ -1232,9 +1245,9 @@ TEST_CASE("The calibration session boundary dispatches device sessions only to t
         return true;
     };
 
-    expected_device_id = "orca.calibration.device.hardware";
+    expected_device_id = kBuiltinCalibrationIdDeviceHardware;
     CHECK(activate_calibration_session(expected_device_id, host));
-    expected_device_id = "orca.calibration.device.extrusion";
+    expected_device_id = kBuiltinCalibrationIdDeviceExtrusion;
     CHECK(activate_calibration_session(expected_device_id, host));
     CHECK(devices_activated == 2);
     CHECK(dialogs_activated == 0);
@@ -1242,7 +1255,7 @@ TEST_CASE("The calibration session boundary dispatches device sessions only to t
 
     CalibrationSessionHost dialog_only;
     dialog_only.activate_dialog = host.activate_dialog;
-    CHECK_FALSE(activate_calibration_session("orca.calibration.device.hardware", dialog_only));
+    CHECK_FALSE(activate_calibration_session(kBuiltinCalibrationIdDeviceHardware, dialog_only));
     CHECK(dialogs_activated == 0);
 }
 
@@ -1320,15 +1333,15 @@ TEST_CASE("Device activation retains the resolved registration through replaceme
 TEST_CASE("Each built-in desktop calibration exposes one object with the entry's identity", "[CalibrationRegistry]")
 {
     const char* const expected[] = {
-        "orca.calibration.temperature",
-        "orca.calibration.max_volumetric",
-        "orca.calibration.pressure_advance",
-        "orca.calibration.flow_ratio",
-        "orca.calibration.retraction",
-        "orca.calibration.cornering",
-        "orca.calibration.input_shaping.frequency",
-        "orca.calibration.input_shaping.damping",
-        "orca.calibration.vfa",
+        kBuiltinCalibrationIdTemperature,
+        kBuiltinCalibrationIdMaxVolumetric,
+        kBuiltinCalibrationIdPressureAdvance,
+        kBuiltinCalibrationIdFlowRatio,
+        kBuiltinCalibrationIdRetraction,
+        kBuiltinCalibrationIdCornering,
+        kBuiltinCalibrationIdInputShapingFrequency,
+        kBuiltinCalibrationIdInputShapingDamping,
+        kBuiltinCalibrationIdVfa,
     };
 
     const CalibrationRegistry& registry = Slic3r::GUI::calibration_registry();
@@ -1362,15 +1375,15 @@ TEST_CASE("Each built-in desktop calibration is its concrete class", "[Calibrati
         bool        vfa;
     };
     const Expected expected[] = {
-        {"orca.calibration.temperature", true, false, false, false, false, false, false, false, false},
-        {"orca.calibration.max_volumetric", false, true, false, false, false, false, false, false, false},
-        {"orca.calibration.pressure_advance", false, false, true, false, false, false, false, false, false},
-        {"orca.calibration.flow_ratio", false, false, false, true, false, false, false, false, false},
-        {"orca.calibration.retraction", false, false, false, false, true, false, false, false, false},
-        {"orca.calibration.cornering", false, false, false, false, false, true, false, false, false},
-        {"orca.calibration.input_shaping.frequency", false, false, false, false, false, false, true, false, false},
-        {"orca.calibration.input_shaping.damping", false, false, false, false, false, false, false, true, false},
-        {"orca.calibration.vfa", false, false, false, false, false, false, false, false, true},
+        {kBuiltinCalibrationIdTemperature, true, false, false, false, false, false, false, false, false},
+        {kBuiltinCalibrationIdMaxVolumetric, false, true, false, false, false, false, false, false, false},
+        {kBuiltinCalibrationIdPressureAdvance, false, false, true, false, false, false, false, false, false},
+        {kBuiltinCalibrationIdFlowRatio, false, false, false, true, false, false, false, false, false},
+        {kBuiltinCalibrationIdRetraction, false, false, false, false, true, false, false, false, false},
+        {kBuiltinCalibrationIdCornering, false, false, false, false, false, true, false, false, false},
+        {kBuiltinCalibrationIdInputShapingFrequency, false, false, false, false, false, false, true, false, false},
+        {kBuiltinCalibrationIdInputShapingDamping, false, false, false, false, false, false, false, true, false},
+        {kBuiltinCalibrationIdVfa, false, false, false, false, false, false, false, false, true},
     };
 
     const CalibrationRegistry& registry = Slic3r::GUI::calibration_registry();
@@ -1523,23 +1536,23 @@ TEST_CASE("Built-in calibration preparation refusals carry reasons", "[Calibrati
 
 TEST_CASE("The calibration session boundary dispatches the dialog and hosted page targets by id", "[CalibrationRegistry]")
 {
-    const std::optional<CalibrationSession> dialog_session = find_calibration_session("orca.calibration.temperature");
+    const std::optional<CalibrationSession> dialog_session = find_calibration_session(kBuiltinCalibrationIdTemperature);
     REQUIRE(dialog_session.has_value());
     REQUIRE(dialog_session->entry != nullptr);
     CHECK(dialog_session->entry->project_calibration() != nullptr);
-    CHECK(dialog_session->entry->id() == std::string_view("orca.calibration.temperature"));
+    CHECK(dialog_session->entry->id() == std::string_view(kBuiltinCalibrationIdTemperature));
 
-    const std::optional<CalibrationSession> page_session = find_calibration_session("orca.calibration.printer.pressure_advance");
+    const std::optional<CalibrationSession> page_session = find_calibration_session(kBuiltinCalibrationIdPrinterPressureAdvance);
     REQUIRE(page_session.has_value());
     REQUIRE(page_session->entry != nullptr);
     CHECK(page_session->entry->printer_calibration() != nullptr);
-    CHECK(page_session->entry->id() == std::string_view("orca.calibration.printer.pressure_advance"));
+    CHECK(page_session->entry->id() == std::string_view(kBuiltinCalibrationIdPrinterPressureAdvance));
 
-    const std::optional<CalibrationSession> flow_page_session = find_calibration_session("orca.calibration.printer.flow_rate");
+    const std::optional<CalibrationSession> flow_page_session = find_calibration_session(kBuiltinCalibrationIdPrinterFlowRate);
     REQUIRE(flow_page_session.has_value());
     REQUIRE(flow_page_session->entry != nullptr);
     CHECK(flow_page_session->entry->printer_calibration() != nullptr);
-    CHECK(flow_page_session->entry->id() == std::string_view("orca.calibration.printer.flow_rate"));
+    CHECK(flow_page_session->entry->id() == std::string_view(kBuiltinCalibrationIdPrinterFlowRate));
 
     CHECK_FALSE(find_calibration_session("orca.calibration.unknown").has_value());
 
@@ -1563,20 +1576,20 @@ TEST_CASE("The calibration session boundary dispatches the dialog and hosted pag
         return true;
     };
 
-    expected_dialog_id = "orca.calibration.temperature";
+    expected_dialog_id = kBuiltinCalibrationIdTemperature;
     CHECK(activate_calibration_session(expected_dialog_id, host));
-    expected_page_id = "orca.calibration.printer.pressure_advance";
+    expected_page_id = kBuiltinCalibrationIdPrinterPressureAdvance;
     CHECK(activate_calibration_session(expected_page_id, host));
     CHECK(dialogs_activated == 1);
     CHECK(pages_activated == 1);
 
-    expected_page_id = "orca.calibration.printer.flow_rate";
+    expected_page_id = kBuiltinCalibrationIdPrinterFlowRate;
     CHECK(activate_calibration_session(expected_page_id, host));
     CHECK(pages_activated == 2);
 
     CalibrationSessionHost dialog_only;
     dialog_only.activate_dialog = host.activate_dialog;
-    CHECK_FALSE(activate_calibration_session("orca.calibration.printer.flow_rate", dialog_only));
+    CHECK_FALSE(activate_calibration_session(kBuiltinCalibrationIdPrinterFlowRate, dialog_only));
     CHECK_FALSE(activate_calibration_session("orca.calibration.unknown", host));
     CHECK(dialogs_activated == 1);
     CHECK(pages_activated == 2);

@@ -33,7 +33,7 @@
 namespace Slic3r { namespace GUI {
 
 CalibInputShapingDamp::CalibInputShapingDamp()
-    : BuiltinCalibration("orca.calibration.input_shaping.damping", false)
+    : BuiltinCalibration(kBuiltinCalibrationIdInputShapingDamping, false)
 {}
 wxDialog* CalibInputShapingDamp::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {

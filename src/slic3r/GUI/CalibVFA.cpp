@@ -34,7 +34,7 @@
 namespace Slic3r { namespace GUI {
 
 CalibVFA::CalibVFA()
-    : BuiltinCalibration("orca.calibration.vfa", false)
+    : BuiltinCalibration(kBuiltinCalibrationIdVfa, false)
 {}
 wxDialog* CalibVFA::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {

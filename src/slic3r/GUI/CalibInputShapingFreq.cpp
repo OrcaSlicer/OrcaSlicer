@@ -33,7 +33,7 @@
 namespace Slic3r { namespace GUI {
 
 CalibInputShapingFreq::CalibInputShapingFreq()
-    : BuiltinCalibration("orca.calibration.input_shaping.frequency", false)
+    : BuiltinCalibration(kBuiltinCalibrationIdInputShapingFrequency, false)
 {}
 wxDialog* CalibInputShapingFreq::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {

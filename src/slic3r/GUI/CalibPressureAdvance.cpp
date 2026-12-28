@@ -326,7 +326,7 @@ void select_pa_added_objects(Plater& plater)
 } // namespace
 
 CalibPressureAdvanceTest::CalibPressureAdvanceTest()
-    : BuiltinCalibration("orca.calibration.pressure_advance", false)
+    : BuiltinCalibration(kBuiltinCalibrationIdPressureAdvance, false)
 {}
 wxDialog* CalibPressureAdvanceTest::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {

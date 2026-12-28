@@ -33,7 +33,7 @@
 namespace Slic3r { namespace GUI {
 
 CalibRetraction::CalibRetraction()
-    : BuiltinCalibration("orca.calibration.retraction", false)
+    : BuiltinCalibration(kBuiltinCalibrationIdRetraction, false)
 {}
 wxDialog* CalibRetraction::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {

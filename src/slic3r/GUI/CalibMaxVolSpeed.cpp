@@ -39,7 +39,7 @@
 namespace Slic3r { namespace GUI {
 
 CalibMaxVolSpeed::CalibMaxVolSpeed()
-    : BuiltinCalibration("orca.calibration.max_volumetric", false)
+    : BuiltinCalibration(kBuiltinCalibrationIdMaxVolumetric, false)
 {}
 wxDialog* CalibMaxVolSpeed::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {

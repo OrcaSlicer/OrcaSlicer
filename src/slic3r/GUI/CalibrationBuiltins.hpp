@@ -20,6 +20,21 @@ namespace GUI {
 class Plater;
 class CalibrationRegistry;
 
+// The stable registry ids of Orca's built-in calibrations.
+inline constexpr const char* kBuiltinCalibrationIdTemperature            = "orca.calibration.temperature";
+inline constexpr const char* kBuiltinCalibrationIdMaxVolumetric          = "orca.calibration.max_volumetric";
+inline constexpr const char* kBuiltinCalibrationIdPressureAdvance        = "orca.calibration.pressure_advance";
+inline constexpr const char* kBuiltinCalibrationIdFlowRatio              = "orca.calibration.flow_ratio";
+inline constexpr const char* kBuiltinCalibrationIdRetraction             = "orca.calibration.retraction";
+inline constexpr const char* kBuiltinCalibrationIdCornering              = "orca.calibration.cornering";
+inline constexpr const char* kBuiltinCalibrationIdInputShapingFrequency  = "orca.calibration.input_shaping.frequency";
+inline constexpr const char* kBuiltinCalibrationIdInputShapingDamping    = "orca.calibration.input_shaping.damping";
+inline constexpr const char* kBuiltinCalibrationIdVfa                    = "orca.calibration.vfa";
+inline constexpr const char* kBuiltinCalibrationIdPrinterPressureAdvance = "orca.calibration.printer.pressure_advance";
+inline constexpr const char* kBuiltinCalibrationIdPrinterFlowRate        = "orca.calibration.printer.flow_rate";
+inline constexpr const char* kBuiltinCalibrationIdDeviceHardware         = "orca.calibration.device.hardware";
+inline constexpr const char* kBuiltinCalibrationIdDeviceExtrusion        = "orca.calibration.device.extrusion";
+
 // Shared identity and dialog mechanics for Orca's built-in desktop calibrations. Each built-in
 // supplies its own preparation logic and selects its own dialog.
 class BuiltinCalibration : public ProjectCalibration

@@ -1,6 +1,7 @@
 #include "StatusPanel.hpp"
 #include "I18N.hpp"
 #include "IPrinterAgent.hpp"
+#include "slic3r/GUI/CalibrationBuiltins.hpp"
 #include "slic3r/GUI/CalibrationInterface.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
 #include <wx/weakref.h>
@@ -168,8 +169,8 @@ static wxColour PAGE_TITLE_FONT_COL  = wxColour(107, 107, 107);
 static wxColour GROUP_TITLE_FONT_COL = wxColour(172, 172, 172);
 static wxColour TEXT_LIGHT_FONT_COL  = wxColour(107, 107, 107);
 
-static const char* const HARDWARE_CALIBRATION_ID  = "orca.calibration.device.hardware";
-static const char* const EXTRUSION_CALIBRATION_ID = "orca.calibration.device.extrusion";
+static const char* const HARDWARE_CALIBRATION_ID  = kBuiltinCalibrationIdDeviceHardware;
+static const char* const EXTRUSION_CALIBRATION_ID = kBuiltinCalibrationIdDeviceExtrusion;
 
 static wxImage fail_image;
 

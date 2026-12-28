@@ -151,7 +151,7 @@ bool prepare_temp_belt_sectioned(Plater& plater, const Calib_Params& params, dou
 } // namespace
 
 CalibTempTower::CalibTempTower()
-    : BuiltinCalibration("orca.calibration.temperature", false)
+    : BuiltinCalibration(kBuiltinCalibrationIdTemperature, false)
 {}
 wxDialog* CalibTempTower::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {

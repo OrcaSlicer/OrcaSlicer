@@ -14,7 +14,7 @@ namespace Slic3r { namespace GUI {
 
 std::string_view HardwareDeviceCalibration::id() const
 {
-    return "orca.calibration.device.hardware";
+    return kBuiltinCalibrationIdDeviceHardware;
 }
 
 std::string_view HardwareDeviceCalibration::provider() const
@@ -50,7 +50,7 @@ bool HardwareDeviceCalibration::show_dialog(wxDialog& dialog, MachineObject* mac
 
 std::string_view ExtrusionDeviceCalibration::id() const
 {
-    return "orca.calibration.device.extrusion";
+    return kBuiltinCalibrationIdDeviceExtrusion;
 }
 
 std::string_view ExtrusionDeviceCalibration::provider() const

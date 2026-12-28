@@ -10,7 +10,7 @@ namespace Slic3r { namespace GUI {
 
 std::string_view PressureAdvancePrinterCalibration::id() const
 {
-    return "orca.calibration.printer.pressure_advance";
+    return kBuiltinCalibrationIdPrinterPressureAdvance;
 }
 
 std::string_view PressureAdvancePrinterCalibration::provider() const
@@ -25,7 +25,7 @@ HostedCalibrationPage* PressureAdvancePrinterCalibration::create_page(wxWindow* 
 
 std::string_view FlowRatePrinterCalibration::id() const
 {
-    return "orca.calibration.printer.flow_rate";
+    return kBuiltinCalibrationIdPrinterFlowRate;
 }
 
 std::string_view FlowRatePrinterCalibration::provider() const

@@ -15,6 +15,7 @@
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/calib_dlg.hpp"
+#include "slic3r/GUI/CalibrationBuiltins.hpp"
 #include "slic3r/GUI/CalibrationBuiltinsHelpers.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -1222,17 +1223,17 @@ std::vector<std::string> calib_test_models(CalibMode mode)
 const char* calib_test_id(CalibMode mode)
 {
     switch (mode) {
-    case CalibMode::Calib_Temp_Tower: return "orca.calibration.temperature";
-    case CalibMode::Calib_Vol_speed_Tower: return "orca.calibration.max_volumetric";
+    case CalibMode::Calib_Temp_Tower: return kBuiltinCalibrationIdTemperature;
+    case CalibMode::Calib_Vol_speed_Tower: return kBuiltinCalibrationIdMaxVolumetric;
     case CalibMode::Calib_PA_Tower:
     case CalibMode::Calib_PA_Line:
-    case CalibMode::Calib_PA_Pattern: return "orca.calibration.pressure_advance";
-    case CalibMode::Calib_Flow_Rate: return "orca.calibration.flow_ratio";
-    case CalibMode::Calib_Retraction_tower: return "orca.calibration.retraction";
-    case CalibMode::Calib_Cornering: return "orca.calibration.cornering";
-    case CalibMode::Calib_Input_shaping_freq: return "orca.calibration.input_shaping.frequency";
-    case CalibMode::Calib_Input_shaping_damp: return "orca.calibration.input_shaping.damping";
-    case CalibMode::Calib_VFA_Tower: return "orca.calibration.vfa";
+    case CalibMode::Calib_PA_Pattern: return kBuiltinCalibrationIdPressureAdvance;
+    case CalibMode::Calib_Flow_Rate: return kBuiltinCalibrationIdFlowRatio;
+    case CalibMode::Calib_Retraction_tower: return kBuiltinCalibrationIdRetraction;
+    case CalibMode::Calib_Cornering: return kBuiltinCalibrationIdCornering;
+    case CalibMode::Calib_Input_shaping_freq: return kBuiltinCalibrationIdInputShapingFrequency;
+    case CalibMode::Calib_Input_shaping_damp: return kBuiltinCalibrationIdInputShapingDamping;
+    case CalibMode::Calib_VFA_Tower: return kBuiltinCalibrationIdVfa;
     default: return nullptr;
     }
 }
@@ -1706,20 +1707,20 @@ void register_plate_tools(CommandCatalog& catalog)
     };
     // Titles are L("...")-marked here so xgettext extracts them.
     static const CalibrationMenuItem calibration_menu_items[] = {
-        {"calib_temperature", L("Temperature Calibration"), "param_temperature", "temperature", "orca.calibration.temperature"},
+        {"calib_temperature", L("Temperature Calibration"), "param_temperature", "temperature", kBuiltinCalibrationIdTemperature},
         {"calib_max_volumetric", L("Max Volumetric Speed Calibration"), "param_volumetric_speed", "max_volumetric",
-         "orca.calibration.max_volumetric"},
+         kBuiltinCalibrationIdMaxVolumetric},
         {"calib_pressure_advance", L("Pressure Advance Calibration"), "param_flow_ratio_and_pressure_advance", "pressure_advance",
-         "orca.calibration.pressure_advance"},
+         kBuiltinCalibrationIdPressureAdvance},
         {"calib_flow_ratio", L("Flow Ratio Calibration"), "param_flow_ratio_and_pressure_advance", "flow_ratio",
-         "orca.calibration.flow_ratio"},
-        {"calib_retraction", L("Retraction Calibration"), "param_retraction", "retraction", "orca.calibration.retraction"},
-        {"calib_cornering", L("Cornering Calibration"), "param_precision", "cornering", "orca.calibration.cornering"},
+         kBuiltinCalibrationIdFlowRatio},
+        {"calib_retraction", L("Retraction Calibration"), "param_retraction", "retraction", kBuiltinCalibrationIdRetraction},
+        {"calib_cornering", L("Cornering Calibration"), "param_precision", "cornering", kBuiltinCalibrationIdCornering},
         {"calib_input_shaping_freq", L("Input Shaping Frequency Calibration"), "param_resonance_avoidance", "input_shaping_freq",
-         "orca.calibration.input_shaping.frequency"},
+         kBuiltinCalibrationIdInputShapingFrequency},
         {"calib_input_shaping_damp", L("Input Shaping Damping Calibration"), "param_resonance_avoidance", "input_shaping_damp",
-         "orca.calibration.input_shaping.damping"},
-        {"calib_vfa", L("VFA Calibration"), "param_speed", "vfa", "orca.calibration.vfa"},
+         kBuiltinCalibrationIdInputShapingDamping},
+        {"calib_vfa", L("VFA Calibration"), "param_speed", "vfa", kBuiltinCalibrationIdVfa},
     };
     calibration.actions = json::array();
     for (const CalibrationMenuItem& item : calibration_menu_items)

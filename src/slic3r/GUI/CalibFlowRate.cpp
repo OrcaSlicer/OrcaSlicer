@@ -169,7 +169,7 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
 } // namespace
 
 CalibFlowRate::CalibFlowRate()
-    : BuiltinCalibration("orca.calibration.flow_ratio", true)
+    : BuiltinCalibration(kBuiltinCalibrationIdFlowRatio, true)
 {}
 wxDialog* CalibFlowRate::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {

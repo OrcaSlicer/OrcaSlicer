@@ -33,7 +33,7 @@
 namespace Slic3r { namespace GUI {
 
 CalibCornering::CalibCornering()
-    : BuiltinCalibration("orca.calibration.cornering", false)
+    : BuiltinCalibration(kBuiltinCalibrationIdCornering, false)
 {}
 wxDialog* CalibCornering::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
