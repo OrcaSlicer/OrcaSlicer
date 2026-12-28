@@ -5457,9 +5457,10 @@ void PrintObject::discover_extra_elements()
         // A top island that an erosion of this radius wipes out is too narrow to justify a sub-top band
         // underneath it. Eroding rather than measuring the area also rejects long thin slivers, whose area
         // can be large while no part of them is wide enough to matter.
-        static constexpr double SUB_TOP_MIN_TOP_EROSION_MM = 1.5;
-        const auto    erosion    = float(scale_(SUB_TOP_MIN_TOP_EROSION_MM));
-        const coord_t min_extent = coord_t(scale_(2. * SUB_TOP_MIN_TOP_EROSION_MM));
+        const double nozzle_diameter = m_print->config().nozzle_diameter.get_at(0);
+        const coord_t line_width     = this->config().get_abs_value("line_width", nozzle_diameter);
+        const auto erosion           = float(scale_(line_width));
+        const coord_t min_extent     = coord_t(scale_(2. * line_width));
         ExPolygons    large_tops;
         for (ExPolygon &top : union_ex(top_mask)) {
             // An island narrower than the erosion diameter cannot survive it, and its extents are a
@@ -5517,7 +5518,7 @@ void PrintObject::discover_extra_elements()
             svg.draw(to_expolygons(layerm->fill_surfaces.filter_by_type(stInternal)), "orange", 0.5); // stInternal
 #endif
             int number_of_walls    = layerm->m_region->config().wall_loops.value;
-            float offset_distance  = base_width * std::max(number_of_walls - 1, 0);
+            float offset_distance  = base_width * number_of_walls;
 
             Polygons local_mask;
             for (Surface &surface : layerm->fill_surfaces.surfaces) {
@@ -5541,7 +5542,7 @@ void PrintObject::discover_extra_elements()
             if (!top_mask.empty()) {
                 if (is_top_sparse) {
                     new_surfaces.append(intersection_ex(local_ex_mask, crop_mask, ApplySafetyOffset::Yes), stSubTop);
-                    new_surfaces.append(intersection_ex(diff_ex(walls_solid, local_ex_mask, ApplySafetyOffset::Yes), crop_mask, ApplySafetyOffset::Yes), stInternalSolid);
+                    new_surfaces.append(intersection_ex(diff_ex(walls_solid, offset(local_ex_mask, -base_width), ApplySafetyOffset::Yes), crop_mask, ApplySafetyOffset::Yes), stInternalSolid);
                 } else
                     new_surfaces.append(intersection_ex(walls_solid, crop_mask, ApplySafetyOffset::Yes), stSubTop);
             }
@@ -5562,6 +5563,7 @@ void PrintObject::discover_extra_elements()
             // Below the perimeters, there are additional solid layers with a height equal to the width of all internal walls.
             // This is an additional strengthening against to preventing the top element from being pressed into the sparse infill at vertical load.
             int penetration = top_shell_layers + std::max((int)(offset_distance / scale_(config().layer_height.value)) - top_shell_layers, 1);
+            local_ex_mask   = std::move(diff_ex(walls_solid, offset_ex(local_ex_mask, -base_width), ApplySafetyOffset::Yes)); // redefine to walls_solid for lower part of the slab
             for (size_t j = 1; j <= penetration; ++j) {
                 if (j > idx_layer || idx_layer - j <= bottom_shell_layers)
                     break;
@@ -5569,7 +5571,7 @@ void PrintObject::discover_extra_elements()
                 for (LayerRegion* lowerm : lower->m_regions) {
                     Surfaces new_lower_surfaces;
                     ExPolygons crop_mask_lower = lowerm->fill_no_overlap_expolygons;
-                    ExPolygons slab = offset_ex((j < top_shell_layers) ? walls_solid : diff_ex(walls_solid, local_mask, ApplySafetyOffset::Yes), base_width / 4 * j);
+                    ExPolygons slab            = offset_ex((j < top_shell_layers) ? walls_solid : local_ex_mask, base_width / 4 * j);
                     surfaces_append(new_lower_surfaces, intersection_ex(slab, crop_mask_lower, ApplySafetyOffset::Yes), stInternalSolid);
                     cache_record.push_back(SurfacesCacheRecord(lowerm, new_lower_surfaces));
                 }
