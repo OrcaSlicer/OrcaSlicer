@@ -1,5 +1,6 @@
 // The end bands of the reduced toolpath set, decided by libvgcode's layer table from the roles
 // each layer was printed with.
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
@@ -299,8 +300,10 @@ TEST_CASE("The places for a code inside a layer lie before its extrusions and af
     move_to(150.0f, 0.0f, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 2);
 
     Transform3d to_plate = Transform3d(Eigen::Translation3d(-100.0, 0.0, 0.0));
-    SECTION("shown as they print") {}
-    SECTION("shown upright, as a belt print is") {
+    // A belt print can be shown upright.
+    const bool upright = GENERATE(false, true);
+    CAPTURE(upright);
+    if (upright) {
         const Transform3d view = Transform3d(Eigen::AngleAxisd(0.25 * PI, Vec3d::UnitX()));
         for (PathVertex& v : vertices) {
             const Vec3d shown = view * Vec3d(v.position[0], v.position[1], v.position[2]);

@@ -4,6 +4,8 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <Eigen/Geometry>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -315,11 +317,19 @@ TEST_CASE("A code inside a layer of a belt print runs at its place in the slicer
     Print print;
     Model model;
     init_print({ cube(20) }, print, model, config);
+    // The first plate, and one in the second row.
+    const Vec3d plate_origin = GENERATE(Vec3d(0., 0., 0.), Vec3d(240., -240., 0.));
+    CAPTURE(plate_origin.y());
+    for (ModelInstance *instance : model.objects.front()->instances)
+        instance->set_offset(instance->get_offset() + plate_origin);
+    print.set_plate_origin(plate_origin);
+    print.apply(model, config);
 
     // The extrusions of a layer as the preview measures them, and how many of them come before the code.
     struct Steps { std::vector<std::pair<Vec2d, Vec2d>> lines; size_t before_code { size_t(-1) }; double upright_length { 0. }; double z { 0. }; };
     const auto steps_of = [&](const GCodeProcessorResult &result, unsigned int layer) {
-        const Transform3d to_upright = BeltTransformPipeline::build_gcode_back_transform(print.config()) * Eigen::Translation3d(0., 0., - double(result.belt_z_origin));
+        const Transform3d to_upright = BeltTransformPipeline::build_gcode_back_transform(print.config()) *
+            Eigen::Translation3d(- plate_origin - Vec3d(0., 0., result.belt_z_origin));
         const Transform3d to_slicer  = BeltTransformPipeline::build_forward_transform(print.config()) * to_upright;
         Steps steps;
         steps.z = result.layer_zs[layer];
