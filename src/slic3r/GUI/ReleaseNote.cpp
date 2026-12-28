@@ -1,4 +1,5 @@
 #include "ReleaseNote.hpp"
+#include <boost/format.hpp>
 #include "I18N.hpp"
 #include "format.hpp"
 #include "libslic3r_version.h"

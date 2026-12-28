@@ -1711,6 +1711,40 @@ int TriangleSelector::num_facets(EnforcerBlockerType state) const
     return cnt;
 }
 
+// Snapmaker port: collect indices of the original (level-0) triangles whose subtree contains at
+// least one leaf triangle in the given state.
+std::vector<int> TriangleSelector::get_facets_indices_by_state(EnforcerBlockerType state) const
+{
+    std::vector<int> out;
+    for (int i = 0; i < m_orig_size_indices; ++i) {
+        // Walk the whole subtree of the original triangle; any leaf in the wanted
+        // state marks the original triangle as selected.
+        bool              has_state = false;
+        std::vector<int>  stack{i};
+        while (! stack.empty()) {
+            const Triangle& tr = m_triangles[stack.back()];
+            stack.pop_back();
+            if (tr.is_split()) {
+                for (int j = 0; j <= tr.number_of_split_sides(); ++j)
+                    stack.push_back(tr.children[j]);
+            } else if (tr.get_state() == state) {
+                has_state = true;
+                break;
+            }
+        }
+        if (has_state)
+            out.push_back(i);
+    }
+    return out;
+}
+
+// Snapmaker port stubs: precision factor storage and brute-force seed-fill state application.
+void TriangleSelector::set_precision_factor(float factor)
+{
+    m_precision_factor = factor > 0.f ? factor : 1.f;
+}
+
+
 indexed_triangle_set TriangleSelector::get_facets(EnforcerBlockerType state) const
 {
     indexed_triangle_set out;
@@ -1732,6 +1766,7 @@ indexed_triangle_set TriangleSelector::get_facets(EnforcerBlockerType state) con
     return out;
 }
 
+// BBS
 // BBS
 void TriangleSelector::get_facets(std::vector<indexed_triangle_set>& facets_per_type) const
 {
@@ -2300,6 +2335,9 @@ void TriangleSelector::seed_fill_apply_on_triangles(EnforcerBlockerType new_stat
     for (Triangle &triangle : m_triangles)
         if (!triangle.is_split() && triangle.is_selected_by_seed_fill())
             triangle.set_state(new_state);
+
+    // Snapmaker port: bump the stroke-state revision so GUI stroke-finalization logic sees a change.
+    ++m_stateRevision;
 
     for (Triangle &triangle : m_triangles)
         if (triangle.is_split() && triangle.valid()) {

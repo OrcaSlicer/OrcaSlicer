@@ -1,5 +1,6 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include <boost/format.hpp>
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/MachineTopology.hpp"
@@ -6572,7 +6573,7 @@ void TabPrinter::build_unregular_pages(bool from_initial_build/* = false*/)
 {
     size_t		n_before_extruders = 2;			//	Count of pages before Extruder pages
     auto        flavor = m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value;
-    bool		is_marlin_flavor = (flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfKlipper || flavor == gcfRepRapFirmware || flavor == gcfRepetier);
+    bool		is_marlin_flavor = (flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || is_klipper_gcode_flavor(flavor) || flavor == gcfRepRapFirmware || flavor == gcfRepetier);
 
     /* ! Freeze/Thaw in this function is needed to avoid call OnPaint() for erased pages
      * and be cause of application crash, when try to change Preset in moment,
@@ -7193,6 +7194,7 @@ std::vector<InputShaperType> input_shaper_types_for_flavor(GCodeFlavor flavor)
 {
     switch (flavor) {
     case GCodeFlavor::gcfKlipper:
+    case GCodeFlavor::gcfFibreSeek:
         return {
             InputShaperType::Default,
             InputShaperType::ZV,
@@ -7316,6 +7318,16 @@ void TabPrinter::toggle_options()
     //if (m_active_page->title() == "Custom G-code") {
     //    toggle_option("change_filament_gcode", have_multiple_extruders);
     //}
+    // FibreSeek fiber-injection knobs live on their own category page. Hide them
+    // unless the edited config actually speaks the FibreSeek dialect, mirroring
+    // the BBL gating below.
+    if (m_active_page->title() == L("FibreSeek Fiber Injection")) {
+        bool is_fibreseek_flavor =
+            m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value == GCodeFlavor::gcfFibreSeek;
+        for (auto el : {"fibreseek_fiber_tool", "fibreseek_fiber_per_mm", "fibreseek_matrix_ratio"})
+            toggle_line(el, is_fibreseek_flavor, -1, _L("This setting requires a FibreSeek printer."));
+    }
+
     if (m_active_page->title() == L("Basic information")) {
         const auto &printer_cfg = m_preset_bundle->printers.get_edited_preset().config;
 
@@ -7616,7 +7628,7 @@ void TabPrinter::toggle_options()
         const bool gcf_is_marlin_legacy = gcf == GCodeFlavor::gcfMarlinLegacy;
         const bool gcf_is_marlin_firmware = gcf == GCodeFlavor::gcfMarlinFirmware;
         const wxString marlin_firmware_reason = _L("This setting requires the Marlin firmware G-code flavor.");
-        const bool gcf_is_klipper = gcf == GCodeFlavor::gcfKlipper;
+        const bool gcf_is_klipper = is_klipper_gcode_flavor(gcf);
         const bool gcf_is_reprap_firmware = gcf == GCodeFlavor::gcfRepRapFirmware;
 
         const wxString travel_acceleration_reason = _L("Travel acceleration limits are unavailable for the Marlin legacy and Klipper G-code flavors.");

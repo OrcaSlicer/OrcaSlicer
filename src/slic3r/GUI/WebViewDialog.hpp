@@ -109,6 +109,8 @@ public:
     void SendLoginInfo();
     void ShowNetpluginTip();
     void SendCloudProvidersInfo();
+    // Integration branch: answer homepage get_snapmaker_space_url with the gateway's flutter home URL.
+    void SendSnapmakerSpaceUrl(const wxString& url);
 
     void get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback);
     int  get_model_mall_detail_url(std::string *url, std::string id);

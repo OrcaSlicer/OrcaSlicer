@@ -73,6 +73,8 @@ static constexpr size_t MAXIMUM_EXTRUDER_NUMBER = 64;
 // EnforcerBlockerType::ExtruderMax, but that cap now covers 32 paintable filaments, so the AMS
 // limit is pinned here to keep sync behaving as it does for projects without mixed-color filaments.
 static constexpr size_t MAXIMUM_AMS_SYNC_FILAMENT_NUMBER = 16;
+// Snapmaker integration: mixed-filament recipe slots (fork constant).
+static constexpr size_t MAXIMUM_MIXED_FILAMENT_NUMBER    = 256;
 
 // Orca: maximum line width is 5 times the nozzle diameter
 static constexpr float MAX_LINE_WIDTH_MULTIPLIER = 5;

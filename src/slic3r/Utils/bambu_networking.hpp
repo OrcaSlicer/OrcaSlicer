@@ -564,4 +564,6 @@ enum class MessageFlag : int
 
 }
 
+namespace BBL = Slic3r;
+
 #endif

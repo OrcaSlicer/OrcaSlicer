@@ -1230,6 +1230,9 @@ public:
     void toggle_section_view();
     void align_section_view_to_camera();
     void share_section_view(const GLCanvas3D& owner) { m_section_view = owner.m_section_view; }
+    // Snapmaker port: gizmo hit tests use this so measure raycasts respect hidden/clipped geometry.
+    // Defined in GLCanvas3D.cpp (gizmo-aware, inverted into SceneRaycaster convention).
+    ClippingPlane get_raycaster_clipping_plane() const;
 
     void toggle_world_axes_visibility(bool force_show = false);
     bool are_world_axes_shown() const { return m_show_world_axes; }
@@ -1853,7 +1856,6 @@ private:
     // In the volume shaders' convention: the open gizmo's own plane, else the section view's.
     ClippingPlane _get_volumes_clipping_plane() const;
     // Orca: These helpers keep clipping, orbit pivots, and perspective-pan depth selection consistent.
-    ClippingPlane get_raycaster_clipping_plane() const;
     bool is_bed_visible() const;
     std::optional<Vec3d> get_camera_orbit_target(ECameraNavigationType navigation_type) const;
     Vec3d get_camera_pan_anchor(Camera& camera, ECameraNavigationType navigation_type,

@@ -18,6 +18,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Color.hpp"
 #include <memory>
+#include <optional>
 #include <vector>
 #include <set>
 #include <string>
@@ -38,6 +39,7 @@ enum class PainterGizmoType {
     SEAM,
     MM_SEGMENTATION,
     FUZZY_SKIN,
+    LOCAL_SUBDIVISION,
     TEXTURE_DISPLACEMENT,
     PAINTED_MODIFIER
 };
@@ -47,6 +49,10 @@ public:
     explicit TriangleSelectorGUI(const TriangleMesh& mesh, float edge_limit = 0.6f)
         : TriangleSelector(mesh, edge_limit) {}
     virtual ~TriangleSelectorGUI() = default;
+
+    // Snapmaker port: paint-state colors used when rebuilding selectors after model data changes.
+    static ColorRGBA enforcers_color;
+    static ColorRGBA blockers_color;
 
     virtual void render(ImGuiWrapper* imgui, const Transform3d& matrix);
     // The seed-fill contour alone, as render() last built it - for a gizmo that draws over the selector
@@ -242,11 +248,34 @@ protected:
     // model part at a time - the texture-displacement gizmo previews every painted part of a multibody
     // object - and drawing those parts' selectors over it would bury the preview under a flat surface.
     void render_triangles(const Selection& selection, const std::vector<const ModelVolume*>& skip) const;
+    // Whether the triangle selector of this model part is drawn by render_triangles. A derived gizmo
+    // that replaces some volumes' draw with its own preview mesh overrides this to skip exactly those
+    // volumes; conditions must mirror the replacement draw or volumes vanish / get drawn twice.
+    virtual bool render_selector_for_volume(const ModelVolume* mv) const { return true; }
+    // Whether this model part takes part in the paint session. The hit test skips parts for which
+    // this returns false so a stroke can never land on hidden geometry.
+    virtual bool volume_is_paint_target(const ModelVolume* mv) const { return true; }
+    // Clears pointer previews and deferred cleanup state across all triangle selectors. Derived
+    // gizmos intercepting button-up call this before taking their own snapshot path.
+    void DiscardPaintingPreviewsAndFlush();
+    // Snapmaker port: end the active painting stroke without taking a snapshot; derived gizmos call
+    // this before replacing model data so stale stroke state is not written back.
+    void ResetPaintingStroke();
+    // Snapmaker port: finalize an in-progress stroke as a snapshot when one is committed, otherwise
+    // fall back to ResetPaintingStroke. Called on tool switches and gesture cancellations.
+    void FinishPaintingInteraction();
+    void FinalizePaintingStroke(const wxString& actionName);
+    // Snapmaker port: detach GL resources held by patch selectors before the selector list is cleared.
+    // Simplified stub: main lacks TriangleSelectorPatch::DetachGlResources and the OpenGL manager's
+    // buffer-delete queue, so resource reclamation is deferred until those land upstream.
+    void DetachTriangleSelectorGlResources();
     void render_cursor();
     void render_cursor_circle();
     void render_cursor_sphere(const Transform3d& trafo) const;
     // BBS
     void render_cursor_height_range(const Transform3d& trafo) const;
+    void render_cursor_rectangle();
+    void render_cursor_polygon();
     //BBS: add logic to distinguish the first_time_update and later_update
     virtual void update_model_object() = 0;
     virtual void update_from_model_object(bool first_update) = 0;
@@ -269,6 +298,9 @@ protected:
     static constexpr float CursorRadiusMin  = 0.4f; // cannot be zero
     static constexpr float CursorRadiusMax  = 8.f;
     static constexpr float CursorRadiusStep = 0.2f;
+    float                  m_precision_factor = 1.f;
+    static constexpr float PrecisionFactorMin = 1.f;
+    static constexpr float PrecisionFactorMax = 8.f;
     static constexpr float CursorHeightMin = 0.1f; // cannot be zero
     static constexpr float CursorHeightMax = 8.f;
     static constexpr float CursorHeightStep = 0.2f;
@@ -284,6 +316,8 @@ protected:
         SMART_FILL,
         // BBS
         GAP_FILL,
+        RECTANGLE,
+        POLYGON,
     };
 
     struct ProjectedMousePosition
@@ -325,6 +359,10 @@ protected:
     GLModel m_circle;
     Vec2d m_old_center{ Vec2d::Zero() };
     float m_old_cursor_radius{ 0.0f };
+    GLModel                m_rect_overlay;
+    Vec2d                  m_old_rect_start_corner = Vec2d::Zero();
+    Vec2d                  m_old_rect_end_corner   = Vec2d::Zero();
+    GLModel                m_polygon_overlay;
     static constexpr float SmartFillAngleMin  = 0.0f;
     static constexpr float SmartFillAngleMax  = 90.f;
     static constexpr float SmartFillAngleStep = 1.f;
@@ -368,6 +406,9 @@ private:
 
     std::vector<ProjectedHeightRange> get_projected_height_range(const Vec2d& mouse_position, double resolution, const std::vector<const ModelVolume*>& part_volumes, const std::vector<Transform3d>& trafo_matrices) const;
 
+    void apply_rectangle_mask(EnforcerBlockerType new_state);
+    void apply_polygon_mask(EnforcerBlockerType new_state);
+
     bool is_mesh_point_clipped(const Vec3d& point, const Transform3d& trafo) const;
     // World transforms of the model parts, in mo->volumes order.
     std::vector<Transform3d> mesh_trafo_matrices() const;
@@ -379,9 +420,28 @@ private:
 
     bool m_internal_stack_active = false;
     bool m_schedule_update = false;
-    Vec2d m_last_mouse_click = Vec2d::Zero();
 
+protected:
+    // Stroke state, reset when the mouse button is released. Protected so derived gizmos can end
+    // strokes the same way as the base class (Snapmaker LocalSubdivision intercepts button-up).
+    Vec2d m_last_mouse_click = Vec2d::Zero();
     Button m_button_down = Button::None;
+    // Whether the current stroke changed any selector state; the stroke ends in a snapshot only when it did.
+    bool m_strokeHasCommittedState = false;
+    // Hit Z of the previous height-range event in the current stroke; empty when the sweep restarts.
+    std::optional<float> _heightRangeLastBottomZ;
+    // Reentrancy guard, set while stroke-finalizing cleanup runs.
+    bool m_finishingPaintingInteraction = false;
+    // Snapmaker port: rectangle and polygon mask tool drag state.
+    Vec2d m_rect_start_corner = Vec2d::Zero();
+    Vec2d m_rect_end_corner   = Vec2d::Zero();
+    bool  m_rect_dragging     = false;
+
+    std::vector<Vec2d>     m_polygon_points;
+    int                    m_polygon_dragged_vertex = -1;
+    static constexpr float PolygonCloseRadiusPx     = 8.f;
+
+private:
     EState m_old_state = Off; // to be able to see that the gizmo has just been closed (see on_set_state)
 
     // Following cache holds result of a raycast query. The queries are asked

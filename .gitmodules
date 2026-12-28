@@ -1,0 +1,3 @@
+[submodule "src/projectcore/3mf_engine"]
+	path = src/projectcore/3mf_engine
+	url = https://github.com/Snapmaker/3mf-engine.git

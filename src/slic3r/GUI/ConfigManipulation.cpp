@@ -790,7 +790,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     // Orca: use booleans to avoid repeated comparisons with enum values
     const bool gcf_is_marlin_firmware = gcflavor == GCodeFlavor::gcfMarlinFirmware;
-    const bool gcf_is_klipper = gcflavor == GCodeFlavor::gcfKlipper;
+    const bool gcf_is_klipper = is_klipper_gcode_flavor(gcflavor);
 
     // Belt printer: detect early since it affects multiple toggle decisions below.
     // `is_belt_tilted` is the stricter test that mirrors PrintObject::has_belt_brim():

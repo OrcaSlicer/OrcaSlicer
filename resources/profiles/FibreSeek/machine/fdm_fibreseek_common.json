@@ -1,0 +1,139 @@
+{
+	"type": "machine",
+	"name": "fdm_fibreseek_common",
+	"from": "system",
+	"instantiation": "false",
+	"printer_technology": "FFF",
+	"gcode_flavor": "fibreseek",
+	"use_relative_e_distances": "1",
+	"nozzle_diameter": [
+		"0.7",
+		"0.4"
+	],
+	"extruder_colour": [
+		"#FFAA00",
+		"#00AAFF"
+	],
+	"extruder_offset": [
+		"0x0",
+		"0x0"
+	],
+	"printable_area": [
+		"-45x-4.2",
+		"325x-4.2",
+		"325x339",
+		"-45x339"
+	],
+	"printable_height": "250",
+	"max_layer_height": [
+		"0.3",
+		"0.3"
+	],
+	"min_layer_height": [
+		"0.08",
+		"0.08"
+	],
+	"machine_max_acceleration_e": [
+		"5000",
+		"5000"
+	],
+	"machine_max_acceleration_extruding": [
+		"10000",
+		"10000"
+	],
+	"machine_max_acceleration_retracting": [
+		"1000",
+		"1000"
+	],
+	"machine_max_acceleration_travel": [
+		"10000",
+		"10000"
+	],
+	"machine_max_acceleration_x": [
+		"10000"
+	],
+	"machine_max_acceleration_y": [
+		"10000"
+	],
+	"machine_max_acceleration_z": [
+		"500"
+	],
+	"machine_max_speed_e": [
+		"60",
+		"60"
+	],
+	"machine_max_speed_x": [
+		"500"
+	],
+	"machine_max_speed_y": [
+		"500"
+	],
+	"machine_max_speed_z": [
+		"10"
+	],
+	"machine_max_jerk_e": [
+		"5",
+		"5"
+	],
+	"machine_max_jerk_x": [
+		"8"
+	],
+	"machine_max_jerk_y": [
+		"8"
+	],
+	"machine_max_jerk_z": [
+		"0.4"
+	],
+	"retraction_length": [
+		"0.8",
+		"0.8"
+	],
+	"retraction_speed": [
+		"40",
+		"40"
+	],
+	"z_hop": [
+		"0.4",
+		"0.4"
+	],
+	"retract_when_changing_layer": [
+		"1",
+		"1"
+	],
+	"retract_before_wipe": [
+		"0%",
+		"0%"
+	],
+	"wipe": [
+		"0",
+		"0"
+	],
+	"retract_length_toolchange": [
+		"0",
+		"0"
+	],
+	"retract_restart_extra": [
+		"0",
+		"0"
+	],
+	"retract_restart_extra_toolchange": [
+		"0",
+		"0"
+	],
+	"single_extruder_multi_material": "0",
+	"fibreseek_fiber_tool": "0",
+	"fibreseek_fiber_per_mm": "1.0",
+	"fibreseek_matrix_ratio": "0.034",
+	"fibreseek_tail_length": "54.8",
+	"fibreseek_restart_feed": "55",
+	"fibreseek_retract_length": "1",
+	"fibreseek_toolchange_retract_length": "4",
+	"fibreseek_matrix_prime": "4",
+	"fibreseek_part_fan_port": "1",
+	"default_bed_type": "High Temp Plate",
+	"layer_change_gcode": ";AFTER_LAYER_CHANGE\n;[layer_z]",
+	"before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;[layer_z]",
+	"machine_pause_gcode": "M601",
+	"machine_start_gcode": "; FibreSeek 3 start\nM104 S[nozzle_temperature_initial_layer] T[initial_extruder]\nM140 S[bed_temperature_initial_layer_single]\nG28\nM190 S[bed_temperature_initial_layer_single]\nM109 S[nozzle_temperature_initial_layer] T[initial_extruder]\nG90\nM83\nG92 E0\n",
+	"machine_end_gcode": "; FibreSeek 3 end\nM400\nG1 Z10 F600\nM104 S0 T0\nM104 S0 T1\nM140 S0\nM106 P1 S0\nM84\n"
+}

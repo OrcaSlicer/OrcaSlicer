@@ -135,7 +135,13 @@ protected:
 
     static const constexpr float      CursorRadiusMin = 0.1f; // cannot be zero
 
+    // Snapmaker port: rect/polygon mask gesture state and tool selection helpers.
+    bool m_rectangle_mask_active = false;
+    bool m_polygon_mask_active   = false;
+
 private:
+    void select_paint_tool(wchar_t tool);
+    void cancel_mask_gesture();
     bool on_init() override;
 
     // BBS. remove const.

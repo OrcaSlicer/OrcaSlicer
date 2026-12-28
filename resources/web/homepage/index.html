@@ -97,11 +97,25 @@
 			<div>Wiki</div>
 			<div class="ShortcutIcon icon16"></div>
 		</div>
+		<!-- Integration branch additions: vendor model libraries. Visibility is driven by
+		     cloud_providers_info from the app; hidden until then. -->
+		<div id="SnapmakerSpaceBtn" menu="snapmaker_space" class="BtnItem" style="display:none" onClick="OpenSnapmakerSpace()">
+			<div>Snapmaker Space</div>
+			<div class="NavArrow icon16"></div>
+		</div>
 	</div>
 </div>
 
 <div id="RightBoard">
 <div id="ContentBoard" class="thin-scroll" board="recent">
+	<!-- Integration branch: inline Snapmaker Space embed, shown when the nav row is clicked
+	     and native returns a gateway URL. Back button restores the normal content boards. -->
+	<div id="SnapmakerEmbed" board="snapmaker_space" style="display:none">
+		<div id="SnapmakerEmbedBar" style="height:38px;display:flex;align-items:center;padding:0 12px;border-bottom:1px solid rgba(255,255,255,.08)">
+			<span id="SnapmakerBackBtn" onClick="CloseSnapmakerEmbed()" style="cursor:pointer;font-size:14px;color:#89b4fa">← Back to Home</span>
+		</div>
+		<iframe id="SnapmakerSpaceFrame" src="" frameborder="0" style="width:100%;height:calc(100% - 38px);border:0;background:#fff"></iframe>
+	</div>
     <div style="height: 14px;"></div>	
 	<div id="MenuArea">
 <!--		<div class="MenuItem" onClick="OnClickModelDepot()">

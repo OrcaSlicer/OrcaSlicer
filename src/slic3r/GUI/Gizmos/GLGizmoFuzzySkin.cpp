@@ -1,4 +1,5 @@
 #include "GLGizmoFuzzySkin.hpp"
+#include <boost/nowide/convert.hpp>
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"

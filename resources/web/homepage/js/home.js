@@ -135,10 +135,27 @@ function HandleStudio( pVal )
       $("#BambuCloudSection").hide();
     }
 
+    if (providers.indexOf("snapmaker") >= 0) {
+      $("#SnapmakerSpaceBtn").show();
+    } else {
+      $("#SnapmakerSpaceBtn").hide();
+    }
+
     if (providers.indexOf("orca") >= 0) {
       $("#LeftBoard").show();
     } else {
       $("#LeftBoard").hide();
+    }
+
+  } else if (strCmd == "snapmaker_space_url") {
+    var url = (pVal["data"] && pVal["data"]["url"]) || "";
+    if (url !== "") {
+      // Inline embed: load the gateway's flutter home page into the content board.
+      $("#SnapmakerSpaceFrame").attr("src", url);
+      GotoMenu("snapmaker_space");
+    } else {
+      // Gateway not up: fall back to the pop-out browser window.
+      SendSimpleCommand("homepage_snapmaker_space");
     }
   } else if (strCmd == "network_plugin_installtip") {
     // Bambu Cloud is unreachable without the network plugin, so its row only carries the tip.
@@ -436,6 +453,17 @@ function SendSimpleCommand(command) {
 }
 
 function SendMsg_GetOrcaLoginInfo() { SendSimpleCommand("get_orca_login_info"); }
+
+// Integration branch: vendor model library entries in the nav column.
+// Snapmaker Space opens as a titled browser window (ModelMallDialog); the inline
+// iframe attempt failed because WebKitGTK will not render an http:// gateway frame
+// inside a file:// homepage shell.
+function OpenSnapmakerSpace() { SendSimpleCommand("homepage_snapmaker_space"); }
+
+function CloseSnapmakerEmbed() {
+  $("#SnapmakerSpaceFrame").attr("src", "");
+  GotoMenu("recent");
+}
 
 
 function SendMsg_GetRecentFile()

@@ -1,4 +1,5 @@
 #include "UnsavedChangesDialog.hpp"
+#include <boost/format.hpp>
 
 #include <climits>
 #include <cmath>

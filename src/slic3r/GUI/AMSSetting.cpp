@@ -1,4 +1,5 @@
 #include "AMSSetting.hpp"
+#include <boost/format.hpp>
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 

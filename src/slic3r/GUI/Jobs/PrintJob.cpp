@@ -1,4 +1,5 @@
 #include "PrintJob.hpp"
+#include <boost/format.hpp>
 #include "libslic3r/LifecycleEvents.hpp"
 #include "libslic3r/Model.hpp"
 #include "slic3r/GUI/Plater.hpp"

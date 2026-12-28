@@ -1,5 +1,20 @@
 #include "ModelMall.hpp"
 #include "GUI_App.hpp"
+#include "slic3r/GUI/GUI.hpp"
+#include "slic3r/Utils/CloudProvider.hpp"
+#include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/DownloaderFileGet.hpp"
+#include <wx/chartype.h>
+#include <boost/log/trivial.hpp>
+
+#ifdef __linux__
+#include <wx/webview.h>
+#include <webkit2/webkit2.h>
+#endif
+#include <wx/filedlg.h>
+#include <boost/filesystem/path.hpp>
+#include <boost/regex.hpp>
+#include <string>
 
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/intl.h>
@@ -29,8 +44,13 @@ namespace Slic3r::GUI { class Plater; }
 
 namespace Slic3r {
 namespace GUI {
-    ModelMallDialog::ModelMallDialog(Plater* plater /*= nullptr*/)
-        :DPIFrame(nullptr, wxID_ANY, _L("3D Models"), wxDefaultPosition, wxDefaultSize, wxCLOSE_BOX|wxDEFAULT_DIALOG_STYLE|wxMAXIMIZE_BOX|wxMINIMIZE_BOX|wxRESIZE_BORDER)
+    ModelMallDialog::ModelMallDialog(Plater* plater /*= nullptr*/, const std::string& provider)
+        : DPIFrame(nullptr, wxID_ANY,
+                   provider == Slic3r::SNAPMAKER_CLOUD_PROVIDER ? _L("Snapmaker Space")
+                       : provider == Slic3r::BBL_CLOUD_PROVIDER ? _L("MakerWorld")
+                                                                : _L("3D Models"),
+                   wxDefaultPosition, wxDefaultSize, wxCLOSE_BOX|wxDEFAULT_DIALOG_STYLE|wxMAXIMIZE_BOX|wxMINIMIZE_BOX|wxRESIZE_BORDER)
+        , m_provider(provider)
     {
         SetSize(MODEL_MALL_PAGE_SIZE);
         SetMinSize(wxSize(MODEL_MALL_PAGE_SIZE.x / 4, MODEL_MALL_PAGE_SIZE.y / 4));
@@ -127,6 +147,12 @@ namespace GUI {
         Bind(wxEVT_CLOSE_WINDOW, [this](auto& e) {
             this->Hide();
         });
+
+        // Provider-aware initial page.
+        if (m_provider == Slic3r::SNAPMAKER_CLOUD_PROVIDER) {
+            wxString url = wxGetApp().gateway_web_url("home_page");
+            go_to_url(url.empty() ? wxString(_T("https://space.snapmaker.com/")) : url);
+        }
     }
 
 
@@ -140,12 +166,39 @@ namespace GUI {
             wxString strInput = evt.GetString();
             json     j = json::parse(strInput.utf8_string());
 
-            wxString strCmd = j["command"];
+            const std::string strCmd = into_u8(j["command"]);
 
-            if(strCmd == "request_close_publish_window") {
+            if (strCmd == "request_close_publish_window") {
                 this->Hide();
+                return;
             }
 
+            // Integration branch: flutter pages speak a sw_* bridge protocol. The full handler
+            // lives in SSWCP (not yet registered; it needs fork-era GUI_App/MainFrame/PrintHost
+            // members that main lacks). These targeted branches cover what matters today;
+            // everything else is logged as unhandled until the SSWCP cluster lands.
+            if (strCmd == "sw_OpenProject") {
+                wxFileDialog dlg(this, _L("Open Project"), wxEmptyString, wxEmptyString,
+                                _L("3MF files (*.3mf)|*.3mf|All files (*.*)|*.*"),
+                                wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+                if (dlg.ShowModal() == wxID_OK) {
+                    wxGetApp().request_open_project(into_u8(dlg.GetPath()));
+                }
+                return;
+            }
+            if (strCmd == "sw_Exit") {
+                this->Hide();
+                return;
+            }
+            if (strCmd == "sw_OpenBrowser") {
+                const std::string url = j.value("url", std::string());
+                if (!url.empty()) {
+                    wxGetApp().CallAfter([url] { desktop_open_any_folder(url); });
+                }
+                return;
+            }
+
+            BOOST_LOG_TRIVIAL(debug) << "[mall] unhandled sw command: " << strCmd;
         }
         catch (std::exception&) {
             // wxMessageBox(e.what(), "json Exception", MB_OK);

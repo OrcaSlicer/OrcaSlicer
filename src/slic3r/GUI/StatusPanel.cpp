@@ -1,4 +1,5 @@
 #include "StatusPanel.hpp"
+#include <boost/format.hpp>
 #include "I18N.hpp"
 #include "IPrinterAgent.hpp"
 #include "Widgets/Label.hpp"

@@ -1,4 +1,5 @@
 #include "WebViewDialog.hpp"
+#include <boost/format.hpp>
 
 #include "CloudProvider.hpp"
 #include "I18N.hpp"
@@ -884,6 +885,16 @@ void WebViewPanel::ShowNetpluginTip()
     wxString strJS = wxString::Format("window.postMessage(%s)", m_Res.dump(-1, ' ', false, json::error_handler_t::ignore));
 
     RunScript(strJS);
+}
+
+void WebViewPanel::SendSnapmakerSpaceUrl(const wxString& url)
+{
+    json j;
+    j["command"] = "snapmaker_space_url";
+    json data;
+    data["url"] = into_u8(url);
+    j["data"]   = data;
+    RunScript(wxString::Format("window.postMessage(%s)", j.dump()));
 }
 
 void WebViewPanel::SendCloudProvidersInfo()

@@ -1213,6 +1213,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
             if (m_dim_previous_layers_brightness_input)
                 m_dim_previous_layers_brightness_input->Enable(app_config->get_bool(param));
         }
+        else if (param == "enable_model_station") {
+            wxGetApp().model_station_notify(checkbox->GetValue());
+        }
         else if (param == "developer_mode") {
             m_developer_mode_def = app_config->get("developer_mode");
         }
@@ -2446,6 +2449,12 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
         auto item_bambu_cloud     = create_item_bambu_cloud(_L("Enable Bambu Cloud"),
             _L("Allow logging into Bambu Cloud alongside Orca Cloud. When enabled, a Bambu login section appears on the homepage."));
         g_sizer->Add(item_bambu_cloud);
+
+        auto item_mall_snapmaker  = create_item_button(_L("Browse Snapmaker Space"),
+            _L("Open Snapmaker's online model library, served by the connection gateway."), "", _L("Open"), []() {
+                wxGetApp().show_model_mall_browser(Slic3r::SNAPMAKER_CLOUD_PROVIDER);
+            });
+        g_sizer->Add(item_mall_snapmaker);
     } else if (p.key == "sync_user_preset") {
         if (app_config->get_stealth_mode()) {
             if (m_bambu_cloud_checkbox)      m_bambu_cloud_checkbox->Enable(false);
@@ -2551,6 +2560,7 @@ wxBoxSizer* PreferencesDialog::create_debug_page()
     auto enable_ssl_for_mqtt = create_item_checkbox(_L("Enable SSL(MQTT)"), _L("Enable SSL(MQTT)"), "enable_ssl_for_mqtt");
     auto enable_ssl_for_ftp = create_item_checkbox(_L("Enable SSL(FTP)"), _L("Enable SSL(MQTT)"), "enable_ssl_for_ftp");
     auto item_internal_developer = create_item_checkbox(_L("Internal developer mode"), _L("Internal developer mode"), "internal_developer_mode");
+    auto item_model_station = create_item_checkbox(_L("Enable Snapmaker Space"), _L("When enabled, online models will be displayed on the Home page."), "enable_model_station");
 
     auto title_host = create_item_title(_L("Host Setting"));
     // ORCA RadioGroup
@@ -2660,6 +2670,7 @@ wxBoxSizer* PreferencesDialog::create_debug_page()
     bSizer->Add(enable_ssl_for_mqtt, 0, wxTOP, FromDIP(3));
     bSizer->Add(enable_ssl_for_ftp, 0, wxTOP, FromDIP(3));
     bSizer->Add(item_internal_developer, 0, wxTOP, FromDIP(3));
+    bSizer->Add(item_model_station, 0, wxTOP, FromDIP(3));
     bSizer->Add(title_host, 0, wxEXPAND | wxTOP, FromDIP(10));
     bSizer->Add(radio_group, 0, wxEXPAND | wxLEFT, FromDIP(DESIGN_LEFT_MARGIN));
     bSizer->Add(debug_button, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(15));

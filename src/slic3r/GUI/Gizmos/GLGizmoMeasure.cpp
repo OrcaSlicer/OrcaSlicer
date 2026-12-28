@@ -681,13 +681,25 @@ void GLGizmoMeasure::on_render()
     double closest_hit_distance = std::numeric_limits<double>::max();
     {
         if (!m_editing_distance) {
+            // Snapmaker port: measure raycasts must respect hidden/clipped geometry so hits do not
+            // land on parts invisible in assemble view or cut away by section view. Main exposes its
+            // own clipping state through the canvas API; no AssembleViewDataPool resurrection needed.
+            const bool is_assemble_view = m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView;
+            const bool is_clipped       = is_assemble_view || m_parent.is_section_view_active();
+            const bool sinking_limit    = !is_clipped;
+            ClippingPlane clip_plane{};
+            const ClippingPlane* clipping_plane = nullptr;
+            if (is_clipped) {
+                clip_plane      = m_parent.get_raycaster_clipping_plane();
+                clipping_plane  = &clip_plane;
+            }
             for (auto item : m_mesh_raycaster_map) {
                 auto   raycaster                    = item.second->get_raycaster();
                 auto   world_tran                   = item.second->get_transform();
                 Vec3f  normal                       = Vec3f::Zero();
                 Vec3f  hit                          = Vec3f::Zero();
                 size_t facet                        = 0;
-                if (raycaster->unproject_on_mesh(mouse_position, world_tran, camera, hit, normal, nullptr, &facet)) {
+                if (raycaster->unproject_on_mesh(mouse_position, world_tran, camera, hit, normal, clipping_plane, &facet, sinking_limit)) {
                     // Is this hit the closest to the camera so far?
                     double hit_squared_distance = (camera.get_position() - world_tran * hit.cast<double>()).norm();
                     if (hit_squared_distance < closest_hit_distance) {

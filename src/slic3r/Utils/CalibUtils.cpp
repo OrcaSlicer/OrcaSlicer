@@ -1,4 +1,5 @@
 #include "CalibUtils.hpp"
+#include <boost/format.hpp>
 #include "../GUI/I18N.hpp"
 #include "../GUI/GUI.hpp"
 #include "../GUI/GUI_App.hpp"

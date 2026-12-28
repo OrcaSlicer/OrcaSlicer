@@ -211,6 +211,32 @@ set(lisbslic3r_sources
     FilamentMixer.cpp
     FilamentMixer.hpp
     FilamentMixerModel.hpp
+    FilamentColorLibrary.cpp
+    FilamentColorLibrary.hpp
+    FullSpectrumKSPairResidual.cpp
+    FullSpectrumKSPairResidual.hpp
+    SupportFilamentRules.cpp
+    SupportFilamentRules.hpp
+    FullSpectrumICCPolynomialEstimator.cpp
+    FullSpectrumICCPolynomialEstimator.hpp
+    MixedFilament/Common.cpp
+    MixedFilament/Definition.cpp
+    MixedFilament/Display.cpp
+    MixedFilament/Gradient.cpp
+    MixedFilament/GradientPreview.cpp
+    MixedFilament/LegacyRow.cpp
+    MixedFilament/Manager.cpp
+    MixedFilament/Pattern.cpp
+    MixedFilament/Preview.cpp
+    MixedFilament/Resolver.cpp
+    MixedFilament/Recommendations.cpp
+    MixedFilament/Serialization.cpp
+    MixedFilament/Slicing.cpp
+    MixedFilament.cpp
+    FilamentHotBedNozzleRules.cpp
+    FilamentHotBedNozzleRules.hpp
+    FilamentRulesManager.cpp
+    FilamentRulesManager.hpp
     ColorDecomposeRecipe.cpp
     ColorDecomposeRecipe.hpp
     TexturePainting.hpp
@@ -283,6 +309,8 @@ set(lisbslic3r_sources
     GCode/ExtrusionProcessor.hpp
     GCode/FanMover.cpp
     GCode/FanMover.hpp
+    GCode/FibreSeekGCode.cpp
+    GCode/FibreSeekGCode.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
@@ -472,6 +500,8 @@ set(lisbslic3r_sources
     QuadricEdgeCollapse.cpp
     QuadricEdgeCollapse.hpp
     Semver.cpp
+    SSWCPProtocol.cpp
+    SSWCPProtocol.hpp
     ShortEdgeCollapse.cpp
     ShortEdgeCollapse.hpp
     ShortestPath.cpp

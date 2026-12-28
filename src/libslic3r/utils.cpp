@@ -1,4 +1,5 @@
 #include "Utils.hpp"
+#include <boost/format.hpp>
 #include "Exception.hpp"
 #include "I18N.hpp"
 

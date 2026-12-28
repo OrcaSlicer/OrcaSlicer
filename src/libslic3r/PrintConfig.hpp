@@ -62,8 +62,16 @@ enum GCodeFlavor : unsigned char {
     gcfMach3, 
     gcfMachinekit,
     gcfSmoothie, 
-    gcfNoExtrusion
+    gcfNoExtrusion,
+    // FibreSeek: Klipper-flavored dialect with U/V extrusion axes and custom fiber macros.
+    gcfFibreSeek
 };
+
+// FiberSeek flavor shares Klipper's command syntax and preprocessing palette.
+inline constexpr bool is_klipper_gcode_flavor(GCodeFlavor flavor)
+{
+    return flavor == gcfKlipper || flavor == gcfFibreSeek;
+}
 
 // How a filament is used across the model.
 enum FilamentUsageType {
@@ -562,6 +570,10 @@ enum BedType {
     btPTE,
     btPCT,
     btSuperTack,
+    // Snapmaker integration: appended AFTER btSuperTack so existing serialized
+    // bed-type integers keep their meaning (the fork inserts GESP mid-enum;
+    // we append to preserve upstream stability).
+    btGESP,
     btCount
 };
 
@@ -677,6 +689,17 @@ enum NozzleVolumeType {
     nvtExtraHighFlow = 6, // Orca: physical variant with no BambuStudio or device counterpart; only profiles name it
     // Integer values are serialized as raw ints in 3mf plate metadata and device MQTT, so they MUST stay stable.
     nvtMaxNozzleVolumeType = nvtExtraHighFlow
+};
+
+// Snapmaker SSWCP compatibility: flow-mode string constants and the legacy
+// filament volume type enum used by the gateway protocol code. Values mirror
+// NozzleVolumeType (standard/high-flow) so the two can be compared safely.
+constexpr const char* FLOW_MODE_STANDARD  = "standard";
+constexpr const char* FLOW_MODE_HIGH_FLOW = "high_flow";
+
+enum FilamentVolumeType {
+    fvtStandard = 0,
+    fvtHighFlow = 1,
 };
 
 enum FilamentMapMode {
@@ -1960,6 +1983,18 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                bbl_bed_temperature_gcode))
     ((ConfigOptionEnum<GCodeFlavor>,   gcode_flavor))
     ((ConfigOptionBool,                gcode_skip_config_block))
+    // FibreSeek 3 fiber-head dialect parameters (printer-level).
+    ((ConfigOptionInt,                  fibreseek_fiber_tool))
+    ((ConfigOptionFloat,                fibreseek_fiber_per_mm))
+    ((ConfigOptionFloat,                fibreseek_matrix_ratio))
+    ((ConfigOptionFloat,                fibreseek_tail_length))
+    ((ConfigOptionFloat,                fibreseek_restart_feed))
+    ((ConfigOptionFloat,                fibreseek_retract_length))
+    ((ConfigOptionFloat,                fibreseek_toolchange_retract_length))
+    ((ConfigOptionFloat,                fibreseek_matrix_prime))
+    ((ConfigOptionInt,                  fibreseek_part_fan_port))
+    ((ConfigOptionFloat,                fibreseek_min_arc_radius))
+    ((ConfigOptionFloat,                fibreseek_max_arc_segment_length))
     ((ConfigOptionFloat,               time_cost)) 
     ((ConfigOptionString,              layer_change_gcode))
     ((ConfigOptionString,              time_lapse_gcode))

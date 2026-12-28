@@ -1,4 +1,5 @@
 #include <array>
+#include <boost/format.hpp>
 #include <cassert>
 #include <cmath>
 #include <boost/algorithm/string/erase.hpp>

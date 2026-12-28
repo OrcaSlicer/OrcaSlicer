@@ -107,18 +107,20 @@ jobs:
           curl -L -o OrcaSlicer_profile_validator https://github.com/OrcaSlicer/OrcaSlicer/releases/download/nightly-builds/OrcaSlicer_profile_validator_Linux_Ubuntu2404_nightly
           chmod +x ./OrcaSlicer_profile_validator
 
+      # The validator below is the nightly build of main, so it cannot load or slice profiles that
+      # use settings a PR adds to the engine: it throws BadOptionValueException on new enum values
+      # and reports their placeholders as undefined. A PR that changes src/ also runs Build all,
+      # whose Slice check runs these sweeps with the validator built from the PR, so they only run
+      # for the other PRs.
       # Validate all system profiles.
       - name: validate system profiles
         id: validate_system
+        if: ${{ steps.engine_changes.outputs.changed != 'true' }}
         continue-on-error: true
         run: |
           set +e
           ./OrcaSlicer_profile_validator -p ${{ github.workspace }}/resources/profiles -l 2 2>&1 | tee ${{ runner.temp }}/validate_system.log
           exit ${PIPESTATUS[0]}
-      # The validator above is the nightly build of main, so it cannot slice profiles that use
-      # settings a PR adds to the engine: it reports their placeholders as undefined. A PR that
-      # changes src/ also runs Build all, whose Slice check runs this same sweep with the
-      # validator built from the PR, so the sweep below only runs for the other PRs.
       # The base is HEAD^1, because the event's base.sha can be older than the main that HEAD
       # merges into, and the diff would then include src/ changes from main.
       - name: Detect engine changes
@@ -154,9 +156,10 @@ jobs:
           ./OrcaSlicer_profile_validator -p ${{ github.workspace }}/resources/profiles -s $grouping -l 2 2>&1 | tee ${{ runner.temp }}/validate_slice.log
           exit ${PIPESTATUS[0]}
       # All vendors' filament_id collisions were fixed, so the duplicate-filament-subtype
-      # check runs tree-wide.
+      # check runs tree-wide. Skipped for engine-change PRs for the same reason as above.
       - name: validate filament subtype check
         id: validate_filament_subtypes
+        if: ${{ steps.engine_changes.outputs.changed != 'true' }}
         continue-on-error: true
         run: |
           set +e

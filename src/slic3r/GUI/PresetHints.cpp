@@ -1,4 +1,5 @@
 #include <cassert>
+#include <boost/format.hpp>
 
 
 #include "PresetHints.hpp"

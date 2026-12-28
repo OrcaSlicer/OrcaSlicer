@@ -1,4 +1,5 @@
 #include <array>
+#include <boost/format.hpp>
 #include <algorithm>
 #include <functional>
 #include <cmath>
