@@ -281,6 +281,10 @@ public:
     // Orca: has_filament_switcher is not a static PrintConfig member here, so it is pushed in from
     // Print via a setter rather than read in the ctor. Device-set only.
     void set_has_filament_switcher(bool v) { m_has_filament_switcher = v; }
+    // Both planners store Z as float. Tool ordering must decide on the same side of the
+    // rounding boundary, or the emitter will consume a layer that neither planner created.
+    static constexpr bool starts_new_layer(float previous_z, float z) { return previous_z + WT_EPSILON < z; }
+
 	// Appends into internal structure m_plan containing info about the future wipe tower
 	// to be used before building begins. The entries must be added ordered in z.
     void plan_toolchange(float z_par, float layer_height_par, unsigned int old_tool, unsigned int new_tool, float wipe_volume_ec = 0.f, float wipe_volume_nc = 0.f, float prime_volume = 0.f);

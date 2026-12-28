@@ -1626,6 +1626,56 @@ static std::string slice_support_on_own_layers(Print &print, const std::string &
     return Slic3r::Test::gcode(print);
 }
 
+static void check_compacted_tower_gcode(const Print &print, const std::string &gcode)
+{
+    // Support layers sit off the 0.001 mm grid the G-code writes Z on.
+    const double                           z_resolution = 0.001;
+    double                                 layer_z      = 0.;
+    bool                                   in_tower     = false;
+    size_t                                 off_layer_extrusions = 0;
+    size_t                                 tower_moves_before_last_part = 0;
+    bool                                   saw_tool = false;
+    std::vector<std::pair<double, double>> tower_extrusions;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";Z:", 0) == 0)
+            layer_z = std::stod(std::string(raw.substr(3)));
+        else if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
+            in_tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (raw.size() > 1 && raw[0] == 'T' && raw[1] >= '0' && raw[1] <= '9')
+            saw_tool = true;
+        else if (line.extruding(self) && (line.has_x() || line.has_y())) {
+            if (in_tower)
+                tower_extrusions.emplace_back(self.z(), layer_z);
+            else {
+                tower_moves_before_last_part = tower_extrusions.size();
+                if (std::abs(self.z() - layer_z) > z_resolution)
+                    ++off_layer_extrusions;
+            }
+        }
+    });
+    CHECK(off_layer_extrusions == 0);
+    CHECK(saw_tool);
+    REQUIRE(tower_moves_before_last_part > 0);
+    const auto &unload = print.wipe_tower_data().final_purge;
+    double last_tower_z = 0.;
+    for (size_t i = 0; i < tower_extrusions.size(); ++i) {
+        const auto [tower_z, tower_layer_z] = tower_extrusions[i];
+        // The final unload can lift above the last part without another layer comment.
+        if (i >= tower_moves_before_last_part && tower_z > tower_layer_z + z_resolution) {
+            REQUIRE(unload);
+            CHECK_THAT(tower_z, Catch::Matchers::WithinAbs(unload->print_z, z_resolution));
+            continue;
+        }
+        INFO("tower extrusion at Z " << tower_z << " on the layer at Z " << tower_layer_z);
+        CHECK(tower_z >= last_tower_z - z_resolution);
+        CHECK(tower_z <= tower_layer_z + z_resolution);
+        last_tower_z = tower_z;
+    }
+    CHECK(last_tower_z > 0.);
+}
+
 // Without sparse layers the tower only stacks its own layers, so it grows in order, never rises above
 // the layer being printed, and the parts print at their Z.
 TEST_CASE("Without sparse layers the tower follows support printed on its own layer heights", "[WipeTower]")
@@ -1644,43 +1694,7 @@ TEST_CASE("Without sparse layers the tower follows support printed on its own la
     });
     CHECK(off_grid > 0);
 
-    // Support layers sit off the 0.001 mm grid the G-code writes Z on.
-    const double                           z_resolution = 0.001;
-    double                                 layer_z      = 0.;
-    bool                                   in_tower     = false;
-    size_t                                 off_layer_extrusions = 0;
-    std::vector<double>                    change_layer_z;
-    std::vector<std::pair<double, double>> tower_extrusions;
-    GCodeReader parser;
-    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
-        const std::string_view raw = line.raw();
-        if (raw.rfind(";Z:", 0) == 0)
-            layer_z = std::stod(std::string(raw.substr(3)));
-        else if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
-            in_tower = raw.find("Prime tower") != std::string_view::npos;
-        else if (raw.size() > 1 && raw[0] == 'T' && raw[1] >= '0' && raw[1] <= '9')
-            change_layer_z.push_back(layer_z);
-        else if (line.extruding(self) && (line.has_x() || line.has_y())) {
-            if (in_tower)
-                tower_extrusions.emplace_back(self.z(), layer_z);
-            else if (std::abs(self.z() - layer_z) > z_resolution)
-                ++off_layer_extrusions;
-        }
-    });
-    CHECK(off_layer_extrusions == 0);
-    REQUIRE_FALSE(change_layer_z.empty());
-    const double last_change_z = *std::max_element(change_layer_z.begin(), change_layer_z.end());
-    double       last_tower_z  = 0.;
-    for (const auto &[tower_z, tower_layer_z] : tower_extrusions) {
-        // The final unload comes later, over the finished part on purpose.
-        if (tower_layer_z > last_change_z + EPSILON)
-            continue;
-        INFO("tower extrusion at Z " << tower_z << " on the layer at Z " << tower_layer_z);
-        CHECK(tower_z >= last_tower_z - z_resolution);
-        CHECK(tower_z <= tower_layer_z + z_resolution);
-        last_tower_z = tower_z;
-    }
-    CHECK(last_tower_z > 0.);
+    check_compacted_tower_gcode(print, gcode);
 }
 
 // The filament changes on support layers land a sliver above or below the object layers next to
@@ -1746,7 +1760,29 @@ TEST_CASE("Without sparse layers a support layer that nearly meets an object lay
     const bool        support_filament = GENERATE(false, true);
     CAPTURE(tower_type, support_filament);
     Print print;
-    REQUIRE_NOTHROW(slice_support_on_own_layers(print, tower_type, support_filament, support_filament ? 16. : 18.));
+    const std::string gcode = slice_support_on_own_layers(print, tower_type, support_filament, support_filament ? 16. : 18.);
+    check_compacted_tower_gcode(print, gcode);
+
+    // Each group consumes exactly one planned tower layer, even when its last
+    // support pass uses the current filament and needs no tool change.
+    const auto &layers = print.wipe_tower_data().tool_ordering.layer_tools();
+    size_t starts = 0, finishes = 0, close_joins = 0;
+    for (const LayerTools &lt : layers) {
+        // The tower ends at the last tool change, even if object layers follow it.
+        if (lt.wipe_tower_partitions == 0)
+            break;
+        if (!lt.has_wipe_tower)
+            continue;
+        if (!lt.joins_wipe_tower_layer_below())
+            ++starts;
+        else if (lt.print_z - lt.wipe_tower_print_z <= 0.001)
+            ++close_joins;
+        if (lt.wipe_tower_layer_ends)
+            ++finishes;
+    }
+    CHECK(close_joins > 0);
+    CHECK(starts == finishes);
+    CHECK(starts == print.wipe_tower_data().tool_changes.size());
 
     const PrintObject &object = *print.objects().front();
     const bool         nearly_meet = std::any_of(object.support_layers().begin(), object.support_layers().end(), [&object](const SupportLayer *support) {
@@ -1799,6 +1835,24 @@ static size_t count_joined_layers(const Print &print)
     for (const LayerTools &lt : print.wipe_tower_data().tool_ordering.layer_tools())
         joined += lt.joins_wipe_tower_layer_below() ? 1 : 0;
     return joined;
+}
+
+// Precise Z distributes the last 0.00098 mm over five layers. At the last pair the gap
+// is still within the tower planner's tolerance, even with no configured minimum.
+TEST_CASE("The tower keeps one layer for nearby Z values with a zero minimum height", "[WipeTower][Regression]")
+{
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({{"min_layer_height", "0"}, {"wipe_tower_no_sparse_layers", "1"}});
+    Print print;
+    slice_precise_z_pair(config, tower_type, 10.00098, print);
+
+    const auto &layers = print.wipe_tower_data().tool_ordering.layer_tools();
+    auto top = std::find_if(layers.begin(), layers.end(), [](const LayerTools &lt) { return std::abs(lt.print_z - 10.00098) < EPSILON; });
+    REQUIRE(top != layers.end());
+    CHECK(top->joins_wipe_tower_layer_below());
+    CHECK_THAT(top->wipe_tower_print_z, Catch::Matchers::WithinAbs(10., EPSILON));
 }
 
 TEST_CASE("A layer less than the minimum layer height above another prints its tool changes on the tower layer below", "[WipeTower]")

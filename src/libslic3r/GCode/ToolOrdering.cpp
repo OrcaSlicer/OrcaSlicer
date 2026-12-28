@@ -1383,10 +1383,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // Calculate the wipe_tower_layer_height values. Precise Z height ends each object at its exact
     // top, so another object's layers can sit above these by less than the printer's minimum layer
     // height. A tower layer that thin cannot be printed, and a purge sized for it runs up to hundreds
-    // of mm long, so it joins the tower layer below. The floor matches the towers' own WT_EPSILON
-    // merge, which would otherwise size the joined tool changes with the sliver's height. The EPSILON
-    // margin keeps layers sliced at exactly the minimum height, whose sums round below it, apart.
-    const double min_tower_layer_height = std::max(calc_min_layer_height(config), 1e-3);
+    // of mm long, so it joins the tower layer below. EPSILON keeps layers sliced at exactly the
+    // printer's minimum height apart when their sums round down.
+    const double min_tower_layer_height = calc_min_layer_height(config);
     // A compacted tower folds a skipped layer into the next one (fold_skipped_wipe_tower_layers()), so a sliver above it need not join it.
     const bool   tower_compacted         = wipe_tower_sparse_layers_skipped(config);
     coordf_t     printed_tower_z_last    = -1.; // the last tower layer after the first that changes tools
@@ -1407,10 +1406,11 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         if (! lt.has_wipe_tower)
             continue;
         // Only a layer that prints joins, so the tower layer is always finished by a printing layer.
-        // The towers merge layers within 1e-3 mm of each other, so a layer that close has to join.
-        const bool folds = tower_compacted && printed_tower_z_last >= 0. && lt.print_z - wipe_tower_print_z_last > 1e-3 + EPSILON &&
-                           lt.print_z - printed_tower_z_last + EPSILON >= min_tower_layer_height;
-        if (tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height && ! folds) {
+        // Folding can recover thickness, but cannot separate Zs that the planners treat as one.
+        const bool same_layer = !WipeTower::starts_new_layer(float(wipe_tower_print_z_last), float(lt.print_z));
+        const bool too_thin = lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height;
+        const bool folds = tower_compacted && printed_tower_z_last >= 0. && lt.print_z - printed_tower_z_last + EPSILON >= min_tower_layer_height;
+        if (tower_layer_end != nullptr && !lt.extruders.empty() && (same_layer || (too_thin && !folds))) {
             lt.wipe_tower_print_z      = tower_layer_end->wipe_tower_print_z;
             lt.wipe_tower_layer_height = tower_layer_end->wipe_tower_layer_height;
             // The finish rides on the last tool change of the joined layers, as it does on its own
