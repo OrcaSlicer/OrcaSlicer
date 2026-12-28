@@ -12508,15 +12508,24 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
 
     Print::ApplyStatus invalidated;
     const auto& preset_bundle = wxGetApp().preset_bundle;
-    // What the printer reports loaded at each rack hotend feeds Auto For Match on a hotend rack and nothing else, so any
-    // other printer or mode gets an empty list and a spool change doesn't invalidate its slice. Set before the extruder
-    // count check, which a rack on one toolhead doesn't pass, and before Print::apply, which compares it.
+    // A partial manual rack map still uses Auto For Match for the unassigned filaments.
+    // Pass the report before Print::apply so a change of spool invalidates the grouping.
     {
         std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> nozzle_loaded;
         const PartPlate *plate = background_process.get_current_plate();
-        if (plate != nullptr && is_single_ext_multi_nozzle(preset_bundle->printers.get_edited_preset().config) &&
-            plate->get_real_filament_map_mode(preset_bundle->project_config) == FilamentMapMode::fmmAutoForMatch)
-            nozzle_loaded = get_nozzle_loaded_filament_info();
+        if (plate && is_single_ext_multi_nozzle(preset_bundle->printers.get_edited_preset().config)) {
+            const auto mode = plate->get_real_filament_map_mode(preset_bundle->project_config);
+            bool match = mode == fmmAutoForMatch;
+            if (mode == fmmNozzleManual && preset_bundle->multi_nozzle_diameter_mode()) {
+                auto slots = plate->get_filament_nozzle_maps();
+                if (slots.empty())
+                    if (const auto *project = preset_bundle->project_config.option<ConfigOptionInts>("filament_nozzle_map"))
+                        slots = project->values;
+                match = slots.size() < preset_bundle->filament_presets.size() || std::find(slots.begin(), slots.end(), -1) != slots.end();
+            }
+            if (match)
+                nozzle_loaded = get_nozzle_loaded_filament_info();
+        }
         background_process.fff_print()->set_nozzle_loaded_filament_info(nozzle_loaded);
     }
     if (preset_bundle->get_printer_extruder_count() > 1) {

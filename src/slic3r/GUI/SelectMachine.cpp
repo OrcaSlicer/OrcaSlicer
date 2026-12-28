@@ -83,6 +83,7 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <wx/dcclient.h>
 #include "libslic3r/Print.hpp"
+#include "libslic3r/AdaptiveLayerMerge.hpp"
 #include <wx/dialog.h>
 #include <utility>
 #include "slic3r/GUI/Monitor.hpp"
@@ -5094,8 +5095,16 @@ bool SelectMachineDialog::CheckErrorSlotHotendWithSlicing(MachineObject* obj_)
                 continue;
 
             const NozzleFlowType flow_type = DevNozzle::ToNozzleFlowType(slicing_nozzle.volume_type);
-            if (nozzle_sys->IsMatchingHotendAt(*addr_id, flow_type, diameter))
-                continue;
+            if (nozzle_sys->IsMatchingHotendAt(*addr_id, flow_type, diameter)) {
+                const Print *print = m_plater->background_process().fff_print();
+                if (!print || rack_slot_matches_layer_height(*print, fila.id + 1, *addr_id))
+                    continue;
+                // TRN %1% is a filament number and %2% is the hotend fed by the selected tray.
+                const wxString msg = format_wxstr(_L("Hotend %2% uses different layer heights from those used to slice filament %1%. Select another tray or slice again."),
+                                                  fila.id + 1, *addr_id + kNozzleDisplayOffset);
+                show_status(PrintDialogStatus::PrintStatusNozzleNoMatchedHotends, {msg});
+                return false;
+            }
 
             const wxString nozzle_str = DevNozzle::GetNozzleFlowTypeStr(flow_type) + wxString::Format(" %.1fmm", diameter);
             const wxString msg = format_wxstr(

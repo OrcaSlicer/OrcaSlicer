@@ -239,23 +239,58 @@ bool has_range_extruder_layer_height(const PrintConfig &config, const PrintRegio
     return overridden;
 }
 
+static double region_slot_height(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament,
+                                 size_t slot, double fallback, double automatic_reference_nozzle)
+{
+    const auto &overrides = region.range_extruder_layer_height;
+    if (slot < overrides.size() && !overrides.is_nil(slot) && overrides.values[slot] != 0.)
+        return overrides.values[slot];
+    const double range_height = region.range_base_layer_height.value;
+    if (range_height > 0. && region.range_height_all_extruders.value)
+        return range_height;
+    return slot_layer_height(slot, config, filament, range_height > 0. ? range_height : fallback,
+                             range_height > 0. ? 0. : automatic_reference_nozzle);
+}
+
+bool rack_slot_matches_layer_height(const Print &print, unsigned int filament, int slot)
+{
+    const PrintConfig &config = print.config();
+    if (config.filament_map_mode != fmmNozzleManual || !config.handle_hotend_as_extruder.value ||
+        filament == 0 || filament > config.filament_nozzle_map.size())
+        return true;
+    const int pin = config.filament_nozzle_map.values[filament - 1];
+    if (pin < 0 || pin == slot)
+        return true;
+    for (const PrintObject *object : print.objects()) {
+        const auto &settings = object->config();
+        const bool support = object->has_support_material() &&
+            (settings.support_filament.value == int(filament) || settings.support_interface_filament.value == int(filament));
+        for (const PrintRegion &region : object->all_regions()) {
+            if (!support) {
+                std::vector<unsigned int> used;
+                region.collect_object_printing_extruders(print, used);
+                if (std::find(used.begin(), used.end(), filament - 1) == used.end())
+                    continue;
+            }
+            const auto height = [&](int position) {
+                return region_slot_height(config, region.config(), filament, size_t(position), settings.layer_height.value,
+                                          object->slicing_parameters().automatic_reference_nozzle);
+            };
+            if (std::abs(height(pin) - height(slot)) > EPSILON)
+                return false;
+        }
+    }
+    return true;
+}
+
 double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament,
                                         double fallback, double automatic_reference_nozzle, bool *ambiguous)
 {
-    const auto &overrides = region.range_extruder_layer_height;
-    const double range_height = region.range_base_layer_height.value;
     double result = -1.;
     if (ambiguous)
         *ambiguous = false;
     visit_height_slots(config, filament, [&](size_t slot) {
-        double height;
-        if (slot < overrides.size() && !overrides.is_nil(slot) && overrides.values[slot] != 0.)
-            height = overrides.values[slot];
-        else if (range_height > 0. && region.range_height_all_extruders.value)
-            height = range_height;
-        else
-            height = slot_layer_height(slot, config, filament, range_height > 0. ? range_height : fallback,
-                                       range_height > 0. ? 0. : automatic_reference_nozzle);
+        const double height = region_slot_height(config, region, filament, slot, fallback, automatic_reference_nozzle);
         if (result < 0.)
             result = height;
         else if (ambiguous && std::abs(result - height) > EPSILON) {

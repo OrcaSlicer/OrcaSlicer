@@ -2,7 +2,9 @@
 
 The process option `extruder_layer_height` stores a height in millimetres for each physical extruder. Zero inherits the object's scalar `layer_height`. Short vectors follow the configuration system's broadcast convention and repeat the first entry. Existing projects and presets default to zero and retain the ordinary slicing pipeline.
 
-Independent tools use their tool index. Rack printers store heights in physical slot order, including empty positions. Manual assignments pin filaments to installed hotends. Automatic grouping can fill unassigned positions when the available tools determine a compatible mapping. An ambiguous assignment must be resolved before slicing.
+Independent tools use their tool index. Rack printers store heights in physical slot order, including empty positions. A manual choice fixes that filament to an installed hotend for slicing. Only filaments with different possible layer schedules need an explicit choice. Auto matches the remaining filaments to loaded spools around those choices and falls back to flush optimization when no spool information is available.
+
+When sending a sliced plate, the selected tray determines which hotend feeds the filament. Another hotend is interchangeable only when its diameter, flow type and effective layer heights match, including height range overrides.
 
 Explicit heights can differ even on identical nozzle diameters. With no explicit heights, mixed diameters can use adaptive layer merging on the shared slicing grid. Only tools printing the model determine its automatic grid.
 

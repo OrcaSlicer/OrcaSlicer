@@ -2296,4 +2296,44 @@ TEST_CASE("A partial rack assignment pins only the filament with different candi
     REQUIRE(print.validate().string.empty());
     REQUIRE_FALSE(Test::gcode(print).empty());
     CHECK(print.get_filament_nozzle_maps() == std::vector<int>{3, 2});
+    CHECK(rack_slot_matches_layer_height(print, 1, 3));
+    CHECK_FALSE(rack_slot_matches_layer_height(print, 1, 0));
+
+    // The automatic height of the other 0.4 nozzle is equivalent to the explicit 0.20 mm.
+    config.option<ConfigOptionFloats>("extruder_layer_height")->values[0] = 0.;
+    print.apply(model, config);
+    REQUIRE(print.validate().string.empty());
+    CHECK(rack_slot_matches_layer_height(print, 1, 0));
+}
+
+TEST_CASE("Automatic rack grouping matches loaded spools around a fixed hotend", "[MultiDiameter][ExtruderLayerHeight]")
+{
+    auto config = p3c_config({"0.4", "0.4"});
+    // Slots 0, 2 and 3 are interchangeable. Slot 1 is empty.
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values[1] = 0.4;
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values[2] = 0.4;
+    config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type")->values[2] = nvtStandard;
+    config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = fmmNozzleManual;
+    config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = {2, -1};
+    config.option<ConfigOptionStrings>("filament_colour")->values = {"#FF0000", "#FFFFFF"};
+
+    Print print;
+    Model model;
+    two_parts(print, model, config);
+    FilamentGroupUtils::NozzleLoadedFilamentInfo spool;
+    spool.valid = true;
+    spool.is_support = false;
+    spool.type = "PLA";
+    spool.color = FilamentGroupUtils::Color("#FFFFFF");
+    // Moving the white spool must regroup only the unassigned filament.
+    for (int slot : {3, 0}) {
+        spool.nozzle_id = slot;
+        print.set_nozzle_loaded_filament_info({spool});
+        print.apply(model, config);
+        REQUIRE(print.validate().string.empty());
+        REQUIRE_FALSE(Test::gcode(print).empty());
+        CHECK(print.get_filament_nozzle_maps() == std::vector<int>{2, slot});
+        CHECK(print.config().filament_nozzle_map.values == std::vector<int>{2, -1});
+        CHECK(print.apply(model, config) == PrintBase::APPLY_STATUS_UNCHANGED);
+    }
 }

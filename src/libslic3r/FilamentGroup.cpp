@@ -74,7 +74,8 @@ namespace Slic3r
     static bool filament_matches_nozzle(const FilamentGroupContext &ctx, unsigned int filament,
                                         const MultiNozzleUtils::NozzleInfo &nozzle)
     {
-        if (!nozzle.installed)
+        const int pin = ctx.model_info.pinned_nozzle(filament);
+        if (!nozzle.installed || (pin >= 0 && pin != nozzle.group_id))
             return false;
         const auto &selected = ctx.model_info.selected_nozzle_diameters;
         if (!selected.empty() && (filament >= selected.size() ||
@@ -1814,6 +1815,19 @@ namespace Slic3r
             MultiNozzleUtils::NozzleInfo    nozzle;
         };
 
+        // Reserve manual choices before matching, even if the pinned spool is not loaded.
+        // A shared hotend can still take matches up to its remaining capacity.
+        std::unordered_map<int, int> remaining_capacity;
+        for (const auto &nozzle : ctx.nozzle_info.nozzle_list) {
+            const auto &capacity = ctx.nozzle_info.per_nozzle_capacity;
+            remaining_capacity[nozzle.group_id] = size_t(nozzle.group_id) < capacity.size() ? capacity[nozzle.group_id] : 1;
+        }
+        for (unsigned int filament : used_filaments) {
+            const int pin = ctx.model_info.pinned_nozzle(filament);
+            if (pin >= 0)
+                --remaining_capacity[pin];
+        }
+
         // 1. Collect the filaments the printer reports loaded, by nozzle. One nozzle can have several (the filament
         //    in the hotend and a lane or spool that feeds it), and each is a candidate in the matching below.
         std::unordered_map<int, std::vector<const NozzleLoadedFilamentInfo *>> loaded_filament_map;
@@ -1825,7 +1839,7 @@ namespace Slic3r
         std::vector<LoadedNozzle> loaded_nozzles;
         for (const auto &nozzle : ctx.nozzle_info.nozzle_list) {
             auto loaded = loaded_filament_map.find(nozzle.group_id);
-            if (!nozzle.installed || loaded == loaded_filament_map.end())
+            if (!nozzle.installed || loaded == loaded_filament_map.end() || remaining_capacity[nozzle.group_id] <= 0)
                 continue;
             for (const auto* filament : loaded->second)
                 loaded_nozzles.push_back({ filament, nozzle });
@@ -1885,7 +1899,7 @@ namespace Slic3r
             const auto &model       = ctx.model_info.filament_info[filament_id];
             const auto &loaded      = *loaded_nozzles[loaded_idx].filament;
 
-            if (model.type != loaded.type || model.is_support != loaded.is_support)
+            if (ctx.model_info.pinned_nozzle(filament_id) >= 0 || model.type != loaded.type || model.is_support != loaded.is_support)
                 return false;
 
             return nozzle_prints(filament_id, loaded_nozzles[loaded_idx].nozzle);
@@ -1931,17 +1945,8 @@ namespace Slic3r
 
         // 5. Turn the matching into a nozzle group_id per filament. Each real nozzle takes filaments up to its
         //    capacity; a filament matched to a full nozzle goes the way of an unmatched one.
-        auto build_match_result = [&ctx, &used_filaments, &loaded_nozzles, &nozzle_prints, &cost_matrix, &nozzle_secondary_tray_penalty](const std::vector<int> &match) {
+        auto build_match_result = [&ctx, &used_filaments, &loaded_nozzles, &nozzle_prints, &cost_matrix, &nozzle_secondary_tray_penalty, &remaining_capacity](const std::vector<int> &match) {
             std::vector<int> group(ctx.group_info.total_filament_num, ctx.machine_info.master_extruder_id);
-            std::unordered_map<int, int> remaining_capacity;
-
-            // 5.1 The capacity left on each real nozzle. Added nozzles come only from overflow.
-            for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
-                int cap = 1;
-                if (nozzle.group_id >= 0 && nozzle.group_id < static_cast<int>(ctx.nozzle_info.per_nozzle_capacity.size()))
-                    cap = ctx.nozzle_info.per_nozzle_capacity[nozzle.group_id];
-                remaining_capacity[nozzle.group_id] = cap;
-            }
 
             // 5.2 Add a nozzle that copies a full real one (diameter, flow type, extruder) under a new group_id.
             auto append_virtual_nozzle = [&ctx](const MultiNozzleUtils::NozzleInfo& source_nozzle) {
@@ -2001,7 +2006,10 @@ namespace Slic3r
             std::vector<size_t> matched_indices;
             std::vector<size_t> unmatched_indices;
             for (size_t idx = 0; idx < match.size(); ++idx) {
-                if (match[idx] == MaxFlowGraph::INVALID_ID)
+                const int pin = ctx.model_info.pinned_nozzle(used_filaments[idx]);
+                if (pin >= 0)
+                    group[used_filaments[idx]] = pin;
+                else if (match[idx] == MaxFlowGraph::INVALID_ID)
                     unmatched_indices.push_back(idx);
                 else
                     matched_indices.push_back(idx);

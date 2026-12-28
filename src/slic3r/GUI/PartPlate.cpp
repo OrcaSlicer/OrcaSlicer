@@ -5979,6 +5979,11 @@ static void place_new_filaments_on_hotends(DynamicPrintConfig &config, size_t fi
     std::vector<int> &volume_map = config.option<ConfigOptionInts>("filament_volume_map")->values;
     if (first >= nozzle_map.size())
         return;
+    // A multi-diameter rack can mix explicit choices and Auto. Adding a filament is not a slot choice.
+    if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->multi_nozzle_diameter_mode()) {
+        std::fill(nozzle_map.begin() + first, nozzle_map.end(), -1);
+        return;
+    }
     const RackHotends rack = selected_printer_rack_hotends();
     for (size_t idx = first; idx < nozzle_map.size() && idx < volume_map.size(); ++idx)
         if (const auto hotend = new_filament_hotend(rack, std::vector<int>(nozzle_map.begin(), nozzle_map.begin() + idx))) {

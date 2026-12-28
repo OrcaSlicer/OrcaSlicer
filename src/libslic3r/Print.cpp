@@ -5834,6 +5834,9 @@ std::vector<int> Print::get_filament_maps() const
 
 std::vector<int> Print::get_filament_nozzle_maps() const
 {
+    if (m_config.filament_map_mode == fmmNozzleManual && m_config.multi_nozzle_diameter_mode.value &&
+        m_layered_nozzle_group_result && is_step_done(psWipeTower))
+        return m_layered_nozzle_group_result->get_nozzle_map();
     return m_config.filament_nozzle_map.values;
 }
 
