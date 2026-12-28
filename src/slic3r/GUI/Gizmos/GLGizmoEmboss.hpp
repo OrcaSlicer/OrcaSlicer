@@ -91,8 +91,6 @@ protected:
     void on_start_dragging() override;
     void on_stop_dragging() override;
     void on_dragging(const UpdateData &data) override;    
-    void push_button_style(bool pressed);
-    void pop_button_style();
 
     /// <summary>
     /// Rotate by text on dragging rotate grabers

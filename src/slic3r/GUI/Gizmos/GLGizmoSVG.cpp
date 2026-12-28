@@ -2,6 +2,7 @@
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
 #include "slic3r/GUI/MainFrame.hpp" // to update title when add text
@@ -484,6 +485,8 @@ bool reset_button(const IconManager::VIcons &icons, const std::string &name)
 
 void GLGizmoSVG::on_render_input_window(float x, float y, float bottom_limit)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     set_volume_by_selection();
 
     double screen_scale = wxDisplay(wxGetApp().plater()).GetScaleFactor();
@@ -515,11 +518,7 @@ void GLGizmoSVG::on_render_input_window(float x, float y, float bottom_limit)
         ImVec2 center(
             mouse_pos.x + m_surface_drag->mouse_offset.x(),
             mouse_pos.y + m_surface_drag->mouse_offset.y());
-        ImU32 color = ImGui::GetColorU32(
-            m_surface_drag->exist_hit ? 
-                ImVec4(1.f, 1.f, 1.f, .75f) : // transparent white
-                ImVec4(1.f, .3f, .3f, .75f)
-        ); // Warning color
+        ImU32 color = ImGuiWrapper::to_ImU32(m_surface_drag->exist_hit ? colors.white : colors.alert, .75f);
         const float radius = 16.f;
         ImGuiWrapper::draw_cross_hair(center, radius, color);
     }
@@ -1462,6 +1461,8 @@ void GLGizmoSVG::draw_preview(){
 }
 
 void GLGizmoSVG::draw_filename(){
+    const UICanvasColors& colors = ui_colors().canvas;
+
     const EmbossShape &es = *m_volume->emboss_shape;
     const EmbossShape::SvgFile &svg = *es.svg_file;
     if (m_filename_preview.empty()){
@@ -1501,7 +1502,7 @@ void GLGizmoSVG::draw_filename(){
     ImGui::Text("%s", m_filename_preview.c_str());
     bool is_hovered = ImGui::IsItemHovered();
     ImGui::SameLine();
-    m_imgui->text_colored(ImGuiWrapper::COL_GREY_LIGHT, ".svg");
+    m_imgui->text_colored(colors.text_dimmed, ".svg");
     ImGui::PopStyleVar(); // ImGuiStyleVar_ItemSpacing 
 
     is_hovered |= ImGui::IsItemHovered();
@@ -1552,7 +1553,7 @@ void GLGizmoSVG::draw_filename(){
         if (m_volume->emboss_shape->svg_file->path.empty()){
             draw(get_icon(m_icons, IconType::bake, IconState::disabled));
             ImGui::SameLine();
-            m_imgui->text_colored(ImGuiWrapper::COL_GREY_DARK, forget_path.c_str());
+            m_imgui->text_colored(colors.text_dimmed, forget_path.c_str());
         } else {
             draw(get_icon(m_icons, IconType::bake, IconState::hovered));
             ImGui::SameLine();
@@ -1727,9 +1728,11 @@ void GLGizmoSVG::draw_depth()
 
 void GLGizmoSVG::draw_size() 
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGui::AlignTextToFramePadding();
     bool can_reset = m_scale_width.has_value() || m_scale_height.has_value();
-    ImVec4 text_color = can_reset ? ImGuiWrapper::COL_MODIFIED : ImGui::GetStyleColorVec4(ImGuiCol_Text); // ORCA use modified color on text
+    ImVec4 text_color = can_reset ? colors.text_modified : ImGui::GetStyleColorVec4(ImGuiCol_Text); // ORCA use modified color on text
     ImGuiWrapper::text_colored(text_color, m_gui_cfg->translations.size);
     if (ImGui::IsItemHovered()){
         size_t count_points = 0;
@@ -1890,6 +1893,8 @@ void GLGizmoSVG::draw_use_surface()
 
 void GLGizmoSVG::draw_distance()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     const EmbossProjection& projection = m_volume->emboss_shape->projection;
     bool use_surface = projection.use_surface;
     bool allowe_surface_distance = !use_surface && !m_volume->is_the_only_one_part();
@@ -1902,7 +1907,7 @@ void GLGizmoSVG::draw_distance()
     ScopeGuard sg([imgui = m_imgui]() { imgui->disabled_end(); });
 
     ImGui::AlignTextToFramePadding();
-    ImVec4 text_color = m_distance.has_value() ? ImGuiWrapper::COL_MODIFIED : ImGui::GetStyleColorVec4(ImGuiCol_Text); // ORCA use modified color on text
+    ImVec4 text_color = m_distance.has_value() ? colors.text_modified : ImGui::GetStyleColorVec4(ImGuiCol_Text); // ORCA use modified color on text
     ImGuiWrapper::text_colored(text_color, m_gui_cfg->translations.distance);
     ImGui::SameLine(m_gui_cfg->input_offset);
     ImGui::SetNextItemWidth(m_gui_cfg->input_width);
@@ -1945,8 +1950,10 @@ void GLGizmoSVG::draw_distance()
 
 void GLGizmoSVG::draw_rotation()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGui::AlignTextToFramePadding();
-    ImVec4 text_color = m_angle.has_value() ? ImGuiWrapper::COL_MODIFIED : ImGui::GetStyleColorVec4(ImGuiCol_Text); // ORCA use modified color on text
+    ImVec4 text_color = m_angle.has_value() ? colors.text_modified : ImGui::GetStyleColorVec4(ImGuiCol_Text); // ORCA use modified color on text
     ImGuiWrapper::text_colored(text_color, m_gui_cfg->translations.rotation);
     ImGui::SameLine(m_gui_cfg->input_offset);
     ImGui::SetNextItemWidth(m_gui_cfg->input_width);

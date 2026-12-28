@@ -400,11 +400,11 @@ public:
     /// </summary>
     /// <param name="polygon">Define what to draw</param>
     /// <param name="draw_list">Define where to draw it</param>
-    /// <param name="color">Color of polygon</param>
+    /// <param name="color">Color of polygon, 0 for the orange of the canvas colors</param>
     /// <param name="thickness">Width of polygon line</param>
     static void draw(const Polygon &polygon,
                      ImDrawList *   draw_list = ImGui::GetOverlayDrawList(),
-                     ImU32 color     = ImGui::GetColorU32(COL_ORANGE_LIGHT),
+                     ImU32 color     = 0,
                      float thickness = 3.f);
 
     /// <summary>
@@ -460,42 +460,17 @@ public:
     void disable_background_fadeout_animation();
 
     static ImU32 to_ImU32(const ColorRGBA& color);
+    static ImU32 to_ImU32(const ImVec4& color, const float alpha = 1.0f);
+    // ORCA: the color with its opacity set to `alpha`, which can also be 0 (fading out)
+    static ImVec4 with_alpha(const ImVec4& color, const float alpha);
     static ImVec4 to_ImVec4(const ColorRGBA& color);
     static ColorRGBA from_ImU32(const ImU32& color);
     static ColorRGBA from_ImVec4(const ImVec4& color);
 
     ImFontAtlasCustomRect* GetTextureCustomRect(const wchar_t& tex_id);
 
-    static const ImVec4 COL_GREY_DARK;
-    static const ImVec4 COL_GREY_LIGHT;
-    static const ImVec4 COL_ORANGE_DARK;
-    static const ImVec4 COL_ORANGE_LIGHT;
-    static const ImVec4 COL_WINDOW_BACKGROUND;
-    static const ImVec4 COL_BUTTON_BACKGROUND;
-    static const ImVec4 COL_BUTTON_HOVERED;
-    static const ImVec4 COL_BUTTON_ACTIVE;
 
     //BBS add more colors
-    static const ImVec4 COL_RED;
-    static const ImVec4 COL_GREEN;
-    static const ImVec4 COL_BLUE;
-    static const ImVec4 COL_BLUE_LIGHT;
-    static const ImVec4 COL_GREEN_LIGHT;
-    static const ImVec4 COL_HOVER;
-    static const ImVec4 COL_ACTIVE;
-    static const ImVec4 COL_TITLE_BG;
-    static const ImVec4 COL_WINDOW_BG;
-    static const ImVec4 COL_WINDOW_BG_DARK;
-    static const ImVec4 COL_TOOLBAR_BG;
-    static const ImVec4 COL_TOOLBAR_BG_DARK;
-    static const ImVec4 COL_SEPARATOR;
-    static const ImVec4 COL_SEPARATOR_DARK;
-    static const ImVec4 COL_ORCA;
-    static const ImVec4 COL_ORCA_DARK;
-    static const ImVec4 COL_ORCA_HOVER;
-    static const ImVec4 COL_ORCA_HOVER_DARK;
-    static const ImVec4 COL_MODIFIED;
-    static const ImVec4 COL_WARNING;
 
     //BBS
     static void on_change_color_mode(bool is_dark);
@@ -518,6 +493,9 @@ public:
     static void pop_radio_style();
     static void push_multi_switch_style(const float scale);
     static void pop_multi_switch_style();
+    // ORCA: tool selector buttons of the painting gizmos (glyph_button), checked while `is_active`
+    static void push_selector_button_style(bool is_active, float scale);
+    static void pop_selector_button_style();
 
     //BBS
     static int TOOLBAR_WINDOW_FLAGS;

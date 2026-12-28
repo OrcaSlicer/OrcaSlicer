@@ -14,6 +14,7 @@
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
@@ -132,6 +133,8 @@ void GLGizmoPaintedModifier::render_tooltip_button(float x, float y)
 
 void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bottom_limit)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ModelObject *mo = m_c->selection_info()->model_object();
     if (!mo)
         return;
@@ -219,18 +222,9 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
             ImGui::SameLine((empty_button_width + m_imgui->scaled(1.75f)) * i + m_imgui->scaled(1.5f));
 
         const bool is_active = m_current_tool == tool_ids[i];
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.f * scale, 4.f * scale));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-        ImGui::PushStyleColor(ImGuiCol_Button, is_active ? ImVec4(0.f, .59f, .53f, .25f) : ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, is_active ? ImVec4(0.f, .59f, .53f, .25f) : ImVec4(.6f, .6f, .6f, .2f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, is_active ? ImVec4(0.f, .59f, .53f, .30f) : ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_Border, is_active ? ImGuiWrapper::COL_ORCA : ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_BorderActive, is_active ? ImGuiWrapper::COL_ORCA : ImVec4(0, 0, 0, 0));
+        ImGuiWrapper::push_selector_button_style(is_active, scale);
         const bool btn_clicked = m_imgui->glyph_button(icons[i], ImVec2(16.f * scale, 16.f * scale));
-        ImGui::PopStyleColor(6);
-        ImGui::PopStyleVar(3);
+        ImGuiWrapper::pop_selector_button_style();
 
         if (btn_clicked && m_current_tool != tool_ids[i]) {
             m_current_tool = tool_ids[i];
@@ -312,7 +306,7 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
 
     if (painted_modifier != nullptr && m_target_mesh_id < 0) {
         ImGui::Separator();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WARNING);
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.text_warning);
         m_imgui->text_wrapped(m_desc["no_host"], ImGui::GetContentRegionAvail().x);
         ImGui::PopStyleColor();
     }

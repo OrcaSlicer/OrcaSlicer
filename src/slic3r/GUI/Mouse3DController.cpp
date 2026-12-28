@@ -7,6 +7,7 @@
 #include "Camera.hpp"
 #include "GUI_App.hpp"
 #include "ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "GLCanvas3D.hpp"
 #include "Plater.hpp"
 #include "NotificationManager.hpp"
@@ -466,6 +467,8 @@ bool Mouse3DController::can_show_settings_dialog() const
 
 void Mouse3DController::render_settings_dialog(GLCanvas3D& canvas) const
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (! m_show_settings_dialog || ! m_connected)
         return;
 
@@ -517,7 +520,7 @@ void Mouse3DController::render_settings_dialog(GLCanvas3D& canvas) const
                 canvas.request_extra_frame();
             }
 
-            const ImVec4& color = ImVec4(0.56f, 0.56f, 0.56f, 1.00f);
+            const ImVec4& color = colors.text_dimmed;
             /*imgui.text(_L("Device:"));
             ImGui::SameLine();
             imgui.text(m_device_str);*/

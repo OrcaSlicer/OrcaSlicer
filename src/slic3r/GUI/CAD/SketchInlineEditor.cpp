@@ -1,6 +1,7 @@
 #include "slic3r/GUI/CAD/SketchInlineEditor.hpp"
 
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "libslic3r/Color.hpp"
 #include "libslic3r/LocalesUtils.hpp"
@@ -179,6 +180,8 @@ void SketchInlineEditor::do_commit()
 
 bool SketchInlineEditor::render(ImGuiWrapper& imgui, float scale)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_open) return false;
 
     ImGuiWrapper::push_common_window_style(scale);
@@ -194,7 +197,7 @@ bool SketchInlineEditor::render(ImGuiWrapper& imgui, float scale)
         if (m_err.empty()) {
             imgui.text(m_title);
         } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::to_ImVec4(ColorRGBA(0.91f, 0.42f, 0.42f, 1.0f)));
+            ImGui::PushStyleColor(ImGuiCol_Text, colors.alert);
             imgui.text(m_err);
             ImGui::PopStyleColor();
         }
