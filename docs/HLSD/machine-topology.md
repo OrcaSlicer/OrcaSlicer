@@ -140,10 +140,17 @@ names no nozzle always counts, and so do a toolhead's lanes that all name the sa
 
 Which hotends a filament can go on at all is narrower than the count. 2.85 mm filament prints only on a TPU285 hotend,
 and a TPU285 hotend prints no other filament size (`filament_diameter_matches_nozzle_volume()` in `FilamentGroupUtils`).
-The grouping uses only the hotends of `build_usable_nozzle_list()` in `MultiNozzleUtils` (installed and, with multi
-nozzle diameter mode off, of the printer's nozzle diameter) and the flow types `grouping_filament_volume_map()` pins.
-On a printer whose extruder variant list offers TPU285, `Print::validate()` uses the same rules and stops the slice when
-a filament has no usable hotend of its size, or the filament map pins it to a flow type that can't take its size.
+On a printer whose extruder variant list offers TPU285, `Print::validate()` checks each filament against the hotends
+the grouping would give it, with the grouping's own helpers:
+
+- the usable hotends of `build_usable_nozzle_list()` in `MultiNozzleUtils`: installed and, with multi nozzle diameter
+  mode off, of the printer's nozzle diameter. With the mode on, only those of the size chosen for the filament
+  (`nozzle_diameter_matches_selection()` in `FilamentGroupUtils`).
+- in Manual mode, the flow type `grouping_filament_volume_map()` pins the filament to.
+- in Nozzle Manual mode, the hotend `ToolOrdering::get_nozzle_manual_filament_maps()` puts the filament on.
+
+It stops the slice only when the filament's size is what leaves it no hotend. A filament with no usable hotend of any
+size, or a nozzle map the grouping can't honour, is left to the grouping to report.
 
 ## Flushing per toolhead
 

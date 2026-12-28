@@ -2256,7 +2256,7 @@ TEST_CASE("Belt printers keep the part fan off within the band above the belt", 
     double y       = 0.;
     std::istringstream lines(gcode);
     for (std::string line; std::getline(lines, line); ) {
-        if (boost::starts_with(line, "; CHANGE_LAYER")) {
+        if (boost::starts_with(line, ";LAYER_CHANGE")) {
             ++ layer;
         } else if (boost::starts_with(line, "M107")) {
             fan_on = false;
@@ -4558,7 +4558,6 @@ DynamicPrintConfig p3c_config(const std::vector<std::string> &filaments, const s
     REQUIRE(bundle.printers.get_selected_preset_name() == printer);
     REQUIRE(bundle.prints.get_selected_preset_name() == process);
     REQUIRE(bundle.filaments.get_selected_preset_name() == filaments.front());
-    bundle.filament_presets.assign(1, filaments.front());
     bundle.set_num_filaments(unsigned(filaments.size()));
     bundle.filament_presets = filaments;
     bundle.project_config.set_deserialize_strict("nozzle_volume_type", nozzle_volume_type);
@@ -4637,12 +4636,10 @@ void check_size_error(const StringObjectException &error, SizeCheck expected, co
     }
 }
 
-StringObjectException validate_p3c(const DynamicPrintConfig &config, std::optional<ReportedCapabilities> reported = std::nullopt)
+StringObjectException validate_p3c(const DynamicPrintConfig &config)
 {
     Print print;
     Model model;
-    if (reported)
-        print.set_reported_capabilities(std::move(reported));
     apply_centered_cube(print, model, config);
     return print.validate();
 }
@@ -4655,7 +4652,7 @@ std::string volume_map(NozzleVolumeType type) { return std::to_string(int(type))
 } // namespace
 
 // A TPU285 hotend feeds 2.85 mm filament, and no other hotend can.
-TEST_CASE("Validation refuses a filament that no installed hotend of its diameter prints", "[Print][validate][P3C]")
+TEST_CASE("Validation accepts a filament only on a usable hotend of its diameter", "[Print][validate][P3C]")
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
         SKIP("shipped profiles not present: " << PROFILES_DIR);
@@ -4822,21 +4819,36 @@ TEST_CASE("Validation accepts 2.85 mm filament on a Standard hotend of a printer
     CHECK(err.string.empty());
 }
 
-// The six P3C 2.85 mm TPU presets read the retraction length of their template on a hotend change, which equals the
-// option's default.
-TEST_CASE("The P3C 2.85 mm TPU presets load the values of their TPU285 template", "[Print][P3C]")
+const std::vector<std::string> P3C_TPU285_PRESETS = {
+    "Bambu TPU 75A(2.85mm) @BBL P3C",          "Bambu TPU 75A(2.85mm) @BBL P3C 0.6 nozzle",
+    "Bambu TPU 75A(2.85mm) @BBL P3C 0.8 nozzle", "Generic TPU(2.85mm) @BBL P3C 0.4 nozzle",
+    "Generic TPU(2.85mm) @BBL P3C 0.6 nozzle",  "Generic TPU(2.85mm) @BBL P3C 0.8 nozzle"};
+
+// Each preset sets retraction_distances_when_ec itself: an include adds only the keys whose value differs from the
+// option's default, and 10 is the default, so a template's 10 would be dropped and fdm_filament_common's 0 would load.
+TEST_CASE("The P3C 2.85 mm TPU presets retract 10 mm before a hotend change", "[Print][P3C]")
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
         SKIP("shipped profiles not present: " << PROFILES_DIR);
     PresetBundle &bundle = vendor_bundle("BBL");
-    for (const std::string name : {"Bambu TPU 75A(2.85mm) @BBL P3C", "Bambu TPU 75A(2.85mm) @BBL P3C 0.6 nozzle",
-                                   "Bambu TPU 75A(2.85mm) @BBL P3C 0.8 nozzle", "Generic TPU(2.85mm) @BBL P3C 0.4 nozzle",
-                                   "Generic TPU(2.85mm) @BBL P3C 0.6 nozzle", "Generic TPU(2.85mm) @BBL P3C 0.8 nozzle"}) {
+    for (const std::string &name : P3C_TPU285_PRESETS) {
+        CAPTURE(name);
+        const Preset *preset = bundle.filaments.find_preset(name);
+        REQUIRE(preset != nullptr);
+        CHECK(preset->config.option<ConfigOptionFloatsNullable>("retraction_distances_when_ec")->values == std::vector<double>{10.});
+    }
+}
+
+TEST_CASE("The P3C 2.85 mm TPU presets load the filament size and variant of their TPU285 template", "[Print][P3C]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    PresetBundle &bundle = vendor_bundle("BBL");
+    for (const std::string &name : P3C_TPU285_PRESETS) {
         CAPTURE(name);
         const Preset *preset = bundle.filaments.find_preset(name);
         REQUIRE(preset != nullptr);
         const DynamicPrintConfig &config = preset->config;
-        CHECK(config.option<ConfigOptionFloatsNullable>("retraction_distances_when_ec")->values == std::vector<double>{10.});
         CHECK(config.option<ConfigOptionFloats>("filament_diameter")->values == std::vector<double>{2.85});
         CHECK(config.option<ConfigOptionStrings>("filament_extruder_variant")->values == std::vector<std::string>{"Direct Drive TPU285"});
     }

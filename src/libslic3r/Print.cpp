@@ -39,6 +39,7 @@
 #include <optional>
 #include "GCode/GCodeProcessor.hpp"
 #include "GCode/ThumbnailData.hpp"
+#include "GCode/ToolOrdering.hpp"
 #include "ExtrusionEntity.hpp"
 #include <math.h>
 #include "CommonDefs.hpp"
