@@ -493,12 +493,16 @@ Surfaces expand_merge_surfaces(
         append(expansions, std::move(zone_expansions));
     }
 
-    std::vector<ExPolygon> expanded = merge_expansions_into_expolygons(std::move(src), std::move(expansions));
+    std::vector<ExPolygon> expanded = merge_expansions_into_expolygons(ExPolygons(src), std::move(expansions));
     //NOTE: The current regularization of the shells can create small unasigned regions in the object (E.G. benchy)
     // without the following closing operation, those regions will stay unfilled and cause small holes in the expanded surface.
     // look for narrow_ensure_vertical_wall_thickness_region_radius filter.
     // ORCA: the closing must not fuse the fills on both sides of a wall.
-    expanded = intersection_ex(closing_ex(expanded, closing_radius), fill_boundaries);
+    const ExPolygons closed = closing_ex(expanded, closing_radius);
+    // Closing regularizes the expansion and must not remove its classified
+    // source surfaces through offset rounding. Only added coverage is clipped
+    // to the fill boundary; the sources were already clipped when classified.
+    expanded = union_ex(src, intersection_ex(closed, fill_boundaries));
     // Trim the zones by the expanded expolygons. ORCA: all of them, the closing reaches into zones not expanded into.
     for (ExpansionZone& expansion_zone : expansion_zones)
         expansion_zone.expolygons = diff_ex(expansion_zone.expolygons, expanded);
