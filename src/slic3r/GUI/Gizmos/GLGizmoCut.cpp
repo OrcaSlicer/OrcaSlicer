@@ -402,8 +402,8 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
         return true;
     }
 
-    static bool  pending_right_click = false;
-    static Vec2d click_pos           = Vec2d::Zero();
+    static bool pending_right_up = false;
+    static Vec2d click_pos = Vec2d::Zero();
     if (mouse_event.LeftDown()) {
         bool grabber_contains_mouse = (get_hover_id() != -1);
         const bool shift_down = mouse_event.ShiftDown();
@@ -429,7 +429,7 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
             if (mouse_event.LeftIsDown())
                 gizmo_event(SLAGizmoEventType::LeftUp, mouse_pos, mouse_event.ShiftDown(), mouse_event.AltDown(), true);
             else if (mouse_event.RightIsDown())
-                pending_right_click = false;
+                pending_right_up = false;
         }
     }
     else if (mouse_event.LeftUp() && !m_parent.is_mouse_dragging()) {
@@ -444,14 +444,14 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
         const bool part_click      = ! m_connectors_editing && mouse_event.GetModifiers() == wxMOD_NONE &&
                                      CutMode(m_mode) == CutMode::cutPlanar;
         const bool connector_click = m_connectors_editing && m_hover_id >= m_connectors_group_id;
-        pending_right_click = part_click || connector_click;
-        if (pending_right_click) {
+        pending_right_up = part_click || connector_click;
+        if (pending_right_up) {
             click_pos = mouse_pos;
             return true;
         }
     }
-    else if (pending_right_click && mouse_event.RightUp()) {
-        pending_right_click = false;
+    else if (pending_right_up && mouse_event.RightUp()) {
+        pending_right_up = false;
         if ((click_pos - mouse_pos).norm() >= 5.)
             return false; // a camera drag, not a click
 
