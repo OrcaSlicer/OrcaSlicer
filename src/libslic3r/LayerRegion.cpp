@@ -18,6 +18,7 @@
 #include "BoundingBox.hpp"
 #include "SVG.hpp"
 #include "Algorithm/RegionExpansion.hpp"
+#include "Fill/Fill.hpp"
 #include "libslic3r.h"
 #include "Utils.hpp"
 
@@ -996,8 +997,7 @@ void LayerRegion::prepare_fill_surfaces()
                 surface.surface_type = stInternal;
     }
 
-    if (!spiral_mode && fabs(this->region().config().sparse_infill_density.value - 100.) < EPSILON &&
-        this->region().config().sparse_infill_rotate_template.value.find_first_of("Dd") == std::string::npos) {
+    if (!spiral_mode && sparse_infill_prints_solid(this->region().config())) {
         // Turn all internal sparse infill into solid infill, if sparse_infill_density is 100%
         for (Surface &surface : this->fill_surfaces.surfaces)
             if (surface.surface_type == stInternal)

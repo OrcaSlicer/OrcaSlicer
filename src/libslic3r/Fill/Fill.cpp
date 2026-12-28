@@ -62,7 +62,7 @@ namespace Slic3r {
 
 inline bool is_absolute(char* cs) 
 {
-    return cs[0] == '_' || ((cs[0] >= '0' && cs[0] <= '9') && !(cs[0] == '+' || cs[0] == '-'));
+    return cs[0] == '_' || cs[0] == '.' || (cs[0] >= '0' && cs[0] <= '9');
 };
 
 inline Vec2d rotate_point_CW(double cx, double cy, double angle, Vec2d p)
@@ -114,9 +114,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
     static const std::string coord_string    = "XxYy";
     static const std::string density_string  = "Dd";
     static const std::string angle_string    = "A+-_0123456789.";
-    static const std::string replace12       = "$1$2"; 
+    static const std::string replace12       = "$1$2.";
     static const std::regex  del("[\\s,]+");
-    static const std::regex  hex("(^|\\D)0+([xX])");
+    static const std::regex  hex("(^|[^\\d.])(0+)(?=[xX])");
     static const std::regex  metalang_sign("[+\\-%AXYxyDd_*:=<>BT@&\'\"cm\\" + search_string + "]");
     static const std::regex  semicolon(";");
 
@@ -289,7 +289,8 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         if (cs[0] == 'm')
                                             cs++;
                                     } else if (cs[0] == 'm') {
-                                        if (cs[1] == 'm') // value in the millimeters == 2x 'm' (mm). Just skip.
+                                        cs++;
+                                        if (cs[0] == 'm') // value in the millimeters == 2x 'm' (mm). Just skip.
                                             cs++;
                                         else // value in the meters == 1x 'm' (m) 
                                             shift_value *= 1000.;
@@ -670,9 +671,24 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 double calculate_infill_rotation_angle(const PrintObject* object,
                                        size_t layer_id,
                                        const double& fixed_infill_angle,
-                                       const std::string& template_string)
+                                       const std::string& template_string,
+                                       double fixed_infill_density,
+                                       int fixed_multiline,
+                                       double line_width)
 {
-    return calculate_infill_position_rad(object, layer_id, Geometry::deg2rad(fixed_infill_angle), template_string).angle;
+    return calculate_infill_position_rad(object, layer_id, Geometry::deg2rad(fixed_infill_angle), template_string,
+                                         fixed_infill_density, fixed_multiline, line_width).angle;
+}
+
+double infill_template_line_width(const PrintObject &object, const PrintRegion &region, FlowRole role)
+{
+    return region.flow(object, role, object.config().layer_height.value).width();
+}
+
+bool sparse_infill_prints_solid(const PrintRegionConfig &config)
+{
+    return std::fabs(config.sparse_infill_density.value - 100.) < EPSILON &&
+           config.sparse_infill_rotate_template.value.find_first_of("Dd") == std::string::npos;
 }
 
 struct SurfaceFillParams
@@ -1590,7 +1606,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                                                                             0. : Geometry::deg2rad(region_config.infill_direction.value)),
                                                                         region_config.sparse_infill_rotate_template.value,
                                                                         params.density, params.multiline,
-                                                                        region_config.sparse_infill_line_width.value));
+                                                                        infill_template_line_width(*layer.object(), layerm.region(), frInfill)));
                     params.angle       = complex.angle;
                     params.shift       = complex.shift.cast<coord_t>();
                     params.density     = complex.density;
@@ -1616,7 +1632,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                                                                             align_offset + (params.fixed_angle ?
                                                                                 0. : Geometry::deg2rad(region_config.solid_infill_direction.value)),
                                                                             region_config.solid_infill_rotate_template.value, 100., 1,
-                                                                            region_config.internal_solid_infill_line_width.value));
+                                                                            infill_template_line_width(*layer.object(), layerm.region(), frSolidInfill)));
                         params.angle = complex.angle;
                         params.shift = complex.shift.cast<coord_t>();
                     }
@@ -1827,7 +1843,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 params.fixed_angle = !region_config.solid_infill_rotate_template.value.empty();
                 params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(),
                                                                params.fixed_angle ? 0. : region_config.solid_infill_direction.value,
-                                                               region_config.solid_infill_rotate_template.value);
+                                                               region_config.solid_infill_rotate_template.value, 100., 1,
+                                                               infill_template_line_width(*layer.object(), layerm.region(), frSolidInfill));
 
                 // calculate the actual flow we'll be using for this infill
 				params.flow = layerm.flow(frSolidInfill);
@@ -2398,7 +2415,8 @@ void Layer::make_ironing()
                     Geometry::deg2rad(config.top_layer_direction.value) :
                     calculate_infill_rotation_angle(this->object(), this->id(), 
                                                     ironing_params.fixed_angle ? 0. : config.solid_infill_direction.value, 
-                                                    config.solid_infill_rotate_template.value);
+                                                    config.solid_infill_rotate_template.value, 100., 1,
+                                                    infill_template_line_width(*this->object(), layerm->region(), frSolidInfill));
                 double ironing_angle = (config.ironing_angle_fixed ? 0. : top_layer_base_angle) + config.ironing_angle * M_PI / 180.;
                 if (config.align_infill_direction_to_model) {
                     auto m = this->object()->trafo().matrix();

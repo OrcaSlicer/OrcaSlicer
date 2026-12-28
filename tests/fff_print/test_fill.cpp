@@ -948,11 +948,14 @@ TEST_CASE("Infill rotation template exclamation mark runs an instruction once", 
     check_rotate_template(rotate_template, expected);
 }
 
-TEST_CASE("Infill rotation template underscore sets a negative absolute angle", "[Fill][RotateTemplate]")
+TEST_CASE("Infill rotation template sets an absolute angle", "[Fill][RotateTemplate]")
 {
     const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
         {"_45", std::vector<double>(20, -45.)},
         {"A_45", std::vector<double>(20, -45.)},
+        {"A.5", std::vector<double>(20, 0.5)},
+        // The zero before X is an angle, not the start of a hexadecimal number.
+        {"0X5,90X_5", {0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90}},
         {"_45!, +10", {-45, -35, -25, -15, -5, 5, 15, 25, 35, 45, 55, 65, 75, 85, 95, 105, 115, 125, 135, 145}},
     }));
     check_rotate_template(rotate_template, expected);
@@ -1025,6 +1028,10 @@ TEST_CASE("Infill rotation template XY zone places the infill center", "[Fill][R
         {"0X2@", 6., 0.},
         // 10% of the 4mm object.
         {"0X10%", 0.4, 0.},
+        // A unit does not end the command, and a value may start with its decimal point.
+        {"0X10mmY5", 10., 5.},
+        {"0X1mY5", 1000., 5.},
+        {"0X.5", 0.5, 0.},
     }));
     CAPTURE(rotate_template);
     for (const InfillParams &params : rotate_template_params(rotate_template)) {
@@ -1038,6 +1045,7 @@ TEST_CASE("Infill rotation template relative XY shift moves the infill center ov
     const auto [rotate_template, x_per_layer, y_per_layer] = GENERATE(table<std::string, double, double>({
         {"0X+1", 1., 0.},
         {"0Y-2/10", 0., -0.2},
+        {"0X+10mm/10", 1., 0.},
     }));
     CAPTURE(rotate_template);
     const std::vector<InfillParams> params = rotate_template_params(rotate_template);
@@ -2887,6 +2895,49 @@ TEST_CASE("Printed sparse infill moves by the XY shift of the rotation template"
     // The shift moves the lines, and moving them back puts them on the unshifted infill.
     CHECK(unscale<double>(off_plain) > 0.3);
     CHECK(unscale<double>(off_moved) <= 0.025);
+}
+
+TEST_CASE("Rotation template line width units follow a percent or automatic line width", "[Fill][RotateTemplate]")
+{
+    // The sparse infill lines of layer 2, all along X, sorted by Y.
+    auto line_positions = [](const std::string &line_width, const std::string &rotate_template) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"sparse_infill_pattern", "alignedrectilinear"},
+                                       {"sparse_infill_density", "15%"},
+                                       {"sparse_infill_line_width", line_width},
+                                       {"line_width", "0.45"},
+                                       {"nozzle_diameter", "0.4"},
+                                       {"sparse_infill_rotate_template", rotate_template},
+                                       {"top_shell_layers", 0},
+                                       {"bottom_shell_layers", 0},
+                                       {"top_shell_thickness", 0},
+                                       {"bottom_shell_thickness", 0},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        Print print;
+        Model model;
+        Slic3r::Test::init_print({make_cube(30, 30, 1)}, print, model, config, nullptr, false);
+        print.process();
+        std::vector<double> positions;
+        for (const Polyline &path : layer_paths(*print.objects().front()->get_layer(2), erInternalInfill))
+            for (const Line &line : path.lines())
+                if (std::abs(line.a.y() - line.b.y()) < SCALED_EPSILON && line.length() > scale_(15.))
+                    positions.push_back(unscale<double>(line.a.y()));
+        std::sort(positions.begin(), positions.end());
+        return positions;
+    };
+    // 0 takes the 0.45mm of line_width.
+    const auto [line_width, width_mm] = GENERATE(table<std::string, double>({{"0.45", 0.45}, {"112.5%", 0.45}, {"0", 0.45}}));
+    CAPTURE(line_width);
+    const std::vector<double> in_widths = line_positions(line_width, "0Y1.3&");
+    const std::vector<double> in_mm     = line_positions(line_width, "0Y" + std::to_string(1.3 * width_mm));
+    const std::vector<double> unshifted = line_positions(line_width, "0");
+    REQUIRE_FALSE(in_widths.empty());
+    REQUIRE(in_widths.size() == in_mm.size());
+    for (size_t i = 0; i < in_widths.size(); ++i)
+        CHECK_THAT(in_widths[i], Catch::Matchers::WithinAbs(in_mm[i], 0.001));
+    REQUIRE_FALSE(unshifted.empty());
+    CHECK(std::abs(in_widths.front() - unshifted.front()) > 0.3);
 }
 
 // Orca: Slices the meshes as the parts of one object, where they are, with modifiers of their own config.
