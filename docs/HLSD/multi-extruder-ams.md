@@ -147,7 +147,7 @@ synthetic until a report fills them.
 
 The Bambu agent projects only the external holders its report carries. The Moonraker-family agents keep the
 latest filament read in their printer state and include it in each full status report. They send one holder per
-reported tool, marking a holder the printer has not reported with `tray_slot_placeholder`.
+reported tool, and a holder whose spool the printer does not name has its `id` alone.
 
 A reported external holder without material data has unknown contents. The UI shows `?`, and the holder
 remains pickable and eligible for mapping and validation. A confirmed empty external holder is shown empty and

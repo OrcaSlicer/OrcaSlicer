@@ -65,6 +65,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ProjectTask.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
@@ -72,6 +73,7 @@
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/GUI/DeviceCore/DevMapping.h"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/StatusPanel.hpp"
@@ -2763,7 +2765,7 @@ TEST_CASE("Each filament system arrives as its own box", "[MoonrakerPrinterAgent
     }
 }
 
-TEST_CASE("A pull marks unreported external holders as synthetic", "[MoonrakerPrinterAgent][Pull]")
+TEST_CASE("A pull reports a holder without a named spool as unknown", "[MoonrakerPrinterAgent][Pull]")
 {
     DeviceFixture<> f;
     describe_two_tools(f.printer);
@@ -2771,7 +2773,7 @@ TEST_CASE("A pull marks unreported external holders as synthetic", "[MoonrakerPr
                      objects_answer({{"print_task_config", {{"filament_exist", {true}}, {"filament_type", {"PLA"}}}}}));
     f.connect_to(f.printer);
 
-    // Only tool 0 reports a spool. Tool 1 still has its topology placeholder.
+    // Only tool 0 names a spool. What is on tool 1's holder is unknown.
     REQUIRE(f.pull());
     REQUIRE(f.device->vt_slot.size() == 2);
     CHECK(f.device->vt_slot[0].id == "255");
@@ -2779,11 +2781,11 @@ TEST_CASE("A pull marks unreported external holders as synthetic", "[MoonrakerPr
     CHECK_FALSE(f.device->vt_slot[0].is_slot_placeholder);
     CHECK_FALSE(f.device->vt_slot[0].is_empty);
     CHECK(f.device->vt_slot[1].id == "254");
-    CHECK(f.device->vt_slot[1].is_slot_placeholder);
+    CHECK_FALSE(f.device->vt_slot[1].is_slot_placeholder);
     CHECK_FALSE(f.device->vt_slot[1].is_empty);
 
     // Loaded lane data takes precedence over print_task_config and reports
-    // no direct spools. Both external holders become synthetic again.
+    // no direct spools, so the contents of both holders are unknown.
     answer_lanes(f.printer);
     REQUIRE(f.pull());
     CHECK_FALSE(boxes_of(*f.device).empty());
@@ -2791,9 +2793,38 @@ TEST_CASE("A pull marks unreported external holders as synthetic", "[MoonrakerPr
     CHECK(f.device->vt_slot[0].id == "255");
     CHECK(f.device->vt_slot[1].id == "254");
     for (const auto& tray : f.device->vt_slot) {
-        CHECK(tray.is_slot_placeholder);
+        CHECK_FALSE(tray.is_slot_placeholder);
         CHECK_FALSE(tray.is_empty);
         CHECK(tray.m_fila_type.empty());
+    }
+}
+
+TEST_CASE("A print maps to the holder of a tool whose spool the printer does not name", "[MoonrakerPrinterAgent][Pull][DevMapping]")
+{
+    DeviceFixture<> f;
+    const int       tools = GENERATE(1, 2);
+    CAPTURE(tools);
+    if (tools == 1)
+        describe_printer(f.printer, 1);
+    else
+        describe_two_tools(f.printer);
+    f.connect_to(f.printer);
+    f.pull(); // Finds no filament system to read.
+    f.read_inbox();
+    REQUIRE(f.device->vt_slot.size() == static_cast<size_t>(tools));
+
+    FilamentInfo filament;
+    filament.id    = 0;
+    filament.type  = "PLA";
+    filament.color = "#FF0000FF";
+    // Each tool prints from its own holder.
+    for (int tool = 0; tool < tools; ++tool) {
+        CAPTURE(tool);
+        std::vector<FilamentInfo> result;
+        DevMappingUtil::ams_filament_mapping(f.device, {filament}, result, {true, true, true, true}, {}, false, tool);
+        REQUIRE(result.size() == 1);
+        CHECK(result[0].ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID - tool));
+        CHECK(DevMappingUtil::is_valid_mapping_result(f.device, result, true));
     }
 }
 
@@ -3004,7 +3035,7 @@ TEST_CASE("Nothing of the previous printer reaches the next", "[MoonrakerPrinter
             continue;
         CHECK(message.at("/print/ams/ams"_json_pointer).empty());
         CHECK(message.at("/print/vir_slot"_json_pointer) ==
-              nlohmann::json::parse(R"([{"id": "255", "tray_slot_placeholder": "1"}])"));
+              nlohmann::json::parse(R"([{"id": "255"}])"));
     }
     f.read_inbox();
     CHECK(boxes_of(*next_device).empty());

@@ -421,7 +421,7 @@ bool QidiPrinterAgent::fetch_slot_info(const ConnectionSettings& connection,
     }
 
     // Newer firmware reports the external spool in multi_color_controller's "extra" object. When older
-    // firmware omits it, the converter emits a synthetic placeholder. The resolve hook resolves the
+    // firmware omits it, the holder is reported with unknown contents. The resolve hook resolves the
     // preset id on the main thread, as it does for the Box slots.
     if (status.contains(nlohmann::json::json_pointer("/multi_color_controller/extra"))) {
         AmsTrayData   spool;

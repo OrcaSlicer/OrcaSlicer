@@ -3,7 +3,7 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -49,7 +49,7 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -95,7 +95,7 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -142,7 +142,7 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -188,7 +188,7 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],
@@ -234,7 +234,7 @@
   "external_spools": [
    {
     "id": "255",
-    "placeholder": true,
+    "placeholder": false,
     "type": ""
    }
   ],

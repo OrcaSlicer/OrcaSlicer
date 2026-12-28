@@ -552,9 +552,10 @@ json empty_tray(const std::string& id)
             {"nozzle_temp_max", "0"}};
 }
 
-json synthetic_holder(const std::string& id)
+// A holder whose contents are unknown.
+json unknown_holder(const std::string& id)
 {
-    return {{"id", id}, {"tray_slot_placeholder", "1"}};
+    return {{"id", id}};
 }
 
 // The one spool of a printer with one holder, as reported.
@@ -574,13 +575,13 @@ TEST_CASE("A report always carries the whole slot group", "[MoonrakerOpcp]")
         state.slots = Slots{};
 
     CHECK(report(state)["ams"] == json({{"ams", json::array()}}));
-    CHECK(report(state)["vir_slot"] == json::array({synthetic_holder("255"), synthetic_holder("254"), synthetic_holder("253")}));
+    CHECK(report(state)["vir_slot"] == json::array({unknown_holder("255"), unknown_holder("254"), unknown_holder("253")}));
 
     state.config.tools[1].nozzle_diameter.reset();
-    CHECK(report(state)["vir_slot"] == json::array({synthetic_holder("255")}));
+    CHECK(report(state)["vir_slot"] == json::array({unknown_holder("255")}));
 
     state.config = {};
-    CHECK(report(state)["vir_slot"] == json::array({synthetic_holder("255")}));
+    CHECK(report(state)["vir_slot"] == json::array({unknown_holder("255")}));
 }
 
 TEST_CASE("A loaded slot", "[MoonrakerOpcp]")
@@ -721,7 +722,7 @@ TEST_CASE("Direct spools", "[MoonrakerOpcp]")
     CHECK(print["vir_slot"][0]["id"] == "255");
     CHECK(print["vir_slot"][0]["tray_type"] == "PLA");
     CHECK(print["vir_slot"][1] == empty_tray("254"));
-    CHECK(print["vir_slot"][2] == synthetic_holder("253"));
+    CHECK(print["vir_slot"][2] == unknown_holder("253"));
     CHECK(print["vir_slot"][3]["id"] == "252");
     for (const json& tool : print["device"]["extruder"]["info"])
         CHECK(tool["info"] == 8);
