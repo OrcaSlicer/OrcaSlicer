@@ -161,7 +161,6 @@ enum class EGCodeExtrusionRole : uint8_t
 	  InternalInfill,
 	  SolidInfill,
 	  TopSolidInfill,
-      SubTopSolidInfill,
 	  Ironing,
 	  BridgeInfill,
 	  GapFill,
@@ -176,6 +175,7 @@ enum class EGCodeExtrusionRole : uint8_t
       Brim,
       SupportTransition,
       Mixed,
+      SubTopSolidInfill,
     COUNT
 };
 
