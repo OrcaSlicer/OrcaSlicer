@@ -77,6 +77,10 @@
 		"10",
 		"10"
 	],
+	"overhang_totally_speed": [
+		"10",
+		"10"
+	],
 	"prime_tower_line_ironing": "0",
 	"prime_tower_line_width": "0.6",
 	"prime_tower_side_scrape": "1",
