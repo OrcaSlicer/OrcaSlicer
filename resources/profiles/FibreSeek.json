@@ -1,7 +1,7 @@
 {
   "name": "FibreSeek",
   "url": "",
-  "version": "01.00.00.03",
+  "version": "01.00.00.04",
   "force_update": "0",
   "description": "FibreSeek 3 continuous fiber composite printer configurations",
   "machine_model_list": [

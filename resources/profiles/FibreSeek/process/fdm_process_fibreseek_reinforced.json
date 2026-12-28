@@ -10,7 +10,7 @@
 	"outer_wall_speed": "80",
 	"line_width": "0.45",
 	"sparse_infill_density": "15%",
-	"sparse_infill_pattern": "crosshatch",
+	"sparse_infill_pattern": "rectilinear",
 	"sparse_infill_line_width": "0.8",
 	"sparse_infill_speed": "15",
 	"initial_layer_line_width": "0.42",
