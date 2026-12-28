@@ -11776,11 +11776,11 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
 
     ImVec4 window_bg     = ImGuiWrapper::with_alpha(colors.bg_alt, m_is_dark ? .5f : .7f);
     ImVec4 button_active = colors.main_fixed; // ORCA: Use orca color for selected sliced plate border
-    ImVec4 button_hover  = colors.border; // border of a hovered plate that is not the current one
+    ImVec4 button_hover  = ImGuiWrapper::with_alpha(colors.main_fixed, .5f); // border of a hovered plate that is not the current one
     ImVec4 orca_active   = colors.main;
     ImVec4 orca_hover    = colors.main_hover;
     ImU32  plate_bg      = m_is_dark ? IM_COL32(255, 255, 255, 10) : IM_COL32(0, 0, 0, 10);
-    ImU32  plate_dim     = ImGuiWrapper::to_ImU32(colors.black, (m_is_dark ? 100 : 50) / 255.f);
+    ImU32  plate_dim     = ImGuiWrapper::to_ImU32(colors.black, (m_is_dark ? 60 : 50) / 255.f);
     float  button_radius = 1.0f * f_scale;
     //ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.f, 0.f, 0.f, 1.0f));
     //use white text as the background switch to black
@@ -12109,7 +12109,7 @@ void GLCanvas3D::_render_plate_switcher()
 
     const ImVec4 text_color  = colors.text;
     const ImVec4 empty_color = colors.text_disabled;
-    const ImVec4 hover       = colors.border; // border of a hovered plate that is not the current one
+    const ImVec4 hover       = ImGuiWrapper::with_alpha(colors.main_fixed, .5f); // border of a hovered plate that is not the current one
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, spacing));
     // Concentric with the thumbnails; tighter around the scrollbar, as in the Preview plate toolbar.
@@ -12126,7 +12126,7 @@ void GLCanvas3D::_render_plate_switcher()
     const int curr_plate = plate_list.get_curr_plate_index();
     ImDrawList*  draw_list = ImGui::GetWindowDrawList();
     const ImU32  plate_bg  = m_is_dark ? IM_COL32(255, 255, 255, 10) : IM_COL32(0, 0, 0, 10);
-    const ImU32  plate_dim = ImGuiWrapper::to_ImU32(colors.black, (m_is_dark ? 100 : 50) / 255.f);
+    const ImU32  plate_dim = ImGuiWrapper::to_ImU32(colors.black, (m_is_dark ? 60 : 50) / 255.f);
     for (int i = 0; i < plate_count; ++i) {
         PartPlate* plate   = plate_list.get_plate(i);
         const bool current = i == curr_plate;
