@@ -157,3 +157,14 @@ they were.
 
 The wireframe overlay draws translucent filament parts too, with blending off, so their lines stay
 solid.
+
+## Thumbnails
+
+A plate thumbnail is a small picture with a clear background, shown over whatever lies behind it: a
+light or a dark interface, a file browser, a printer's screen. At the filament's own opacity a clear
+part would leave it nearly empty, so `thumbnail.fs` draws a filament of opacity `a` at
+`MIN_OPACITY + (1 - MIN_OPACITY) * a`, with `MIN_OPACITY` at 0.25: a fully clear filament is 32.5%
+opaque after the 10% floor above, and an opaque one stays as it is.
+`GLCanvas3D::render_thumbnail_internal()` draws with blending off, so the image holds that opacity
+as its alpha, over the unmixed color of the part. The thumbnail without lighting, whose alpha
+holds the filament index, is left as it was.

@@ -8009,9 +8009,9 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
 
     glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
     glsafe(::glEnable(GL_DEPTH_TEST));
-    if (ban_light) {
-        glsafe(::glDisable(GL_BLEND));
-    }
+    // ORCA: the image keeps the alpha each fragment is drawn with. Blended over the clear background,
+    // a translucent filament would come out darker, with its opacity squared.
+    glsafe(::glDisable(GL_BLEND));
     const Transform3d &projection_matrix = camera.get_projection_matrix();
 
     if (for_picking) {
