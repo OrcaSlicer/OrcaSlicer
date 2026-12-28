@@ -18179,8 +18179,8 @@ msgid "Use overhang speed model"
 msgstr "Använd modell för överhängshastighet"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Ställ in överhängshastigheterna med en kurva över hastighet mot överhäng i stället för de fem överhängsintervallen. Så länge modellen är tom gäller de fem intervallen."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Ställ in överhängshastigheterna med en kurva över hastighet mot överhäng i stället för de separata överhängshastigheterna. Så länge modellen är tom gäller de separata hastigheterna."
 
 # AI Translated
 msgid "Speed model"
@@ -18192,8 +18192,8 @@ msgstr "Modell för överhängshastighet"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "En kurva över vägghastighet mot överhäng, den del av väggens linjebredd som saknar stöd, från 0% till 100%. Den börjar på vägghastigheten vid 0% och går mjukt genom sina punkter utan att överskrida dem. Hastigheterna anges i mm/s eller i % av vägghastigheten, det vill säga hastigheten för den yttre eller inre väggen efter volymetriska och snedskarvsbegränsningar. Hastigheter över vägghastigheten skrivs ut snabbare bara när ”Tillåt överhängshastigheter över vägghastigheten” är aktiverat. Punkterna redigeras i en graf eller i en tabell i redigeraren som knappen öppnar."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "En kurva över vägghastighet mot överhäng, den del av väggens linjebredd som saknar stöd, från 0% till 100%. Den börjar på vägghastigheten vid 0% och går mjukt genom sina punkter utan att överskrida dem. Hastigheterna anges i mm/s eller i % av vägghastigheten efter volymetriska och snedskarvsbegränsningar: den inre väggens hastighet för inre väggar, den yttre väggens för yttre väggar och alla överhängsväggar. Hastigheter över vägghastigheten skrivs ut snabbare bara när ”Tillåt överhängshastigheter över vägghastigheten” är aktiverat, och aldrig på överhängsväggar. En helt överhängande vägg som löper i en rak linje är kanten på en bridge och behåller hastigheten för externa bridges, om inte ”Sakta ner för uppböjda perimetrar” är aktiverat. Punkterna redigeras i en graf eller i en tabell i redigeraren som knappen öppnar."
 
 # AI Translated
 msgid ""
@@ -41418,8 +41418,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Dra punkterna i grafen eller redigera dem i tabellen. 0% överhäng är en helt stödd vägg, 100% en vägg över ingenting."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Läs in kurvan för de fem överhängshastigheterna i den överordnade förinställningen, vid dessa inställningars vägg- och bridge-hastigheter."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Läs in kurvan för de separata överhängshastigheterna i den överordnade förinställningen, vid dessa inställningars vägg- och bridge-hastigheter."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -41572,8 +41572,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Den första punkten är vägghastigheten vid 0% överhäng och kan inte ändras."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Modellen är tom. Överhängshastigheterna för de fem intervallen gäller."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Modellen är tom. De separata överhängshastigheterna gäller."
 
 # AI Translated
 #: resources/data/hints.ini: [hint:Precise wall]

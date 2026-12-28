@@ -7,6 +7,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -275,7 +276,8 @@ const OverhangSpeedCurves::Samples& OverhangSpeedCurves::samples(const std::stri
     const bool percent = curve->second.unit == OverhangSpeedUnit::Percent;
     // As of a path without flow; a NaN key would also match any other in the map.
     if (!percent && !std::isfinite(wall_speed)) {
-        m_no_samples = Samples{curve->second.unit, {}};
+        m_no_samples = Samples{};
+        m_no_samples.unit = curve->second.unit;
         return m_no_samples;
     }
     const std::pair<std::string, double> key{value, percent ? 100. : wall_speed};
@@ -283,9 +285,11 @@ const OverhangSpeedCurves::Samples& OverhangSpeedCurves::samples(const std::stri
     if (found == m_samples.end()) {
         if (m_samples.size() >= maximum_kept_samples)
             m_samples.clear();
-        Samples samples{curve->second.unit, sample_overhang_speed_curve(curve->second, key.second,
-                                                                        percent ? percent_sample_tolerance :
-                                                                                  speed_sample_tolerance)};
+        Samples samples;
+        samples.unit = curve->second.unit;
+        samples.points = sample_overhang_speed_curve(curve->second, key.second,
+                                                     percent ? percent_sample_tolerance : speed_sample_tolerance);
+        if (curve->second.x.size() > 1) samples.last_span_start = curve->second.x[curve->second.x.size() - 2];
         found = m_samples.emplace(key, std::move(samples)).first;
     }
     return found->second;
@@ -293,8 +297,11 @@ const OverhangSpeedCurves::Samples& OverhangSpeedCurves::samples(const std::stri
 
 std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>& speeds, double bridge_speed,
                                              bool slowdown_for_curled_perimeters, double wall_speed,
-                                             double supported_limit)
+                                             double supported_limit, const FloatOrPercent& totally_speed,
+                                             std::optional<double> overhang_wall_speed)
 {
+    // Slicing takes any speed above 0 here.
+    const bool own_end_speed = overhang_wall_speed && totally_speed.value > 0.;
     const bool known_wall = std::isfinite(wall_speed) && wall_speed > 0.;
     // Slicing reads a target below 0.5mm/s as the wall speed, which needs no unit.
     const auto is_set = [&](const FloatOrPercent& speed) {
@@ -305,6 +312,7 @@ std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>
     int percent = 0, absolute = 0;
     for (const FloatOrPercent& speed : speeds)
         if (is_set(speed)) ++(speed.percent ? percent : absolute);
+    if (own_end_speed) ++(totally_speed.percent ? percent : absolute);
     const OverhangSpeedUnit unit = absolute > percent ? OverhangSpeedUnit::MillimetersPerSecond :
                                                         OverhangSpeedUnit::Percent;
     const auto wall = [&](double& out) {
@@ -340,15 +348,30 @@ std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>
         if (!target(speeds[i + 1], speed)) return {};
         points.emplace_back(overhangs[i], speed);
     }
-    // A fully unsupported wall prints at the bridge speed, or with the slowdown for curled perimeters at the 87%
-    // target, but never faster than the wall speed.
-    double wall_value;
-    if (!wall(wall_value)) return {};
-    if (slowdown_for_curled_perimeters)
-        speed = points.back().second;
-    else if (!convert(bridge_speed, false, speed))
-        return {};
-    points.emplace_back(100., std::min(speed, wall_value));
+    // A fully unsupported wall prints at the bridge speed, or an overhang wall at the 100% speed if that is set, but
+    // never faster than the wall speed. The slowdown for curled perimeters limits an overhang wall to the 87% target,
+    // and prints an ordinary wall at it.
+    double end_speed;
+    if (!wall(end_speed)) return {};
+    if (slowdown_for_curled_perimeters) end_speed = std::min(end_speed, points.back().second);
+    if (overhang_wall_speed || !slowdown_for_curled_perimeters) {
+        double unsupported_speed = bridge_speed;
+        const double own_wall_speed = overhang_wall_speed.value_or(0.);
+        if (std::isfinite(own_wall_speed) && own_wall_speed > 0.) {
+            // The separate speeds of an overhang wall are limited by its own wall speed and 87% target.
+            if (own_end_speed)
+                unsupported_speed = std::min(totally_speed.get_abs_value(own_wall_speed), own_wall_speed);
+            const double curled_speed = speeds.back().get_abs_value(own_wall_speed);
+            if (slowdown_for_curled_perimeters)
+                unsupported_speed = std::min(unsupported_speed, curled_speed < 0.5 ? own_wall_speed : curled_speed);
+        } else if (own_end_speed) {
+            if (totally_speed.percent) return {};
+            unsupported_speed = totally_speed.value;
+        }
+        if (!convert(unsupported_speed, false, speed)) return {};
+        end_speed = std::min(end_speed, speed);
+    }
+    points.emplace_back(100., end_speed);
 
     std::string value;
     for (const auto& [overhang, point_speed] : points) {
@@ -388,21 +411,28 @@ static const std::array<const char*, 5> overhang_range_keys{"overhang_0_4_speed"
 
 std::string overhang_speed_curve_from_config(const DynamicPrintConfig& config, size_t column, double supported_limit)
 {
-    // As GCode.cpp reads them for a wall printed with this nozzle variant.
+    // As GCode.cpp reads them for a wall printed with this nozzle variant. An overhang wall is no outer wall there.
+    std::optional<double> overhang_wall_speed;
+    if (config.opt_bool("detect_overhang_wall"))
+        overhang_wall_speed = config.option<ConfigOptionFloatsNullable>("inner_wall_speed")->get_at(column);
     std::array<FloatOrPercent, 5> speeds;
     for (size_t i = 0; i < overhang_range_keys.size(); ++i)
         speeds[i] = config.option<ConfigOptionFloatsOrPercentsNullable>(overhang_range_keys[i])->get_at(column);
     return overhang_speed_curve_from_ranges(
         speeds, config.option<ConfigOptionFloatsNullable>("bridge_speed")->get_at(column),
         config.option<ConfigOptionBoolsNullable>("slowdown_for_curled_perimeters")->get_at(column) != 0,
-        config.option<ConfigOptionFloatsNullable>("outer_wall_speed")->get_at(column), supported_limit);
+        config.option<ConfigOptionFloatsNullable>("outer_wall_speed")->get_at(column), supported_limit,
+        config.option<ConfigOptionFloatsOrPercentsNullable>("overhang_totally_speed")->get_at(column),
+        overhang_wall_speed);
 }
 
 std::string overhang_speed_default_curve(const DynamicPrintConfig& config, const DynamicPrintConfig& parent,
                                          size_t column, double supported_limit)
 {
     DynamicPrintConfig defaults = config;
-    defaults.apply_only(parent, t_config_option_keys(overhang_range_keys.begin(), overhang_range_keys.end()), true);
+    t_config_option_keys keys(overhang_range_keys.begin(), overhang_range_keys.end());
+    keys.emplace_back("overhang_totally_speed");
+    defaults.apply_only(parent, keys, true);
     return overhang_speed_curve_from_config(defaults, column, supported_limit);
 }
 
@@ -598,7 +628,7 @@ CurveView OverhangSpeedModel::drag_bounds(int row, const std::vector<double>& x,
 
 CurveModel::Rows OverhangSpeedModel::default_rows() const
 {
-    // An empty model slices with the five ranges, which also stand in for defaults that do not convert to its unit.
+    // An empty model slices with the separate speeds, which also stand in for defaults that do not convert to its unit.
     if (split_entries(m_defaults).empty()) return {};
     OverhangSpeedModel defaults(m_defaults, m_wall_speed);
     Rows rows = defaults.rows();
@@ -616,7 +646,7 @@ CurveModel::Rows OverhangSpeedModel::seed_rows() const
 
 const char* OverhangSpeedModel::empty_message() const
 {
-    return L("The model is empty. The overhang speeds of the five ranges apply.");
+    return L("The model is empty. The separate overhang speeds apply.");
 }
 
 double OverhangSpeedModel::maximum_speed(OverhangSpeedUnit unit)

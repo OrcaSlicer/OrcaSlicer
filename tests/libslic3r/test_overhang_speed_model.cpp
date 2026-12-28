@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -271,6 +272,8 @@ TEST_CASE("Slicing samples an overhang speed curve from the wall speed in its un
     const bool   percent = unit == OverhangSpeedUnit::Percent;
     const double anchor  = percent ? 100. : wall_speed;
     CHECK_THAT(samples.points.front().second, WithinAbs(anchor, 1e-9));
+    CHECK_THAT(samples.last_span_start, WithinAbs(10., 1e-9));
+    CHECK(curves.samples(percent ? "100,50%" : "100,50", wall_speed).last_span_start == 0.);
     CHECK(largest_deviation(samples.points, read_curve(value), anchor) * (percent ? wall_speed / 100. : 1.) <= 0.5);
 }
 
@@ -1097,6 +1100,67 @@ TEST_CASE("The five overhang speed ranges give a curve through their targets", "
     }
 }
 
+TEST_CASE("The curve of the separate overhang speeds ends at the speed they give a fully overhanging wall",
+          "[OverhangSpeedModel]")
+{
+    // The last point for a bridge speed of 25mm/s and an outer wall speed of 200mm/s.
+    const auto end = [](const std::array<FloatOrPercent, 5>& speeds, bool curled, const FloatOrPercent& totally_speed,
+                        std::optional<double> overhang_wall_speed, double bridge_speed = 25.) {
+        const std::string value = overhang_speed_curve_from_ranges(speeds, bridge_speed, curled, 200., 3.5,
+                                                                   totally_speed, overhang_wall_speed);
+        return value.substr(value.rfind(';') + 1);
+    };
+    const FloatOrPercent none{0, false};
+
+    SECTION("in mm/s") {
+        const std::array<FloatOrPercent, 5> speeds = mm_per_s(0, 0, 50, 15, 10);
+        CHECK(end(speeds, false, none, 300.) == "100,25");
+        CHECK(end(speeds, false, {7, false}, 300.) == "100,7");
+        // Above the bridge speed, and at most the outer wall speed.
+        CHECK(end(speeds, false, {40, false}, 300.) == "100,40");
+        CHECK(end(speeds, false, {250, false}, 300.) == "100,200");
+        // A percentage is of the speed overhang walls refer to, which limits their 100% speed too.
+        CHECK(end(speeds, false, {10, true}, 300.) == "100,30");
+        CHECK(end(speeds, false, {40, false}, 30.) == "100,30");
+        CHECK(end(speeds, false, none, 20.) == "100,25");
+        SECTION("the slowdown for curled perimeters limits it to the 87% target") {
+            CHECK(end(speeds, true, none, 300.) == "100,10");
+            CHECK(end(speeds, true, none, 300., 5.) == "100,5");
+            CHECK(end(speeds, true, {7, false}, 300.) == "100,7");
+            CHECK(end(speeds, true, {40, false}, 300.) == "100,10");
+            // A target of 0 is the wall speed.
+            CHECK(end(mm_per_s(0, 0, 50, 15, 0), true, none, 300.) == "100,25");
+            CHECK(end(mm_per_s(0, 0, 50, 15, 0), true, none, 20.) == "100,20");
+        }
+    }
+    SECTION("in percent of the outer wall speed") {
+        const std::array<FloatOrPercent, 5> speeds{FloatOrPercent{0, false}, FloatOrPercent{80, true},
+                                                   FloatOrPercent{60, true}, FloatOrPercent{40, true},
+                                                   FloatOrPercent{20, true}};
+        CHECK(end(speeds, false, none, 300.) == "100,12.5%");
+        CHECK(end(speeds, false, {5, false}, 300.) == "100,2.5%");
+        CHECK(end(speeds, false, {16, true}, 300.) == "100,24%");
+        CHECK(end(speeds, true, {16, true}, 300.) == "100,20%");
+        CHECK(end(speeds, true, none, 300.) == "100,12.5%");
+        // The 87% target of the slower overhang wall.
+        CHECK(end(speeds, true, none, 60.) == "100,6%");
+        CHECK(end(speeds, true, {16, true}, 60.) == "100,4.8%");
+    }
+    SECTION("its unit counts with those of the targets") {
+        CHECK(end(mm_per_s(0, 0, 0, 0, 0), false, {7, false}, 300.) == "100,7");
+        CHECK(end(mm_per_s(0, 0, 0, 0, 0), false, none, 300.) == "100,12.5%");
+    }
+    SECTION("without overhang walls it is the bridge speed") {
+        CHECK(end(mm_per_s(0, 0, 50, 15, 10), false, {7, false}, std::nullopt) == "100,25");
+        CHECK(end(mm_per_s(0, 0, 0, 0, 0), false, {7, false}, std::nullopt) == "100,12.5%");
+    }
+    SECTION("where the wall speed they refer to is not known") {
+        CHECK(end(mm_per_s(0, 0, 50, 15, 10), false, {7, false}, 0.) == "100,7");
+        CHECK(end(mm_per_s(0, 0, 50, 15, 10), false, {10, true}, 0.).empty());
+        CHECK(end(mm_per_s(0, 0, 50, 15, 10), true, none, 0.) == "100,10");
+    }
+}
+
 TEST_CASE("Overhangs a supported wall can read are its contour error in percent of the outer wall width",
           "[OverhangSpeedModel]")
 {
@@ -1142,21 +1206,30 @@ TEST_CASE("A nozzle variant's curve of the five overhang speed ranges takes its 
         {"overhang_2_4_speed", "30,50%"},
         {"overhang_3_4_speed", "20,40%"},
         {"overhang_4_4_speed", "10,30%"},
+        {"overhang_totally_speed", "0,10%"},
         {"bridge_speed", "25,35"},
         {"slowdown_for_curled_perimeters", "1,0"},
         {"outer_wall_speed", "100,120"},
+        {"inner_wall_speed", "150,180"},
+        {"detect_overhang_wall", "1"},
     });
     const double limit = overhang_speed_supported_limit(config, 0.4);
     // In mm/s, ended by the 87% target for the slowdown for curled perimeters.
     CHECK(overhang_speed_curve_from_config(config, 0, limit) == "10,100;25,40;50,30;75,20;87,10;100,10");
-    // In %, from the supported limit of 3.22% to the bridge speed of 35mm/s at a wall speed of 120mm/s.
+    // In %, from the supported limit of 3.22% to the 100% speed: 10% of the inner wall speed of 180mm/s that overhang
+    // walls refer to, at an outer wall speed of 120mm/s.
     CHECK(overhang_speed_curve_from_config(config, 1, limit) ==
-          "3.22,100%;10,90%;25,70%;50,50%;75,40%;87,30%;100,29.17%");
+          "3.22,100%;10,90%;25,70%;50,50%;75,40%;87,30%;100,15%");
     // A column the settings do not have takes their first.
     CHECK(overhang_speed_curve_from_config(config, 2, limit) == overhang_speed_curve_from_config(config, 0, limit));
+    // Overhang walls print as the outer and inner walls they are where they are not detected: at 100%, at the bridge
+    // speed of 35mm/s at an outer wall speed of 120mm/s.
+    config.set_deserialize_strict({{"detect_overhang_wall", "0"}});
+    CHECK(overhang_speed_curve_from_config(config, 1, limit) ==
+          "3.22,100%;10,90%;25,70%;50,50%;75,40%;87,30%;100,29.17%");
 }
 
-TEST_CASE("The default curve takes the parent's five overhang speeds and the variant's own other settings",
+TEST_CASE("The default curve takes the parent's overhang speeds and the variant's own other settings",
           "[OverhangSpeedModel]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -1169,6 +1242,7 @@ TEST_CASE("The default curve takes the parent's five overhang speeds and the var
         {"overhang_2_4_speed", "45,45"},
         {"overhang_3_4_speed", "35,35"},
         {"overhang_4_4_speed", "25,25"},
+        {"overhang_totally_speed", "20,20"},
         {"bridge_speed", "25,35"},
         {"slowdown_for_curled_perimeters", "0,0"},
         {"outer_wall_speed", "120,90"},
@@ -1180,6 +1254,7 @@ TEST_CASE("The default curve takes the parent's five overhang speeds and the var
         {"overhang_2_4_speed", "50,50%"},
         {"overhang_3_4_speed", "30,40%"},
         {"overhang_4_4_speed", "10,30%"},
+        {"overhang_totally_speed", "0,0"},
         {"bridge_speed", "50,50"},
         {"slowdown_for_curled_perimeters", "1,1"},
         {"outer_wall_speed", "200,200"},
@@ -1197,8 +1272,9 @@ TEST_CASE("The default curve takes the parent's five overhang speeds and the var
         {"overhang_2_4_speed", "50"},
         {"overhang_3_4_speed", "30"},
         {"overhang_4_4_speed", "10"},
+        {"overhang_totally_speed", "5"},
     });
-    CHECK(overhang_speed_default_curve(config, parent, 1, limit) == "10,90;25,90;50,50;75,30;87,10;100,35");
+    CHECK(overhang_speed_default_curve(config, parent, 1, limit) == "10,90;25,90;50,50;75,30;87,10;100,5");
 }
 
 TEST_CASE("The overhang speed model settings are expert speed settings of each nozzle variant",

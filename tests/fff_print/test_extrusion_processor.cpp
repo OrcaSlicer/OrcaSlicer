@@ -159,6 +159,45 @@ std::vector<double> outer_wall_feed_rates(const std::string& gcode, KeepLine kee
     return feed_rates;
 }
 
+// Speeds in mm/s in the middle half of the walls along the bridge of TestMesh::bridge.
+std::vector<double> bridge_wall_center_feed_rates(const std::string& gcode)
+{
+    struct WallMove { double start_x, end_x, speed; };
+    std::vector<WallMove> wall_moves;
+    bool overhang_wall = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&wall_moves, &overhang_wall](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
+            overhang_wall = comment.find("Overhang wall") != std::string_view::npos;
+
+        const double start_x = self.x();
+        const double end_x   = line.new_X(self);
+        if (overhang_wall && line.extruding(self) && std::abs(line.new_Z(self) - 5.2) < 0.01 &&
+            std::abs(end_x - start_x) > 1.0)
+            wall_moves.push_back({start_x, end_x, line.new_F(self) / MM_PER_MIN});
+    });
+
+    if (wall_moves.empty())
+        return {};
+
+    double min_x = std::numeric_limits<double>::max();
+    double max_x = std::numeric_limits<double>::lowest();
+    for (const WallMove& move : wall_moves) {
+        min_x = std::min({min_x, move.start_x, move.end_x});
+        max_x = std::max({max_x, move.start_x, move.end_x});
+    }
+
+    const double center_margin = 0.25 * (max_x - min_x);
+    std::vector<double> feed_rates;
+    for (const WallMove& move : wall_moves) {
+        const double mid_x = 0.5 * (move.start_x + move.end_x);
+        if (mid_x > min_x + center_margin && mid_x < max_x - center_margin)
+            feed_rates.push_back(move.speed);
+    }
+    return feed_rates;
+}
+
 // Feed rates in mm/min of every extrusion printed as `feature`, matched by the whole feature name so that
 // "Bridge" leaves out "Internal Bridge".
 std::vector<double> feature_feed_rates(const std::string& gcode, std::string_view feature)
@@ -4016,13 +4055,15 @@ TEST_CASE("Curled walls are estimated only when overhang speed and the slowdown 
 // layer below. They are all slower than the bridge here, so that any reading of such an edge shows.
 TEST_CASE("Bridge infill prints at the bridge speed along its whole length", "[ExtrusionProcessor][Regression]")
 {
-    const bool curled = GENERATE(false, true);
-    CAPTURE(curled);
+    const bool curled      = GENERATE(false, true);
+    const bool speed_model = GENERATE(false, true);
+    CAPTURE(curled, speed_model);
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         {"initial_layer_print_height", "0.2"},
         {"layer_height", "0.2"},
         {"enable_overhang_speed", "1"},
+        {"enable_overhang_speed_model", speed_model},
         {"slowdown_for_curled_perimeters", curled},
         {"overhang_1_4_speed", "30"},
         {"overhang_2_4_speed", "20"},
@@ -4033,6 +4074,8 @@ TEST_CASE("Bridge infill prints at the bridge speed along its whole length", "[E
         {"slow_down_for_layer_cooling", "0"},
         {"slow_down_layers", "0"},
     });
+    // The overhang speed model leaves bridges alone too.
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"10,30;100,10"};
 
     // A slab on two blocks, with a round post under the middle of it. The lines that graze the post are partly supported
     // there, between ends that rest on the blocks.
@@ -4628,7 +4671,43 @@ TEST_CASE("The overhang speed model changes nothing unless it is on with points 
     CHECK(first_different_command(actual, expected).empty());
 }
 
-TEST_CASE("Bridge infill keeps the bridge speed under the overhang speed model",
+// The walls along the bridge are straight and held at both ends like it. The slowdown for curled perimeters treats them
+// like other overhangs.
+TEST_CASE("Walls along a bridge keep the bridge speed under the overhang speed model",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const bool curled = GENERATE(false, true);
+    CAPTURE(curled);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"initial_layer_print_height", "0.2"},
+        {"layer_height", "0.2"},
+        {"enable_overhang_speed", "1"},
+        {"enable_overhang_speed_model", "1"},
+        {"detect_overhang_wall", "1"},
+        {"slowdown_for_curled_perimeters", curled},
+        {"outer_wall_speed", "100"},
+        {"inner_wall_speed", "150"},
+        {"bridge_speed", "45"},
+        {"filament_max_volumetric_speed", "1000"},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
+    });
+    // 10mm/s at 100% overhang, 10% of the outer wall speed that overhang walls measure speeds in % against.
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"10,100%;100,10%"};
+
+    const std::vector<double> feed_rates = bridge_wall_center_feed_rates(slice({TestMesh::bridge}, config));
+
+    const double expected = curled ? 10. : 45.;
+    REQUIRE_FALSE(feed_rates.empty());
+    for (const double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(expected, 0.5));
+}
+
+// The ends of the walls along a bridge overhang less than their middle. Their speed blends from the curve's point
+// before 100% to the bridge speed, here from 40 to 45mm/s. Regression: it followed a bent curve down to 10mm/s and rose
+// only over its last sample.
+TEST_CASE("Walls along a bridge do not follow the overhang speed model down to its speed at 100 percent",
           "[ExtrusionProcessor][OverhangSpeedModel]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -4637,20 +4716,32 @@ TEST_CASE("Bridge infill keeps the bridge speed under the overhang speed model",
         {"layer_height", "0.2"},
         {"enable_overhang_speed", "1"},
         {"enable_overhang_speed_model", "1"},
+        {"detect_overhang_wall", "1"},
+        {"slowdown_for_curled_perimeters", "0"},
+        {"outer_wall_speed", "100"},
         {"inner_wall_speed", "100"},
         {"bridge_speed", "45"},
         {"filament_max_volumetric_speed", "1000"},
         {"slow_down_for_layer_cooling", "0"},
         {"slow_down_layers", "0"},
     });
-    // 10mm/s at 100% overhang, 10% of the inner wall speed.
-    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"10,100%;100,10%"};
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = {"10,100%;50,40%;100,10%"};
 
-    const std::vector<double> feed_rates = feature_feed_rates(slice({TestMesh::bridge}, config), "Bridge");
+    std::vector<double> feed_rates;
+    bool overhang_wall = false;
+    GCodeReader parser;
+    parser.parse_buffer(slice({TestMesh::bridge}, config), [&](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
+            overhang_wall = comment.find("Overhang wall") != std::string_view::npos;
+        if (overhang_wall && line.extruding(self) && std::abs(line.new_Z(self) - 5.2) < 0.01 &&
+            std::abs(line.new_X(self) - self.x()) > 0.05)
+            feed_rates.push_back(line.new_F(self) / MM_PER_MIN);
+    });
 
     REQUIRE_FALSE(feed_rates.empty());
-    for (const double feed_rate : feed_rates)
-        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(45.0, 0.5));
+    CHECK(*std::min_element(feed_rates.begin(), feed_rates.end()) >= 39.5);
+    CHECK_THAT(*std::max_element(feed_rates.begin(), feed_rates.end()), Catch::Matchers::WithinAbs(45., 0.5));
 }
 
 TEST_CASE("An overhang speed model that does not read stops the export only while it is in use",

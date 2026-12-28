@@ -17227,8 +17227,8 @@ msgid "Use overhang speed model"
 msgstr "使用悬垂速度模型"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "用速度随悬垂变化的曲线设置悬垂速度，取代五个悬垂速度范围。模型为空时，应用这五个范围。"
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "用速度随悬垂变化的曲线设置悬垂速度，取代各个单独的悬垂速度。模型为空时，应用这些单独的速度。"
 
 # AI Translated
 msgid "Speed model"
@@ -17240,8 +17240,8 @@ msgstr "悬垂速度模型"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "墙速度随悬垂（墙线宽中未被支撑的比例，0% 至 100%）变化的曲线。曲线在 0% 处从墙速度开始，平滑地经过各点而不会超出。速度以 mm/s 或墙速度的 % 表示。墙速度是经过体积流量和斜拼接缝限制后的外墙或内墙速度。只有启用“允许悬垂速度高于墙速度”后，高于墙速度的速度才会以更快速度打印。可在点击按钮打开的编辑器中，通过图形或表格编辑各点。"
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "墙速度随悬垂（墙线宽中未被支撑的比例，0% 至 100%）变化的曲线。曲线在 0% 处从墙速度开始，平滑地经过各点而不会超出。速度以 mm/s 或墙速度的 % 表示。墙速度是经过体积流量和斜拼接缝限制后的速度：内墙采用内墙速度，外墙和所有悬垂墙采用外墙速度。只有启用“允许悬垂速度高于墙速度”后，高于墙速度的速度才会以更快速度打印，而悬垂墙绝不会加速。沿直线延伸的完全悬垂墙是桥接的边缘，会保持外部桥接速度，除非启用了“翘边降速”。可在点击按钮打开的编辑器中，通过图形或表格编辑各点。"
 
 # AI Translated
 msgid ""
@@ -39823,8 +39823,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "在图形上拖动各点，或在表格中编辑。悬垂 0% 为完全受支撑的墙，100% 为悬空打印的墙。"
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "按这些设置的墙速度和桥接速度，载入父预设五个悬垂速度对应的曲线。"
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "按这些设置的墙速度和桥接速度，载入父预设各个单独悬垂速度对应的曲线。"
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -39977,8 +39977,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "第一个点是 0% 悬垂处的墙速度，无法更改。"
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "模型为空，应用五个范围的悬垂速度。"
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "模型为空，应用各个单独的悬垂速度。"
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

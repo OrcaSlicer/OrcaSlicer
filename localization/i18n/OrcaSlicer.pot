@@ -14857,7 +14857,7 @@ msgstr ""
 msgid "Use overhang speed model"
 msgstr ""
 
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
 msgstr ""
 
 msgid "Speed model"
@@ -14867,7 +14867,7 @@ msgid "Overhang speed model"
 msgstr ""
 
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
 msgstr ""
 
 msgid ""
@@ -32684,7 +32684,7 @@ msgstr ""
 msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
 msgstr ""
 
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
 msgstr ""
 
 msgid "The nozzle variant whose curve the editor shows."
@@ -32805,7 +32805,7 @@ msgstr ""
 msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr ""
 
-msgid "The model is empty. The overhang speeds of the five ranges apply."
+msgid "The model is empty. The separate overhang speeds apply."
 msgstr ""
 
 #: resources/data/hints.ini: [hint:Precise wall]

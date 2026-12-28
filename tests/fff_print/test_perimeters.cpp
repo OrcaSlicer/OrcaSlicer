@@ -375,6 +375,51 @@ TEST_CASE("Regions with other overhang speed-up settings keep walls of their own
     CHECK(shared == ! inner_walls);
 }
 
+// With the overhang speed model, the overhang walls among the inner walls take the outer wall speed of the inner wall's
+// nozzle, so regions that differ in it only there cannot share walls while they use the model.
+TEST_CASE("Regions with an overhang speed model compare the outer wall speed at the inner wall's nozzle",
+          "[Perimeters][OverhangSpeedModel]")
+{
+    const std::string option = GENERATE(as<std::string>{}, "outer_wall_speed", "outer_wall_volumetric_flow");
+    const std::string use    = GENERATE(as<std::string>{}, "model", "no model", "no overhang walls");
+    CAPTURE(option, use);
+    DynamicPrintConfig two_nozzles = multifilament_config(3, {
+        { "nozzle_diameter",                "0.4,0.4" },
+        { "printer_extruder_id",            "1,2" },
+        { "printer_extruder_variant",       "Direct Drive Standard;Direct Drive Standard" },
+        { "extruder_printable_height",      "0,0" },
+        { "single_extruder_multi_material", 0 },
+        { "filament_map_mode",              "Manual" },
+        { "enable_prime_tower",             0 },
+    });
+    // The first two filaments on the first nozzle, the third one, of the inner walls, on the second.
+    const std::vector<int> filament_map = { 1, 1, 2 };
+    two_nozzles.set_key_value("filament_map", new ConfigOptionInts(filament_map));
+    size_flush_to_nozzles(two_nozzles);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, two_nozzles);
+    REQUIRE(print.get_filament_maps() == filament_map);
+
+    PrintRegionConfig config = print.objects().front()->printing_region(0).config();
+    config.outer_wall_filament_id.value = 1;
+    config.inner_wall_filament_id.value = 3;
+    config.wall_loops.value             = 2;
+    config.detect_overhang_wall.value   = use != "no overhang walls";
+    config.enable_overhang_speed.values = { true, true };
+    config.outer_wall_speed.values      = { 60., 60. };
+    config.outer_wall_volumetric_flow.values.resize(2, config.outer_wall_volumetric_flow.values.front());
+    if (use != "no model")
+        use_overhang_speed_model(config);
+    PrintRegionConfig changed = config;
+    if (option == "outer_wall_speed")
+        changed.outer_wall_speed.values[1] += 10.;
+    else
+        changed.outer_wall_volumetric_flow.values[1].value += 10.;
+    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
+    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)) == (use != "model"));
+}
+
 // Slices a 30 x 30 x 4 mm box on two nozzles, a filament on each, with one wall loop, the outer wall on the first
 // nozzle and the inner wall on the second, where alone overhang speed is on. Its part and the modifiers over x from 10
 // to 20 and from 20 past its side at 30 get the settings in `regions` in turn.

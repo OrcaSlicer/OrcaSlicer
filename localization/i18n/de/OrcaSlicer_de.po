@@ -16719,8 +16719,8 @@ msgid "Use overhang speed model"
 msgstr "Überhanggeschwindigkeitsmodell verwenden"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Legt die Überhanggeschwindigkeiten mit einer Kurve aus Geschwindigkeit über Überhang fest, statt mit den fünf Überhangbereichen. Solange das Modell leer ist, gelten die fünf Bereiche."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Legt die Überhanggeschwindigkeiten mit einer Kurve aus Geschwindigkeit über Überhang fest, statt mit den einzelnen Überhanggeschwindigkeiten. Solange das Modell leer ist, gelten die einzelnen Geschwindigkeiten."
 
 # AI Translated
 msgid "Speed model"
@@ -16732,8 +16732,8 @@ msgstr "Überhanggeschwindigkeitsmodell"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Eine Kurve der Wandgeschwindigkeit über dem Überhang, dem nicht gestützten Anteil der Linienbreite der Wand, von 0% bis 100%. Sie beginnt bei 0% mit der Wandgeschwindigkeit und verläuft sanft durch ihre Punkte, ohne sie zu überschwingen. Die Geschwindigkeiten sind in mm/s oder in % der Wandgeschwindigkeit angegeben, also der Geschwindigkeit der Außen- oder Innenwand nach den Begrenzungen durch volumetrische Geschwindigkeit und Schrägnaht. Geschwindigkeiten über der Wandgeschwindigkeit drucken nur dann schneller, wenn „Überhanggeschwindigkeiten über der Wandgeschwindigkeit zulassen“ aktiviert ist. Die Punkte werden in einem Diagramm oder in einer Tabelle im Editor bearbeitet, den die Schaltfläche öffnet."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Eine Kurve der Wandgeschwindigkeit über dem Überhang, dem nicht gestützten Anteil der Linienbreite der Wand, von 0% bis 100%. Sie beginnt bei 0% mit der Wandgeschwindigkeit und verläuft sanft durch ihre Punkte, ohne sie zu überschwingen. Die Geschwindigkeiten sind in mm/s oder in % der Wandgeschwindigkeit nach den Begrenzungen durch volumetrische Geschwindigkeit und Schrägnaht angegeben: bei Innenwänden der Geschwindigkeit der Innenwand, bei Außenwänden und allen Überhangwänden der Geschwindigkeit der Außenwand. Geschwindigkeiten über der Wandgeschwindigkeit drucken nur dann schneller, wenn „Überhanggeschwindigkeiten über der Wandgeschwindigkeit zulassen“ aktiviert ist, und nie bei Überhangwänden. Eine vollständig überhängende Wand, die geradlinig verläuft, ist der Rand einer Brücke und behält die Geschwindigkeit der externen Brücke, außer wenn „Langsamer Druck für gekrümmte Umfänge“ aktiviert ist. Die Punkte werden in einem Diagramm oder in einer Tabelle im Editor bearbeitet, den die Schaltfläche öffnet."
 
 # AI Translated
 msgid ""
@@ -38782,8 +38782,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Punkte im Diagramm ziehen oder in der Tabelle bearbeiten. 0% Überhang ist eine vollständig gestützte Wand, 100% eine Wand über dem Nichts."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Lädt die Kurve aus den fünf Überhanggeschwindigkeiten des übergeordneten Profils, bei den Wand- und Brückengeschwindigkeiten dieser Einstellungen."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Lädt die Kurve aus den einzelnen Überhanggeschwindigkeiten des übergeordneten Profils, bei den Wand- und Brückengeschwindigkeiten dieser Einstellungen."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -38936,8 +38936,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Der erste Punkt ist die Wandgeschwindigkeit bei 0% Überhang und kann nicht geändert werden."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Das Modell ist leer. Es gelten die Überhanggeschwindigkeiten der fünf Bereiche."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Das Modell ist leer. Es gelten die einzelnen Überhanggeschwindigkeiten."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

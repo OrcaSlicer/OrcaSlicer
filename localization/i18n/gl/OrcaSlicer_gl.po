@@ -19953,8 +19953,8 @@ msgid "Use overhang speed model"
 msgstr "Usar modelo de velocidade nos voadizos"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Define as velocidades nos voadizos cunha curva de velocidade segundo o voadizo, en lugar dos cinco intervalos de velocidade nos voadizos. Mentres o modelo estea baleiro, aplícanse os cinco intervalos."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Define as velocidades nos voadizos cunha curva de velocidade segundo o voadizo, en lugar das velocidades nos voadizos separadas. Mentres o modelo estea baleiro, aplícanse as velocidades separadas."
 
 # AI Translated
 msgid "Speed model"
@@ -19966,8 +19966,8 @@ msgstr "Modelo de velocidade nos voadizos"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Curva da velocidade do perímetro segundo o voadizo, a fracción da largura de liña do perímetro que queda sen apoio, do 0% ao 100%. Comeza na velocidade do perímetro no 0% e pasa suavemente polos seus puntos sen superalos. As velocidades exprésanse en mm/s ou en % da velocidade do perímetro, a do perímetro externo ou interno despois de aplicar os límites volumétricos e de costura en bisel. As velocidades superiores á do perímetro só imprimen máis rápido se está activado «Permitir velocidades de voadizo superiores á do perímetro». Os puntos edítanse nunha gráfica ou nunha táboa, no editor que abre o botón."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Curva da velocidade do perímetro segundo o voadizo, a fracción da largura de liña do perímetro que queda sen apoio, do 0% ao 100%. Comeza na velocidade do perímetro no 0% e pasa suavemente polos seus puntos sen superalos. As velocidades exprésanse en mm/s ou en % da velocidade do perímetro despois de aplicar os límites volumétricos e de costura en bisel: a do perímetro interno para os perímetros internos, e a do externo para os externos e todos os perímetros en voadizo. As velocidades superiores á do perímetro só imprimen máis rápido se está activado «Permitir velocidades de voadizo superiores á do perímetro», e nunca nos perímetros en voadizo. Un perímetro totalmente en voadizo que segue unha liña recta é o bordo dunha ponte e mantén a velocidade de ponte externa, agás que «Reducir a velocidade nos perímetros curvados» estea activado. Os puntos edítanse nunha gráfica ou nunha táboa, no editor que abre o botón."
 
 # AI Translated
 msgid ""
@@ -43985,8 +43985,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Arrastre os puntos na gráfica ou edíteos na táboa. Un voadizo do 0% é un perímetro totalmente apoiado; do 100%, un perímetro sobre o baleiro."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Carga a curva das cinco velocidades nos voadizos do perfil pai, coas velocidades de perímetro e de ponte destes axustes."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Carga a curva das velocidades nos voadizos separadas do perfil pai, coas velocidades de perímetro e de ponte destes axustes."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -44140,8 +44140,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "O primeiro punto é a velocidade do perímetro co 0% de voadizo e non se pode cambiar."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "O modelo está baleiro. Aplícanse as velocidades nos voadizos dos cinco intervalos."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "O modelo está baleiro. Aplícanse as velocidades nos voadizos separadas."
 
 # AI Translated
 #: resources/data/hints.ini: [hint:Precise wall]

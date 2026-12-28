@@ -16714,8 +16714,8 @@ msgid "Use overhang speed model"
 msgstr "Çıkıntı hızı modelini kullan"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Çıkıntı hızlarını, beş çıkıntı hızı aralığı yerine hızın çıkıntıya göre değişen bir eğrisiyle ayarlayın. Model boşken beş aralık geçerlidir."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Çıkıntı hızlarını, ayrı çıkıntı hızları yerine hızın çıkıntıya göre değişen bir eğrisiyle ayarlayın. Model boşken ayrı hızlar geçerlidir."
 
 # AI Translated
 msgid "Speed model"
@@ -16727,8 +16727,8 @@ msgstr "Çıkıntı hızı modeli"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Duvar hızının çıkıntıya göre eğrisi. Çıkıntı, duvar çizgi genişliğinin desteklenmeyen kısmıdır (%0 ile %100 arası). Eğri %0'da duvar hızıyla başlar ve noktalarından aşmadan, yumuşakça geçer. Hızlar mm/s veya duvar hızının yüzdesi olarak girilir; duvar hızı, hacimsel ve eğik birleşimli dikiş sınırları uygulandıktan sonraki dış veya iç duvar hızıdır. Duvar hızından yüksek hızlar, yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırılır. Noktalar, düğmenin açtığı düzenleyicide grafik veya tablo üzerinde düzenlenir."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Duvar hızının çıkıntıya göre eğrisi. Çıkıntı, duvar çizgi genişliğinin desteklenmeyen kısmıdır (%0 ile %100 arası). Eğri %0'da duvar hızıyla başlar ve noktalarından aşmadan, yumuşakça geçer. Hızlar mm/s veya duvar hızının yüzdesi olarak girilir; duvar hızı, hacimsel ve eğik birleşimli dikiş sınırları uygulandıktan sonraki hızdır: iç duvarlarda iç duvar hızı, dış duvarlarda ve tüm çıkıntı duvarlarında dış duvar hızı. Duvar hızından yüksek hızlar, yalnızca “Duvar hızını aşan çıkıntı hızlarına izin ver” etkinken daha hızlı yazdırılır; çıkıntı duvarları hiçbir zaman hızlandırılmaz. Düz bir çizgi boyunca uzanan, tamamen çıkıntılı bir duvar bir köprünün kenarıdır ve “Kıvrılmış dış duvarlarda hızı düşür” etkin olmadıkça dış köprü hızını korur. Noktalar, düğmenin açtığı düzenleyicide grafik veya tablo üzerinde düzenlenir."
 
 # AI Translated
 msgid ""
@@ -39093,8 +39093,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Noktaları grafik üzerinde sürükleyin veya tabloda düzenleyin. %0 çıkıntı tamamen desteklenen duvardır, %100 ise hiçbir şeyin üzerine yazdırılmayan, havadaki duvardır."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Üst ön ayarın beş çıkıntı hızının eğrisini, bu ayarların duvar ve köprü hızlarında yükler."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Üst ön ayarın ayrı çıkıntı hızlarının eğrisini, bu ayarların duvar ve köprü hızlarında yükler."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -39247,8 +39247,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "İlk nokta, %0 çıkıntıdaki duvar hızıdır ve değiştirilemez."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Model boş. Beş aralığın çıkıntı hızları geçerlidir."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Model boş. Ayrı çıkıntı hızları geçerlidir."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

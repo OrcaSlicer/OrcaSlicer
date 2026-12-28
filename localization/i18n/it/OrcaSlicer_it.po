@@ -16808,8 +16808,8 @@ msgid "Use overhang speed model"
 msgstr "Usa modello di velocità sulle sporgenze"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Imposta le velocità sulle sporgenze con una curva di velocità in funzione della sporgenza, invece dei cinque intervalli di velocità sulle sporgenze. Finché il modello è vuoto, si applicano i cinque intervalli."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Imposta le velocità sulle sporgenze con una curva di velocità in funzione della sporgenza, invece delle singole velocità sulle sporgenze. Finché il modello è vuoto, si applicano le singole velocità."
 
 # AI Translated
 msgid "Speed model"
@@ -16821,8 +16821,8 @@ msgstr "Modello di velocità sulle sporgenze"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Curva della velocità della parete in funzione della sporgenza, la frazione non supportata della larghezza della linea della parete, da 0% a 100%. Parte dalla velocità della parete a 0% e passa in modo continuo per i suoi punti senza superarli. Le velocità sono in mm/s o in % della velocità della parete, esterna o interna, dopo i limiti volumetrici e della cucitura obliqua. Le velocità superiori alla velocità della parete stampano più veloci solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" attivo. I punti si modificano in un grafico o in una tabella, nell'editor aperto dal pulsante."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Curva della velocità della parete in funzione della sporgenza, la frazione non supportata della larghezza della linea della parete, da 0% a 100%. Parte dalla velocità della parete a 0% e passa in modo continuo per i suoi punti senza superarli. Le velocità sono in mm/s o in % della velocità della parete dopo i limiti volumetrici e della cucitura obliqua: quella della parete interna per le pareti interne, quella della parete esterna per le pareti esterne e tutte le pareti sporgenti. Le velocità superiori alla velocità della parete stampano più veloci solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" attivo, e mai sulle pareti sporgenti. Una parete completamente in sporgenza che corre in linea retta è il bordo di un ponte e mantiene la velocità del ponte esterno, a meno che \"Rallenta per pareti incurvate\" sia attivo. I punti si modificano in un grafico o in una tabella, nell'editor aperto dal pulsante."
 
 # AI Translated
 msgid ""
@@ -39031,8 +39031,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Trascina i punti sul grafico o modificali nella tabella. Una sporgenza dello 0% è una parete completamente supportata; 100%, una parete sul vuoto."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Carica la curva delle cinque velocità sulle sporgenze del profilo padre, con le velocità della parete e del ponte di queste impostazioni."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Carica la curva delle singole velocità sulle sporgenze del profilo padre, con le velocità della parete e del ponte di queste impostazioni."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -39185,8 +39185,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Il primo punto è la velocità della parete con sporgenza 0% e non può essere modificato."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Il modello è vuoto. Si applicano le velocità sulle sporgenze dei cinque intervalli."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Il modello è vuoto. Si applicano le singole velocità sulle sporgenze."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

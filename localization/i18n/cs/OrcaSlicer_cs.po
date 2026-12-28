@@ -17030,8 +17030,8 @@ msgid "Use overhang speed model"
 msgstr "Použít model rychlosti převisů"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Nastaví rychlosti převisů křivkou závislosti rychlosti na převisu místo pěti rozsahů rychlosti převisů. Dokud je model prázdný, platí těchto pět rozsahů."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Nastaví rychlosti převisů křivkou závislosti rychlosti na převisu místo samostatných rychlostí převisů. Dokud je model prázdný, platí samostatné rychlosti."
 
 # AI Translated
 msgid "Speed model"
@@ -17043,8 +17043,8 @@ msgstr "Model rychlosti převisů"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Křivka závislosti rychlosti stěny na převisu, tedy nepodepřené části šířky čáry stěny, od 0% do 100%. Při 0% začíná na rychlosti stěny a hladce prochází svými body, aniž by je překmitla. Rychlosti se zadávají v mm/s nebo v % rychlosti stěny, vnější či vnitřní, po uplatnění omezení objemové rychlosti a šikmého spoje švu. Rychlosti nad rychlostí stěny tisknou rychleji, jen když je zapnuto „Povolit rychlost převisů vyšší než rychlost stěn“. Body se upravují v grafu nebo v tabulce v editoru, který otevře tlačítko."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Křivka závislosti rychlosti stěny na převisu, tedy nepodepřené části šířky čáry stěny, od 0% do 100%. Při 0% začíná na rychlosti stěny a hladce prochází svými body, aniž by je překmitla. Rychlosti se zadávají v mm/s nebo v % rychlosti stěny po uplatnění omezení objemové rychlosti a šikmého spoje švu: u vnitřních stěn rychlosti vnitřní stěny, u vnějších stěn a všech stěn převisů rychlosti vnější stěny. Rychlosti nad rychlostí stěny tisknou rychleji, jen když je zapnuto „Povolit rychlost převisů vyšší než rychlost stěn“, a nikdy u stěn převisů. Zcela převislá stěna, která vede v přímce, je okrajem můstku a zachovává si rychlost vnějšího můstku, pokud není zapnuto „Zpomalit pro zkroucené obvody“. Body se upravují v grafu nebo v tabulce v editoru, který otevře tlačítko."
 
 # AI Translated
 msgid ""
@@ -39467,8 +39467,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Body přetahujte v grafu nebo je upravte v tabulce. Převis 0% je zcela podepřená stěna, 100% stěna nad prázdnem."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Načíst křivku z pěti rychlostí převisů nadřazené předvolby při rychlostech stěn a můstků z tohoto nastavení."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Načíst křivku ze samostatných rychlostí převisů nadřazené předvolby při rychlostech stěn a můstků z tohoto nastavení."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -39621,8 +39621,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "První bod je rychlost stěny při převisu 0% a nelze ji změnit."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Model je prázdný. Platí rychlosti převisů pěti rozsahů."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Model je prázdný. Platí samostatné rychlosti převisů."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

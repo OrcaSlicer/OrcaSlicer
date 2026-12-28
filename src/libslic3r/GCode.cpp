@@ -10276,9 +10276,13 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
 
     // The speed that the overhang speeds in % refer to: the wall speed, limited by the volumetric speed and the scarf seam.
-    const auto overhang_ref_speed = [this, &path, _mm3_per_mm, sloped]() {
+    // ORCA: With the overhang speed model, it is the outer wall speed for overhang walls, so that they print at the
+    // speeds of the curve its editor shows, which it converts between units with that speed.
+    const auto overhang_ref_speed = [this, &path, _mm3_per_mm, sloped](bool speed_model) {
         const double max_volumetric_speed = volumetric_speed_limit(path.role());
-        double ref_speed = is_external_perimeter(path.role()) ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
+        const bool outer_wall = is_external_perimeter(path.role()) ||
+            (speed_model && path.role() == erOverhangPerimeter);
+        double ref_speed = outer_wall ? FEATURE_SPEED(outer_wall, _mm3_per_mm) : FEATURE_SPEED(inner_wall, _mm3_per_mm);
         if (ref_speed == 0)
             ref_speed = max_volumetric_speed / _mm3_per_mm;
         if (max_volumetric_speed > 0)
@@ -10288,17 +10292,36 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         return ref_speed;
     };
 
+    // ORCA: The samples of the overhang speed model, which replaces the overhang speeds where it is on and has points,
+    // otherwise nullptr. Valid until the next call.
+    const auto overhang_speed_model = [this, &overhang_ref_speed]() -> const OverhangSpeedCurves::Samples * {
+        if (!NOZZLE_CONFIG(enable_overhang_speed) || !NOZZLE_CONFIG(enable_overhang_speed_model) ||
+            NOZZLE_CONFIG(overhang_speed_model).empty())
+            return nullptr;
+        const OverhangSpeedCurves::Samples &samples =
+            m_overhang_speed_curves.samples(NOZZLE_CONFIG(overhang_speed_model), overhang_ref_speed(true));
+        return samples.points.size() < 2 ? nullptr : &samples;
+    };
+
     // overhang_totally_speed: a fully overhanging wall that is not a straight line prints at this speed instead of the
     // bridge speed, because nothing holds it up and it curls at bridge speed (#16577). A straight one is the edge of a
     // bridge and keeps the bridge speed. 0 leaves both at the speed they get without this setting. Like the other
     // overhang speeds, it is at most their reference wall speed, and with Slow down for curled perimeters at most the
     // 75-87% overhang speed, so these walls don't print faster than the overhang before them.
+    // Where the overhang speed model is on, its point at 100% takes the place of the setting. It is a speed the user
+    // drew, so it applies as drawn also with Slow down for curled perimeters.
     bool use_overhang_totally_speed = false;
     if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE &&
         NOZZLE_CONFIG(enable_overhang_speed)) {
-        const double ref_speed     = overhang_ref_speed();
-        double       totally_speed = std::min(NOZZLE_CONFIG(overhang_totally_speed).get_abs_value(ref_speed), ref_speed);
-        if (totally_speed > 0. && NOZZLE_CONFIG(slowdown_for_curled_perimeters)) {
+        const OverhangSpeedCurves::Samples *speed_model = overhang_speed_model();
+        const double ref_speed = overhang_ref_speed(speed_model != nullptr);
+        const FloatOrPercent setting = speed_model == nullptr ? NOZZLE_CONFIG(overhang_totally_speed) :
+            FloatOrPercent{speed_model->points.back().second, speed_model->unit == OverhangSpeedUnit::Percent};
+        double totally_speed = std::min(setting.get_abs_value(ref_speed), ref_speed);
+        if (speed_model != nullptr) {
+            // The model's speeds start at 1mm/s, as below.
+            totally_speed = std::max(totally_speed, 1.);
+        } else if (totally_speed > 0. && NOZZLE_CONFIG(slowdown_for_curled_perimeters)) {
             // A 75-87% speed of 0 is the wall speed, as in the overhang slow down below.
             const double curled_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed);
             totally_speed             = std::min(totally_speed, curled_speed < 0.5 ? ref_speed : curled_speed);
@@ -10486,8 +10509,14 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // ORCA: Only walls are overhangs. Bridge infill spans a gap between its anchors at the bridge speed, so its lines are
     // not measured against the layer below, which would split them and slow them down wherever they pass near its edge.
     if (need_overhang_detection && !path_on_first_layer && !object_layer_over_raft() && is_perimeter(path.role())) {
-            const double ref_speed = overhang_ref_speed();
-            
+            // ORCA: The samples of the overhang speed model are close enough together to be followed linearly, from the
+            // path speed at 0%, as with the 0-10% speed, to its point at 100%. That point speeds walls up like the
+            // others. A straight overhang wall, the edge of a bridge, keeps the bridge speed there, unless Slow down
+            // for curled perimeters treats it like other overhangs. Its speed blends to it from the curve's point
+            // before 100%, as from the 75-87% speed without a model.
+            const OverhangSpeedCurves::Samples *speed_model = overhang_speed_model();
+            const double ref_speed = overhang_ref_speed(speed_model != nullptr);
+
             // Keep the legacy curve intact when mild-overhang slowdown is disabled.
             const auto overhang_speed = [ref_speed](const FloatOrPercent &setting) {
                 const double value = setting.get_abs_value(ref_speed);
@@ -10505,17 +10534,6 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             if (slow_curled_perimeters)
                 dynamic_overhang_speeds.values.back() = dynamic_overhang_speeds.values[4];
 
-            // ORCA: The overhang speed model replaces the five overhang speeds where it is on and has points. Its
-            // samples are close enough together to be followed linearly, from the path speed at 0%, as with the 0-10%
-            // speed, to its point at 100%. That point speeds walls up like the others, and bridge infill keeps the
-            // bridge speed there.
-            const OverhangSpeedCurves::Samples *speed_model = nullptr;
-            if (NOZZLE_CONFIG(enable_overhang_speed) && NOZZLE_CONFIG(enable_overhang_speed_model) &&
-                !NOZZLE_CONFIG(overhang_speed_model).empty()) {
-                speed_model = &m_overhang_speed_curves.samples(NOZZLE_CONFIG(overhang_speed_model), ref_speed);
-                if (speed_model->points.size() < 2)
-                    speed_model = nullptr;
-            }
             // ORCA: The overhang a supported wall can read, as its contours are simplified. The curve editor shades
             // it, so the overhang speed model applies as drawn from 0%. A path speed other than the wall speed is not
             // drawn: the ramp from it starts beyond the error, as with the 0-10% speed, and reaches the curve at its
@@ -10528,11 +10546,15 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             const double mild_overhang_speed = NOZZLE_CONFIG(overhang_0_4_speed).get_abs_value(ref_speed);
             if (speed_model != nullptr) {
                 const bool percent = speed_model->unit == OverhangSpeedUnit::Percent;
+                const bool ends_at_bridge_speed = path.role() == erOverhangPerimeter &&
+                    path.overhang_degree != FULLY_OVERHANGING_CURVE && !slow_curled_perimeters;
                 overhang_overlap_levels.values.clear();
                 dynamic_overhang_speeds.values.clear();
                 const double ramp_start = 100. * contour_error / path.width; // % of the line width
                 for (const auto &[overhang, model_speed] : speed_model->points) {
                     if (overhang > 0. && overhang <= ramp_start && overhang < 100.)
+                        continue;
+                    if (ends_at_bridge_speed && overhang > speed_model->last_span_start && overhang < 100.)
                         continue;
                     overhang_overlap_levels.values.push_back(100. - overhang);
                     // The estimator rounds speeds to whole mm/s, and one below 0.5mm/s would be written as a feed
@@ -10542,7 +10564,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                                                                  FloatOrPercent{1., false} : point);
                 }
                 dynamic_overhang_speeds.values.front() = FloatOrPercent{speed, false};
-                if (path.role() == erBridgeInfill)
+                if (ends_at_bridge_speed)
                     dynamic_overhang_speeds.values.back() = FloatOrPercent{FEATURE_SPEED(bridge, _mm3_per_mm), false};
             } else if (NOZZLE_CONFIG(enable_overhang_speed) && mild_overhang_speed >= 0.5) {
                 // Anchor 0% to the actual path speed (including resonance avoidance and small
@@ -10571,7 +10593,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
                 allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error),
                 speed_model != nullptr);
-            // A fully overhanging wall at overhang_totally_speed keeps it along its whole length.
+            // A fully overhanging wall at overhang_totally_speed, or at the model's speed at 100%, keeps it along its
+            // whole length.
             if (!NOZZLE_CONFIG(enable_overhang_speed) || use_overhang_totally_speed)
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;

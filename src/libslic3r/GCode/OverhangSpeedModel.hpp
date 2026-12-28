@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,8 +25,8 @@ enum class OverhangSpeedUnit {
 // One nozzle variant's value of the overhang speed model: points "x,y" separated by ';'. x is the overhang, the part of
 // the wall line width that is unsupported, in %, above 0 and up to 100, where the last point must be. y is the speed
 // there: in % of the wall speed when it ends in '%', otherwise in mm/s, one unit for all points. The point at 0% is
-// not saved: it is the speed of the wall itself. A blank value has no points; the overhang speeds of the five ranges
-// apply then.
+// not saved: it is the speed of the wall itself. A blank value has no points; the separate overhang speeds apply then:
+// those of the five ranges and the 100% one.
 struct OverhangSpeedCurve
 {
     OverhangSpeedUnit   unit = OverhangSpeedUnit::Percent;
@@ -57,6 +58,8 @@ public:
         OverhangSpeedUnit                      unit = OverhangSpeedUnit::Percent;
         // From 0% to the last point at 100%: overhang in %, speed in the unit of the curve.
         std::vector<std::pair<double, double>> points;
+        // The overhang of the curve's point before the one at 100%, or 0.
+        double                                 last_span_start = 0.;
     };
 
     // The samples of the curve of a saved value, from 100% at 0% in %, or from wall_speed in mm/s. Only the point at 0%
@@ -77,9 +80,14 @@ private:
 // is below 10% and the 0-10% speed is set. A target below 0.5mm/s, such as 0, is the wall speed, as slicing reads it;
 // one in % that needs a wall speed to tell counts as set. The curve takes the unit of most set
 // targets; wall_speed converts the others. Empty when that needs a wall speed and none is known.
+// Where overhang walls are detected, they are the walls at 100%: overhang_wall_speed is the wall speed their separate
+// speeds refer to, 0 when unknown, and the point at 100% is totally_speed, at most overhang_wall_speed, if it is above
+// 0, otherwise the bridge speed. Either is at most wall_speed, and with the slowdown for curled perimeters the 87%
+// target at the lower of the two wall speeds.
 std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>& speeds, double bridge_speed,
                                              bool slowdown_for_curled_perimeters, double wall_speed,
-                                             double supported_limit);
+                                             double supported_limit, const FloatOrPercent& totally_speed = {},
+                                             std::optional<double> overhang_wall_speed = std::nullopt);
 
 // The overhang in mm a supported wall can read. A wall and the contours of the layer below it are simplified
 // separately: the wall by the resolution, or by Arachne within the maximum wall deviation if that is larger, and the
@@ -92,17 +100,18 @@ double overhang_contour_error(double resolution, bool arachne, double wall_maxim
 double overhang_speed_supported_limit(const DynamicPrintConfig& config, double nozzle_diameter);
 
 // The curve of overhang_speed_curve_from_ranges() for one nozzle variant, a column of the print settings, with its
-// outer wall speed as the wall speed. A column the settings do not have takes their first.
+// outer wall speed as the wall speed, and the inner one for overhang walls. A column the settings do not have takes
+// their first.
 std::string overhang_speed_curve_from_config(const DynamicPrintConfig& config, size_t column, double supported_limit);
 
-// The curve Reset to defaults loads: that of overhang_speed_curve_from_config() with the five overhang speeds of parent
+// The curve Reset to defaults loads: that of overhang_speed_curve_from_config() with the overhang speeds of parent
 // and the other settings of config, so that a range at the wall speed, or a speed in %, follows the variant's own wall
-// speed, and the curve ends at its own bridge speed.
+// speed, and the curve ends at its own bridge speed where parent sets no 100% overhang speed.
 std::string overhang_speed_default_curve(const DynamicPrintConfig& config, const DynamicPrintConfig& parent,
                                          size_t column, double supported_limit);
 
 // The overhang speed model of a variant once its flag turns on or off. On, an empty model starts from ranges, the curve
-// of the five overhang speeds, which start remembers; one that does not read is left for the editor to show. Off, a
+// of the separate overhang speeds, which start remembers; one that does not read is left for the editor to show. Off, a
 // model that is still the curve it started from is empty again, and so is one that is the curve the ranges give now
 // where saved, the model saved, is empty (an undo brings the curve back but not start): trying the check box leaves the
 // settings as they were. The model saved stays.
@@ -123,8 +132,8 @@ class OverhangSpeedModel : public CurveModel
 public:
     // value: the saved value of the variant. wall_speed: its outer wall speed in mm/s, or 0 when unknown, which
     // places the point at 0% in mm/s and converts units. defaults: the saved value that Reset to defaults loads; when
-    // blank, or in another unit with no known wall speed, it loads an empty model, which slices with the five ranges.
-    // A model of a blank value is in their unit, so that a reset saves them as they are.
+    // blank, or in another unit with no known wall speed, it loads an empty model, which slices with the separate
+    // speeds. A model of a blank value is in their unit, so that a reset saves them as they are.
     explicit OverhangSpeedModel(const std::string& value = {}, double wall_speed = 0.0,
                                 const std::string& defaults = {});
 

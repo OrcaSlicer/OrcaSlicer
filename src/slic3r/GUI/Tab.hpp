@@ -739,13 +739,13 @@ public:
 	// selects it; -1 when the printer has no such extruder variant.
 	int			extruder_variant_index(int extruder_id, NozzleVolumeType nozzle_type);
 	// Follows the overhang speed model flag of the variant the tab shows: turned on, an empty model starts from the
-	// curve of its five overhang speeds; turned off before that curve was edited, a model saved empty is empty again.
+	// curve of its separate overhang speeds; turned off before that curve was edited, a model saved empty is empty again.
 	void		overhang_speed_model_flag_changed();
 
 protected:
 	// Saves the overhang speed models of all nozzle variants that the editor changed.
 	virtual void load_overhang_speed_models(const std::vector<std::string>& models);
-	// Fills the empty overhang speed model of a variant column from its five overhang speeds when on, or empties it
+	// Fills the empty overhang speed model of a variant column from its separate speeds when on, or empties it
 	// again when off, as a dependent edit of the flag. On an object tab, each selected object by its own settings and
 	// flag; off, a curve the flag filled gives way to the process's model.
 	virtual void fill_overhang_speed_model(size_t column, bool on);

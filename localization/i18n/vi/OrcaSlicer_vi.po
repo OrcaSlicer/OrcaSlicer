@@ -17529,8 +17529,8 @@ msgid "Use overhang speed model"
 msgstr "Dùng mô hình tốc độ phần nhô"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Đặt tốc độ phần nhô bằng một đường cong tốc độ theo phần nhô, thay cho năm khoảng tốc độ phần nhô. Khi mô hình trống, năm khoảng này được áp dụng."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Đặt tốc độ phần nhô bằng một đường cong tốc độ theo phần nhô, thay cho các tốc độ phần nhô riêng lẻ. Khi mô hình trống, các tốc độ riêng lẻ được áp dụng."
 
 # AI Translated
 msgid "Speed model"
@@ -17542,8 +17542,8 @@ msgstr "Mô hình tốc độ phần nhô"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Đường cong tốc độ thành theo phần nhô, tức phần không được đỡ của độ rộng đường thành, từ 0% đến 100%. Đường cong bắt đầu ở tốc độ thành tại 0% và đi qua các điểm một cách mượt mà, không vượt quá chúng. Tốc độ tính bằng mm/s hoặc bằng % của tốc độ thành, là tốc độ thành ngoài hoặc thành trong sau khi áp dụng giới hạn tốc độ thể tích và giới hạn đường nối khớp vát. Tốc độ cao hơn tốc độ thành chỉ in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\". Các điểm được chỉnh sửa trên đồ thị hoặc trong bảng ở trình chỉnh sửa mà nút này mở ra."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Đường cong tốc độ thành theo phần nhô, tức phần không được đỡ của độ rộng đường thành, từ 0% đến 100%. Đường cong bắt đầu ở tốc độ thành tại 0% và đi qua các điểm một cách mượt mà, không vượt quá chúng. Tốc độ tính bằng mm/s hoặc bằng % của tốc độ thành sau khi áp dụng giới hạn tốc độ thể tích và giới hạn đường nối khớp vát: tốc độ thành trong cho các thành trong, tốc độ thành ngoài cho các thành ngoài và mọi thành nhô. Tốc độ cao hơn tốc độ thành chỉ in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\", và không bao giờ áp dụng cho thành nhô. Thành nhô hoàn toàn chạy theo đường thẳng là mép của một cầu và giữ tốc độ cầu ngoài, trừ khi bật \"Giảm tốc cho chu vi cong\". Các điểm được chỉnh sửa trên đồ thị hoặc trong bảng ở trình chỉnh sửa mà nút này mở ra."
 
 # AI Translated
 msgid ""
@@ -39964,8 +39964,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Kéo các điểm trên đồ thị hoặc chỉnh sửa trong bảng. Phần nhô 0% là thành được đỡ hoàn toàn, 100% là thành in trên khoảng trống."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Tải đường cong từ năm tốc độ phần nhô của preset cha, theo tốc độ thành và tốc độ cầu của các cài đặt này."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Tải đường cong từ các tốc độ phần nhô riêng lẻ của preset cha, theo tốc độ thành và tốc độ cầu của các cài đặt này."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -40118,8 +40118,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Điểm đầu tiên là tốc độ thành tại phần nhô 0% và không thể thay đổi."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Mô hình trống. Áp dụng tốc độ phần nhô của năm khoảng."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Mô hình trống. Áp dụng các tốc độ phần nhô riêng lẻ."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

@@ -2583,7 +2583,9 @@ void PrintConfigDef::init_fff_params()
                      "applied even if the overhanging perimeter is part of a bridge.\n"
                      "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–87% overhang speed will be applied, limited by the bridge speed. "
                      "If the 100% overhang speed is set, a 100% overhanging perimeter that is not a straight line prints at that speed "
-                     "instead, limited to the 75–87% overhang speed.");
+                     "instead, limited to the 75–87% overhang speed.\n"
+                     "An overhang speed model that is enabled and not empty sets these speeds instead, without that "
+                     "limit.");
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
@@ -2731,8 +2733,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Use speed model");
     def->full_label = L("Use overhang speed model");
     def->category = L("Speed");
-    def->tooltip = L("Set the overhang speeds with a curve of speed against overhang instead of the five overhang "
-                     "speed ranges. While the model is empty, the five ranges apply.");
+    def->tooltip = L("Set the overhang speeds with a curve of speed against overhang instead of the separate overhang "
+                     "speeds. While the model is empty, the separate speeds apply.");
     def->mode = comExpert;
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
@@ -2746,10 +2748,13 @@ void PrintConfigDef::init_fff_params()
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% "
                      "to 100%. It starts at the wall speed at 0% and passes smoothly through its points without "
-                     "overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed "
-                     "after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with "
-                     "Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table "
-                     "in the editor that the button opens.");
+                     "overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam "
+                     "limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all "
+                     "overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above "
+                     "wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a "
+                     "straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for "
+                     "curled perimeters is enabled. The points are edited on a graph or in a table in the editor that "
+                     "the button opens.");
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionStrings{ "" });
 

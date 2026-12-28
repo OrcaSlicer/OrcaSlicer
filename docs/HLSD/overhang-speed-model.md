@@ -6,18 +6,18 @@ Walls that overhang the layer below print slower, so that they sag and curl less
 speeds (`overhang_0_4_speed` to `overhang_4_4_speed`) set targets at fixed overhangs, 10%, 25%, 50%,
 75% and 87% of the wall line width, and the speed blends linearly between them. A speed cannot be
 placed anywhere else, so a range such as 0–10%, where most walls of a curved surface lie, cannot be
-tuned in finer steps.
+tuned in finer steps. A sixth speed, `overhang_totally_speed`, is for walls over nothing.
 
-The overhang speed model is an alternative to the five speeds: a curve of wall speed against
+The overhang speed model is an alternative to these separate speeds: a curve of wall speed against
 overhang, from 0% (a fully supported wall) to 100% (a wall over nothing), with points anywhere
-along it. Both stay: a flag picks the model, and with the flag off or the model empty, the five
+along it. Both stay: a flag picks the model, and with the flag off or the model empty, the separate
 speeds apply and the G-code is theirs.
 
 ## Settings
 
 | Key | Type | Role |
 | --- | --- | --- |
-| `enable_overhang_speed_model` | nullable `coBools` per nozzle variant | Uses the model instead of the five speeds. Off by default. |
+| `enable_overhang_speed_model` | nullable `coBools` per nozzle variant | Uses the model instead of the separate speeds. Off by default. |
 | `overhang_speed_model` | `coStrings`, one string per nozzle variant | The points of each variant's curve. Empty by default. |
 
 Both are `PrintRegionConfig` options of the Speed category in Expert mode, listed in
@@ -47,11 +47,11 @@ saved points. PCHIP is monotone between two points and does not overshoot them, 
 two speeds stays between them, and two points at the same speed give a flat segment.
 
 The point at 0% is the anchor: 100 in %, the wall speed in mm/s. A speed in % is a percentage of the
-reference speed of each wall, the outer wall speed for outer walls and the inner wall speed for
-inner walls, after the filament's volumetric limits and the scarf joint speed, as for the five
-speeds. A speed in mm/s is the same for both, but the anchor follows the wall: a curve in mm/s starts
-at the inner wall speed for inner walls, so up to its second point, whose slope the anchor also
-sets, it bends differently from the outer wall's curve, which the editor draws.
+reference speed of each wall, the outer wall speed for outer and overhang walls and the inner wall
+speed for inner walls, after the filament's volumetric limits and the scarf joint speed. A speed in
+mm/s is the same for both, but the anchor follows the wall: a curve in mm/s starts at the inner wall
+speed for inner walls, so up to its second point, whose slope the anchor also sets, it bends
+differently from the outer wall's curve, which the editor draws.
 
 ## Use in slicing
 
@@ -92,14 +92,35 @@ and that one can lie as far out as the next point, as the five speeds blend to t
 **The point at 100%.** With the five speeds, the last control point is the external bridge speed, or
 with the slowdown for curled perimeters the 87% target, and is never a speed-up. The model's last
 point is a speed the user set, so the estimator's `last_speedup` lets it speed walls up like the
-others. Bridge infill keeps the bridge speed at 100%, because the middle of a bridge has nothing
-under it by design. Internal bridge infill takes the model's point there, but lies over sparse
-infill, inside the contours of the layer below that its overhang is measured against, so it reads as
-supported. With `detect_overhang_wall` on, the default, a wall whose centerline lies more
+others.
+
+**Bridges.** Only walls are overhangs: `GCode::_extrude_piece()` does not measure the lines of
+external and internal bridges, so they print at their own speed along their whole length, with the
+model as with the five speeds.
+
+**Overhang walls.** With `detect_overhang_wall` on, the default, a wall whose centerline lies more
 than half the nozzle diameter beyond the layer below is an overhang wall (`erOverhangPerimeter`)
-already when the perimeters are generated. It prints at the bridge speed, which the estimator never
-raises, so the model only slows such walls down; the point at 100% speeds up only walls that remain
-ordinary walls there.
+already when the perimeters are generated, so nearly all walls at 100% are such walls. The separate
+speeds print one that is not a straight line at `overhang_totally_speed`, because nothing holds it up,
+and a straight one at the bridge speed, because it is the edge of a bridge
+(`mark_fully_overhanging_curves()`). The model keeps that distinction:
+
+- A curved one prints at the model's point at 100% along its whole length, in place of
+  `overhang_totally_speed`. That speed can be above the bridge speed, but not above the outer wall
+  speed, also with speed-ups allowed. It applies as drawn with the slowdown for curled perimeters too,
+  which limits `overhang_totally_speed` to the 87% target: the limit keeps separate settings in order,
+  while a curve shows its order.
+- A straight one keeps the bridge speed at 100%. Its speed blends to that linearly from the curve's
+  point before 100% (`Samples::last_span_start`), as from the 87% target without a model, and not from
+  the last sample, whose place depends on how much the curve bends. Where that point lies within the
+  contour error, the blend starts from the path's own speed at 0%. With the slowdown for curled
+  perimeters on, which treats the walls of a bridge like other overhangs, it follows the curve to its
+  point at 100%. The estimator never raises it above the bridge speed.
+
+Both follow the outer wall's curve: the editor draws that curve and converts units with the outer wall
+speed, so the point at 100% prints as the editor shows it in either unit. The separate speeds measure
+overhang walls against the inner wall speed instead, because slicing counts only `erExternalPerimeter`
+as an outer wall.
 
 Speeds above the wall speed still print faster only under the conditions of the five speeds: Allow
 overhang speeds above wall speed on, a path at the wall speed and not on a scarf joint, and the
@@ -116,17 +137,24 @@ value reach it.
 
 **Walls of several regions.** `Layer::make_perimeters()` generates the walls of regions that print
 alike together. `Layer::is_perimeter_compatible()` therefore compares, at each nozzle, the curve each
-region uses (its string while the flag is on, otherwise none), and a change of either option
+region uses (its string while the flag is on, otherwise none), and with a curve in use the outer wall
+speed there, which the overhang walls among the inner walls refer to as well. A change of either option
 invalidates the perimeters (`PrintObject::invalidate_state_by_config_options`).
 
-## The curve of the five speeds
+## The curve of the separate speeds
 
-`overhang_speed_curve_from_ranges()` writes the curve that the five speeds of a variant describe:
+`overhang_speed_curve_from_ranges()` writes the curve that the separate speeds of a variant describe:
 
 - their targets at 10%, 25%, 50%, 75% and 87%, where a target below 0.5 mm/s, such as 0, is the
   wall speed, as slicing reads it, and a target in % counts as set when no wall speed resolves it;
-- at 100%, the external bridge speed, or with the slowdown for curled perimeters the 87% target, never
-  above the wall speed;
+- at 100%, the speed of a curved overhang wall: the 100% speed if it is set, in % of the inner wall
+  speed and at most that speed, otherwise the external bridge speed. Either is at most the outer wall
+  speed and, with the slowdown for curled perimeters, the 87% target, in % of the lower of the two wall
+  speeds. The separate speeds measure overhang walls against the inner wall and outer walls against
+  the outer wall, so a curved overhang wall never prints faster on the filled curve than with them. An
+  ordinary outer wall above 87% heads for the same point, which can be above the bridge speed that it
+  heads for without a model. With `detect_overhang_wall` off, there are only ordinary walls: the bridge
+  speed, or with the slowdown for curled perimeters the 87% target, never above the wall speed;
 - if the 0–10% speed is set and the contour error is below 10%, a point at the wall speed at the
   edge of the error, so that PCHIP keeps supported walls at their speed.
 
@@ -138,16 +166,17 @@ The curve is made with the outer wall speed, while the five speeds resolve a tar
 percentage against each wall's reference speed. One curve with one unit cannot hold both: in mm/s, its
 points at the wall speed are the outer wall speed in numbers, and in % its targets set in mm/s are
 converted with the outer wall speed. An inner wall whose speed differs from the outer wall's
-therefore can print at other speeds under the filled curve than under the five speeds; even a curve
-in % converts the bridge speed at 100% with the outer wall speed.
+therefore can print at other speeds under the filled curve than under the five speeds. With the
+slowdown for curled perimeters on, a 100% speed below the 87% target also slows the straight walls of
+bridges, which the separate speeds print at that target.
 
 With volumetric speeds on, the outer wall speed read here, as in the editor's unit conversion, and
 the bridge speed at 100% are the `outer_wall_speed` and `bridge_speed` settings in mm/s, not the
 speeds `GCode::feature_speed()` gets from the volumetric flows, so outer walls can differ too.
 
 `overhang_speed_curve_from_config()` gives that curve for a column of the print settings, with its
-outer wall speed. `overhang_speed_default_curve()` applies the parent preset's five speeds over the
-edited settings first, so that the curve follows the variant's own wall speed, bridge speed and line
+outer wall speed. `overhang_speed_default_curve()` applies the parent preset's separate speeds over the
+edited settings first, so that the curve follows the variant's own wall speeds, bridge speed and line
 width; on an object's tab, those of the object.
 
 ## GUI
@@ -157,16 +186,16 @@ The Overhang speed group of the Speed page shows the flag as a check box and the
 button calls `OptionsGroup::edit_curve`, which opens the editor for all variants.
 
 `ConfigManipulation::toggle_print_fff_options()` shows the flag while Slow down for overhang is on
-and the button while the flag is on. The model replaces the five speeds, so their line is hidden
+and the button while the flag is on. The model replaces the separate speeds, so their line is hidden
 while the model is on in Expert mode, where the model shows. Below Expert the model is not shown,
-and hiding the five speeds would leave the user no setting and no reason; there they stay visible
+and hiding the separate speeds would leave the user no setting and no reason; there they stay visible
 but disabled, with a tooltip that names the model.
 
-**Filling an empty model.** Turning the flag on fills an empty variant with the curve of its five
+**Filling an empty model.** Turning the flag on fills an empty variant with the curve of its separate
 speeds, so the user starts from what slices now. The tab remembers that curve (`TabPrint` and
 `TabPrintModel`, keyed by the object's `ModelConfig`), and turning the flag off while the model is
 still that curve empties it again. So does turning it off when the saved preset's model is empty
-and the model is the curve the five speeds give now, which covers an undo. Trying the check box
+and the model is the curve the separate speeds give now, which covers an undo. Trying the check box
 therefore leaves the settings as they were, and a curve saved in the preset stays. An object whose
 own flag is reset follows the process again, so its model is not filled. When the flag of an object
 turns off or is reset, a curve the tab remembers it filled gives way to the process's model.
@@ -184,7 +213,7 @@ turns off or is reset, a curve the tab remembers it filled gives way to the proc
   Converted speeds are rounded, so the model keeps the ones it converted: switching back restores
   them for the points that did not change since, and the curve reads unmodified again. The unit is
   the model's `rows_mode()`, so that undo and redo restore it with the points.
-- Reset to defaults loads `overhang_speed_default_curve()`. An empty table means that the five speeds
+- Reset to defaults loads `overhang_speed_default_curve()`. An empty table means that the separate speeds
   apply, and Add point inserts a flat curve at the wall speed from 0% to 100%. An empty model opens in
   the unit of the defaults, so that a reset saves them as they are.
 - Import and paste take the string of a variant as it is saved, besides the table's CSV
@@ -194,11 +223,10 @@ turns off or is reset, a curve the tab remembers it filled gives way to the proc
 
 ## Constraints
 
-- With the flag off, or the model empty, the G-code is the one the five speeds give: the model's
+- With the flag off, or the model empty, the G-code is the one the separate speeds give: the model's
   code path is not entered.
-- The model changes only speeds: those of walls and, where they overhang, of bridges and overhang
-  walls, as the five speeds do. It does not change which paths count as overhangs, bridges or
-  overhang walls, nor the overhang fan.
+- The model changes only the speeds of walls, overhang walls included, as the five speeds do. It does
+  not change which paths count as overhangs, bridges or overhang walls, nor the overhang fan.
 - Speeds are at most 1000% or 2000 mm/s, in the editor and in slicing, which bounds the editor's
   view. A curve has at most 50 points, counting the one at 0%, so that a value written by hand
   cannot make each path slow to slice: the editor adds and imports no more, and a saved value with
@@ -208,12 +236,15 @@ turns off or is reset, a curve the tab remembers it filled gives way to the proc
 
 - `tests/libslic3r/test_overhang_speed_model.cpp`: reading and validating strings, sampling within the
   tolerance and between the points, the cache, the editor's model (anchor, units, conversion, drag
-  bounds, defaults, seeds, pasted strings, undo and redo), the curve of the five speeds and the contour
+  bounds, defaults, seeds, pasted strings, undo and redo), the curve of the separate speeds, the contour
   error, the flag's fill, the models of an object, and the options.
 - `tests/libslic3r/test_config_variant_expansion.cpp`: the curves of each variant through the variant
   remaps of presets and objects.
 - `tests/fff_print/test_extrusion_processor.cpp`: wall speeds under the model, the drawn curve from 0%,
-  paths at another speed, speed-ups, bridge infill, the flag, and the errors of validation and slicing.
+  paths at another speed, speed-ups, bridges and the walls along them, the flag, and the errors of
+  validation and slicing.
+- `tests/fff_print/test_gcode.cpp`: curved overhang walls at the model's point at 100%, or at
+  `overhang_totally_speed` without a model in use.
 - `tests/fff_print/test_perimeters.cpp`: regions with different models, and with models they do not use.
 - `tests/fff_print/test_print.cpp`: the options invalidate the perimeters.
 - `tests/slic3rutils/curve_editor_gui/test_curve_editor.cpp`: the graph lays out again for a new

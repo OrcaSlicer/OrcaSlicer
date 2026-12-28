@@ -17994,8 +17994,8 @@ msgid "Use overhang speed model"
 msgstr "Overhangsnelheidsmodel gebruiken"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Stel de overhangsnelheden in met een curve van snelheid tegen overhang in plaats van met de vijf overhangbereiken. Zolang het model leeg is, gelden de vijf bereiken."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Stel de overhangsnelheden in met een curve van snelheid tegen overhang in plaats van met de afzonderlijke overhangsnelheden. Zolang het model leeg is, gelden de afzonderlijke snelheden."
 
 # AI Translated
 msgid "Speed model"
@@ -18007,8 +18007,8 @@ msgstr "Overhangsnelheidsmodel"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Een curve van de wandsnelheid tegen de overhang, het niet-ondersteunde deel van de lijnbreedte van de wand, van 0% tot 100%. Ze begint bij 0% op de wandsnelheid en loopt vloeiend door de punten zonder die te overschrijden. Snelheden zijn in mm/s of in % van de wandsnelheid, de snelheid van de buiten- of binnenwand na de beperkingen door volumetrische snelheid en schuine naad. Snelheden boven de wandsnelheid printen alleen sneller als 'Overhangsnelheden boven de wandsnelheid toestaan' is ingeschakeld. De punten worden bewerkt in een grafiek of in een tabel in de editor die de knop opent."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Een curve van de wandsnelheid tegen de overhang, het niet-ondersteunde deel van de lijnbreedte van de wand, van 0% tot 100%. Ze begint bij 0% op de wandsnelheid en loopt vloeiend door de punten zonder die te overschrijden. Snelheden zijn in mm/s of in % van de wandsnelheid na de beperkingen door volumetrische snelheid en schuine naad: de snelheid van de binnenwand voor binnenwanden, die van de buitenwand voor buitenwanden en alle overhangende wanden. Snelheden boven de wandsnelheid printen alleen sneller als 'Overhangsnelheden boven de wandsnelheid toestaan' is ingeschakeld, en nooit op overhangende wanden. Een volledig overhangende wand die in een rechte lijn loopt, is de rand van een brug en behoudt de snelheid van externe bruggen, tenzij 'Afremmen voor omgekrulde perimeters' is ingeschakeld. De punten worden bewerkt in een grafiek of in een tabel in de editor die de knop opent."
 
 # AI Translated
 msgid ""
@@ -41212,8 +41212,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Sleep punten in de grafiek of bewerk ze in de tabel. 0% overhang is een volledig ondersteunde wand, 100% een wand boven het niets."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Laad de curve van de vijf overhangsnelheden van de bovenliggende voorinstelling, bij de wand- en brugsnelheden van deze instellingen."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Laad de curve van de afzonderlijke overhangsnelheden van de bovenliggende voorinstelling, bij de wand- en brugsnelheden van deze instellingen."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -41366,8 +41366,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Het eerste punt is de wandsnelheid bij 0% overhang en kan niet worden gewijzigd."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Het model is leeg. De overhangsnelheden van de vijf bereiken zijn van toepassing."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Het model is leeg. De afzonderlijke overhangsnelheden zijn van toepassing."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

@@ -1826,6 +1826,47 @@ TEST_CASE("overhang_totally_speed uses the reference wall speed of the other ove
     }
 }
 
+TEST_CASE("A fully overhanging wall that is not straight prints at the overhang speed model's speed at 100 percent",
+          "[GCode][OverhangSpeedModel]")
+{
+    // The model replaces both the 7 mm/s of overhang_totally_speed and the limit to the 12 mm/s of the 75-87% speed
+    // with Slow down for curled perimeters. Its speed can be above the 25 mm/s bridge speed, at most the 60 mm/s outer
+    // wall speed, which it also refers to in %, also where speed-ups are allowed, and is at least 1 mm/s.
+    const bool curled = GENERATE(false, true);
+    const auto [model, expected] = GENERATE(table<std::string, int>({
+        { "87,10%;100,20%", 12 },
+        { "87,10;100,40", 40 },
+        { "87,100;100,100", 60 },
+        { "87,10;100,0.3", 1 },
+    }));
+    CAPTURE(model, curled);
+    DynamicPrintConfig config = overhang_totally_speed_config("7", true);
+    config.set_deserialize_strict({
+        { "enable_overhang_speed_model", "1" },
+        { "allow_overhang_speedup", "1" },
+        { "slowdown_for_curled_perimeters", curled ? "1" : "0" },
+        { "inner_wall_speed", "90" },
+    });
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = { model };
+    CHECK(overhang_wall_speeds(plate_on_small_pillar(), config) == std::set<int>{ expected });
+}
+
+TEST_CASE("overhang_totally_speed applies while the overhang speed model is off or has no points",
+          "[GCode][OverhangSpeedModel]")
+{
+    const auto [model_on, model] = GENERATE(table<const char *, std::string>({
+        { "0", "87,10;100,40" },
+        { "1", "" },
+        { "1", " ; " },
+    }));
+    CAPTURE(model_on, model);
+    // 10% is of the inner wall speed of 90 mm/s, as without a model.
+    DynamicPrintConfig config = overhang_totally_speed_config("10%", true);
+    config.set_deserialize_strict({ { "enable_overhang_speed_model", model_on }, { "inner_wall_speed", "90" } });
+    config.option<ConfigOptionStrings>("overhang_speed_model", true)->values = { model };
+    CHECK(overhang_wall_speeds(plate_on_small_pillar(), config) == std::set<int>{ 9 });
+}
+
 TEST_CASE("A hotend rack printer flushes only a hotend that held another filament", "[GCode][Rack]")
 {
     // Two hotends give each filament one of its own, so a swap finds its filament already loaded. One hotend is

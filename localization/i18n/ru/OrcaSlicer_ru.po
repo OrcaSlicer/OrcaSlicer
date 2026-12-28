@@ -16348,8 +16348,8 @@ msgid "Use overhang speed model"
 msgstr "Использовать модель скоростей на нависаниях"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Задаёт скорости на нависаниях кривой зависимости скорости от нависания вместо пяти диапазонов скоростей на нависаниях. Пока модель пуста, действуют пять диапазонов."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Задаёт скорости на нависаниях кривой зависимости скорости от нависания вместо отдельных скоростей на нависаниях. Пока модель пуста, действуют отдельные скорости."
 
 # AI Translated
 msgid "Speed model"
@@ -16361,8 +16361,8 @@ msgstr "Модель скоростей на нависаниях"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Кривая зависимости скорости периметра от нависания — доли ширины линии периметра без опоры, от 0% до 100%. В точке 0% она начинается со скорости периметра и плавно проходит через свои точки, не выходя за их значения. Скорости задаются в мм/с или в % от скорости периметра: внешнего или внутреннего, с учётом ограничений объёмного расхода и косого шва. Скорость выше скорости периметра применяется, только если включена опция «Разрешать скорость на нависаниях выше скорости периметров». Точки редактируются на графике или в таблице в редакторе, который открывается кнопкой."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Кривая зависимости скорости периметра от нависания — доли ширины линии периметра без опоры, от 0% до 100%. В точке 0% она начинается со скорости периметра и плавно проходит через свои точки, не выходя за их значения. Скорости задаются в мм/с или в % от скорости периметра с учётом ограничений объёмного расхода и косого шва: для внутренних периметров — от скорости внутреннего, для внешних и всех нависающих — от скорости внешнего. Скорость выше скорости периметра применяется, только если включена опция «Разрешать скорость на нависаниях выше скорости периметров», а на нависающих периметрах — никогда. Полностью нависающий периметр, идущий по прямой, — это край моста: он сохраняет скорость внешнего моста, если не включена опция «Замедляться на изогнутых периметрах». Точки редактируются на графике или в таблице в редакторе, который открывается кнопкой."
 
 # AI Translated
 msgid ""
@@ -38580,8 +38580,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Перетаскивайте точки на графике или правьте их в таблице. Нависание 0% — полностью опёртый периметр, 100% — периметр над пустотой."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Загрузить кривую из пяти скоростей на нависаниях родительского профиля при скоростях периметров и мостов из этих настроек."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Загрузить кривую из отдельных скоростей на нависаниях родительского профиля при скоростях периметров и мостов из этих настроек."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -38734,8 +38734,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Первая точка — скорость периметра при нависании 0%, её нельзя изменить."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Модель пуста. Действуют скорости на нависаниях пяти диапазонов."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Модель пуста. Действуют отдельные скорости на нависаниях."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

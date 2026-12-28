@@ -16820,8 +16820,8 @@ msgid "Use overhang speed model"
 msgstr "Naudoti iškyšų greičio modelį"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Nustatykite iškyšų greitį greičio ir iškyšos kreive vietoje penkių iškyšų greičio intervalų. Kol modelis tuščias, taikomi penki intervalai."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Nustatykite iškyšų greitį greičio ir iškyšos kreive vietoje atskirų iškyšų greičių. Kol modelis tuščias, taikomi atskiri greičiai."
 
 # AI Translated
 msgid "Speed model"
@@ -16833,8 +16833,8 @@ msgstr "Iškyšų greičio modelis"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Sienelės greičio kreivė pagal iškyšą; iškyša – sienelės linijos pločio dalis, neturinti atramos, nuo 0% iki 100%. Ties 0% kreivė prasideda sienelės greičiu ir sklandžiai eina per savo taškus, jų neviršydama. Greičiai nurodomi mm/s arba sienelės greičio procentais; sienelės greitis – tai išorinės arba vidinės sienelės greitis, pritaikius tūrinio ir įstrižosios jungties siūlės apribojimus. Greičiu, viršijančiu sienelės greitį, spausdinama greičiau tik įjungus „Leisti iškyšų greitį viršyti sienelių greitį“. Taškai redaguojami grafike arba lentelėje redaktoriuje, kurį atidaro mygtukas."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Sienelės greičio kreivė pagal iškyšą; iškyša – sienelės linijos pločio dalis, neturinti atramos, nuo 0% iki 100%. Ties 0% kreivė prasideda sienelės greičiu ir sklandžiai eina per savo taškus, jų neviršydama. Greičiai nurodomi mm/s arba sienelės greičio procentais, pritaikius tūrinio ir įstrižosios jungties siūlės apribojimus: vidinėms sienelėms – vidinės sienelės greičio, išorinėms ir visoms pakibusios dalies sienelėms – išorinės sienelės greičio. Greičiu, viršijančiu sienelės greitį, spausdinama greičiau tik įjungus „Leisti iškyšų greitį viršyti sienelių greitį“, o pakibusios dalies sienelės niekada nepagreitinamos. Visiškai kyšanti sienelė, einanti tiesia linija, yra tilto kraštas ir išlaiko išorinio tilto greitį, nebent įjungta „Sulėtinti greitį riečiantis perimetrams“. Taškai redaguojami grafike arba lentelėje redaktoriuje, kurį atidaro mygtukas."
 
 # AI Translated
 msgid ""
@@ -39052,8 +39052,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Vilkite taškus grafike arba redaguokite juos lentelėje. 0% iškyša – visiškai atremta sienelė, 100% – sienelė virš tuštumos."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Įkelti pirminio profilio penkių iškyšų greičių kreivę su šių nustatymų sienelių ir tiltų greičiais."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Įkelti pirminio profilio atskirų iškyšų greičių kreivę su šių nustatymų sienelių ir tiltų greičiais."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -39214,8 +39214,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Pirmas taškas – sienelės greitis ties 0% iškyša; jo keisti negalima."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Taikomi penkių intervalų iškyšų greičiai, nes modelis tuščias."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Taikomi atskiri iškyšų greičiai, nes modelis tuščias."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

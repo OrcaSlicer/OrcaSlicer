@@ -16525,8 +16525,8 @@ msgid "Use overhang speed model"
 msgstr "Utiliser le modèle de vitesse de surplomb"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "Définit les vitesses de surplomb avec une courbe de la vitesse en fonction du surplomb, à la place des cinq plages de surplomb. Tant que le modèle est vide, les cinq plages s'appliquent."
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "Définit les vitesses de surplomb avec une courbe de la vitesse en fonction du surplomb, à la place des vitesses de surplomb séparées. Tant que le modèle est vide, les vitesses séparées s'appliquent."
 
 # AI Translated
 msgid "Speed model"
@@ -16538,8 +16538,8 @@ msgstr "Modèle de vitesse de surplomb"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Une courbe de la vitesse de paroi en fonction du surplomb, la part non soutenue de la largeur de ligne de la paroi, de 0% à 100%. Elle part de la vitesse de paroi à 0% et passe en douceur par ses points sans les dépasser. Les vitesses sont en mm/s ou en % de la vitesse de paroi, c'est-à-dire la vitesse de la paroi extérieure ou intérieure après les limites de vitesse volumétrique et de biseau. Les vitesses supérieures à la vitesse de paroi n'impriment plus vite que si « Autoriser des vitesses de surplomb supérieures à la vitesse de paroi » est activé. Les points se modifient sur un graphique ou dans un tableau de l'éditeur que le bouton ouvre."
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Une courbe de la vitesse de paroi en fonction du surplomb, la part non soutenue de la largeur de ligne de la paroi, de 0% à 100%. Elle part de la vitesse de paroi à 0% et passe en douceur par ses points sans les dépasser. Les vitesses sont en mm/s ou en % de la vitesse de paroi après les limites de vitesse volumétrique et de biseau : la vitesse de la paroi intérieure pour les parois intérieures, celle de la paroi extérieure pour les parois extérieures et toutes les parois en surplomb. Les vitesses supérieures à la vitesse de paroi n'impriment plus vite que si « Autoriser des vitesses de surplomb supérieures à la vitesse de paroi » est activé, et jamais sur les parois en surplomb. Une paroi entièrement en surplomb qui suit une ligne droite est le bord d'un pont et garde la vitesse du pont externe, sauf si « Ralentir lors des périmètres courbés » est activé. Les points se modifient sur un graphique ou dans un tableau de l'éditeur que le bouton ouvre."
 
 # AI Translated
 msgid ""
@@ -38222,8 +38222,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "Faites glisser les points sur le graphique ou modifiez-les dans le tableau. 0% de surplomb correspond à une paroi entièrement soutenue, 100% à une paroi dans le vide."
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "Charge la courbe des cinq vitesses de surplomb du préréglage parent, aux vitesses de paroi et de pont de ces réglages."
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "Charge la courbe des vitesses de surplomb séparées du préréglage parent, aux vitesses de paroi et de pont de ces réglages."
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -38376,8 +38376,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Le premier point est la vitesse de paroi à 0% de surplomb et ne peut pas être modifié."
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "Le modèle est vide. Les vitesses de surplomb des cinq plages s'appliquent."
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "Le modèle est vide. Les vitesses de surplomb séparées s'appliquent."
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""

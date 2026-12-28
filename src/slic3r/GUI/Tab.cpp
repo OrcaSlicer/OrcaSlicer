@@ -4250,7 +4250,7 @@ static double printer_nozzle_diameter(const PresetBundle& bundle, int extruder)
     return diameters == nullptr || diameters->empty() ? 0. : diameters->get_at(size_t(std::max(extruder, 0)));
 }
 
-// The curve of a variant's five overhang speed ranges as config sets them, for a nozzle.
+// The curve of a variant's separate overhang speeds as config sets them, for a nozzle.
 static std::string overhang_speed_ranges(const DynamicPrintConfig& config, size_t column, double nozzle)
 {
     return overhang_speed_curve_from_config(config, column, overhang_speed_supported_limit(config, nozzle));
@@ -4323,7 +4323,7 @@ void TabPrint::edit_overhang_speed_model()
         variants.push_back({wxEmptyString, size_t(current)});
         extruders[size_t(current)] = get_current_active_extruder();
     }
-    // Reset to defaults loads the curve of the parent preset's five overhang speed ranges, read with the other
+    // Reset to defaults loads the curve of the parent preset's separate overhang speeds, read with the other
     // settings edited here, such as the wall speed of the preset or of the object.
     const Preset* parent = m_preset_bundle->prints.get_selected_preset_parent();
     const DynamicPrintConfig& parent_config = parent != nullptr ? parent->config : *m_config;

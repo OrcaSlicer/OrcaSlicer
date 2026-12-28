@@ -74,8 +74,8 @@ OverhangSpeedModelDialog::OverhangSpeedModelDialog(wxWindow* parent, std::vector
     m_models.resize(m_columns.size());
     // One line of help in a smaller font leaves the graph the room of the header's controls.
     set_help_font(Label::Body_13);
-    set_reset_tooltip(_L("Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds "
-                         "of these settings."));
+    set_reset_tooltip(_L("Load the curve of the parent preset's separate overhang speeds, at the wall and bridge "
+                         "speeds of these settings."));
     auto* row = new wxBoxSizer(wxHORIZONTAL);
     if (m_variants.size() > 1) {
         std::vector<wxString> labels;

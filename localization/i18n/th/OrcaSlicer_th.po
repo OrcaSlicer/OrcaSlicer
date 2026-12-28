@@ -16805,8 +16805,8 @@ msgid "Use overhang speed model"
 msgstr "ใช้แบบจำลองความเร็วส่วนยื่น"
 
 # AI Translated
-msgid "Set the overhang speeds with a curve of speed against overhang instead of the five overhang speed ranges. While the model is empty, the five ranges apply."
-msgstr "กำหนดความเร็วส่วนยื่นด้วยเส้นโค้งของความเร็วเทียบกับส่วนยื่น แทนช่วงความเร็วส่วนยื่นทั้งห้าช่วง ขณะที่แบบจำลองว่างเปล่า จะใช้ห้าช่วงนั้น"
+msgid "Set the overhang speeds with a curve of speed against overhang instead of the separate overhang speeds. While the model is empty, the separate speeds apply."
+msgstr "กำหนดความเร็วส่วนยื่นด้วยเส้นโค้งของความเร็วเทียบกับส่วนยื่น แทนความเร็วส่วนยื่นที่กำหนดแยกกัน ขณะที่แบบจำลองว่างเปล่า จะใช้ความเร็วที่กำหนดแยกกันนั้น"
 
 # AI Translated
 msgid "Speed model"
@@ -16818,8 +16818,8 @@ msgstr "แบบจำลองความเร็วส่วนยื่น
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "เส้นโค้งของความเร็วผนังเทียบกับส่วนยื่น ซึ่งคือสัดส่วนของความกว้างเส้นผนังที่ไม่มีส่วนรองรับ ตั้งแต่ 0% ถึง 100% เส้นโค้งเริ่มที่ความเร็วผนังเมื่อ 0% และผ่านจุดต่าง ๆ อย่างราบรื่นโดยไม่เกินจุดเหล่านั้น ความเร็วเป็นมม./วินาที หรือเป็น % ของความเร็วผนัง คือความเร็วผนังด้านนอกหรือด้านในหลังจากใช้ขีดจำกัดความเร็วปริมาตรและขีดจำกัดของรอยต่อ Scarf แล้ว ความเร็วที่สูงกว่าความเร็วผนังจะพิมพ์เร็วขึ้นก็ต่อเมื่อเปิดใช้งาน \"อนุญาตความเร็วส่วนยื่นที่สูงกว่าความเร็วผนัง\" แก้ไขจุดได้บนกราฟหรือในตารางในตัวแก้ไขที่เปิดจากปุ่ม"
+msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed after volumetric and scarf-seam limits: the inner wall speed for inner walls, the outer wall speed for outer walls and all overhang walls. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled, and never on overhang walls. A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the external bridge speed, unless Slow down for curled perimeters is enabled. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "เส้นโค้งของความเร็วผนังเทียบกับส่วนยื่น ซึ่งคือสัดส่วนของความกว้างเส้นผนังที่ไม่มีส่วนรองรับ ตั้งแต่ 0% ถึง 100% เส้นโค้งเริ่มที่ความเร็วผนังเมื่อ 0% และผ่านจุดต่าง ๆ อย่างราบรื่นโดยไม่เกินจุดเหล่านั้น ความเร็วเป็นมม./วินาที หรือเป็น % ของความเร็วผนัง หลังจากใช้ขีดจำกัดความเร็วปริมาตรและขีดจำกัดของรอยต่อ Scarf แล้ว โดยใช้ความเร็วผนังด้านในสำหรับผนังด้านใน และความเร็วผนังด้านนอกสำหรับผนังด้านนอกและผนังส่วนยื่นทั้งหมด ความเร็วที่สูงกว่าความเร็วผนังจะพิมพ์เร็วขึ้นก็ต่อเมื่อเปิดใช้งาน \"อนุญาตความเร็วส่วนยื่นที่สูงกว่าความเร็วผนัง\" และผนังส่วนยื่นจะไม่ถูกเร่งความเร็วเลย ผนังที่ยื่นออกทั้งหมดและเป็นเส้นตรงคือขอบของสะพาน จึงยังคงใช้ความเร็วสะพานภายนอก เว้นแต่จะเปิดใช้งาน \"ชะลอความเร็วลงสำหรับขอบเขตที่โค้งงอ\" แก้ไขจุดได้บนกราฟหรือในตารางในตัวแก้ไขที่เปิดจากปุ่ม"
 
 # AI Translated
 msgid ""
@@ -39010,8 +39010,8 @@ msgid "Drag points on the graph or edit them in the table. 0% overhang is a full
 msgstr "ลากจุดบนกราฟหรือแก้ไขในตาราง ส่วนยื่น 0% คือผนังที่มีส่วนรองรับเต็มที่ ส่วนยื่น 100% คือผนังที่พิมพ์เหนือที่ว่าง"
 
 # AI Translated
-msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
-msgstr "โหลดเส้นโค้งของความเร็วส่วนยื่นทั้งห้าของพรีเซ็ตแม่ ที่ความเร็วผนังและความเร็วสะพานของการตั้งค่าเหล่านี้"
+msgid "Load the curve of the parent preset's separate overhang speeds, at the wall and bridge speeds of these settings."
+msgstr "โหลดเส้นโค้งของความเร็วส่วนยื่นที่กำหนดแยกกันของพรีเซ็ตแม่ ที่ความเร็วผนังและความเร็วสะพานของการตั้งค่าเหล่านี้"
 
 # AI Translated
 msgid "The nozzle variant whose curve the editor shows."
@@ -39172,8 +39172,8 @@ msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "จุดแรกคือความเร็วผนังเมื่อส่วนยื่น 0% และเปลี่ยนไม่ได้"
 
 # AI Translated
-msgid "The model is empty. The overhang speeds of the five ranges apply."
-msgstr "แบบจำลองว่างเปล่า จะใช้ความเร็วส่วนยื่นของห้าช่วง"
+msgid "The model is empty. The separate overhang speeds apply."
+msgstr "แบบจำลองว่างเปล่า จะใช้ความเร็วส่วนยื่นที่กำหนดแยกกัน"
 
 # AI Translated
 #: resources/data/hints.ini: [hint:Precise wall]
