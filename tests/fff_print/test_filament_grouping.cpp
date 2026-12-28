@@ -124,24 +124,6 @@ std::vector<double> flush_matrix(int filaments, int extruders)
     return matrix;
 }
 
-// The vendor's system presets on top of the filament library's, loaded once per vendor from the shipped profiles.
-PresetBundle &vendor_bundle(const std::string &vendor)
-{
-    static std::map<std::string, std::unique_ptr<PresetBundle>> bundles;
-    auto                                                        &bundle = bundles[vendor];
-    if (!bundle) {
-        auto                          loaded = std::make_unique<PresetBundle>();
-        const boost::filesystem::path dir(PROFILES_DIR);
-        const auto                    errors = loaded->load_vendors({{PresetBundle::ORCA_FILAMENT_LIBRARY, dir}, {vendor, dir}},
-                                                                    ForwardCompatibilitySubstitutionRule::EnableSilent, false)
-                                .second;
-        INFO("load errors: " << errors);
-        REQUIRE(errors.empty());
-        bundle = std::move(loaded);
-    }
-    return *bundle;
-}
-
 const Preset *find_tpu(PresetBundle &bundle)
 {
     for (const Preset &preset : bundle.filaments)
@@ -153,7 +135,7 @@ const Preset *find_tpu(PresetBundle &bundle)
 // Slices the fixture into print, with what its agent reports when reported is set, and returns the G-code.
 std::string slice_fixture(const GroupingFixture &fixture, Print &print, const ReportedCapabilities *reported = nullptr)
 {
-    PresetBundle &bundle = vendor_bundle(fixture.vendor);
+    PresetBundle &bundle = Test::vendor_bundle(fixture.vendor);
     // Each fixture starts from a new project.
     bundle.project_config.apply_only(FullPrintConfig::defaults(), bundle.project_config.keys());
     REQUIRE(bundle.printers.select_preset_by_name(fixture.printer, true));
