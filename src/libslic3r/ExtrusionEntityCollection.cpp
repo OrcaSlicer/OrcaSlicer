@@ -8,6 +8,11 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
+#include <utility>
+#include <vector>
 
 namespace Slic3r {
 
@@ -109,10 +114,36 @@ void ExtrusionEntityCollection::polygons_covered_by_width(Polygons &out, const f
         entity->polygons_covered_by_width(out, scaled_epsilon);
 }
 
+static void collect_leaves(const ExtrusionEntityCollection &collection, std::vector<const ExtrusionEntity*> &leaves)
+{
+    for (const ExtrusionEntity *entity : collection.entities)
+        if (entity->is_collection())
+            collect_leaves(*static_cast<const ExtrusionEntityCollection*>(entity), leaves);
+        else
+            leaves.push_back(entity);
+}
+
 void ExtrusionEntityCollection::polygons_covered_by_spacing(Polygons &out, const float scaled_epsilon) const
 {
-    for (const ExtrusionEntity *entity : this->entities)
-        entity->polygons_covered_by_spacing(out, scaled_epsilon);
+    // The first layer of a wide support has thousands of lines, each outlined on its own.
+    constexpr size_t many = 256;
+    if (this->items_count() < many) {
+        for (const ExtrusionEntity *entity : this->entities)
+            entity->polygons_covered_by_spacing(out, scaled_epsilon);
+        return;
+    }
+    std::vector<const ExtrusionEntity*> leaves;
+    collect_leaves(*this, leaves);
+    std::vector<Polygons> covered(leaves.size());
+    // Isolated, as some callers are themselves run side by side.
+    tbb::this_task_arena::isolate([&]() {
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, leaves.size()), [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t i = range.begin(); i < range.end(); ++ i)
+                leaves[i]->polygons_covered_by_spacing(covered[i], scaled_epsilon);
+        });
+    });
+    for (Polygons &polygons : covered)
+        polygons_append(out, std::move(polygons));
 }
 
 // Recursively count paths and loops contained in this collection.

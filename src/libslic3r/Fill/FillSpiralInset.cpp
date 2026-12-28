@@ -402,9 +402,15 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     const size_t      wall_count = walls.size();
     std::vector<int>  nesting_depth(wall_count, 0), parent(wall_count, -1);
     std::vector<char> inside(wall_count * wall_count, 0);
+    // Around many holes few of the walls have the point even in their box.
+    std::vector<BoundingBox> wall_boxes;
+    wall_boxes.reserve(wall_count);
+    for (const Polygon& outline : wall_outlines)
+        wall_boxes.emplace_back(get_extents(outline));
     for (size_t i = 0; i < wall_count; ++i)
         for (size_t j = 0; j < wall_count; ++j)
-            if (i != j && wall_outlines[j].contains(walls[i]->junctions.front().p)) {
+            if (const Point& start = walls[i]->junctions.front().p;
+                i != j && wall_boxes[j].contains(start) && wall_outlines[j].contains(start)) {
                 inside[i * wall_count + j] = 1;
                 ++nesting_depth[i];
             }

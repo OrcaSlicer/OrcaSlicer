@@ -4,12 +4,15 @@
 #include <cstdlib>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Line.hpp"
 #include "libslic3r/Polyline.hpp"
@@ -239,6 +242,33 @@ TEST_CASE("Scarf loop drops the micro segments the seam insertion leaves at both
         CHECK_THAT(unscale_(loop.starts.front().polyline.lines().front().length()), WithinAbs(0.3, 1e-3));
         CHECK_THAT(unscale_(loop.paths.front().polyline.lines().back().length()), WithinAbs(0.3, 1e-3));
     }
+}
+
+TEST_CASE("The area a collection covers by its spacing is that of its entities in turn", "[ExtrusionEntity]")
+{
+    // Few of them are outlined one after another, many in parallel.
+    const int count = GENERATE(40, 700);
+    CAPTURE(count);
+    // Lines one over another, five at a time in the collection itself or in one nested in it, which holds another.
+    ExtrusionEntityCollection all;
+    Polygons                  expected;
+    for (int i = 0; i < count; i += 5) {
+        ExtrusionEntityCollection outer, inner;
+        for (int j = 0; j < 5; ++ j) {
+            const double        y    = i + j;
+            const ExtrusionPath path = path_through({{0., y}, {1. + (i + j) % 7, y}}).front();
+            path.polygons_covered_by_spacing(expected, 10.f);
+            (i % 2 == 0 ? all : j < 2 ? outer : inner).append(path);
+        }
+        if (i % 2 == 1) {
+            outer.append(inner);
+            all.append(outer);
+        }
+    }
+    Polygons covered;
+    all.polygons_covered_by_spacing(covered, 10.f);
+    REQUIRE(covered.size() == size_t(count));
+    CHECK(covered == expected);
 }
 
 TEST_CASE("Splitting a loop keeps the overhang mark of the path it splits", "[ExtrusionEntity]")
