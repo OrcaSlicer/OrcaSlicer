@@ -2721,6 +2721,7 @@ static bool rib_clearance_refuses_object_at(const char *type, double y)
         { "prime_tower_width",                 20 },
         { "layer_height",                      0.2 },
         { "initial_layer_print_height",        0.2 },
+        { "max_layer_height",                  "0.2" }, // keeps skipped layers from thickening the change, which resizes the tower
         { "skirt_loops",                       0 },
         { "brim_type",                         "no_brim" },
         { "layer_change_gcode",                "G92 E0\n" },
