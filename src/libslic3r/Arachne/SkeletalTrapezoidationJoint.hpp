@@ -33,12 +33,11 @@ public:
     coord_t distance_to_boundary;
     coord_t bead_count;
     float transition_ratio; //! The distance near the skeleton to leave free because this joint is in the middle of a transition, as a fraction of the inner bead width of the bead at the higher transition.
-    bool squared; //!< Whether distance_to_boundary is measured to the mitered sides of an inner corner, see SkeletalTrapezoidation::squareCorners().
+    bool mitered = false; //!< Whether distance_to_boundary is that to the extended sides of a corner, see SkeletalTrapezoidation::sharpenInnerCorners().
     SkeletalTrapezoidationJoint()
     : distance_to_boundary(-1)
     , bead_count(-1)
     , transition_ratio(0)
-    , squared(false)
     {}
 
     bool hasBeading() const

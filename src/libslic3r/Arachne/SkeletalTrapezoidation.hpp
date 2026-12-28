@@ -4,7 +4,6 @@
 #ifndef SKELETAL_TRAPEZOIDATION_H
 #define SKELETAL_TRAPEZOIDATION_H
 
-#include <cstddef>
 #include <boost/polygon/voronoi.hpp>
 #include <ankerl/unordered_dense.h>
 #include <memory> // smart pointers
@@ -69,7 +68,7 @@ class SkeletalTrapezoidation
     coord_t transition_filter_dist; //!< Filter transition mids (i.e. anchors) closer together than this
     coord_t allowed_filter_deviation; //!< The allowed line width deviation induced by filtering
     coord_t beading_propagation_transition_dist; //!< When there are different beadings propagated from below and from above, use this transitioning distance
-    coord_t square_corners_radius; //!< Square the inner corners where the skeleton is no further than this from the boundary
+    coord_t sharp_corners_radius; //!< Miter the inner corners where the skeleton is no further than this from the boundary, 0 for none
     //!< Filter areas marked as 'central' smaller than this
     inline coord_t central_filter_dist() { return scaled<coord_t>(0.02); }
     //!< Generic arithmatic inaccuracy. Only used to determine whether a transition really needs to insert an extra edge.
@@ -105,9 +104,8 @@ public:
      * \param beading_propagation_transition_dist When there are different
      * beadings propagated from below and from above, use this transitioning
      * distance.
-     * \param square_corners_radius Lines turn square round the sharp inner
-     * corners of parts up to this far across to either side, see
-     * \ref squareCorners(). 0 rounds them all.
+     * \param sharp_corners_radius Lines turn at a point round the sharp inner
+     * corners of parts up to this far across to either side. 0 rounds them all.
      */
     SkeletalTrapezoidation(const Polygons& polys,
                            const BeadingStrategy& beading_strategy,
@@ -116,7 +114,7 @@ public:
     , coord_t transition_filter_dist
     , coord_t allowed_filter_deviation
     , coord_t beading_propagation_transition_dist
-    , coord_t square_corners_radius = 0);
+    , coord_t sharp_corners_radius = 0);
 
     /*!
      * A skeletal graph through the polygons that we need to fill with beads.
@@ -171,33 +169,15 @@ protected:
      */
     void constructFromPolygons(const Polygons& polys);
 
-    //! The part of the outline a Voronoi cell belongs to: a side, a point, or a sharp inner corner with its two sides.
-    struct Source
-    {
-        Point                  start, end; //!< Equal for a point
-        std::vector<Vec2d>     normals;    //!< Inward normals of the side, or of both sides of a sharp inner corner
-        double                 shortest_side{0.};
-        bool                   sharp{false}; //!< Whether it is a sharp inner corner, also when that is to be round
-        edge_t                *first{nullptr}, *last{nullptr}; //!< First and last edge of the cell
-
-        bool   isCorner() const { return normals.size() == 2; }
-        double sideDistance(const Vec2d &p, size_t side) const { return normals[side].dot(p - start.cast<double>()); }
-        double distance(const Vec2d &p) const;
-    };
-    Source getSource(const VD::cell_type &cell, const std::vector<Segment> &segments) const;
+    struct Source; //!< The side or point of the outline that a Voronoi cell belongs to
+    Source makeSource(const VD::cell_type &cell, const std::vector<Segment> &segments, edge_t *first_edge) const;
 
     /*!
-     * Move the nodes round the sharp inner corners to where they are as far
-     * from the sides of the corner, extended past it, as from the rest of the
-     * outline.
-     *
-     * The Voronoi diagram measures the distance to the point of the corner, so
-     * lines turn round it in arcs, and a crossing of two walls is 41 % thicker
-     * than the walls: it gets lines of its own, closed into tiny loops. With
-     * the distance to the sides the lines turn square and the crossing is as
-     * thick as the walls. Corners that would fold the graph stay round.
+     * Move the nodes round sharp inner corners to where they are as far from
+     * the sides of the corner, extended past it, as from the rest of the
+     * outline, so that lines turn at a point. See docs/HLSD/arachne-sharp-inner-corners.md.
      */
-    void squareCorners(std::vector<Source> &sources);
+    void sharpenInnerCorners(std::vector<Source> &sources);
 
     /*!
      * mapping each voronoi VD edge to the corresponding halfedge HE edge

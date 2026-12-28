@@ -2662,16 +2662,17 @@ TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters]
     }
 }
 
-TEST_CASE("Argentum walls cross without the tiny loops of Arachne (#4897)", "[Perimeters]")
+TEST_CASE("Sharp inner corners leave no tiny loops where Arachne walls cross (#4897)", "[Perimeters]")
 {
     // Two plates of 2 mm. Four lines of 0.5 mm fill them, and the crossing would take more.
-    const auto tiny_walls = [](const char *wall_generator) {
-        DynamicPrintConfig config = base_config(wall_generator);
+    const auto tiny_walls = [](bool sharp_corners) {
+        DynamicPrintConfig config = base_config("arachne");
         config.set_deserialize_strict({
-            { "nozzle_diameter",       "0.4" },
-            { "line_width",            0.5 },
-            { "outer_wall_line_width", 0.5 },
-            { "inner_wall_line_width", 0.5 },
+            { "wall_sharp_inner_corners", sharp_corners },
+            { "nozzle_diameter",          "0.4" },
+            { "line_width",               0.5 },
+            { "outer_wall_line_width",    0.5 },
+            { "inner_wall_line_width",    0.5 },
         });
         TriangleMesh along = make_cube(30., 2., 2.);
         along.translate(0.f, 14.f, 0.f);
@@ -2688,8 +2689,8 @@ TEST_CASE("Argentum walls cross without the tiny loops of Arachne (#4897)", "[Pe
                     tiny += wall->length() < scaled<double>(3.);
         return tiny;
     };
-    CHECK(tiny_walls("arachne") > 0);
-    CHECK(tiny_walls("argentum") == 0);
+    CHECK(tiny_walls(false) > 0);
+    CHECK(tiny_walls(true) == 0);
 }
 
 // The small support perimeter speed changes only the speed of supports, so a modifier that sets it and nothing else

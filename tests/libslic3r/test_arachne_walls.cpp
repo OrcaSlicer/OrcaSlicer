@@ -649,7 +649,7 @@ struct Walls
     Polygons           printed;
 };
 
-Walls walls_of(const Polygons &outline, size_t loops, bool square_corners)
+Walls walls_of(const Polygons &outline, size_t loops, bool sharp_corners)
 {
     WallToolPathsParams params;
     params.min_bead_width                   = 0.34f;
@@ -658,7 +658,7 @@ Walls walls_of(const Polygons &outline, size_t loops, bool square_corners)
     params.wall_transition_angle            = 10.f;
     params.wall_transition_filter_deviation = 0.1f;
     params.wall_distribution_count          = 1;
-    params.square_corners                   = square_corners;
+    params.sharp_corners                    = sharp_corners;
     WallToolPaths paths(outline, scaled<coord_t>(0.4), scaled<coord_t>(0.4), loops, 0, 0.2, params);
 
     Walls out;
@@ -678,7 +678,7 @@ Walls walls_of(const Polygons &outline, size_t loops, bool square_corners)
 
 } // namespace
 
-TEST_CASE("Argentum walls turn square where plates meet (#4897)", "[Arachne]")
+TEST_CASE("Arachne walls turn sharply where plates meet (#4897)", "[Arachne]")
 {
     const auto [name, lines] = GENERATE(table<std::string, std::vector<std::pair<Vec2d, Vec2d>>>({
         {"crossing", {{{-10., 0.}, {10., 0.}}, {{0., -10.}, {0., 10.}}}},
@@ -690,16 +690,16 @@ TEST_CASE("Argentum walls turn square where plates meet (#4897)", "[Arachne]")
 
     // Four lines of 0.4 mm fill the plates.
     const Polygons outline = plates(lines, 1.6, angle);
-    const Walls    square  = walls_of(outline, 3, true);
-    CHECK(square.tiny == 0);
-    CHECK(area(diff(outline, square.printed)) < 0.03 * area(outline));
-    CHECK(area(diff(square.printed, offset(outline, scaled<float>(0.02)))) < scaled<double>(0.01) * scaled<double>(1.));
+    const Walls    sharp   = walls_of(outline, 3, true);
+    CHECK(sharp.tiny == 0);
+    CHECK(area(diff(outline, sharp.printed)) < 0.03 * area(outline));
+    CHECK(area(diff(sharp.printed, offset(outline, scaled<float>(0.02)))) < scaled<double>(0.01) * scaled<double>(1.));
 
     if (name == "crossing")
         CHECK(walls_of(outline, 3, false).tiny > 0);
 }
 
-TEST_CASE("Argentum walls stay round in a shallow notch", "[Arachne]")
+TEST_CASE("Arachne walls stay round in a shallow notch", "[Arachne]")
 {
     // The bump sticks out from the strip by less than two lines.
     const Polygons shallow = plates({{{-10., 0.}, {10., 0.}}, {{0., 0.}, {0., 1.6}}}, 1.6);
@@ -708,7 +708,7 @@ TEST_CASE("Argentum walls stay round in a shallow notch", "[Arachne]")
     CHECK(walls_of(deep, 2, true).points != walls_of(deep, 2, false).points);
 }
 
-TEST_CASE("Argentum walls stay round where infill is between them", "[Arachne]")
+TEST_CASE("Arachne walls stay round where infill is between them", "[Arachne]")
 {
     const Polygons outline = plates({{{-10., 0.}, {10., 0.}}, {{0., -10.}, {0., 10.}}}, 6.);
     CHECK(walls_of(outline, 2, true).points == walls_of(outline, 2, false).points);

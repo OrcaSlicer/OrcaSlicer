@@ -1869,6 +1869,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "wall_distribution_count"
             || opt_key == "wall_maximum_resolution"
             || opt_key == "wall_maximum_deviation"
+            || opt_key == "wall_sharp_inner_corners"
             || opt_key == "min_feature_size"
             || opt_key == "min_length_factor"
             || opt_key == "min_bead_width") {

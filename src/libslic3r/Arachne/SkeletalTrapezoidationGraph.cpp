@@ -367,12 +367,10 @@ std::pair<SkeletalTrapezoidationGraph::edge_t*, SkeletalTrapezoidationGraph::edg
     Point      px;
     source_segment.distance_to_squared(p, &px);
     coord_t dist = (p - px).cast<int64_t>().norm();
-    if (node_before->data.squared && node_after->data.squared) {
-        // The distance to a mitered corner is not that to its point, but it is linear along the edge.
-        const double length = (node_after->p - node_before->p).cast<double>().norm();
-        const double ratio  = length > 0. ? (p - node_before->p).cast<double>().norm() / length : 0.;
-        dist = node_before->data.distance_to_boundary + coord_t(ratio * (node_after->data.distance_to_boundary - node_before->data.distance_to_boundary));
-        mid_node->data.squared = true;
+    if (node_before->data.mitered && node_after->data.mitered) {
+        const double ratio = (p - node_before->p).cast<double>().norm() / std::max(1., (node_after->p - node_before->p).cast<double>().norm());
+        dist = coord_t((1. - ratio) * node_before->data.distance_to_boundary + ratio * node_after->data.distance_to_boundary);
+        mid_node->data.mitered = true;
     }
     assert(dist > 0);
     mid_node->data.distance_to_boundary = dist;

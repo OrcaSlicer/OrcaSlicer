@@ -164,7 +164,7 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         g.lower_slices = &lower_slices;
     }
 
-    if (is_arachne_based(this->layer()->object()->config().wall_generator.value) && !spiral_mode)
+    if (this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode)
         g.process_arachne();
     else
         g.process_classic();
