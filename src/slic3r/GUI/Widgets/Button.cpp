@@ -716,7 +716,7 @@ void Button::OnParentMotion(wxMouseEvent& event)
     wxPoint pos        = parent->ClientToScreen(event.GetPosition());
     wxRect screen_rect = this->GetScreenRect();
     wxString tip       = this->GetToolTipText();
-    if (!tip.IsEmpty() && !this->IsEnabled() && screen_rect.Contains(pos)) {
+    if (!tip.IsEmpty() && this->IsShown() && !this->IsEnabled() && screen_rect.Contains(pos)) {
         if (!tipWindow) {
             tipWindow = wxTipWindow::New(this, tip);
             if (!tipWindow)

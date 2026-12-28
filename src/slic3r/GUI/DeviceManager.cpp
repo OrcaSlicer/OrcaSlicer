@@ -5059,26 +5059,39 @@ void MachineObject::parse_opcp_system_reply(const json& system)
     }
 }
 
+// The wording printers give a command they do not implement.
+static constexpr const char* UNSUPPORTED_COMMAND = "unsupported command";
+
 bool MachineObject::opcp_note_unsupported(const std::string& command, int failure, const std::string& reason)
 {
     // A printer answers -19 to a command it does not implement (OPCP 03, Unknown fields and forward
     // compatibility) and to one it refuses for another reason, such as skip_objects while no job runs.
     // OPCP gives no code to tell them apart, so this goes by the wording printers use, which OPCP does not
     // fix: a printer that words it otherwise keeps its controls, and its refusals are told.
-    if (failure != -19 || reason != "unsupported command")
+    if (failure != -19 || reason != UNSUPPORTED_COMMAND)
         return false;
     m_opcp_unsupported_commands.insert(command);
-    // The commands of the OPCP-only controls of the Device and Storage tabs, which hide instead of
-    // telling the refusal.
-    static const std::set<std::string> hidden_controls = {"print.emergency_stop",     "print.motors_off",
-                                                          "print.gcode_line",         "files.move",
-                                                          "files.mkdir",              "files.rmdir",
-                                                          "info.get_print_history",   "info.delete_print_history"};
+    // The commands whose control goes instead of telling the refusal.
+    static const std::set<std::string> hidden_controls = {"print.gcode_line", "files.move", "files.mkdir", "files.rmdir",
+                                                          "info.get_print_history", "info.delete_print_history"};
     return hidden_controls.count(command) != 0;
 }
 
 wxString opcp_refusal_notice(const std::string& command, const std::string& reason)
 {
+    if (command == "print.emergency_stop") {
+        if (reason == UNSUPPORTED_COMMAND)
+            // TRN "Emergency stop" is the name of the button that was pressed.
+            return _L("This printer does not support Emergency stop. The printer has not been stopped.");
+        // A failure does not tell what the printer is doing now.
+        if (reason.empty())
+            return _L("The emergency stop failed. The printer may still be running.");
+        // TRN %1% is the printer's own reason, such as "printer firmware is not connected".
+        return GUI::format_wxstr(_L("The emergency stop failed: %1%\nThe printer may still be running."), reason);
+    }
+    if (command == "print.motors_off" && reason == UNSUPPORTED_COMMAND)
+        // TRN "Motors off" is the name of the button that was pressed.
+        return _L("This printer does not support Motors off.");
     if (command == "print.project_file" || command == "print.gcode_file") {
         if (reason.empty())
             return _L("The printer did not start the print.");
@@ -5112,7 +5125,7 @@ wxString opcp_refusal_notice(const std::string& command, const std::string& reas
     }
     // The other commands the Device tab sends when the user asks, whose refusal only the reply tells.
     static const std::set<std::string> user_commands = {
-        "print.pause",           "print.resume",          "print.stop",           "print.emergency_stop",
+        "print.pause",           "print.resume",          "print.stop",
         "print.clean_print_error", "print.idle_ignore",   "print.ignore",         "print.buzzer_ctrl",
         "print.set_bed_temp",    "print.set_nozzle_temp", "print.set_ctt",        "print.xyz_ctrl",
         "print.set_extrusion_length", "print.motors_off", "print.gcode_line",     "print.print_speed",

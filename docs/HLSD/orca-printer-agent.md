@@ -361,12 +361,14 @@ An OPCP Printer meets these of them:
 
 ### The device page's own controls
 
-The device page offers an OPCP Printer three controls that no other printer has. The first two go once the
-Printer answers their command "unsupported command" ([Replies and refusals](#replies-and-refusals)):
+The device page offers an OPCP Printer three controls that no other printer has. The first two grey out once
+the Printer answers their command "unsupported command" ([Replies and refusals](#replies-and-refusals)):
 
 - **Emergency stop** sends `print.emergency_stop` at once, without a question, since a person reaching for
-  it has no time for one. It is enabled whenever the Printer is connected, a running job included
-  ([`print.emergency_stop`](../OPCP/opcp/05-commands.md#printemergency_stop)).
+  it has no time for one. While the Printer takes the command, it is enabled whenever the Printer is
+  connected, a running job included
+  ([`print.emergency_stop`](../OPCP/opcp/05-commands.md#printemergency_stop)). When the Printer
+  refuses it for another reason, the app says that the Printer may still be running.
 - **Motors off**, below the jog wheel, sends `print.motors_off`. It is disabled while a job is preparing,
   printing or paused, which a Printer refuses because a paused job could not resume at its place
   ([`print.motors_off`](../OPCP/opcp/05-commands.md#printmotors_off)).
@@ -425,12 +427,13 @@ reply to the app's own commands, those whose `sequence_id` is in the app's band
   not implement. OPCP gives such a command `-19` ([Unknown fields and forward
   compatibility](../OPCP/opcp/03-message-envelope.md#unknown-fields-and-forward-compatibility)) but no
   `reason` of its own, so OrcaSlicer goes by the wording that Printers use, and a refusal worded otherwise
-  counts as an ordinary one. The controls that only an OPCP Printer is offered then hide instead of telling
-  the refusal: *Emergency stop* and *Motors off*, and the *Storage* tab's folder and move actions and its
-  *History* view. The *Console* stays, to show what the Printer prints, and takes no more input. A command
-  that a manifest flag offers is not hidden this way: the flag decides, and a refusal of it is told like any
-  other. Any other `-19` is an ordinary refusal, since a Printer that implements a command may still refuse
-  it for another reason, as it refuses skip objects while no job runs. Each LAN session that comes up offers the recorded commands again.
+  counts as an ordinary one. *Emergency stop* and *Motors off* then grey out, and the refusal of a press in
+  this app is told, since the person who pressed must know that nothing happened. The
+  *Storage* tab's folder and move actions and its *History* view hide instead of telling it. The
+  *Console* stays, to show what the Printer prints, and takes no more input. A command that a manifest flag
+  offers is not hidden this way: the flag decides, and a refusal of it is told like any other. Any other `-19`
+  is an ordinary refusal, since a Printer that implements a command may still refuse it for another reason, as
+  it refuses skip objects while no job runs. Each LAN session that comes up offers the recorded commands again.
 
 ## Reading status
 

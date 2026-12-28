@@ -1665,6 +1665,20 @@ void PrintingTaskPanel::set_star_count(int star_count)
     }
 }
 
+static wxString emergency_stop_tooltip(bool offered)
+{
+    return offered ? _L("Stop the printer immediately. A print stopped this way cannot be resumed.") :
+                     // TRN "Emergency stop" is the name of this button.
+                     _L("This printer does not support Emergency stop.");
+}
+
+static wxString motors_off_tooltip(bool offered)
+{
+    return offered ? _L("Turn the stepper motors off. The axes must be homed again before they move.") :
+                     // TRN "Motors off" is the name of this button.
+                     _L("This printer does not support Motors off.");
+}
+
 StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style, const wxString &name)
     : wxScrolledWindow(parent, id, pos, size, wxHSCROLL | wxVSCROLL)
 {
@@ -2044,7 +2058,8 @@ wxBoxSizer *StatusBasePanel::create_machine_control_page(wxWindow *parent)
     // Acts at once, without asking: a person reaching for it has no time for a question.
     m_emergency_stop_btn = new Button(m_panel_control_title, _L("Emergency stop"));
     m_emergency_stop_btn->SetStyle(ButtonStyle::Alert, ButtonType::Window);
-    m_emergency_stop_btn->SetToolTip(_L("Stop the printer immediately. A print stopped this way cannot be resumed."));
+    m_emergency_stop_btn->SetToolTip(emergency_stop_tooltip(true));
+    m_emergency_stop_btn->EnableTooltipEvenDisabled();
     m_emergency_stop_btn->Hide();
 
     // TRN A button that opens a window for sending G-code commands to the printer.
@@ -2416,7 +2431,8 @@ wxBoxSizer *StatusBasePanel::create_axis_control(wxWindow *parent)
     // TRN A button that turns the printer's stepper motors off.
     m_motors_off_btn = new Button(parent, _L("Motors off"));
     m_motors_off_btn->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
-    m_motors_off_btn->SetToolTip(_L("Turn the stepper motors off. The axes must be homed again before they move."));
+    m_motors_off_btn->SetToolTip(motors_off_tooltip(true));
+    m_motors_off_btn->EnableTooltipEvenDisabled();
     m_motors_off_btn->Hide();
     sizer->Add(m_motors_off_btn, 0, wxALIGN_CENTER | wxTOP, FromDIP(4));
     sizer->AddStretchSpacer();
@@ -6054,17 +6070,25 @@ void StatusPanel::on_show_console(wxCommandEvent& /*event*/)
 
 void StatusPanel::update_opcp_controls(MachineObject* obj)
 {
-    const bool stop = obj->offers_command("print.emergency_stop");
+    const auto set_tooltip = [](Button* button, const wxString& tip) {
+        if (button->GetToolTipText() != tip)
+            button->SetToolTip(tip);
+    };
     // Show() tells whether it changed anything, and both must run.
-    const bool stop_changed = m_emergency_stop_btn->Show(stop);
+    const bool stop_changed = m_emergency_stop_btn->Show(obj->printer_supports_command("print.emergency_stop"));
+    const bool stop_offered = obj->offers_command("print.emergency_stop");
+    m_emergency_stop_btn->Enable(stop_offered);
+    set_tooltip(m_emergency_stop_btn, emergency_stop_tooltip(stop_offered));
     // Nothing tells whether a printer reports its console, so every printer has one, even a printer that
     // takes no G-code.
     const bool console_changed = m_console_btn->Show();
     if (stop_changed || console_changed)
         m_panel_control_title->Layout();
-    if (m_motors_off_btn->Show(obj->offers_command("print.motors_off")))
+    if (m_motors_off_btn->Show(obj->printer_supports_command("print.motors_off")))
         m_motors_off_btn->GetParent()->Layout();
-    m_motors_off_btn->Enable(obj->can_turn_motors_off());
+    const bool motors_off_offered = obj->offers_command("print.motors_off");
+    m_motors_off_btn->Enable(motors_off_offered && obj->can_turn_motors_off());
+    set_tooltip(m_motors_off_btn, motors_off_tooltip(motors_off_offered));
 }
 
 void StatusPanel::on_show_parts_options(wxCommandEvent &event)

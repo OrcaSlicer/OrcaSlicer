@@ -886,8 +886,9 @@ protected:
     void on_emergency_stop(wxCommandEvent& event);
     void on_motors_off(wxCommandEvent& event);
     void on_show_console(wxCommandEvent& event);
-    // Shows an OPCP printer's own controls while it offers their commands (MachineObject::offers_command())
-    // and takes motors off while no job holds them.
+    // Shows Emergency stop and Motors off where the printer's agent takes their commands, greys out one the
+    // printer answered "unsupported command" (MachineObject::offers_command()), and takes motors off while
+    // no job holds them.
     void update_opcp_controls(MachineObject* obj);
     /* print options */
     void on_show_print_options(wxCommandEvent &event);
