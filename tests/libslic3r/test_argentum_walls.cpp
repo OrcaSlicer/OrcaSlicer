@@ -950,11 +950,18 @@ TEST_CASE("Argentum walls stay at the maximum width where they leave only a slit
     // Two walls can fill 1.2.
     const auto [thickness, width] = GENERATE(table<double, double>({ { 1.24, 0.6 }, { 1.32, 0.4 } }));
     CAPTURE(thickness);
-    for_each_wall(generate_argentum_walls(rectangle(30., thickness), argentum_params(1)), [width = width](const Arachne::ExtrusionLine &line) {
-        for (const Arachne::ExtrusionJunction &junction : line.junctions)
-            if (std::abs(unscaled(junction.p.x()) - 15.) < 12.)
-                CHECK_THAT(unscaled(junction.w), WithinAbs(width, 0.006));
+    size_t along_middle = 0;
+    for_each_wall(generate_argentum_walls(rectangle(30., thickness), argentum_params(1)), [&along_middle, width = width](const Arachne::ExtrusionLine &line) {
+        for (size_t i = 1; i < line.junctions.size(); ++i) {
+            const Arachne::ExtrusionJunction &a = line.junctions[i - 1], &b = line.junctions[i];
+            if ((unscaled(a.p.x()) > 15.) == (unscaled(b.p.x()) > 15.))
+                continue;
+            ++along_middle;
+            CHECK_THAT(unscaled(a.w), WithinAbs(width, 0.006));
+            CHECK_THAT(unscaled(b.w), WithinAbs(width, 0.006));
+        }
     });
+    CHECK(along_middle == 2);
 }
 
 TEST_CASE("Argentum keeps a single line inside the part where its ends face each other", "[ArgentumWalls]")
