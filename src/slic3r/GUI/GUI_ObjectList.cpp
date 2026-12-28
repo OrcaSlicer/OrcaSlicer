@@ -20,6 +20,7 @@
 #include "wxExtensions.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SelectionClipboard.hpp"
+#include "libslic3r/SelectionClipboardApply.hpp"
 #include "GLCanvas3D.hpp"
 #include "Selection.hpp"
 #include "PartPlate.hpp"
@@ -1441,6 +1442,11 @@ void ObjectList::paste_ranges(const ClipboardHeightRanges& clipboard)
 {
     const int index = m_objects_model->GetObjectIdByItem(GetSelection());
     auto& ranges = object(index)->layer_config_ranges;
+    if (std::all_of(clipboard.ranges.begin(), clipboard.ranges.end(), [&](const auto& range) {
+            return ranges.count(range.first) != 0;
+        }))
+        return;
+    Plater::TakeSnapshot snapshot(wxGetApp().plater(), "Paste From Clipboard");
     ranges.insert(clipboard.ranges.begin(), clipboard.ranges.end());
     const wxDataViewItem layers_item = reload_layer_rows(index);
     changed_object(index);
@@ -1469,52 +1475,28 @@ void ObjectList::paste_settings(const ClipboardProcessSettings& settings)
     wxDataViewItemArray items;
     GetSelections(items);
     const auto part_options = SettingsFactory::get_options(true);
-    const auto& config_cache = settings.config;
     const auto& global = *wxGetApp().get_tab(Preset::TYPE_PRINT)->get_config();
+    std::optional<Plater::TakeSnapshot> snapshot;
 
     for (auto item : items) {
         if (m_objects_model->GetItemType(item) & itSettings)
             item = m_objects_model->GetParent(item);
-        const ItemType item_type = m_objects_model->GetItemType(item);
-        auto keys = config_cache.keys();
-        auto* config = &get_item_config(item);
-        const ConfigOption* extruder_option = config->option("extruder");
-        std::unique_ptr<ConfigOption> extruder(extruder_option ? extruder_option->clone() : nullptr);
-        config->reset();
-
-        if (item_type & (itVolume | itLayer)) {
-            const auto& parent = object(m_objects_model->GetObjectIdByItem(item))->config;
-            DynamicPrintConfig inherited;
-            inherited.apply_only(global, keys);
-            inherited.apply_only(parent.get(), keys);
-            const auto equals = inherited.equal(config_cache);
-            auto differing_keys = parent.keys();
-            differing_keys.erase(std::remove_if(differing_keys.begin(), differing_keys.end(),
-                [&](const auto& key) { return std::find(equals.begin(), equals.end(), key) != equals.end(); }), differing_keys.end());
-            config->apply_only(global, differing_keys);
-            keys.erase(std::remove_if(keys.begin(), keys.end(),
-                [&](const auto& key) { return std::find(equals.begin(), equals.end(), key) != equals.end(); }), keys.end());
-        }
-
-        for (const std::string& opt_key: keys) {
-            if (item_type & (itVolume | itLayer) &&
-                std::find(part_options.begin(), part_options.end(), opt_key) == part_options.end())
-                continue; // we can't to add object specific options for the part's(itVolume | itLayer) config
-
-            const ConfigOption* option = config_cache.option(opt_key);
-            if (option)
-                config->set_key_value(opt_key, option->clone());
-        }
-        if (extruder)
-            config->set_key_value("extruder", extruder.release());
-        else
-            config->erase("extruder");
-
-        // Add settings item for object/sub-object and show them
-        add_settings_item(item, &config->get());
+        const auto level = clipboard_settings_level(m_objects_model->GetItemType(item));
+        if (!level)
+            continue;
+        auto& config = get_item_config(item);
+        const auto& parent = object(m_objects_model->GetObjectIdByItem(item))->config;
+        auto pasted = clipboard_target_config(settings, *level, config, parent, global, part_options);
+        if (pasted == config.get())
+            continue;
+        if (!snapshot)
+            snapshot.emplace(wxGetApp().plater(), _u8L("Paste settings"));
+        config.assign_config(std::move(pasted));
+        add_settings_item(item, &config.get());
     }
 
-    part_selection_changed();
+    if (snapshot)
+        part_selection_changed();
 }
 
 void ObjectList::paste_volumes_into_list(int obj_idx, const ModelVolumePtrs& volumes)

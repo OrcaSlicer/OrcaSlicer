@@ -19,6 +19,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SelectionClipboard.hpp"
+#include "libslic3r/SelectionClipboardApply.hpp"
 #include "libslic3r/SelectionClipboardCodec.hpp"
 
 using namespace Slic3r;
@@ -166,4 +167,58 @@ TEST_CASE("A part selection cannot link to a source object's local identity", "[
     const auto& result = std::get<ClipboardGeometry>(*decoded);
     CHECK(result.mode == ClipboardGeometry::Mode::Parts);
     CHECK(result.local_part_source.invalid());
+}
+
+TEST_CASE("Pasting process settings keeps the height required by a range row", "[SelectionClipboard]")
+{
+    using Level = ClipboardProcessSettings::Level;
+    ClipboardProcessSettings source{Level::Object, {}};
+    source.config.set_deserialize_strict("wall_loops", "5");
+    source.config.set_deserialize_strict("extruder", "2");
+    DynamicPrintConfig global;
+    global.set_deserialize_strict("layer_height", "0.2");
+    global.set_deserialize_strict("wall_loops", "2");
+    ModelConfig parent, target;
+    target.set_key_value("extruder", new ConfigOptionInt(1));
+    target.set_key_value("layer_height", new ConfigOptionFloat(0.12));
+    auto paste = [&] { return clipboard_target_config(source, Level::HeightRange, target, parent, global, {"wall_loops"}); };
+    const auto result = paste();
+    REQUIRE(result.has("layer_height"));
+    CHECK_THAT(result.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.12, 1e-9));
+    CHECK(result.opt_int("wall_loops") == 5);
+    CHECK(result.opt_int("extruder") == 1);
+
+    target.erase("layer_height");
+    const auto fallback = paste();
+    REQUIRE(fallback.has("layer_height"));
+    CHECK_THAT(fallback.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.2, 1e-9));
+    parent.set_key_value("layer_height", new ConfigOptionFloat(0.16));
+    source.config.set_deserialize_strict("layer_height", "0.16");
+    const auto matching = paste();
+    REQUIRE(matching.has("layer_height"));
+    CHECK_THAT(matching.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.16, 1e-9));
+}
+
+TEST_CASE("Pasting into a part respects region inheritance without copying object settings", "[SelectionClipboard]")
+{
+    using Level = ClipboardProcessSettings::Level;
+    ClipboardProcessSettings source{Level::Object, {}};
+    source.config.set_deserialize_strict("wall_loops", "5");
+    source.config.set_deserialize_strict("layer_height", "0.12");
+    source.config.set_deserialize_strict("extruder", "2");
+    DynamicPrintConfig global;
+    global.set_deserialize_strict("wall_loops", "2");
+    global.set_deserialize_strict("sparse_infill_density", "15%");
+    ModelConfig target, parent;
+    parent.set_key_value("wall_loops", new ConfigOptionInt(5));
+    parent.set_key_value("enable_support", new ConfigOptionBool(true));
+    parent.set_key_value("sparse_infill_density", new ConfigOptionPercent(36));
+    const auto result = clipboard_target_config(source, Level::Part, target, parent, global,
+                                                 {"wall_loops", "sparse_infill_density"});
+    CHECK_FALSE(result.has("extruder"));
+    CHECK_FALSE(result.has("layer_height"));
+    CHECK_FALSE(result.has("enable_support"));
+    CHECK_FALSE(result.has("wall_loops"));
+    REQUIRE(result.has("sparse_infill_density"));
+    CHECK(result.opt_serialize("sparse_infill_density") == "15%");
 }

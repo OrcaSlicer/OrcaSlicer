@@ -518,6 +518,9 @@ set(lisbslic3r_sources
     SlicesToTriangleMesh.hpp
     SlicingAdaptive.cpp
     SlicingAdaptive.hpp
+    SelectionClipboard.hpp
+    SelectionClipboardApply.cpp
+    SelectionClipboardApply.hpp
     SelectionClipboardCodec.cpp
     SelectionClipboardCodec.hpp
     SelectionClipboardFilaments.cpp

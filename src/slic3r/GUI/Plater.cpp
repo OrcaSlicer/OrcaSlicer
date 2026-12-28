@@ -24046,16 +24046,14 @@ void Plater::paste_from_clipboard(bool settings_only)
 
     if (!p->can_apply_clipboard_offer(*offer, settings_only))
         return;
-    if (const auto* settings = std::get_if<ClipboardProcessSettings>(data)) {
-        Plater::TakeSnapshot snapshot(this, _u8L("Paste settings"));
+    if (const auto* settings = std::get_if<ClipboardProcessSettings>(data))
         list->paste_settings(*settings);
-        return;
-    }
-    Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
-    if (const auto* ranges = std::get_if<ClipboardHeightRanges>(data))
+    else if (const auto* ranges = std::get_if<ClipboardHeightRanges>(data))
         list->paste_ranges(*ranges);
-    else
+    else {
+        Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
         selection.paste_geometry(std::get<ClipboardGeometry>(*data));
+    }
 }
 
 //BBS: add clone

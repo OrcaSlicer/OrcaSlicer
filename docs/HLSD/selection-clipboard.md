@@ -14,7 +14,7 @@ Windows and Linux publish through wxWidgets. On macOS, an AppKit pasteboard item
 
 The binary format carries a version and uses indices owned by each payload for its mesh and painted modifier references. The decoder creates fresh model IDs and accepts data only after checking the version, structure and lengths. A clipboard payload has a bounded size. OrcaSlicer does not need the original project file to paste the captured geometry or embedded editing assets.
 
-A geometry paste preserves relative positions within the copied group. Process overrides and height ranges use the same application paths inside and between instances. When copied settings are applied, a target's extruder override is preserved. Height ranges with identical endpoints retain the target configuration.
+A geometry paste preserves relative positions within the copied group. Process overrides and height ranges use the same application paths inside and between instances. When copied settings are applied, a target's extruder override is preserved. Height ranges with identical endpoints retain the target configuration. When pasting process settings into a range, an explicit source layer height replaces its height. Otherwise the range retains its own height. Pasting unchanged settings or ranges leaves undo history alone.
 
 A receiving project resolves referenced filament slots against its own assignments. Mixed filament matches use the blends' physical components and ratio settings. When there is no unique match, the recipient chooses an existing slot. Canceling leaves the target project unchanged. A successful paste is one project undo step.
 
