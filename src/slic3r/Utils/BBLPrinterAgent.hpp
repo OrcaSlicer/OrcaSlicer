@@ -183,6 +183,7 @@ public:
     CameraStreamMode get_camera_stream_mode() const override;
     std::string get_camera_url() const override;
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
+    CameraOrientation get_camera_orientation() const override;
     bool get_private_transport_state(const std::string& dev_id, PrinterPrivateTransportState& out) const override;
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;

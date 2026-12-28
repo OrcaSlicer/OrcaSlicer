@@ -57,6 +57,7 @@ struct AmsTrayData {
     std::string filament_sub_type;   // Optional: raw sub type reported with the spool
     int         bed_temp = 0;        // Optional
     int         nozzle_temp = 0;     // Optional
+    int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
 };
 
 struct SlotUnit {
@@ -105,6 +106,7 @@ struct PrinterState {
     std::string           webcam_url;
     CameraStreamMode      webcam_mode = CameraStreamMode::none;
     std::string           thumbnail_url;                      // Of the current job, else empty
+    std::optional<double> estimated_time;                     // The printed file's estimated print time in seconds; empty when unknown
     std::string           model;                              // As the printer reported it
     std::string           version;                            // Moonraker's
     std::optional<Slots>  slots;                              // Empty until the first read

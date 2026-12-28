@@ -10,14 +10,11 @@
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 
-#include <slic3r/GUI/Widgets/AMSItem.hpp>
-#include <slic3r/GUI/DeviceCore/DevDefs.h>
-#include <cstddef>
 #include <wx/app.h>
-#include <wx/string.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -265,14 +262,52 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
                 }
             }
             lane.tools.assign(reach.begin(), reach.end());
+            if (topo && slot < static_cast<int>(topo->lane_nozzles.size()))
+                lane.nozzle = topo->lane_nozzles[static_cast<std::size_t>(slot)];
+            if (present) {
+                const int info_nozzle = info.lane_nozzle(slot);
+                if (info_nozzle >= 0)
+                    lane.nozzle = info_nozzle;
+            }
             unit.lanes.push_back(std::move(lane));
         }
         model.units.push_back(std::move(unit));
     }
 
-    // External spool holders are filament sources; place them beside the tool they feed in the
-    // dialog, never after it in a top-to-bottom flow. A printer can report more holders than tools
-    // (e.g. the H3C's 247..255), so every reported slot is kept by its id.
+    const int no_rank = std::numeric_limits<int>::max();
+    const auto tool_rank = [&model](int tool_id) {
+        for (int i = 0; i < static_cast<int>(model.tools.size()); ++i)
+            if (model.tools[static_cast<std::size_t>(i)].id == tool_id)
+                return i;
+        return no_rank;
+    };
+    const auto unit_sort_key = [&](const AMSTopologyUnit& unit) {
+        int first = no_rank;
+        int last = -1;
+        const auto consider = [&](int tool_id) {
+            const int rank = tool_rank(tool_id);
+            if (rank == no_rank)
+                return;
+            first = std::min(first, rank);
+            last = std::max(last, rank);
+        };
+        for (const AMSTopologyLane& lane : unit.lanes)
+            for (const int tool_id : lane.tools)
+                consider(tool_id);
+        if (last < 0)
+            for (const int tool_id : unit.feeds)
+                consider(tool_id);
+        return last < 0 ? std::pair<int, int>{ no_rank, no_rank } : std::pair<int, int>{ first, last };
+    };
+    std::sort(model.units.begin(), model.units.end(), [&](const AMSTopologyUnit& a, const AMSTopologyUnit& b) {
+        const auto ka = unit_sort_key(a);
+        const auto kb = unit_sort_key(b);
+        return ka != kb ? ka < kb : a.ams_id < b.ams_id;
+    });
+
+    // External spool holders are filament sources, drawn in the top row beside AMS units and above
+    // the tools they feed. A printer can report more holders than tools (e.g. the H3C's 247..255),
+    // so every reported slot is kept by its id.
     std::set<int> added_externals;
     const auto add_external = [&](int ams_id, int tool) {
         if (ams_id < 0 || ams_id > VIRTUAL_TRAY_MAIN_ID || !added_externals.insert(ams_id).second)

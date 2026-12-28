@@ -478,8 +478,8 @@ TEST_CASE("the manifest's support_files_batch and support_print_history_delete g
 
 TEST_CASE("an emergency stop, motors off and a console script go to every printer as built, before any manifest", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
-    // Every printer implements them (OPCP 05, Summary), so no manifest gates them; a printer that has
-    // no motors_off or console answers -19 "unsupported command", which the device layer reads.
+    // None of them has a gate (OPCP 05, Summary), so they go out whatever the manifest says; a printer that
+    // does not implement one answers -19, and the device layer reads its reason.
     for (const nlohmann::json& request : {Slic3r::OPCP::print::emergency_stop(20022), Slic3r::OPCP::print::motors_off(20041),
                                           Slic3r::OPCP::print::gcode_line(20011, Slic3r::OPCP::gcode_script("G28\r\nM105"))}) {
         INFO(request.dump());
@@ -767,7 +767,7 @@ TEST_CASE("OrcaPrinterAgent records a Cloud printer's camera orientation", "[Orc
     agent.set_user_selected_machine("");
 }
 
-// The active LAN printer's stream: the first entry of ipcam.streams whose mode the Slicer plays.
+// The active LAN printer's stream: the first entry of ipcam.streams whose mode the app plays.
 TEST_CASE("OrcaPrinterAgent plays the first stream it knows from ipcam.streams", "[OrcaPrinterAgent]") {
     orca_mqtt_test::MockBroker broker;
     Probe agent("/tmp");
@@ -2338,7 +2338,7 @@ TEST_CASE("post-connect sequence is subscribe then 3 requests in order", "[OrcaP
     probe.run_connect_sequence_for_test("dev-1");
     REQUIRE(probe.calls.size() == 4);
     CHECK(probe.calls[0] == "sub:dev-1");
-    // The ids OPCP's handshake gives the three requests.
+    // The ids OPCP's handshake shows for the three requests.
     CHECK(probe.calls[1] == R"({"pushing":{"command":"pushall","sequence_id":"20002","version":1,"push_target":1}})");
     CHECK(probe.calls[2] == R"({"info":{"command":"get_version","sequence_id":"20003"}})");
     CHECK(probe.calls[3] == R"({"info":{"command":"get_capabilities","sequence_id":"20004"}})");

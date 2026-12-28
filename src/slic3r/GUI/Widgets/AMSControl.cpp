@@ -785,55 +785,21 @@ void AMSControl::LayoutFocusMap()
     struct RowEntry
     {
         AmsItem*        item;
-        const AMSinfo*  info;
-        bool            external;
         std::pair<int, int> sort_key;
     };
-    std::vector<RowEntry> entries;
-    if (has_units) {
-        for (const AMSinfo& info : m_ams_info)
+    const auto by_sort_key = [](const RowEntry& a, const RowEntry& b) { return a.sort_key < b.sort_key; };
+    const auto make_rows = [&](const std::vector<AMSinfo>& infos) {
+        std::vector<RowEntry> out;
+        for (const AMSinfo& info : infos)
             if (AmsItem* item = find_item(info.ams_id))
-                entries.push_back({ item, &info, false, unit_sort_key(info) });
-        for (const AMSinfo& info : m_ext_info) {
-            if (AmsItem* item = find_item(info.ams_id)) {
-                const int rank = info.nozzle_id >= 0 ? display_rank(info.nozzle_id) : std::numeric_limits<int>::max();
-                entries.push_back({ item, &info, true, { rank, rank } });
-            }
-        }
-        std::stable_sort(entries.begin(), entries.end(),
-                         [](const RowEntry& a, const RowEntry& b) {
-                             if (a.sort_key != b.sort_key)
-                                 return a.sort_key < b.sort_key;
-                             return a.external && !b.external;
-                         });
-        // Each tool's external holder sits left of the AMS unit it shares that tool with.
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            const RowEntry& entry = entries[i];
-            if (!entry.external || !entry.info || entry.info->nozzle_id < 0)
-                continue;
-            std::size_t first_unit = entries.size();
-            for (std::size_t j = 0; j < entries.size(); ++j) {
-                if (entries[j].external || !entries[j].info)
-                    continue;
-                if (has_tool(FocusUnitReach(*entries[j].info), entry.info->nozzle_id)) {
-                    first_unit = j;
-                    break;
-                }
-            }
-            if (first_unit < i) {
-                const RowEntry moved = entry;
-                entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(i));
-                entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(first_unit), moved);
-                --i;
-            }
-        }
-    } else {
-        for (const AMSinfo& info : m_ext_info)
-            if (AmsItem* item = find_item(info.ams_id)) {
-                const int rank = info.nozzle_id >= 0 ? display_rank(info.nozzle_id) : std::numeric_limits<int>::max();
-                entries.push_back({ item, &info, true, { rank, rank } });
-            }
-    }
+                out.push_back({ item, unit_sort_key(info) });
+        std::stable_sort(out.begin(), out.end(), by_sort_key);
+        return out;
+    };
+    // External holders follow the AMS units in the same row.
+    std::vector<RowEntry> entries = make_rows(m_ams_info);
+    std::vector<RowEntry> externals = make_rows(m_ext_info);
+    entries.insert(entries.end(), externals.begin(), externals.end());
 
     std::vector<AmsItem*> row;
     row.reserve(entries.size());
@@ -879,7 +845,7 @@ void AMSControl::LayoutFocusMap()
         for (std::size_t i = 0; i < row.size(); ++i) {
             const AMSinfo* info = FindFocusInfo(row[i]->get_ams_id());
             // A holder sharing its tool with an AMS unit is an extra source; the unit stays the
-            // tool's aligned source and the holder sits left of it.
+            // tool's aligned source.
             if (info && is_focus_external_info(info->ams_id) && info->nozzle_id >= 0 &&
                 FocusToolCoveredByUnit(info->nozzle_id))
                 continue;
@@ -910,6 +876,9 @@ void AMSControl::LayoutFocusMap()
             }
             tool_centers[cell_idx] = item_centers[static_cast<std::size_t>(source_index)];
         }
+        for (std::size_t i = 1; all_dedicated && i < tool_centers.size(); ++i)
+            if (tool_centers[i] <= tool_centers[i - 1])
+                all_dedicated = false;
         if (!all_dedicated)
             tool_centers.clear();
     }
@@ -1020,7 +989,6 @@ void AMSControl::RefreshFocusWires()
         return;
     std::vector<FocusWire> wires;
     std::vector<FocusToolWire> stubs;
-    std::map<int, int> enter_left_rank;
     const bool dark = wxGetApp().dark_mode();
     MachineObject* obj = focus_machine();
     DevExtderSystem* ext_sys = obj ? obj->GetExtderSystem() : nullptr;
@@ -1045,16 +1013,9 @@ void AMSControl::RefreshFocusWires()
         }
         bool ext_active = false;
         for (int tool : FocusUnitReach(info)) {
-            const bool enter_left = external && FocusToolCoveredByUnit(tool);
             int x = 0;
-            if (enter_left) {
-                wxRect icon;
-                if (!m_focus_tools->ToolIconRectInClient(tool, icon))
-                    continue;
-                x = icon.x - FromDIP(8) * (++enter_left_rank[tool]);
-            } else if (!m_focus_tools->ToolCenterInClient(tool, x)) {
+            if (!m_focus_tools->ToolCenterInClient(tool, x))
                 continue;
-            }
             const bool active = !selected_lane.empty() && tool == m_selected_tool && has_tool(selected_reach, tool);
             ext_active = ext_active || active;
             FocusWireStyle style;
@@ -1068,7 +1029,6 @@ void AMSControl::RefreshFocusWires()
             wire.active = active;
             wire.style = style;
             wire.tool = tool;
-            wire.enter_left = enter_left;
             wires.push_back(wire);
         }
         if (external) {
@@ -1083,12 +1043,12 @@ void AMSControl::RefreshFocusWires()
     for (const AMSinfo& info : m_ext_info)
         add_wires(info, true);
 
-    // Remaining wires feeding the same tool enter separate points on its top edge.
+    // Wires feeding the same tool enter separate points on its top edge.
     std::map<int, std::vector<FocusWire*>> top_wires;
     for (FocusWire& wire : wires)
-        if (!wire.enter_left && wire.tool >= 0)
+        if (wire.tool >= 0)
             top_wires[wire.tool].push_back(&wire);
-    const int max_off = FromDIP(16);
+    const int max_off = std::max(FromDIP(8), m_focus_tools->ToolIconWidth() / 2 - FromDIP(7));
     for (auto& [tool, group] : top_wires) {
         if (group.size() < 2)
             continue;
@@ -1115,7 +1075,7 @@ void AMSControl::RefreshFocusWires()
     for (const FocusWire& wire : wires) {
         if (wire.tool < 0)
             continue;
-        stubs.push_back({ wire.tool, wire.active, wire.style, wire.x, wire.enter_left });
+        stubs.push_back({ wire.tool, wire.active, wire.style, wire.x });
     }
     m_focus_tools->SetWireStubs(std::move(stubs));
     m_focus_wires->SetWires(std::move(wires), AMS_CONTROL_BRAND_COLOUR, m_selected_tool);

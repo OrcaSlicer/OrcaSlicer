@@ -128,9 +128,9 @@ private:
 
 bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* partplate_ref, bool force_pop_up)
 {
-    auto full_config = wxGetApp().preset_bundle->full_config();
-    const auto nozzle_diameters = full_config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (nozzle_diameters->size() <= 1)
+    // The dialog only applies where the map assigns each filament a tool, and it has zones for two tools. Toolchangers
+    // whose map does not assign tools skip it, so slicing proceeds without interruption.
+    if (!selected_printer_shows_filament_map())
         return true;
 
     // Generic automatic grouping does not implement the modes described by this dialog.
@@ -138,6 +138,8 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
     PresetBundle* preset = wxGetApp().preset_bundle;
     if (!preset || !preset->is_bbl_vendor() || preset->get_printer_extruder_count() != 2)
         return true;
+
+    auto full_config = wxGetApp().preset_bundle->full_config();
 
     bool sync_plate = true;
 
@@ -163,7 +165,7 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
     if (is_slice_all) {
         // A mixed slot prints with the nozzles of its component filaments.
         for (size_t i = 0; i < filament_colors.size(); ++i)
-            if (!preset->is_mixed_filament(i))
+            if (!wxGetApp().preset_bundle->is_mixed_filament(i))
                 filament_lists.push_back(int(i) + 1);
     }
     else {

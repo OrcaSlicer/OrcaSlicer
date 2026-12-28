@@ -2,6 +2,8 @@
 #include "IPrinterAgent.hpp"
 #include "Widgets/WebView.hpp"
 
+#include <string>
+
 #include <wx/gdicmn.h>
 #include <wx/string.h>
 #include <wx/uri.h>
@@ -20,10 +22,36 @@ void initialize_webview(wxWebView* webview)
     webview->SetPage("<html><head><style>html,body{margin:0;height:100%;background:#000;}</style></head><body></body></html>", "");
 }
 
-wxString orientation_script(bool flip_horizontal, bool flip_vertical, int rotation)
+int normalized_rotation(int rotation)
+{
+    return rotation == 90 || rotation == 180 || rotation == 270 ? rotation : 0;
+}
+
+wxString orientation_script(const CameraOrientation& orientation)
 {
     return wxString::Format("if(typeof setCameraOrientation==='function') setCameraOrientation(%d,%d,%d);",
-                            flip_horizontal ? 1 : 0, flip_vertical ? 1 : 0, rotation);
+                            orientation.flip_horizontal ? 1 : 0, orientation.flip_vertical ? 1 : 0,
+                            normalized_rotation(orientation.rotation));
+}
+
+// The CSS that shows a picture as a camera mounted with `orientation` does, as Mainsail does: turned, then mirrored. A
+// picture turned a quarter is laid out with the page's width and height swapped, so it fills the page once turned.
+std::string orientation_css(const CameraOrientation& orientation)
+{
+    if (orientation.is_identity())
+        return {};
+    std::string css = "img{";
+    if (orientation.rotation == 90 || orientation.rotation == 270)
+        css += "position:absolute;left:50%;top:50%;width:100vh;height:100vw;transform:translate(-50%,-50%)";
+    else
+        css += "transform:";
+    if (orientation.flip_horizontal)
+        css += " scaleX(-1)";
+    if (orientation.flip_vertical)
+        css += " scaleY(-1)";
+    if (orientation.rotation != 0)
+        css += " rotate(" + std::to_string(orientation.rotation) + "deg)";
+    return css + ";}";
 }
 
 } // namespace
@@ -54,13 +82,21 @@ void WebMediaController::set_mode(CameraStreamMode mode)
 
 void WebMediaController::set_orientation(bool flip_horizontal, bool flip_vertical, int rotation)
 {
-    m_flip_horizontal = flip_horizontal;
-    m_flip_vertical   = flip_vertical;
-    m_rotation        = rotation == 90 || rotation == 180 || rotation == 270 ? rotation : 0;
+    CameraOrientation orientation;
+    orientation.flip_horizontal = flip_horizontal;
+    orientation.flip_vertical   = flip_vertical;
+    orientation.rotation        = rotation;
+    set_orientation(orientation);
+}
+
+void WebMediaController::set_orientation(const CameraOrientation& orientation)
+{
+    m_orientation = orientation;
+    m_orientation.rotation = normalized_rotation(m_orientation.rotation);
 
     // A playing snapshot page is updated in place, without reloading the stream.
     if (m_playing && m_webview)
-        WebView::RunScript(m_webview, orientation_script(m_flip_horizontal, m_flip_vertical, m_rotation));
+        WebView::RunScript(m_webview, orientation_script(m_orientation));
 }
 
 void WebMediaController::Play()
@@ -73,7 +109,8 @@ void WebMediaController::Play()
     wxString url  = wxString::FromUTF8(m_url);
     wxString html = "<html><head><style>"
                     "html,body{margin:0;height:100%;background:#000;overflow:hidden;}"
-                    "img{width:100%;height:100%;object-fit:contain;display:block;}"
+                    "img{width:100%;height:100%;object-fit:contain;display:block;}" +
+                    orientation_css(m_orientation) +
                     "</style></head><body><img id=\"camera-frame\"";
     if (m_stream_mode == CameraStreamMode::http_snapshot) {
         html += " data-camera-url=\"" + url +
@@ -110,7 +147,7 @@ void WebMediaController::Play()
                 "cameraFrame.style.transform=(rot!==0||fh!==1||fv!==1)?'scale('+fh+','+fv+') rotate('+rot+'deg)':'none';"
                 "}"
                 "}" +
-                orientation_script(m_flip_horizontal, m_flip_vertical, m_rotation) +
+                orientation_script(m_orientation) +
                 "function refreshCameraFrame(){"
                 "if(cameraFrameLoading)return;"
                 "cameraFrameLoading=true;"

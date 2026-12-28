@@ -7,9 +7,10 @@ namespace Slic3r {
 
 // Numbers the requests this app sends to printers. A printer echoes the number in its reply, and a
 // reply numbered inside the band answers one of this app's own commands: the band of Bambu's desktop
-// clients, which OPCP keeps for the Slicer. Each launch starts at a random point in the band and the
-// count wraps inside it, so a printer that remembers recent numbers does not take a new launch's
-// commands for repeats of the last launch's, and a long session never leaves the band.
+// clients, below the one OPCP gives a printer's status reports (OPCP 03, sequence_id). Each launch starts
+// at a random point in the band and the count wraps inside it, so a printer that remembers recent numbers
+// does not take a new launch's commands for repeats of the last launch's, and a long session never leaves
+// the band.
 class PrinterSequenceIds
 {
 public:

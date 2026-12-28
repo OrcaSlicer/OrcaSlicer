@@ -51,6 +51,7 @@ public:
     CameraStreamMode get_camera_stream_mode() const override;
     std::string get_camera_url() const override;
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
+    CameraOrientation get_camera_orientation() const override;
     std::string get_printer_web_url(const std::string& dev_id) const override;
     int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
                            PrinterFileListFn callback) override;

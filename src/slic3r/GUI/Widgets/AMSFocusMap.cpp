@@ -107,8 +107,7 @@ void AMSFocusToolRail::SetWireStubs(std::vector<FocusToolWire> wires)
     if (!changed) {
         for (std::size_t i = 0; i < wires.size(); ++i)
             if (wires[i].tool != m_wire_stubs[i].tool || wires[i].active != m_wire_stubs[i].active ||
-                wires[i].style != m_wire_stubs[i].style || wires[i].x != m_wire_stubs[i].x ||
-                wires[i].enter_left != m_wire_stubs[i].enter_left) {
+                wires[i].style != m_wire_stubs[i].style || wires[i].x != m_wire_stubs[i].x) {
                 changed = true;
                 break;
             }
@@ -244,17 +243,6 @@ bool AMSFocusToolRail::ToolCenterInClient(int tool, int& x) const
     return false;
 }
 
-bool AMSFocusToolRail::ToolIconRectInClient(int tool, wxRect& rect) const
-{
-    for (int i = 0; i < static_cast<int>(m_tools.size()); ++i) {
-        if (m_tools[static_cast<size_t>(i)].tool != tool)
-            continue;
-        rect = cell_geometry(i).icon;
-        return true;
-    }
-    return false;
-}
-
 void AMSFocusToolRail::on_paint(wxPaintEvent& event)
 {
     wxAutoBufferedPaintDC dc(this);
@@ -274,8 +262,6 @@ void AMSFocusToolRail::on_paint(wxPaintEvent& event)
             const int icon_mid_y = geometry.icon.y + geometry.icon.height / 2;
             dc.SetPen(focus_wire_pen(*this, stub.active, stub.style, AMS_CONTROL_BRAND_COLOUR, dimmed));
             dc.DrawLine(stub_x, 0, stub_x, icon_mid_y);
-            if (stub.enter_left)
-                dc.DrawLine(stub_x, icon_mid_y, geometry.icon.x, icon_mid_y);
         }
 
         dc.SetTextForeground(cell.tool < 0 ? muted_colour() : (target || hover ? AMS_CONTROL_BRAND_COLOUR : text_colour()));

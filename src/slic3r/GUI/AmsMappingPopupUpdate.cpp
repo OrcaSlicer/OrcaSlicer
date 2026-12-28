@@ -371,7 +371,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         }
 
         ams_mapping_item_container->Show();
-        add_ams_mapping(tray_datas, obj->GetFilaSystem()->IsDetectRemainEnabled(), ams_mapping_item_container, sizer_mapping_list);
+        add_ams_mapping(tray_datas, obj->GetFilaSystem()->IsDetectRemainEnabled(), ams_mapping_item_container, sizer_mapping_list, obj);
         m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
         m_amsmapping_container_list.push_back(ams_mapping_item_container);
 
@@ -425,7 +425,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
             if (td_opt.has_value()) { tray_datas.push_back(td_opt.value()); }
         }
 
-        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
         m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
         m_amsmapping_container_list.push_back(ams_mapping_item_container);
         right_four_slot_containers.push_back(ams_mapping_item_container);
@@ -449,7 +449,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
             container->SetSizer(sizer_mapping_list);
             auto td = *td_opt;
             td.label = _L("Ext");
-            add_ams_mapping({td}, false, container, sizer_mapping_list);
+            add_ams_mapping({td}, false, container, sizer_mapping_list, obj);
             m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
             m_amsmapping_container_list.push_back(container);
             right_one_slot_containers.push_back(container);
@@ -474,7 +474,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
             std::vector<TrayData>  tray_datas;
             tray_datas.push_back(td_opt.value());
-            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
             m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
             m_amsmapping_container_list.push_back(ams_mapping_item_container);
             right_one_slot_containers.push_back(ams_mapping_item_container);
@@ -505,7 +505,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
             // state and the virtual-slot checks still refer to the real target.
             slot->m_ams_id = td_opt->ams_id;
             slot->m_slot_id = td_opt->slot_id;
-            add_ext_ams_mapping(td_opt.value(), slot);
+            add_ext_ams_mapping(td_opt.value(), slot, obj);
             name_slot_for_automation(slot, obj, std::to_string(slot->m_ams_id), std::to_string(slot->m_slot_id));
         }
     }
@@ -600,7 +600,7 @@ void AmsMapingPopup::update_ams_data_multi_machines()
 
             m_has_unmatch_filament = false;
             ams_mapping_item_container->Show();
-            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, nullptr);
             m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
             m_amsmapping_container_list.push_back(ams_mapping_item_container);
 
@@ -698,7 +698,7 @@ void AmsMapingPopup::update_rack_select(MachineObject* obj, bool use_dynamic_swi
 
     bool show_rack_select_area = false;
     if (!m_mapping_from_multi_machines && !m_use_in_sync_dialog &&
-        obj && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported() &&
+        obj && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported() && !obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack() &&
         print_from_type.has_value() && print_from_type.value() == PrintFromType::FROM_NORMAL) {
         const auto& nozzle_pos_vec = obj->get_nozzle_mapping_result()->GetMappedNozzlePosVecByFilaId(m_current_filament_id);
         m_rack_nozzle_select->UpdatSelectedNozzles(obj->GetNozzleSystem()->GetNozzleRack(), nozzle_pos_vec, use_dynamic_switch, print_from_type);
@@ -748,7 +748,8 @@ void AmsMapingPopup::update_items_check_state(const std::vector<FilamentInfo>& a
 void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
                                      bool remain_detect_flag,
                                      wxWindow* container,
-                                     wxBoxSizer* sizer)
+                                     wxBoxSizer* sizer,
+                                     const MachineObject* obj)
 {
     sizer->Add(0, 0, 0, wxLEFT, FromDIP(6));
 
@@ -768,7 +769,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
         } else if (!tray_data[i].label.empty()) {
             m_mapping_item->set_tray_index(tray_data[i].label);
         } else {
-            m_mapping_item->set_tray_index(wxGetApp().transition_tridid(tray_data[i].id));
+            m_mapping_item->set_tray_index(wxGetApp().transition_tridid(tray_data[i].id, obj));
         }
 
         m_mapping_item->SetSize(wxSize(FromDIP(48), FromDIP(60)));
@@ -833,7 +834,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
     }
 }
 
-void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
+void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item, const MachineObject* obj)
 {
 #ifdef __APPLE__
     m_mapping_item_list.push_back(item);
@@ -880,7 +881,7 @@ void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
         });
     }
 
-    item->set_tray_index(_L("Ext"));
+    item->set_tray_index(!tray_data.label.empty() ? tray_data.label : wxGetApp().transition_tridid(tray_data.id, obj));
 }
 
 } // namespace Slic3r::GUI

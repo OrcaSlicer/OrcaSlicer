@@ -809,6 +809,14 @@ bool MachineObject::is_series_p() const { return is_series_p(DevPrinterConfigUti
 bool MachineObject::is_series_x() const { return is_series_x(DevPrinterConfigUtil::get_printer_series_str(printer_type)); }
 bool MachineObject::is_series_o() const { return is_series_o(DevPrinterConfigUtil::get_printer_series_str(printer_type)); }
 
+int MachineObject::get_max_filament_color_count() const
+{
+    if (printer_supports_feature("support_filament_32_colors")) return 32;
+    if (printer_supports_feature("addressed_ams_commands") && !is_series_x()) return 20;
+    if (!is_series_x() && !is_series_o()) return 16;
+    return 0;
+}
+
 bool MachineObject::can_use_emmc_print() const
 {
     AppConfig* config = GUI::wxGetApp().app_config;
@@ -982,7 +990,7 @@ DevAmsTray *MachineObject::get_curr_tray()
 {
     const std::string& cur_ams_id = m_extder_system->GetCurrentAmsId();
     // A tool with nothing loaded reports 65535, and any value whose slot is 0xFF reads as none
-    // whatever its high byte (OPCP 06, Active slot); each tool's spool holder is its own external slot.
+    // whatever its high byte (OPCP 04, Tool status); each tool's spool holder is its own external slot.
     if (m_extder_system->GetCurrentSlotId() == "255")
         return nullptr;
     if (is_opcp_spool_holder(std::atoi(cur_ams_id.c_str())))
@@ -1307,8 +1315,8 @@ bool MachineObject::is_calibration_running()
 
 void MachineObject::parse_state_changed_event()
 {
-    // The built-in calibration is done once its run ends in FINISH; gcode_state is the only stage
-    // (OPCP 05, print.calibration).
+    // The built-in calibration is done once its run ends in FINISH; gcode_state alone carries the
+    // state of a job (OPCP 04, Print state machine).
     if (last_opcp_print_status != print_status)
         calibration_done = print_status == "FINISH" && boost::contains(m_gcode_file, "auto_cali_for_user");
     last_opcp_print_status = print_status;
@@ -1379,6 +1387,14 @@ void MachineObject::parse_status_tools_nozzles(const json& print)
     if (!print.is_object())
         return;
     parse_opcp_tools(print);
+
+    // Orca: a printer agent other than Bambu's reports every toolhead apart from the extruder system
+    DevAgentToolheads toolheads = DevAgentToolheads::Parse(print);
+    if (targ_nozzle_id_from_pc != INVALID_EXTRUDER_ID && !toolheads.list.empty() &&
+        DevAgentToolheads::SwitchEnded(m_agent_toolheads, toolheads)) {
+        targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
+    }
+    m_agent_toolheads = std::move(toolheads);
 }
 
 void MachineObject::parse_status_ams(const json& print, bool key_field_only, bool consume_tray_holds)
@@ -1525,21 +1541,6 @@ int MachineObject::get_bed_temperature_limit()
 
 bool MachineObject::is_filament_installed()
 {
-    // if (m_extder_system->GetTotalExtderCount() > 0) {
-    //     // right//or single
-    //     auto ext = m_extder_system->m_extders[MAIN_EXTRUDER_ID];
-    //     if (ext.m_ext_has_filament) {
-    //         return true;
-    //     }
-    // }
-    // /*left*/
-    // if (m_extder_system->GetTotalExtderCount() > 1) {
-    //     auto ext = m_extder_system->m_extders[DEPUTY_EXTRUDER_ID];
-    //     if (ext.m_ext_has_filament) {
-    //         return true;
-    //     }
-    // }
-
     for (auto& ext : m_extder_system->m_extders) {
         if (ext.m_ext_has_filament)
             return true;
@@ -2132,8 +2133,8 @@ int MachineObject::opcp_load_tool(int ams_id, int slot_id) const
 int MachineObject::opcp_unload_tool(int ams_id, int slot_id) const
 {
     // The tool that holds the slot now, or with no lane named (slot_id < 0) any lane of the unit. An
-    // empty tool holds nothing: its slot is 0xFF, whatever unit the high byte names (OPCP 06, Active
-    // slot).
+    // empty tool holds nothing: its slot is 0xFF, whatever unit the high byte names (OPCP 04, Tool
+    // status).
     for (const DevExtder& ext : m_extder_system->GetExtruders()) {
         const DevAmsSlotInfo& now = ext.GetSlotNow();
         if (now.slot_id != "255" && now.ams_id == std::to_string(ams_id) &&
@@ -2198,8 +2199,8 @@ int MachineObject::command_ams_change_filament(bool load, std::string ams_id, st
     }
 
     // OPCP names the slot by its pair and the tool in extruder_id; an unload is slot_id 255 on the tool
-    // to unload, and target means nothing (OPCP 06, print.ams_change_filament). An unload given a lane
-    // unloads the tool that holds it; given 255, any lane of the unit.
+    // to unload (OPCP 06, print.ams_change_filament), and target means nothing (OPCP 06, Slot identity).
+    // An unload given a lane unloads the tool that holds it; given 255, any lane of the unit.
     int ams = -1, slot = -1;
     try {
         ams  = std::stoi(ams_id);
@@ -3857,8 +3858,7 @@ static void handle_opcp_command_reply(MachineObject* obj, const json& reply, boo
     GUI::wxGetApp().push_notification(obj, wxString::FromUTF8(failure_text));
 }
 
-// Canonical OPCP status fields outside the main print registry (stg_cd, gcode_line_number and
-// flat gcode_state).
+// Canonical OPCP status fields outside the main print registry (stg_cd and gcode_line_number).
 void MachineObject::parse_status_additional(const json& jj)
 {
     if (!jj.is_object())
@@ -3867,10 +3867,6 @@ void MachineObject::parse_status_additional(const json& jj)
         stage_remaining_seconds = it->get<int>();
     if (const auto it = jj.find("gcode_line_number"); it != jj.end() && it->is_number_integer())
         mc_print_line_number = it->get<int>();
-    if (const auto state_it = jj.find("gcode_state"); state_it != jj.end() && state_it->is_string()) {
-        if (const auto state = DevStatus::JobStateFromGcodeState(state_it->get<std::string>()))
-            jobState_ = static_cast<int>(*state);
-    }
 }
 
 // Canonical named fields of the status device object: settings readbacks, power, upgrade kit,
@@ -4073,7 +4069,7 @@ int MachineObject::parse_json(const std::string& tunnel, std::string payload, bo
             if (command_it != system_it->end() && command_it->is_string() &&
                 command_it->get_ref<const std::string&>() == "get_access_code") {
                 const int sequence_id = opcp_reply_sequence_id(*system_it);
-                // Only a reply correlated with a request this Slicer sent may supply credentials;
+                // Only a reply correlated with a request this app sent may supply credentials;
                 // unsolicited replies on the report topic (including compatible pass-through) are ignored.
                 const bool pending = sequence_id >= 0 && m_access_code_requests.erase(sequence_id) != 0;
                 const auto result_it = system_it->find("result");
@@ -4995,7 +4991,7 @@ void MachineObject::parse_opcp_capability_flags(const json& jj)
         bed_temperature_limit = jj["bed_temperature_limit"].get<int>();
 }
 
-// What a reply to the Slicer's own command tells the user: a refused load, home, chamber target or
+// What a reply to this app's own command tells the user: a refused load, home, chamber target or
 // tool switch, the printer's reason for any other command the user asked for, or a temperature
 // notice in err_code (OPCP 03, Reply fields; OPCP 05; OPCP 14, Temperature notifications).
 void MachineObject::parse_opcp_command_notices(json& jj, const std::string& command, int sequence_id, bool key_field_only,
@@ -5059,8 +5055,10 @@ void MachineObject::parse_opcp_system_reply(const json& system)
 
 bool MachineObject::opcp_note_unsupported(const std::string& command, int failure, const std::string& reason)
 {
-    // A printer that implements a command may still answer it -19 for another reason, such as
-    // skip_objects while no job runs, so only this reason tells that it has none (OPCP 05, Summary).
+    // A printer answers -19 to a command it does not implement (OPCP 03, Unknown fields and forward
+    // compatibility) and to one it refuses for another reason, such as skip_objects while no job runs.
+    // OPCP gives no code to tell them apart, so this goes by the wording printers use, which OPCP does not
+    // fix: a printer that words it otherwise keeps its controls, and its refusals are told.
     if (failure != -19 || reason != "unsupported command")
         return false;
     m_opcp_unsupported_commands.insert(command);
@@ -5147,7 +5145,7 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
     m_push_count++;
     last_push_time = last_update_time;
 
-    // Job and progress. gcode_state is OPCP's only stage.
+    // Job and progress. gcode_state alone carries the job's state (OPCP 04, Print state machine).
     if (jj.contains("print_type"))
         print_type = jj["print_type"].get<std::string>();
     if (jj.contains("print_percent"))
@@ -5199,7 +5197,7 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
                     online_rfid = jj["online"]["rfid"].get<bool>();
                 if (jj["online"].contains("version"))
                     online_version = jj["online"]["version"].get<int>();
-                // A new firmware version makes the Slicer ask for the versions again.
+                // A new firmware version makes the app ask for the versions again.
                 if (last_online_version != online_version) {
                     last_online_version = online_version;
                     if (auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp))
@@ -5336,7 +5334,7 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
     } catch (...) {}
 
     // Lights: the chamber light is the one the Device tab switches, with chamber_light2 when the
-    // printer has one. lights_report lists every light the printer shows, and the status it merges
+    // printer has one. lights_report lists every light the printer reports, and the status it merges
     // into keeps it through the diffs, so a status without it, or with a list that leaves
     // chamber_light out, has no chamber light to switch, and it is off (OPCP 04, Fans, speed and lights).
     if (!key_field_only) {
@@ -5384,6 +5382,9 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
     // object. Absent (or malformed) means the printer keeps no table.
     cali_version = opcp_int(jj, "cali_version").value_or(-1);
 
+    // Absent means an ordinary job, which may be resumed from here.
+    jobState_ = get_flag_bits(opcp_int(jj, "job_attr").value_or(0), 4, 4);
+
     // The selected presets follow the printer only in the running app.
     if (wxTheApp != nullptr) {
         update_printer_preset_name();
@@ -5425,7 +5426,7 @@ void MachineObject::parse_opcp_upgrade_state(json& jj)
 
         if (state.contains("dis_state")) {
             const int dis_state = state["dis_state"].get<int>();
-            // A finished update makes the Slicer ask for the versions again.
+            // A finished update makes the app ask for the versions again.
             if ((int) upgrade_display_state != dis_state && dis_state == 3) {
                 if (auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp))
                     app->CallAfter([this] { this->command_get_version(); });
@@ -5783,9 +5784,9 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
     }
 }
 
-// Replies to camera.ipcam_* commands: a setting's successful reply echoes the setting it applied, and
-// a failed one echoes nothing; the timelapse storage check's two replies answer the requests they
-// match (OPCP 08).
+// Replies to camera.ipcam_* commands: a setting's successful reply may echo the value in effect, and a
+// failed one echoes nothing; the timelapse storage check's two replies answer the requests they match
+// (OPCP 08, Camera control commands).
 void MachineObject::parse_opcp_camera_reply(json& camera)
 {
     try {
@@ -6371,8 +6372,10 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
         else {
             vt_tray.remain = -1;
         }
-        vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"),
-                                 !vtray.contains("tray_slot_placeholder"));
+        vt_tray.is_remain_measured = vtray.contains("remain_measured") && vtray["remain_measured"].is_boolean()
+                                         ? vtray["remain_measured"].get<bool>()
+                                         : false;
+        vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"), !vtray.contains("tray_slot_placeholder"));
     }
 
     return vt_tray;
@@ -6547,7 +6550,7 @@ void MachineObject::apply_capability_manifest(const json& info)
         return;
 
     // An OPCP manifest is sent whole, so each one replaces every flag read here: one it leaves out or
-    // sends as null is not supported (OPCP 04, Capability reporting).
+    // sends as null is unknown, which opens no gate and reads as off (OPCP 04, Capability flags).
     m_opcp_manifest_received = true;
     static const json none    = json::object();
     const auto        capabilities_it  = info.find("capabilities");

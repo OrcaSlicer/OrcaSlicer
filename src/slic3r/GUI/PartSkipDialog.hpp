@@ -137,7 +137,7 @@ private:
 
     void DownloadPartsFile();
     // Reads the job's plate's slice info and, when the project has one, its pick picture from the printer,
-    // out of the project its job runs from, into m_local_paths (OPCP 07, Files of the running project).
+    // out of the project its job runs from, into m_local_paths (OPCP 07, Files of the current project).
     void DownloadOpcpPartsFile();
     // Shows the parts read from the job's files, or the retry page with what `result` means when they
     // could not be read.

@@ -91,6 +91,7 @@ public:
     std::string     rfid_state;
     int             hold_count = 0;
     int             remain = 0;         // filament remain: 0 ~ 100
+    bool            is_remain_measured = false; // Orca: the agent vouches for `remain` whatever the spool's tag
 
 public:
     // operators
@@ -116,6 +117,9 @@ public:
     bool keeps_project_filament(bool is_bbl_vendor) const;
     // Writes both answers into the slot's config, as PresetBundle::sync_ams_list() reads them.
     void write_sync_flags(DynamicPrintConfig& slot_config, bool is_bbl_vendor) const;
+    // Whether `remain` is a real reading. A Bambu printer only estimates it for a spool whose RFID
+    // tag gives the spool's weight; any other spool needs an agent that declares its level measured.
+    bool is_remain_known() const;
 
     wxColour    get_color()  const { return decode_color(color); };
 
@@ -245,8 +249,11 @@ public:
 
     // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
+    // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
+    int   GetTrayId(int slot_id) const;
 
-    // the rack's own AMS: a rack AMS whose "info" reports extruder 0xE with no filament switch installed
+    // the rack's own AMS, whose slot n feeds hotend n: a rack AMS on the main extruder, or on 0xE with no
+    // filament switch installed
     bool  IsRackConnected() const { return m_rack_connected; }
 
     // slots
@@ -303,6 +310,9 @@ public:
     }
     int   GetLeftDryTime() const { return m_left_dry_time; }
 
+    // Studio devAmsTypeUtil::CanAutoRetract - an external spool or a rack AMS cannot pull its filament back out
+    bool  CanAutoRetract() const { return m_ams_type != EXT_SPOOL && !IsRackAms(); }
+
     // remote drying control
     bool IsSupportRemoteDry(const MachineObject* obj) const;
     // The drying temperatures the unit takes, lowest and highest in °C: an OPCP unit's from its
@@ -318,9 +328,8 @@ public:
     std::optional<DryFanStatus> GetFan2Status() const { return m_dry_fan2_status; }
     std::optional<std::vector<CannotDryReason>> GetCannotDryReason() const { return m_dry_cannot_reasons; }
     std::optional<DrySettings> GetDrySettings() const { return m_dry_settings; };
-    // Whether Stop is offered for the unit's drying. An OPCP unit's drying stops while it checks,
-    // dries or has failed (OPCP 06, print.ams_filament_drying); every other unit's whenever it is not
-    // off or cooling down.
+    // Whether Stop is offered for the unit's drying: an OPCP unit's while it checks, dries or has failed
+    // (its dry_status, OPCP 06, Units), every other unit's whenever it is not off or cooling down.
     bool CanStopDrying(const MachineObject* obj) const;
 
     // The hardware serial an OPCP printer's topology gives the unit, empty when it has none. The

@@ -6,6 +6,7 @@
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/BambuFilamentIds.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -68,40 +69,6 @@ namespace Slic3r { class ICloudServiceAgent; }
 namespace Slic3r {
 
 namespace {
-
-// Bambu's own catalog ids for every filament this app ships, Bambu's own included, since Orca
-// content-addresses those too. Keyed both ways so each of the four translation entry points
-// below is a single lookup. Loaded once per process, on first use. A missing or malformed file
-// logs once and leaves both maps empty, so every translation degrades to identity. Same shape
-// as DevFilaBlacklist::load_filaments_blacklist_config.
-struct BambuFilamentIdMap { std::unordered_map<std::string, std::string> to_bambu, to_orca; };
-
-const BambuFilamentIdMap& bambu_filament_id_map()
-{
-    static const BambuFilamentIdMap map = [] {
-        BambuFilamentIdMap m;
-        const std::string path = resources_dir() + "/printers/bambu_filament_ids.json";
-        try {
-            boost::nowide::ifstream file(path);
-            if (!file.is_open()) {
-                BOOST_LOG_TRIVIAL(warning) << "Bambu filament id map not found, ids pass through untranslated: " << path;
-                return m;
-            }
-            json doc;
-            file >> doc;
-            for (const auto& [orca_filament_id, row] : doc.at("filaments").items()) {
-                const std::string bambu_id = row.at("bambu_id").get<std::string>();
-                m.to_bambu.emplace(orca_filament_id, bambu_id);
-                m.to_orca.emplace(bambu_id, orca_filament_id);
-            }
-        } catch (const std::exception& e) {
-            BOOST_LOG_TRIVIAL(error) << "Bambu filament id map unreadable, ids pass through untranslated: " << e.what();
-            m = {};
-        }
-        return m;
-    }();
-    return map;
-}
 
 // Keys whose string value is a filament id. "cate" and "fila_id" are the H2C nozzle rack's: the
 // auto nozzle mapping request and the rack status in the push message.
@@ -1401,7 +1368,7 @@ void clear_raw_tray_material_fields(json& tray)
     static const char* const keys[] = {
         "tray_type", "tray_info_idx", "setting_id", "tray_color", "nozzle_temp_min", "nozzle_temp_max",
         "tag_uid", "tray_sub_brands", "tray_weight", "tray_diameter", "tray_temp", "tray_time",
-        "bed_temp", "bed_temp_type", "tray_uuid", "xcam_info", "rfid_state", "remain", "ctype", "cols",
+        "bed_temp", "bed_temp_type", "tray_uuid", "xcam_info", "rfid_state", "remain", "remain_measured", "ctype", "cols",
         "k", "n", "cali_idx", "state", "tray_id_name", "drying_temp", "drying_time", "total_len"};
     for (const char* key : keys)
         tray.erase(key);
@@ -2673,6 +2640,8 @@ json project_tray(const json& raw_tray, bool external)
         tray.erase("rfid_state");
     if (const auto remain = read_int_field(raw_tray, "remain", -1, 100))
         tray["remain"] = static_cast<int>(*remain);
+    if (const auto measured = raw_bool_field(raw_tray, "remain_measured"))
+        tray["remain_measured"] = *measured;
     if (const auto ctype = read_int_field(raw_tray, "ctype", std::numeric_limits<int>::min(), std::numeric_limits<int>::max()))
         tray["ctype"] = static_cast<int>(*ctype);
     if (const auto cols_it = raw_tray.find("cols"); cols_it != raw_tray.end() && cols_it->is_array()) {
@@ -6781,9 +6750,7 @@ std::string BBLPrinterAgent::from_orca_filament_id(const std::string& orca_filam
 
 std::string BBLPrinterAgent::bambu_filament_id(const std::string& orca_filament_id)
 {
-    const auto& map = bambu_filament_id_map().to_bambu;
-    auto it = map.find(orca_filament_id);
-    return it != map.end() ? it->second : orca_filament_id;
+    return Slic3r::bambu_filament_id(orca_filament_id);
 }
 
 std::string BBLPrinterAgent::to_orca_payload(std::string json_text)
@@ -7011,6 +6978,13 @@ bool BBLPrinterAgent::get_camera_orientation(bool& flip_horizontal, bool& flip_v
     return reported;
 }
 
+CameraOrientation BBLPrinterAgent::get_camera_orientation() const
+{
+    CameraOrientation orientation;
+    get_camera_orientation(orientation.flip_horizontal, orientation.flip_vertical, orientation.rotation);
+    return orientation;
+}
+
 bool BBLPrinterAgent::get_private_transport_state(const std::string& dev_id, PrinterPrivateTransportState& out) const
 {
     out = PrinterPrivateTransportState{};
@@ -7087,7 +7061,7 @@ bool BBLPrinterAgent::supports_feature(const std::string& dev_id, const std::str
     if (!m_opcp_adapter)
         return false;
     if (feature != "support_mqtt_alive" && feature != "support_filament_setting_inprinting" &&
-        feature != "per_tool_commands" && feature != "addressed_ams_commands")
+        feature != "support_filament_32_colors" && feature != "per_tool_commands" && feature != "addressed_ams_commands")
         return false;
 
     const auto raw_state = m_opcp_adapter->merged_raw_state(dev_id);
@@ -7118,6 +7092,14 @@ bool BBLPrinterAgent::supports_feature(const std::string& dev_id, const std::str
                 return *value;
             if (const auto flag3 = read_packed_u32_field(*raw_print, "flag3"))
                 return bit_value(*flag3, 3) != 0;
+        }
+        return false;
+    }
+
+    if (feature == "support_filament_32_colors") {
+        if (raw_print) {
+            if (const auto flag3 = read_packed_u32_field(*raw_print, "flag3"))
+                return bit_value(*flag3, 17) != 0;
         }
         return false;
     }

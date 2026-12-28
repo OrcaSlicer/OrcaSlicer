@@ -14,9 +14,13 @@
 #include "libslic3r/BoundingBox.hpp"
 #include <tuple>
 #include <array>
+#include <optional>
 #include <vector>
 
 namespace Slic3r {
+
+class GLShaderProgram;
+
 namespace GUI {
 
 class GLCanvas3D;
@@ -110,6 +114,18 @@ private:
     // temporary texture shown until the main texture has still no levels compressed
     //GLTexture m_temp_texture;
     GLModel m_model;
+    // ORCA: realistic view. The bed of a printer without a model of it, its printable area, with normals for the
+    // build sheet shader.
+    GLModel m_surface;
+    // ORCA: realistic view. Whether the bed is drawn as a textured build sheet, and the eye space light of static
+    // shadows, if any, as the last render() was given them.
+    bool                 m_textured{ false };
+    std::optional<Vec3d> m_static_light_dir;
+    // ORCA: realistic view. m_model in two, the faces the build sheet covers and the rest of the bed, drawn in its
+    // place when the bed is textured, and the file they were split from: none until the bed is first drawn textured.
+    GLModel     m_model_sheet;
+    GLModel     m_model_rest;
+    std::string m_model_split_filename;
     Vec3d m_model_offset{ Vec3d::Zero() };
     GLModel m_gravity_arrow;
     float   m_gravity_arrow_length{ 0.f };
@@ -161,7 +177,10 @@ public:
     bool contains(const Point& point) const;
     Point point_projection(const Point& point) const;
 
-    void render(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, float scale_factor, bool show_axes);
+    // textured: draws the bed as a textured build sheet, lit as the objects are, from static_light_dir (eye space)
+    // when static shadows give one.
+    void render(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, float scale_factor, bool show_axes,
+        bool textured, const std::optional<Vec3d>& static_light_dir);
 
     void on_change_color_mode(bool is_dark);
 
@@ -179,9 +198,17 @@ private:
     void render_axes();
     void render_system(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom);
     //void render_texture(bool bottom, GLCanvas3D& canvas);
+    // Splits the bed model into m_model_sheet and m_model_rest.
+    void split_model();
     void render_model(const Transform3d& view_matrix, const Transform3d& projection_matrix);
     void render_custom(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom);
     void render_default(bool bottom, const Transform3d& view_matrix, const Transform3d& projection_matrix);
+    // Draws m_surface as a textured build sheet; false when it cannot.
+    bool render_surface(const Transform3d& view_matrix, const Transform3d& projection_matrix);
+    // The uniforms of printbed_surface, apart from the matrices, grain and those of set_print_volume_uniforms().
+    void set_surface_uniforms(GLShaderProgram& shader, const Transform3d& view_matrix) const;
+    // The area every nozzle reaches on a printer with several, which hotbed and printbed_surface draw the rest of lighter.
+    void set_print_volume_uniforms(GLShaderProgram& shader) const;
     void render_gravity_arrow(const Transform3d& view_matrix, const Transform3d& projection_matrix);
 
     // BBS: remove the bed picking logic

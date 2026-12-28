@@ -33,6 +33,9 @@ namespace Slic3r
    class DevNozzleRack;
 using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
 
+// Position id of a rack hotend: this base plus its rack address (GetNozzlePosId(), GetNozzleByPosId()).
+constexpr int RACK_NOZZLE_POS_BASE = 0x10;
+
    struct DevNozzle
    {
        friend class DevNozzleSystemParser;
@@ -54,10 +57,26 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
        static std::string          ToNozzleFlowString(const NozzleFlowType& type);// untranslated "Standard"/"High Flow"/"TPU High Flow"/"E3D High Flow" ("" for none) — the raw literal serialized into the get_auto_nozzle_mapping payload
        static wxString             GetNozzleTypeStr(NozzleType type);
 
+       // Orca: what kind of tool sits in this position, from the first letter of the reported type
+       // ("H..." hotend, "C..." cutter, "CE.." pen), as Bambu Studio classifies it.
+       enum class ToolKind : int
+       {
+           Unknown = -1,
+           Hotend  = 0,
+           Cutter  = 1,
+           Pen     = 2,
+       };
+
    public:
        // Present when the printer reports the nozzle entry.
        bool     IsExist() const { return m_is_exist && m_nozzle_id > -1; }
        bool     IsEmpty() const { return !IsExist(); }
+
+       // Orca: a tool the holder still reports as connected (nozzle.hc bit) but whose exist bit is
+       // clear has been detached by hand.
+       bool     IsToolLostInHolder() const { return m_hc_state && !m_is_exist && m_nozzle_id > -1; }
+       ToolKind GetToolKind() const { return m_tool_kind; }
+       bool     IsHotend() const { return m_tool_kind == ToolKind::Hotend; }
 
        void     SetRack(const std::weak_ptr<DevNozzleRack>& rack) { m_nozzle_rack = rack; }
 
@@ -127,6 +146,7 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
        bool m_is_exist = true; // canonical status lists existing nozzles; default present
        NozzleCondition m_condition = NozzleCondition::Normal;
        bool m_metadata_reliable = true;
+       ToolKind m_tool_kind = ToolKind::Hotend;
 
        float m_wear = 0.0f;
 
@@ -191,11 +211,20 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
        void  SetNozzleRackDirect(bool direct);
        void  ParseOpcpRackTopology(const nlohmann::json& topology);
        std::shared_ptr<DevNozzleRack>  GetNozzleRack() const { return m_nozzle_rack; }
+       // A direct-connected rack on a printer with one extruder holds every filament. The printer calls
+       // that extruder the right one; Orca's filament grouping numbers it 0, the left one on two extruders.
+       bool                            IsRackOnSoleExtruder() const;
+       // The logical extruder whose nozzles are on the rack.
+       int                             GetRackLogicExtruderId() const { return IsRackOnSoleExtruder() ? LOGIC_UNIQUE_EXTRUDER_ID : LOGIC_R_EXTRUDER_ID; }
        DevNozzle                       GetRackNozzle(int idx) const;
        const std::map<int, DevNozzle>& GetRackNozzles() const;
 
        // nozzles on extruder and rack
        bool IsRackMaximumInstalled() const;// true when the main extruder + all 6 rack slots hold nozzles
+
+       // Whether the hotend at this rack address, docked or on the toolhead, is present and has this flow and
+       // diameter. On a direct-connected rack the filament's slot picks the hotend, so a match elsewhere is no use.
+       bool IsMatchingHotendAt(int addr_id, NozzleFlowType flow_type, float diameter) const;
 
        // grouping (drives the MultiNozzleSyncDialog options)
        const std::vector<DevNozzle> CollectNozzles(int ext_loc, NozzleFlowType flow_type, float diameter = -1.0f) const;
@@ -215,7 +244,22 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
         // per lane and -1 when none; the inverse of GetBindAmsSlot. Empty for a unit that does not
         // feed a direct-connected rack.
         std::vector<int>            GetRackLaneNozzles(int ams_id, int lane_count) const;
+        std::optional<int>          GetRackPositionByBindSlot(const DevAmsSlotId& slot) const; // the rack position a slot feeds, with or without a hotend
+        std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
+
+        // One slot whose filament can reach a hotend of a direct-connected rack, for the Auto For Match grouping.
+        struct RackHotendSlot
+        {
+            int          addr_id   = -1;    // the hotend's address
+            DevAmsSlotId slot;              // AMS id and tray, or the external spool's id and 0
+            bool         own_place = false; // a tray of a unit bound to this hotend alone, which takes a place of its own
+        };
+        // The slots each hotend of a direct-connected rack can print from without the filament being loaded by hand:
+        // the slot feeding it now, its lane on the rack's own AMS, every tray of a unit bound to it, and its external
+        // spool (255 - addr_id). Auto For Match puts a filament on a hotend that can already reach a matching spool,
+        // so these are the spools it matches against. In address order; empty without a direct-connected rack.
+        std::vector<RackHotendSlot> GetRackHotendSlots() const;
 
        int GetReadingIdx() const { return m_reading_idx; }
        int GetReadingCount() const { return m_reading_count; }
