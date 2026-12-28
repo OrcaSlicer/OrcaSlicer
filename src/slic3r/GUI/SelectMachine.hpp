@@ -354,7 +354,9 @@ private:
     std::string                         m_required_data_file_path;
 
     // timelapse internal storage selection
-    std::string                         m_timelapse_storage;   // "internal" or "external"; empty = unsupported
+    // storage used for the next print: "internal", "external", or empty if the printer does not support it.
+    // The user's choice is kept in app config per printer model, see sync_timelapse_storage()
+    std::string                         m_timelapse_storage;
     ScalableButton*                     m_timelapse_folder_btn { nullptr };
     PopupWindow*                        m_timelapse_storage_popup { nullptr };
     // timelapse storage-low send-time gate (async ipcam MQTT round-trip)
@@ -640,6 +642,7 @@ private:
     void update_options_layout();
 
     /* timelapse storage-location selector */
+    void sync_timelapse_storage(MachineObject* obj); // saved choice + current storage state -> m_timelapse_storage
     void update_timelapse_folder_btn_icon();
     void show_timelapse_folder_popup();
     void check_timelapse_storage_warning(MachineObject* obj);
