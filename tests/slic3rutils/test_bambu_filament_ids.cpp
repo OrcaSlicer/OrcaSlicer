@@ -437,7 +437,7 @@ TEST_CASE("Fan, nozzle and extrude commands reach each Bambu printer in the form
     {
         std::string report;
         bool        one_tool;
-        bool        older;
+        bool        legacy;
     };
     const Printer printer = GENERATE(Printer{"bambu-p1s-ams", true, true}, Printer{"bambu-a1-ams-lite", true, true},
                                      Printer{"bambu-x1c-three-ams-and-ht", true, false},
@@ -459,16 +459,16 @@ TEST_CASE("Fan, nozzle and extrude commands reach each Bambu printer in the form
     CHECK(sent(nozzle) == (printer.one_tool ? gcode("M104 S220\n") : nozzle));
 
     const json extrude = OPCP::print::set_extrusion_length(7, 0, 10);
-    CHECK(sent(extrude) == (printer.older ? gcode("M83 \nG0 E10.0 F900\n") : extrude));
+    CHECK(sent(extrude) == (printer.legacy ? gcode("M83 \nG0 E10.0 F900\n") : extrude));
     const json retract = OPCP::print::set_extrusion_length(7, 0, -10);
-    CHECK(sent(retract) == (printer.older ? gcode("M83 \nG0 E-10.0 F900\n") : retract));
+    CHECK(sent(retract) == (printer.legacy ? gcode("M83 \nG0 E-10.0 F900\n") : retract));
 
     // The panel sets a fan in steps of 10 %, G-code in steps of 1/255.
     const std::map<int, std::string> fan_lines{{0, "M106 P2 S0 \n"}, {10, "M106 P2 S25 \n"}, {70, "M106 P2 S178 \n"},
                                                {100, "M106 P2 S255 \n"}};
     for (const auto& [speed, line] : fan_lines) {
         const json fan{{"print", {{"command", "set_fan"}, {"sequence_id", "7"}, {"fan_index", 2}, {"speed", speed}}}};
-        CHECK(sent(fan) == (printer.older ? gcode(line) : fan));
+        CHECK(sent(fan) == (printer.legacy ? gcode(line) : fan));
     }
 }
 

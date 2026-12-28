@@ -915,7 +915,7 @@ bool resolve_missing_tray_id(json& object, const BambuToOpcpAdapter::OutgoingCon
 // a printer with one nozzle takes its temperature as G-code, and one without per-tool commands
 // (P1, A1) its fans and extrusion too. Empty when the command goes out as it is, which includes a
 // printer that has not reported yet.
-std::string gcode_for_older_printer(const json& print, const std::string& command, const BambuToOpcpAdapter::OutgoingContext& ctx)
+std::string gcode_for_legacy_printer(const json& print, const std::string& command, const BambuToOpcpAdapter::OutgoingContext& ctx)
 {
     if (command == "set_nozzle_temp") {
         const auto temp = read_int_field(print, "target_temp", 0, 1000);
@@ -950,7 +950,7 @@ OutgoingTranslationResult translate_outgoing_print(json& print, const BambuToOpc
     const std::string command = command_it->get<std::string>();
 
     if (ctx) {
-        if (const std::string gcode = gcode_for_older_printer(print, command, *ctx); !gcode.empty()) {
+        if (const std::string gcode = gcode_for_legacy_printer(print, command, *ctx); !gcode.empty()) {
             for (const char* field : {"extruder_index", "target_temp", "fan_index", "speed", "length"})
                 print.erase(field);
             print["command"] = "gcode_line";
