@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <fstream>
 #include <initializer_list>
+#include <ios>
 #include <iterator>
 #include <map>
 #include "libslic3r/PrintConfig.hpp"
