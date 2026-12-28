@@ -51,8 +51,6 @@ Ops::Outcome<Ops::Done> CalibVFA::prepare(Plater& plater, const Calib_Params& pa
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
         return calibration_filament_refusal();
-    if (params.mode != CalibMode::Calib_VFA_Tower)
-        return calibration_wrong_mode_refusal();
 
     if (!plater.add_model(false, Slic3r::resources_dir() + "/calib/vfa/vfa.drc", prompts))
         return calibration_model_not_loaded_refusal();

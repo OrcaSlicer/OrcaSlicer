@@ -50,8 +50,6 @@ Ops::Outcome<Ops::Done> CalibInputShapingFreq::prepare(Plater& plater, const Cal
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
         return calibration_filament_refusal();
-    if (params.mode != CalibMode::Calib_Input_shaping_freq)
-        return calibration_wrong_mode_refusal();
 
     if (!plater.add_model(false, Slic3r::resources_dir() + (params.test_model < 1 ? "/calib/input_shaping/ringing_tower.drc" : "/calib/input_shaping/fast_tower_test.drc"), prompts))
         return calibration_model_not_loaded_refusal();

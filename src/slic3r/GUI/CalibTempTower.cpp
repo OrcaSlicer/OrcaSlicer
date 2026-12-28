@@ -182,8 +182,6 @@ Ops::Outcome<Ops::Done> CalibTempTower::prepare(Plater& plater, const Calib_Para
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
         return calibration_filament_refusal();
-    if (params.mode != CalibMode::Calib_Temp_Tower)
-        return calibration_wrong_mode_refusal();
 
     // Belt printers build along the conveyor, not vertically — a tall tower cannot
     // be sliced. Instead lay a row of DISCRETE provini (one per temperature) along

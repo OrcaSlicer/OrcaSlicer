@@ -50,8 +50,6 @@ Ops::Outcome<Ops::Done> CalibCornering::prepare(Plater& plater, const Calib_Para
     wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     if (!plater._calib_select_filament(params.filament_id))
         return calibration_filament_refusal();
-    if (params.mode != CalibMode::Calib_Cornering)
-        return calibration_wrong_mode_refusal();
 
     const std::string cornering_model_path = params.test_model == 0
         ? "/calib/input_shaping/ringing_tower.drc"
