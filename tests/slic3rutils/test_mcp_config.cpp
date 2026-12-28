@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <limits>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -809,13 +810,12 @@ TEST_CASE("a plate's filament orders list every slot once, and its layer ranges 
 TEST_CASE("a plate's layers are numbered as the Preview's layer slider numbers them", "[Mcp]")
 {
     GCodeProcessorResult result;
-    const auto           move = [&result](EMoveType type, ExtrusionRole role, float z, unsigned int layer, float print_z = 0.f) {
+    const auto           move = [&result](EMoveType type, ExtrusionRole role, float z, unsigned int layer) {
         GCodeProcessorResult::MoveVertex v;
         v.type           = type;
         v.extrusion_role = role;
         v.position       = Vec3f(10.f, 10.f, z);
         v.layer_id       = layer;
-        v.print_z        = print_z;
         result.moves.push_back(v);
     };
     move(EMoveType::Extrude, erExternalPerimeter, 9.f, 0); // the first move, which the viewer does not load
@@ -830,10 +830,10 @@ TEST_CASE("a plate's layers are numbered as the Preview's layer slider numbers t
     CHECK(zs[1] == double(0.4f));
     CHECK(zs[2] == double(0.6f));
 
-    // A belt print labels its layers with their print Z.
-    for (std::size_t i = 0; i < result.moves.size(); ++i)
-        result.moves[i].print_z = 1.f + float(result.moves[i].layer_id);
-    result.belt_tilt_angle = 45.f;
+    // Where the G-code tells the print Z of every layer, that labels them.
+    result.layer_zs = {1.f, 2.f, std::numeric_limits<float>::quiet_NaN()};
+    CHECK(gcode_layer_zs(result) == zs);
+    result.layer_zs = {1.f, 2.f, std::numeric_limits<float>::quiet_NaN(), 4.f};
     CHECK(gcode_layer_zs(result) == std::vector<double>{1., 2., 4.});
 }
 
@@ -854,6 +854,11 @@ TEST_CASE("a plate's layer G-codes read back by height, on the layer the Preview
     CHECK(out[2] == json{{"z", 10.2}, {"type", "custom"}, {"gcode", "M104 S215"}});
     // Without an up-to-date slice there are no layer numbers.
     CHECK_FALSE(layer_gcode_json(codes, {})[0].contains("layer"));
+
+    // A code of the moves slider comes after the code before its layer.
+    codes.gcodes.insert(codes.gcodes.begin(), {double(5.2f), CustomGCode::Custom, 1, "", "M300", CustomGCode::LayerPosition{3., 0., 0.}});
+    CHECK(layer_gcode_json(codes, zs)[1] == out[1]);
+    CHECK(layer_gcode_json(codes, zs)[2] == json{{"z", 5.2}, {"layer", 26}, {"type", "custom"}, {"gcode", "M300"}, {"inside_layer", true}});
 }
 
 namespace {

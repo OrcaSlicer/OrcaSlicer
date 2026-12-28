@@ -1,0 +1,50 @@
+{
+	"type": "filament",
+	"name": "NOVTAU HIPS @base",
+	"inherits": "fdm_filament_hips",
+	"from": "system",
+	"filament_id": "OFbHXSwG",
+	"instantiation": "false",
+	"filament_vendor": [
+		"NOVTAU"
+	],
+	"filament_type": [
+		"HIPS"
+	],
+	"nozzle_temperature": [
+		"240"
+	],
+	"nozzle_temperature_initial_layer": [
+		"240"
+	],
+	"nozzle_temperature_range_low": [
+		"220"
+	],
+	"nozzle_temperature_range_high": [
+		"260"
+	],
+	"hot_plate_temp": [
+		"90"
+	],
+	"hot_plate_temp_initial_layer": [
+		"90"
+	],
+	"textured_plate_temp": [
+		"90"
+	],
+	"textured_plate_temp_initial_layer": [
+		"90"
+	],
+	"cool_plate_temp": [
+		"0"
+	],
+	"cool_plate_temp_initial_layer": [
+		"0"
+	],
+	"eng_plate_temp": [
+		"90"
+	],
+	"eng_plate_temp_initial_layer": [
+		"90"
+	]
+}

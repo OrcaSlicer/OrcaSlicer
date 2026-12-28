@@ -386,6 +386,13 @@ and composites the 3D views into it, since window capture loses OpenGL content o
 | Linux X11 | `XGetImage` of the window |
 | Linux Wayland | the window's widgets drawn into a bitmap, approximate |
 
+On Windows a popup, which is a window of its own (a drop-down list, a menu, a tooltip), is read from the screen and
+drawn into the window it shows over. When the app runs on a desktop the screen does not show, such as one made with
+`CreateDesktop` to keep it out of sight, Windows lets it read neither the screen nor, through Windows Graphics Capture,
+its windows. There both the windows and the popups are taken with `PrintWindow`, whose repaint nobody sees. `PrintWindow`
+waits for the processes that own what it draws, so when WebView2 does not answer, a web page's drop-down list is left
+out and a window that shows a web page is refused.
+
 A recording has to stay light, since it runs while the app works. The UI thread only captures, on a timer that fires
 inside modal loops too and backs off when capturing is slow; `RecordingSink`, which uses no wx, writes the frames as
 JPEG into a Matroska file, which keeps their real times and plays as it is, and drops a frame rather than wait for

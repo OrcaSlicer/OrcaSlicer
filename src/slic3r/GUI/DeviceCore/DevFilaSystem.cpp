@@ -369,7 +369,10 @@ int DevFilaSystem::GetExtruderIdByAmsId(const std::string& ams_id) const
     {
         return it->second->GetExtruderId();
     }
-    else if (stoi(ams_id) == VIRTUAL_TRAY_MAIN_ID)
+    if (m_owner && !m_owner->is_multi_extruders())
+        return MAIN_EXTRUDER_ID;
+
+    if (stoi(ams_id) == VIRTUAL_TRAY_MAIN_ID)
     {
         return MAIN_EXTRUDER_ID;
     }
@@ -443,6 +446,13 @@ int DevFilaSystem::GetTrayIdByAmsSlotId(int ams_id, int slot_id)
         return tray_it->first;
     else
         return -1;
+}
+
+int DevFilaSystem::GetCalibrationTrayId(int ams_id, int slot_id)
+{
+    const int tray_id = GetTrayIdByAmsSlotId(ams_id, slot_id);
+    // A result can arrive before the printer has reported its AMS units.
+    return tray_id == -1 ? ams_id * 4 + slot_id : tray_id;
 }
 
 bool DevFilaSystem::IsAmsSettingUp() const
