@@ -5563,7 +5563,7 @@ void PrintObject::discover_extra_elements()
             // Below the perimeters, there are additional solid layers with a height equal to the width of all internal walls.
             // This is an additional strengthening against to preventing the top element from being pressed into the sparse infill at vertical load.
             int penetration = top_shell_layers + std::max((int)(offset_distance / scale_(config().layer_height.value)) - top_shell_layers, 1);
-            local_ex_mask   = std::move(diff_ex(walls_solid, offset_ex(local_ex_mask, -base_width), ApplySafetyOffset::Yes)); // redefine to walls_solid for lower part of the slab
+            local_ex_mask   = diff_ex(walls_solid, offset_ex(local_ex_mask, -base_width), ApplySafetyOffset::Yes); // redefine to walls_solid for lower part of the slab
             for (size_t j = 1; j <= penetration; ++j) {
                 if (j > idx_layer || idx_layer - j <= bottom_shell_layers)
                     break;
