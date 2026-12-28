@@ -695,7 +695,7 @@ static std::vector<Lines> filter_vibrating_extrusions(const std::vector<Lines> &
 
 void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &normal_infill, ExPolygons &narrow_infill)
 {
-    assert(fill.surface.surface_type == stInternalSolid);
+    assert(fill.surface.surface_type == stInternalSolid || fill.surface.surface_type == stSubTop);
 
     const bool line_based_pattern =
         fill.params.pattern == ipRectilinear || fill.params.pattern == ipMonotonic ||
@@ -1367,11 +1367,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 			else if (region_some_infill != -1)
 				region_id = region_some_infill;
 			const LayerRegion& layerm = *layer.regions()[region_id];
-	        //for (SurfaceFill &surface_fill : surface_fills)
-	        //	if (surface_fill.surface.surface_type == stInternalSolid && std::abs(layer.height - surface_fill.params.flow.height()) < EPSILON) {
-	        //		internal_solid_fill = &surface_fill;
-	        //		break;
-	        //	}
+
             SurfaceFill* sub_top_fill = nullptr;
             for (SurfaceFill& surface_fill : surface_fills)
                 if (std::abs(layer.height - surface_fill.params.flow.height()) < EPSILON) {

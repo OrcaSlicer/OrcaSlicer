@@ -3077,14 +3077,14 @@ void PrintObject::discover_vertical_shells()
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 
                     // Trim the shells region by the internal & internal void surfaces.
-                    const Polygons polygonsInternal = to_polygons(layerm->fill_surfaces.filter_by_types({ stInternal, stInternalVoid, stInternalSolid }));
+                    const Polygons polygonsInternal = to_polygons(layerm->fill_surfaces.filter_by_types({ stInternal, stInternalVoid, stInternalSolid, stSubTop }));
                     shell = intersection(shell, polygonsInternal, ApplySafetyOffset::Yes);
                     polygons_append(shell, diff(polygonsInternal, holes));
                     if (shell.empty())
                         continue;
 
                     // Append the internal solids, so they will be merged with the new ones.
-                    polygons_append(shell, to_polygons(layerm->fill_surfaces.filter_by_type(stInternalSolid)));
+                    polygons_append(shell, to_polygons(layerm->fill_surfaces.filter_by_types({stInternalSolid, stSubTop})));
 
                     // These regions will be filled by a rectilinear full infill. Currently this type of infill
                     // only fills regions, which fit at least a single line. To avoid gaps in the sparse infill,
@@ -3243,6 +3243,7 @@ static bool prints_dense(const Surface &surface, const PrintRegionConfig &region
     case stTop: return region_config.top_surface_density.value == 100;
     case stBottom: return region_config.bottom_surface_density.value == 100;
     case stBottomBridge: return region_config.bridge_density.value == 100;
+    case stSubTop:
     case stInternalSolid:
         // Elephant foot compensation thins it on the layers just above the first, and combining infill leaves voids below
         // the top layer of each group.
@@ -5338,10 +5339,8 @@ void PrintObject::discover_extra_elements()
         const Layer *upper = m_layers[idx_layer + 1];
         Layer       *layer = m_layers[idx_layer];
 
-        bool is_not_solid = false;
         ExPolygons top_mask, top_surface;
         for (const LayerRegion* upper_region : upper->regions()) {
-            is_not_solid = upper_region->m_region->config().top_surface_density.value < 100;
             for (const Surface &s : upper_region->fill_surfaces.surfaces)
                 if (s.surface_type == stTop)
                     top_mask.emplace_back(s.expolygon);
@@ -5356,27 +5355,23 @@ void PrintObject::discover_extra_elements()
         if (top_mask.empty() && top_surface.empty())
             return;
 
-        // BBS: Original code for filtering of top_mask
         // A top island that an erosion of this radius wipes out is too narrow to justify a sub-top band
         // underneath it. Eroding rather than measuring the area also rejects long thin slivers, whose area
         // can be large while no part of them is wide enough to matter.
-        // static constexpr double SUB_TOP_MIN_TOP_EROSION_MM = 1.5;
-        // 
-        //const auto    erosion    = float(scale_(SUB_TOP_MIN_TOP_EROSION_MM));
-        //const coord_t min_extent = coord_t(scale_(2. * SUB_TOP_MIN_TOP_EROSION_MM));
-        //ExPolygons    large_tops;
-        //for (ExPolygon &top : union_ex(top_mask)) {
-        //    // An island narrower than the erosion diameter cannot survive it, and its extents are a
-        //    // linear scan against a boolean, so check them before paying for the offset.
-        //    const Point extents = get_extents(top).size();
-        //    if (extents.x() < min_extent || extents.y() < min_extent)
-        //        continue;
-        //    if (! offset_ex(top, - erosion).empty())
-        //        large_tops.emplace_back(std::move(top));
-        //}
-        //if (large_tops.empty())
-        //    return;
-        //top_mask = std::move(large_tops);
+        static constexpr double SUB_TOP_MIN_TOP_EROSION_MM = 1.5;
+        const auto    erosion    = float(scale_(SUB_TOP_MIN_TOP_EROSION_MM));
+        const coord_t min_extent = coord_t(scale_(2. * SUB_TOP_MIN_TOP_EROSION_MM));
+        ExPolygons    large_tops;
+        for (ExPolygon &top : union_ex(top_mask)) {
+            // An island narrower than the erosion diameter cannot survive it, and its extents are a
+            // linear scan against a boolean, so check them before paying for the offset.
+            const Point extents = get_extents(top).size();
+            if (extents.x() < min_extent || extents.y() < min_extent)
+                continue;
+            if (! offset_ex(top, - erosion).empty())
+                large_tops.emplace_back(std::move(top));
+        }
+        top_mask = std::move(large_tops);
 
 //#define DEBUG_DISCOVER_LAYER
 #ifdef DEBUG_DISCOVER_LAYER
@@ -5409,10 +5404,12 @@ void PrintObject::discover_extra_elements()
             top_extents.emplace_back(get_extents(top));
 
         for (LayerRegion *layerm : layer->m_regions) {
-            const coord_t base_width = layerm->flow(frPerimeter).scaled_width();
-            const coord_t min_area   = base_width * base_width * 25;
-            int top_shell_layers     = layerm->m_region->config().top_shell_layers.value;
             int bottom_shell_layers  = layerm->m_region->config().bottom_shell_layers.value;
+            if ((idx_layer <= bottom_shell_layers) || !layerm->m_region->config().ensure_walls_foundation)
+                continue;
+            int top_shell_layers     = layerm->m_region->config().top_shell_layers.value;
+            bool is_top_sparse       = layerm->m_region->config().top_surface_density.value < 100;
+            const coord_t base_width = layerm->flow(frPerimeter).scaled_width();
             coordf_t current_height  = layer->print_z;
             coordf_t min_height      = current_height - layerm->m_region->config().top_shell_thickness.value;
             int min_layer            = this->get_layer_idx_get_printz(min_height, EPSILON);
@@ -5436,15 +5433,9 @@ void PrintObject::discover_extra_elements()
             ExPolygons local_ex_mask = union_ex(local_mask);
             ExPolygons walls_solid = offset_ex(local_ex_mask, offset_distance);
             
-            // Orca: filtering variant
-            //for (auto& s : walls_solid) // clear tiny holes
-            //    for (auto& h : s.holes)
-            //        if (h.area() > -min_area)
-            //            h.clear();
-
             SurfaceCollection new_surfaces;
             if (!top_surface.empty()) {
-                ExPolygons walls_top = offset_ex(top_surface, base_width * number_of_walls);
+                ExPolygons walls_top = offset_ex(top_surface, offset_distance);
                 new_surfaces.append(intersection_ex(diff_ex(walls_top, top_surface, ApplySafetyOffset::Yes), crop_mask, ApplySafetyOffset::Yes), stInternalSolid);
             }
 
@@ -5452,7 +5443,7 @@ void PrintObject::discover_extra_elements()
             // The space under the perimeters will be filled with a bridge infill. This is done for decorative purposes. 
             // If the density is solid, then the lower layer will also be solid, even under the perimeters.
             if (!top_mask.empty()) {
-                if (is_not_solid) {
+                if (is_top_sparse) {
                     new_surfaces.append(intersection_ex(local_ex_mask, crop_mask, ApplySafetyOffset::Yes), stSubTop);
                     new_surfaces.append(intersection_ex(diff_ex(walls_solid, local_ex_mask, ApplySafetyOffset::Yes), crop_mask, ApplySafetyOffset::Yes), stInternalSolid);
                 } else
@@ -5469,9 +5460,6 @@ void PrintObject::discover_extra_elements()
 #endif
             SurfacesCacheRecord cache(layerm, new_surfaces);
             merge_surfaces(cache);
-
-            if ((idx_layer <= bottom_shell_layers) || !layerm->m_region->config().ensure_walls_foundation)
-                continue;
 
             // The cache is filled with polygons that have solid fill and are located beneath each top surface with nearest perimeters.
             // Each such polygon extends downward by 1/4 of the line width for each layer to provide additional strength against the side bend of the upper element.
