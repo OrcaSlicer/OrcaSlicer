@@ -5,6 +5,7 @@
 #include "Plater.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -127,11 +128,14 @@ bool CalibrationRegistry::add(CalibrationEntry entry)
     if (!valid_calibration_entry(entry))
         return false;
 
-    for (const CalibrationEntryHandle& existing : m_entries)
-        if (existing->id() == entry.id())
+    for (const RegistrationGroup& group : m_groups)
+        if (group.id == entry.id())
             return false;
 
-    m_entries.push_back(std::make_shared<const CalibrationEntry>(std::move(entry)));
+    RegistrationGroup group;
+    group.id = std::string(entry.id());
+    group.layers.push_back(std::make_shared<const CalibrationEntry>(std::move(entry)));
+    m_groups.push_back(std::move(group));
     notify_changed();
     return true;
 }
@@ -141,28 +145,57 @@ CalibrationEntryHandle CalibrationRegistry::replace(std::string_view id, Calibra
     if (!valid_calibration_entry(entry) || entry.id() != id)
         return nullptr;
 
-    const auto it = std::find_if(m_entries.begin(), m_entries.end(),
-                                 [id](const CalibrationEntryHandle& existing) { return existing->id() == id; });
-    if (it == m_entries.end())
+    const auto it = std::find_if(m_groups.begin(), m_groups.end(),
+                                 [id](const RegistrationGroup& group) { return group.id == id; });
+    if (it == m_groups.end())
         return nullptr;
 
-    CalibrationEntryHandle previous = *it;
-    *it = std::make_shared<const CalibrationEntry>(std::move(entry));
+    CalibrationEntryHandle installed = std::make_shared<const CalibrationEntry>(std::move(entry));
+    it->layers.push_back(installed);
     notify_changed();
-    return previous;
+    return installed;
 }
 
 bool CalibrationRegistry::remove(std::string_view id)
 {
-    const auto it = std::find_if(m_entries.begin(), m_entries.end(),
-                                 [id](const CalibrationEntryHandle& entry) { return entry->id() == id; });
-    if (it == m_entries.end())
+    const auto it = std::find_if(m_groups.begin(), m_groups.end(),
+                                 [id](const RegistrationGroup& group) { return group.id == id; });
+    if (it == m_groups.end())
         return false;
 
-    CalibrationEntryHandle removed = std::move(*it);
-    m_entries.erase(it);
+    m_groups.erase(it);
     notify_changed();
     return true;
+}
+
+bool CalibrationRegistry::remove(const CalibrationEntryHandle& entry)
+{
+    if (entry == nullptr)
+        return false;
+
+    const std::string_view id = entry->id();
+    const auto             group = std::find_if(m_groups.begin(), m_groups.end(),
+                                                [id](const RegistrationGroup& candidate) { return candidate.id == id; });
+    if (group == m_groups.end())
+        return false;
+
+    const auto layer = std::find_if(group->layers.begin(), group->layers.end(),
+                                    [&entry](const CalibrationEntryHandle& candidate) {
+                                        return candidate.get() == entry.get();
+                                    });
+    if (layer == group->layers.end())
+        return false;
+
+    group->layers.erase(layer);
+    if (group->layers.empty())
+        m_groups.erase(group);
+    notify_changed();
+    return true;
+}
+
+bool CalibrationRegistry::remove(std::nullptr_t)
+{
+    return false;
 }
 
 CalibrationSubscription CalibrationRegistry::subscribe(std::function<void()> on_change)
@@ -195,34 +228,38 @@ void CalibrationRegistry::notify_changed()
 
 CalibrationEntryHandle CalibrationRegistry::find(std::string_view id) const
 {
-    for (const CalibrationEntryHandle& entry : m_entries)
-        if (entry->id() == id)
-            return entry;
+    for (const RegistrationGroup& group : m_groups)
+        if (group.id == id)
+            return group.layers.back();
     return nullptr;
 }
 
 std::vector<CalibrationEntryHandle> CalibrationRegistry::entries() const
 {
-    return std::vector<CalibrationEntryHandle>(m_entries.begin(), m_entries.end());
+    std::vector<CalibrationEntryHandle> entries;
+    entries.reserve(m_groups.size());
+    for (const RegistrationGroup& group : m_groups)
+        entries.push_back(group.layers.back());
+    return entries;
 }
 
 std::vector<CalibrationEntryHandle> CalibrationRegistry::hosted_pages() const
 {
     std::vector<CalibrationEntryHandle> pages;
-    pages.reserve(m_entries.size());
-    for (const CalibrationEntryHandle& entry : m_entries)
-        if (entry->printer_calibration() != nullptr)
-            pages.push_back(entry);
+    pages.reserve(m_groups.size());
+    for (const RegistrationGroup& group : m_groups)
+        if (group.layers.back()->printer_calibration() != nullptr)
+            pages.push_back(group.layers.back());
     return pages;
 }
 
 std::vector<CalibrationEntryHandle> CalibrationRegistry::device_dialogs() const
 {
     std::vector<CalibrationEntryHandle> dialogs;
-    dialogs.reserve(m_entries.size());
-    for (const CalibrationEntryHandle& entry : m_entries)
-        if (entry->device_calibration() != nullptr)
-            dialogs.push_back(entry);
+    dialogs.reserve(m_groups.size());
+    for (const RegistrationGroup& group : m_groups)
+        if (group.layers.back()->device_calibration() != nullptr)
+            dialogs.push_back(group.layers.back());
     return dialogs;
 }
 

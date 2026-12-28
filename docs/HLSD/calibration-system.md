@@ -17,13 +17,18 @@ how a workflow is presented. Duplicate identifiers are rejected.
 labels are translation keys or literal provider text. Registration order
 determines desktop menu order and hosted page order. `find()` returns a
 shared registration handle; `entries()`, `hosted_pages()` and
-`device_dialogs()` return ordered snapshots of handles. Removing an entry
-prevents subsequent lookups from finding it without invalidating retained
-handles. Registering the same identifier again creates a distinct
-registration. `replace()` atomically installs a registration over an existing
-identifier and returns the previous handle, which remains valid and can be
-restored by replacing the identifier again. A snapshot remains valid across
-reentrant registry changes.
+`device_dialogs()` return ordered snapshots of handles. Removing a registration
+by handle prevents later lookups from finding that layer without invalidating
+retained handles; removing by identifier clears the identifier's whole
+registration group, while retained handles stay valid. Registering the same
+identifier again creates a distinct registration. Replacements stack per
+identifier: `replace()` atomically pushes a new registration layer onto the
+identifier's group and returns the installed handle, while the newest layer is
+the visible entry and older layers remain registered. Removing the newest layer
+by its handle reveals the previous layer, including a built-in; removing a
+hidden layer leaves the visible entry unchanged. `remove(id)` removes all
+registrations for the identifier. A snapshot remains valid across reentrant
+registry changes.
 
 `subscribe()` returns a move-only `CalibrationSubscription` that unsubscribes
 when destroyed. The registry calls the callback after each successful add,
@@ -125,8 +130,8 @@ retained provider; periodic machine updates refresh every active slot.
 Removing or replacing a registration does not redirect an active dialog to
 its replacement. Obsolete windows are retired outside their active modal
 dispatch, and a window retains its registration through deferred wxWidgets
-destruction. A replacement can be installed and later restored by identifier
-through the registry.
+destruction. A replacement can be removed by its handle to reveal the previous
+registration.
 
 Plugin-supplied device calibration capabilities and dialogs are not
 implemented; the registry and `StatusPanel` provide the generic foundation

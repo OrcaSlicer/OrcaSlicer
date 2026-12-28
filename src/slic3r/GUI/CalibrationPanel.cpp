@@ -545,7 +545,8 @@ void CalibrationPanel::init_tabpanel() {
 
     // The printer-connected wizards are persistent panel pages. The registry names and orders them,
     // and each entry's printer facet builds its page. The registry is snapshotted here; later hosted
-    // registrations are appended by refresh_hosted_pages() and removals leave existing pages intact.
+    // registrations are reconciled into snapshot order by refresh_hosted_pages(), and removals leave
+    // existing pages intact.
     const std::vector<CalibrationEntryHandle> hosted_entries = calibration_registry().hosted_pages();
     m_hosted_pages.reserve(hosted_entries.size());
     for (const CalibrationEntryHandle& entry : hosted_entries) {
@@ -750,11 +751,13 @@ void CalibrationPanel::refresh_hosted_pages()
     };
 
     // Reconcile removals by registration handle identity. Detach obsolete pages from the Tabbook in
-    // lockstep with m_hosted_pages.
+    // lockstep with m_hosted_pages. A page retired by an earlier change is always removed and
+    // recreated if its handle is registered again (e.g. a replacement was installed and then removed
+    // before this deferred refresh ran).
     bool removed_any = false;
     for (size_t i = 0; i < m_hosted_pages.size();) {
         const HostedPage& hosted = m_hosted_pages[i];
-        const bool still_registered = hosted.entry != nullptr &&
+        const bool still_registered = !hosted.retired && hosted.entry != nullptr &&
             std::find(hosted_entries.begin(), hosted_entries.end(), hosted.entry) != hosted_entries.end();
         if (still_registered) {
             ++i;
@@ -782,14 +785,20 @@ void CalibrationPanel::refresh_hosted_pages()
         }
     }
 
-    for (const CalibrationEntryHandle& entry : hosted_entries) {
+    HostedCalibrationPage* selected_after_removal = nullptr;
+    if (const int selection = m_tabpanel->GetSelection();
+        selection >= 0 && selection < int(m_hosted_pages.size()))
+        selected_after_removal = m_hosted_pages[selection].page;
+
+    for (size_t entry_index = 0; entry_index < hosted_entries.size(); ++entry_index) {
+        const CalibrationEntryHandle& entry = hosted_entries[entry_index];
         if (entry == nullptr)
             continue;
         const auto printer_calibration = entry->printer_calibration();
         if (printer_calibration == nullptr)
             continue;
 
-        // Append new entries by registration handle; a re-registered ID is a new handle/page.
+        // Match new entries by registration handle; a re-registered ID is a new handle/page.
         const auto existing = std::find_if(m_hosted_pages.begin(), m_hosted_pages.end(),
             [&entry](const HostedPage& hosted) { return hosted.entry == entry; });
         if (existing != m_hosted_pages.end())
@@ -812,14 +821,35 @@ void CalibrationPanel::refresh_hosted_pages()
             continue;
         }
 
+        // Place the new page at its snapshot position among the surviving pages so the tab order
+        // follows the registry's registration-group order.
+        size_t insert_index = m_hosted_pages.size();
+        for (size_t i = 0; i < m_hosted_pages.size(); ++i) {
+            const auto position = std::find(hosted_entries.begin(), hosted_entries.end(), m_hosted_pages[i].entry);
+            if (position != hosted_entries.end() && size_t(position - hosted_entries.begin()) > entry_index) {
+                insert_index = i;
+                break;
+            }
+        }
+
         apply_dark_ui_to_lazy_panel(pending.get());
-        if (!m_tabpanel->AddPage(pending.get(), calibration_panel_label(*entry), false)) {
+        if (!m_tabpanel->InsertPage(insert_index, pending.get(), calibration_panel_label(*entry), false)) {
             retain_retired_page({entry, pending.release(), false});
             continue;
         }
         HostedCalibrationPage* added = pending.release();
-        m_hosted_pages.push_back({entry, added, true});
-        initialize_hosted_page(m_hosted_pages.back());
+        m_hosted_pages.insert(m_hosted_pages.begin() + static_cast<std::ptrdiff_t>(insert_index), {entry, added, true});
+        initialize_hosted_page(m_hosted_pages[insert_index]);
+    }
+
+    if (selected_after_removal != nullptr) {
+        const auto selected_it = std::find_if(m_hosted_pages.begin(), m_hosted_pages.end(),
+            [selected_after_removal](const HostedPage& hosted) { return hosted.page == selected_after_removal; });
+        if (selected_it != m_hosted_pages.end()) {
+            const size_t selected_position = size_t(selected_it - m_hosted_pages.begin());
+            if (m_tabpanel->GetSelection() != int(selected_position))
+                m_tabpanel->ChangeSelection(selected_position);
+        }
     }
 }
 
