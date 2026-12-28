@@ -218,6 +218,11 @@ public:
     // and the payload must not be sent.
     int prepare_outgoing_payload(const std::string& dev_id, std::string& json_text) const;
 
+    // Turns the slot numbers of a print start, OPCP slot keys, into the tray ids Bambu's plug-in and
+    // firmware expect. Returns a negative value and leaves `params` unchanged when a slot's tray id
+    // cannot be told from what the printer reported, so that a print never starts from the wrong slot.
+    int prepare_print_mapping(PrintParams& params) const;
+
     // The per-session vendor-to-OPCP translation boundary and its lifecycle entry points.
     std::shared_ptr<BambuToOpcpAdapter> opcp_adapter() const { return m_opcp_adapter; }
     BambuToOpcpAdapter::IngestResult ingest_opcp(const std::string& dev_id, const std::string& transport, std::string json_text,
