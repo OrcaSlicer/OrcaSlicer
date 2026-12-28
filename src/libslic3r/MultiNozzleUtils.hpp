@@ -308,6 +308,47 @@ std::vector<int> nozzle_addr_ids(const MachineTopology &topology, const std::vec
 std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> rack_loaded_filaments_by_group(
     const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list,
     const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded_by_addr);
+// Hotend racks: raises each hotend's capacity to its own lane plus each tray the printer reports in a unit bound to it
+// alone, which the topology doesn't know. loaded_by_group comes from rack_loaded_filaments_by_group().
+void add_reported_rack_places(std::vector<int> &capacities, const std::vector<NozzleInfo> &nozzle_list,
+                              const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded_by_group);
+// Marks the nozzles whose size is not their tool's own (tool_diameters, by tool) as not installed, for a print that uses
+// one nozzle size.
+void leave_out_other_sizes(std::vector<NozzleInfo> &nozzle_list, const std::vector<double> &tool_diameters);
+// Hotend racks: the hotend of each filament in a custom map, as its index in nozzle_list. prints holds the filaments of
+// each print the map is for, and a hotend's capacity counts for each print on its own. A filament keeps its hotend in
+// nozzle_map while that one suits it and has room, or without asking for room when keep_full is set. The others then take
+// the first hotend with room that they can print with, else the first they can print with, else the first installed one.
+// The filaments of prints choose first; the rest get a hotend too, so that no entry is left on one the rack doesn't have.
+// nozzle_map is returned as it is when no hotend is installed. filament_diameters is the nozzle size each filament is
+// sliced for, in the format of NozzleInfo::diameter; a filament it has no size for can print from any.
+std::vector<int> place_filaments_on_rack(const std::vector<NozzleInfo> &nozzle_list, const std::vector<int> &capacities,
+                                         const std::vector<int> &nozzle_map, const std::vector<std::vector<unsigned int>> &prints,
+                                         const std::map<int, std::set<NozzleVolumeType>> &unprintable_flow, bool keep_full = false,
+                                         const std::vector<std::string> &filament_diameters = {});
+
+// Why a custom rack map cannot be printed.
+struct RackMapProblem
+{
+    enum class Kind
+    {
+        NoHotend,   // the rack has no hotend the print can use
+        NoSettings, // the filament has no settings for the hotend's flow type, or its hotend is not installed
+        WrongSize,  // the filament is sliced for another nozzle size than the hotend's
+        NoRoom      // the hotend gets more filaments in one print than it can hold
+    };
+    Kind kind     = Kind::NoHotend;
+    int  hotend   = -1; // index in the nozzle list
+    int  filament = -1; // 0-based, for NoSettings and WrongSize
+};
+// Hotend racks: the first problem of nozzle_map in any of prints, none when they can all be printed. Pass
+// one_lane_per_hotend false for a rack whose hotends share a path (MachineTopology::feeds_each_nozzle()): such a hotend
+// can change its filament, so there is no limit on how many it prints.
+std::optional<RackMapProblem> check_rack_map(const std::vector<NozzleInfo> &nozzle_list, const std::vector<int> &capacities,
+                                             bool one_lane_per_hotend, const std::vector<int> &nozzle_map,
+                                             const std::vector<std::vector<unsigned int>> &prints,
+                                             const std::map<int, std::set<NozzleVolumeType>> &unprintable_flow,
+                                             const std::vector<std::string> &filament_diameters = {});
 // Hotend racks: adds virtual hotends (copies of a real hotend of the size a filament needs, Standard ones of
 // default_diameter for filaments with no size) to nozzle_list until the used filaments fit, and returns each
 // hotend's capacity by group_id. A virtual hotend holds one filament. selected_nozzle_diameters is indexed by
