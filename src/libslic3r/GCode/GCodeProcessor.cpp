@@ -4372,6 +4372,11 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
     m_start_position = m_end_position;
 
     const std::string_view cmd = line.cmd();
+    // Nearly all lines are G1 lines, skip the search for the command.
+    if (cmd == "G1") {
+        process_G1(line);
+        return;
+    }
     if (m_flavor == gcfKlipper)
     {
         if (ascii_iequals(cmd, "SET_VELOCITY_LIMIT"))
@@ -5620,7 +5625,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     const float delta_xyz = std::sqrt(sqr(delta_pos[X]) + sqr(delta_pos[Y]) + sqr(delta_pos[Z]));
     m_travel_dist = delta_xyz;
 
-    if (!m_processing_homing_move) {
+    if (!m_processing_homing_move && m_exclusion_volume_path_checker.configured()) {
         std::optional<ExclusionVolumeMotionType> exclusion_motion_type;
         switch (type) {
         case EMoveType::Travel:
@@ -6027,11 +6032,9 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             block.max_mcr_entry_speed_sqr = std::min(sqr(block.max_entry_speed), previous.max_mcr_entry_speed_sqr + previous.mcr_delta_v2);
         }
         block.flags.nominal_length = (block.feedrate_profile.cruise <= v_allowable);
+        // The planner calculates the trapezoid.
         block.flags.recalculate = true;
         block.safe_feedrate = curr.safe_feedrate;
-
-        // calculates block trapezoid
-        block.calculate_trapezoid();
 
         // updates previous
         prev = curr;
@@ -6419,11 +6422,9 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
 
         block.max_entry_speed = vmax_junction;
         block.flags.nominal_length = (block.feedrate_profile.cruise <= v_allowable);
+        // The planner calculates the trapezoid.
         block.flags.recalculate = true;
         block.safe_feedrate = curr.safe_feedrate;
-
-        // calculates block trapezoid
-        block.calculate_trapezoid();
 
         // updates previous
         prev = curr;
