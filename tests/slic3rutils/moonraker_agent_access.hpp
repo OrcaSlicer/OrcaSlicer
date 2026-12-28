@@ -2,6 +2,7 @@
 
 // Has a Moonraker agent do what it does with a printer's answers, without a connection to one.
 
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>

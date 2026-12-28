@@ -3,6 +3,7 @@
 #include "../I18N.hpp"
 #include "../GUI_App.hpp"
 #include "../MsgDialog.hpp"
+#include <cstddef>
 #include <nlohmann/json.hpp>
 
 #include <wx/anybutton.h>
