@@ -793,6 +793,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                 ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, colors.overlay_button_hover);
                 ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, colors.overlay_button);
                 ImGui::PushStyleColor(ImGuiCol_HeaderHovered , style.Colors[ImGuiCol_TableHeaderBg]);
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, colors.overlay_button);
 
                 const int hover_id = m_actual_speed_imgui_widget.plot("##ActualSpeedProfile", { -1.f, plot_height});
                 const ImGuiTableFlags table_flags = ImGuiTableFlags_Borders | (needs_scroll ? ImGuiTableFlags_ScrollY : 0);
@@ -807,7 +808,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                     for (const ActualSpeedImguiWidget::Item& item : m_actual_speed_imgui_widget.data) {
                         const bool highlight = hover_id >= 0 && (counter == hover_id || counter == hover_id + 1);
                         ImGui::TableNextRow();
-                        const ImU32 row_bg_color = item.internal ? ImGuiWrapper::to_ImU32(colors.main_fixed, 0.15f) : ImGuiWrapper::to_ImU32(colors.overlay_button); // ORCA
+                        const ImU32 row_bg_color = ImGuiWrapper::to_ImU32(item.internal ?colors.main_fixed : colors.overlay_bg_transparent, 0.15f); // ORCA
                         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, row_bg_color);
                         ImGui::TableSetColumnIndex(0);
                         sprintf(buff, "%.3f", item.pos);
@@ -821,7 +822,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                     ImGui::EndTable();
                 }
                 ImGui::PopStyleVar(2);
-                ImGui::PopStyleColor(5);
+                ImGui::PopStyleColor(6);
                 imgui.end();
             }
 
