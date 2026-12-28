@@ -316,9 +316,9 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `print.select_extruder` | Gated | `support_tool_select`: the device page's tool selector, not while a job is loaded, paused included |
 | `print.refresh_nozzle` | Gated | `support_refresh_nozzle`: *Refresh* in *Printer Parts*, or an error-dialog button |
 | `upgrade.upgrade_confirm` | Gated | *Update firmware* ([Firmware update](#firmware-update)), its retry after a failed update, or the forced-update prompt |
-| `upgrade.consistency_confirm` | No | OPCP has no firmware consistency repair, and status has no `consistency_request` |
-| `system.print_cache_set` | Gated | `support_save_remote_print_file_to_storage`, from the manifest or status |
-| `system.set_door_stat` | Gated | The manifest's `support_door_check`: the print options' *Open Door Detection*. No status field reports the setting, so the option shows the one this app last sent, off at first, and a refusal puts back the one before |
+| `upgrade.consistency_confirm` | Gated | Status `upgrade_state.consistency_request`, or the manifest's `support_consistency_recovery` |
+| `system.print_cache_set` | Gated | `support_save_remote_print_file_to_storage`, from the manifest or status; status `device.settings` reports the setting when present |
+| `system.set_door_stat` | Gated | The manifest's `support_door_check`: the print options' *Open Door Detection*. Status `device.settings.door_open_check` reports the setting when present; without it the option shows the one this app last sent, off at first, and a refusal puts back the one before |
 | `system.ext_cmd` | No in core | OrcaSlicer has no extension commands; a fork implementing an extension can call `MachineObject::command_opcp_extension()` |
 | `print.project_file` | Yes | After a LAN upload; printing a plate of a stored project. `filament_mapping` only with `support_filament_mapping` |
 | `print.gcode_file` | Yes | Printing a stored plain G-code |
@@ -330,7 +330,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `camera.ipcam_cap_pic_set` | Gated | Status `ipcam.cap_pic`: the print options' *Print Status Snapshot* switch, turned on after a confirmation that the pictures go to the cloud |
 | `camera.ipcam_timelapse` | Gated | The camera settings' *Timelapse* switch, shown for an OPCP Printer whose manifest or status offers `support_timelapse` and that reports a camera; a print also says whether it records a timelapse with its own `timelapse` option ([A LAN print](#a-lan-print)) |
 | `camera.ipcam_get_media_info`, `camera.ipcam_delete_oldest_timelapse` | Gated | `support_timelapse`, from the manifest or status: before a print that records a timelapse, from the print dialog while its *Timelapse* option is on, or from the *Storage* tab while status `ipcam.timelapse` is `"enable"`, and the deletion on the user's yes ([A LAN print](#a-lan-print)) |
-| `xcam.xcam_control_set` | Gated | `support_ai_monitoring`, `support_first_layer_inspect`, `support_build_plate_marker_detect`, and the manifest's flag for each other detector: `support_xcam_pileup_detector`, `support_xcam_clump_detector`, `support_xcam_airprint_detector`, `support_xcam_plate_offset_switch`, `support_xcam_fod_check`, `support_xcam_model_movement_check`, `support_idle_heating_protection` |
+| `xcam.xcam_control_set` | Gated | `support_ai_monitoring`, `support_first_layer_inspect`, `support_build_plate_marker_detect`, and the manifest's flag for each other detector: `support_xcam_pileup_detector`, `support_xcam_clump_detector`, `support_xcam_airprint_detector`, `support_xcam_plate_offset_switch`, `support_xcam_fod_check`, `support_xcam_model_movement_check` |
 | `upgrade.start`, `system.get_access_code` | No | — |
 | `pushing.hibernate`, `pushing.awake`, `system.set_update_policy`, `system.get_settings`, `info.get_macros` | No | Cloud-only commands |
 | `print.skip_objects` | Gated | The manifest's `support_skip_objects`, while a sliced project prints: the job panel's *Skip* ([Skipping objects](#skipping-objects)) |
@@ -421,8 +421,9 @@ reply to the app's own commands, those whose `sequence_id` is in the app's band
   The command's failure can also be shown as supplementary detail. For an OPCP Printer the
   command-error dialog sends nothing: its buttons only close it, apart from those that open
   another page, and closing it sends no `system.uiop`.
-- A refused `system.print_cache_set` or `system.set_door_stat` puts its switch back, since no status field
-  reports either setting. A camera setting's switch takes a reply's value only from a successful reply.
+- A refused `system.print_cache_set` or `system.set_door_stat` puts its switch back. Status
+  `device.settings` reports either setting when the Printer provides it and updates it after the 3 s
+  hold. A camera setting's switch takes a reply's value only from a successful reply.
 - `-19` with the `reason` "unsupported command" records the command for the session as one the Printer does
   not implement. OPCP gives such a command `-19` ([Unknown fields and forward
   compatibility](../OPCP/opcp/03-message-envelope.md#unknown-fields-and-forward-compatibility)) but no
@@ -475,6 +476,9 @@ full snapshot has no base: it is discarded and asks for `pushing.pushall` at onc
 keeps the diffs that follow from asking again before the snapshot can arrive. Fields absent from a later full
 snapshot keep their last parsed value, except storage (`sdcard`), which then reads as no storage, the layer
 total, the queue position and the lights ([Temperatures, lights and parts](#temperatures-lights-and-parts)).
+`device.storage.print_medium` is cleared when a full snapshot leaves out `device.storage`, and
+`device.storage.removable_state` refines the storage state (`error` and `read_only`) for removable
+media while `sdcard` remains the authority for whether the `gcodes` root is usable.
 
 The slot group, `ams` and `vir_slot`, is the one exception: a diff
 that carries either key first drops both from the merged document, so the group is replaced
@@ -527,8 +531,8 @@ document on every report
   printer that has never sent `homed_axes` every axis counts as homed, so it is jogged without a prompt and
   refuses the move itself if it must.
 - **Switches.** Each `print_options` key sets the *Print Options* or *AMS Settings* switch of its
-  `print.print_option` field. The step-loss, prompt-sound, tangle, blob, auto-refill, air-printing and
-  purification switches ignore their key for 3 s after the user changes them, so a
+  `print.print_option` field. The step-loss, prompt-sound, tangle, blob, idle heating, auto-refill,
+  air-printing and purification switches ignore their key for 3 s after the user changes them, so a
   report sent before the printer applied the change does not flip the switch back. A missing key, one that
   is not a boolean, or an `air_purification` that is not an integer from 0 to 2, leaves its switch as it is.
 - **Home.** `home_state` follows a `print.home`: while it is `"homing"` the Home button sends nothing,
@@ -686,6 +690,11 @@ device has. The fan flags are the manifest's alone.
 | `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect`, `support_auto_recovery_step_loss` | Manifest, status | Their *Print Options* switches. The *Print Options* button shows while the dialog has any option to show. A status `xcam` without `buildplate_marker_detector` clears the marker flag |
 | `support_prompt_sound`, `support_filament_tangle_detect` | Manifest, status | Their *Print Options* switches |
 | `support_save_remote_print_file_to_storage` | Manifest, status | The print-cache switch of *Print Options* |
+| `support_idle_heating_protection` | Manifest | The *Safety Options* idle heating protection switch, sent as `print.print_option` `idle_heating_protection` `0` or `1`, with the setting read back from status `print_options.idle_heating_protection` |
+| `support_filament_setting_while_printing` | Manifest | Slot editing while a job runs, with `support_filament_slots` ([Filament](#filament)) |
+| `support_filament_change_abort` | Manifest | The filament-change *Stop* button; when the manifest does not report it, the earlier fallback applies: `print.ams_control` support or the model profile |
+| `support_manual_multicolor`, `support_filament_32_colors` | Manifest | The slot editor's multi-colour fields (`cols` and `ctype`) and the 32-colour filament limit |
+| `support_pa_profile_mode`, `support_external_change_assist` | Manifest | The print dialog's pressure-advance profile scope and multi-colour-with-external options; the start carries `pa_profile_mode` and `external_change_assist` |
 | `support_lidar_calibration`, `support_motor_noise_cali` | Manifest, status | Calibration steps (bits 0 and 3) |
 | `support_nozzle_offset_calibration`, `support_high_tempbed_calibration`, `support_clump_position_calibration` | Manifest, status | Calibration steps (bits 4, 5 and 6). `support_nozzle_offset_calibration` is a level, which also offers the print dialog's *Nozzle Offset Calibration* option ([A LAN print](#a-lan-print)) |
 | `support_filament_backup`, `support_update_remain` | Manifest, status | *AMS Settings* switches |
@@ -773,7 +782,8 @@ none), and with `tray_id` 254 for an external slot. The page shows the new colou
 status frames, so a report sent before the Printer applied the edit does not put the old record back; the
 edit's reply updates the addressed slot's metadata, colour and temperature range and re-arms its hold,
 while a refusal leaves the old record and is told like any other. An external slot is also taken from the
-next frame. While a job runs a slot can be edited once the manifest reports `support_filament_slots`.
+next frame. While a job runs a slot can be edited once the manifest reports `support_filament_slots` and
+`support_filament_setting_while_printing`.
 The dialog takes a filament's per-nozzle values, its temperature range among them, from the installed
 printer preset of the Printer's model, or of the selected printer profile's model when the Printer's
 model id names no installed model. A slot whose `tag_uid` holds any non-zero digit is read-only and its
@@ -801,9 +811,11 @@ a spool holder, or an unload, whose page is headed "Unloading". Each step is lab
 code means, and the panel marks the one the current sub names; `0x09`, a step the Printer cannot tell, keeps the
 step last shown, and an `ams_status` whose main code is neither 0 nor 1 names no change
 ([Filament change progress](../OPCP/opcp/04-status-reporting.md#filament-change-progress)). While a change
-runs and the manifest reports `support_fms`, the panel offers *Stop*, `print.ams_control` `abort`, and while
-the Printer waits at `0x06` for the user to see the filament come out, *Done*, which confirms it with
-`done` ([Box control and maintenance commands](../OPCP/opcp/06-filament.md#box-control-and-maintenance-commands)).
+runs, the panel offers *Stop*, `print.ams_control` `abort`, once the manifest reports
+`support_filament_change_abort` (or, when the manifest omits the flag, under the earlier fallback:
+`print.ams_control` support or the model profile), and while the Printer waits at
+`0x06` for the user to see the filament come out, *Done*, which confirms it with `done`
+([Box control and maintenance commands](../OPCP/opcp/06-filament.md#box-control-and-maintenance-commands)).
 
 A tool whose `snow` has slot `0xFF` holds no slot, whatever unit its high byte names, and the page draws its
 empty road on its own spool holder; the unit it held before, its `spre`, keeps no road unless another tool
@@ -998,7 +1010,9 @@ Dynamics Calibration* while `support_pa_calibration` is, and *Nozzle Offset Cali
 `support_nozzle_offset_calibration` is. Each calibration offers on and off at level 1, and its automatic mode
 too at 2. The start carries `timelapse`, `auto_bed_leveling`, `extrude_cali_flag` and `nozzle_offset_cali`
 for the options shown and leaves out the others, so the Printer does as its own settings say for those; the
-choices are kept per printer model, as for a Bambu printer. The agent writes an option only while the latest
+choices are kept per printer model, as for a Bambu printer. It carries `pa_profile_mode` (`shared` or
+`per_nozzle`) while the manifest reports `support_pa_profile_mode`, and `external_change_assist` while it
+reports `support_external_change_assist`. The agent writes an option only while the latest
 manifest offers it at the value chosen, so the start never carries one the Printer would refuse. A start
 the Printer refuses anyway, with `-19`, starts nothing and is told like any refused start.
 
@@ -1414,8 +1428,8 @@ entry is removed when the behaviour is fixed. OPCP states only the rules; these 
 - *Skip* shows for any sliced project the Printer runs, since whether its plate labels the objects is known only
   once the dialog has read the project. For a plate that does not, the dialog lists the objects with *Skip*
   disabled.
-- The door option shows the setting this app last sent, off when it starts, since no status field reports
-  the Printer's own.
+- The door option shows the setting status `device.settings.door_open_check` reports, or the one this app
+  last sent when the Printer reports none, off when it starts.
 - A calibration picker past the fourth of a unit prints on the automatic pressure-advance object of the
   picker four places before it. That holds while one filament is calibrated at a time, which the wizard does
   for every printer outside the X1 series.

@@ -94,7 +94,6 @@ json print_speed(int sequence_id, int level);
 // One print option: `key` names it, as in {"sound_enable": false}.
 json print_option(int sequence_id, const std::string& key, const json& value);
 json print_option_auto_recovery(int sequence_id, int option, bool auto_recovery);
-json set_against_continued_heating_mode(int sequence_id, bool enable);
 json close_air_filter(int sequence_id);
 json ams_user_setting(int sequence_id, bool startup_read_option, bool tray_read_option, bool calibrate_remain_flag);
 // `action` is one of "resume", "reset", "pause", "done", "abort".

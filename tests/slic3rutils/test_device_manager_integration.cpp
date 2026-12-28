@@ -143,7 +143,11 @@ public:
     AgentInfo get_agent_info() override { return m_info; }
 
     // This test double represents a legacy agent, not OrcaPrinterAgent behavior.
-    bool supports_command(const std::string&, const std::string&) const override { return true; }
+    bool supports_command(const std::string& dev_id, const std::string& command) const override
+    {
+        return canonical_command_gates ? OrcaPrinterAgent::supports_command(dev_id, command) : true;
+    }
+    bool canonical_command_gates{false};
 
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override
     {
@@ -2035,7 +2039,7 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
         {"uiop", [](MachineObject& m) { return m.command_clean_print_error_uiop(50348038); }, R"(0 {"system":{"action":"close","command":"uiop","err":"03004006","name":"print_error","sequence_id":"#","source":1,"type":"dialog"}})", [](MachineObject& m) { report_fault(m, 50348038); }},
         {"upgrade_confirm", [](MachineObject& m) { return m.command_upgrade_confirm(); }, R"(0 {"upgrade":{"command":"upgrade_confirm","sequence_id":"#","src_id":1}})"},
         {"consistency_confirm", [](MachineObject& m) { return m.command_consistency_upgrade_confirm(); }, R"(0 {"upgrade":{"command":"consistency_confirm","sequence_id":"#","src_id":1}})",
-         [](MachineObject& m) { m.is_support_consistency_recovery = true; }},
+         [](MachineObject& m) { m.upgrade_consistency_request = true; }},
         {"upgrade module", [](MachineObject& m) { return m.command_upgrade_module("https://example.com/f.bin", "ams", "01.02.03"); }, R"(0 {"upgrade":{"command":"start","module":"ams","sequence_id":"#","src_id":1,"url":"https://example.com/f.bin","version":"01.02.03"}})"},
         {"skip_objects", [](MachineObject& m) { return m.command_task_partskip({3, 9}); }, R"(1 {"print":{"command":"skip_objects","obj_list":[3,9],"sequence_id":"#"}})"},
         {"stop", [](MachineObject& m) { return m.command_task_abort(); }, R"(1 {"print":{"command":"stop","param":"","sequence_id":"#"}})"},
@@ -2094,7 +2098,7 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
         {"ams_reset", [](MachineObject& m) { return m.GetFilaSystem()->CtrlAmsReset(); }, R"(0 {"print":{"command":"ams_reset","sequence_id":"#"}})"},
         {"ams_filament_drying start", [](MachineObject& m) { return m.GetFilaSystem()->CtrlAmsStartDryingHour(1, "PETG", 65, 8, true, 40, false); }, R"(0 {"print":{"ams_id":1,"close_power_conflict":false,"command":"ams_filament_drying","cooling_temp":40,"duration":8,"filament":"PETG","humidity":0,"mode":1,"rotate_tray":true,"sequence_id":"#","temp":65}})", report_dryer_unit},
         {"ams_filament_drying stop", [](MachineObject& m) { return m.GetFilaSystem()->CtrlAmsStopDrying(1); }, R"(0 {"print":{"ams_id":1,"close_power_conflict":false,"command":"ams_filament_drying","cooling_temp":0,"duration":0,"filament":"","humidity":0,"mode":0,"rotate_tray":false,"sequence_id":"#","temp":0}})"},
-        {"heating protect", [](MachineObject& m) { return m.GetPrintOptions()->command_set_against_continued_heating_mode(true); }, R"(0 {"print":{"command":"set_against_continued_heating_mode","enable":true,"sequence_id":"#"}})"},
+        {"heating protect", [](MachineObject& m) { return m.GetPrintOptions()->command_xcam_control_idelheatingprotect_detector(true); }, R"(0 {"print":{"command":"print_option","idle_heating_protection":1,"sequence_id":"#"}})"},
         {"options print_option", [](MachineObject& m) { return m.GetPrintOptions()->command_set_printing_option(true, &m); }, R"(0 {"print":{"auto_recovery":true,"command":"print_option","option":1,"sequence_id":"#"}})"},
         {"options air_purification", [](MachineObject& m) { return m.GetPrintOptions()->command_xcam_control_purify_air_at_print_end(2); }, R"(0 {"print":{"air_purification":2,"command":"print_option","sequence_id":"#"}})", [](MachineObject& m) { report_capabilities(m, R"({"flags":{"support_air_purification":2}})"); }},
         {"options ipcam_cap_pic_set", [](MachineObject& m) { return m.GetPrintOptions()->command_snapshot_control(1); }, R"(0 {"camera":{"command":"ipcam_cap_pic_set","control":"enable","sequence_id":"#"}})"},
@@ -2115,15 +2119,19 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
     }
 }
 
-TEST_CASE("The firmware repair is confirmed only to a printer that offers the recovery", "[DeviceManager][OPCP]")
+TEST_CASE("The firmware repair is confirmed when status asks for it or the manifest offers it", "[DeviceManager][OPCP]")
 {
     ConnectedPrinter p("IDLE");
     CHECK(p.printer.command_consistency_upgrade_confirm() == -1);
     CHECK(p.agent->last_message.empty());
 
-    p.printer.is_support_consistency_recovery = true;
+    p.printer.upgrade_consistency_request = true;
     CHECK(p.printer.command_consistency_upgrade_confirm() == 0);
     CHECK_FALSE(p.agent->last_message.empty());
+
+    ConnectedPrinter offered("IDLE");
+    offered.printer.is_support_consistency_recovery = true;
+    CHECK(offered.printer.command_consistency_upgrade_confirm() == 0);
 }
 
 TEST_CASE("Selecting a preset migrates only the saved name of the same printer model", "[DeviceManager][SavedModel][Regression]")
@@ -4024,6 +4032,44 @@ TEST_CASE("An OPCP printer's print snapshot switch follows ipcam.cap_pic", "[Dev
     snapshot->detect_hold_start = 0;
     rig.report(0, R"("ipcam":{"timelapse":"enable"})");
     CHECK_FALSE(snapshot->is_support_detect);
+}
+
+TEST_CASE("An OPCP printer's storage medium and removable state come from device.storage", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    // Internal storage: an absent or read-only removable slot does not make the gcodes root unusable.
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"internal","removable_state":"absent"}})");
+    CHECK(rig.object->GetStorage()->get_print_medium() == "internal");
+    CHECK(rig.object->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL);
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"internal","removable_state":"read_only"}})");
+    CHECK(rig.object->GetStorage()->get_print_medium() == "internal");
+    CHECK(rig.object->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL);
+
+    // removable_state refines removable media only, while sdcard stays the authority for usability.
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"read_only"}})");
+    CHECK(rig.object->GetStorage()->get_print_medium() == "removable");
+    CHECK(rig.object->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_READONLY);
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
+    CHECK(rig.object->GetStorage()->get_print_medium() == "removable");
+    CHECK(rig.object->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL);
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"removable_state":"error"}})");
+    CHECK(rig.object->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_ABNORMAL);
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"removable_state":"absent"}})");
+    CHECK(rig.object->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL);
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"cloud"}})");
+    CHECK(rig.object->GetStorage()->get_print_medium().empty());
+
+    // A diff without device.storage keeps the print medium; a full snapshot without it clears it.
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable"}})");
+    rig.report(1, R"("print_percent":5)");
+    CHECK(rig.object->GetStorage()->get_print_medium() == "removable");
+    rig.report(0, R"("sdcard":true)");
+    CHECK(rig.object->GetStorage()->get_print_medium().empty());
 }
 
 TEST_CASE("An OPCP printer's timelapse storage room comes from device.cam", "[DeviceManager][OPCP]")
@@ -5958,12 +6004,31 @@ TEST_CASE("An OPCP unit's drying offers Stop only while it checks, dries or has 
 TEST_CASE("An OPCP printer that takes slot records takes them during a job", "[DeviceManager][OPCP]")
 {
     StatusRig opcp;
+    opcp.agent->canonical_command_gates = true;
     CHECK_FALSE(opcp.object->allows_slot_edit_while_printing());
 
-    // The printer's agent answers from the manifest it saw pass.
+    // The printer's agent answers from the manifest it saw pass. support_filament_slots alone does not
+    // say the printer takes slot edits during a job; support_filament_setting_while_printing does.
     opcp.agent->deliver_to_sink(opcp.object->get_dev_id(), R"({"info":{"command":"get_capabilities","result":0,
         "capabilities":{"flags":{"support_filament_slots":true}}}})", true);
+    CHECK_FALSE(opcp.object->allows_slot_edit_while_printing());
+    opcp.agent->deliver_to_sink(opcp.object->get_dev_id(), R"({"info":{"command":"get_capabilities","result":0,
+        "capabilities":{"flags":{"support_filament_setting_while_printing":true}}}})", true);
+    CHECK_FALSE(opcp.object->allows_slot_edit_while_printing());
+    opcp.agent->deliver_to_sink(opcp.object->get_dev_id(), R"({"info":{"command":"get_capabilities","result":0,
+        "capabilities":{"flags":{"support_filament_slots":true,"support_filament_setting_while_printing":true}}}})", true);
     CHECK(opcp.object->allows_slot_edit_while_printing());
+}
+
+TEST_CASE("An OPCP printer's 32-colour filament limit follows the manifest", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    rig.agent->deliver_to_sink(rig.object->get_dev_id(), R"({"info":{"command":"get_capabilities","result":0,
+        "capabilities":{"flags":{"support_filament_32_colors":true}}}})", true);
+    CHECK(rig.object->get_max_filament_color_count() == 32);
+    rig.agent->deliver_to_sink(rig.object->get_dev_id(), R"({"info":{"command":"get_capabilities","result":0,
+        "capabilities":{"flags":{}}}})", true);
+    CHECK(rig.object->get_max_filament_color_count() != 32);
 }
 
 TEST_CASE("An emergency stop, motors off and a console script go as OPCP's commands", "[DeviceManager][OPCP]")
@@ -6876,6 +6941,27 @@ TEST_CASE("A Bambu printer that asks for a firmware repair takes the confirmatio
     std::string payload = rig.agent->last_message;
     CHECK(bbl.prepare_outgoing_payload(dev_id, payload) >= 0);
     CHECK(json::parse(payload).at("upgrade").at("command") == "consistency_confirm");
+}
+
+TEST_CASE("Bambu's outgoing print_option translates idle heating protection to its legacy command", "[BBLPrinterAgent]")
+{
+    const ScopedDeviceDirs dirs;
+    BBLPrinterAgent        bbl;
+    std::string            payload = R"({"print":{"command":"print_option","idle_heating_protection":1,"sequence_id":"20045"}})";
+    REQUIRE(bbl.prepare_outgoing_payload("dev-idle", payload) >= 0);
+    const json out = json::parse(payload);
+    CHECK(out.at("print").at("command") == "set_against_continued_heating_mode");
+    CHECK(out.at("print").at("enable") == true);
+    CHECK_FALSE(out.at("print").contains("idle_heating_protection"));
+
+    payload = R"({"print":{"command":"print_option","idle_heating_protection":0,"sequence_id":"20046"}})";
+    REQUIRE(bbl.prepare_outgoing_payload("dev-idle", payload) >= 0);
+    CHECK(json::parse(payload).at("print").at("enable") == false);
+
+    const std::string unchanged = R"({"print":{"command":"print_option","sound_enable":false,"sequence_id":"20047"}})";
+    payload = unchanged;
+    REQUIRE(bbl.prepare_outgoing_payload("dev-idle", payload) >= 0);
+    CHECK(payload == unchanged);
 }
 
 TEST_CASE("An OPCP printer's calibration flags are levels, an older true counting as 1", "[DeviceManager][OPCP]")
@@ -8607,8 +8693,12 @@ TEST_CASE("An OPCP manifest's option flags offer their options", "[DeviceManager
     MachineObject* object = rig.object;
     rig.manifest(R"({"flags":{"support_idle_heating_protection":true,"support_cooling_filter":true,"support_airflow_control":true,
                               "support_nozzle_blob_detect":true,"support_xcam_plate_offset_switch":true,
-                              "support_xcam_fod_check":true,"support_xcam_model_movement_check":true}})");
+                              "support_xcam_fod_check":true,"support_xcam_model_movement_check":true,
+                              "support_filament_change_abort":true}})");
     CHECK(object->is_support_idelheadingprotect_detection);
+    CHECK(object->is_support_fila_change_abort);
+    REQUIRE(object->opcp_manifest_filament_change_abort.has_value());
+    CHECK(*object->opcp_manifest_filament_change_abort);
     CHECK(object->GetFan()->GetAirDuctData().IsSupportCoolingFilter());
     CHECK(object->GetFan()->GetSupportAirduct());
     CHECK(object->is_support_nozzle_blob_detection);
@@ -8616,9 +8706,17 @@ TEST_CASE("An OPCP manifest's option flags offer their options", "[DeviceManager
     CHECK(reported_option_offered(object, PrintOptionEnum::FOD_Check_Detection));
     CHECK(reported_option_offered(object, PrintOptionEnum::Displacement_Detection));
 
+    // An explicit false hides Stop, distinct from a manifest that omits the flag.
+    rig.manifest(R"({"flags":{"support_filament_change_abort":false}})");
+    CHECK_FALSE(object->is_support_fila_change_abort);
+    REQUIRE(object->opcp_manifest_filament_change_abort.has_value());
+    CHECK_FALSE(*object->opcp_manifest_filament_change_abort);
+
     // A manifest is sent whole: one that leaves the flags out, or does not send them as booleans, offers none.
     rig.manifest(R"({"flags":{"support_idle_heating_protection":1,"support_xcam_plate_offset_switch":"true"}})");
     CHECK_FALSE(object->is_support_idelheadingprotect_detection);
+    CHECK_FALSE(object->is_support_fila_change_abort);
+    CHECK_FALSE(object->opcp_manifest_filament_change_abort.has_value());
     CHECK_FALSE(object->GetFan()->GetAirDuctData().IsSupportCoolingFilter());
     CHECK_FALSE(object->GetFan()->GetSupportAirduct());
     CHECK_FALSE(object->is_support_nozzle_blob_detection);

@@ -83,7 +83,6 @@ public:
     // set fliament tangle detect
     int command_set_filament_tangle_detect(bool fliament_tangle_detect, MachineObject *obj);
 
-    int command_set_against_continued_heating_mode(bool on_off);
     int command_set_purify_air_at_print_end(PurifyAirAtPrintEndState state, MachineObject *obj);
     int command_set_snapshot_control(int on_off, MachineObject *obj);
 

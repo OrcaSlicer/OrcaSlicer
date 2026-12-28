@@ -277,13 +277,6 @@ json print_option_auto_recovery(int sequence_id, int option, bool auto_recovery)
     return j;
 }
 
-json set_against_continued_heating_mode(int sequence_id, bool enable)
-{
-    json j               = command("print", "set_against_continued_heating_mode", sequence_id);
-    j["print"]["enable"] = enable;
-    return j;
-}
-
 json close_air_filter(int sequence_id) { return command("print", "close_air_filt", sequence_id); }
 
 json ams_user_setting(int sequence_id, bool startup_read_option, bool tray_read_option, bool calibrate_remain_flag)

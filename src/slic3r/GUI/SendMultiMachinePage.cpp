@@ -573,6 +573,7 @@ PrintParams SendMultiMachinePage::request_params(MachineObject* obj)
     params.task_vibration_cali = false;
     params.task_layer_inspect = true;
     params.task_record_timelapse = timelapse;
+    params.task_ext_change_assist = false;
 
     if (use_ams) {
         std::string ams_array;

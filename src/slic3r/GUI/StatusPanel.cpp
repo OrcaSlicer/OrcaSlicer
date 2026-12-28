@@ -6528,13 +6528,15 @@ void StatusPanel::update_filament_loading_panel(MachineObject* obj)
         ams_loading_state = false;
     }
 
-    // Orca: show the Stop button when the printer supports aborting a filament change (flag3 bit-13 or
-    // printer config). A printer takes ams_control "abort" with support_fms, and while it waits at
-    // sub 0x06 for the user to see the filament come out, "done" confirms it and Retry's "resume"
-    // pushes it again (OPCP 06, print.ams_control).
+    // Orca: show the Stop button when the printer supports aborting a filament change (manifest
+    // support_filament_change_abort, or else print.ams_control support or the model profile). A
+    // printer takes ams_control "abort" with support_fms, and while it waits at sub 0x06 for the user
+    // to see the filament come out, "done" confirms it and Retry's "resume" pushes it again
+    // (OPCP 06, print.ams_control).
     const bool opcp_change_control = obj->printer_supports_command("print.ams_control");
-    const bool show_abort          = ams_loading_state && (opcp_change_control || obj->is_support_fila_change_abort ||
-                                                  DevPrinterConfigUtil::support_ams_fila_change_abort(obj->printer_type));
+    const bool abort_offered = obj->opcp_manifest_filament_change_abort.value_or(
+        opcp_change_control || DevPrinterConfigUtil::support_ams_fila_change_abort(obj->printer_type));
+    const bool show_abort          = ams_loading_state && abort_offered;
     const bool show_done           = ams_loading_state && opcp_change_control && ams_status_sub == 0x06;
     if (m_fila_change_abort->IsShown() != show_abort || m_fila_change_done->IsShown() != show_done) {
         m_fila_change_abort->Show(show_abort);

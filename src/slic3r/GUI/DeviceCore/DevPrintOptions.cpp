@@ -135,7 +135,8 @@ int DevPrintOptions::command_xcam_control_idelheatingprotect_detector(bool on_of
 {
     m_idel_heating_protect_detection.current_detect_value = on_off;
     m_idel_heating_protect_detection.detect_hold_start    = time(nullptr);
-    return command_set_against_continued_heating_mode(on_off);
+    json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "idle_heating_protection", on_off ? 1 : 0);
+    return m_obj->publish_json(j);
 }
 
 int DevPrintOptions::command_xcam_control_buildplate_marker_detector(bool on_off)
@@ -181,12 +182,6 @@ int DevPrintOptions::command_xcam_control(std::string module_name, bool on_off ,
     json j = OPCP::xcam::xcam_control_set(MachineObject::m_sequence_id++, module_name, on_off, lvl);
     BOOST_LOG_TRIVIAL(info) << "command:xcam_control_set" << ", module_name:" << module_name << ", control:" << on_off << ", halt_print_sensitivity:" << lvl;
     return obj->publish_json(j);
-}
-
-int DevPrintOptions::command_set_against_continued_heating_mode(bool on_off)
-{
-    json j = OPCP::print::set_against_continued_heating_mode(MachineObject::m_sequence_id++, on_off);
-    return m_obj->publish_json(j);
 }
 
 int DevPrintOptions::command_set_printing_option(bool auto_recovery, MachineObject *obj)

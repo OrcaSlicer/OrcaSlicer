@@ -89,6 +89,10 @@ struct OrcaDeviceCapabilities
     int  bed_leveling              = 0;     // support_bed_leveling
     int  pa_calibration            = 0;     // support_pa_calibration
     int  nozzle_offset_calibration = 0;     // support_nozzle_offset_calibration
+    bool pa_profile_mode           = false; // support_pa_profile_mode
+    bool external_change_assist    = false; // support_external_change_assist
+    bool filament_setting_while_printing = false; // support_filament_setting_while_printing
+    bool filament_32_colors        = false; // support_filament_32_colors
     // Whether a usable get_capabilities reply was received.
     bool manifest_seen = false;
     // The units and tools the manifest's topology describes, by ams_id and tool index (OPCP 06,
@@ -824,6 +828,10 @@ bool read_usable_manifest(const nlohmann::json& info, OrcaDeviceCapabilities& ca
             capabilities.bed_leveling              = read_level("support_bed_leveling");
             capabilities.pa_calibration            = read_level("support_pa_calibration");
             capabilities.nozzle_offset_calibration = read_level("support_nozzle_offset_calibration");
+            read_bool(*flags_it, "support_pa_profile_mode", capabilities.pa_profile_mode);
+            read_bool(*flags_it, "support_external_change_assist", capabilities.external_change_assist);
+            read_bool(*flags_it, "support_filament_setting_while_printing", capabilities.filament_setting_while_printing);
+            read_bool(*flags_it, "support_filament_32_colors", capabilities.filament_32_colors);
             read_bool(*flags_it, "support_tool_select", capabilities.tool_select);
             read_bool(*flags_it, "support_files_batch", capabilities.files_batch);
             read_bool(*flags_it, "support_print_history_delete", capabilities.history_delete);
@@ -1293,9 +1301,12 @@ bool OrcaPrinterAgent::supports_feature(const std::string& dev_id, const std::st
     return read_capabilities(dev_id, [&feature](const OrcaDeviceCapabilities& capabilities) {
         if (feature == "fms")
             return capabilities.fms;
-        // OPCP gates slot editing on support_filament_slots alone, so a print does not stop it.
-        if (feature == "filament_slots" || feature == "support_filament_setting_inprinting")
+        if (feature == "filament_slots")
             return capabilities.filament_slots;
+        if (feature == "support_filament_setting_inprinting")
+            return capabilities.filament_setting_while_printing;
+        if (feature == "support_filament_32_colors")
+            return capabilities.filament_32_colors;
         if (feature == "filament_mapping")
             return capabilities.filament_mapping;
         if (feature == "files_batch")
@@ -3885,12 +3896,20 @@ nlohmann::json OrcaPrinterAgent::job_options(const std::string& dev_id, const Pr
         if (capabilities.timelapse)
             options["timelapse"] = params.task_record_timelapse;
         auto level = [&options](const char* field, int value, int offered) {
-            if (value >= 0 && value <= offered)
+            if (offered > 0 && value >= 0 && value <= offered)
                 options[field] = value;
         };
         level("auto_bed_leveling", params.auto_bed_leveling, capabilities.bed_leveling);
         level("extrude_cali_flag", params.auto_flow_cali, capabilities.pa_calibration);
         level("nozzle_offset_cali", params.auto_offset_cali, capabilities.nozzle_offset_calibration);
+        if (capabilities.pa_profile_mode) {
+            if (params.extruder_cali_manual_mode == 0)
+                options["pa_profile_mode"] = "shared";
+            else if (params.extruder_cali_manual_mode == 1)
+                options["pa_profile_mode"] = "per_nozzle";
+        }
+        if (capabilities.external_change_assist)
+            options["external_change_assist"] = params.task_ext_change_assist;
     });
     return options;
 }

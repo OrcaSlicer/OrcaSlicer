@@ -1288,6 +1288,7 @@ public:
 
     /*for more extruder*/
     bool                        is_support_fila_change_abort{ false }; // filament-change Stop button
+    std::optional<bool>         opcp_manifest_filament_change_abort; // absent when the manifest does not report it
     bool                        is_support_ext_change_assist_old{ false }; // A/P-series multi-color external change assist
 
     /**
@@ -1399,7 +1400,7 @@ private:
     DoorOpenCheckState xcam_door_open_check  = DoorOpenCheckState::DOOR_OPEN_CHECK_DISABLE;
     time_t xcam_door_open_check_start_time   = 0;
     // The latest system.set_door_stat this client sent and the setting before it, which a refusal puts
-    // back: an OPCP printer reports the door setting in no status field (OPCP 05, system.set_door_stat).
+    // back; status device.settings reports the setting again when the Printer provides it.
     int                door_stat_sequence_id  = -1;
     DoorOpenCheckState door_stat_before_request = DoorOpenCheckState::DOOR_OPEN_CHECK_DISABLE;
 
@@ -1407,7 +1408,7 @@ private:
     bool xcam__save_remote_print_file_to_storage      = false;
     time_t xcam__save_remote_print_file_to_storage_start_time = 0;
     // The latest system.print_cache_set this client sent and the setting before it, which a refusal
-    // puts back: an OPCP printer reports the setting in no status field (OPCP 05, system.print_cache_set).
+    // puts back; status device.settings reports the setting again when the Printer provides it.
     int  print_cache_set_sequence_id = -1;
     bool print_cache_before_request  = false;
     // The commands ("print.motors_off") the printer answered -19 "unsupported command" in this session.

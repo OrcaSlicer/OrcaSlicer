@@ -1084,7 +1084,10 @@ TEST_CASE("Explicit native manifest flags win over derived BBL capability defaul
                 {{"flags",
                   {{"support_airflow_control", false},
                    {"support_consistency_recovery", false},
-                   {"support_cooling_filter", true}}}}}}}}.dump());
+                   {"support_cooling_filter", true},
+                   {"support_filament_setting_while_printing", true},
+                   {"support_filament_change_abort", false},
+                   {"support_filament_32_colors", true}}}}}}}}.dump());
     REQUIRE(manifest_reply.accepted);
 
     ingest_status_projection(bbl, "dev-native-flags", json::parse(R"({
@@ -1101,6 +1104,9 @@ TEST_CASE("Explicit native manifest flags win over derived BBL capability defaul
     CHECK(flags.at("support_airflow_control") == false);
     CHECK(flags.at("support_consistency_recovery") == false);
     CHECK(flags.at("support_cooling_filter") == true);
+    CHECK(flags.at("support_filament_setting_while_printing") == true);
+    CHECK(flags.at("support_filament_change_abort") == false);
+    CHECK(flags.at("support_filament_32_colors") == true);
 
     // An explicit native false also wins over raw capability fields and the legacy fun bit.
     const auto native_false_reply = bbl.ingest_opcp(

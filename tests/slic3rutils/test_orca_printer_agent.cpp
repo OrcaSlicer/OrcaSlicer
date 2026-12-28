@@ -621,11 +621,27 @@ TEST_CASE("OrcaPrinterAgent gates the filament commands on the manifest's flags 
 
     CHECK(agent.supports_feature("orca-caps", "fms"));
     CHECK(agent.supports_feature("orca-caps", "filament_mapping"));
+    CHECK_FALSE(agent.supports_feature("orca-caps", "support_filament_setting_inprinting"));
+    CHECK_FALSE(agent.supports_feature("orca-caps", "support_filament_32_colors"));
     CHECK(agent.supports_command("orca-caps", "print.ams_filament_setting"));
     // support_fms covers every feeder command; nothing lists them one by one.
     CHECK(agent.supports_command("orca-caps", "print.ams_change_filament"));
     CHECK(agent.supports_command("orca-caps", "print.ams_get_rfid"));
     CHECK(agent.supports_command("orca-caps", "print.ams_control"));
+
+    agent.deliver_to_sink("orca-caps", R"({
+        "info": {
+            "command": "get_capabilities",
+            "result": 0,
+            "capabilities": {"flags": {
+                "support_filament_slots": true,
+                "support_filament_setting_while_printing": true,
+                "support_filament_32_colors": true
+            }}
+        }
+    })", false);
+    CHECK(agent.supports_feature("orca-caps", "support_filament_setting_inprinting"));
+    CHECK(agent.supports_feature("orca-caps", "support_filament_32_colors"));
 
     // The retired command list and feature map advertise nothing.
     agent.deliver_to_sink("orca-caps", R"({
@@ -640,6 +656,8 @@ TEST_CASE("OrcaPrinterAgent gates the filament commands on the manifest's flags 
 
     CHECK_FALSE(agent.supports_feature("orca-caps", "fms"));
     CHECK_FALSE(agent.supports_feature("orca-caps", "filament_mapping"));
+    CHECK_FALSE(agent.supports_feature("orca-caps", "support_filament_setting_inprinting"));
+    CHECK_FALSE(agent.supports_feature("orca-caps", "support_filament_32_colors"));
     CHECK_FALSE(agent.supports_command("orca-caps", "print.ams_filament_setting"));
     CHECK_FALSE(agent.supports_command("orca-caps", "print.ams_change_filament"));
     CHECK_FALSE(agent.supports_command("orca-caps", "print.ams_control"));
@@ -2195,6 +2213,23 @@ TEST_CASE("a print from the send dialog carries the job options the manifest off
     params.auto_flow_cali    = 0;
     params.auto_bed_leveling = 1;
     CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"auto_bed_leveling", 1}, {"extrude_cali_flag", 0}});
+
+    // The pressure-advance profile scope and external change assist follow their manifest flags.
+    params.extruder_cali_manual_mode = 1;
+    params.task_ext_change_assist     = true;
+    agent.observe_manifest("dev-j", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{
+        "support_pa_profile_mode":true,"support_external_change_assist":true}}}})");
+    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"pa_profile_mode", "per_nozzle"}, {"external_change_assist", true}});
+    params.extruder_cali_manual_mode = 0;
+    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"pa_profile_mode", "shared"}, {"external_change_assist", true}});
+    params.extruder_cali_manual_mode = -1;
+    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"external_change_assist", true}});
+    params.task_ext_change_assist = false;
+    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"external_change_assist", false}});
+
+    Slic3r::PrintParams defaults;
+    defaults.print_type = "from_normal";
+    CHECK(agent.job_options("dev-j", defaults) == nlohmann::json{{"external_change_assist", false}});
 
     // A print started elsewhere, such as from the Storage tab, carries none.
     params.print_type.clear();

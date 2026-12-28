@@ -975,6 +975,21 @@ OutgoingTranslationResult translate_outgoing_print(json& print, const BambuToOpc
                 result.changed  = true;
             }
         }
+    } else if (command == "print_option") {
+        const auto idle_it = print.find("idle_heating_protection");
+        if (idle_it != print.end()) {
+            // Bambu's wire command for OPCP's print_option idle_heating_protection.
+            const auto level = read_int_field(print, "idle_heating_protection", 0, 1);
+            bool only_idle = level.has_value();
+            for (auto it = print.begin(); only_idle && it != print.end(); ++it)
+                only_idle = it.key() == "command" || it.key() == "sequence_id" || it.key() == "idle_heating_protection";
+            if (only_idle) {
+                print["command"] = "set_against_continued_heating_mode";
+                print["enable"]  = *level == 1;
+                print.erase("idle_heating_protection");
+                result.changed = true;
+            }
+        }
     } else if (command == "ams_filament_setting") {
         if (print.find("tray_id") == print.end()) {
             const auto ams_id  = read_int_field(print, "ams_id", 0, 255);
@@ -1693,7 +1708,8 @@ bool is_manifest_only_flag(const std::string& key)
         "support_nozzle_blob_detect", "support_air_print_detect", "support_idle_heating_protection",
         "support_pa_calibration", "support_flow_ratio_calibration", "support_door_check",
         "support_skip_objects", "support_pa_profile_mode", "support_external_change_assist",
-        "support_tool_select"};
+        "support_filament_setting_while_printing", "support_filament_change_abort",
+        "support_filament_32_colors", "support_tool_select"};
     return manifest_only.count(key) != 0;
 }
 
@@ -1719,7 +1735,8 @@ bool is_canonical_support_flag(const std::string& key)
         "support_nozzle_offset_calibration", "support_user_preset", "support_refresh_nozzle",
         "support_save_remote_print_file_to_storage", "support_skip_objects", "support_pa_calibration",
         "support_pa_profile_mode", "support_external_change_assist", "support_flow_ratio_calibration",
-        "support_door_check", "support_tool_select"};
+        "support_door_check", "support_filament_setting_while_printing",
+        "support_filament_change_abort", "support_filament_32_colors", "support_tool_select"};
     return canonical.count(key) != 0;
 }
 
@@ -2171,6 +2188,20 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
         else
             flags["support_filament_mapping"] = false;
     }
+    if (const auto value = first_bool({native_flag_bool("support_filament_setting_while_printing"),
+                                       raw_bool("support_filament_setting_while_printing"),
+                                       raw_bool("support_filament_setting_inprinting"),
+                                       flag3 ? std::optional<bool>(bit_value(*flag3, 3) != 0) : std::nullopt}))
+        flags["support_filament_setting_while_printing"] = *value;
+    if (const auto value = first_bool({native_flag_bool("support_filament_32_colors"),
+                                       raw_bool("support_filament_32_colors"),
+                                       flag3 ? std::optional<bool>(bit_value(*flag3, 17) != 0) : std::nullopt}))
+        flags["support_filament_32_colors"] = *value;
+    if (const auto value = first_bool({native_flag_bool("support_filament_change_abort"),
+                                       raw_bool("support_filament_change_abort"),
+                                       raw_bool("support_ams_filament_change_abort"),
+                                       profile_bool("support_ams_filament_change_abort")}))
+        flags["support_filament_change_abort"] = *value;
 
     if (!flags.contains("support_filament_slots"))
         flags["support_filament_slots"] = false;

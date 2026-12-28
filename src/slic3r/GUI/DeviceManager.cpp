@@ -1747,7 +1747,7 @@ int MachineObject::command_upgrade_confirm()
 
 int MachineObject::command_consistency_upgrade_confirm()
 {
-    if (!is_support_consistency_recovery)
+    if (!upgrade_consistency_request && !is_support_consistency_recovery)
         return -1;
     BOOST_LOG_TRIVIAL(info) << "command_consistency_upgrade_confirm";
     json j = OPCP::upgrade::consistency_confirm(MachineObject::m_sequence_id++);
@@ -5033,9 +5033,9 @@ void MachineObject::parse_opcp_command_notices(json& jj, const std::string& comm
     }
 }
 
-// Replies to system.* commands (OPCP 05, System and settings). The printer reports the print-file
-// storage and the door settings in no status field, so a refused print_cache_set or set_door_stat puts
-// back the setting it had.
+// Replies to system.* commands (OPCP 05, System and settings). A refused print_cache_set or
+// set_door_stat puts back the setting it had; status device.settings reports the setting again when
+// the Printer provides it.
 void MachineObject::parse_opcp_system_reply(const json& system)
 {
     const std::string command     = opcp_string(system, "command");
@@ -6509,7 +6509,8 @@ bool MachineObject::offers_tool_switch() const
 
 bool MachineObject::allows_slot_edit_while_printing() const
 {
-    return printer_supports_feature("support_filament_setting_inprinting");
+    return printer_supports_command("print.ams_filament_setting") &&
+           printer_supports_feature("support_filament_setting_inprinting");
 }
 
 std::vector<DevFirmwareVersionInfo> MachineObject::visible_extra_modules() const
@@ -6629,6 +6630,14 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_model_download", is_support_model_download);
     file_model_download = is_support_model_download;
     parse_bool("support_manual_multicolor", is_support_filament_manual_multi_color);
+    if (const auto it = flags.find("support_filament_change_abort");
+        it != flags.end() && it->is_boolean()) {
+        is_support_fila_change_abort = it->get<bool>();
+        opcp_manifest_filament_change_abort = is_support_fila_change_abort;
+    } else {
+        is_support_fila_change_abort = false;
+        opcp_manifest_filament_change_abort.reset();
+    }
     parse_bool("support_internal_storage_print", is_support_print_with_emmc);
     parse_bool("support_pa_profile_mode", is_support_pa_mode);
     parse_bool("support_external_change_assist", is_support_ext_change_assist);
