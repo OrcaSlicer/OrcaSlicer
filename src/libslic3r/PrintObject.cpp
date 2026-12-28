@@ -117,6 +117,12 @@ using namespace std::literals;
 #define SLIC3R_DEBUG
 #endif
 
+// Draw what discover_extra_elements() finds on each layer into SVG files.
+// #define DEBUG_DISCOVER_LAYER
+#ifdef DEBUG_DISCOVER_LAYER
+    #include "SVG.hpp"
+#endif
+
 // #define SLIC3R_DEBUG
 // Make assert active if SLIC3R_DEBUG
 #ifdef SLIC3R_DEBUG
@@ -5466,18 +5472,15 @@ void PrintObject::discover_extra_elements()
         }
         top_mask = std::move(large_tops);
 
-//#define DEBUG_DISCOVER_LAYER
 #ifdef DEBUG_DISCOVER_LAYER
         ExPolygons layer_fills, upper_fills;
         for (const LayerRegion* layer_region : layer->regions())
             layer_fills = union_ex(layer_fills, to_expolygons(layer_region->slices.surfaces));
         for (const LayerRegion* upper_region : upper->regions())
-            layer_fills = union_ex(upper_fills, to_expolygons(upper_region->slices.surfaces));
+            upper_fills = union_ex(upper_fills, to_expolygons(upper_region->slices.surfaces));
 
         BoundingBox bounding_box = get_extents(union_ex(layer_fills, upper_fills));
         coord_t r(bounding_box.center().norm() + bounding_box.radius());
-        coord_t w(scaled(0.4));
-        coord_t w2(w / 2);
         BoundingBox bbox(Point(-r, -r), Point(r, r));
         bbox.offset(scale_(1.1));
         std::string filename = format("infill_discover_layer_L%d", idx_layer + 1);
@@ -5549,7 +5552,7 @@ void PrintObject::discover_extra_elements()
             svg.draw(to_expolygons(new_surfaces.filter_by_type(stInternalSolid)), "darkblue", 0.5); // stInternalSolid
             svg.draw(to_expolygons(new_surfaces.filter_by_type(stTop)), "red", 0.5);                // stTop
             svg.draw(to_expolygons(new_surfaces.filter_by_type(stInternalBridge)), "cyan", 0.5);    // stInternalBridge
-            svg.draw(to_expolygons(new_surfaces.filter_by_type(stBottomBridge)), "geeen", 0.5);     // stBottomBridge
+            svg.draw(to_expolygons(new_surfaces.filter_by_type(stBottomBridge)), "green", 0.5);     // stBottomBridge
 #endif
             SurfacesCacheRecord cache(layerm, new_surfaces);
             merge_surfaces(cache);
