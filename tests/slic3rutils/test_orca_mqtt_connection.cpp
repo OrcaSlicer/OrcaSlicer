@@ -1874,6 +1874,29 @@ TEST_CASE("wss connects when the configured CA file signs the broker certificate
     CHECK(broker.tls_errors().empty());
 }
 
+TEST_CASE("a wss session carries reports and requests that cross each other", "[OrcaMqtt]")
+{
+    MockBroker         broker(tls_options());
+    Inbox              inbox;
+    OrcaMqttConnection connection;
+    const CaFile       ca(broker.certificate_pem());
+    OrcaMqttConnection::Config config = lan_config(broker);
+    config.use_tls = true;
+    config.ca_file = ca.path();
+    REQUIRE(connection.start(config, inbox.message_handler(), inbox.state_handler()));
+    REQUIRE(connection.subscribe("dev-1"));
+    REQUIRE(broker.wait_subscribed(kReportTopic));
+
+    constexpr std::size_t kCount = 500;
+    for (std::size_t i = 0; i < kCount; ++i) {
+        broker.push_report("dev-1", "report");
+        REQUIRE(connection.send_request("dev-1", "request"));
+    }
+    CHECK(inbox.wait_messages(kCount));
+    CHECK(broker.wait_publishes(kCount));
+    CHECK(broker.connect_count() == 1);
+}
+
 TEST_CASE("wss sends the bearer on the upgrade and no Origin header", "[OrcaMqtt]")
 {
     MockBroker         broker(tls_options());

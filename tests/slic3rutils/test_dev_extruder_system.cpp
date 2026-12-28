@@ -20,6 +20,7 @@
 #include <wx/timer.h>
 
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 
 #include <nlohmann/json.hpp>
@@ -63,4 +64,35 @@ TEST_CASE("An extruder status with filam_bak keeps its backup slots", "[DevExtde
     const std::vector<DevExtder>& extruders = obj.GetExtderSystem()->GetExtruders();
     REQUIRE(extruders.size() == 1);
     CHECK(extruders[0].GetFilamBackup() == std::vector<int>{1, 2});
+}
+
+TEST_CASE("A printer agent's toolheads are read from the status report", "[DevExtderSystem][Toolheads]")
+{
+    const json print = {{"toolheads",
+                         {{"active", 2},
+                          {"switch_state", ES_SWITCHING},
+                          {"list", {{{"id", 0}, {"temp", 160}, {"target", 160}}, {{"id", 2}, {"temp", 248}, {"target", 250}}, {{"temp", 1}}}}}}};
+    const DevAgentToolheads toolheads = DevAgentToolheads::Parse(print);
+    REQUIRE(toolheads.list.size() == 2); // the entry without an id is skipped
+    CHECK(toolheads.list[1].id == 2);
+    CHECK(toolheads.list[1].cur_temp == 248);
+    CHECK(toolheads.list[1].target_temp == 250);
+    CHECK(toolheads.active_id == 2);
+    CHECK(toolheads.switch_state == ES_SWITCHING);
+
+    // No report, or one of the wrong shape
+    CHECK(DevAgentToolheads::Parse(json::object()).list.empty());
+    CHECK(DevAgentToolheads::Parse({{"toolheads", 3}}).list.empty());
+    CHECK(DevAgentToolheads::Parse({{"toolheads", {{"list", {{{"id", 0}}}}, {"switch_state", 9}}}}).switch_state == ES_IDLE);
+
+    // When the toolhead the PC asked for is released
+    DevAgentToolheads idle = toolheads, switching = toolheads, failed = toolheads, moved = toolheads;
+    idle.switch_state   = ES_IDLE;
+    failed.switch_state = ES_SWITCHING_FAILED;
+    moved.active_id     = 0;
+    CHECK(DevAgentToolheads::SwitchEnded(switching, idle));
+    CHECK(DevAgentToolheads::SwitchEnded(idle, failed));
+    CHECK(DevAgentToolheads::SwitchEnded(switching, moved));
+    CHECK_FALSE(DevAgentToolheads::SwitchEnded(idle, idle));
+    CHECK_FALSE(DevAgentToolheads::SwitchEnded(switching, switching));
 }

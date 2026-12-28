@@ -29,6 +29,7 @@
 #include "slic3r/GUI/PrinterWebView.hpp"
 #include "slic3r/GUI/MultiMachinePage.hpp"
 #include "slic3r/GUI/CalibrationPanel.hpp"
+#include "slic3r/Utils/CalibUtils.hpp"
 #include "slic3r/GUI/ReleaseNote.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include <vector>
@@ -124,6 +125,7 @@
 #include "../Utils/PrintHost.hpp"
 
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "Mcp/AutomationRuntime.hpp"
 #include "ImGuiWrapper.hpp"
 #include "OpenGLManager.hpp"
@@ -1446,6 +1448,10 @@ void MainFrame::shutdown()
  	}
 #endif // _WIN32
 
+    // The calibration send worker is a static bound to the plater; release it while the plater still exists,
+    // or its destructor unbinds from a freed window at exit. A language change destroys this plater too.
+    CalibUtils::stop_print_worker();
+
     if (m_plater != nullptr) {
         m_plater->get_ui_job_worker().cancel_all();
 
@@ -2517,8 +2523,7 @@ wxBoxSizer* MainFrame::create_side_tools()
             bool slice = true;
 
             #ifdef __linux__
-                PresetBundle* preset = wxGetApp().preset_bundle;
-                bool force_show_fila_group_dlg        = (preset && preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
+                bool force_show_fila_group_dlg        = selected_printer_shows_filament_map();
                 slice = try_pop_up_before_slice(m_slice_select == eSliceAll, m_plater, curr_plate, force_show_fila_group_dlg);
             #else
                 slice = try_pop_up_before_slice(m_slice_select == eSliceAll, m_plater, curr_plate, false);

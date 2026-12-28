@@ -2,6 +2,7 @@
 #define slic3r_GCode_hpp_
 
 #include "ExtrusionEntity.hpp"
+#include "MultiNozzleUtils.hpp"
 #include "Polygon.hpp"
 #include "Config.hpp"
 #include "Print.hpp"
@@ -60,6 +61,7 @@ namespace Slic3r {
 
 // Forward declarations.
 class GCode;
+class PurgeTower;
 struct WipeInwardSupport;
 
 namespace CustomGCode{ struct Item; }
@@ -348,6 +350,7 @@ public:
     std::string     set_filament_pressure_advance(unsigned int filament_id, int tool = -1);
     bool is_BBL_Printer();
     WipeTowerType wipe_tower_type();
+    const PurgeTower &purge_tower();
 
     void assign_object_label_ids(Print &print);
     // SoftFever
@@ -990,6 +993,10 @@ protected:
         VecOfPoints              objects_instances_shift;
     } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
+    // Printers with a hotend rack: the filament each hotend holds, which a change to that hotend flushes from.
+    // A change to a hotend that already holds the filament flushes nothing.
+    MultiNozzleUtils::NozzleStatusRecorder m_rack_nozzle_status;
+    void record_rack_nozzle_filament(int filament_id);
     coordf_t m_nominal_z;
     // Mixed-color sublayer state. Non-zero only while emitting a mixed slot's sub-layer:
     // scales extrusion flow to the sub-layer's share of the nominal layer height, and
