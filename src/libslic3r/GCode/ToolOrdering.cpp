@@ -1278,7 +1278,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         if (! lt.has_wipe_tower)
             continue;
         // Only a layer that prints joins, so the tower layer is always finished by a printing layer.
-        const bool folds = tower_compacted && printed_tower_z_last >= 0. && lt.print_z - printed_tower_z_last + EPSILON >= min_tower_layer_height;
+        // The towers merge layers within 1e-3 mm of each other, so a layer that close has to join.
+        const bool folds = tower_compacted && printed_tower_z_last >= 0. && lt.print_z - wipe_tower_print_z_last > 1e-3 + EPSILON &&
+                           lt.print_z - printed_tower_z_last + EPSILON >= min_tower_layer_height;
         if (tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height && ! folds) {
             lt.wipe_tower_print_z      = tower_layer_end->wipe_tower_print_z;
             lt.wipe_tower_layer_height = tower_layer_end->wipe_tower_layer_height;

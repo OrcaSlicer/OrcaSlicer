@@ -1589,7 +1589,8 @@ TEST_CASE("Without sparse layers the filament change starts at the tallest print
 // layers. With support on a filament of its own the filament changes come on support layers between
 // the object layers. Otherwise support prints with the current filament, and the outer walls on
 // filament 2 change filament on every object layer instead.
-static std::string slice_support_on_own_layers(Print &print, const std::string &tower_type, bool support_filament = true)
+static std::string slice_support_on_own_layers(Print &print, const std::string &tower_type, bool support_filament = true,
+                                               double stem_height = 10.)
 {
     DynamicPrintConfig config = multifilament_config(2, {
         { "enable_prime_tower",               true  },
@@ -1612,10 +1613,10 @@ static std::string slice_support_on_own_layers(Print &print, const std::string &
         { "timelapse_type",                   "0"   },
         { "enable_wrapping_detection",        false },
         { "raft_layers",                      "0"   } });
-    // A 10 mm stem under a 30 x 30 x 2 mm plate that overhangs it by 10 mm on every side.
-    TriangleMesh mesh  = make_cube(10., 10., 10.);
+    // A 10 x 10 mm stem under a 30 x 30 x 2 mm plate that overhangs it by 10 mm on every side.
+    TriangleMesh mesh  = make_cube(10., 10., stem_height);
     TriangleMesh plate = make_cube(30., 30., 2.);
-    plate.translate(-10.f, -10.f, 10.f);
+    plate.translate(-10.f, -10.f, float(stem_height));
     mesh.merge(plate);
     mesh.translate(155.f, 155.f, 0.f);
     Model model;
@@ -1734,6 +1735,27 @@ TEST_CASE("Without sparse layers a filament change above a skipped support layer
         CHECK(layer.front().layer_height >= layer_height - 1e-4);
     }
     CHECK(printed > 10);
+}
+
+// Up a tall support, some support layers end less than 1e-3 mm off an object layer. The towers merge
+// layers that close, so tool ordering has to join them too: the emitter throws when it counts more
+// tower layers than the tower has.
+TEST_CASE("Without sparse layers a support layer that nearly meets an object layer shares its tower layer", "[WipeTower]")
+{
+    const std::string tower_type       = GENERATE("type1", "type2");
+    const bool        support_filament = GENERATE(false, true);
+    CAPTURE(tower_type, support_filament);
+    Print print;
+    REQUIRE_NOTHROW(slice_support_on_own_layers(print, tower_type, support_filament, support_filament ? 16. : 18.));
+
+    const PrintObject &object = *print.objects().front();
+    const bool         nearly_meet = std::any_of(object.support_layers().begin(), object.support_layers().end(), [&object](const SupportLayer *support) {
+        return std::any_of(object.layers().begin(), object.layers().end(), [support](const Layer *layer) {
+            const double distance = std::abs(layer->print_z - support->print_z);
+            return distance > EPSILON && distance < 1e-3;
+        });
+    });
+    CHECK(nearly_meet);
 }
 
 // Two cubes at 0.2 mm layers with precise Z height on: the 20 mm cube stays on the 0.2 mm grid, and

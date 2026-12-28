@@ -178,8 +178,10 @@ change to a layer the compacted tower skips would pin the change to that layer's
 z and height, and leave folding nothing to give it. So on a compacted tower a thin
 layer keeps its own z when the print has risen by at least the minimum layer
 height since the last tower layer that changes filament: folding then gives it
-that height. Before the tower's first change there is no such layer, and a thin
-layer joins as usual, since the tower's first layer is never folded.
+that height. A layer within the towers' own 1e-3 mm merge of the one below still
+joins, because the planners would merge the two and the emitter would find one
+tower layer too few. Before the tower's first change there is nothing to fold, and
+a thin layer joins as usual, since the tower's first layer is never folded.
 
 ## Support on its own layer heights
 
