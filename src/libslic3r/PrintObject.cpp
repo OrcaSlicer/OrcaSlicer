@@ -768,7 +768,11 @@ void PrintObject::prepare_infill()
     bool needs_separated_components = false;
     for (size_t i = 0; i < this->num_printing_regions(); ++ i) {
         const PrintRegionConfig &rc = this->printing_region(i).config();
-        if (rc.separated_infills || rc.center_of_surface_pattern == CenterOfSurfacePattern::Each_Model ||
+        const bool has_hilbert      = rc.sparse_infill_pattern.value == ipHilbertCurve || 
+                                      rc.internal_solid_infill_pattern.value == ipHilbertCurve ||
+                                      rc.top_surface_pattern.value == ipHilbertCurve ||
+                                      rc.bottom_surface_pattern.value == ipHilbertCurve;
+        if (has_hilbert || rc.separated_infills || rc.center_of_surface_pattern == CenterOfSurfacePattern::Each_Model ||
             (rc.sparse_infill_density > 0 && is_octree_infill_pattern(rc.sparse_infill_pattern))) {
             needs_separated_components = true;
             break;
@@ -1771,6 +1775,10 @@ bool PrintObject::invalidate_state_by_config_options(
             // Orca: regions differing in it no longer share a sparse infill fill.
             || opt_key == "sparse_infill_flow_ratio") {
             steps.emplace_back(posInfill);
+            // Orca: The Hilbert curve is laid out on the bodies found during preparation.
+            if ((opt_key == "internal_solid_infill_pattern" || opt_key == "top_surface_pattern" || opt_key == "bottom_surface_pattern") &&
+                new_config.option<ConfigOptionEnum<InfillPattern>>(opt_key)->value == ipHilbertCurve)
+                steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
                    || opt_key == "adaptive_infill_interior_density"
@@ -3326,7 +3334,7 @@ template<typename T> void debug_draw(std::string name, const T& a, const T& b, c
 static bool prints_dense(const Surface &surface, const PrintRegionConfig &region_config, const PrintObjectConfig &object_config, size_t layer_id)
 {
     switch (surface.surface_type) {
-    case stInternal: return region_config.sparse_infill_density.value == 100;
+    case stInternal: return sparse_infill_prints_solid(region_config);
     case stTop: return region_config.top_surface_density.value == 100;
     case stBottom: return region_config.bottom_surface_density.value == 100;
     case stBottomBridge: return region_config.bridge_density.value == 100;
@@ -3404,7 +3412,7 @@ void PrintObject::bridge_over_infill()
                     // initially consider the whole layer unsupported, but also gather solid layers to later cut off supported parts
                     unsupported_area.insert(unsupported_area.end(), fill_polys.begin(), fill_polys.end());
                     for (const Surface &surface : region->fill_surfaces) {
-                        if (surface.surface_type != stInternal || region->region().config().sparse_infill_density.value == 100) {
+                        if (surface.surface_type != stInternal || sparse_infill_prints_solid(region->region().config())) {
                             Polygons p = to_polygons(surface.expolygon);
                             lower_layer_solids.insert(lower_layer_solids.end(), p.begin(), p.end());
                         }
@@ -3720,7 +3728,7 @@ void PrintObject::bridge_over_infill()
                 break;
 
             for (const LayerRegion *region : layer->regions()) {
-                bool has_low_density = region->region().config().sparse_infill_density.value < 100;
+                bool has_low_density = ! sparse_infill_prints_solid(region->region().config());
                 for (const Surface &surface : region->fill_surfaces) {
                     if ((surface.surface_type == stInternal && has_low_density) || surface.surface_type == stInternalVoid ) {
                         layers_sparse_infill.push_back(surface.expolygon);
@@ -4109,7 +4117,9 @@ void PrintObject::bridge_over_infill()
                 // layer. Replacing this shared set for one pattern also changes later regions,
                 // and synthetic straight lines can claim support where no infill is printed.
                 const Polylines anchors = intersection_pl(infill_lines[lidx - 1], shrink(expansion_area, spacing));
-                Polygons internal_unsupported_area = shrink(deep_infill_area, spacing * 4.5);
+                // Orca: Without filtering, keep narrow areas too, down to the width limit that selected the candidates.
+                const double min_half_width = po->config().dont_filter_internal_bridges.value == ibfNofilter ? 1. : 3.;
+                Polygons internal_unsupported_area = shrink(deep_infill_area, spacing * (1.5 + min_half_width));
 
 #ifdef DEBUG_BRIDGE_OVER_INFILL
                 debug_draw(std::to_string(lidx) + "_" + std::to_string(cluster_idx) + "_" + std::to_string(job_idx) + "_" + "_total_area",
@@ -4194,8 +4204,13 @@ void PrintObject::bridge_over_infill()
                             if (&lower_region->region() != &candidate.region->region() ||
                                 intersection(area_to_be_bridge, to_polygons(lower_region->fill_surfaces.filter_by_type(stInternal))).empty())
                                 continue;
-                            bridging_angle = calculate_infill_rotation_angle(po, layer->lower_layer->id(), region_config.infill_direction.value,
-                                                                            region_config.sparse_infill_rotate_template.value) + 0.5 * PI;
+                            bridging_angle = calculate_infill_rotation_angle(po, layer->lower_layer->id(), 
+                                                                             !region_config.sparse_infill_rotate_template.value.empty() ?
+                                                                                 0. : region_config.infill_direction.value,
+                                                                             region_config.sparse_infill_rotate_template.value,
+                                                                             region_config.sparse_infill_density.value,
+                                                                             region_config.fill_multiline.value,
+                                                                             infill_template_line_width(*po, lower_region->region(), frInfill)) + 0.5 * PI;
                             // Orca: Apply model alignment as infill generation does, then normalize
                             // the undirected bridge angle to [0, PI), including negative rotations.
                             if (region_config.align_infill_direction_to_model) {
@@ -5277,7 +5292,7 @@ void PrintObject::combine_infill()
             continue;
 
         // Support internal solid infill when sparse_infill_density is 100%
-        const bool          use_solid_infill = fabs(region.config().sparse_infill_density.value - 100.) < EPSILON;
+        const bool          use_solid_infill = sparse_infill_prints_solid(region.config());
         const SurfaceType   surface_type     = use_solid_infill ? stInternalSolid : stInternal;
         const InfillPattern infill_pattern   = use_solid_infill ? region.config().internal_solid_infill_pattern :
                                                                   region.config().sparse_infill_pattern;

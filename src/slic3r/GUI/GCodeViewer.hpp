@@ -270,8 +270,10 @@ private:
     bool m_gcode_ids_sorted{true};
     // Belt printers: the view the loaded result was converted for (see load_as_gcode).
     bool m_last_belt_show_designed{ true };
-    // Belt printers: the print Z of each viewer layer, in the viewer's layer numbering.
-    std::vector<double> m_belt_layer_zs;
+    // The print Z of each viewer layer, in the viewer's layer numbering. Empty when the G-code does not tell it.
+    std::vector<double> m_layer_print_zs;
+    // From the shown toolpaths to the coordinates of the slicer, from the plate's origin.
+    Transform3d m_view_to_plate{ Transform3d::Identity() };
     //BBS: save m_gcode_result as well
     const GCodeProcessorResult* m_gcode_result{ nullptr };
     bool m_has_overhang_metadata{ false };
@@ -554,10 +556,10 @@ public:
     const BoundingBoxf3& get_max_bounding_box() const { return m_max_bounding_box; }
     const BoundingBoxf3& get_shell_bounding_box() const { return m_shell_bounding_box; }
     std::vector<double> get_layers_zs() const {
-        // Belt printers: the layer Z the slider labels and the colour-change ticks
-        // use is the layer's print Z (see load_as_gcode), not a toolpath height.
-        if (! m_belt_layer_zs.empty())
-            return m_belt_layer_zs;
+        // The layer Z the slider labels and the colour-change ticks use is the
+        // layer's print Z (see load_as_gcode), not a toolpath height.
+        if (! m_layer_print_zs.empty())
+            return m_layer_print_zs;
         const std::vector<float> zs = m_viewer.get_layers_zs();
         std::vector<double> ret;
         std::transform(zs.begin(), zs.end(), std::back_inserter(ret), [](float z) { return static_cast<double>(z); });
@@ -593,6 +595,8 @@ public:
     void show_layer_range(std::optional<int> low, int high);
     void enable_moves_slider(bool enable) const;
     void update_moves_slider(bool set_to_max = false);
+    // Hands the codes edited on the moves slider to the layers slider, which keeps all the codes of the plate.
+    void take_moves_slider_codes();
     void update_layers_slider_mode();
 
     const libvgcode::Interval& get_gcode_view_full_range() const { return m_viewer.get_view_full_range(); }
@@ -758,6 +762,13 @@ private:
     void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin);
     void render_legend_color_arr_recommen(float window_padding);
     void render_slider(int canvas_width, int canvas_height);
+
+    // The codes inside the layers of the moves slider: their marks, layers and places.
+    void show_codes_on_moves_slider();
+    uint32_t first_layer_on_moves_slider() const;
+    // Index of the first layer at or above this height, when the moves slider has its moves.
+    std::optional<uint32_t> layer_on_moves_slider(const std::vector<double>& layers_zs, double print_z) const;
+    std::vector<libvgcode::CodePlace> layer_code_places(uint32_t layer) const;
 };
 
 } // namespace GUI
