@@ -531,8 +531,8 @@ bool VendorCacheFile::save(const std::string& path, const std::string& vendor_na
                 for (const VendorProfile::PrinterModel& model : vendor->second.models)
                     if (! model.default_bed_type.empty())
                         default_bed_types.emplace(model.id, model.default_bed_type);
-            if (! default_bed_types.empty())
-                ar(default_bed_types);
+            // Written even when empty, so that data appended after it is never read as this map.
+            ar(default_bed_types);
         }
         return write_cache_blob(path, body.str());
     } catch (const std::exception& e) {
@@ -581,7 +581,7 @@ bool VendorCacheFile::load(const std::string& path, const std::string& expected_
             load_entries(ar, data.filament_entries, dict);
             load_entries(ar, data.machine_entries, dict);
             ar(data.parse_errors);
-            // A cache from an older build, or whose models name no default bed type, ends here.
+            // A cache from an older build ends here.
             if (body.peek() == std::istream::traits_type::eof())
                 return;
             std::map<std::string, std::string> default_bed_types;

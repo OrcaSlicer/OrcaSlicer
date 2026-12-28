@@ -1714,10 +1714,13 @@ TEST_CASE("a cache rejected mid-body leaves the error count where it found it", 
         << R"({"version":"1.0.0","name":"Noisy","process_list":"not a list"})";
 
     write_vendor_tree(dirs.system, "Counted", "1.0.0");
-    // A cache that passes every stamp and then dies in the entries.
+    // A cache that passes every stamp and then ends early.
     REQUIRE(save_one_vendor((dirs.system / "Counted.opc").string(), one_vendor("Counted"), "Counted", "1.0.0",
                             {filament_entry("Counted PLA @0.4")}));
-    truncate_payload_and_fix_header((dirs.system / "Counted.opc").string(), 8);
+    // The cut takes the empty map of default bed types and the error count before it.
+    truncate_payload_and_fix_header((dirs.system / "Counted.opc").string(), 2 * sizeof(uint64_t));
+    PresetBundle probe;
+    REQUIRE_FALSE(probe.load_vendor_cache((dirs.system / "Counted.opc").string(), "Counted", Semver(1, 0, 0)));
 
     PresetBundle bundle;
     bundle.set_generate_vendor_caches(true);

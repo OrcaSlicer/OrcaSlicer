@@ -336,11 +336,13 @@ the build has. This matters most for the update check, which compares what is in
 against what installing *would* lay down: if those two disagreed about which form
 counts, a vendor could reinstall on every launch forever, or silently never update.
 
-Profile updates delivered over the air always arrive as JSONs, and they win — an
-updated vendor's real profile lands in the data directory, the installed cache beside it
-is older and gets rejected, and the vendor is parsed and re-cached. An update that touches only
-the filament library needs nothing more: every other vendor's cache stays valid and
-simply resolves against the new library on its next load.
+Profile updates delivered over the air are published as a `<vendor>.opc` alone. The
+updater installs one that is newer than what is installed and readable by this build, and
+deletes the vendor's profile and preset directory. It also accepts an update made of a
+profile and its preset JSONs: installing that deletes the vendor's `.opc`, and the vendor
+is parsed and re-cached. An update that touches only the filament library needs nothing
+more: every other vendor's cache stays valid and simply resolves against the new library
+on its next load.
 
 ## How the caches are produced
 
@@ -396,7 +398,8 @@ The one genuine limit: on a shipped build a vendor is its cache and nothing else
 rejected cache has nothing to fall back to for that vendor. This is by design — the
 alternative is shipping every preset twice — and it is why the acceptance gates are
 conservative and why CI generates the caches with the same build that ships them. The
-recovery path is a profile update, which delivers real JSONs.
+recovery path is a profile update, which replaces the rejected cache with one this build
+can read.
 
 It also means nothing may quietly assume a `<vendor>.json` exists. Discovery, version
 checks and the update decision all read whichever form is present, and a code path that
@@ -417,7 +420,8 @@ enumerates only `*.json` will find no vendors at all in a packaged build.
   the cache's own layout or stamps, requires bumping `CACHE_VERSION` by hand.
 - **Appending data at the end of the payload** needs no bump, as the models' default bed
   types show: a build that does not know the data stops reading before it, and one that
-  does accepts a cache that ends early. Prefer this for a new field. Profile updates for
+  does accepts a cache that ends early. Write the data even when it is empty, so that
+  data appended after it keeps its place. Prefer this for a new field. Profile updates for
   release branches are built with main's `generate_system_cache`, so after a bump the
   released versions cannot read them. Bump the version of each vendor that uses the
   field, or its installed cache stays without it.
