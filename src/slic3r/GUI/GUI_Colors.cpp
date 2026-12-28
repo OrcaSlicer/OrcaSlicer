@@ -70,67 +70,67 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     /////////////////////////////////////////////////////////
     UIColors& def = sets[size_t(UIColorSet::Default)];
     // Scene: colors of 3D items
-    def.main         = rgba("#009688");                         // selected cut connectors, selected brim ears
-    def.main_hover   = rgba("#26A69A");                         // hovered cut connectors, hovered brim ears
-    def.alternate    = rgba(is_dark ? "#D9DE5D" : "#D5DA4F");   // plug and dowel connectors and plane grabber of cut, brim ears,
-                                                                // gravity arrow on the bed, active handles of texture displacement; also canvas.alternate
-    def.orange       = rgba(is_dark ? "#EE8248" : "#EB8143");   // handles of texture displacement while not active; also canvas.orange
-    def.alert        = rgba("#FF4D4D");                         // invalid cut plane and connectors, brim ears in error, with the opacity set where used
-    def.axes         = {{ // as ColorRGB::X(), Y() and Z() of libslic3r/Color.hpp. Axes of the bed, gizmo grabbers, axis labels of object manipulation
+    def.main           = rgba("#009688");                         // selected cut connectors, selected brim ears
+    def.main_hover     = rgba("#26A69A");                         // hovered cut connectors, hovered brim ears
+    def.alternate      = rgba(is_dark ? "#D9DE5D" : "#D5DA4F");   // plug and dowel connectors and plane grabber of cut, brim ears,
+                                                                  // gravity arrow on the bed, active handles of texture displacement; also canvas.alternate
+    def.orange         = rgba(is_dark ? "#EE8248" : "#EB8143");   // handles of texture displacement while not active; also canvas.orange
+    def.alert          = rgba("#E14747");                         // invalid cut plane and connectors, brim ears in error, with the opacity set where used
+    def.axes           = {{                                       // Axes of the bed, gizmo grabbers, axis labels of object manipulation as ColorRGB::X(), Y() and Z() of libslic3r/Color.hpp
         rgba("#FF3C5B"),                         // X
         rgba(is_dark ? "#64C818" : "#52A611"),   // Y
         rgba("#2F88E9")                          // Z
     }};
-    def.enforcer     = rgba("#22DB22");                         // painting gizmos: support / seam enforcers, enforcer brush
-    def.blocker      = rgba("#E33737");                         // painting gizmos: support / seam blockers, blocker brush
-    def.eraser       = rgba("#00009940");                       // painting cursor while erasing
-    def.overhang     = rgb("#232D80");                          // overhang highlight of support painting
-    def.measure_pair = {{                                       // 1st and 2nd selection of measure and assembly
+    def.enforcer       = rgba("#22DB22");                         // painting gizmos: support / seam enforcers, enforcer brush
+    def.blocker        = rgba("#E33737");                         // painting gizmos: support / seam blockers, blocker brush
+    def.eraser         = rgba("#00009940");                       // painting cursor while erasing
+    def.overhang       = rgb("#232D80");                          // overhang highlight of support painting
+    def.measure_pair   = {{                                       // 1st and 2nd selection of measure and assembly
         rgba(is_dark ? "#00FFFF" : "#00D5D5"), // selected_1st_color
         rgba(is_dark ? "#FF00FF" : "#BF40BF")  // selected_2nd_color
     }};
-    def.cut_pair     = def.measure_pair;                        // upper and lower part of cut
-    def.boolean_pair = {{                                       // mesh boolean: parts to subtract from, parts to subtract
+    def.cut_pair       = def.measure_pair;                        // upper and lower part of cut
+    def.boolean_pair   = {{                                       // mesh boolean: parts to subtract from, parts to subtract
         def.main,           // Selection A
         def.measure_pair[1] // Selection B
     }};
 
     UICanvasColors& c = def.canvas;
     // Main colors
-    c.main            = imvec4(is_dark ? "#00675B" : "#009688"); // checkboxes, radio buttons, switches, confirm buttons, combo border on hover, plate toolbar
-    c.main_hover      = imvec4(is_dark ? "#008172" : "#26A69A"); // main on hover
-    c.main_fixed      = imvec4("#009688");                       // accents that stay readable on dark: links, active toolbar items, slider ranges,
-                                                                 // scrollbar thumbs on hover, legend and G-code viewer highlights, measure values, progress bars
-    c.main_fixed_hover= imvec4("#26A69A");                       // main_fixed on hover: links, scrollbar thumbs while dragged
-    c.white           = imvec4("#FFFFFF");                       // text on accent backgrounds (selected items, tags, badges), surface cursor of emboss
-    c.black           = imvec4("#000000");                       // shadows and dimming with the opacity set where used (slider labels, plate tiles, links of errors)
-    c.transparent     = imvec4("#00000000");                     // hidden parts of the styles built from the palette
-    c.alert           = imvec4("#E14747");                       // error notifications, failed plate tiles, remove buttons, emboss / SVG errors
-    c.alert_hover     = imvec4("#EF5858");                       // alert on hover
-    c.warn            = imvec4("#F59B16");                       // warning notifications
-    c.orange          = imvec4(def.orange);                      // line numbers and selection of the G-code window, custom G-code tags of the layer slider,
-                                                                 // selected object labels, debug windows
-    c.alternate       = imvec4(def.alternate);                   // commands of the G-code window
-    c.plate_text      = c.orange;                                // plate names and numbers drawn on the bed
+    c.main             = imvec4(is_dark ? "#00675B" : "#009688"); // checkboxes, radio buttons, switches, confirm buttons, combo border on hover, plate toolbar
+    c.main_hover       = imvec4(is_dark ? "#008172" : "#26A69A"); // main on hover
+    c.main_fixed       = imvec4("#009688");                       // accents that stay readable on dark: links, active toolbar items, slider ranges,
+                                                                  // scrollbar thumbs on hover, legend and G-code viewer highlights, measure values, progress bars
+    c.main_fixed_hover = imvec4("#26A69A");                       // main_fixed on hover: links, scrollbar thumbs while dragged
+    c.white            = imvec4("#FFFFFF");                       // text on accent backgrounds (selected items, tags, badges), surface cursor of emboss
+    c.black            = imvec4("#000000");                       // shadows and dimming with the opacity set where used (slider labels, plate tiles, links of errors)
+    c.transparent      = imvec4("#00000000");                     // hidden parts of the styles built from the palette
+    c.alert            = imvec4(def.alert);                       // error notifications, failed plate tiles, remove buttons, emboss / SVG errors
+    c.alert_hover      = imvec4("#EF5858");                       // alert on hover
+    c.warn             = imvec4("#F59B16");                       // warning notifications
+    c.orange           = imvec4(def.orange);                      // line numbers and selection of the G-code window, custom G-code tags of the layer slider,
+                                                                  // selected object labels, debug windows
+    c.alternate        = imvec4(def.alternate);                   // commands of the G-code window
+    c.plate_text       = c.orange;                                // plate names and numbers drawn on the bed
     // Items
-    c.bg              = imvec4(is_dark ? "#2D2D31" : "#FFFFFF"); // windows of the common style, menus and popups of the canvas, notifications, combo popups
-    c.bg_sec          = imvec4(is_dark ? "#36363B" : "#F4F4F4"); // title bars, cards and dialogs that stand apart from bg
-    c.bg_alt          = imvec4(is_dark ? "#242428" : "#FEFFFF"); // plate toolbar, where bg_sec does not stand apart enough
-    c.bg_track        = imvec4(is_dark ? "#27272A" : "#D9D9D9"); // tracks of switches, sliders and progress bars
-    c.text            = imvec4(is_dark ? "#EFEFF0" : "#262E30"); // text of windows, toolbars, notifications and plate tiles
-    c.text_disabled   = imvec4(is_dark ? "#909090" : "#6B6A6A"); // text of disabled controls, empty plate numbers
-    c.text_dimmed     = imvec4(is_dark ? "#B2B3B5" : "#575757"); // secondary text, such as file paths and hints
-    c.text_warning    = imvec4("#FD6F28");                       // warning labels of gizmos and the G-code viewer
-    c.text_modified   = c.text_warning;                          // labels of modified parameters of emboss and SVG
-    c.focus_bg        = imvec4(is_dark ? "#283232" : "#E5F0EE"); // accent at 10%: hovered items, focused controls, slider ticks on hover
-    c.checked_bg      = imvec4(is_dark ? "#223C3C" : "#BFE1DE"); // accent at 25%: checked and selected items, selected text
-    c.border          = imvec4(is_dark ? "#4A4A51" : "#DBDBDB"); // borders of controls and frames, slider thumbs, hovered plate tiles
-    c.separator       = imvec4(is_dark ? "#404046" : "#E8E8E8"); // separators of windows, toolbars and notifications
-    c.icon            = imvec4(is_dark ? "#949494" : "#7C8282"); // matches the icons: group dots of toolbars, for when the border is not visible enough
-    c.toolbar_bg      = imvec4(is_dark ? "#393C42" : "#FAFAFA"); // toolbars of the canvas, layer and horizontal sliders
-    c.toolbar_bg_hover= imvec4(is_dark ? "#41444A" : "#F5F5F5"); // toolbar items on hover
-    c.gray_pair_light = imvec4(is_dark ? "#5A5A61" : "#FFFFFF"); // checkerboard behind see-through swatches: lighter squares
-    c.gray_pair_dark  = imvec4(is_dark ? "#45454B" : "#D9D9D9"); // checkerboard behind see-through swatches: darker squares
+    c.bg               = imvec4(is_dark ? "#2D2D31" : "#FFFFFF"); // windows of the common style, menus and popups of the canvas, notifications, combo popups
+    c.bg_sec           = imvec4(is_dark ? "#36363B" : "#F4F4F4"); // title bars, cards and dialogs that stand apart from bg
+    c.bg_alt           = imvec4(is_dark ? "#242428" : "#FEFFFF"); // plate toolbar, where bg_sec does not stand apart enough
+    c.bg_track         = imvec4(is_dark ? "#27272A" : "#D9D9D9"); // tracks of switches, sliders and progress bars
+    c.text             = imvec4(is_dark ? "#EFEFF0" : "#262E30"); // text of windows, toolbars, notifications and plate tiles
+    c.text_disabled    = imvec4(is_dark ? "#909090" : "#6B6A6A"); // text of disabled controls, empty plate numbers
+    c.text_dimmed      = imvec4(is_dark ? "#B2B3B5" : "#575757"); // secondary text, such as file paths and hints
+    c.text_warning     = imvec4("#FD6F28");                       // warning labels of gizmos and the G-code viewer
+    c.text_modified    = c.text_warning;                          // labels of modified parameters of emboss and SVG
+    c.focus_bg         = imvec4(is_dark ? "#283232" : "#E5F0EE"); // accent at 10%: hovered items, focused controls, slider ticks on hover
+    c.checked_bg       = imvec4(is_dark ? "#223C3C" : "#BFE1DE"); // accent at 25%: checked and selected items, selected text
+    c.border           = imvec4(is_dark ? "#4A4A51" : "#DBDBDB"); // borders of controls and frames, slider thumbs, hovered plate tiles
+    c.separator        = imvec4(is_dark ? "#404046" : "#E8E8E8"); // separators of windows, toolbars and notifications
+    c.icon             = imvec4(is_dark ? "#949494" : "#7C8282"); // matches the icons: group dots of toolbars, for when the border is not visible enough
+    c.toolbar_bg       = imvec4(is_dark ? "#393C42" : "#FAFAFA"); // toolbars of the canvas, layer and horizontal sliders
+    c.toolbar_bg_hover = imvec4(is_dark ? "#41444A" : "#F5F5F5"); // toolbar items on hover
+    c.gray_pair_light  = imvec4(is_dark ? "#5A5A61" : "#FFFFFF"); // checkerboard behind see-through swatches: lighter squares
+    c.gray_pair_dark   = imvec4(is_dark ? "#45454B" : "#D9D9D9"); // checkerboard behind see-through swatches: darker squares
     // Overlays: dark in both modes
     c.overlay_bg_opaque      = imvec4("#141414F0");               // tooltips, popups of the preview combos
     c.overlay_bg_transparent = imvec4("#1A1A1ACC");               // see-through windows of the base style over the scene (legend, tool position, labels)
