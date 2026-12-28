@@ -222,7 +222,11 @@ void GLGizmoBrimEars::render_points(const Selection &selection)
         if (i < m_grabbers.size()) {
             m_grabbers[i].raycasters[0]->set_transform(center_matrix);
         }
-        shader->set_uniform("view_model_matrix", view_matrix * center_matrix);
+        const Transform3d view_model_matrix = view_matrix * center_matrix;
+        shader->set_uniform("view_model_matrix", view_model_matrix);
+        // ORCA: the lighting needs the matrix of the normals too. Without it the shader keeps the one of whatever used it last
+        const Matrix3d view_normal_matrix = view_model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
+        shader->set_uniform("view_normal_matrix", view_normal_matrix);
         m_cylinder.model.render();
 
         if (vol->is_left_handed()) glFrontFace(GL_CCW);
