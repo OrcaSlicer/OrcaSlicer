@@ -1,7 +1,7 @@
 {
 	"name": "Z-Bolt",
 	"url": "",
-	"version": "02.04.00.07",
+	"version": "02.04.00.08",
 	"force_update": "0",
 	"description": "Z-Bolt configurations",
 	"machine_model_list": [
@@ -148,22 +148,6 @@
 			"sub_path": "process/0.16mm Standard @Z-Bolt 0.6 nozzle.json"
 		},
 		{
-			"name": "0.16mm Standard @Z-Bolt S300 0.6 nozzle",
-			"sub_path": "process/0.16mm Standard @Z-Bolt S300 0.6 nozzle.json"
-		},
-		{
-			"name": "0.16mm Standard @Z-Bolt S400 0.6 nozzle",
-			"sub_path": "process/0.16mm Standard @Z-Bolt S400 0.6 nozzle.json"
-		},
-		{
-			"name": "0.16mm Standard @Z-Bolt S600 0.6 nozzle",
-			"sub_path": "process/0.16mm Standard @Z-Bolt S600 0.6 nozzle.json"
-		},
-		{
-			"name": "0.16mm Standard @Z-Bolt S800 0.6 nozzle",
-			"sub_path": "process/0.16mm Standard @Z-Bolt S800 0.6 nozzle.json"
-		},
-		{
 			"name": "0.20mm Standard @Z-Bolt 0.4 nozzle",
 			"sub_path": "process/0.20mm Standard @Z-Bolt 0.4 nozzle.json"
 		},
@@ -180,22 +164,6 @@
 			"sub_path": "process/0.20mm Standard @Z-Bolt 0.6 nozzle.json"
 		},
 		{
-			"name": "0.20mm Standard @Z-Bolt S300 0.6 nozzle",
-			"sub_path": "process/0.20mm Standard @Z-Bolt S300 0.6 nozzle.json"
-		},
-		{
-			"name": "0.20mm Standard @Z-Bolt S400 0.6 nozzle",
-			"sub_path": "process/0.20mm Standard @Z-Bolt S400 0.6 nozzle.json"
-		},
-		{
-			"name": "0.20mm Standard @Z-Bolt S600 0.6 nozzle",
-			"sub_path": "process/0.20mm Standard @Z-Bolt S600 0.6 nozzle.json"
-		},
-		{
-			"name": "0.20mm Standard @Z-Bolt S800 0.6 nozzle",
-			"sub_path": "process/0.20mm Standard @Z-Bolt S800 0.6 nozzle.json"
-		},
-		{
 			"name": "0.24mm Draft @Z-Bolt 0.4 nozzle",
 			"sub_path": "process/0.24mm Draft @Z-Bolt 0.4 nozzle.json"
 		},
@@ -204,40 +172,8 @@
 			"sub_path": "process/0.24mm Standard @Z-Bolt 0.6 nozzle.json"
 		},
 		{
-			"name": "0.24mm Standard @Z-Bolt S300 0.6 nozzle",
-			"sub_path": "process/0.24mm Standard @Z-Bolt S300 0.6 nozzle.json"
-		},
-		{
-			"name": "0.24mm Standard @Z-Bolt S400 0.6 nozzle",
-			"sub_path": "process/0.24mm Standard @Z-Bolt S400 0.6 nozzle.json"
-		},
-		{
-			"name": "0.24mm Standard @Z-Bolt S600 0.6 nozzle",
-			"sub_path": "process/0.24mm Standard @Z-Bolt S600 0.6 nozzle.json"
-		},
-		{
-			"name": "0.24mm Standard @Z-Bolt S800 0.6 nozzle",
-			"sub_path": "process/0.24mm Standard @Z-Bolt S800 0.6 nozzle.json"
-		},
-		{
 			"name": "0.24mm Standard @Z-Bolt 0.8 nozzle",
 			"sub_path": "process/0.24mm Standard @Z-Bolt 0.8 nozzle.json"
-		},
-		{
-			"name": "0.24mm Standard @Z-Bolt S300 0.8 nozzle",
-			"sub_path": "process/0.24mm Standard @Z-Bolt S300 0.8 nozzle.json"
-		},
-		{
-			"name": "0.24mm Standard @Z-Bolt S400 0.8 nozzle",
-			"sub_path": "process/0.24mm Standard @Z-Bolt S400 0.8 nozzle.json"
-		},
-		{
-			"name": "0.24mm Standard @Z-Bolt S600 0.8 nozzle",
-			"sub_path": "process/0.24mm Standard @Z-Bolt S600 0.8 nozzle.json"
-		},
-		{
-			"name": "0.24mm Standard @Z-Bolt S800 0.8 nozzle",
-			"sub_path": "process/0.24mm Standard @Z-Bolt S800 0.8 nozzle.json"
 		},
 		{
 			"name": "0.28mm Extra Draft @Z-Bolt 0.4 nozzle",
@@ -248,140 +184,28 @@
 			"sub_path": "process/0.30mm Standard @Z-Bolt 0.6 nozzle.json"
 		},
 		{
-			"name": "0.30mm Standard @Z-Bolt S300 0.6 nozzle",
-			"sub_path": "process/0.30mm Standard @Z-Bolt S300 0.6 nozzle.json"
-		},
-		{
-			"name": "0.30mm Standard @Z-Bolt S400 0.6 nozzle",
-			"sub_path": "process/0.30mm Standard @Z-Bolt S400 0.6 nozzle.json"
-		},
-		{
-			"name": "0.30mm Standard @Z-Bolt S600 0.6 nozzle",
-			"sub_path": "process/0.30mm Standard @Z-Bolt S600 0.6 nozzle.json"
-		},
-		{
-			"name": "0.30mm Standard @Z-Bolt S800 0.6 nozzle",
-			"sub_path": "process/0.30mm Standard @Z-Bolt S800 0.6 nozzle.json"
-		},
-		{
 			"name": "0.30mm Strength @Z-Bolt 0.6 nozzle",
 			"sub_path": "process/0.30mm Strength @Z-Bolt 0.6 nozzle.json"
-		},
-		{
-			"name": "0.30mm Strength @Z-Bolt S300 0.6 nozzle",
-			"sub_path": "process/0.30mm Strength @Z-Bolt S300 0.6 nozzle.json"
-		},
-		{
-			"name": "0.30mm Strength @Z-Bolt S400 0.6 nozzle",
-			"sub_path": "process/0.30mm Strength @Z-Bolt S400 0.6 nozzle.json"
-		},
-		{
-			"name": "0.30mm Strength @Z-Bolt S600 0.6 nozzle",
-			"sub_path": "process/0.30mm Strength @Z-Bolt S600 0.6 nozzle.json"
-		},
-		{
-			"name": "0.30mm Strength @Z-Bolt S800 0.6 nozzle",
-			"sub_path": "process/0.30mm Strength @Z-Bolt S800 0.6 nozzle.json"
 		},
 		{
 			"name": "0.32mm Standard @Z-Bolt 0.8 nozzle",
 			"sub_path": "process/0.32mm Standard @Z-Bolt 0.8 nozzle.json"
 		},
 		{
-			"name": "0.32mm Standard @Z-Bolt S300 0.8 nozzle",
-			"sub_path": "process/0.32mm Standard @Z-Bolt S300 0.8 nozzle.json"
-		},
-		{
-			"name": "0.32mm Standard @Z-Bolt S400 0.8 nozzle",
-			"sub_path": "process/0.32mm Standard @Z-Bolt S400 0.8 nozzle.json"
-		},
-		{
-			"name": "0.32mm Standard @Z-Bolt S600 0.8 nozzle",
-			"sub_path": "process/0.32mm Standard @Z-Bolt S600 0.8 nozzle.json"
-		},
-		{
-			"name": "0.32mm Standard @Z-Bolt S800 0.8 nozzle",
-			"sub_path": "process/0.32mm Standard @Z-Bolt S800 0.8 nozzle.json"
-		},
-		{
 			"name": "0.36mm Standard @Z-Bolt 0.6 nozzle",
 			"sub_path": "process/0.36mm Standard @Z-Bolt 0.6 nozzle.json"
-		},
-		{
-			"name": "0.36mm Standard @Z-Bolt S300 0.6 nozzle",
-			"sub_path": "process/0.36mm Standard @Z-Bolt S300 0.6 nozzle.json"
-		},
-		{
-			"name": "0.36mm Standard @Z-Bolt S400 0.6 nozzle",
-			"sub_path": "process/0.36mm Standard @Z-Bolt S400 0.6 nozzle.json"
-		},
-		{
-			"name": "0.36mm Standard @Z-Bolt S600 0.6 nozzle",
-			"sub_path": "process/0.36mm Standard @Z-Bolt S600 0.6 nozzle.json"
-		},
-		{
-			"name": "0.36mm Standard @Z-Bolt S800 0.6 nozzle",
-			"sub_path": "process/0.36mm Standard @Z-Bolt S800 0.6 nozzle.json"
 		},
 		{
 			"name": "0.40mm Standard @Z-Bolt 0.8 nozzle",
 			"sub_path": "process/0.40mm Standard @Z-Bolt 0.8 nozzle.json"
 		},
 		{
-			"name": "0.40mm Standard @Z-Bolt S300 0.8 nozzle",
-			"sub_path": "process/0.40mm Standard @Z-Bolt S300 0.8 nozzle.json"
-		},
-		{
-			"name": "0.40mm Standard @Z-Bolt S400 0.8 nozzle",
-			"sub_path": "process/0.40mm Standard @Z-Bolt S400 0.8 nozzle.json"
-		},
-		{
-			"name": "0.40mm Standard @Z-Bolt S600 0.8 nozzle",
-			"sub_path": "process/0.40mm Standard @Z-Bolt S600 0.8 nozzle.json"
-		},
-		{
-			"name": "0.40mm Standard @Z-Bolt S800 0.8 nozzle",
-			"sub_path": "process/0.40mm Standard @Z-Bolt S800 0.8 nozzle.json"
-		},
-		{
 			"name": "0.42mm Standard @Z-Bolt 0.6 nozzle",
 			"sub_path": "process/0.42mm Standard @Z-Bolt 0.6 nozzle.json"
 		},
 		{
-			"name": "0.42mm Standard @Z-Bolt S300 0.6 nozzle",
-			"sub_path": "process/0.42mm Standard @Z-Bolt S300 0.6 nozzle.json"
-		},
-		{
-			"name": "0.42mm Standard @Z-Bolt S400 0.6 nozzle",
-			"sub_path": "process/0.42mm Standard @Z-Bolt S400 0.6 nozzle.json"
-		},
-		{
-			"name": "0.42mm Standard @Z-Bolt S600 0.6 nozzle",
-			"sub_path": "process/0.42mm Standard @Z-Bolt S600 0.6 nozzle.json"
-		},
-		{
-			"name": "0.42mm Standard @Z-Bolt S800 0.6 nozzle",
-			"sub_path": "process/0.42mm Standard @Z-Bolt S800 0.6 nozzle.json"
-		},
-		{
 			"name": "0.48mm Standard @Z-Bolt 0.8 nozzle",
 			"sub_path": "process/0.48mm Standard @Z-Bolt 0.8 nozzle.json"
-		},
-		{
-			"name": "0.48mm Standard @Z-Bolt S300 0.8 nozzle",
-			"sub_path": "process/0.48mm Standard @Z-Bolt S300 0.8 nozzle.json"
-		},
-		{
-			"name": "0.48mm Standard @Z-Bolt S400 0.8 nozzle",
-			"sub_path": "process/0.48mm Standard @Z-Bolt S400 0.8 nozzle.json"
-		},
-		{
-			"name": "0.48mm Standard @Z-Bolt S600 0.8 nozzle",
-			"sub_path": "process/0.48mm Standard @Z-Bolt S600 0.8 nozzle.json"
-		},
-		{
-			"name": "0.48mm Standard @Z-Bolt S800 0.8 nozzle",
-			"sub_path": "process/0.48mm Standard @Z-Bolt S800 0.8 nozzle.json"
 		}
 	],
 	"filament_list": [
