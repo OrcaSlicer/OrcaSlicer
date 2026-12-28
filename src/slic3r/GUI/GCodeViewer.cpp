@@ -1700,7 +1700,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_viewer.set_dim_previous_layers(get_app_config()->get_bool("preview_dim_previous_layers"));
     m_viewer.set_dim_previous_layers_brightness(0.01f * std::stoi(get_app_config()->get("preview_dim_previous_layers_brightness")));
     m_viewer.set_translucent_filaments(get_app_config()->get_bool("preview_translucent_filaments"));
-    update_preview_colors();
+    update_ranges_colors();
 
     // avoid processing if called with the same gcode_result.
     // On a belt printer the toolpath geometry fed to libvgcode also depends on the
@@ -1950,7 +1950,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // send data to the viewer
     m_gcode_ids_sorted = std::is_sorted(data.vertices.begin(), data.vertices.end(),
         [](const libvgcode::PathVertex& a, const libvgcode::PathVertex& b) { return a.gcode_id < b.gcode_id; });
-    apply_extrusion_roles_colors(); // ORCA: line type colors of the preview color scheme
+    m_viewer.reset_default_extrusion_roles_colors();
     m_viewer.load(std::move(data));
 
     // Belt printers: libvgcode labels a layer with the height of its toolpaths, which
@@ -3468,7 +3468,7 @@ void GCodeViewer::update_layers_slider_mode()
     // TODO m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder);
 }
 
-void GCodeViewer::update_preview_colors()
+void GCodeViewer::update_ranges_colors()
 {
     // recolors the whole preview, so only on change
     if (m_preview_color_scheme == preview_color_scheme())
@@ -3477,20 +3477,7 @@ void GCodeViewer::update_preview_colors()
 
     // view types without a range ignore it
     for (std::size_t type = 0; type < libvgcode::VIEW_TYPES_COUNT; ++type)
-        m_viewer.set_color_range_palette(static_cast<libvgcode::EViewType>(type), preview_colors().ranges);
-    apply_extrusion_roles_colors();
-}
-
-void GCodeViewer::apply_extrusion_roles_colors()
-{
-    // ORCA: the colors of libvgcode, with the ones of the preview color scheme over them
-    m_viewer.reset_default_extrusion_roles_colors();
-    const PreviewColors& colors = preview_colors();
-    for (std::size_t i = 0; i < colors.roles.size(); ++i) {
-        const libvgcode::EGCodeExtrusionRole role = static_cast<libvgcode::EGCodeExtrusionRole>(i);
-        // set also when unchanged, as the reset alone does not recolor the toolpaths
-        m_viewer.set_extrusion_role_color(role, colors.roles[i].value_or(m_viewer.get_extrusion_role_color(role)));
-    }
+        m_viewer.set_color_range_palette(static_cast<libvgcode::EViewType>(type), preview_palette());
 }
 
 void GCodeViewer::set_interacting(bool interacting)

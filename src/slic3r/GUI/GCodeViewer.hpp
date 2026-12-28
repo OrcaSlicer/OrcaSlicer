@@ -475,7 +475,7 @@ private:
     bool m_contained_in_bed{ true };
 mutable bool m_no_render_path { false };
     bool m_is_dark = false;
-    // ORCA: color scheme of the palette in use, see update_preview_colors(). Empty until the first update, so the default scheme is applied too
+    // ORCA: color scheme of the palette in use, see update_ranges_colors(). Empty until the first update, so the default scheme is applied too
     std::optional<PreviewColorScheme> m_preview_color_scheme;
 
     bool  m_belt_view_enabled = false;
@@ -696,9 +696,8 @@ public:
     float get_dim_previous_layers_brightness() const { return m_viewer.get_dim_previous_layers_brightness(); }
     // ORCA: draw the toolpaths of translucent filament colors translucent
     void set_translucent_filaments(bool value) { m_viewer.set_translucent_filaments(value); }
-    // ORCA: gives the range views (speed, flow, layer time...) and the line types the colors of the preview color scheme, see GUI_Colors
-    void update_preview_colors();
-    void apply_extrusion_roles_colors();
+    // ORCA: gives the range views (speed, flow, layer time...) the palette of the preview color scheme
+    void update_ranges_colors();
 
     // whether the mouse is holding either slider's handle
     bool is_slider_dragging() const { return m_layers_slider->is_dragging() || m_moves_slider->is_dragging(); }

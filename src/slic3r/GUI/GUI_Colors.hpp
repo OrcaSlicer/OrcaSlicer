@@ -5,7 +5,6 @@
 #include "libslic3r/Color.hpp"
 #include "libvgcode/include/Types.hpp"
 #include <array>
-#include <optional>
 #include <string>
 
 enum RenderCol_ {
@@ -142,17 +141,9 @@ void            set_ui_color_set(const std::string& name);
 void            set_ui_dark_mode(bool is_dark);
 // ORCA: canvas colors of the light or dark mode, whichever mode is in use
 const UICanvasColors& ui_canvas_colors(bool is_dark);
-// ORCA: colors of a preview color scheme, defined in PREVIEW_COLORS of GUI_Colors.cpp
-struct PreviewColors
-{
-    libvgcode::Palette ranges; // color scales of the sliced preview (height, width, speed, temperature...)
-    // line types, by libvgcode::EGCodeExtrusionRole. Empty ones keep the colors of libvgcode
-    std::array<std::optional<libvgcode::Color>, libvgcode::GCODE_EXTRUSION_ROLES_COUNT> roles{};
-};
-
-// ORCA: the preview color scheme in use and its colors
-PreviewColorScheme   preview_color_scheme();
-const PreviewColors& preview_colors();
+// ORCA: the preview color scheme in use and its palette, for every color scale of the sliced preview
+PreviewColorScheme        preview_color_scheme();
+const libvgcode::Palette& preview_palette();
 // ORCA: makes the scheme stored as `name` by the preference the one in use
 void                      set_preview_color_scheme(const std::string& name);
 // ORCA: a color with another opacity, such as ui_colors().alert at 50%

@@ -216,20 +216,13 @@ void set_ui_color_set(const std::string& name)
     }
 }
 
-// ORCA: colors of every preview color scheme, in the order of PreviewColorScheme. The same in both modes.
-// To add a scheme: PreviewColorScheme, the "preview_color_scheme" choices in PreferenceOps.cpp, and here.
-// Each scheme gives its color scale, and can give line type colors with `roles`, such as
-//     scheme.roles[size_t(libvgcode::EGCodeExtrusionRole::ExternalPerimeter)] = libvgcode::Color{ 255, 125, 56 };
-// The stored names of the preference stay the same, so adding colors to a scheme keeps the configs working
-static std::array<PreviewColors, size_t(PreviewColorScheme::Count)> make_preview_colors()
-{
-    std::array<PreviewColors, size_t(PreviewColorScheme::Count)> schemes;
-
-    // DEFAULT: as libvgcode has them
-    schemes[size_t(PreviewColorScheme::Default)].ranges = libvgcode::DEFAULT_RANGES_COLORS;
-
+// ORCA: color scales of the sliced preview (height, width, speed, temperature...), in the order of PreviewColorScheme.
+// The same in both modes. To add a scheme: PreviewColorScheme, the "preview_color_scheme" choices in PreferenceOps.cpp, and here
+static const std::array<libvgcode::Palette, size_t(PreviewColorScheme::Count)> PREVIEW_PALETTES = {{
+    // DEFAULT: as libvgcode has it
+    libvgcode::DEFAULT_RANGES_COLORS,
     // SPECTRAL: blue to red through pale colors, with even steps and both ends equally dark
-    schemes[size_t(PreviewColorScheme::Spectral)].ranges = palette({
+    palette({
         "#264BA4", // bluish
         "#2775BE",
         "#419DD3",
@@ -241,10 +234,9 @@ static std::array<PreviewColors, size_t(PreviewColorScheme::Count)> make_preview
         "#ED8222",
         "#CD541D",
         "#A52B1E"  // reddish
-    });
-
+    }),
     // HEAT: from dark to light, so the brightness alone orders the values
-    schemes[size_t(PreviewColorScheme::Heat)].ranges = palette({
+    palette({
         "#4F3189", // purplish
         "#763393",
         "#A03391",
@@ -256,10 +248,9 @@ static std::array<PreviewColors, size_t(PreviewColorScheme::Count)> make_preview
         "#FFB452",
         "#FED167",
         "#FFEA6B"  // yellowish
-    });
-
+    }),
     // COLORBLIND: blue to red, apart for deuteranopia, protanopia and tritanopia
-    schemes[size_t(PreviewColorScheme::Colorblind)].ranges = palette({
+    palette({
         "#1A0684", // bluish
         "#4126CA",
         "#1281D5",
@@ -271,20 +262,16 @@ static std::array<PreviewColors, size_t(PreviewColorScheme::Count)> make_preview
         "#CC8600",
         "#DA4C5F",
         "#AA2E37"  // reddish
-    });
-
-    return schemes;
-}
-
-static const std::array<PreviewColors, size_t(PreviewColorScheme::Count)> PREVIEW_COLORS = make_preview_colors();
+    })
+}};
 
 // ORCA: the names the preference stores the schemes with, in the order of PreviewColorScheme
 static const std::array<const char*, size_t(PreviewColorScheme::Count)> PREVIEW_COLOR_SCHEME_NAMES = {{ "default", "spectral", "heat", "colorblind" }};
 
 static PreviewColorScheme s_preview_color_scheme = PreviewColorScheme::Default;
 
-PreviewColorScheme   preview_color_scheme() { return s_preview_color_scheme; }
-const PreviewColors& preview_colors()       { return PREVIEW_COLORS[size_t(s_preview_color_scheme)]; }
+PreviewColorScheme        preview_color_scheme() { return s_preview_color_scheme; }
+const libvgcode::Palette& preview_palette()      { return PREVIEW_PALETTES[size_t(s_preview_color_scheme)]; }
 
 void set_preview_color_scheme(const std::string& name)
 {

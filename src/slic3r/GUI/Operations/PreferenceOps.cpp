@@ -928,7 +928,7 @@ void apply_preference(const std::string& key)
         // ORCA: apply the color scheme immediately to the currently loaded preview
         set_preview_color_scheme(config.get(key));
         if (GLCanvas3D* canvas = preview_canvas()) {
-            canvas->get_gcode_viewer().update_preview_colors();
+            canvas->get_gcode_viewer().update_ranges_colors();
             redraw_preview(*canvas);
         }
     } else if (key == "preview_translucent_filaments") {
