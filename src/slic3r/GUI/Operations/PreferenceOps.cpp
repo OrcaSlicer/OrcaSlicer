@@ -508,6 +508,9 @@ std::vector<Preference> build_table()
     t.checkbox(SETTING_OPENGL_REALISTIC_GLOSS, L("Glossy toolpaths"),
                {L("Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
                   "Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view.")});
+    t.checkbox(SETTING_OPENGL_REALISTIC_TEXTURED_BED, L("Textured bed"),
+               {L("Draws the bed in realistic view as a build sheet with a fine grain, lit as the objects are.\n"
+                  "Off, the bed keeps the plain look of the normal view.")});
 
     //// GRAPHICS > Outline
     t.section(kGraphics, L("Outline"));
@@ -1010,7 +1013,8 @@ const std::vector<std::string>& canvas_preferences()
         SETTING_OPENGL_FXAA_ENABLED,       SETTING_OPENGL_FPS_CAP,           SETTING_OPENGL_SHOW_FPS_OVERLAY,
         SETTING_OPENGL_SHOW_RENDER_TIMINGS, SETTING_OPENGL_SCENE_CACHE,       SETTING_OPENGL_SKIP_IDENTICAL_FRAMES,
         SETTING_OPENGL_REALISTIC_SHADOWS,   SETTING_OPENGL_REALISTIC_GLOSS,   SETTING_OPENGL_OUTLINE_PERSISTENT,
-        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP};
+        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP,
+        SETTING_OPENGL_REALISTIC_TEXTURED_BED};
     return keys;
 }
 

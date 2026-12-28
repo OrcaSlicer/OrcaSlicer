@@ -991,16 +991,13 @@ private:
     struct UserPresetLoad
     {
         Preset      preset;
-        // Joins the collection. A file that threw partway still joins it, without
-        // the steps that did not run.
+        // Joins the collection. A file that threw partway does not.
         bool        install { false };
         // The whole of the load ran, so the preset is ready to be aliased.
         bool        complete { false };
         // A filament preset that named no compatible printer and was given one from
         // its name, which commit writes back to its file.
         bool        save_compatible_printers { false };
-        // Unreadable, so commit removes it and its .info file.
-        bool        discard_file { false };
         // The .info file read beside the preset, which commit logs.
         std::string info_file;
         // Both files as they were before the preset was read from them. Resolve runs

@@ -1,4 +1,5 @@
 #include "MultiNozzleUtils.hpp"
+#include "FilamentGroupUtils.hpp"
 #include "LocalesUtils.hpp"
 #include "PrintConfig.hpp"
 #include "Config.hpp"
@@ -39,27 +40,50 @@ std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<st
     return keys;
 }
 
-std::vector<int> rack_hotend_capacities(const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list)
+std::vector<int> nozzle_addr_ids(const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list)
 {
     // build_nozzle_list() keeps the topology's order and ends each tool at its last installed nozzle, so the n-th entry
     // of a tool in the list is the n-th nozzle of that tool in the topology.
-    std::vector<int> capacities(nozzle_list.size(), 0);
+    std::vector<int>   addr_ids(nozzle_list.size(), -1);
     std::map<int, int> entries_of_tool;
     for (size_t i = 0; i < nozzle_list.size(); ++i) {
-        const NozzleInfo &nozzle = nozzle_list[i];
-        const int         nth    = entries_of_tool[nozzle.extruder_id]++;
-        if (!nozzle.installed)
-            continue;
-        int addr_id = nth;
-        int seen    = 0;
+        const int nth  = entries_of_tool[nozzle_list[i].extruder_id]++;
+        int       seen = 0;
         for (const MachineTopology::Nozzle &position : topology.nozzles)
-            if (position.tool == nozzle.extruder_id && seen++ == nth) {
-                addr_id = position.addr_id;
+            if (position.tool == nozzle_list[i].extruder_id && seen++ == nth) {
+                addr_ids[i] = position.addr_id;
                 break;
             }
-        capacities[i] = std::max(1, topology.lanes_feeding(nozzle.extruder_id, addr_id));
     }
+    return addr_ids;
+}
+
+std::vector<int> rack_hotend_capacities(const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list)
+{
+    const std::vector<int> addr_ids = nozzle_addr_ids(topology, nozzle_list);
+    std::vector<int>       capacities(nozzle_list.size(), 0);
+    for (size_t i = 0; i < nozzle_list.size(); ++i)
+        if (nozzle_list[i].installed)
+            capacities[i] = std::max(1, topology.lanes_feeding(nozzle_list[i].extruder_id, addr_ids[i] >= 0 ? addr_ids[i] : int(i)));
     return capacities;
+}
+
+std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> rack_loaded_filaments_by_group(
+    const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list,
+    const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded_by_addr)
+{
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> loaded;
+    if (topology.tools.size() != 1)
+        return loaded;
+    const std::vector<int> addr_ids = nozzle_addr_ids(topology, nozzle_list);
+    for (FilamentGroupUtils::NozzleLoadedFilamentInfo info : loaded_by_addr) {
+        const auto hotend = std::find(addr_ids.begin(), addr_ids.end(), info.nozzle_id);
+        if (info.nozzle_id < 0 || hotend == addr_ids.end())
+            continue;
+        info.nozzle_id = nozzle_list[size_t(hotend - addr_ids.begin())].group_id;
+        loaded.emplace_back(std::move(info));
+    }
+    return loaded;
 }
 
 std::vector<int> add_virtual_rack_hotends(const MachineTopology           &topology,

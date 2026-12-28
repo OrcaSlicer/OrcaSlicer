@@ -57,6 +57,7 @@ on:
      - 'scripts/test_prune_cached_presets.ps1'
      - 'scripts/flatpak/**'
      - 'scripts/msix/**'
+     - 'scripts/run_unit_tests.sh'
      - 'tests/**'
     # labeled, so adding a label starts the build it asks for.
     types: [opened, reopened, synchronize, labeled]

@@ -1557,9 +1557,7 @@ public:
         std::string buffer;
         // Only wait before cooling: G1 is non-blocking, so M104 cool-down must not start mid-travel.
         // Heating can start early and does not need M400.
-        // Orca: Bambu Studio's multi-nozzle tower (handle_hotend_as_extruder) only; the other printers keep
-        // waiting before heating as well, and get no W/C marks.
-        if (wait_for_moves && (!is_heating || !m_handle_hotend_as_extruder))
+        if (wait_for_moves && !is_heating)
             buffer += "M400\n";
         buffer += "M104";
         if (!m_handle_hotend_as_extruder) {
@@ -2440,22 +2438,13 @@ Vec2f WipeTower::get_next_pos(const WipeTower::box_coordinates &cleaning_box, fl
 {
     const float &xl = cleaning_box.ld.x();
     const float &xr = cleaning_box.rd.x();
-    float y_offset;
-    if (m_handle_hotend_as_extruder) {
-        const float dy = wipe_line_spacing(solid_toolchange);
-        const float box_depth = cleaning_box.lu.y() - cleaning_box.ld.y();
-        y_offset = std::max(0.f, box_depth - dy);
-        if (!solid_toolchange && xr > xl) {
-            const int line_count = std::max(1, int(std::ceil(wipe_length / (xr - xl))));
-            // N rows contain N - 1 vertical steps. Starting one extra step up leaves a hole at the
-            // band's bottom while cur_depth still advances as if that hole had been filled.
-            y_offset = std::min(float(line_count - 1) * dy, y_offset);
-        }
-    } else {
-        // Printers without a hotend rack keep the original start row, so their towers slice as before.
-        const int   line_count = int(wipe_length / (xr - xl));
-        const float dy         = m_layer_info->extra_spacing * get_block_gap_width(m_current_tool, false);
-        y_offset               = float(line_count) * dy;
+    const float dy = wipe_line_spacing(solid_toolchange);
+    const float box_depth = cleaning_box.lu.y() - cleaning_box.ld.y();
+    float y_offset = std::max(0.f, box_depth - dy);
+    if (!solid_toolchange && xr > xl) {
+        const int line_count = std::max(1, int(std::ceil(wipe_length / (xr - xl))));
+        // N rows of purge span N - 1 line spacings.
+        y_offset = std::min(float(line_count - 1) * dy, y_offset);
     }
     const Vec2f pos_offset = Vec2f(0.f, m_depth_traversed);
 
