@@ -5,10 +5,18 @@
 #include <catch2/catch_tostring.hpp>
 #include <boost/filesystem/operations.hpp>
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/calib.hpp"
+#include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode.hpp"
+#include "libslic3r/GCode/RetractWhenCrossingPerimeters.hpp"
+#include "libslic3r/Layer.hpp"
+#include "libslic3r/Line.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/Polyline.hpp"
+#include "libslic3r/PortableRandom.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
@@ -43,6 +51,7 @@
 #include <map>
 #include <math.h>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -1648,6 +1657,104 @@ static TriangleMesh plate_with_corner_in_air()
     mesh.merge(side);
     mesh.merge(plate);
     return mesh;
+}
+
+TEST_CASE("A travel runs inside the support islands of its layer as their whole outlines tell", "[GCode][SupportMaterial]")
+{
+    using namespace Slic3r::Test;
+    Model model;
+    Print print;
+    init_print({make_cube(1., 1., 1.)}, print, model, DynamicPrintConfig::full_print_config(), nullptr, false);
+    PrintObject &object = *print.get_object(0);
+
+    const auto square = [](double x, double y, double size) {
+        return Polygon{ Point::new_scale(x, y), Point::new_scale(x + size, y), Point::new_scale(x + size, y + size),
+            Point::new_scale(x, y + size) };
+    };
+    // A plate of 40 mm with a grid of round holes 3 mm wide, 5 mm apart, and one hole of 9 mm with an island in it.
+    ExPolygon plate(square(-20., -20., 40.));
+    for (int i = 0; i < 7; ++ i)
+        for (int j = 0; j < 7; ++ j)
+            if (i < 5 || j < 5) {
+                Polygon hole = make_circle_num_segments(scale_(1.5), 40);
+                hole.translate(Point::new_scale(-15. + 5. * i, -15. + 5. * j));
+                hole.reverse();
+                plate.holes.emplace_back(std::move(hole));
+            }
+    plate.holes.emplace_back(square(8., 8., 9.));
+    plate.holes.back().reverse();
+    const ExPolygon inner(square(10., 10., 5.)), beside(square(25., -5., 10.)), area(square(-40., -5., 10.));
+
+    SupportLayer &first  = *object.add_support_layer(0, 0, .2, .2);
+    SupportLayer &second = *object.add_support_layer(1, 1, .2, .4);
+    SupportLayer &tree   = *object.add_support_layer(2, 2, .2, .6);
+    first.support_islands  = { plate, inner, beside };
+    second.support_islands = { beside };
+    tree.support_islands   = { inner };
+    // The base areas count in a tree support only.
+    first.base_areas = second.base_areas = tree.base_areas = { area };
+    first.support_type = second.support_type = stInnerNormal;
+    tree.support_type  = stInnerTree;
+
+    const auto line = [](double x1, double y1, double x2, double y2) {
+        return Polyline(Point::new_scale(x1, y1), Point::new_scale(x2, y2));
+    };
+    RetractWhenCrossingPerimeters retract;
+
+    SECTION("Travels in, across and out of the islands, layer after layer")
+    {
+        const Polyline between_holes = line(-12.5, -19., -12.5, 19.), across_hole = line(-15., -12.5, -15., -7.5),
+                       in_hole = line(-15.5, -10., -14.5, -10.), in_inner = line(11., 11., 14., 14.),
+                       off_inner = line(12., 12., 19., 12.), to_beside = line(19., 0., 26., 0.),
+                       in_beside = line(26., -4., 34., 4.), in_area = line(-39., -4., -31., 4.);
+        for (int round = 0; round < 2; ++ round) {
+            CAPTURE(round);
+            CHECK(retract.travel_inside_support_islands(first, between_holes));
+            CHECK_FALSE(retract.travel_inside_support_islands(first, across_hole));
+            CHECK_FALSE(retract.travel_inside_support_islands(first, in_hole));
+            CHECK(retract.travel_inside_support_islands(first, in_inner));
+            CHECK_FALSE(retract.travel_inside_support_islands(first, off_inner));
+            CHECK_FALSE(retract.travel_inside_support_islands(first, to_beside));
+            CHECK(retract.travel_inside_support_islands(first, in_beside));
+            CHECK_FALSE(retract.travel_inside_support_islands(first, in_area));
+            CHECK_FALSE(retract.travel_inside_support_islands(second, between_holes));
+            CHECK(retract.travel_inside_support_islands(second, in_beside));
+            CHECK_FALSE(retract.travel_inside_support_islands(second, in_area));
+            CHECK(retract.travel_inside_support_islands(tree, in_inner));
+            CHECK_FALSE(retract.travel_inside_support_islands(tree, in_beside));
+            CHECK(retract.travel_inside_support_islands(tree, in_area));
+        }
+    }
+
+    SECTION("Along every edge and anywhere")
+    {
+        size_t     inside = 0, outside = 0, wrong = 0;
+        const auto compare = [&](const Polyline &travel) {
+            const bool whole = std::any_of(first.support_islands.begin(), first.support_islands.end(),
+                [&travel](const ExPolygon &island) { return diff_pl(travel, island).empty(); });
+            ++ (whole ? inside : outside);
+            if (retract.travel_inside_support_islands(first, travel) != whole)
+                ++ wrong;
+        };
+        for (const Polygon &outline : to_polygons(first.support_islands))
+            for (const Line &edge : outline.lines()) {
+                compare(Polyline(edge.a, edge.b));
+                compare(Polyline(edge.b, edge.a));
+            }
+        std::mt19937 random(20261228);
+        for (int i = 0; i < 4000; ++ i) {
+            const double reach = i % 3 == 0 ? 12. : i % 3 == 1 ? 3. : 0.5;
+            const double x     = portable::random_between(random, -22., 37.);
+            const double y     = portable::random_between(random, -22., 22.);
+            const double dx    = portable::random_between(random, -reach, reach);
+            const double dy    = portable::random_between(random, -reach, reach);
+            compare(line(x, y, x + dx, y + dy));
+        }
+        CAPTURE(inside, outside);
+        CHECK(wrong == 0);
+        CHECK(inside > 1000);
+        CHECK(outside > 1000);
+    }
 }
 
 TEST_CASE("A fully overhanging wall that is not straight prints at overhang_totally_speed", "[GCode]")

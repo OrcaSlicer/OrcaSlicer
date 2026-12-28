@@ -2,6 +2,7 @@
 #include "../Layer.hpp"
 #include "../Polyline.hpp"
 #include "libslic3r/Surface.hpp"
+#include <algorithm>
 #include <vector>
 #include "libslic3r/AABBTreeIndirect.hpp"
 #include <cstddef>
@@ -60,6 +61,44 @@ bool RetractWhenCrossingPerimeters::travel_inside_internal_regions(const Layer &
             return true;
         });
     return result != -1;
+}
+
+bool RetractWhenCrossingPerimeters::travel_inside_support_islands(const SupportLayer &layer, const Polyline &travel)
+{
+    if (m_support_layer != &layer) {
+        m_support_layer = &layer;
+        m_support_islands.clear();
+        const auto collect = [this](const ExPolygons &islands) {
+            for (const ExPolygon &island : islands) {
+                SupportIsland &added = m_support_islands.emplace_back();
+                added.expolygon = &island;
+                added.box       = get_extents(island).inflated(SCALED_EPSILON);
+                added.holes.reserve(island.holes.size());
+                for (const Polygon &hole : island.holes)
+                    added.holes.emplace_back(get_extents(hole));
+            }
+        };
+        collect(layer.support_islands);
+        if (layer.support_type == stInnerTree)
+            collect(layer.base_areas);
+    }
+
+    const BoundingBox box    = get_extents(travel);
+    const BoundingBox around = box.inflated(SCALED_EPSILON);
+    return std::any_of(m_support_islands.begin(), m_support_islands.end(), [&](const SupportIsland &island) {
+        // A travel that leaves the box of the contour leaves the island.
+        if (! island.box.contains(box))
+            return false;
+        // The outlines cut at the box of the travel, as ExPolygon::contains() cuts them: nothing would be left of a
+        // hole away from it.
+        Polygons near_travel {
+            ClipperUtils::clip_clipper_polygon_with_subject_bbox(island.expolygon->contour, around) };
+        for (size_t i = 0; i < island.holes.size(); ++ i)
+            if (island.holes[i].overlap(around))
+                near_travel.emplace_back(
+                    ClipperUtils::clip_clipper_polygon_with_subject_bbox(island.expolygon->holes[i], around));
+        return diff_pl(travel, near_travel).empty();
+    });
 }
 
 } // namespace Slic3r
