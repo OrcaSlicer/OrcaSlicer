@@ -796,7 +796,7 @@ std::string feature(ExtrusionRole role) { return "; FEATURE: " + ExtrusionEntity
 std::string inner_wall_end() { return feature(erPerimeter) + "G1 X12 Y12 E0.1\nG1 X30 Y12 E1\n"; }
 
 // Streams G-code through the processor as an export does and returns its moves.
-std::vector<GCodeProcessorResult::MoveVertex> process_stream(const std::string &gcode)
+GCodeProcessorResult::Moves process_stream(const std::string &gcode)
 {
     FullPrintConfig config;
     config.gcode_flavor.value = gcfMarlinFirmware;
@@ -812,15 +812,15 @@ std::vector<GCodeProcessorResult::MoveVertex> process_stream(const std::string &
     return std::move(processor.result().moves);
 }
 
-std::vector<GCodeProcessorResult::MoveVertex> seams_of(const std::vector<GCodeProcessorResult::MoveVertex> &moves)
+GCodeProcessorResult::Moves seams_of(const GCodeProcessorResult::Moves &moves)
 {
-    std::vector<GCodeProcessorResult::MoveVertex> seams;
+    GCodeProcessorResult::Moves seams;
     std::copy_if(moves.begin(), moves.end(), std::back_inserter(seams),
                  [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Seam; });
     return seams;
 }
 
-void check_same_seams(const std::vector<GCodeProcessorResult::MoveVertex> &actual, const std::vector<GCodeProcessorResult::MoveVertex> &expected,
+void check_same_seams(const GCodeProcessorResult::Moves &actual, const GCodeProcessorResult::Moves &expected,
                       float tolerance)
 {
     REQUIRE_FALSE(expected.empty());
@@ -966,13 +966,13 @@ TEST_CASE("A reset processor does not keep the previous G-code's pressure advanc
     const auto is_extrusion = [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; };
     const std::string square = "M83\nG90\nG1 X10 Y10 Z0.2 F12000\nG1 X50 Y10 E2 F3000\nG1 X50 Y50 E2\nG1 X10 Y50 E2\nG1 X10 Y10 E2\n";
 
-    const std::vector<GCodeProcessorResult::MoveVertex> with_pa = process("M900 K0.05\n" + square);
+    const GCodeProcessorResult::Moves with_pa = process("M900 K0.05\n" + square);
     REQUIRE(std::any_of(with_pa.begin(), with_pa.end(), is_extrusion));
     for (const GCodeProcessorResult::MoveVertex &move : with_pa)
         if (is_extrusion(move))
             CHECK_THAT(move.pressure_advance, Catch::Matchers::WithinAbs(0.05, 1e-6));
 
-    const std::vector<GCodeProcessorResult::MoveVertex> without_pa = process(square);
+    const GCodeProcessorResult::Moves without_pa = process(square);
     REQUIRE(std::any_of(without_pa.begin(), without_pa.end(), is_extrusion));
     for (const GCodeProcessorResult::MoveVertex &move : without_pa)
         CHECK(move.pressure_advance == 0.0f);
@@ -1231,7 +1231,7 @@ TEST_CASE("A cube on the 64th nozzle of a 64-nozzle printer slices, and fails th
 namespace {
 
 // Streams G-code through the processor for a Klipper printer and returns its moves.
-std::vector<GCodeProcessorResult::MoveVertex> process_klipper_stream(const std::string &gcode)
+GCodeProcessorResult::Moves process_klipper_stream(const std::string &gcode)
 {
     FullPrintConfig config;
     config.gcode_flavor.value = gcfKlipper;
@@ -1245,9 +1245,9 @@ std::vector<GCodeProcessorResult::MoveVertex> process_klipper_stream(const std::
     return std::move(processor.result().moves);
 }
 
-std::vector<GCodeProcessorResult::MoveVertex> extrusions_of(const std::vector<GCodeProcessorResult::MoveVertex> &moves)
+GCodeProcessorResult::Moves extrusions_of(const GCodeProcessorResult::Moves &moves)
 {
-    std::vector<GCodeProcessorResult::MoveVertex> extrusions;
+    GCodeProcessorResult::Moves extrusions;
     std::copy_if(moves.begin(), moves.end(), std::back_inserter(extrusions),
                  [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; });
     return extrusions;

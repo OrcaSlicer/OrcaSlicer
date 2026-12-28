@@ -18,6 +18,8 @@
 #include "libslic3r/GCode/ExclusionVolumePathCheck.hpp"
 #include "libslic3r/GCode/MachineFrameTransform.hpp"
 #include "libslic3r/GCode/OverhangMetadata.hpp"
+#include <boost/container/deque.hpp>
+#include <boost/container/options.hpp>
 
 #include <cstddef>
 #include <cassert>
@@ -287,6 +289,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             float actual_volumetric_rate() const { return actual_feedrate * mm3_per_mm; }
         };
 
+        // Orca: kept in blocks, as a large print has tens of millions of moves. A vector would copy all of them each time
+        // it grows, and hold both copies while it does. std::deque has no block size to set, and MSVC's holds one move per block.
+        using Moves = boost::container::deque<MoveVertex, void, boost::container::deque_options_t<boost::container::block_size<4096>>>;
+
         struct SliceWarning {
             int         level;                  // 0: normal tips, 1: warning; 2: error
             std::string msg;                    // enum string
@@ -348,7 +354,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         std::string filename;
         unsigned int id;
-        std::vector<MoveVertex> moves;
+        Moves moves;
         // Equal cells of an overhang profile, up to and not including cell `end_cell`. A profile is kept as its runs so
         // that it costs its changes, not its declared length; neighbouring runs differ.
         struct OverhangRun
@@ -1154,7 +1160,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             void build_extruder_free_blocks(const std::vector<ExtruderPreHeating::FilamentUsageBlock>& filament_usage_blocks, const std::vector<ExtruderPreHeating::ExtruderUsageBlcok>& extruder_usage_blocks);
 
             PreCoolingInjector(
-                const std::vector<GCodeProcessorResult::MoveVertex>& moves_,
+                const GCodeProcessorResult::Moves& moves_,
                 const std::vector<std::string>& filament_types_,
                 const MultiNozzleUtils::LayeredNozzleGroupResult& nozzle_group_result_,
                 const std::vector<int>& filament_nozzle_temps_,
@@ -1202,7 +1208,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         private:
             std::vector<ExtruderFreeBlock> m_extruder_free_blocks;
-            const std::vector<GCodeProcessorResult::MoveVertex>& moves;
+            const GCodeProcessorResult::Moves& moves;
             const std::vector<std::string>& filament_types;
             const MultiNozzleUtils::LayeredNozzleGroupResult& nozzle_group_result;
             const std::vector<int>& filament_nozzle_temps;
