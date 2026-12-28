@@ -2479,9 +2479,14 @@ ImU32 ImGuiWrapper::to_ImU32(const ColorRGBA& color)
     return ImGui::GetColorU32({ color.r(), color.g(), color.b(), color.a() });
 }
 
+ImU32 ImGuiWrapper::to_ImU32(const ImVec4& color)
+{
+    return ImGui::GetColorU32(color);
+}
+
 ImU32 ImGuiWrapper::to_ImU32(const ImVec4& color, const float alpha)
 {
-    return ImGui::GetColorU32(ImVec4(color.x, color.y, color.z, (alpha <= 1.f && alpha >= 0.f) ? alpha : color.w));
+    return ImGui::GetColorU32(with_alpha(color, alpha));
 }
 
 ImVec4 ImGuiWrapper::with_alpha(const ImVec4& color, const float alpha)

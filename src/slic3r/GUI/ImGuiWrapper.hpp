@@ -460,7 +460,8 @@ public:
     void disable_background_fadeout_animation();
 
     static ImU32 to_ImU32(const ColorRGBA& color);
-    static ImU32 to_ImU32(const ImVec4& color, const float alpha = 1.0f);
+    static ImU32 to_ImU32(const ImVec4& color); // ORCA: keeps the opacity of the color
+    static ImU32 to_ImU32(const ImVec4& color, const float alpha); // ORCA: with the given opacity in place of the color's own, 0 included
     // ORCA: the color with its opacity set to `alpha`, which can also be 0 (fading out)
     static ImVec4 with_alpha(const ImVec4& color, const float alpha);
     static ImVec4 to_ImVec4(const ColorRGBA& color);
