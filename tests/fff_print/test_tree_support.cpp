@@ -6563,7 +6563,7 @@ TEST_CASE("Organic support loaded with its object warns of what stands on nothin
     CHECK(suggested == (std::string_view(base) != "rectilinear-grid"));
     // Loaded with the object from a cache, the support keeps no warning.
     PrintObject &object = *print.get_object(0);
-    object.update_step_warning(posSupportMaterial, PrintStateBase::WarningLevel::NON_CRITICAL, "",
+    object.compose_step_warning(posSupportMaterial, PrintStateBase::WarningLevel::NON_CRITICAL, [] { return ""; },
         PrintStateBase::SlicingOrganicSupportWarning);
     REQUIRE(organic_support_warning_statuses(print).empty());
     organic_update_loaded_support_warning(object);
@@ -7359,8 +7359,8 @@ TEST_CASE("Organic diagnostic refresh preserves completed geometry and unrelated
     print.process();
     PrintObject &object = *print.get_object(0);
     const auto timestamp = object.step_state_with_timestamp(posSupportMaterial).timestamp;
-    object.update_step_warning(posSupportMaterial, PrintStateBase::WarningLevel::NON_CRITICAL,
-        "Another diagnostic", PrintStateBase::SlicingNeedSupportOn);
+    object.compose_step_warning(posSupportMaterial, PrintStateBase::WarningLevel::NON_CRITICAL,
+        [] { return "Another diagnostic"; }, PrintStateBase::SlicingNeedSupportOn);
     std::vector<PrintBase::SlicingStatus> notifications;
     print.set_status_callback([&notifications](const auto &status) { notifications.push_back(status); });
     organic_update_support_warning(object, {1.2});
@@ -7393,8 +7393,8 @@ TEST_CASE("Organic warnings remain available across cached slices of different p
     first.process();
     PrintObject &object = *first.get_object(0);
     organic_update_support_warning(object, {1.04});
-    object.update_step_warning(posSupportMaterial, PrintStateBase::WarningLevel::NON_CRITICAL,
-        "Unrelated warning", PrintStateBase::SlicingNeedSupportOn);
+    object.compose_step_warning(posSupportMaterial, PrintStateBase::WarningLevel::NON_CRITICAL,
+        [] { return "Unrelated warning"; }, PrintStateBase::SlicingNeedSupportOn);
     const auto timestamp = object.step_state_with_timestamp(posSupportMaterial).timestamp;
     std::vector<PrintBase::SlicingStatus> events;
     first.set_status_callback([&events](const auto &status) { events.push_back(status); });
@@ -13814,6 +13814,50 @@ TEST_CASE("Organic supports stand under the first line of a sharp edge", "[TreeS
     const double longest_bare = unscaled<double>(std::max(longest, box.max.y() - end));
     CAPTURE(longest_bare);
     CHECK(longest_bare < (interface_layers > 0 ? 1. : 2.));
+}
+
+TEST_CASE("Islands the walls leave out count as printed only in a region without walls",
+          "[TreeSupport][Organic][Regression]")
+{
+    // Classic walls print nothing of what is 0.25 mm wide: an L with arms 6 mm long and two strips between them. A
+    // modifier without walls holds one strip and half of the other, and the infill prints what it can of these. It
+    // lies between the arms of the L and holds no part of it.
+    struct Part { double x, y, size_x, size_y; };
+    TriangleMesh mesh = make_cube(4., 4., .4);
+    mesh.translate(10.f, 0.f, 0.f);
+    for (const Part &part : {Part{0., 0., 6., .25}, Part{0., 0., .25, 6.}, Part{2., 2., .25, 2.},
+                             Part{3., 4., 4., .25}}) {
+        TriangleMesh cube = make_cube(part.size_x, part.size_y, .4);
+        cube.translate(float(part.x), float(part.y), 0.f);
+        mesh.merge(cube);
+    }
+    TriangleMesh modifier = make_cube(4., 4., 2.);
+    modifier.translate(1.f, 1.f, -.5f);
+    DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
+    settings.set_deserialize_strict({{"layer_height", .2}, {"initial_layer_print_height", .2}, {"wall_loops", 2},
+        {"outer_wall_line_width", .42}, {"wall_generator", "classic"}, {"detect_thin_wall", 0}, {"enable_support", 0}});
+    DynamicPrintConfig no_walls;
+    no_walls.set_deserialize_strict({{"wall_loops", 0}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{std::move(mesh)}, print, model, settings, nullptr, false);
+    model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+        ->config.apply(no_walls);
+    print.apply(model, settings);
+    print.process();
+    Layer &layer = *print.get_object(0)->get_layer(1);
+    // The L, the strips and a block wide enough for walls.
+    REQUIRE(layer.lslices.size() == 4);
+    const TreeSupport3D::NarrowIslands narrow = TreeSupport3D::narrow_islands(layer);
+    REQUIRE(narrow.left_out.size() == 1);
+    CHECK_THAT(unscaled<double>(get_extents(narrow.left_out.front()).size().x()), Catch::Matchers::WithinAbs(6., .01));
+    CHECK(narrow.printed.size() == 2);
+    // Nothing prints in an island no region has a slice of.
+    for (LayerRegion *region : layer.regions()) {
+        region->slices.clear();
+        region->perimeters.clear();
+    }
+    CHECK(TreeSupport3D::narrow_islands(layer, scaled<float>(.42)).left_out.size() == 3);
 }
 
 TEST_CASE("Organic tips of a wide overhang stand along the lines of the base pattern only", "[TreeSupport][Organic][Regression]")

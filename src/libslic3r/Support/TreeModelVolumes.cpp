@@ -20,6 +20,7 @@
 #include "../Point.hpp"
 #include "../Polyline.hpp"
 #include "../Print.hpp"
+#include "../Surface.hpp"
 #include "../Utils.hpp"
 #include "../format.hpp"
 #include "libslic3r/libslic3r.h"
@@ -55,13 +56,19 @@ using namespace std::literals;
 
 NarrowIslands narrow_islands(const Layer &layer, float width)
 {
-    bool walls = true;
+    bool walls = false;
+    // What the regions without walls hold of the layer.
+    std::vector<const ExPolygon*> without_walls;
     for (const LayerRegion *region : layer.regions()) {
         // A layer holds every region of the object, whether it has any of it or not.
         if (region->slices.empty())
             continue;
         width = std::max(width, float(region->flow(frExternalPerimeter).scaled_width()));
-        walls &= region->region().config().wall_loops.value > 0;
+        if (region->region().config().wall_loops.value > 0)
+            walls = true;
+        else
+            for (const Surface &surface : region->slices.surfaces)
+                without_walls.push_back(&surface.expolygon);
     }
     NarrowIslands out;
     Polylines     paths;
@@ -77,10 +84,16 @@ NarrowIslands narrow_islands(const Layer &layer, float width)
                 region->perimeters.collect_polylines(paths);
                 region->thin_fills.collect_polylines(paths);
             }
-        const auto passes = [&island, box = get_extents(island)](const Polyline &path) {
+        const BoundingBox box = get_extents(island);
+        const auto holds = [&island, &box](const ExPolygon *slice) {
+            return get_extents(*slice).overlap(box) && ! intersection_ex(*slice, island).empty();
+        };
+        const auto passes = [&island, &box](const Polyline &path) {
             return path.bounding_box().overlap(box) && ! intersection_pl(path, island).empty();
         };
-        const bool printed = ! walls || std::any_of(paths.begin(), paths.end(), passes);
+        const bool printed = (! walls && ! without_walls.empty()) ||
+            std::any_of(without_walls.begin(), without_walls.end(), holds) ||
+            std::any_of(paths.begin(), paths.end(), passes);
         (printed ? out.printed : out.left_out).push_back(island);
     }
     return out;

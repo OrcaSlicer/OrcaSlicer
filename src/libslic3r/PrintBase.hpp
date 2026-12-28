@@ -713,11 +713,6 @@ public:
         if (updated)
             this->status_update_warnings(m_print, int(step), level, message, message_id);
     }
-    void update_step_warning(PrintObjectStepEnum step, PrintStateBase::WarningLevel level, const std::string &message,
-        PrintStateBase::SlicingNotificationType message_id)
-    {
-        this->compose_step_warning(step, level, [&message] { return message; }, message_id);
-    }
 
 protected:
 	PrintObjectBaseWithState(PrintType *print, ModelObject *model_object) : PrintObjectBase(model_object), m_print(print) {}

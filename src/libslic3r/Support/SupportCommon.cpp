@@ -198,13 +198,13 @@ void trim_support_layers_by_exclusion_volumes(
 //#define SUPPORT_SURFACES_OFFSET_PARAMETERS jtMiter, 1.5
 #define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 
-// Convert some of the intermediate layers into top/bottom interface layers as well as base interface layers.
 static void remove_empty_layers(SupportGeneratorLayersPtr &layers)
 {
     layers.erase(std::remove_if(layers.begin(), layers.end(),
         [](const SupportGeneratorLayer *ptr) { return ptr == nullptr || ptr->polygons.empty(); }), layers.end());
 }
 
+// Convert some of the intermediate layers into top/bottom interface layers as well as base interface layers.
 std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interface_layers(
     const PrintObjectConfig           &config,
     const SupportParameters           &support_params,

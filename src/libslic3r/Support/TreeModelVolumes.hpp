@@ -41,7 +41,8 @@ namespace TreeSupport3D
 
 // The islands of a layer narrower than a wall all over, or than width where that is more: those the walls of the layer
 // print something in, and those they leave out. Classic walls leave out the first slice or two of a sharp edge, thin
-// walls and Arachne print them. Without walls the infill prints what it can of an island, which counts as printed.
+// walls and Arachne print them. An island any part of which lies in a region without walls counts as printed: the
+// infill prints what it can of it.
 struct NarrowIslands
 {
     ExPolygons printed;
