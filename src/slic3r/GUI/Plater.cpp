@@ -322,6 +322,7 @@
 #include "libslic3r/Utils.hpp"
 #include <stdexcept>
 #include "FilamentMapDialog.hpp"
+#include "FilamentMapPanel.hpp"
 #include "CloneDialog.hpp"
 #include "PurgeModeDialog.hpp"
 #include "Operations/ObjectOps.hpp"
@@ -7622,6 +7623,8 @@ struct Plater::priv
     }
     // The message of the latest validation of the current plate, "" when it passed.
     std::string last_validation_error;
+    // The last update_background_process() refused only the plate's custom rack map, which the filament map dialog can fix.
+    bool        rack_map_refused = false;
     // The background process reported completion: closes the open run and any export in flight.
     void note_process_completed(bool cancelled, bool success, const std::string& error);
     // Missing-plugin set signatures (sorted full refs joined by '\n'), one per notification. They
@@ -11988,9 +11991,9 @@ std::vector<std::vector<DynamicPrintConfig>> Plater::priv::get_extruder_filament
     return filament_infos;
 }
 
-// What the selected printer reports ready at each hotend of its rack, for the Auto For Match grouping: one entry per
-// slot that can feed the hotend, with the hotend's address as nozzle_id. Empty when no printer is selected or it has
-// no direct-connected rack.
+// What the selected printer reports ready at each hotend of its rack, for the Auto For Match grouping and the hotends'
+// capacities on the filament map dialog's Custom page: one entry per slot that can feed the hotend, with the hotend's
+// address as nozzle_id. Empty when no printer is selected or it has no direct-connected rack.
 std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> Plater::priv::get_nozzle_loaded_filament_info()
 {
     std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> filament_infos;
@@ -12245,6 +12248,16 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
     for (ModelObject *model_object : this->model.objects)
         model_object->sync_painted_modifiers();
 
+    // The rack or the printer can have changed since the plate got its custom map, also after the filament map dialog. Only
+    // where slicing or an export starts: while a project loads, the printer selected can still be another one.
+    rack_map_refused = false;
+    if (PartPlate *plate = background_process.get_current_plate();
+        force_validation && printer_technology == ptFFF && plate != nullptr && fit_custom_rack_map(*plate)) {
+        q->set_plater_dirty(true);
+        notification_manager->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+            _u8L("The custom filament grouping was changed because a filament can no longer print from its hotend. Check the grouping before you print."));
+    }
+
     Print::ApplyStatus invalidated;
     const auto& preset_bundle = wxGetApp().preset_bundle;
     // What the printer reports loaded at each rack hotend feeds Auto For Match on a hotend rack and nothing else, so any
@@ -12329,6 +12342,11 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
 
         if (err.string.empty())
             err.string = imex_placement_error(partplate_list.get_curr_plate());
+        // A finished slice is exported as it is. The print knows after its apply() whether it is, the plate's flag can be old.
+        if (err.string.empty() && force_validation && printer_technology == ptFFF && !background_process.finished()) {
+            err.string       = into_u8(custom_rack_map_error(*partplate_list.get_curr_plate()));
+            rack_map_refused = !err.string.empty();
+        }
         last_validation_error = err.string;
 
         if (err.string.empty()) {
@@ -12348,7 +12366,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
             }
         }
         else {
-            this->partplate_list.get_curr_plate()->update_apply_result_invalid(true);
+            // The Slice button opens the dialog that can fix a rack map, so a refused one leaves the plate ready to slice.
+            this->partplate_list.get_curr_plate()->update_apply_result_invalid(!rack_map_refused);
             // The print is not valid.
             // Show error as notification.
             notification_manager->push_validate_error_notification(err);
@@ -12399,9 +12418,10 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
     {
         // Validation of the background data failed.
         //BBS: add slice&&print status update logic
-        this->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, false);
+        this->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, rack_map_refused);
 
-        process_completed_with_error = partplate_list.get_curr_plate_index();
+        if (!rack_map_refused)
+            process_completed_with_error = partplate_list.get_curr_plate_index();
         if (in_slice_request)
             note_run_rejected(delayed_error_message.empty() ? last_validation_error : delayed_error_message);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: set to process_completed_with_error, return_state=%2%")%__LINE__%return_state;
@@ -22241,6 +22261,9 @@ void Plater::reslice()
     {
         //BBS: add logs
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": state %1% is UPDATE_BACKGROUND_PROCESS_INVALID, can not slice") % state;
+        // The plate stays ready to slice, and its next slice must not go on with the other plates.
+        if (p->rack_map_refused)
+            p->m_slice_all = false;
         p->update_fff_scene_only_shells();
         return;
     }
@@ -22319,6 +22342,8 @@ int Plater::start_next_slice()
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": found invalidated apply in update_background_process.");
         return -1;
     }
+    if (p->rack_map_refused)
+        return -1;
 
     // Only restarts if the state is valid.
     bool result = this->p->restart_background_process(state | priv::UPDATE_BACKGROUND_PROCESS_FORCE_RESTART);
@@ -24712,6 +24737,9 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
         plate_filament_maps.resize(filament_colors.size(), 1);
     if (plate_filament_volume_maps.size() != filament_colors.size())
         plate_filament_volume_maps.resize(filament_colors.size(), 0);
+    std::vector<int> plate_filament_nozzle_maps = curr_plate->get_filament_nozzle_maps();
+    if (plate_filament_nozzle_maps.empty())
+        plate_filament_nozzle_maps = project_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
 
     FilamentMapDialog filament_dlg(this,
         filament_colors,
@@ -24721,7 +24749,9 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
         curr_plate->get_extruders(true),
         plate_filament_map_mode,
         this->get_machine_sync_status(),
-        false
+        false,
+        false,
+        plate_filament_nozzle_maps
     );
 
     if (filament_dlg.ShowModal() == wxID_OK) {
@@ -24738,14 +24768,18 @@ void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
             curr_plate->set_filament_map_mode(new_map_mode);
         }
 
-        if (new_map_mode == fmmManual){
+        if (new_map_mode == fmmManual || new_map_mode == fmmNozzleManual) {
             curr_plate->set_filament_maps(new_filament_maps);
             curr_plate->set_filament_volume_maps(new_filament_volume_maps);
         }
+        const std::vector<int> new_filament_nozzle_maps = filament_dlg.get_filament_nozzle_maps();
+        if (new_map_mode == fmmNozzleManual)
+            curr_plate->set_filament_nozzle_maps(new_filament_nozzle_maps);
 
         bool need_invalidate = (old_map_mode != new_map_mode ||
                                 old_filament_maps != new_filament_maps ||
-                                old_filament_volume_maps != new_filament_volume_maps);
+                                old_filament_volume_maps != new_filament_volume_maps ||
+                                (new_map_mode == fmmNozzleManual && plate_filament_nozzle_maps != new_filament_nozzle_maps));
 
         if (need_invalidate) {
             if (need_slice) {
@@ -25444,6 +25478,11 @@ void Plater::update_machine_sync_status()
     GUI::wxGetApp().sidebar().update_sync_status(obj);
 }
 
+std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> Plater::get_nozzle_loaded_filament_info()
+{
+    return p->get_nozzle_loaded_filament_info();
+}
+
 bool Plater::get_machine_sync_status()
 {
     return p->get_machine_sync_status();
@@ -25458,6 +25497,8 @@ void Plater::update_filament_volume_map(int extruder_id, int volume_type)
     for (int idx = 0; idx < partplate_list.get_plate_count(); ++idx) {
         auto plate = partplate_list.get_plate(idx);
         if (!plate) continue;
+        // A map per rack hotend gives each filament its hotend's flow type, so a tool's flow type does not apply.
+        if (plate->get_real_filament_map_mode(wxGetApp().preset_bundle->project_config) == fmmNozzleManual) continue;
         auto filament_map        = plate->get_filament_maps();
         auto filament_volume_map = plate->get_filament_volume_maps();
         if (filament_map.empty() || filament_volume_map.empty()) continue;

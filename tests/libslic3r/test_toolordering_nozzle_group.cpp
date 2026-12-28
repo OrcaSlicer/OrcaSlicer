@@ -2154,6 +2154,183 @@ TEST_CASE("Loaded filaments reported by hotend address reach the hotend whatever
     CHECK(by_group[1].nozzle_id == 2);
 }
 
+TEST_CASE("A hotend holds its own lane and the trays the printer reports in a unit bound to it", "[MultiNozzle]")
+{
+    std::vector<MultiNozzleUtils::NozzleInfo> list(3);
+    list[0].installed = list[1].installed = true;
+    list[2].installed = false;
+    auto tray = [](int hotend, bool own_place) {
+        auto loaded      = loaded_at(hotend, "#FF0000");
+        loaded.own_place = own_place;
+        return loaded;
+    };
+
+    std::vector<int> capacities{1, 1, 0};
+    MultiNozzleUtils::add_reported_rack_places(capacities, list, {tray(1, true), tray(1, true), tray(1, false), tray(2, true), tray(7, true)});
+    CHECK(capacities == std::vector<int>{1, 3, 0});
+
+    // The settings already name the unit, so its trays are not counted twice.
+    capacities = {1, 5, 0};
+    MultiNozzleUtils::add_reported_rack_places(capacities, list, {tray(1, true), tray(1, true)});
+    CHECK(capacities == std::vector<int>{1, 5, 0});
+}
+
+TEST_CASE("A custom rack map starts each filament on a hotend that has room and suits it", "[MultiNozzle]")
+{
+    // The third position is empty and the fourth hotend is a High Flow one.
+    std::vector<MultiNozzleUtils::NozzleInfo> list(4);
+    for (MultiNozzleUtils::NozzleInfo &hotend : list) {
+        hotend.installed   = true;
+        hotend.volume_type = nvtStandard;
+    }
+    list[2].installed   = false;
+    list[3].volume_type = nvtHighFlow;
+    const std::vector<int> one_each{1, 1, 0, 1};
+    const auto place = [&](const std::vector<int> &capacities, const std::vector<int> &map, const std::vector<unsigned int> &used,
+                           const std::map<int, std::set<NozzleVolumeType>> &unprintable = {}, bool keep_full = false) {
+        return MultiNozzleUtils::place_filaments_on_rack(list, capacities, map, {used}, unprintable, keep_full);
+    };
+
+    SECTION("the default map of the first hotend for all is spread out")
+    {
+        CHECK(place(one_each, {0, 0, 0}, {0, 1, 2}) == std::vector<int>{0, 1, 3});
+    }
+    SECTION("a map that fits is kept")
+    {
+        CHECK(place(one_each, {3, 0, 1}, {0, 1, 2}) == std::vector<int>{3, 0, 1});
+        CHECK(place({1, 3, 0, 1}, {1, 1, 1}, {0, 1, 2}) == std::vector<int>{1, 1, 1});
+    }
+    SECTION("a filament leaves a hotend whose flow type it has no settings for")
+    {
+        CHECK(place(one_each, {0, 3}, {0, 1}, {{1, {nvtHighFlow}}}) == std::vector<int>{0, 1});
+    }
+    SECTION("an unused filament leaves a hotend the rack does not have, after the used ones have chosen")
+    {
+        CHECK(place(one_each, {9, 0, 1}, {1, 2}) == std::vector<int>{3, 0, 1});
+        CHECK(place(one_each, {-1, 2, 0}, {2}) == std::vector<int>{1, 3, 0});
+    }
+    SECTION("more filaments than places share a hotend they can print with")
+    {
+        CHECK(place(one_each, {0, 0, 0, 0}, {0, 1, 2, 3}) == std::vector<int>{0, 1, 3, 0});
+    }
+    SECTION("a filament that has to move does not take the place of one that fits")
+    {
+        CHECK(place(one_each, {2, 0, 1}, {0, 1, 2}) == std::vector<int>{3, 0, 1});
+    }
+    SECTION("a map to keep holds more than a hotend has room for, but not a hotend that is gone")
+    {
+        CHECK(place(one_each, {0, 0, 2}, {0, 1, 2}, {}, true) == std::vector<int>{0, 0, 1});
+        CHECK(place(one_each, {0, 0, 2}, {0, 1, 2}) == std::vector<int>{0, 1, 3});
+    }
+    SECTION("two prints can use the same hotend, and a filament of both needs room in each")
+    {
+        CHECK(MultiNozzleUtils::place_filaments_on_rack(list, one_each, {0, 0, 0, 0}, {{0, 1}, {2, 3}}, {}) == std::vector<int>{0, 1, 0, 1});
+        CHECK(MultiNozzleUtils::place_filaments_on_rack(list, one_each, {0, 0, 0}, {{0, 1}, {2, 1}}, {}) == std::vector<int>{0, 1, 0});
+    }
+    SECTION("a rack with no hotend installed leaves the map as it is")
+    {
+        for (MultiNozzleUtils::NozzleInfo &hotend : list)
+            hotend.installed = false;
+        CHECK(place({0, 0, 0, 0}, {0, 5}, {0, 1}) == std::vector<int>{0, 5});
+    }
+}
+
+TEST_CASE("A custom rack map is refused where a print cannot use it", "[MultiNozzle]")
+{
+    using Kind = MultiNozzleUtils::RackMapProblem::Kind;
+    std::vector<MultiNozzleUtils::NozzleInfo> list(3);
+    for (MultiNozzleUtils::NozzleInfo &hotend : list) {
+        hotend.installed   = true;
+        hotend.volume_type = nvtStandard;
+    }
+    list[1].volume_type = nvtTPU285;
+    list[2].installed   = false;
+    const std::map<int, std::set<NozzleVolumeType>> unprintable{{0, {nvtTPU285}}};
+    const auto check = [&](const std::vector<int> &map, const std::vector<std::vector<unsigned int>> &prints, bool one_lane_per_hotend = true) {
+        return MultiNozzleUtils::check_rack_map(list, {1, 1, 0}, one_lane_per_hotend, map, prints, unprintable);
+    };
+
+    SECTION("a map that fits")
+    {
+        CHECK_FALSE(check({0, 1}, {{0, 1}}).has_value());
+        CHECK_FALSE(check({0, 0}, {{0}}).has_value());
+    }
+    SECTION("a hotend the filament has no settings for, or that is not installed")
+    {
+        const int  hotend  = GENERATE(1, 2, 9, -1);
+        const auto problem = check({hotend}, {{0}});
+        REQUIRE(problem.has_value());
+        CHECK(problem->kind == Kind::NoSettings);
+        CHECK(problem->hotend == hotend);
+        CHECK(problem->filament == 0);
+    }
+    SECTION("two filaments of one print on a hotend with one lane")
+    {
+        const auto problem = check({0, 0}, {{0}, {0, 1}});
+        REQUIRE(problem.has_value());
+        CHECK(problem->kind == Kind::NoRoom);
+        CHECK(problem->hotend == 0);
+    }
+    SECTION("two filaments of different prints, or on hotends that share a path")
+    {
+        CHECK_FALSE(check({0, 0}, {{0}, {1}}).has_value());
+        CHECK_FALSE(check({0, 0}, {{0, 1}}, false).has_value());
+    }
+    SECTION("a rack with no hotend installed")
+    {
+        list[0].installed = list[1].installed = false;
+        const auto problem = check({0}, {{0}});
+        REQUIRE(problem.has_value());
+        CHECK(problem->kind == Kind::NoHotend);
+    }
+}
+
+TEST_CASE("A custom rack map gives each filament a hotend of the size it is sliced for", "[MultiNozzle]")
+{
+    std::vector<MultiNozzleUtils::NozzleInfo> list(4);
+    for (MultiNozzleUtils::NozzleInfo &hotend : list) {
+        hotend.installed   = true;
+        hotend.volume_type = nvtStandard;
+        hotend.diameter    = "0.4";
+    }
+    list[0].diameter = list[1].diameter = "0.8";
+    const std::vector<int>         capacities(4, 1);
+    const std::vector<std::string> sizes{"0.4", "0.8", ""};
+    const auto check = [&](const std::vector<int> &map, const std::vector<unsigned int> &used) {
+        return MultiNozzleUtils::check_rack_map(list, capacities, true, map, {used}, {}, sizes);
+    };
+
+    for (const bool keep_full : {false, true}) {
+        CAPTURE(keep_full);
+        CHECK(MultiNozzleUtils::place_filaments_on_rack(list, capacities, {0, 2, 1}, {{0, 1, 2}}, {}, keep_full, sizes) == std::vector<int>{2, 0, 1});
+    }
+    CHECK_FALSE(check({2, 0, 1}, {0, 1, 2}).has_value());
+
+    const auto problem = check({2, 3, 1}, {0, 1, 2});
+    REQUIRE(problem.has_value());
+    CHECK(problem->kind == MultiNozzleUtils::RackMapProblem::Kind::WrongSize);
+    CHECK(problem->hotend == 3);
+    CHECK(problem->filament == 1);
+}
+
+TEST_CASE("A print with one nozzle size leaves out the hotends of another size", "[MultiNozzle]")
+{
+    std::vector<MultiNozzleUtils::NozzleInfo> list(3);
+    for (MultiNozzleUtils::NozzleInfo &hotend : list) {
+        hotend.installed   = true;
+        hotend.extruder_id = 0;
+        hotend.diameter    = "0.4";
+    }
+    list[1].diameter  = "0.8";
+    list[2].installed = false;
+
+    MultiNozzleUtils::leave_out_other_sizes(list, {0.4});
+
+    CHECK(list[0].installed);
+    CHECK_FALSE(list[1].installed);
+    CHECK_FALSE(list[2].installed);
+}
+
 TEST_CASE("Auto For Match grouping on a nozzle rack matches the type before the colour", "[ToolOrdering][MultiNozzle]")
 {
     // The project's red PLA: PETG in its exact colour is ready on position 2, PLA a shade off on position 4.
