@@ -144,17 +144,24 @@ names no nozzle always counts, and so do a toolhead's lanes that all name the sa
 
 Which hotends a filament can go on at all is narrower than the count. 2.85 mm filament prints only on a TPU285 hotend,
 and a TPU285 hotend prints no other filament size (`filament_diameter_matches_nozzle_volume()` in `FilamentGroupUtils`).
-On a printer whose extruder variant list offers TPU285, `Print::validate()` checks each filament against the hotends
-the grouping would give it, with the grouping's own helpers:
+On a printer whose extruder variant list offers TPU285, two places check it:
 
-- the usable hotends: installed in `build_nozzle_list()` and, with multi nozzle diameter mode off, of the printer's
-  nozzle diameter (`leave_out_other_sizes()` in `MultiNozzleUtils`). With the mode on, only those of the size chosen
-  for the filament (`nozzle_diameter_matches_selection()` in `FilamentGroupUtils`).
-- in Manual mode, the flow type `grouping_filament_volume_map()` pins the filament to.
-- in Nozzle Manual mode, the hotend `ToolOrdering::get_nozzle_manual_filament_maps()` puts the filament on.
+- `Print::validate()` covers the Auto modes and Manual. It checks each filament against the hotends the grouping would
+  give it, with the grouping's own helpers:
+  - the usable hotends: installed in `build_nozzle_list()` and, with multi nozzle diameter mode off, of the printer's
+    nozzle diameter (`leave_out_other_sizes()` in `MultiNozzleUtils`). With the mode on, only those of the size chosen
+    for the filament (`nozzle_diameter_matches_selection()` in `FilamentGroupUtils`).
+  - in Manual mode, the flow type `grouping_filament_volume_map()` pins the filament to.
 
-It stops the slice only when the filament's size is what leaves it no hotend. A filament with no usable hotend of any
-size, or a nozzle map the grouping can't honour, is left to the grouping to report.
+  It stops the slice only when the filament's size is what leaves it no hotend. A filament with no usable hotend of any
+  size is left to the grouping to report.
+- In Nozzle Manual mode the filament map dialog checks the map against the rack (`check_rack_map()` in
+  `MultiNozzleUtils`), and its auto fit moves a filament to a hotend it can print on (`place_filaments_on_rack()`). Both
+  get the size rule from `filament_unprintable_flow()` in `Print.hpp`, which lists, besides the flow types a filament
+  has no settings for, the printer's flow types of the other filament size. A filament on a hotend of the other size
+  is refused as one with no settings for that hotend. `Print::validate()` leaves Nozzle Manual out so that the plate
+  stays sliceable and Slice can open the dialog to fix the map. The command line doesn't check a Nozzle Manual map
+  against the rack.
 
 ## Flushing per toolhead
 

@@ -51,6 +51,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/MachineTopology.hpp"
@@ -4619,7 +4620,7 @@ void apply_centered_cube(Print &print, Model &model, const DynamicPrintConfig &c
 enum class SizeCheck { Accepted, NoHotend, Pinned };
 
 // Checks error against the expected outcome of the hotend size check.
-void check_size_error(const StringObjectException &error, SizeCheck expected, const std::string &pin_key = "filament_volume_map")
+void check_size_error(const StringObjectException &error, SizeCheck expected)
 {
     CAPTURE(error.string);
     switch (expected) {
@@ -4629,7 +4630,7 @@ void check_size_error(const StringObjectException &error, SizeCheck expected, co
         CHECK_FALSE(error.is_warning);
         break;
     case SizeCheck::Pinned:
-        CHECK(error.opt_key == pin_key);
+        CHECK(error.opt_key == "filament_volume_map");
         CHECK_THAT(error.string, Catch::Matchers::StartsWith("The filament map sets filament 1 to a "));
         CHECK_FALSE(error.is_warning);
         break;
@@ -4742,27 +4743,37 @@ TEST_CASE("Validation counts only the hotends of the nozzle size the filament is
     check_size_error(validate_p3c(config), expected);
 }
 
-// Nozzle Manual puts each filament on the rack position filament_nozzle_map names.
-TEST_CASE("Validation refuses a filament that the nozzle map puts on a hotend of the other filament size", "[Print][validate][P3C]")
+// Nozzle Manual puts each filament on the rack position filament_nozzle_map names. The filament map dialog checks that
+// position against the rack, so validation keeps the plate sliceable and Slice can open the dialog to fix the map.
+TEST_CASE("Validation leaves a Nozzle Manual map to the filament map dialog", "[Print][validate][P3C]")
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
         SKIP("shipped profiles not present: " << PROFILES_DIR);
-    // Positions 0 to 5 hold Standard hotends, position 6 the TPU285 hotend.
-    const auto [filament, filament_volume_map, filament_nozzle_map, expected] = GENERATE_COPY(table<std::string, std::string, std::string, SizeCheck>({
-        {P3C_TPU, volume_map(nvtTPU285), "6", SizeCheck::Accepted},
-        {P3C_TPU, volume_map(nvtStandard), "0", SizeCheck::Pinned},
-        {P3C_PLA, volume_map(nvtTPU285), "6", SizeCheck::Pinned},
-        {P3C_PLA, volume_map(nvtStandard), "0", SizeCheck::Accepted},
-    }));
-    CAPTURE(filament, filament_volume_map, filament_nozzle_map);
-    DynamicPrintConfig config = p3c_config(filament, "Hybrid", "Standard#6|TPU285#1");
+    // Each map puts the filament on a hotend of the other filament size. With Standard#6|TPU285#1, positions 0 to 5 hold
+    // Standard hotends and position 6 the TPU285 hotend; with Standard#7 the rack has no hotend for 2.85 mm filament.
+    const auto [filament, nozzle_volume_type, stats, filament_volume_map, filament_nozzle_map] =
+        GENERATE_COPY(table<std::string, std::string, std::string, std::string, std::string>({
+            {P3C_TPU, "Hybrid", "Standard#6|TPU285#1", volume_map(nvtStandard), "0"},
+            {P3C_PLA, "Hybrid", "Standard#6|TPU285#1", volume_map(nvtTPU285), "6"},
+            {P3C_TPU, "Standard", "Standard#7", volume_map(nvtStandard), "0"},
+        }));
+    CAPTURE(filament, nozzle_volume_type, stats, filament_volume_map, filament_nozzle_map);
+    DynamicPrintConfig config = p3c_config(filament, nozzle_volume_type, stats);
     config.set_deserialize_strict({
         { "filament_map_mode",   "Nozzle Manual" },
         { "filament_map",        "1" },
         { "filament_volume_map", filament_volume_map },
         { "filament_nozzle_map", filament_nozzle_map },
     });
-    check_size_error(validate_p3c(config), expected, "filament_nozzle_map");
+    Print print;
+    Model model;
+    apply_centered_cube(print, model, config);
+    REQUIRE(print.config().filament_map_mode.value == fmmNozzleManual);
+    REQUIRE(print.topology()->nozzles.size() == 7);
+    const MachineTopology::Nozzle &mapped = print.topology()->nozzles[size_t(std::stoi(filament_nozzle_map))];
+    REQUIRE(mapped.installed);
+    REQUIRE_FALSE(FilamentGroupUtils::filament_diameter_matches_nozzle_volume(float(config.opt_float("filament_diameter", 0)), mapped.flow_type));
+    check_size_error(print.validate(), SizeCheck::Accepted);
 }
 
 TEST_CASE("Validation skips the hotend size check on a rack with no hotend installed", "[Print][validate][P3C]")
