@@ -456,7 +456,9 @@ protected:
         // Write a string into a file.
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
-        void write(const GCodeReader::ParsedBuffer& what);
+        // Returns the masses of the extrusions, for add_masses().
+        std::vector<GCodeProcessor::ExtrusionMass> write(const GCodeReader::ParsedBuffer& what);
+        void add_masses(const std::vector<GCodeProcessor::ExtrusionMass>& masses) { m_processor.add_masses(masses); }
 
         // Write a string into a file.
         // Add a newline, if the string does not end with a newline already.

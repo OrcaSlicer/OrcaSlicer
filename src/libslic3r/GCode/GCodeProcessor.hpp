@@ -1397,6 +1397,17 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         };
         // For a support, the object instance only.
         using MassLocator = std::function<MassLocation(const Vec3d &point, bool support)>;
+        // An extrusion whose mass counts, in the frame of the stored moves.
+        struct ExtrusionMass
+        {
+            Vec3d         start{ Vec3d::Zero() };
+            Vec3d         end{ Vec3d::Zero() };
+            double        mass{ 0. };
+            float         volume{ 0.f };
+            float         height{ 0.f };
+            ExtrusionRole role{ erNone };
+            unsigned int  layer{ 0 };
+        };
 
     private:
         CommandProcessor m_command_processor;
@@ -1435,6 +1446,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         SkipType m_skippable_type{SkipType::stNone};
         int m_object_label_id{-1};
         MassLocator m_mass_locator;
+        // Where the masses of the extrusions go instead of being added up, if set.
+        std::vector<ExtrusionMass>* m_pending_masses{ nullptr };
         float m_print_z{0.0f};
         void store_layer_z(float z);
         std::vector<float> m_remaining_volume;
@@ -1678,7 +1691,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
         }
         void process_buffer(const std::string& buffer);
-        void process_buffer(const GCodeReader::ParsedBuffer& buffer);
+        // Returns the masses of the extrusions, for add_masses() to add up in the same order. It may run on another thread
+        // than this one, as only it, reset() and finalize() use the summed masses.
+        std::vector<ExtrusionMass> process_buffer(const GCodeReader::ParsedBuffer& buffer);
+        void add_masses(const std::vector<ExtrusionMass>& masses);
         void finalize(bool post_process);
 
         double get_time(PrintEstimatedStatistics::ETimeMode mode) const;
@@ -1915,7 +1931,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         //BBS: different path_type is only used for arc move
         void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
-        void add_object_mass(int filament_id, float volume);
+        void store_mass(int filament_id, float volume);
+        void add_mass(const ExtrusionMass& extrusion);
         void finalize_object_masses();
 
         void set_extrusion_role(ExtrusionRole role);

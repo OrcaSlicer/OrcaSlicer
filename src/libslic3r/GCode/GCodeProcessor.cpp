@@ -4098,9 +4098,19 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     });
 }
 
-void GCodeProcessor::process_buffer(const GCodeReader::ParsedBuffer& buffer)
+std::vector<GCodeProcessor::ExtrusionMass> GCodeProcessor::process_buffer(const GCodeReader::ParsedBuffer& buffer)
 {
+    std::vector<ExtrusionMass> masses;
+    const ScopeGuard direct_masses([this]() { m_pending_masses = nullptr; });
+    m_pending_masses = &masses;
     buffer.for_each_line([this](const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
+    return masses;
+}
+
+void GCodeProcessor::add_masses(const std::vector<ExtrusionMass>& masses)
+{
+    for (const ExtrusionMass& extrusion : masses)
+        add_mass(extrusion);
 }
 
 void GCodeProcessor::configure_exclusion_volume_path_check(const PrintConfig &config)
@@ -6077,7 +6087,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     }
 
     if (type == EMoveType::Extrude)
-        add_object_mass(filament_id, area_filament_cross_section * delta_pos[E]);
+        store_mass(filament_id, area_filament_cross_section * delta_pos[E]);
 
     // store move
     store_move_vertex(type);
@@ -8191,7 +8201,7 @@ void GCodeProcessorResult::ObjectMass::transform(const Transform3d &trafo)
         box.translate(translation);
 }
 
-void GCodeProcessor::add_object_mass(int filament_id, float volume)
+void GCodeProcessor::store_mass(int filament_id, float volume)
 {
     // Skirt, prime tower and custom G-code belong to no object.
     const ExtrusionRole role = m_extrusion_role;
@@ -8199,18 +8209,36 @@ void GCodeProcessor::add_object_mass(int filament_id, float volume)
         return;
 
     const bool   has_density = size_t(filament_id) < m_result.filament_densities.size() && m_result.filament_densities[filament_id] > 0.f;
-    const double mass        = double(volume) * (has_density ? m_result.filament_densities[filament_id] : DEFAULT_FILAMENT_DENSITY);
+    ExtrusionMass extrusion;
+    extrusion.mass   = double(volume) * (has_density ? m_result.filament_densities[filament_id] : DEFAULT_FILAMENT_DENSITY);
     // In the frame of the stored moves, the bead's center half its height below the nozzle, from the move's start to its end.
     const Vec3d half_height = 0.5 * double(m_height) * Vec3d::UnitZ();
     const Vec3d offset      = Vec3d(m_x_offset, m_y_offset, -m_z_offset) - half_height + m_extruder_offsets[filament_id].cast<double>();
-    const Vec3d start       = Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + offset;
-    const Vec3d end         = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + offset;
+    extrusion.start  = Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]) + offset;
+    extrusion.end    = Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]) + offset;
+    extrusion.volume = volume;
+    extrusion.height = m_height;
+    extrusion.role   = role;
+    extrusion.layer  = std::max<unsigned int>(1, m_layer_id) - 1;
+    if (m_pending_masses != nullptr)
+        m_pending_masses->emplace_back(extrusion);
+    else
+        add_mass(extrusion);
+}
+
+void GCodeProcessor::add_mass(const ExtrusionMass& extrusion)
+{
+    const ExtrusionRole role        = extrusion.role;
+    const Vec3d&        start       = extrusion.start;
+    const Vec3d&        end         = extrusion.end;
+    const double        mass        = extrusion.mass;
+    const Vec3d         half_height = 0.5 * double(extrusion.height) * Vec3d::UnitZ();
     // The second moments of a uniform segment, m (2 s s^T + s e^T + e s^T + 2 e e^T) / 6: its diagonal, and the entries for
     // the axis pairs xy, xz and yz.
     const auto lhs = [](const Vec3d &v) { return Vec3d(v.x(), v.x(), v.y()); };
     const auto rhs = [](const Vec3d &v) { return Vec3d(v.y(), v.z(), v.z()); };
     const GCodeProcessorResult::ObjectMass::Sum sum{
-        mass, double(volume), 0.5 * mass * (start + end),
+        mass, double(extrusion.volume), 0.5 * mass * (start + end),
         mass / 3. * (start.cwiseProduct(start) + start.cwiseProduct(end) + end.cwiseProduct(end)),
         mass / 6. * (2. * lhs(start).cwiseProduct(rhs(start)) + lhs(start).cwiseProduct(rhs(end)) + lhs(end).cwiseProduct(rhs(start)) +
                      2. * lhs(end).cwiseProduct(rhs(end))) };
@@ -8227,7 +8255,7 @@ void GCodeProcessor::add_object_mass(int filament_id, float volume)
         belt_extent.merge(belt_start.cwiseMax(belt_end) + belt_half_height);
     }
     const bool   part  = role != erBrim && !is_support(role);
-    const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
+    const size_t layer = extrusion.layer;
 
     m_result.plate_mass.add(sum, extent, belt_extent, layer);
     // The brim belongs to the plate alone.

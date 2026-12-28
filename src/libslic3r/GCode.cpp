@@ -5426,15 +5426,19 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                });
 }
 
-// Parses the G-code of the layers in parallel, then writes them and estimates their time in order.
+// Parses the G-code of the layers in parallel, then writes them and estimates their time in order, and last adds up
+// the masses of their extrusions in order.
 template<typename OutputStream>
 static auto layers_output(OutputStream &output_stream)
 {
     using Parsed = GCodeReader::ParsedBuffer;
+    using Masses = std::vector<GCodeProcessor::ExtrusionMass>;
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
                [](std::string gcode) { return Parsed(std::move(gcode)); }) &
-           tbb::make_filter<Parsed, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream](const Parsed &gcode) { output_stream.write(gcode); });
+           tbb::make_filter<Parsed, Masses>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream](const Parsed &gcode) { return output_stream.write(gcode); }) &
+           tbb::make_filter<Masses, void>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream](const Masses &masses) { output_stream.add_masses(masses); });
 }
 
 // Whether the overhang fan can switch on for any filament.
@@ -9652,10 +9656,10 @@ void GCode::GCodeOutputStream::write(const char *what)
     }
 }
 
-void GCode::GCodeOutputStream::write(const GCodeReader::ParsedBuffer &what)
+std::vector<GCodeProcessor::ExtrusionMass> GCode::GCodeOutputStream::write(const GCodeReader::ParsedBuffer &what)
 {
     this->write_to_file(what.text().c_str());
-    m_processor.process_buffer(what);
+    return m_processor.process_buffer(what);
 }
 
 void GCode::GCodeOutputStream::write_to_file(const char *what)
