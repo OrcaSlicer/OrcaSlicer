@@ -3498,7 +3498,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                             type = static_cast<CustomGCode::Type>(tree.get<int>("<xmlattr>.type"));
                             extra = tree.get<std::string>("<xmlattr>.extra");
                         }
-                        m_model->plates_custom_gcodes[plate_id - 1].gcodes.push_back(CustomGCode::Item{ print_z, type, extruder, color, extra });
+                        CustomGCode::Item item{ print_z, type, extruder, color, extra };
+                        // Written for a code inside the layer; older versions run it before the layer.
+                        if (const auto length = tree.get_optional<double>("<xmlattr>.length"))
+                            item.position = CustomGCode::LayerPosition{ *length, tree.get<double>("<xmlattr>.x"), tree.get<double>("<xmlattr>.y") };
+                        m_model->plates_custom_gcodes[plate_id - 1].gcodes.push_back(std::move(item));
                     }
                 }
             };
@@ -9214,6 +9218,11 @@ bool _BBS_3MF_Exporter::_add_custom_gcode_per_print_z_file_to_archive(mz_zip_arc
                 code_tree.put("<xmlattr>.extruder", code.extruder);
                 code_tree.put("<xmlattr>.color", code.color);
                 code_tree.put("<xmlattr>.extra", code.extra);
+                if (code.position) {
+                    code_tree.put("<xmlattr>.length", code.position->length);
+                    code_tree.put("<xmlattr>.x", code.position->x);
+                    code_tree.put("<xmlattr>.y", code.position->y);
+                }
 
                 //BBS
                 std::string gcode = //code.type == CustomGCode::ColorChange ? config->opt_string("color_change_gcode")    :
