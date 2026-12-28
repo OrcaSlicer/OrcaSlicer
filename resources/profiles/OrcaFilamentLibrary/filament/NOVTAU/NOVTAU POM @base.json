@@ -3,13 +3,13 @@
 	"name": "NOVTAU POM @base",
 	"inherits": "fdm_filament_pa",
 	"from": "system",
-	"filament_id": "OFshvfA6",
+	"filament_id": "OFgUI12A",
 	"instantiation": "false",
 	"filament_vendor": [
 		"NOVTAU"
 	],
 	"filament_type": [
-		"PA"
+		"POM"
 	],
 	"nozzle_temperature": [
 		"230"

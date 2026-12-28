@@ -3,13 +3,13 @@
 	"name": "NOVTAU PC-ABS @base",
 	"inherits": "fdm_filament_pc",
 	"from": "system",
-	"filament_id": "OF7jm62w",
+	"filament_id": "OFPMnc22",
 	"instantiation": "false",
 	"filament_vendor": [
 		"NOVTAU"
 	],
 	"filament_type": [
-		"PC"
+		"PC-ABS"
 	],
 	"nozzle_temperature": [
 		"270"
