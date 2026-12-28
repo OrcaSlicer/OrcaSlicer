@@ -468,8 +468,10 @@ capability. The agents of Klipper printers report the second case in the command
 two it is, so no list of unsupported commands is kept outside the agents. Before building the commands that
 load, unload, read or edit a filament slot, change the AMS settings, control the AMS, or stop drying
 automatically, the device layer also asks the owning agent `supports_command(dev_id, command)` and refuses
-locally with the same dialog. Which typed commands the Orca agent overrides, which requests it refuses and how it
-rewrites the rest is in [The Orca printer agent](orca-printer-agent.md).
+locally with the same dialog. The Device tab asks the same before it shows *Emergency stop* and *Motors off*: the
+Bambu agent has no translation for either, so a Bambu printer has neither button. Which typed
+commands the Orca agent overrides, which requests it refuses and how it rewrites the rest is in
+[The Orca printer agent](orca-printer-agent.md).
 
 `sequence_id` remains part of the command contract because `DeviceManager` creates and tracks it as
 the command ID. Device-layer commands draw it from one process-wide atomic counter,

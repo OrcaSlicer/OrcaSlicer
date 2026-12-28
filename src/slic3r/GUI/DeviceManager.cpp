@@ -1859,7 +1859,7 @@ int MachineObject::command_console_gcode(const std::string& typed)
 
 bool MachineObject::offers_command(const std::string& command) const
 {
-    return m_opcp_unsupported_commands.count(command) == 0;
+    return printer_supports_command(command.c_str()) && m_opcp_unsupported_commands.count(command) == 0;
 }
 
 std::vector<std::string> MachineObject::opcp_extension_names() const

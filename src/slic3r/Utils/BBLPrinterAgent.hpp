@@ -186,6 +186,11 @@ public:
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     CameraOrientation get_camera_orientation() const override;
     bool get_private_transport_state(const std::string& dev_id, PrinterPrivateTransportState& out) const override;
+    // The conversion to Bambu's own commands has no form for these two.
+    bool supports_command(const std::string& /*dev_id*/, const std::string& command) const override
+    {
+        return command != "print.emergency_stop" && command != "print.motors_off";
+    }
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
     FilamentSyncMode get_filament_sync_mode() const override;
