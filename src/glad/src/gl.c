@@ -2636,9 +2636,11 @@ int gladLoaderLoadGL(void) {
 
         version = gladLoadGLUserPtr(glad_gl_get_proc, &userptr);
 
-        if (did_load) {
-            gladLoaderUnloadGL();
-        }
+        /* Keep the handle alive for the process lifetime. Unloading here
+         * races render threads that hold pointers into the mapping, and
+         * ASAN intercepts dlclose which widens the race window until it
+         * reliably crashes during slicing. */
+        (void)did_load;
     }
 
     return version;

@@ -341,6 +341,15 @@ private:
             ok[i] = 1;
         }
 
+        // Map each move index to its position in p/work (SIZE_MAX if not a valid XY move).
+        std::vector<size_t> move_to_pidx(moves.size(), SIZE_MAX);
+        {
+            size_t pi = 0;
+            for (size_t i = 0; i < moves.size(); ++i)
+                if (ok[i])
+                    move_to_pidx[i] = pi++;
+        }
+
         std::vector<std::string> out;
         out.reserve(moves.size() + 16);
         std::vector<char> replaced(moves.size(), 0);
@@ -371,20 +380,26 @@ private:
             }
             if (replaced[i])
                 continue;
-            const size_t prev = i - 1;
-            const size_t next = i + 1;
-            // At i == 0 there is no buffered predecessor; the approach direction
-            // comes from the transformer's tracked cursor instead.
-            const bool has_prev = (i > 0);
-            if ((!has_prev && false) || (has_prev && !ok[prev]) ||
-                next >= moves.size() || !ok[next]) {
+            // Find prev/next VALID move indices (in moves-space), then translate
+            // through move_to_pidx to get the correct index into work/p.
+            size_t prev_move = SIZE_MAX, next_move = SIZE_MAX;
+            for (size_t j = i; j-- > 0;)
+                if (ok[j]) { prev_move = j; break; }
+            for (size_t j = i + 1; j < moves.size(); ++j)
+                if (ok[j]) { next_move = j; break; }
+
+            const bool has_prev = (prev_move != SIZE_MAX);
+            if (next_move == SIZE_MAX) {
                 out.push_back(moves[i]);
                 continue;
             }
-            const double ax = has_prev ? work[prev].x : m_cur_x;
-            const double ay = has_prev ? work[prev].y : m_cur_y;
-            const double bx = work[i].x, by = work[i].y;
-            const double cx2 = p[next].x, cy2 = p[next].y;
+            const size_t pi = move_to_pidx[i];
+            const size_t pprev = has_prev ? move_to_pidx[prev_move] : 0;
+            const size_t pnext = move_to_pidx[next_move];
+            const double ax = has_prev ? work[pprev].x : m_cur_x;
+            const double ay = has_prev ? work[pprev].y : m_cur_y;
+            const double bx = work[pi].x, by = work[pi].y;
+            const double cx2 = p[pnext].x, cy2 = p[pnext].y;
             const double l1x = bx - ax, l1y = by - ay;
             const double l2x = cx2 - bx, l2y = cy2 - by;
             const double l1 = std::hypot(l1x, l1y), l2 = std::hypot(l2x, l2y);
@@ -392,8 +407,8 @@ private:
                 out.push_back(moves[i]);
                 continue;
             }
-            const double pz = has_prev ? work[prev].z : m_cur_z;
-            if (std::abs(work[i].z - pz) > 0.05 || std::abs(p[next].z - work[i].z) > 0.05) {
+            const double pz = has_prev ? work[pprev].z : m_cur_z;
+            if (std::abs(work[pi].z - pz) > 0.05 || std::abs(p[pnext].z - work[pi].z) > 0.05) {
                 out.push_back(moves[i]);
                 continue;
             }
@@ -422,7 +437,7 @@ private:
             const double det = cross;
             const double ccx = (b1 * d2y - b2 * d1y) / det;
             const double ccy = (d1x * b2 - d2x * b1) / det;
-            emit_move(t1x, t1y, work[i].z, std::hypot(t1x - lastx, t1y - lasty));
+            emit_move(t1x, t1y, work[pi].z, std::hypot(t1x - lastx, t1y - lasty));
             const double a1 = std::atan2(t1y - ccy, t1x - ccx);
             const double a2 = std::atan2(t2y - ccy, t2x - ccx);
             double delta = a2 - a1;
@@ -435,9 +450,9 @@ private:
                 const double a = a1 + delta * frac;
                 const double px = ccx + R * std::cos(a);
                 const double py = ccy + R * std::sin(a);
-                emit_move(px, py, work[i].z, std::hypot(px - lastx, py - lasty));
+                emit_move(px, py, work[pi].z, std::hypot(px - lastx, py - lasty));
             }
-            work[i] = {t2x, t2y, work[i].z};
+            work[pi] = {t2x, t2y, work[pi].z};
             replaced[i] = 1;
         }
 

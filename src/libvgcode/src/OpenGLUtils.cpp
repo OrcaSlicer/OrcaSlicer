@@ -14,6 +14,13 @@
 
 namespace libvgcode {
 
+namespace {
+// glad's loader unloads the previous handle before loading a new one, and that
+// dlclose races render threads holding pointers into the mapping. Bind GL once
+// per process and keep it for the session lifetime.
+bool s_glad_bound = false;
+} // namespace
+
 #ifdef HAS_GLSAFE
 void glAssertRecentCallImpl(const char* file_name, unsigned int line, const char* function_name)
 {
@@ -71,14 +78,25 @@ bool OpenGLWrapper::load_opengl(const std::string& context_version)
 
 #ifdef ENABLE_OPENGL_ES
     s_valid_context = major > 3 || (major == 3 && minor >= 0);
-    const int glad_res = gladLoaderLoadGLES2();
 #else
     s_valid_context = major > 3 || (major == 3 && minor >= 2);
+#endif // ENABLE_OPENGL_ES
+
+    // glad's loader unloads the previous handle before loading a new one, and
+    // that dlclose races render threads that hold pointers into the mapping.
+    // Load exactly once per process and keep the binding for the session.
+    if (s_glad_bound)
+        return s_valid_context;
+
+#ifdef ENABLE_OPENGL_ES
+    const int glad_res = gladLoaderLoadGLES2();
+#else
     const int glad_res = gladLoaderLoadGL();
 #endif // ENABLE_OPENGL_ES
 
     if (glad_res == 0)
         return false;
+    s_glad_bound = true;
 
 #ifdef ENABLE_OPENGL_ES
     glsafe(glGetIntegerv(GL_MAX_TEXTURE_SIZE, &s_max_texture_size));
@@ -89,11 +107,9 @@ bool OpenGLWrapper::load_opengl(const std::string& context_version)
 
 void OpenGLWrapper::unload_opengl()
 {
-#ifdef ENABLE_OPENGL_ES
-    gladLoaderUnloadGLES2();
-#else
-    gladLoaderUnloadGL();
-#endif // ENABLE_OPENGL_ES
+    // The GL binding is process-lifetime by design (see load_opengl): unloading
+    // it here would dlclose while render threads still hold pointers into it.
+    (void)s_glad_bound;
 }
 
 } // namespace libvgcode
