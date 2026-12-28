@@ -387,20 +387,6 @@ std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology)
     return list;
 }
 
-std::vector<NozzleInfo> build_usable_nozzle_list(const MachineTopology &topology, const std::vector<double> &extruder_diameters,
-                                                 bool multi_diameter_mode)
-{
-    std::vector<NozzleInfo> list = build_nozzle_list(topology);
-    if (multi_diameter_mode || extruder_diameters.empty())
-        return list;
-    for (NozzleInfo &nozzle : list) {
-        const int ext = nozzle.extruder_id >= 0 && nozzle.extruder_id < (int)extruder_diameters.size() ? nozzle.extruder_id : 0;
-        if (nozzle.diameter != format_diameter_to_str(extruder_diameters[ext]))
-            nozzle.installed = false;
-    }
-    return list;
-}
-
 std::vector<int> grouping_filament_volume_map(FilamentMapMode mode, const std::vector<int> &filament_volume_map, size_t filament_count)
 {
     if (mode == FilamentMapMode::fmmManual && filament_volume_map.size() == filament_count)

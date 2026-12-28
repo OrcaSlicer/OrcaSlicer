@@ -2366,8 +2366,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         const std::vector<unsigned int> used                = used_filaments();
         const FilamentMapMode           map_mode            = m_config.filament_map_mode.value;
         const bool                      multi_diameter_mode = multi_nozzle_diameter_mode_enabled(m_full_print_config);
-        const std::vector<MultiNozzleUtils::NozzleInfo> usable =
-            MultiNozzleUtils::build_usable_nozzle_list(*this->topology(), m_config.nozzle_diameter.values, multi_diameter_mode);
+        std::vector<MultiNozzleUtils::NozzleInfo> usable = MultiNozzleUtils::build_nozzle_list(*this->topology());
+        if (!multi_diameter_mode)
+            MultiNozzleUtils::leave_out_other_sizes(usable, m_config.nozzle_diameter.values);
         const std::vector<std::string> selected_diameters =
             multi_diameter_mode ? MultiNozzleUtils::nozzle_diameter_keys_for_filaments(m_config.filament_diameter_map.values) :
                                   std::vector<std::string>();

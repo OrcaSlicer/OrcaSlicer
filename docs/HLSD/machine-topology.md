@@ -147,9 +147,9 @@ and a TPU285 hotend prints no other filament size (`filament_diameter_matches_no
 On a printer whose extruder variant list offers TPU285, `Print::validate()` checks each filament against the hotends
 the grouping would give it, with the grouping's own helpers:
 
-- the usable hotends of `build_usable_nozzle_list()` in `MultiNozzleUtils`: installed and, with multi nozzle diameter
-  mode off, of the printer's nozzle diameter. With the mode on, only those of the size chosen for the filament
-  (`nozzle_diameter_matches_selection()` in `FilamentGroupUtils`).
+- the usable hotends: installed in `build_nozzle_list()` and, with multi nozzle diameter mode off, of the printer's
+  nozzle diameter (`leave_out_other_sizes()` in `MultiNozzleUtils`). With the mode on, only those of the size chosen
+  for the filament (`nozzle_diameter_matches_selection()` in `FilamentGroupUtils`).
 - in Manual mode, the flow type `grouping_filament_volume_map()` pins the filament to.
 - in Nozzle Manual mode, the hotend `ToolOrdering::get_nozzle_manual_filament_maps()` puts the filament on.
 
