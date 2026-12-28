@@ -168,12 +168,12 @@ std::optional<PublishedSelectionClipboard> publish_selection_clipboard(Selection
 {
     if (std::holds_alternative<std::monostate>(selection))
         return {};
-    auto contents = std::make_shared<const SelectionClipboard>(std::move(selection));
-    SelectionClipboardOffer offer{get_kind(*contents), boost::uuids::to_string(boost::uuids::random_generator()())};
-    const bool published = publish_clipboard_transfer(offer_text(offer),
-        [id = offer.id, contents, filaments = clipboard_project_filaments(bundle)] {
-            return encode_offer(id, *contents, filaments);
-        });
+    SelectionClipboardOffer offer{get_kind(selection), boost::uuids::to_string(boost::uuids::random_generator()())};
+    auto contents = std::make_shared<const SelectionClipboardSnapshot>(
+        SelectionClipboardSnapshot{std::move(selection), clipboard_project_filaments(bundle)});
+    const bool published = publish_clipboard_transfer(offer_text(offer), [id = offer.id, contents] {
+        return encode_offer(id, contents->selection, contents->filaments);
+    });
     if (!published)
         return {};
     return PublishedSelectionClipboard{std::move(offer), std::move(contents)};
@@ -191,7 +191,7 @@ std::optional<SelectionClipboardOffer> read_selection_clipboard_offer()
     return SelectionClipboardOffer{static_cast<Kind>(kind), text->substr(offer_prefix.size() + 1)};
 }
 
-std::optional<ReceivedSelectionClipboard> read_selection_clipboard(const SelectionClipboardOffer& offer)
+std::shared_ptr<const SelectionClipboardSnapshot> read_selection_clipboard(const SelectionClipboardOffer& offer)
 {
     const auto payload = read_clipboard_transfer_payload();
     if (!payload || payload->size() < offer.id.size() || payload->compare(0, offer.id.size(), offer.id) != 0)
@@ -205,7 +205,8 @@ std::optional<ReceivedSelectionClipboard> read_selection_clipboard(const Selecti
     auto selection = decode_selection_clipboard(std::string_view(*payload).substr(boundary + 1));
     if (!selection || get_kind(*selection) != offer.kind)
         return {};
-    return ReceivedSelectionClipboard{std::move(*selection), std::move(*filaments)};
+    return std::make_shared<const SelectionClipboardSnapshot>(
+        SelectionClipboardSnapshot{std::move(*selection), std::move(*filaments)});
 }
 
 std::optional<std::map<int, int>> clipboard_filament_mapping(wxWindow* parent, const ClipboardFilamentReferences& references,
@@ -239,16 +240,6 @@ std::optional<std::map<int, int>> clipboard_filament_mapping(wxWindow* parent, c
         mapping.emplace(from, choices.at(dialog.GetSelection()));
     }
     return mapping;
-}
-
-bool map_received_selection_filaments(wxWindow* parent, ReceivedSelectionClipboard& received, const PresetBundle& target)
-{
-    const auto references = selection_filament_references(received.selection);
-    if (references.slots.empty())
-        return true;
-    const auto target_slots = clipboard_project_filaments(target);
-    const auto mapping = clipboard_filament_mapping(parent, references, received.filaments, target_slots);
-    return mapping && remap_selection_filaments(received.selection, *mapping, target_slots);
 }
 
 } // namespace Slic3r::GUI

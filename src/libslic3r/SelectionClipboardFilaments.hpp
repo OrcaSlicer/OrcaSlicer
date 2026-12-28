@@ -23,6 +23,8 @@ struct ClipboardFilament
     std::string gradient_range;
     std::string gradient_curve;
     bool per_part = false;
+
+    bool operator==(const ClipboardFilament& other) const;
 };
 
 struct ClipboardFilamentReferences

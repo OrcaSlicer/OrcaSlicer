@@ -25,16 +25,16 @@ struct SelectionClipboardOffer
     std::string id;
 };
 
-struct PublishedSelectionClipboard
-{
-    SelectionClipboardOffer offer;
-    std::shared_ptr<const SelectionClipboard> selection;
-};
-
-struct ReceivedSelectionClipboard
+struct SelectionClipboardSnapshot
 {
     SelectionClipboard selection;
     std::vector<ClipboardFilament> filaments;
+};
+
+struct PublishedSelectionClipboard
+{
+    SelectionClipboardOffer offer;
+    std::shared_ptr<const SelectionClipboardSnapshot> snapshot;
 };
 
 std::string encode_clipboard_filaments(const std::vector<ClipboardFilament>& filaments);
@@ -44,8 +44,7 @@ std::optional<std::map<int, int>> clipboard_filament_mapping(wxWindow* parent, c
 std::vector<ClipboardFilament> clipboard_project_filaments(const PresetBundle& bundle);
 std::optional<PublishedSelectionClipboard> publish_selection_clipboard(SelectionClipboard selection, const PresetBundle& bundle);
 std::optional<SelectionClipboardOffer> read_selection_clipboard_offer();
-std::optional<ReceivedSelectionClipboard> read_selection_clipboard(const SelectionClipboardOffer& offer);
-bool map_received_selection_filaments(wxWindow* parent, ReceivedSelectionClipboard& received, const PresetBundle& target);
+std::shared_ptr<const SelectionClipboardSnapshot> read_selection_clipboard(const SelectionClipboardOffer& offer);
 
 } // namespace GUI
 } // namespace Slic3r

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <map>
 #include <set>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -25,11 +26,14 @@ template<class Selection, class F> void visit_configs(Selection& selection, cons
         for (const auto& [id, material] : geometry->model.materials)
             f(material->config, true);
         for (auto* object : geometry->model.objects) {
-            f(object->config, true);
+            // A parts paste keeps the destination object's overrides and height ranges.
+            if (geometry->mode == ClipboardGeometry::Mode::Objects) {
+                f(object->config, true);
+                for (auto& [range, config] : object->layer_config_ranges)
+                    f(config, true);
+            }
             for (auto* volume : object->volumes)
                 f(volume->config, true);
-            for (auto& [range, config] : object->layer_config_ranges)
-                f(config, true);
         }
     } else if (auto* ranges = std::get_if<ClipboardHeightRanges>(&selection)) {
         for (auto& [range, config] : ranges->ranges)
@@ -77,6 +81,13 @@ template<class Matches> int unique_match(const std::vector<ClipboardFilament>& t
 }
 
 } // namespace
+
+bool ClipboardFilament::operator==(const ClipboardFilament& other) const
+{
+    return std::tie(preset, type, colour, mixed, components, ratios, gradient, gradient_range, gradient_curve, per_part) ==
+           std::tie(other.preset, other.type, other.colour, other.mixed, other.components, other.ratios,
+                    other.gradient, other.gradient_range, other.gradient_curve, other.per_part);
+}
 
 ClipboardFilamentReferences selection_filament_references(const SelectionClipboard& selection)
 {

@@ -95,3 +95,42 @@ TEST_CASE("Process settings leave extruder inheritance alone and reject mixed su
     CHECK(config.opt_int("support_filament") == 1);
     CHECK(config.opt_int("inner_wall_filament_id") == 0);
 }
+
+TEST_CASE("A parts clipboard only maps the slots of the pasted volumes", "[SelectionClipboardFilaments]")
+{
+    SelectionClipboard selection = ClipboardGeometry{ClipboardGeometry::Mode::Parts, {}, {}};
+    auto* object = std::get<ClipboardGeometry>(selection).model.add_object();
+    object->config.set("extruder", 2);
+    object->layer_config_ranges[{1., 2.}].set("support_filament", 3);
+    object->add_instance();
+    auto* part = object->add_volume(TriangleMesh(its_make_cube(2., 2., 2.)));
+    part->config.set("extruder", 1);
+
+    const auto references = selection_filament_references(selection);
+    CHECK(references.slots == std::set<int>{0});
+    CHECK(references.physical_only.empty());
+    CHECK(remap_selection_filaments(selection, {{0, 0}}, {physical("PLA", "red")}));
+}
+
+TEST_CASE("Local filament snapshots detect slot, colour and blend changes", "[SelectionClipboardFilaments]")
+{
+    const auto red = physical("PLA", "red");
+    const auto blue = physical("PLA", "blue");
+    ClipboardFilament mix;
+    mix.mixed = true;
+    mix.components = {1, 2};
+    mix.ratios = "0.4,0.6";
+    const std::vector<ClipboardFilament> source{red, blue, mix};
+    CHECK(source == std::vector<ClipboardFilament>{red, blue, mix});
+    CHECK(source != std::vector<ClipboardFilament>{blue, red, mix});
+    CHECK(source != std::vector<ClipboardFilament>{red, blue});
+    auto changed = source;
+    changed.front().colour = "green";
+    CHECK(changed != source);
+    changed = source;
+    changed.back().ratios = "0.7,0.3";
+    CHECK(changed != source);
+    changed = source;
+    changed.back().components = {2, 1};
+    CHECK(changed != source);
+}

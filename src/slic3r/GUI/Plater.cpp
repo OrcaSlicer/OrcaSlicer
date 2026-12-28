@@ -184,6 +184,7 @@
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SelectionClipboard.hpp"
+#include "libslic3r/SelectionClipboardFilaments.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
 #include "libslic3r/SLA/ReprojectPointsOnMesh.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -7542,7 +7543,7 @@ struct Plater::priv
 
     MenuFactory menus;
     std::optional<PublishedSelectionClipboard> selection_clipboard;
-    std::optional<ReceivedSelectionClipboard> received_clipboard;
+    std::shared_ptr<const SelectionClipboardSnapshot> received_clipboard;
     std::optional<SelectionClipboardOffer> received_clipboard_offer;
     bool publish_selection(SelectionClipboard selection);
     bool can_apply_clipboard_offer(const SelectionClipboardOffer& offer, bool settings_only) const;
@@ -23954,7 +23955,7 @@ bool Plater::priv::can_apply_clipboard_offer(const SelectionClipboardOffer& offe
         if (settings_only)
             return false;
         if (selection_clipboard && selection_clipboard->offer.id == offer.id) {
-            if (const auto* geometry = std::get_if<ClipboardGeometry>(selection_clipboard->selection.get()))
+            if (const auto* geometry = std::get_if<ClipboardGeometry>(&selection_clipboard->snapshot->selection))
                 return selection.can_paste_geometry(*geometry);
             return false;
         }
@@ -24015,13 +24016,11 @@ void Plater::paste_from_clipboard(bool settings_only)
 
     auto* list = p->sidebar->obj_list();
     auto& selection = p->view3D->get_canvas3d()->get_selection();
-    std::optional<ReceivedSelectionClipboard> remote;
-    std::shared_ptr<const SelectionClipboard> local;
-    const SelectionClipboard* data;
-    if (p->selection_clipboard && p->selection_clipboard->offer.id == offer->id &&
-        p->selection_clipboard->offer.kind == offer->kind) {
-        local = p->selection_clipboard->selection;
-        data = local.get();
+    const bool local = p->selection_clipboard && p->selection_clipboard->offer.id == offer->id &&
+                       p->selection_clipboard->offer.kind == offer->kind;
+    std::shared_ptr<const SelectionClipboardSnapshot> source;
+    if (local) {
+        source = p->selection_clipboard->snapshot;
     } else {
         if (!p->received_clipboard) {
             p->received_clipboard = read_selection_clipboard(*offer);
@@ -24037,11 +24036,25 @@ void Plater::paste_from_clipboard(bool settings_only)
             show_error(this, _L("The copied geometry is incompatible with the current project or selection."));
             return;
         }
-        // Each target applies its own filament mapping. Keep the decoded snapshot intact.
-        remote = p->received_clipboard;
-        if (!map_received_selection_filaments(this, *remote, *wxGetApp().preset_bundle))
-            return;
-        data = &remote->selection;
+        source = p->received_clipboard;
+    }
+
+    // The same window may have switched projects or reordered slots since Copy.
+    // Only remap a working copy so later pastes still see the original assignments.
+    const SelectionClipboard* data = &source->selection;
+    const auto target_slots = clipboard_project_filaments(*wxGetApp().preset_bundle);
+    std::optional<SelectionClipboard> mapped;
+    if (!local || source->filaments != target_slots) {
+        const auto references = selection_filament_references(*data);
+        if (!references.slots.empty()) {
+            const auto mapping = clipboard_filament_mapping(this, references, source->filaments, target_slots);
+            if (!mapping)
+                return;
+            mapped = source->selection;
+            if (!remap_selection_filaments(*mapped, *mapping, target_slots))
+                return;
+            data = &*mapped;
+        }
     }
 
     if (!p->can_apply_clipboard_offer(*offer, settings_only))
