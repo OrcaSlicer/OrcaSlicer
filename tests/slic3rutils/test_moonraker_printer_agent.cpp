@@ -2164,16 +2164,18 @@ protected:
 
 TEST_CASE("The Device tab sets a Qidi printer's chamber and Box heaters up to 65 degrees", "[QidiPrinterAgent][Command]")
 {
-    struct Heater { std::string command, field, name; };
-    const Heater heater = GENERATE(Heater{"set_ctt", "ctt_val", "chamber"}, Heater{"set_filament_box_temp", "temp", "heater_box1"});
-    CAPTURE(heater.name);
+    // The chamber through Qidi's own macro, which does more than set the heater on some models
+    struct Heater { std::string command, field, script; };
+    const Heater heater = GENERATE(Heater{"set_ctt", "ctt_val", "M141 S"},
+                                   Heater{"set_filament_box_temp", "temp", "SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET="});
+    CAPTURE(heater.command);
 
     FakePrinter printer(Behavior::AnswersPings);
     const auto  set = [&](MoonrakerPrinterAgent& agent, const nlohmann::json& temp) {
         // The chamber's command has no id, and ignores this one
         return agent.send_message("printer", nlohmann::json{{"print", {{"command", heater.command}, {"id", 0}, {heater.field, temp}}}}.dump(), 0, 0);
     };
-    const std::string script = "SET_HEATER_TEMPERATURE HEATER=" + heater.name + " TARGET=";
+    const std::string& script = heater.script;
 
     QidiHeaterAgent agent(printer);
     CHECK(set(agent, 65) == BAMBU_NETWORK_SUCCESS);
@@ -2223,9 +2225,9 @@ TEST_CASE("A chamber target below the printer's own minimum is refused", "[QidiP
     CHECK(set(44) == BAMBU_NETWORK_ERR_INVALID_RESULT);
     CHECK(set(1) == BAMBU_NETWORK_ERR_INVALID_RESULT);
     CHECK(set(45) == BAMBU_NETWORK_SUCCESS);
-    CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=chamber TARGET=45"));
+    CHECK(printer.wait_for_script("M141 S45"));
     CHECK(set(0) == BAMBU_NETWORK_SUCCESS);
-    CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=chamber TARGET=0"));
+    CHECK(printer.wait_for_script("M141 S0"));
     agent.stop_status_stream();
 }
 

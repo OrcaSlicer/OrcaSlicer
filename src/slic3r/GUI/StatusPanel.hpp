@@ -754,7 +754,6 @@ protected:
     wxWebRequest web_request;
     bool bed_temp_input    = false;
     bool nozzle_temp_input = false;
-    bool cham_temp_input   = false;
     bool request_model_info_flag = false;
     int speed_lvl = 1; // 0 - 3
     int speed_lvl_timeout {0};
@@ -804,7 +803,7 @@ protected:
     void on_nozzle_temp_kill_focus(wxFocusEvent &event);
     void on_nozzle_temp_set_focus(wxFocusEvent &event);
     void on_set_nozzle_temp(int nozzle_id);
-    void on_set_chamber_temp();
+    void on_set_chamber_temp(long chamber_temp);
     void on_set_filament_box_temp(long temp);
 
     /* extruder apis */
@@ -832,8 +831,6 @@ protected:
     void on_ams_retry(wxCommandEvent &event);
 
     void on_fan_changed(wxCommandEvent& event);
-    void on_cham_temp_kill_focus(wxFocusEvent& event);
-    void on_cham_temp_set_focus(wxFocusEvent& event);
     void on_switch_speed(wxCommandEvent& event);
     void on_lamp_switch(wxCommandEvent &event);
     void on_printing_fan_switch(wxCommandEvent &event);

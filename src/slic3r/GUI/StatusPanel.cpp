@@ -2933,7 +2933,7 @@ void StatusPanel::wire_controls()
         } else if (id == m_tempCtrl_chamber->GetType()) {
             if (!m_tempCtrl_chamber->IsOnChanging()) {
                 m_tempCtrl_chamber->SetOnChanging();
-                on_set_chamber_temp();
+                on_set_chamber_temp(e.GetExtraLong());
                 m_tempCtrl_chamber->ReSetOnChanging();
             }
         } else if (id == m_tempCtrl_filament_box->GetType()) {
@@ -2959,8 +2959,6 @@ void StatusPanel::wire_controls()
     m_tempCtrl_nozzle->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
     m_tempCtrl_nozzle_deputy->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_kill_focus), NULL, this);
     m_tempCtrl_nozzle_deputy->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_nozzle_temp_set_focus), NULL, this);
-    m_tempCtrl_chamber->Connect(wxEVT_KILL_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_kill_focus), NULL, this);
-    m_tempCtrl_chamber->Connect(wxEVT_SET_FOCUS, wxFocusEventHandler(StatusPanel::on_cham_temp_set_focus), NULL, this);
     m_switch_lamp->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_lamp_switch), NULL, this);
     //m_switch_nozzle_fan->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_nozzle_fan_switch), NULL, this); // TODO
     //m_switch_printing_fan->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_nozzle_fan_switch), NULL, this);
@@ -3710,7 +3708,7 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
         else
         {
             /*update temprature if not input temp target*/
-            if (!cham_temp_input) { m_tempCtrl_chamber->SetTagTemp(obj->chamber_temp_target); }
+            if (!m_tempCtrl_chamber->IsEditing()) { m_tempCtrl_chamber->SetTagTemp(obj->chamber_temp_target); }
         }
     }
     else
@@ -5055,14 +5053,12 @@ void StatusPanel::on_set_filament_box_temp(long temp)
     obj->command_set_filament_box(obj->GetFilamentBoxHeaters().front().id, static_cast<int>(temp));
 }
 
-void StatusPanel::on_set_chamber_temp()
+void StatusPanel::on_set_chamber_temp(long chamber_temp)
 {
     if (!obj) {return;}
 
-    wxString str = m_tempCtrl_chamber->GetTextCtrl()->GetValue();
     try {
-        long chamber_temp;
-        if (str.ToLong(&chamber_temp) && obj) {
+        if (chamber_temp >= 0) {
             // Leaving the field sends a target that Enter refuses, and the printer would drop it without a message
             if (chamber_temp != 0 && chamber_temp < m_tempCtrl_chamber->get_min_temp()) {
                 m_tempCtrl_chamber->SetTagTemp(obj->chamber_temp_target);
@@ -5072,9 +5068,9 @@ void StatusPanel::on_set_chamber_temp()
             set_hold_count(m_temp_chamber_timeout);
             if (chamber_temp > m_tempCtrl_chamber->get_max_temp()) {
                 chamber_temp = m_tempCtrl_chamber->get_max_temp();
-                m_tempCtrl_chamber->SetTagTemp(wxString::Format("%d", chamber_temp));
                 m_tempCtrl_chamber->Warning(false);
             }
+            m_tempCtrl_chamber->SetTagTemp(static_cast<int>(chamber_temp));
 
             if(obj->is_in_printing() && obj->GetFan()->GetSupportAirduct() && obj->GetFan()->is_at_cooling_mode())
             {
@@ -5625,18 +5621,6 @@ void StatusPanel::on_fan_changed(wxCommandEvent& event)
     auto type = event.GetInt();
     auto speed = atoi(event.GetString().c_str());
     set_hold_count(this->m_switch_cham_fan_timeout);
-}
-
-void StatusPanel::on_cham_temp_kill_focus(wxFocusEvent& event)
-{
-    event.Skip();
-    cham_temp_input = false;
-}
-
-void StatusPanel::on_cham_temp_set_focus(wxFocusEvent& event)
-{
-    event.Skip();
-    cham_temp_input = true;
 }
 
 void StatusPanel::on_bed_temp_kill_focus(wxFocusEvent &event)

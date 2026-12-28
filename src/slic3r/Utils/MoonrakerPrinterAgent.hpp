@@ -143,6 +143,7 @@ public:
         std::string object;       // Klipper object (full name, "heater_generic chamber"), or empty for none
         int         max_temp = 0; // the highest target it takes
         int         min_temp = 0; // the lowest target it takes, besides the 0 that turns it off
+        std::string gcode;        // sets it when followed by the target ("M141 S"), or empty for SET_HEATER_TEMPERATURE
     };
     // The status report's "filament_box_heaters" from the cached Klipper heaters: those the printer has, each with its
     // index in `heaters` as id. `status` keeps the last values of a heater that is gone, so `objects`, the printer's
@@ -288,7 +289,7 @@ protected:
     // chamber's min_temp is read from the printer.
     virtual DeviceHeater              chamber_heater() const { return {}; }
     virtual std::vector<DeviceHeater> filament_box_heaters() const { return {}; }
-    // Sets the target of a heater the Device tab controls, as SET_HEATER_TEMPERATURE; refused unless 0 or min_temp..max_temp
+    // Sets the target of a heater the Device tab controls; refused unless 0 or min_temp..max_temp
     int set_device_heater(const std::string& dev_id, const DeviceHeater& heater, const nlohmann::json& temp);
     // Starts the print of a file already uploaded to the gcodes root
     virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);

@@ -48,8 +48,9 @@ public:
                                         const std::string&      type,
                                         const std::string&      setting_id);
 
-    // The heater M141 sets, up to the temperature that macro limits it to
-    static DeviceHeater qidi_chamber_heater() { return {"heater_generic chamber", 65}; }
+    // The heater M141 sets, up to the temperature that macro limits it to on most models. Set through the macro, which on
+    // the X-Max 4 also stops the chamber circulation fan.
+    static DeviceHeater qidi_chamber_heater() { return {"heater_generic chamber", 65, 0, "M141 S"}; }
     // The first Qidi Box's heater, up to the highest temperature the Box takes
     static DeviceHeater qidi_box_heater() { return {"heater_generic heater_box1", 65}; }
 

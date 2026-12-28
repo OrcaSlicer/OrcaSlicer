@@ -1567,7 +1567,8 @@ int MoonrakerPrinterAgent::set_device_heater(const std::string& dev_id, const De
             return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
         }
     }
-    send_gcode_async(dev_id, "SET_HEATER_TEMPERATURE HEATER=" + heater.object.substr(space + 1) + " TARGET=" + std::to_string(temp.get<int>()));
+    const std::string command = !heater.gcode.empty() ? heater.gcode : "SET_HEATER_TEMPERATURE HEATER=" + heater.object.substr(space + 1) + " TARGET=";
+    send_gcode_async(dev_id, command + std::to_string(temp.get<int>()));
     return BAMBU_NETWORK_SUCCESS;
 }
 
