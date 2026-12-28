@@ -10,12 +10,12 @@ The loader reads a fixed set of keys from a `machine_model` and stores only thes
 are recognised and discarded):
 
 `name`, `model_id`, `nozzle_diameter`, `machine_tech`, `family`, `bed_model`, `bed_texture`,
-`hotend_model`, `default_materials`, `not_support_bed_type`, `image_bed_type`,
+`hotend_model`, `default_materials`, `not_support_bed_type`, `default_bed_type`, `image_bed_type`,
 `bottom_texture_end_name`, `bottom_texture_rect`, `bottom_texture_rect_longer`, `middle_texture_rect`,
 `use_double_extruder_default_texture`.
 
-**Everything else is silently dropped**, a printer config key such as `default_bed_type` or a
-misspelling included, so a neighbour carrying a key is no evidence it does anything. Printer config options belong on the `machine` preset, never here. The loader drops a model
+**Everything else is silently dropped**, a printer config key such as `support_multi_bed_types` or a
+misspelling included, so a neighbour carrying a key is no evidence it does anything. Printer config options belong on the `machine` preset, never here; `default_bed_type` works in either. The loader drops a model
 silently if its index entry has no name or its `nozzle_diameter` yields no sizes; `check` also requires
 the file's own `name`.
 
@@ -41,6 +41,7 @@ the file's own `name`.
 | `machine_tech` | only a value starting with `SL` means SLA; everything else is FFF. Write `FFF`; `FGF` behaves as FFF. |
 | `nozzle_diameter` | `;`-separated string, one token per available size. Order is free (`0.4;0.2;0.6;0.8` puts the default first). This list is the authoritative set of legal `printer_variant` values. |
 | `default_materials` | `;`-separated filament **preset names**, not `,`; case-sensitive (`@System`); order is ignored. Used to preselect filaments in the setup wizard *and* to install a printer's filaments on first run, so a dangling entry costs a real user a filament. Every name must exist (`check` fails on a name matching no filament file, here or in `default_filament_profile`), and every variant of the model needs at least one entry compatible with it (`validate_system`). |
+| `default_bed_type` | the plate selected for a printer the user has not chosen one for, by plate name (`Textured PEI Plate`). A `machine` preset's own `default_bed_type` wins over it. Name a plate only when the printer's filaments set that plate's temperatures: an unset one is 45 °C or less, and 0 means the filament does not support the plate. |
 | `family` | a wizard grouping label only; give every model one. |
 
 ### `model_id`
@@ -149,7 +150,7 @@ leaves its own model's size in exactly that state.
 - `printable_area` is an array of `"XxY"` strings: four points for a rectangle; a delta or other circular bed
   is a polygon with one point per segment.
 - A non-BBL printer shows the plate selector only with `support_multi_bed_types` `"1"`; otherwise it
-  uses its `default_bed_type` (a plate name such as `"Textured PEI Plate"`; High Temp Plate when unset).
+  uses its `default_bed_type`, or its model's (a plate name such as `"Textured PEI Plate"`; High Temp Plate when neither is set).
   Filaments still set every plate
   ([twelve keys](filament-profiles.md#bed-temperature-is-twelve-keys-not-one)).
 - `gcode_flavor` is usually set once in the base; the common values are `klipper`, `marlin`, `marlin2`
