@@ -5376,6 +5376,81 @@ TEST_CASE("Organic support dots with their axis over nothing are dropped though 
     CHECK(paths == (off > .5 ? 1 : 2));
 }
 
+TEST_CASE("Organic support dots standing on one another go with the lowest of them", "[TreeSupport][Organic][Material]")
+{
+    using namespace organic_tdd;
+    // On each layer over the first a bead no longer than three lines on the one below, and nine tenths of a line off it
+    // a dot, touching it by its edge only, over the dot of the layer below.
+    struct Case
+    {
+        const char *name;
+        bool        dots_stay;
+        bool        post;          // whether a bead lies under the lowest dot
+        bool        contoured;     // whether that one leaves the height of its layer
+        bool        beside_model;  // half a line off the model, which holds none of them
+        bool        crumb;         // whether a crumb hangs on a layer in the middle
+        // Whether a bead there, too long for a dot, stands on the dot below only, and whether that is the last dot.
+        bool        bead     = false;
+        bool        last_dot = false;
+    };
+    const Case &c = GENERATE(values<Case>({
+        { "over nothing", false, false, false, false, false },
+        { "over a bead", true, true, false, false, false },
+        { "over a contoured bead", true, true, true, false, false },
+        { "beside the model", false, false, false, true, false },
+        { "beside a crumb", false, false, false, false, true },
+        { "over a bead beside a crumb", true, true, false, false, true },
+        { "under a bead", false, false, false, false, false, true },
+        { "over a bead and under one", true, true, false, false, false, true },
+        { "ending under a bead", false, false, false, false, false, true, true },
+        { "over a bead and ending under one", true, true, false, false, false, true, true },
+    }));
+    const int plate_only = GENERATE(0, 1);
+    CAPTURE(c.name, plate_only);
+    DynamicPrintConfig settings = config("default");
+    settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
+        {"support_on_build_plate_only", plate_only}, {"layer_change_gcode", "G92 E0\n"}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(2., 2., 1.)}, print, model, settings, nullptr, false);
+    INFO(print.validate().string);
+    REQUIRE(print.validate().string.empty());
+    print.process();
+    PrintObject &object = *print.get_object(0);
+    object.clear_support_layers();
+    const Flow flow(float(line_width), .1f, .2f);
+    // The model lies within a millimetre of the origin.
+    const double dots_y = c.beside_model ? 1. + .5 * line_width : 8.;
+    const auto   add    = [&flow](SupportLayer &layer, const double x, const double half, const double y) {
+        extrusion_entities_append_paths(layer.support_fills.entities,
+            Polylines{ Polyline({ Point::new_scale(x - half, y), Point::new_scale(x + half, y) }) },
+            erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height());
+    };
+    constexpr size_t layers = 8;
+    const size_t     dots   = c.last_dot ? layers / 2 - 1 : layers - 1;
+    for (size_t i = 0; i < layers; ++ i) {
+        SupportLayer &layer = *object.add_support_layer(int(i), 0, .1, .1 * double(i + 1));
+        add(layer, 0., i == 0 ? 2. : 1.4 * line_width, dots_y + .9 * line_width);
+        if (i > 0 && i <= dots)
+            add(layer, 0., .06, dots_y);
+        else if (i == 0 && c.post) {
+            add(layer, 0., .4, dots_y);
+            dynamic_cast<ExtrusionPath&>(*layer.support_fills.entities.back()).z_contoured = c.contoured;
+        }
+        if (c.crumb && i == layers / 2)
+            add(layer, 8., .06, 8.);
+        if (c.bead && i == layers / 2)
+            add(layer, 0., 1.4 * line_width, dots_y - .9 * line_width);
+    }
+    std::vector<coordf_t> floating;
+    CHECK(remove_floating_support_crumbs(object, scaled<double>(1.) * scaled<double>(line_width), &floating) ==
+        (c.dots_stay ? 0 : dots + size_t(c.bead)) + size_t(c.crumb));
+    for (size_t i = 1; i < layers; ++ i)
+        CHECK(object.support_layers()[i]->support_fills.entities.size() ==
+            1 + (c.dots_stay ? size_t(i <= dots) + size_t(c.bead && i == layers / 2) : 0));
+    CHECK(floating == floating_support_islands(object, 0.));
+}
+
 TEST_CASE("Organic support stubs hanging beside a wall and dots there are dropped where nothing needs them", "[TreeSupport][Organic][Material][Regression]")
 {
     using namespace organic_tdd;

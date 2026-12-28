@@ -7,6 +7,7 @@
 #include "../PrintBase.hpp"
 #include "../Fill/FillBase.hpp"
 #include "../MutablePolygon.hpp"
+#include "../ParallelForFirstError.hpp"
 #include "../Geometry.hpp"
 #include "../Point.hpp"
 
@@ -20,8 +21,8 @@
 #include <memory>
 #include <math.h>
 #include <initializer_list>
+#include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
-#include <tbb/partitioner.h>
 #include <utility>
 #include <vector>
 #include <unordered_map>
@@ -1694,10 +1695,16 @@ static void throw_if_canceled(const SupportLayer &layer)
 // Organic: appends to beads the bead of each path of entities, see organic_bead(), in the order of the paths.
 static void organic_append_beads(Polygons &beads, const ExtrusionEntitiesPtr &entities)
 {
+    std::vector<const ExtrusionPath*> paths;
     for (const ExtrusionEntity *entity : entities)
-        for_each_extrusion_path(*entity, [&beads](const ExtrusionPath &path) {
-            polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
-        });
+        for_each_extrusion_path(*entity, [&paths](const ExtrusionPath &path) { paths.push_back(&path); });
+    // A layer under a wide roof has thousands of paths, each with a bead of its own.
+    std::vector<Polygons> path_beads(paths.size());
+    parallel_for_first_error(paths.size(), 32, [&paths, &path_beads](const size_t i) {
+        path_beads[i] = organic_bead(paths[i]->as_polyline(), scale_(paths[i]->width));
+    });
+    for (Polygons &bead : path_beads)
+        polygons_append(beads, std::move(bead));
 }
 
 // Organic: appends to beads the bead of each path of entities that prints, see organic_bead(): not one of no flow, nor
@@ -1878,7 +1885,7 @@ void generate_support_toolpaths(
     };
     std::vector<LayerCache>             layer_caches(support_layers.size());
 
-    tbb::parallel_for(tbb::blocked_range<size_t>(n_raft_layers, support_layers.size()),
+    const auto lay_layers =
         [&config, &slicing_params, &support_params, &support_layers, &bottom_contacts, &top_contacts, &intermediate_layers, &interface_layers, &base_interface_layers, &layer_caches, &loop_interface_processor,
             &bbox_object, &angles, n_raft_layers, link_max_length_factor, organic_double_walls]
             (const tbb::blocked_range<size_t>& range) {
@@ -2464,8 +2471,23 @@ void generate_support_toolpaths(
                 //     support_layer.support_islands_bboxes.emplace_back(get_extents(expoly).inflated(SCALED_EPSILON));
             }
         } // for each support_layer_id
-    // Layer by layer: the layers that take long lie next to each other, and one thread would get them all.
-    }, tbb::simple_partitioner());
+    };
+    // Layer by layer, each as heavy as the outlines it is laid from have points.
+    std::vector<size_t> weights(support_layers.size() - n_raft_layers, 0);
+    for (const SupportGeneratorLayersPtr *layers :
+         { &bottom_contacts, &top_contacts, &intermediate_layers, &interface_layers, &base_interface_layers }) {
+        size_t i = 0;
+        for (const SupportGeneratorLayer *layer : *layers) {
+            while (i < weights.size() && support_layers[n_raft_layers + i]->print_z < layer->print_z - EPSILON)
+                ++ i;
+            if (i < weights.size() && support_layers[n_raft_layers + i]->print_z < layer->print_z + EPSILON)
+                weights[i] += count_points(layer->polygons) + count_points(layer->solid_polygons) +
+                    count_points(layer->inner_trees);
+        }
+    }
+    parallel_for_heaviest_first(weights, [&lay_layers, n_raft_layers](const size_t i) {
+        lay_layers(tbb::blocked_range<size_t>(n_raft_layers + i, n_raft_layers + i + 1));
+    });
 
     // Now modulate the support layer height in parallel.
     tbb::parallel_for(tbb::blocked_range<size_t>(n_raft_layers, support_layers.size()),

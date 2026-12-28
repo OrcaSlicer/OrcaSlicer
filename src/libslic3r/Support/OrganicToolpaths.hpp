@@ -137,6 +137,10 @@ Polygons organic_islands_in_walls(const Polygons &islands, const ExtrusionEntity
 // taken to grow them as one group, see c2_offset_as_group(), as it grows those of footing near the box.
 Polygons organic_footing_near_box(const NearPolygons &footing, const BoundingBox &box, float delta, JoinType join);
 
+// Runs task(i) for each of the weights side by side, the heaviest first: the heaviest layers of a support lie one over
+// another, under a roof, and taken in the order of the layers, one or two threads would be left with them at the end.
+void parallel_for_heaviest_first(const std::vector<size_t> &weights, const std::function<void(size_t)> &task);
+
 // The outlines cut at box, see ClipperUtils::clip_clipper_polygons_with_subject_bbox(), but those that do not reach
 // into it: each point of the box lies inside as many of them as of the outlines, and each edge meeting the box stays as
 // it is.

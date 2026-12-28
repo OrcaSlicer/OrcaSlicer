@@ -18,6 +18,7 @@
 #include "../LocalesUtils.hpp"
 #include "../MultiNozzleUtils.hpp"
 #include "../Model.hpp"
+#include "../ParallelForFirstError.hpp"
 #include "../Flow.hpp"
 #include "../Geometry.hpp"
 #include "../Geometry/MedialAxis.hpp"
@@ -446,10 +447,17 @@ void organic_fill_first_layer(ExtrusionEntitiesPtr &dst, const Polygons &polygon
 // the gaps the loops leave open goes to open, when given.
 static Polylines organic_inward_loops(const Polygons &region, const Flow &flow, ExPolygons *open = nullptr)
 {
-    Polylines   loops;
     const float width = float(flow.scaled_width());
-    for (ExPolygon &part : closing_ex(region, float(SCALED_EPSILON), float(SCALED_EPSILON) + 0.5f * width))
-        for (ExPolygons rings{ std::move(part) }; ! rings.empty();) {
+    ExPolygons  parts = closing_ex(region, float(SCALED_EPSILON), float(SCALED_EPSILON) + 0.5f * width);
+    // The parts are filled side by side: under a wide roof, the trees of a layer have hundreds.
+    struct Filled {
+        Polylines  loops;
+        ExPolygons open;
+    };
+    std::vector<Filled> filled(parts.size());
+    parallel_for_first_error(parts.size(), 1, [&](const size_t i) {
+        Polylines &loops = filled[i].loops;
+        for (ExPolygons rings{ std::move(parts[i]) }; ! rings.empty();) {
             ExPolygons inside;
             for (const ExPolygon &ring : rings) {
                 Polylines ring_loops = draw_perimeters(ring, 0.15 * flow.scaled_spacing());
@@ -460,7 +468,7 @@ static Polylines organic_inward_loops(const Polygons &region, const Flow &flow, 
                     ExPolygons ring_in = offset_ex(gap, - 0.5f * width, jtRound, scaled<double>(0.005));
                     // Less what the beads of the loops round the rings inside it cover, half a line round them.
                     if (open != nullptr)
-                        append(*open, ring_in.empty() ? ExPolygons{ std::move(gap) } :
+                        append(filled[i].open, ring_in.empty() ? ExPolygons{ std::move(gap) } :
                             diff_ex(gap, offset(ring_in, 0.5f * width, jtRound, scaled<double>(0.005))));
                     append(inside, std::move(ring_in));
                 }
@@ -468,8 +476,15 @@ static Polylines organic_inward_loops(const Polygons &region, const Flow &flow, 
             }
             rings = std::move(inside);
         }
-    loops.erase(std::remove_if(loops.begin(), loops.end(),
-        [&flow](const Polyline &loop) { return loop.length() < double(flow.scaled_width()); }), loops.end());
+        loops.erase(std::remove_if(loops.begin(), loops.end(),
+            [&flow](const Polyline &loop) { return loop.length() < double(flow.scaled_width()); }), loops.end());
+    });
+    Polylines loops;
+    for (Filled &part : filled) {
+        append(loops, std::move(part.loops));
+        if (open != nullptr)
+            append(*open, std::move(part.open));
+    }
     return loops;
 }
 
@@ -2143,17 +2158,43 @@ static Polygons support_material(const ExtrusionEntity &fills, const PrintObject
     return union_(covered);
 }
 
+// Runs task(i) for each support layer i of an object, side by side, the heaviest first by the points of its paths and
+// of those of the layer below, which it is checked against.
+template<typename Task> static void for_support_layers(const PrintObject &object, const Task &task)
+{
+    const auto          layers = object.support_layers();
+    std::vector<size_t> weights(layers.size(), 0);
+    for (size_t i = 0; i < layers.size(); ++ i)
+        for_each_extrusion_path(layers[i]->support_fills, [&weights, i](const ExtrusionPath &path) {
+            weights[i] += path.polyline.size();
+            if (i + 1 < weights.size())
+                weights[i + 1] += path.polyline.size();
+        });
+    parallel_for_heaviest_first(weights, task);
+}
+
+void parallel_for_heaviest_first(const std::vector<size_t> &weights, const std::function<void(size_t)> &task)
+{
+    std::vector<size_t> order(weights.size());
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::stable_sort(order.begin(), order.end(),
+        [&weights](const size_t a, const size_t b) { return weights[a] > weights[b]; });
+    std::atomic<size_t> next { 0 };
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, order.size(), 1), [&](const tbb::blocked_range<size_t> &) {
+        // A thread waiting for the others within a layer takes no other layer, which would hold this one back.
+        tbb::this_task_arena::isolate([&]() { task(order[next.fetch_add(1)]); });
+    }, tbb::simple_partitioner());
+}
+
 // The area the extrusions of each support layer of an object cover with their width.
 static std::vector<Polygons> support_covered(const PrintObject &object)
 {
     const auto            layers = object.support_layers();
     std::vector<Polygons> covered(layers.size());
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()), [&object, &layers, &covered](const tbb::blocked_range<size_t> &range) {
-        for (size_t i = range.begin(); i < range.end(); ++ i) {
-            throw_if_canceled(object);
-            covered[i] = support_material(layers[i]->support_fills, &object,
-                layers[i]->id() == 0 && std::abs(layers[i]->bottom_z()) < EPSILON);
-        }
+    for_support_layers(object, [&object, &layers, &covered](const size_t i) {
+        throw_if_canceled(object);
+        covered[i] = support_material(layers[i]->support_fills, &object,
+            layers[i]->id() == 0 && std::abs(layers[i]->bottom_z()) < EPSILON);
     });
     return covered;
 }
@@ -3331,11 +3372,11 @@ static std::vector<std::vector<BeadRun>> beads_hanging_runs(const PrintObject &o
     return hanging;
 }
 
-// The number of runs of the beads of layer i outside its floating islands that hang, see hanging_parts(), over the
-// material below: the support below and, where the support may stand on it, the model. Sideways contact joins such a run
-// to a rooted XY island but puts nothing below it, so the island check does not see it.
-static size_t hanging_runs(const PrintObject &object, const size_t i, const ExPolygons &floating, LayerFooting &footing,
-    const coord_t base_span)
+// The number of runs of the beads of layer i, fills, outside its floating islands that hang, see hanging_parts(), over
+// the material below: the support below and, where the support may stand on it, the model. Sideways contact joins such
+// a run to a rooted XY island but puts nothing below it, so the island check does not see it.
+static size_t hanging_runs(const PrintObject &object, const size_t i, const ExtrusionEntityCollection &fills,
+    const ExPolygons &floating, LayerFooting &footing, const coord_t base_span)
 {
     const SupportLayer &layer  = *object.support_layers()[i];
     const auto         &config = object.config();
@@ -3344,7 +3385,7 @@ static size_t hanging_runs(const PrintObject &object, const size_t i, const ExPo
         return 0;
     const auto flat = [&config](const ExtrusionPath &path) { return flat_support(config, path); };
     AxesOutsideReach outside;
-    for_each_extrusion_path(layer.support_fills, [&](const ExtrusionPath &path) {
+    for_each_extrusion_path(fills, [&](const ExtrusionPath &path) {
         if (flat(path))
             outside.add(path.as_polyline(), coord_t(scale_(path.width)));
     });
@@ -3353,7 +3394,7 @@ static size_t hanging_runs(const PrintObject &object, const size_t i, const ExPo
     std::vector<PiecedBead> beads;
     for (const bool roof : { false, true }) {
         const coord_t gap = roof ? roof_span(config, base_span) : base_span;
-        for_each_bead_pieces(layer.support_fills,
+        for_each_bead_pieces(fills,
             [&](const ExtrusionPath &path) {
                 return flat(path) && (path.role() == erSupportMaterialInterface) == roof;
             },
@@ -3401,17 +3442,17 @@ static size_t hanging_runs(const PrintObject &object, const size_t i, const ExPo
 }
 
 // Appends the print Z of layer i for each of its floating islands at least min_area large, each of its grazing ones,
-// see GrazingIslands, and each run of its beads outside them that hangs over footing, see hanging_runs(). base_span is
-// organic_base_span() of the object, the same on all of its layers.
+// see GrazingIslands, and each run of its beads, fills, outside them that hangs over footing, see hanging_runs().
+// base_span is organic_base_span() of the object, the same on all of its layers.
 static void append_floating_heights(std::vector<coordf_t> &heights, const PrintObject &object, const size_t i,
-    ExPolygons floating, const ExPolygons &grazing, LayerFooting &footing, const coord_t base_span,
-    const double min_area = 0.)
+    const ExtrusionEntityCollection &fills, ExPolygons floating, const ExPolygons &grazing, LayerFooting &footing,
+    const coord_t base_span, const double min_area = 0.)
 {
     const size_t large = std::count_if(floating.begin(), floating.end(),
         [min_area](const ExPolygon &island) { return island.area() >= min_area; });
     append(floating, grazing);
-    heights.insert(heights.end(), large + grazing.size() + hanging_runs(object, i, floating, footing, base_span),
-        object.support_layers()[i]->print_z);
+    heights.insert(heights.end(), large + grazing.size() +
+        hanging_runs(object, i, fills, floating, footing, base_span), object.support_layers()[i]->print_z);
 }
 
 // On a belt printer the floor slopes, and support ends on it at any height: the checks below, which know a flat bed only,
@@ -3441,7 +3482,8 @@ std::vector<coordf_t> floating_support_islands(const PrintObject &object, const 
         throw_if_canceled(object);
         LayerFooting footing(object, covered, i, model, nullptr);
         ExPolygons   islands = floating_islands(object, covered, i, model, nullptr, &grazing);
-        append_floating_heights(floating, object, i, std::move(islands), grazing.islands, footing, base_span, min_area);
+        append_floating_heights(floating, object, i, object.support_layers()[i]->support_fills, std::move(islands),
+            grazing.islands, footing, base_span, min_area);
     }
     return floating;
 }
@@ -3488,8 +3530,8 @@ std::vector<coordf_t> floating_support_islands(const PrintObject &object, const 
             throw_if_canceled(object);
             LayerFooting footing(object, covered, i, model, &ordering);
             ExPolygons   islands = floating_islands(object, covered, i, model, &ordering, &grazing);
-            append_floating_heights(of_copy, object, i, std::move(islands), grazing.islands, footing, base_span,
-                min_area);
+            append_floating_heights(of_copy, object, i, object.support_layers()[i]->support_fills, std::move(islands),
+                grazing.islands, footing, base_span, min_area);
         }
         organic_add_copy_heights(floating, of_copy);
     }
@@ -4835,13 +4877,22 @@ struct FlatBead {
                 append(out, organic_bead(piece.axis, double(piece.width)));
         return out;
     }
-    // How much of its axis near box lies over nothing but footing.
+    // How much of its axis near box lies over nothing but footing, which may reach far beyond it.
     double over_nothing(const BoundingBox &box, const Polygons &footing) const
     {
-        double out = 0.;
-        for (const PiecedBead &stretch : this->near(box))
+        const std::vector<PiecedBead> stretches = this->near(box);
+        if (stretches.empty())
+            return 0.;
+        // Point by point: get_extents() leaves out the box of a path along an axis, which has no area.
+        BoundingBox around;
+        for (const PiecedBead &stretch : stretches)
+            for (const Point &point : stretch.axis.points)
+                around.merge(point);
+        const Polygons near_footing = organic_outlines_into_box(footing, around.inflated(SCALED_EPSILON));
+        double         out          = 0.;
+        for (const PiecedBead &stretch : stretches)
             for (const BeadPiece &piece : stretch.pieces)
-                out += total_length(diff_pl(Polylines{ piece.axis }, footing));
+                out += total_length(diff_pl(Polylines{ piece.axis }, near_footing));
         return out;
     }
     Point front() const { return pieces.front().axis.first_point(); }
@@ -5241,10 +5292,11 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
         const BoundingBox place = stub.box.inflated(2 * stub.width);
         // The longest run of a bead over nothing at the place of the stub, a closed one going on across its seam.
         const auto        longest = [&place](const FlatBead &bead, const Polygons &footing) {
-            double out = 0., across = 0.;
+            double         out = 0., across = 0.;
+            const Polygons near_footing = organic_outlines_into_box(footing, place.inflated(SCALED_EPSILON));
             for (const PiecedBead &stretch : bead.near(place))
                 for (const Polyline &run :
-                     diff_pl(intersection_pl(Polylines{ stretch.axis }, Polygons{ place.polygon() }), footing)) {
+                     diff_pl(intersection_pl(Polylines{ stretch.axis }, Polygons{ place.polygon() }), near_footing)) {
                     out = std::max(out, run.length());
                     for (const Point &end : { bead.front(), bead.back() })
                         if (run.first_point() == end || run.last_point() == end) {
@@ -5348,19 +5400,78 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
     for (const Judged &at : judged)
         if (at.stub->dropped)
             ++ dropped[at.layer];
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()), [&](const tbb::blocked_range<size_t> &range) {
-        for (size_t i = range.begin(); i < range.end(); ++ i) {
-            if (dropped[i] == 0)
-                continue;
-            ExtrusionEntityCollection &fills = layers[i]->support_fills;
-            remove_extrusions_if(fills, [&stubs = beads[i]](const ExtrusionEntity &entity) {
-                return std::any_of(stubs.begin(), stubs.end(),
-                    [&entity](const FlatBead &bead) { return bead.dropped && bead.entity == &entity; });
-            });
-            covered[i] = support_material(fills, &object);
-        }
+    for_support_layers(object, [&](const size_t i) {
+        if (dropped[i] == 0)
+            return;
+        ExtrusionEntityCollection &fills = layers[i]->support_fills;
+        remove_extrusions_if(fills, [&stubs = beads[i]](const ExtrusionEntity &entity) {
+            return std::any_of(stubs.begin(), stubs.end(),
+                [&entity](const FlatBead &bead) { return bead.dropped && bead.entity == &entity; });
+        });
+        covered[i] = support_material(fills, &object);
     });
     return std::accumulate(dropped.begin(), dropped.end(), size_t(0));
+}
+
+// The dots of the base of each layer that hang, see hanging_dot() in remove_floating_support_crumbs(), once those of
+// the layers below are gone too: whether each of its extrusions is one, in the order any_extrusion_of() takes them, or
+// nothing where none is. A guess by the beads right below a dot, for the layers to be checked side by side as they
+// will be without their dots. A dot near the model is taken to stand on it.
+static std::vector<std::vector<char>> guess_hanging_dots(const PrintObject &object, const coord_t near_margin)
+{
+    const PrintObjectConfig           &config = object.config();
+    const auto                         layers = object.support_layers();
+    const double                       gap    = model_footing_gap(object);
+    std::vector<std::vector<char>>     hanging(layers.size());
+    std::vector<std::vector<FlatBead>> beads(layers.size());
+    tbb::parallel_for(size_t(0), layers.size(), [&](const size_t i) {
+        beads[i] = flat_beads(layers[i]->support_fills, config);
+    });
+    // Whether the axis of a dot comes over a bead grown by footing_reach().
+    const auto over = [](const FlatBead &dot, const FlatBead &bead) {
+        for (const PiecedBead &stretch : bead.near(dot.box))
+            for (const BeadPiece &piece : stretch.pieces)
+                for (const BeadPiece &part : dot.pieces)
+                    for (size_t k = 0; k + 1 < piece.axis.size(); ++ k)
+                        for (size_t l = 0; l + 1 < part.axis.size(); ++ l)
+                            if (segments_within(piece.axis.points[k], piece.axis.points[k + 1], part.axis.points[l],
+                                    part.axis.points[l + 1], .5 * double(piece.width) + double(footing_reach())))
+                                return true;
+        return false;
+    };
+    for (size_t i = 1; i < layers.size(); ++ i) {
+        throw_if_canceled(object);
+        const double bottom = layers[i]->bottom_z();
+        if (bottom < EPSILON)
+            continue;
+        std::vector<FlatBead*> dots;
+        for (FlatBead &bead : beads[i])
+            if (bead.base && bead.dot() && std::none_of(bead.pieces.begin(), bead.pieces.end(),
+                    [](const BeadPiece &piece) { return piece.axis.length() > double(piece.width); }))
+                dots.push_back(&bead);
+        tbb::parallel_for(size_t(0), dots.size(), [&](const size_t k) {
+            FlatBead &dot = *dots[k];
+            for (size_t j = i; j -- > 0 && layers[j]->print_z > bottom - EPSILON;)
+                if (layers[j]->print_z < bottom + EPSILON &&
+                    std::any_of(beads[j].begin(), beads[j].end(), [&dot, &over](const FlatBead &bead) {
+                        return ! bead.dropped && bead.box.overlap(dot.box) && over(dot, bead); }))
+                    return;
+            dot.dropped = config.support_on_build_plate_only || ! model_slices_near(object,
+                Polygons{ dot.box.polygon() }, bottom - gap - EPSILON, bottom + EPSILON, near_margin);
+        });
+        std::vector<const ExtrusionEntity*> gone;
+        for (const FlatBead *dot : dots)
+            if (dot->dropped)
+                gone.push_back(dot->entity);
+        if (gone.empty())
+            continue;
+        std::sort(gone.begin(), gone.end());
+        any_extrusion_of(layers[i]->support_fills, [&gone, &at = hanging[i]](const ExtrusionEntity &entity) {
+            at.push_back(char(std::binary_search(gone.begin(), gone.end(), &entity)));
+            return false;
+        });
+    }
+    return hanging;
 }
 
 // A line of a sparse roof running along its outline from one line of its pattern to the next hangs where the roof below
@@ -5482,17 +5593,17 @@ static Polylines straight_roof_line(Polyline axis, const double width, const Pol
     return lines;
 }
 
-// The lines of the sparse roof of layer i that change, with what is printed instead of each, see straight_roof_line().
-// gap is what they bridge, see roof_span().
-static std::vector<std::pair<ExtrusionPath*, Polylines>> straight_roof_lines(PrintObject &object, const size_t i,
-    LayerFooting &footing, const coord_t gap)
+// The lines of the sparse roof of layer i, among its extrusions fills, that change, with what is printed instead of
+// each, see straight_roof_line(). gap is what they bridge, see roof_span().
+static std::vector<std::pair<ExtrusionPath*, Polylines>> straight_roof_lines(const PrintObject &object, const size_t i,
+    ExtrusionEntityCollection &fills, LayerFooting &footing, const coord_t gap)
 {
-    SupportLayer               &layer  = *object.support_layers()[i];
+    const SupportLayer         &layer  = *object.support_layers()[i];
     const PrintObjectConfig    &config = object.config();
     std::vector<ExtrusionPath*> paths;
     AxesOutsideReach            outside;
-    const std::function<void(ExtrusionEntityCollection &)> collect = [&](ExtrusionEntityCollection &fills) {
-        for (ExtrusionEntity *entity : fills.entities)
+    const std::function<void(ExtrusionEntityCollection &)> collect = [&](ExtrusionEntityCollection &collection) {
+        for (ExtrusionEntity *entity : collection.entities)
             if (entity->is_collection())
                 collect(*static_cast<ExtrusionEntityCollection*>(entity));
             else if (auto *path = dynamic_cast<ExtrusionPath*>(entity);
@@ -5501,7 +5612,7 @@ static std::vector<std::pair<ExtrusionPath*, Polylines>> straight_roof_lines(Pri
                 outside.add(path->as_polyline(), scale_(path->width));
             }
     };
-    collect(layer.support_fills);
+    collect(fills);
     outside.clip([&footing](const coord_t width) -> const Polygons & { return footing.reach(false, width); });
     std::vector<std::pair<ExtrusionPath*, Polylines>> changed;
     const Polygons                                    legal = to_polygons(layer.support_islands);
@@ -5513,9 +5624,9 @@ static std::vector<std::pair<ExtrusionPath*, Polylines>> straight_roof_lines(Pri
         const Polyline axis = path->as_polyline();
         if (! outside.near(axis))
             continue;
-        const auto others = [&layer, &all, path](const BoundingBox &box) {
+        const auto others = [&fills, &all, path](const BoundingBox &box) {
             if (all.empty())
-                for_each_extrusion_path(layer.support_fills, [&all](const ExtrusionPath &other) {
+                for_each_extrusion_path(fills, [&all](const ExtrusionPath &other) {
                     Polyline          line   = other.as_polyline();
                     const BoundingBox extent = get_extents(line);
                     all.push_back({ &other, std::move(line), extent });
@@ -5806,39 +5917,88 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
     // the footprints of the model with the passes, and without unused_appendage(), which keeps a cache of the layers it
     // climbs: a layer that would call it goes to the passes, as does one the passes find otherwise, and one over a
     // layer they change. Checked layer by layer only, these checks took almost all of the time of the passes.
-    std::vector<std::optional<std::vector<coordf_t>>> settled(covered.size());
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, covered.size()), [&](const tbb::blocked_range<size_t> &range) {
-        for (size_t i = range.begin(); i < range.end(); ++ i) {
+    // Often all that changes are dots, which hang one over another through the largest layers. So the dots that go are
+    // guessed, and each layer is checked as the passes find it: first with its dots, over the layers below without
+    // theirs, where the passes have to drop the dots guessed and nothing else, and then without them. Where they do
+    // otherwise, or leave a layer below otherwise than without the dots guessed, the layer goes to the passes.
+    struct WithoutDots {
+        ExtrusionEntityCollection fills;
+        Polygons                  covered;
+    };
+    std::vector<std::vector<char>>            dots(covered.size());
+    std::vector<std::unique_ptr<WithoutDots>> without_dots(covered.size());
+    if (hollow_organic(config)) {
+        dots = guess_hanging_dots(object, SupportParameters(object).support_material_flow.scaled_width());
+        for_support_layers(object, [&](const size_t i) {
             throw_if_canceled(object);
-            const SupportLayer              &layer = *object.support_layers()[i];
-            const ExtrusionEntityCollection &fills = layer.support_fills;
-            LayerFooting                     footing(object, covered, i, model, nullptr);
-            GrazingIslands                   grazing{ sliver };
-            ExPolygons                       kept = floating_islands(object, covered, i, model, nullptr,
-                floating != nullptr ? &grazing : nullptr);
-            grounded[i] = config.support_on_build_plate_only && kept.empty();
-            if (config.support_on_build_plate_only ? ! kept.empty() :
-                    std::any_of(kept.begin(), kept.end(), [&](const ExPolygon &island) { return no_use(i, island); }))
-                continue;
-            if (hollow_organic(config) && layer.bottom_z() >= EPSILON) {
-                bool model_added = config.support_on_build_plate_only;
-                bool with_model  = false;
-                if (any_extrusion_of(fills, [&](const ExtrusionEntity &entity) {
-                        return hanging_dot(entity, footing, model_added, with_model); }))
-                    continue;
-            }
-            if (trim_walls && layer.bottom_z() >= EPSILON &&
-                ! find_tongues(fills, footing, false, [&](const ExPolygon &tongue) {
-                      return config.support_on_build_plate_only || carries_nothing(i, tongue); }).empty())
-                continue;
-            if (sparse_roofs && layer.bottom_z() >= EPSILON && ! in_raft(i) &&
-                ! straight_roof_lines(object, i, footing, roof_gap).empty())
-                continue;
-            std::vector<coordf_t> heights;
-            if (floating != nullptr)
-                append_floating_heights(heights, object, i, std::move(kept), grazing.islands, footing, base_span);
-            settled[i] = std::move(heights);
+            if (dots[i].empty())
+                return;
+            without_dots[i].reset(new WithoutDots{ object.support_layers()[i]->support_fills, {} });
+            size_t at = 0;
+            remove_extrusions_if(without_dots[i]->fills, [&](const ExtrusionEntity &) { return bool(dots[i][at ++]); });
+            without_dots[i]->covered = support_material(without_dots[i]->fills, &object);
+        });
+    }
+    // The layers the passes leave otherwise than they were checked, and whether any of them lies right below layer i.
+    std::vector<bool> other_layers(covered.size(), false);
+    const auto        below_other = [&](const size_t i) {
+        return any_below(i, [&other_layers](const size_t j) { return bool(other_layers[j]); });
+    };
+    std::vector<std::optional<std::vector<coordf_t>>> settled(covered.size());
+    for_support_layers(object, [&](const size_t i) {
+        throw_if_canceled(object);
+        SupportLayer                &layer = *object.support_layers()[i];
+        // The layer and those right below it, where any of them has dots to drop.
+        std::vector<Polygons>        near_covered;
+        const std::vector<Polygons> *state = &covered;
+        if (without_dots[i] || any_below(i, [&](const size_t j) { return without_dots[j] != nullptr; })) {
+            near_covered.resize(covered.size());
+            near_covered[i] = covered[i];
+            any_below(i, [&](const size_t j) {
+                near_covered[j] = without_dots[j] ? without_dots[j]->covered : covered[j];
+                return false;
+            });
+            state = &near_covered;
         }
+        ExtrusionEntityCollection &fills = without_dots[i] ? without_dots[i]->fills : layer.support_fills;
+        LayerFooting               footing(object, *state, i, model, nullptr);
+        GrazingIslands             grazing{ sliver };
+        ExPolygons                 kept;
+        // Whether the passes would drop none of the islands.
+        const auto                 islands_stay = [&]() {
+            kept = floating_islands(object, *state, i, model, nullptr, floating != nullptr ? &grazing : nullptr);
+            return config.support_on_build_plate_only ? kept.empty() :
+                std::none_of(kept.begin(), kept.end(), [&](const ExPolygon &island) { return no_use(i, island); });
+        };
+        const bool                 stay = islands_stay();
+        grounded[i] = config.support_on_build_plate_only && kept.empty();
+        if (! stay)
+            return;
+        if (hollow_organic(config) && layer.bottom_z() >= EPSILON) {
+            bool   model_added = config.support_on_build_plate_only;
+            bool   with_model  = false;
+            size_t at          = 0;
+            if (any_extrusion_of(layer.support_fills, [&](const ExtrusionEntity &entity) {
+                    const bool guessed = without_dots[i] && dots[i][at ++];
+                    return hanging_dot(entity, footing, model_added, with_model) != guessed; }))
+                return;
+        }
+        if (without_dots[i]) {
+            near_covered[i] = without_dots[i]->covered;
+            if (! islands_stay())
+                return;
+        }
+        if (trim_walls && layer.bottom_z() >= EPSILON &&
+            ! find_tongues(fills, footing, false, [&](const ExPolygon &tongue) {
+                  return config.support_on_build_plate_only || carries_nothing(i, tongue); }).empty())
+            return;
+        if (sparse_roofs && layer.bottom_z() >= EPSILON && ! in_raft(i) &&
+            ! straight_roof_lines(object, i, fills, footing, roof_gap).empty())
+            return;
+        std::vector<coordf_t> heights;
+        if (floating != nullptr)
+            append_floating_heights(heights, object, i, fills, std::move(kept), grazing.islands, footing, base_span);
+        settled[i] = std::move(heights);
     });
     // What the passes leave of a layer that its floating heights are found by. The passes of the layers above change
     // neither it nor what it stands on, so the heights of several layers are found at a time, in parallel: until then
@@ -5855,8 +6015,8 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         tbb::parallel_for(size_t(0), cleaned_layers.size(), [&](const size_t k) {
             Cleaned              &at = *cleaned_layers[k];
             std::vector<coordf_t> found;
-            append_floating_heights(found, object, at.layer, std::move(at.kept), at.grazing.islands, at.footing,
-                base_span);
+            append_floating_heights(found, object, at.layer, object.support_layers()[at.layer]->support_fills,
+                std::move(at.kept), at.grazing.islands, at.footing, base_span);
             settled[at.layer] = std::move(found);
         }, tbb::simple_partitioner());
         cleaned_layers.clear();
@@ -5865,10 +6025,18 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         throw_if_canceled(object);
         const SupportLayer &layer = *object.support_layers()[i];
         ExtrusionEntityCollection &fills = object.support_layers()[i]->support_fills;
-        if (settled[i] && ! below_changed(i)) {
+        if (settled[i] && ! below_other(i)) {
             // The pass of dots drops the collections it leaves empty, those already empty too.
+            size_t at = 0;
             if (hollow_organic(config) && layer.bottom_z() >= EPSILON)
-                remove_extrusions_if(fills, [](const ExtrusionEntity &) { return false; });
+                removed += remove_extrusions_if(fills,
+                    [&](const ExtrusionEntity &) { return without_dots[i] && dots[i][at ++]; });
+            if (without_dots[i]) {
+                covered[i]        = std::move(without_dots[i]->covered);
+                changed_layers[i] = true;
+                rooted_layers     = std::min(rooted_layers, i);
+                without_dots[i].reset();
+            }
             continue;
         }
         // The passes below change this layer only, not what it stands on.
@@ -5934,7 +6102,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
                 }
             }
             if (look && sparse_roofs && layer.bottom_z() >= EPSILON && ! in_raft(i))
-                for (auto &[path, lines] : straight_roof_lines(object, i, footing, roof_gap)) {
+                for (auto &[path, lines] : straight_roof_lines(object, i, fills, footing, roof_gap)) {
                     path->polyline = Polyline3(std::move(lines.front()));
                     for (size_t k = 1; k < lines.size(); ++ k)
                         fills.append(ExtrusionPath(Polyline3(std::move(lines[k])), *path));
@@ -6016,6 +6184,8 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             }
             // Clipping a tongue can disconnect tiny fill paths on the same layer.
         } while (changed);
+        other_layers[i] = without_dots[i] ? covered[i] != without_dots[i]->covered : changed_layers[i];
+        without_dots[i].reset();
         if (floating != nullptr) {
             cleaned_layers.emplace_back(std::move(cleaned));
             if (cleaned_layers.size() == 16)
@@ -6288,24 +6458,32 @@ private:
 // whole, but not one lying all in the slivers, which no tree reaches, and nothing of it over a tree of the layer. The
 // trees of the layer below carry what of the slivers is printed, see organic_printed_slivers(). A piece the trees did
 // not see, where the outline grew after them, is printed as it is.
-Polygons split_solid_islands(const Polygons &polygons, const Polygons &solid, const coord_t width, Polygons &fill,
-    const UnheldSolid &unheld)
+// The walls go to walls and what is printed solid to fill, for one island.
+void split_solid_island(const ExPolygon &island, const NearPolygons &solid, const coord_t width, Polygons &walls,
+    Polygons &fill, const UnheldSolid &unheld)
 {
-    if (solid.empty())
-        return polygons;
-    Polygons walls;
-    for (const ExPolygon &island : union_ex(polygons)) {
-        bool     walled = true;
-        // With the rule the inner trees use, see organic_grow_trees_inside_hollow_bodies().
-        Polygons part   = organic_solid_fill(island, solid, width, walled);
-        if (walled) {
-            if (! unheld.empty())
-                part = unheld.without_trees(unheld.held(part));
-            append(walls, to_polygons(island));
-        }
-        append(fill, std::move(part));
+    bool     walled = true;
+    // With the rule the inner trees use, see organic_grow_trees_inside_hollow_bodies().
+    Polygons part   = organic_solid_fill(island,
+        solid.around({ get_extents(island.contour).inflated(SCALED_EPSILON) }), width, walled);
+    if (walled) {
+        if (! unheld.empty())
+            part = unheld.without_trees(unheld.held(part));
+        append(walls, to_polygons(island));
     }
-    return walls;
+    append(fill, std::move(part));
+}
+
+// Prints parts side by side, print(i, paths) the paths of part i, and appends them to dst in the order of the parts. A
+// layer under a wide roof has hundreds of them.
+template<typename Print> void extrude_side_by_side(ExtrusionEntitiesPtr &dst, const size_t parts, const Print &print)
+{
+    std::vector<ExtrusionEntityCollection> printed(parts);
+    parallel_for_first_error(parts, 1, [&](const size_t i) { print(i, printed[i].entities); });
+    for (ExtrusionEntityCollection &part : printed) {
+        dst.insert(dst.end(), part.entities.begin(), part.entities.end());
+        part.entities.clear();
+    }
 }
 
 } // namespace
@@ -6313,8 +6491,15 @@ Polygons split_solid_islands(const Polygons &polygons, const Polygons &solid, co
 Polygons organic_split_solid_islands(const Polygons &polygons, const Polygons &solid, const coord_t width,
     Polygons &fill, const SupportGeneratorLayer *layer)
 {
+    if (solid.empty())
+        return polygons;
     const UnheldSolid unheld(layer, width);
-    return split_solid_islands(polygons, solid, width, fill, unheld);
+    NearPolygons      solid_near;
+    solid_near.append(solid);
+    Polygons walls;
+    for (const ExPolygon &island : union_ex(polygons))
+        split_solid_island(island, solid_near, width, walls, fill, unheld);
+    return walls;
 }
 
 Polygons organic_printed_slivers(const Polygons &parts, const SupportGeneratorLayer &layer, const coord_t width)
@@ -6330,14 +6515,21 @@ Polygons organic_extrude_solid_islands(ExtrusionEntitiesPtr &dst, const Polygons
     if (solid.empty())
         return polygons;
     const UnheldSolid unheld(layer, flow.scaled_width());
+    NearPolygons      solid_near;
+    solid_near.append(solid);
     // Island by island, as the paths are to follow one another.
-    Polygons walls;
-    for (const ExPolygon &island : union_ex(polygons)) {
+    const ExPolygons      islands = union_ex(polygons);
+    std::vector<Polygons> walls(islands.size());
+    extrude_side_by_side(dst, islands.size(), [&](const size_t i, ExtrusionEntitiesPtr &paths) {
         Polygons fill;
-        append(walls, split_solid_islands(to_polygons(island), solid, flow.scaled_width(), fill, unheld));
-        organic_extrude_solid_fill(dst, fill, flow, print_config, object_config);
-    }
-    return walls;
+        for (const ExPolygon &island : union_ex(to_polygons(islands[i])))
+            split_solid_island(island, solid_near, flow.scaled_width(), walls[i], fill, unheld);
+        organic_extrude_solid_fill(paths, fill, flow, print_config, object_config);
+    });
+    Polygons all_walls;
+    for (Polygons &island_walls : walls)
+        append(all_walls, std::move(island_walls));
+    return all_walls;
 }
 
 // Organic: print solid parts of a hollow body as spirals. The spiral is Arachne's, its loops as wide as the part leaves
@@ -6354,14 +6546,15 @@ void organic_extrude_solid_fill(ExtrusionEntitiesPtr &dst, const Polygons &fill,
     params.use_arachne    = true;
     params.layer_height   = flow.height();
     params.extrusion_role = ExtrusionRole::erSupportMaterial;
-    std::unique_ptr<Fill> filler(Fill::new_from_type(ipSpiralInset));
-    filler->spacing             = flow.spacing();
-    filler->print_config        = &print_config;
-    filler->print_object_config = &object_config;
     // The fill sets its outermost loop half a line inside the outline, as a wall.
-    for (ExPolygon &region : union_ex(fill)) {
-        filler->set_bounding_box(get_extents(region));
-        const Surface  surface(stInternal, std::move(region));
+    ExPolygons regions = union_ex(fill);
+    extrude_side_by_side(dst, regions.size(), [&](const size_t i, ExtrusionEntitiesPtr &paths) {
+        std::unique_ptr<Fill> filler(Fill::new_from_type(ipSpiralInset));
+        filler->spacing             = flow.spacing();
+        filler->print_config        = &print_config;
+        filler->print_object_config = &object_config;
+        filler->set_bounding_box(get_extents(regions[i]));
+        const Surface  surface(stInternal, std::move(regions[i]));
         ThickPolylines loops;
         try {
             loops = filler->fill_surface_arachne(&surface, params);
@@ -6377,9 +6570,9 @@ void organic_extrude_solid_fill(ExtrusionEntitiesPtr &dst, const Polygons &fill,
         // a line at least.
         if (loops.empty()) {
             if (Polylines inward = organic_inward_loops(to_polygons(surface.expolygon), flow); ! inward.empty()) {
-                extrusion_entities_append_paths(dst, std::move(inward), ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(),
-                    flow.width(), flow.height());
-                continue;
+                extrusion_entities_append_paths(paths, std::move(inward), ExtrusionRole::erSupportMaterial,
+                    flow.mm3_per_mm(), flow.width(), flow.height());
+                return;
             }
             const float half = 0.5f * float(flow.scaled_width());
             Geometry::MedialAxis(half, 2. * flow.scaled_width(), surface.expolygon).build(&loops);
@@ -6395,11 +6588,11 @@ void organic_extrude_solid_fill(ExtrusionEntitiesPtr &dst, const Polygons &fill,
             if (piece.paths.empty())
                 continue;
             if (piece.first_point() == piece.last_point())
-                dst.emplace_back(new ExtrusionLoop(std::move(piece.paths)));
+                paths.emplace_back(new ExtrusionLoop(std::move(piece.paths)));
             else
-                dst.emplace_back(new ExtrusionMultiPath(std::move(piece)));
+                paths.emplace_back(new ExtrusionMultiPath(std::move(piece)));
         }
-    }
+    });
 }
 
 } // namespace Slic3r

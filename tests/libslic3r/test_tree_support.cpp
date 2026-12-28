@@ -20,6 +20,8 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <tbb/task_arena.h>
+
 #include "libslic3r/Support/OrganicToolpaths.hpp"
 #include "libslic3r/Support/SupportCommon.hpp"
 #include "libslic3r/Support/SupportLayer.hpp"
@@ -455,6 +457,77 @@ TEST_CASE("Organic parts printed solid leave no gap a line could fill", "[TreeSu
         });
     // What the beads leave of the strip is narrower than half a line everywhere.
     CHECK(opening(diff(Polygons{ strip }, covered), scaled<float>(0.25 * width)).empty());
+}
+
+TEST_CASE("Organic layers are taken the heaviest first and each once", "[TreeSupport]")
+{
+    using namespace Slic3r;
+    const std::vector<size_t> weights{ 3, 0, 7, 3, 9, 0, 7 };
+    std::vector<size_t>       order;
+    // On one thread they run in the order they are taken, those as heavy as each other in their own.
+    tbb::task_arena(1).execute([&weights, &order]() {
+        parallel_for_heaviest_first(weights, [&order](const size_t i) { order.push_back(i); });
+    });
+    CHECK(order == std::vector<size_t>{ 4, 2, 6, 0, 3, 1, 5 });
+
+    std::vector<size_t>           many(1000);
+    std::vector<std::atomic<int>> runs(many.size());
+    for (size_t i = 0; i < many.size(); ++ i)
+        many[i] = i * 7919 % 101;
+    parallel_for_heaviest_first(many, [&runs](const size_t i) { ++ runs[i]; });
+    CHECK(std::all_of(runs.begin(), runs.end(), [](const std::atomic<int> &count) { return count == 1; }));
+    const auto fail = [](const size_t i) {
+        if (i == 500)
+            throw std::runtime_error("layer");
+    };
+    CHECK_THROWS_AS(parallel_for_heaviest_first(many, fail), std::runtime_error);
+}
+
+TEST_CASE("Organic solid parts of many bodies are printed as those of each alone in the order of the bodies", "[TreeSupport][Solid]")
+{
+    using namespace Slic3r;
+    const Flow              flow(0.4f, 0.2f, 0.4f);
+    const PrintConfig       print_config;
+    const PrintObjectConfig object_config;
+    // Discs side by side, by turns printed solid all over, with a solid core, and with nothing solid.
+    Polygons bodies, solid;
+    for (int k = 0; k < 24; ++ k) {
+        const auto disc = [k](const double radius) {
+            Polygon circle = make_circle_num_segments(scale_(radius), 48);
+            circle.translate(Point::new_scale(9. * (k % 6), 9. * (k / 6)));
+            return circle;
+        };
+        const double radius = 1.5 + 0.1 * k;
+        bodies.push_back(disc(radius));
+        if (k % 3 < 2)
+            solid.push_back(disc(k % 3 == 0 ? radius : 0.6));
+    }
+    struct Printed {
+        Polylines           axes;
+        std::vector<double> widths;
+        Polygons            walls;
+    };
+    const auto print = [&](const Polygons &polygons, Printed &out) {
+        ExtrusionEntitiesPtr paths;
+        const ScopeGuard     release([&paths] { for (ExtrusionEntity *entity : paths) delete entity; });
+        append(out.walls, organic_extrude_solid_islands(paths, polygons, solid, flow, print_config, object_config));
+        for (const ExtrusionEntity *entity : paths)
+            for_each_extrusion_path(*entity, [&out](const ExtrusionPath &path) {
+                out.axes.emplace_back(path.as_polyline());
+                out.widths.emplace_back(path.width);
+            });
+    };
+    Printed together, alone;
+    print(bodies, together);
+    for (const ExPolygon &body : union_ex(bodies))
+        print(to_polygons(body), alone);
+    CHECK(together.axes == alone.axes);
+    CHECK(together.widths == alone.widths);
+    CHECK(together.walls == alone.walls);
+    // Each solid part is printed, and each body but those solid all over has a wall.
+    CHECK(together.walls.size() == 16);
+    for (const Polygon &part : solid)
+        CHECK_FALSE(intersection_pl(together.axes, Polygons{ part }).empty());
 }
 
 TEST_CASE("Organic solid parts too small for the spiral are printed all the same", "[TreeSupport][Solid][Regression]")
