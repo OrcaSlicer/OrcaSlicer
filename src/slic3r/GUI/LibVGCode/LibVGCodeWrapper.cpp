@@ -267,6 +267,7 @@ void LayersClosedByInfill::add(uint32_t layer_id, int object_id, EGCodeExtrusion
         break;
     }
     case EGCodeExtrusionRole::SolidInfill:
+    case EGCodeExtrusionRole::SubTopSolidInfill:
     case EGCodeExtrusionRole::TopSolidInfill:
     case EGCodeExtrusionRole::Ironing:
     case EGCodeExtrusionRole::BridgeInfill:

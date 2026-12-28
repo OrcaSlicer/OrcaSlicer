@@ -77,6 +77,7 @@ static bool is_hidden_in_shell(EGCodeExtrusionRole role)
 {
     return role == EGCodeExtrusionRole::InternalInfill ||
            role == EGCodeExtrusionRole::SolidInfill ||
+           role == EGCodeExtrusionRole::SubTopSolidInfill ||
            role == EGCodeExtrusionRole::InternalBridgeInfill ||
            role == EGCodeExtrusionRole::GapFill;
 }
