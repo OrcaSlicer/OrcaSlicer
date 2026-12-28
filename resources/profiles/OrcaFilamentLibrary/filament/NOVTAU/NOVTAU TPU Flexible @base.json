@@ -21,10 +21,10 @@
 		"230"
 	],
 	"nozzle_temperature_range_low": [
-		"220"
+		"210"
 	],
 	"nozzle_temperature_range_high": [
-		"240"
+		"235"
 	],
 	"hot_plate_temp": [
 		"45"
