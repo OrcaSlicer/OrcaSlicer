@@ -9,8 +9,8 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/PrintConfig.hpp"
-#include "libslic3r/SelectionClipboard.hpp"
-#include "libslic3r/SelectionClipboardFilaments.hpp"
+#include "slic3r/GUI/Clipboard/SelectionClipboard.hpp"
+#include "slic3r/GUI/Clipboard/SelectionClipboardFilaments.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
 using namespace Slic3r;

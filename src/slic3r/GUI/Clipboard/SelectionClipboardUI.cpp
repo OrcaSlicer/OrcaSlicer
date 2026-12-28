@@ -1,15 +1,15 @@
 #include "SelectionClipboardUI.hpp"
 #include "SelectionClipboardTransport.hpp"
-#include "I18N.hpp"
-#include "GUI.hpp"
+#include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/GUI.hpp"
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
-#include "libslic3r/SelectionClipboard.hpp"
-#include "libslic3r/SelectionClipboardCodec.hpp"
-#include "libslic3r/SelectionClipboardFilaments.hpp"
+#include "SelectionClipboard.hpp"
+#include "SelectionClipboardCodec.hpp"
+#include "SelectionClipboardFilaments.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
 #include <algorithm>

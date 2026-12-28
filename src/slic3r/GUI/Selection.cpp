@@ -13,8 +13,8 @@
 
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
-#include "libslic3r/SelectionClipboard.hpp"
-#include "libslic3r/SelectionClipboardApply.hpp"
+#include "Clipboard/SelectionClipboard.hpp"
+#include "Clipboard/SelectionClipboardApply.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Color.hpp"

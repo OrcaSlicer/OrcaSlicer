@@ -641,11 +641,19 @@ set(SLIC3R_GUI_SOURCES
     GUI/SettingsIndex.hpp
     GUI/Selection.cpp
     GUI/Selection.hpp
-    GUI/SelectionClipboardTransport.cpp
-    GUI/SelectionClipboardTransport.hpp
-    GUI/SelectionClipboardTransportInternal.hpp
-    GUI/SelectionClipboardUI.cpp
-    GUI/SelectionClipboardUI.hpp
+    GUI/Clipboard/ObjectGridClipboard.cpp
+    GUI/Clipboard/SelectionClipboard.hpp
+    GUI/Clipboard/SelectionClipboardApply.cpp
+    GUI/Clipboard/SelectionClipboardApply.hpp
+    GUI/Clipboard/SelectionClipboardCodec.cpp
+    GUI/Clipboard/SelectionClipboardCodec.hpp
+    GUI/Clipboard/SelectionClipboardFilaments.cpp
+    GUI/Clipboard/SelectionClipboardFilaments.hpp
+    GUI/Clipboard/SelectionClipboardTransport.cpp
+    GUI/Clipboard/SelectionClipboardTransport.hpp
+    GUI/Clipboard/SelectionClipboardTransportInternal.hpp
+    GUI/Clipboard/SelectionClipboardUI.cpp
+    GUI/Clipboard/SelectionClipboardUI.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
     GUI/PrePrintChecker.hpp
@@ -1063,7 +1071,7 @@ if (APPLE)
             GUI/InstanceCheckMac.mm
             GUI/InstanceCheckMac.h
             GUI/DeepLinkHandlerMac.mm
-            GUI/SelectionClipboardTransportMac.mm
+            GUI/Clipboard/SelectionClipboardTransportMac.mm
             GUI/DeepLinkHandlerMac.h
             GUI/GUI_UtilsMac.mm
             GUI/MacIME.mm

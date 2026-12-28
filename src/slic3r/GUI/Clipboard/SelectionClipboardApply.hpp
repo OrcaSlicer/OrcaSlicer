@@ -1,10 +1,10 @@
 #pragma once
 
-#include "BoundingBox.hpp"
-#include "Config.hpp"
-#include "Point.hpp"
-#include "Polygon.hpp"
-#include "PrintConfig.hpp"
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "SelectionClipboard.hpp"
 
 #include <optional>

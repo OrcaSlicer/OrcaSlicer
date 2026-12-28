@@ -518,13 +518,6 @@ set(lisbslic3r_sources
     SlicesToTriangleMesh.hpp
     SlicingAdaptive.cpp
     SlicingAdaptive.hpp
-    SelectionClipboard.hpp
-    SelectionClipboardApply.cpp
-    SelectionClipboardApply.hpp
-    SelectionClipboardCodec.cpp
-    SelectionClipboardCodec.hpp
-    SelectionClipboardFilaments.cpp
-    SelectionClipboardFilaments.hpp
     Slicing.cpp
     Slicing.hpp
     SourceDateEpoch.cpp

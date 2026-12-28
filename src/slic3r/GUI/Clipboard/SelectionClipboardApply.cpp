@@ -1,12 +1,12 @@
 #include "SelectionClipboardApply.hpp"
 
-#include "BoundingBox.hpp"
-#include "ClipperUtils.hpp"
-#include "Config.hpp"
-#include "ExPolygon.hpp"
-#include "Point.hpp"
-#include "Polygon.hpp"
-#include "PrintConfig.hpp"
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "SelectionClipboard.hpp"
 
 #include <algorithm>

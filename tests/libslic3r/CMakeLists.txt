@@ -99,6 +99,10 @@ add_executable(${_TEST_NAME}_tests
     test_model.cpp
     test_selection_clipboard.cpp
     test_selection_clipboard_filaments.cpp
+    # Compile the clipboard data and model operations without linking the GUI.
+    ../../src/slic3r/GUI/Clipboard/SelectionClipboardApply.cpp
+    ../../src/slic3r/GUI/Clipboard/SelectionClipboardCodec.cpp
+    ../../src/slic3r/GUI/Clipboard/SelectionClipboardFilaments.cpp
     test_utils.cpp
     test_miniz_extension.cpp
     test_timeutils.cpp

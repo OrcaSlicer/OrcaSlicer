@@ -1,9 +1,9 @@
 #pragma once
 
-#include "Model.hpp"
-#include "ObjectID.hpp"
-#include "PrintConfig.hpp"
-#include "Slicing.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/ObjectID.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Slicing.hpp"
 
 #include <variant>
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "libslic3r/SelectionClipboard.hpp"
-#include "libslic3r/SelectionClipboardFilaments.hpp"
+#include "SelectionClipboard.hpp"
+#include "SelectionClipboardFilaments.hpp"
 
 #include <map>
 #include <memory>

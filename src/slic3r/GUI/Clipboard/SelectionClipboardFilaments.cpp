@@ -1,11 +1,11 @@
 #include "SelectionClipboardFilaments.hpp"
 
-#include "Config.hpp"
-#include "FilamentMixer.hpp"
-#include "Model.hpp"
-#include "PrintConfig.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/FilamentMixer.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "SelectionClipboard.hpp"
-#include "TriangleSelector.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 
 #include <cstddef>
 #include <map>
