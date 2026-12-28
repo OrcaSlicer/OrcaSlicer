@@ -191,6 +191,13 @@ void AmsMapingPopup::update(MachineObject* obj,
         }
     }
 
+    // The printer's per-hotend external spools are listed in their own container, so the single main/deputy slots stay hidden.
+    if (m_ext_spools_listed) {
+        m_left_extra_slot->Show(false);
+        m_right_extra_slot->Show(false);
+        m_right_split_ext_sizer->Show(false);
+    }
+
     Layout();
     Fit();
     Refresh();
@@ -324,31 +331,35 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         }
     }
 
-    // More virtual slots than main/deputy (e.g. H3C 247..255): as Bambu Studio, list them all in one
-    // "External Spools" container when no AMS is in use; otherwise keep showing only main/deputy here.
-    const bool has_extra_vt_slots = obj->vt_slot.size() > 2;
-    bool       vt_slots_listed    = false;
-    if (has_extra_vt_slots && m_amsmapping_container_list.empty()) {
-        auto sizer_mapping_list = new wxBoxSizer(wxHORIZONTAL);
-        auto ams_mapping_item_container = new MappingContainer(m_right_marea_panel, _L("External Spools"), obj->vt_slot.size());
-        ams_mapping_item_container->SetName(m_right_marea_panel->GetName());
-        ams_mapping_item_container->SetSizer(sizer_mapping_list);
-        ams_mapping_item_container->Layout();
-
+    // A printer that reports external spools besides main/deputy (one per rack hotend, e.g. 247..255) feeds
+    // each hotend from its own spool. List the ones a hotend is fed from now in one "External Spools" container,
+    // whether or not an AMS is in use too, so a filament can be mapped to that hotend's own spool, not only to 255.
+    const auto ext_spool_ids = obj->GetFilaSystem()->GetMappableExtSpoolIds();
+    m_ext_spools_listed      = ext_spool_ids.has_value(); // the single main/deputy slots then stay hidden
+    if (ext_spool_ids && !ext_spool_ids->empty()) {
         std::vector<TrayData> tray_datas;
-        for (auto& vt_tray : obj->vt_slot) {
-            const auto& td_opt = sGetTrayData(&vt_tray, vt_tray.id, DevAmsType::EXT_SPOOL);
+        for (const auto& ext_id : *ext_spool_ids) {
+            DevAmsTray* vt_tray = obj->get_vt_slot(ext_id);
+            if (!vt_tray) { continue; }
+            const auto& td_opt = sGetTrayData(vt_tray, vt_tray->id, DevAmsType::EXT_SPOOL);
             if (td_opt.has_value()) { tray_datas.push_back(td_opt.value()); }
         }
 
-        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
-        m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
-        m_amsmapping_container_list.push_back(ams_mapping_item_container);
-        right_four_slot_containers.push_back(ams_mapping_item_container);
-        vt_slots_listed = true;
+        if (!tray_datas.empty()) {
+            auto sizer_mapping_list = new wxBoxSizer(wxHORIZONTAL);
+            auto ams_mapping_item_container = new MappingContainer(m_right_marea_panel, _L("External Spools"), tray_datas.size());
+            ams_mapping_item_container->SetName(m_right_marea_panel->GetName());
+            ams_mapping_item_container->SetSizer(sizer_mapping_list);
+            ams_mapping_item_container->Layout();
+
+            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
+            m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
+            m_amsmapping_container_list.push_back(ams_mapping_item_container);
+            right_four_slot_containers.push_back(ams_mapping_item_container);
+        }
     }
 
-    for (int i = obj->vt_slot.size() - 1; i >= 0 && !vt_slots_listed; i--) {
+    for (int i = obj->vt_slot.size() - 1; i >= 0 && !m_ext_spools_listed; i--) {
         DevAmsTray* tray_data = &obj->vt_slot[i];
         if (!devPrinterUtil::IsVirtualSlot(tray_data->id)) {
             continue; // extra virtual slots are not main/deputy; Ext-R/Ext-L labels do not apply

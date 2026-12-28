@@ -5363,9 +5363,6 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         }
     }
 
-    const auto &full_config = wxGetApp().preset_bundle->full_config();
-    size_t      nozzle_nums = full_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
-
     // Filament Track Switch: warn on a slicing/hardware mismatch, and block Send when dynamic
     // nozzle mapping needs a switch that isn't installed or set up. No-op for printers without one.
     if (!CheckErrorDynamicSwitchNozzle(obj_)) return;
@@ -5542,26 +5539,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     }
 
     /** warning check **/
-    struct ExtruderStatus
-    {
-        bool has_ams{false};
-        bool has_vt_slot{false};
-    };
-    std::vector<ExtruderStatus> extruder_status(nozzle_nums);
-    for (const FilamentInfo &item : m_ams_mapping_result) {
-        if (item.ams_id.empty()) continue;
-
-        int extruder_id = obj_->get_extruder_id_by_ams_id(item.ams_id);
-        if (devPrinterUtil::IsVirtualSlot(item.ams_id))
-            extruder_status[extruder_id].has_vt_slot = true;
-        else
-            extruder_status[extruder_id].has_ams = true;
-    }
-    for (auto extruder : extruder_status) {
-        if (extruder.has_ams && extruder.has_vt_slot) {
-            show_status(PrintDialogStatus::PrintStatusMixAmsAndVtSlotWarning);
-          //  return;
-        }
+    if (DevMappingUtil::has_ext_and_ams_on_one_hotend(obj_, m_ams_mapping_result)) {
+        show_status(PrintDialogStatus::PrintStatusMixAmsAndVtSlotWarning);
     }
     if (!CheckWarningFilamentCrossExtruder(obj_)) {
         wxString warning_msg = _L("Some filaments may switch between extruders during printing. Manual K-value calibration cannot be applied throughout the entire print, which "
