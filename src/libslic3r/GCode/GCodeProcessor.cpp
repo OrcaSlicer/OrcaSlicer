@@ -8203,6 +8203,8 @@ void GCodeProcessorResult::ObjectMass::transform(const Transform3d &trafo)
 
 void GCodeProcessor::store_mass(int filament_id, float volume)
 {
+    if (m_skip_masses)
+        return;
     // Skirt, prime tower and custom G-code belong to no object.
     const ExtrusionRole role = m_extrusion_role;
     if (volume <= 0.f || role == erNone || role == erSkirt || role == erWipeTower || role == erCustom || role == erMixed)

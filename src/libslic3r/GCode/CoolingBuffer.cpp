@@ -47,6 +47,7 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_g
     m_layer_timer_config.machine_load_filament_time.value   = 0.;
     m_layer_timer_config.machine_unload_filament_time.value = 0.;
     m_layer_timer_config.machine_tool_change_time.value     = 0.;
+    m_layer_timer.skip_masses();
     m_layer_timer.set_machine(Machine::from_bambu_flag(gcodegen.writer().is_bbl_printers()));
     this->reset(gcodegen.writer().get_position());
 
@@ -521,12 +522,15 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
     std::string layer_start_setup = this->timer_setup(current_extruder, current_pos);
     m_timed_from = std::string::npos;
 
+    // Kept between the lines to reuse their memory.
+    std::string        sline;
+    std::vector<float> new_pos;
     for (; *line_start != 0; line_start = line_end)
     {
         while (*line_end != '\n' && *line_end != 0)
             ++ line_end;
         // sline will not contain the trailing '\n'.
-        std::string sline(line_start, line_end);
+        sline.assign(line_start, line_end);
         // CoolingLine will contain the trailing '\n'.
         if (*line_end == '\n')
             ++ line_end;
@@ -548,7 +552,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             if (m_config.use_relative_e_distances.value)
                 // Reset extruder accumulator before the copy, so a line without an E word does not repeat the last one.
                 current_pos[3] = 0.f;
-            std::vector<float> new_pos(current_pos);
+            new_pos = current_pos;
             const char *c = sline.data() + 3;
             for (;;) {
                 // Skip whitespaces.
@@ -577,14 +581,18 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 // Skip this word.
                 for (; *c != ' ' && *c != '\t' && *c != 0; ++ c);
             }
-            bool external_perimeter = boost::contains(sline, ";_EXTERNAL_PERIMETER");
-            bool wipe               = boost::contains(sline, ";_WIPE");
+            // Few lines have a mark at all.
+            const size_t           first_mark = sline.find(";_");
+            const std::string_view marks      = first_mark == std::string::npos ? std::string_view() : std::string_view(sline).substr(first_mark);
+            bool external_perimeter = boost::contains(marks, ";_EXTERNAL_PERIMETER");
+            bool wipe               = boost::contains(marks, ";_WIPE");
+            const bool set_speed    = boost::contains(marks, ";_EXTRUDE_SET_SPEED");
             if (external_perimeter)
                 line.type |= CoolingLine::TYPE_EXTERNAL_PERIMETER;
             if (wipe)
                 line.type |= CoolingLine::TYPE_WIPE;
 
-            if (! layer_had_extrusion && boost::contains(sline, ";_EXTRUDE_SET_SPEED")) {
+            if (! layer_had_extrusion && set_speed) {
                 layer_had_extrusion = true;
                 if (changed_filament) {
                     m_timed_from  = line.line_start;
@@ -605,7 +613,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             
             // ORCA: Dont slowdown external perimeters for layer time works by not marking the external perimeter as adjustable, 
             // hence the slowdown algorithm ignores it.
-            if (boost::contains(sline, ";_EXTRUDE_SET_SPEED") && ! wipe && adjust_external) {
+            if (set_speed && ! wipe && adjust_external) {
                 line.type |= CoolingLine::TYPE_ADJUSTABLE;
                 active_speed_modifier = adjustment->lines.size();
             }
@@ -661,7 +669,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                     line.type = 0;
                 }
             }
-            current_pos = std::move(new_pos);
+            std::swap(current_pos, new_pos);
         } else if (boost::starts_with(sline, ";_EXTRUDE_END")) {
             line.type = CoolingLine::TYPE_EXTRUDE_END;
             active_speed_modifier = size_t(-1);

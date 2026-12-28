@@ -1448,6 +1448,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         MassLocator m_mass_locator;
         // Where the masses of the extrusions go instead of being added up, if set.
         std::vector<ExtrusionMass>* m_pending_masses{ nullptr };
+        bool m_skip_masses{ false };
         float m_print_z{0.0f};
         void store_layer_z(float z);
         std::vector<float> m_remaining_volume;
@@ -1660,6 +1661,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.support_masses.assign(objects.size(), {});
             m_result.object_masses = std::move(objects);
         }
+        // For a processor that only estimates times. Kept by reset().
+        void skip_masses() { m_skip_masses = true; }
         // Hand the nozzle grouping context to the estimator BEFORE the streaming replay, so the
         // per-slot machine-limit resolution can follow the active nozzle. Null is fine (slot 0).
         void initialize_from_context(const std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase>& nozzle_group_result) {
