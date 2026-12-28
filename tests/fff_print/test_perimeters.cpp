@@ -2665,16 +2665,23 @@ TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters]
 TEST_CASE("Sharp inner corners leave no tiny loops where Arachne walls cross (#4897)", "[Perimeters]")
 {
     // Two plates of 2 mm. Four lines of 0.5 mm fill them, and the crossing would take more.
-    const auto tiny_walls = [](bool sharp_corners) {
+    const bool one_wall_top = GENERATE(false, true);
+    CAPTURE(one_wall_top);
+    const auto tiny_walls = [one_wall_top](bool sharp_corners) {
         DynamicPrintConfig config = base_config("arachne");
         config.set_deserialize_strict({
             { "wall_sharp_inner_corners", sharp_corners },
+            { "only_one_wall_top",        one_wall_top },
             { "nozzle_diameter",          "0.4" },
             { "line_width",               0.5 },
             { "outer_wall_line_width",    0.5 },
             { "inner_wall_line_width",    0.5 },
         });
         TriangleMesh along = make_cube(30., 2., 2.);
+        // A ramp at one end, so that every layer has some top surface.
+        for (stl_vertex &v : along.its.vertices)
+            if (one_wall_top && v.x() > 29.f && v.z() > 1.f)
+                v.x() = 20.f;
         along.translate(0.f, 14.f, 0.f);
         TriangleMesh across = make_cube(2., 30., 2.);
         across.translate(14.f, 0.f, 0.f);

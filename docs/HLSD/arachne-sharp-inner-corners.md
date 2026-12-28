@@ -16,7 +16,7 @@ A corner stays round when any of these holds:
 
 - It turns by less than 40 degrees, which is a curve, or by more than 125 degrees, where a pointed turn makes a needle.
 - One of its sides is no longer than two lines are wide, as in a shallow notch, where the lines would break up. A side goes on along a curve, up to the next corner.
-- The part is so thick that there is infill between the walls. Next to infill, pointed lines can break up where round ones are whole.
+- The part is so thick that there is infill between the walls. Next to infill, pointed lines can break up where round ones are whole. When the outer wall is generated on its own, as for "Only one wall on top surfaces", the walls that come later inside it count too.
 - Moving the nodes would put the ribs of a cell out of order.
 - Another sharp corner of the same junction stays round. Lines pointed on one side and round on the other leave gaps and overlaps between them.
 

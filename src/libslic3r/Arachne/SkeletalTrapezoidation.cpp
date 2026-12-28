@@ -403,6 +403,7 @@ SkeletalTrapezoidation::Source SkeletalTrapezoidation::makeSource(const VD::cell
     return source;
 }
 
+// ORCA: not in CuraEngine, see docs/HLSD/arachne-sharp-inner-corners.md.
 void SkeletalTrapezoidation::sharpenInnerCorners(std::vector<Source> &sources)
 {
     struct SkeletonNode

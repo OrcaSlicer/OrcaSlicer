@@ -551,6 +551,7 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
             wall_distribution_count
         );
     const coord_t transition_filter_dist   = scaled<coord_t>(100.f);
+    const coord_t later_walls_width        = m_params.sharp_corners_wall_count > size_t(inset_count) ? coord_t(m_params.sharp_corners_wall_count - inset_count) * bead_width_x : 0;
     const coord_t allowed_filter_deviation = wall_transition_filter_deviation;
     SkeletalTrapezoidation wall_maker
     (
@@ -561,7 +562,7 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
         transition_filter_dist,
         allowed_filter_deviation,
         wall_transition_length,
-        m_params.sharp_corners ? beading_strat->getTransitionThickness(max_bead_count) / 2 + bead_width_x / 10 : 0
+        m_params.sharp_corners ? beading_strat->getTransitionThickness(max_bead_count) / 2 + later_walls_width + bead_width_x / 10 : 0
     );
     wall_maker.generateToolpaths(toolpaths);
 

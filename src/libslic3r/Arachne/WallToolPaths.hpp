@@ -40,6 +40,8 @@ public:
     bool    keep_last_printed_line           = false;
     // Turn at a point round sharp inner corners where the walls fill the whole part.
     bool    sharp_corners                    = false;
+    // Walls the part gets in all, when more are generated separately inside these.
+    size_t  sharp_corners_wall_count         = 0;
 
     coord_t wall_maximum_resolution = meshfix_maximum_resolution();
     coord_t wall_maximum_deviation  = meshfix_maximum_deviation();
