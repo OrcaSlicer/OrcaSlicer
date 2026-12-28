@@ -137,6 +137,26 @@ public:
                                               const std::string&           chamber_sensor = {},
                                               MoonrakerToolSelectTracker*  tool_select    = nullptr,
                                               std::optional<double>        estimated_time = std::nullopt);
+    // A Klipper heater whose target temperature the Device tab sets
+    struct DeviceHeater
+    {
+        std::string object;       // Klipper object (full name, "heater_generic chamber"), or empty for none
+        int         max_temp = 0; // the highest target it takes
+        int         min_temp = 0; // the lowest target it takes, besides the 0 that turns it off
+        std::string gcode;        // sets it when followed by the target ("M141 S"), or empty for SET_HEATER_TEMPERATURE
+    };
+    // The status report's "filament_box_heaters" from the cached Klipper heaters: those the printer has, each with its
+    // index in `heaters` as id. `status` keeps the last values of a heater that is gone, so `objects`, the printer's
+    // current ones, decides; an empty `objects` (the object list could not be read) leaves it to `status`.
+    static nlohmann::json filament_box_report(const nlohmann::json&            status,
+                                              const std::set<std::string>&     objects,
+                                              const std::vector<DeviceHeater>& heaters);
+    // The status report's fields that show the chamber's target temperature and let the Device tab set it, or that stop it
+    // while the printer does not have the heater. Empty for an agent without one.
+    static nlohmann::json chamber_heater_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater);
+    // The lowest target besides 0 that Klipper takes for a heater, from configfile's "settings": the higher of min_temp and
+    // the target_min_temp of Qidi's Klipper, never below 0. 0 when they are not there.
+    static int heater_min_target(const nlohmann::json& settings, const std::string& object);
     // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
     static int speed_percent_for_level(int level);
     // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
@@ -265,6 +285,12 @@ protected:
     virtual std::string chamber_light() const { return {}; }
     // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
     virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
+    // The heaters of the printer's chamber and filament boxes, which the Device tab sets while the printer has them. The
+    // chamber's min_temp is read from the printer.
+    virtual DeviceHeater              chamber_heater() const { return {}; }
+    virtual std::vector<DeviceHeater> filament_box_heaters() const { return {}; }
+    // Sets the target of a heater the Device tab controls; refused unless 0 or min_temp..max_temp
+    int set_device_heater(const std::string& dev_id, const DeviceHeater& heater, const nlohmann::json& temp);
     // Starts the print of a file already uploaded to the gcodes root
     virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
     // Whether the printer prints a .gcode.3mf bundle as is (its use_3mf option)
@@ -318,6 +344,10 @@ private:
     int send_access_code(const std::string& dev_id);
 
     bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
+    // Reads the lowest target of the chamber heater, which stays 0 when the printer does not tell
+    void refresh_chamber_min_temp(const std::string& base_url, const std::string& api_key);
+    // chamber_heater() with the lowest target read from the printer
+    DeviceHeater connected_chamber_heater() const;
     bool fetch_has_free_storage(const std::string&           base_url,
                                 const std::string&           api_key,
                                 bool&                        has_free,
@@ -411,6 +441,7 @@ private:
 
     std::atomic<int>       next_jsonrpc_id{1};
     std::set<std::string>  available_objects;  // Track for feature detection
+    int                    chamber_min_temp = 0; // The chamber heater's lowest target, read once per connection; guarded by payload_mutex
     std::atomic<bool>      has_storage{false}; // The gcodes root has free space
 
     std::atomic<bool>   ws_stop{false};
