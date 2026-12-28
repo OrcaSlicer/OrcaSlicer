@@ -2,6 +2,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
+#include <cstddef>
 #include <map>
 #include <set>
 #include <string>
@@ -11,7 +12,9 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "catch2/catch_message.hpp"
 #include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/Utils/BBLPrinterAgent.hpp"
+#include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Utils/OrcaPrinterAgent.hpp"
 
 using json = nlohmann::json;
@@ -462,6 +465,143 @@ TEST_CASE("Outgoing calibration rows resolve rack unit model bits",
     const json rows = json::parse(payload).at("print").at("filaments");
     CHECK(rows.at(0).at("tray_id") == 30);
     CHECK(rows.at(1).at("tray_id") == 42);
+}
+
+TEST_CASE("A print start names Bambu's tray ids for every kind of AMS", "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent bbl;
+    ingest_status_projection(bbl, "dev-units", {{"ams", {{"ams", json::array({
+        {{"id", "0"}, {"info", "1"}, {"tray", json::array()}},
+        {{"id", "1"}, {"info", "3"}, {"tray", json::array()}},
+        {{"id", "2"}, {"info", "2"}, {"tray", json::array()}},
+        {{"id", "17"}, {"info", "6"}, {"tray", json::array()}},
+        {{"id", "18"}, {"info", "7"}, {"tray", json::array()}},
+        {{"id", "128"}, {"info", "4"}, {"tray", json::array()}},
+    })}}}});
+
+    PrintParams params;
+    params.dev_id = "dev-units";
+    json slots = json::array({opcp_slot_key(0, 2), opcp_slot_key(1, 3), opcp_slot_key(2, 1), opcp_slot_key(17, 2),
+                              opcp_slot_key(18, 5), opcp_slot_key(128, 0), -1});
+    params.ams_mapping = slots.dump();
+    json info = json::array();
+    for (const json& slot : slots)
+        info.push_back({{"ams", slot}, {"targetColor", "FF0000FF"}});
+    params.ams_mapping_info = info.dump();
+
+    REQUIRE(bbl.prepare_print_mapping(params) == 0);
+    const json expected = json::array({2, 7, 9, 30, 42, 128, -1});
+    CHECK(json::parse(params.ams_mapping) == expected);
+    const json sent_info = json::parse(params.ams_mapping_info);
+    REQUIRE(sent_info.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        CHECK(sent_info.at(i).at("ams") == expected.at(i));
+        CHECK(sent_info.at(i).at("targetColor") == "FF0000FF");
+    }
+}
+
+TEST_CASE("A print start names a mixed AMS Lite by its own tray ids", "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent bbl;
+    ingest_report(bbl, "dev-a2l", "bambu-a2l-ams-lite-and-ht");
+    PrintParams params;
+    params.dev_id      = "dev-a2l";
+    params.ams_mapping = json::array({opcp_slot_key(16, 2), opcp_slot_key(128, 0)}).dump();
+    REQUIRE(bbl.prepare_print_mapping(params) == 0);
+    CHECK(json::parse(params.ams_mapping) == json::array({26, 128}));
+}
+
+TEST_CASE("A print start names the external spool the way its kind of print does", "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent bbl;
+    ingest_report(bbl, "dev-h2d", "bambu-h2d-ams-and-ht");
+    ingest_report(bbl, "dev-p1s", "bambu-p1s-ams");
+    PrintParams params;
+    params.dev_id      = "dev-h2d";
+    params.print_type  = "from_normal";
+    params.ams_mapping = "[2,254,255]";
+
+    SECTION("a sent plate says -1 and keeps the spool in the info")
+    {
+        params.ams_mapping_info = R"([{"ams":2},{"ams":254},{"ams":255}])";
+        REQUIRE(bbl.prepare_print_mapping(params) == 0);
+        CHECK(json::parse(params.ams_mapping) == json::array({2, -1, -1}));
+        CHECK(json::parse(params.ams_mapping_info) == json::parse(R"([{"ams":2},{"ams":254},{"ams":255}])"));
+    }
+    SECTION("a file on the printer keeps the spool's id")
+    {
+        params.dev_id     = GENERATE(as<std::string>{}, "dev-h2d", "dev-p1s");
+        params.print_type = "from_sdcard_view";
+        REQUIRE(bbl.prepare_print_mapping(params) == 0);
+        CHECK(json::parse(params.ams_mapping) == json::array({2, 254, 255}));
+    }
+    SECTION("a calibration print keeps the spool's id on a printer with per-tool spools")
+    {
+        REQUIRE(bbl.prepare_print_mapping(params) == 0);
+        CHECK(json::parse(params.ams_mapping) == json::array({2, 254, 255}));
+    }
+    SECTION("a calibration print on an older printer has the one spool id")
+    {
+        params.dev_id      = "dev-p1s";
+        params.ams_mapping = GENERATE(as<std::string>{}, "[254]", "[255]");
+        REQUIRE(bbl.prepare_print_mapping(params) == 0);
+        CHECK(json::parse(params.ams_mapping) == json::array({254}));
+    }
+}
+
+TEST_CASE("A print start from a slot the printer did not report is refused", "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent bbl;
+    ingest_report(bbl, "dev-p1s", "bambu-p1s-ams");
+    PrintParams params;
+    params.dev_id           = GENERATE(as<std::string>{}, "dev-p1s", "dev-never-seen");
+    params.ams_mapping      = json::array({opcp_slot_key(0, 1), opcp_slot_key(5, 1)}).dump();
+    params.ams_mapping_info = json::array({{{"ams", opcp_slot_key(0, 1)}}, {{"ams", opcp_slot_key(5, 1)}}}).dump();
+    const PrintParams before = params;
+    CHECK(bbl.prepare_print_mapping(params) < 0);
+    CHECK(params.ams_mapping == before.ams_mapping);
+    CHECK(params.ams_mapping_info == before.ams_mapping_info);
+}
+
+TEST_CASE("Until the printer reports its units, a print start names only the slots whose tray id is fixed",
+          "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent bbl;
+    ingest_report(bbl, "dev-h2d", "bambu-h2d-ams-and-ht");
+    bbl.reset_opcp_session("dev-h2d");
+    PrintParams params;
+    params.dev_id = "dev-h2d";
+
+    SECTION("an AMS and an AMS HT")
+    {
+        params.ams_mapping      = json::array({opcp_slot_key(1, 3), opcp_slot_key(128, 0), 255}).dump();
+        params.ams_mapping_info = json::array({{{"ams", opcp_slot_key(1, 3)}}}).dump();
+        REQUIRE(bbl.prepare_print_mapping(params) == 0);
+        CHECK(json::parse(params.ams_mapping) == json::array({7, 128, -1}));
+        CHECK(json::parse(params.ams_mapping_info).at(0).at("ams") == 7);
+    }
+    SECTION("not a unit whose type decides the id")
+    {
+        params.ams_mapping = json::array({GENERATE(opcp_slot_key(16, 2), opcp_slot_key(17, 2))}).dump();
+        CHECK(bbl.prepare_print_mapping(params) < 0);
+    }
+}
+
+TEST_CASE("A print start without a slot mapping is left alone", "[BambuFilamentIds][BambuOutbound]")
+{
+    BBLPrinterAgent bbl;
+    PrintParams params;
+    params.dev_id      = "dev-never-seen";
+    params.ams_mapping = GENERATE(as<std::string>{}, "", "[]", "[-1,-1]");
+    const std::string before = params.ams_mapping;
+    CHECK(bbl.prepare_print_mapping(params) == 0);
+    CHECK(params.ams_mapping == before);
+    CHECK(params.ams_mapping_info.empty());
 }
 
 TEST_CASE("Outgoing calibration set, select and flow payloads resolve trays while preserving wire values",
