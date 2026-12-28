@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Siddament Silk PLA @System",
+	"inherits": "Siddament Silk PLA @base",
+	"from": "system",
+	"setting_id": "kapPckzkrHDxot5P",
+	"instantiation": "true",
+	"compatible_printers": []
+}

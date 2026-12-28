@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Siddament ABS @System",
+	"inherits": "Siddament ABS @base",
+	"from": "system",
+	"setting_id": "O4B3v65ERS03kEB3",
+	"instantiation": "true",
+	"compatible_printers": []
+}

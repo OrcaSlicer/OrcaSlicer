@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Siddament TPU @System",
+	"inherits": "Siddament TPU @base",
+	"from": "system",
+	"setting_id": "vd6hffEtdcFD5pkt",
+	"instantiation": "true",
+	"compatible_printers": []
+}

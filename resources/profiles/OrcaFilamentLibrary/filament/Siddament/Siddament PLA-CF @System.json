@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Siddament PLA-CF @System",
+	"inherits": "Siddament PLA-CF @base",
+	"from": "system",
+	"setting_id": "GaJLoxTa8UJ92teh",
+	"instantiation": "true",
+	"compatible_printers": []
+}

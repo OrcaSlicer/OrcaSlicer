@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.36",
+	"version": "02.04.00.37",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -185,6 +185,14 @@
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rABS @base.json"
 		},
 		{
+			"name": "Siddament ABS @base",
+			"sub_path": "filament/Siddament/Siddament ABS @base.json"
+		},
+		{
+			"name": "Siddament ABS-CF @base",
+			"sub_path": "filament/Siddament/Siddament ABS-CF @base.json"
+		},
+		{
 			"name": "BETA ASA @base",
 			"sub_path": "filament/BETA/BETA ASA @base.json"
 		},
@@ -243,6 +251,10 @@
 		{
 			"name": "PolyLite ASA @base",
 			"sub_path": "filament/Polymaker/PolyLite ASA @base.json"
+		},
+		{
+			"name": "Siddament ASA @base",
+			"sub_path": "filament/Siddament/Siddament ASA @base.json"
 		},
 		{
 			"name": "Generic BVOH @System",
@@ -399,6 +411,10 @@
 		{
 			"name": "Generic PC @System",
 			"sub_path": "filament/Generic PC @System.json"
+		},
+		{
+			"name": "Siddament PC-CF @base",
+			"sub_path": "filament/Siddament/Siddament PC-CF @base.json"
 		},
 		{
 			"name": "3D-Fuel Pro PCTG @base",
@@ -699,6 +715,14 @@
 		{
 			"name": "School House Spools Transparent PETG @base",
 			"sub_path": "filament/SchoolHouseSpools/School House Spools Transparent PETG @base.json"
+		},
+		{
+			"name": "Siddament PETG @base",
+			"sub_path": "filament/Siddament/Siddament PETG @base.json"
+		},
+		{
+			"name": "Siddament PETG-CF @base",
+			"sub_path": "filament/Siddament/Siddament PETG-CF @base.json"
 		},
 		{
 			"name": "eSUN PETG @base",
@@ -1305,6 +1329,18 @@
 			"sub_path": "filament/SchoolHouseSpools/School House Spools Silk PLA @base.json"
 		},
 		{
+			"name": "Siddament PLA @base",
+			"sub_path": "filament/Siddament/Siddament PLA @base.json"
+		},
+		{
+			"name": "Siddament PLA-CF @base",
+			"sub_path": "filament/Siddament/Siddament PLA-CF @base.json"
+		},
+		{
+			"name": "Siddament Silk PLA @base",
+			"sub_path": "filament/Siddament/Siddament Silk PLA @base.json"
+		},
+		{
 			"name": "Valment PLA @base",
 			"sub_path": "filament/Valment/Valment PLA @base.json"
 		},
@@ -1509,6 +1545,10 @@
 			"sub_path": "filament/SchoolHouseSpools/School House Spools TPU 95A @base.json"
 		},
 		{
+			"name": "Siddament TPU @base",
+			"sub_path": "filament/Siddament/Siddament TPU @base.json"
+		},
+		{
 			"name": "FusRock ABS-GF @BBL A1",
 			"sub_path": "filament/FusRock/BBL/FusRock ABS-GF @BBL A1.json"
 		},
@@ -1649,6 +1689,14 @@
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rABS @System.json"
 		},
 		{
+			"name": "Siddament ABS @System",
+			"sub_path": "filament/Siddament/Siddament ABS @System.json"
+		},
+		{
+			"name": "Siddament ABS-CF @System",
+			"sub_path": "filament/Siddament/Siddament ABS-CF @System.json"
+		},
+		{
 			"name": "BETA ASA @BBL A1 0.4 nozzle",
 			"sub_path": "filament/BETA/BBL/BETA ASA @BBL A1 0.4 nozzle.json"
 		},
@@ -1747,6 +1795,10 @@
 		{
 			"name": "PolyLite ASA @System",
 			"sub_path": "filament/Polymaker/PolyLite ASA @System.json"
+		},
+		{
+			"name": "Siddament ASA @System",
+			"sub_path": "filament/Siddament/Siddament ASA @System.json"
 		},
 		{
 			"name": "BETA HIPS @BBL H2D",
@@ -1939,6 +1991,10 @@
 		{
 			"name": "addnorth PC BLend HT LCF",
 			"sub_path": "filament/addnorth/BBL/addnorth PC BLend HT LCF.json"
+		},
+		{
+			"name": "Siddament PC-CF @System",
+			"sub_path": "filament/Siddament/Siddament PC-CF @System.json"
 		},
 		{
 			"name": "3D-Fuel Pro PCTG @System",
@@ -2731,6 +2787,14 @@
 		{
 			"name": "School House Spools Transparent PETG @System",
 			"sub_path": "filament/SchoolHouseSpools/School House Spools Transparent PETG @System.json"
+		},
+		{
+			"name": "Siddament PETG @System",
+			"sub_path": "filament/Siddament/Siddament PETG @System.json"
+		},
+		{
+			"name": "Siddament PETG-CF @System",
+			"sub_path": "filament/Siddament/Siddament PETG-CF @System.json"
 		},
 		{
 			"name": "eSUN PETG @System",
@@ -4561,6 +4625,18 @@
 			"sub_path": "filament/SchoolHouseSpools/School House Spools Silk PLA @System.json"
 		},
 		{
+			"name": "Siddament PLA @System",
+			"sub_path": "filament/Siddament/Siddament PLA @System.json"
+		},
+		{
+			"name": "Siddament PLA-CF @System",
+			"sub_path": "filament/Siddament/Siddament PLA-CF @System.json"
+		},
+		{
+			"name": "Siddament Silk PLA @System",
+			"sub_path": "filament/Siddament/Siddament Silk PLA @System.json"
+		},
+		{
 			"name": "Valment PLA @System",
 			"sub_path": "filament/Valment/Valment PLA @System.json"
 		},
@@ -5023,6 +5099,10 @@
 		{
 			"name": "School House Spools TPU 95A @System",
 			"sub_path": "filament/SchoolHouseSpools/School House Spools TPU 95A @System.json"
+		},
+		{
+			"name": "Siddament TPU @System",
+			"sub_path": "filament/Siddament/Siddament TPU @System.json"
 		},
 		{
 			"name": "Goofoo ABS @System",

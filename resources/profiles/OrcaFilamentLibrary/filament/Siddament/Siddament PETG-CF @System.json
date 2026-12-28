@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Siddament PETG-CF @System",
+	"inherits": "Siddament PETG-CF @base",
+	"from": "system",
+	"setting_id": "d3wdLEHt3VfS1Dj9",
+	"instantiation": "true",
+	"compatible_printers": []
+}
