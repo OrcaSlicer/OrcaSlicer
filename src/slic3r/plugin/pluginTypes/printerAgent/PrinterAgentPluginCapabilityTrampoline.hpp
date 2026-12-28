@@ -7,6 +7,7 @@
 #include "IPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "pybind11/pybind11.h"
+#include <pybind11/stl.h>
 #include <exception>
 #include <functional>
 #include <pybind11/cast.h>
@@ -27,6 +28,7 @@
 #include <thread>
 
 #include <type_traits>
+#include <vector>
 
 // IPrinterAgent reports failure through its return values and its callers do not catch, so nothing
 // the plugin does may leave the trampoline as an exception: a Python raise, a missing override or a
@@ -200,6 +202,11 @@ public:
     std::string get_printer_web_url(const std::string& dev_id) const override
     {
         ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::string, get_printer_web_url, dev_id);
+    }
+
+    std::vector<PrinterSendOption> get_send_options(const std::string& dev_id) const override
+    {
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::vector<PrinterSendOption>, get_send_options, dev_id);
     }
 
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode) override

@@ -148,7 +148,9 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def_readwrite("task_bed_type", &PrintParams::task_bed_type,
                        "Plate type: \"cool_plate\", \"textured_cool_plate\", \"eng_plate\", \"hot_plate\",\n"
                        "\"textured_plate\", \"supertack_plate\" or \"unknown\".")
-        .def_readwrite("extra_options", &PrintParams::extra_options, "The host leaves it empty.")
+        .def_readwrite("extra_options", &PrintParams::extra_options,
+                       "A JSON object of booleans holding the value of each get_send_options() row the dialog\n"
+                       "showed, by key. Empty when it showed none.")
         .def_readwrite("auto_bed_leveling", &PrintParams::auto_bed_leveling,
                        "Bed leveling choice: 0 off, 1 on, 2 auto.")
         .def_readwrite("auto_flow_cali", &PrintParams::auto_flow_cali,
@@ -159,6 +161,24 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
                        "The user changes the external spool by hand for a multi-color print.")
         .def_readwrite("try_emmc_print", &PrintParams::try_emmc_print,
                        "Send the job to the printer's internal (eMMC) storage rather than its SD card.");
+
+    py::class_<PrinterSendOption>(printer_agent_module, "PrinterSendOption",
+                                  "An On/Off row a printer agent adds to the print dialog; returned by\n"
+                                  "PrinterAgentBase.get_send_options().")
+        .def(py::init<>())
+        .def(py::init([](std::string key, std::string label, std::string tooltip, bool default_on) {
+                 return PrinterSendOption{std::move(key), std::move(label), std::move(tooltip), default_on};
+             }),
+             py::arg("key"), py::arg("label"), py::arg("tooltip") = "", py::arg("default_on") = false,
+             "A PrinterSendOption with these fields, each as its property describes; PrinterSendOption() leaves\n"
+             "them all empty and default_on False.")
+        .def_readwrite("key", &PrinterSendOption::key,
+                       "Names the row's value in PrintParams.extra_options and its saved value. Keep it stable,\n"
+                       "and don't reuse a built-in option's key such as \"timelapse\" or \"bed_leveling\".")
+        .def_readwrite("label", &PrinterSendOption::label, "The row's title, already translated.")
+        .def_readwrite("tooltip", &PrinterSendOption::tooltip, "The row's tooltip, already translated.")
+        .def_readwrite("default_on", &PrinterSendOption::default_on,
+                       "The row's value until the user changes it for this printer model.");
 
     py::class_<PrinterConnectionParams>(printer_agent_module, "PrinterConnectionParams",
                                         "Where and how to reach a LAN printer; passed to\n"
@@ -305,6 +325,11 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def("get_printer_web_url", &PrinterAgentPluginCapability::get_printer_web_url, py::arg("dev_id"),
              "Return the web interface URL of the printer with device id dev_id, such as \"http://192.168.0.2\",\n"
              "or \"\" when no web interface is available. The default returns \"\".")
+        .def("get_send_options", &PrinterAgentPluginCapability::get_send_options, py::arg("dev_id"),
+             "Return the PrinterSendOption rows the print dialog shows for the printer with device id dev_id,\n"
+             "only those that apply to it now. The dialog asks again every second while it is open, so answer\n"
+             "from cached state. The values reach the start_* methods in PrintParams.extra_options. The default\n"
+             "returns [].")
         .def("check_cert", &PrinterAgentPluginCapability::check_cert,
              "Return 0 when the user's certificate for the printer is valid. The host does not call it.")
         .def("install_device_cert", &PrinterAgentPluginCapability::install_device_cert, py::arg("dev_id"),

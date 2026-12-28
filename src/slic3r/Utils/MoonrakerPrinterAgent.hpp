@@ -170,6 +170,7 @@ protected:
         std::string version;
         std::string klippy_state;
         bool        use_ssl = false;
+        std::set<std::string> components; // Moonraker components loaded on the server, e.g. "timelapse"
     } device_info;
 
     // Copied when the stream starts, so changes apply to the next start_status_stream(). A connection's retries read
@@ -241,7 +242,8 @@ protected:
     // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
     virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
     // Starts the print of a file already uploaded to the gcodes root
-    virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
+    // An override that prepares the printer first must stop, without starting the print, once cancel_fn returns true
+    virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename, const WasCancelledFn& cancel_fn);
     // Whether the printer prints a .gcode.3mf bundle as is (its use_3mf option)
     virtual bool accepts_3mf() const;
     void start_status_stream(const std::string& dev_id, const std::string& base_url, const std::string& api_key);
@@ -267,10 +269,28 @@ protected:
     std::string normalize_base_url(bool use_ssl, const std::string& host, const std::string& port);
     std::string sanitize_filename(const std::string& filename);
     std::string join_url(const std::string& base_url, const std::string& path) const;
-    bool send_gcode_sync(const std::string& dev_id, const std::string& gcode) const;
+    bool send_gcode_sync(const std::string& dev_id, const std::string& gcode, const std::function<bool()>& cancelled = {}) const;
     // Posts the request to /printer/print/start
     bool send_jsonrpc_command(const std::string& base_url, const std::string& api_key,
                               const nlohmann::json& request, std::string& response) const;
+
+    // Adds capability flags to the "print" object of each status push, such as which print options the print dialog
+    // offers. Called with payload_mutex held, so an override must not take state_mutex or connect_mutex.
+    virtual void add_print_capabilities(nlohmann::json& /*print*/) const {}
+    // Called on the status stream's thread with each notify_proc_stat_update, which Moonraker sends about once a
+    // second. Some vendors' Moonraker adds the printer's own settings to it.
+    virtual void on_proc_stats(const nlohmann::json& /*stats*/) {}
+
+    bool fetch_object_list(const std::string&           base_url,
+                           const std::string&           api_key,
+                           std::set<std::string>&       objects,
+                           std::string&                 error,
+                           const std::function<bool()>& cancelled) const;
+    bool query_printer_status(const std::string&           base_url,
+                              const std::string&           api_key,
+                              nlohmann::json&              status,
+                              std::string&                 error,
+                              const std::function<bool()>& cancelled) const;
 
     // Trim whitespace and convert to uppercase
     static std::string trim_and_upper(const std::string& input);
@@ -289,17 +309,11 @@ private:
                   const std::function<bool()>& cancelled,
                   nlohmann::json&              json,
                   std::string&                 error) const;
-    bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
     bool fetch_has_free_storage(const std::string&           base_url,
                                 const std::string&           api_key,
                                 bool&                        has_free,
                                 std::string&                 error,
                                 const std::function<bool()>& cancelled) const;
-    bool query_printer_status(const std::string&           base_url,
-                              const std::string&           api_key,
-                              nlohmann::json&              status,
-                              std::string&                 error,
-                              const std::function<bool()>& cancelled) const;
     void send_gcode_async(const std::string& dev_id, const std::string& gcode,
                           std::function<void(bool)> on_result = {}, long timeout_max_s = 10) const;
 

@@ -73,7 +73,7 @@ public:
     bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username,
                           const std::string& password, bool use_ssl, const std::string& port) override;
     // K2 firmware starts a print over the port-9999 CuraPrint WebSocket.
-    bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+    bool print_uploaded_file(const PrintParams& params, const std::string& filename, const WasCancelledFn& cancel_fn) override;
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into
     // a flat list of loaded slots, plus the count of CFS boxes the printer reports.
