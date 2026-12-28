@@ -159,10 +159,10 @@ TEST_CASE("Flow compensation only changes eligible infill roles within the model
     GCodeConfig config;
     config.small_area_infill_flow_compensation_model.values = {"0,0.2", "\n10,1"};
     SmallAreaInfillFlowCompensator compensator(config);
-    const ExtrusionRole role = GENERATE(erSolidInfill, erTopSolidInfill, erBottomSurface,
+    const ExtrusionRole role = GENERATE(erSolidInfill, erSubTopSolidInfill, erTopSolidInfill, erBottomSurface,
                                         erPerimeter, erExternalPerimeter, erInternalInfill, erBridgeInfill, erSupportMaterial);
     const double extrusion = 3.0;
-    const bool eligible = role == erSolidInfill || role == erTopSolidInfill || role == erBottomSurface;
+    const bool eligible = role == erSolidInfill || role == erSubTopSolidInfill || role == erTopSolidInfill || role == erBottomSurface;
     CHECK_THAT(compensator.modify_flow(5.0, extrusion, role), WithinAbs(eligible ? extrusion * 0.6 : extrusion, 1e-12));
     CHECK_THAT(compensator.modify_flow(0.0, extrusion, role), WithinAbs(extrusion, 1e-12));
     CHECK_THAT(compensator.modify_flow(11.0, extrusion, role), WithinAbs(extrusion, 1e-12));
