@@ -1058,6 +1058,27 @@ TEST_CASE("Infill rotation template relative XY shift moves the infill center ov
     }
 }
 
+TEST_CASE("Infill rotation template x and y shifts follow the infill direction", "[Fill][RotateTemplate]")
+{
+    // The direction of the shift in degrees, and its length on every layer.
+    const auto [rotate_template, direction, per_layer] = GENERATE(table<std::string, double, double>({
+        {"30x+1", 30., 1.},
+        {"30y+1", 120., 1.},
+        {"30x-1", 210., 1.},
+        {"30x+2/10", 30., 0.2},
+        {"_30x+1", -30., 1.},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        const double length = per_layer * double(i + 1);
+        const double angle  = Geometry::deg2rad(direction);
+        CHECK_THAT(params[i].shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(length * std::cos(angle), 0.001));
+        CHECK_THAT(params[i].shift.y() * SCALING_FACTOR, Catch::Matchers::WithinAbs(length * std::sin(angle), 0.001));
+    }
+}
+
 TEST_CASE("Infill rotation template shifts turn with the model when aligned to it", "[Fill][RotateTemplate]")
 {
     const std::string rotate_template = GENERATE("0X10Y_5", "0x10y_5", "30x10", "30X2y3", "0X+1", "0y+2/10", "30X5x+1Y-2");

@@ -475,7 +475,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                 shift_start = rotate_point_CW(fixed_infill_angle, shift_abs + rotate_point_CW(angle_start, shift_abs2));
 
                             shift_add += shift_rel;
-                            shift_dir += rotate_point_CW(angle_start, shift_rel2);
+                            shift_dir += shift_rel2; // turned by the angle of the layer when it is used
 
                             repeats       = 1;
                             divider_steps = 0.;
