@@ -3465,7 +3465,7 @@ void WipeTower::plan_toolchange(float z_par, float layer_height_par, unsigned in
 {
 	assert(m_plan.empty() || m_plan.back().z <= z_par + WT_EPSILON);	// refuses to add a layer below the last one
 
-	if (m_plan.empty() || m_plan.back().z + WT_EPSILON < z_par) // if we moved to a new layer, we'll add it to m_plan first
+    if (m_plan.empty() || WipeTower::starts_new_layer(m_plan.back().z, z_par))
 		m_plan.push_back(WipeTowerInfo(z_par, layer_height_par));
 
     if (m_first_layer_idx == size_t(-1) && (! m_sparse_layers_skipped || old_tool != new_tool))
