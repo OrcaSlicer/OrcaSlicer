@@ -22,6 +22,7 @@
 #include "PrePrintChecker.hpp"
 #include "wxExtensions.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/IPrinterFileOperations.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
 
 #include <wx/event.h>
@@ -214,7 +215,7 @@ private:
     bool        m_device_busy  = false;
     bool        m_waiting_enable = false;
     bool        m_waiting_support = false;
-    // An OPCP printer: its files come through OpcpFileTunnel.
+    // An OPCP printer: its files come through the printer agent.
     bool        m_opcp = false;
 
     int m_last_mode = 0;

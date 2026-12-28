@@ -8,6 +8,7 @@
 #include "libslic3r/ProjectTask.hpp"
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
+#include "IPrinterFileOperations.hpp"
 
 #include <cstddef>
 #include <functional>

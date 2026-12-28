@@ -39,7 +39,7 @@ add_executable(${_TEST_NAME}_tests
     test_device_manager_integration.cpp
     test_device_answers.cpp
     moonraker_agent_access.hpp
-    test_opcp_file_tunnel.cpp
+    test_agent_file_backend.cpp
     test_web_media_controller.cpp
     test_media_ctrl3.cpp
     test_part_plate.cpp

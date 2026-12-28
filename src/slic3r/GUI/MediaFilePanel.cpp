@@ -16,7 +16,6 @@
 #include "Widgets/Label.hpp"
 #include "Widgets/StaticBox.hpp"
 #include "Widgets/TextInput.hpp"
-#include "Printer/OpcpFileTunnel.hpp"
 #include "Printer/PrinterFileSystem.h"
 #include "format.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -557,7 +556,8 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
     if (m_machine.empty()) {
         m_image_grid->SetStatus(m_bmp_failed, _L("Please confirm if the printer is connected."));
     } else {
-        boost::shared_ptr<PrinterFileSystem> fs(new PrinterFileSystem);
+        boost::shared_ptr<PrinterFileSystem> fs(new PrinterFileSystem(
+            m_opcp ? PrinterFileSystem::Route::Agent : PrinterFileSystem::Route::Native));
         fs->Attached();
         m_image_grid->SetFileSystem(fs);
         m_image_grid->SetFileType(m_last_type, m_external ? "" : "internal");
@@ -782,7 +782,11 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
     m_waiting_enable = false;
     if (m_opcp) {
         m_waiting_support = false;
-        fs->SetUrl(OpcpFileTunnel::url(m_machine));
+        fs->SetAgentTarget(m_machine,
+            []() -> std::shared_ptr<IPrinterFileOperations> {
+                auto* network = wxGetApp().getAgent();
+                return network ? network->get_printer_agent() : nullptr;
+            });
         return;
     }
     if (!m_local_proto && !m_remote_proto) {

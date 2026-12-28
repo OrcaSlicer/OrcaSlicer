@@ -2,7 +2,7 @@
 #include "AVVideoDecoder.hpp"
 #include <algorithm>
 #include <boost/log/trivial.hpp>
-#include "slic3r/GUI/Printer/BambuTunnel.h"
+#include "slic3r/GUI/Printer/StaticBambuLib.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "libslic3r/FramePacer.hpp"
 #include <cassert>
@@ -44,11 +44,6 @@ EVT_PAINT(wxMediaCtrl3::paintEvent)
 
 END_EVENT_TABLE()
 
-struct StaticBambuLib : BambuLib
-{
-    static StaticBambuLib &get(BambuLib *);
-};
-
 wxMediaCtrl3::wxMediaCtrl3(wxWindow *parent)
     : wxWindow(parent, wxID_ANY)
     , BambuLib(StaticBambuLib::get(this))
@@ -68,6 +63,7 @@ wxMediaCtrl3::~wxMediaCtrl3()
         m_cond.notify_all();
     }
     m_thread.join();
+    StaticBambuLib::forget(this);
 }
 
 static void adjust_frame_size(wxSize& frame, wxSize const& video, wxSize const& window);

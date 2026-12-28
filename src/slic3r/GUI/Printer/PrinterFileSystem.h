@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_PrinterFileSystem_h_
 #define slic3r_GUI_PrinterFileSystem_h_
 
+#include <boost/cstdint.hpp>
 #include <boost/smart_ptr/enable_shared_from_this.hpp>
 #include <string>
 #include <cstddef>
@@ -12,8 +13,7 @@
 #include <istream>
 #include <utility>
 #include <boost/thread/lock_types.hpp>
-#define BAMBU_DYNAMIC
-#include "BambuTunnel.h"
+#include <atomic>
 
 #include <wx/bitmap.h>
 #include <wx/event.h>
@@ -21,12 +21,11 @@
 #include <boost/thread.hpp>
 #include <boost/enable_shared_from_this.hpp>
 
-#include "nlohmann/json_fwd.hpp"
+#include "IPrinterFileBackend.hpp"
 
 #include <functional>
 #include <deque>
-
-namespace Slic3r { namespace GUI { class OpcpFileTunnel; } }
+#include <optional>
 
 wxDECLARE_EVENT(EVT_STATUS_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MODE_CHANGED, wxCommandEvent);
@@ -38,52 +37,41 @@ wxDECLARE_EVENT(EVT_MEDIA_ABILITY_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPLOADING, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPLOAD_CHANGED, wxCommandEvent);
 
-class PrinterFileSystem : public wxEvtHandler, public boost::enable_shared_from_this<PrinterFileSystem>, BambuLib
+namespace Slic3r { namespace GUI { class MediaFilePanel; } }
+
+class PrinterFileSystem : public wxEvtHandler, public boost::enable_shared_from_this<PrinterFileSystem>
 {
-    // Answers this protocol for an OPCP printer.
-    friend class Slic3r::GUI::OpcpFileTunnel;
+    friend class Slic3r::GUI::MediaFilePanel;
 
-    static const int CTRL_TYPE     = 0x3001;
-
-    enum {
-        LIST_INFO             = 0x0001,
-        SUB_FILE              = 0x0002,
-        FILE_DEL              = 0x0003,
-        FILE_DOWNLOAD         = 0x0004,
-        FILE_UPLOAD           = 0x0005,
-        REQUEST_MEDIA_ABILITY = 0x0007,
-        NOTIFY_FIRST          = 0x0100,
-        LIST_CHANGE_NOTIFY    = 0x0100,
-        LIST_RESYNC_NOTIFY    = 0x0101,
-        TASK_CANCEL           = 0x1000
-    };
+    enum class Route { Native, Agent, Unknown };
+    explicit PrinterFileSystem(Route route);
 
 public:
     enum {
-        SUCCESS                  = 0,
-        CONTINUE                 = 1,
-        ERROR_JSON               = 2,
-        ERROR_PIPE               = 3,
-        ERROR_CANCEL             = 4,
-        ERROR_RES_BUSY           = 5,
-        ERROR_TIME_OUT           = 6,
-        FILE_NO_EXIST            = 10,
-        FILE_NAME_INVALID        = 11,
-        FILE_SIZE_ERR            = 12,
-        FILE_OPEN_ERR            = 13,
-        FILE_READ_WRITE_ERR      = 14,
-        FILE_CHECK_ERR           = 15,
-        FILE_TYPE_ERR            = 16,
-        STORAGE_UNAVAILABLE      = 17,
-        API_VERSION_UNSUPPORT    = 18,
-        FILE_EXIST               = 19,
-        STORAGE_SPACE_NOT_ENOUGH = 20,
-        FILE_CREATE_ERR          = 21,
-        FILE_WRITE_ERR           = 22,
-        MD5_COMPARE_ERR          = 23,
-        FILE_RENAME_ERR          = 24,
-        SEND_ERR                 = 25,
-        PRINTER_UPDATE_REQUIRED  = 26,
+        SUCCESS                  = Slic3r::GUI::files::SUCCESS,
+        CONTINUE                 = Slic3r::GUI::files::CONTINUE,
+        ERROR_JSON               = Slic3r::GUI::files::ERROR_JSON,
+        ERROR_PIPE               = Slic3r::GUI::files::ERROR_PIPE,
+        ERROR_CANCEL             = Slic3r::GUI::files::ERROR_CANCEL,
+        ERROR_RES_BUSY           = Slic3r::GUI::files::ERROR_RES_BUSY,
+        ERROR_TIME_OUT           = Slic3r::GUI::files::ERROR_TIME_OUT,
+        FILE_NO_EXIST            = Slic3r::GUI::files::FILE_NO_EXIST,
+        FILE_NAME_INVALID        = Slic3r::GUI::files::FILE_NAME_INVALID,
+        FILE_SIZE_ERR            = Slic3r::GUI::files::FILE_SIZE_ERR,
+        FILE_OPEN_ERR            = Slic3r::GUI::files::FILE_OPEN_ERR,
+        FILE_READ_WRITE_ERR      = Slic3r::GUI::files::FILE_READ_WRITE_ERR,
+        FILE_CHECK_ERR           = Slic3r::GUI::files::FILE_CHECK_ERR,
+        FILE_TYPE_ERR            = Slic3r::GUI::files::FILE_TYPE_ERR,
+        STORAGE_UNAVAILABLE      = Slic3r::GUI::files::STORAGE_UNAVAILABLE,
+        API_VERSION_UNSUPPORT    = Slic3r::GUI::files::API_VERSION_UNSUPPORT,
+        FILE_EXIST               = Slic3r::GUI::files::FILE_EXIST,
+        STORAGE_SPACE_NOT_ENOUGH = Slic3r::GUI::files::STORAGE_SPACE_NOT_ENOUGH,
+        FILE_CREATE_ERR          = Slic3r::GUI::files::FILE_CREATE_ERR,
+        FILE_WRITE_ERR           = Slic3r::GUI::files::FILE_WRITE_ERR,
+        MD5_COMPARE_ERR          = Slic3r::GUI::files::MD5_COMPARE_ERR,
+        FILE_RENAME_ERR          = Slic3r::GUI::files::FILE_RENAME_ERR,
+        SEND_ERR                 = Slic3r::GUI::files::SEND_ERR,
+        PRINTER_UPDATE_REQUIRED  = Slic3r::GUI::files::PRINTER_UPDATE_REQUIRED,
     };
 
 
@@ -265,6 +253,8 @@ public:
 
     void SetUrl(std::string const &url);
 
+    void SetAgentTarget(std::string const &dev_id, Slic3r::GUI::files::ResolveFiles resolve);
+
     void Stop(bool quit = false);
 
     boost::uint32_t RequestMediaAbility(int api_version);
@@ -292,7 +282,7 @@ private:
 
     static bool ParseThumbnail(File &file, std::istream &is);
 
-    static bool ParseMetadata(File &file);
+    static void ParseMetadata(File &file, Slic3r::GUI::files::CardMetadata const &meta);
 
     void UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>> files, int type);
 
@@ -302,25 +292,43 @@ private:
 
     void SendChangedEvent(wxEventType type, size_t index = (size_t)-1, std::string const &str = {}, long extra = 0);
 
-    static void DumpLog(void* context, int level, tchar const *msg);
+    Slic3r::GUI::IPrinterFileBackend* active_backend() const { return m_active_backend.load(std::memory_order_acquire); }
+    Slic3r::GUI::IPrinterFileBackend* ensure_native_backend_locked();
+    Slic3r::GUI::IPrinterFileBackend* ensure_agent_backend_locked(Slic3r::GUI::files::ResolveFiles resolve);
 
 private:
-    template<typename T> using Translator = std::function<int(nlohmann::json const &, T &, unsigned char const *)>;
-
-    typedef std::function<void(int, nlohmann::json const & resp)> callback_t;
-
-    typedef std::function<int(int, nlohmann::json const &resp, unsigned char const *data)> callback_t2;
-
-    typedef std::function<int(std::string &msg)> callback_t3;
-
-    template<typename T> boost::uint32_t SendRequest(int type, nlohmann::json const &req, Translator<T> const &translator, Callback<T> const &callback, const std::string &param = "")
+    using Handler = std::function<int(int, Slic3r::GUI::files::Unpack const &)>;
+    struct Pending
     {
-        auto c = [translator, callback, this](int result, nlohmann::json const &resp, unsigned char const *data) -> int
+        Slic3r::GUI::files::Unpack unpack;
+        Handler                    handler;
+    };
+    struct ConnectionTarget
+    {
+        Slic3r::GUI::IPrinterFileBackend* backend = nullptr;
+        std::string                       value;
+    };
+    struct QueuedMessage
+    {
+        bool                             is_target = false;
+        ConnectionTarget                 target;
+        Slic3r::GUI::files::Outgoing     outgoing;
+    };
+
+    template<typename T> using Translator = std::function<int(Slic3r::GUI::files::Body const &, T &)>;
+
+    template<typename T> boost::uint32_t SendRequest(Slic3r::GUI::files::Request request, Translator<T> const &translator, Callback<T> const &callback)
+    {
+        auto c = [translator, callback, this](int result, Slic3r::GUI::files::Unpack const &unpack) -> int
         {
             T t;
             if (result == 0 || result == CONTINUE || result == FILE_EXIST) {
                 try {
-                    int n  = (translator != nullptr) ? translator(resp, t, data) : 0;
+                    int n = 0;
+                    if (translator != nullptr) {
+                        Slic3r::GUI::files::Body body = unpack();
+                        n = translator(body, t);
+                    }
                     result = n == 0 ? result : n;
                 }
                 catch (...) {
@@ -330,39 +338,10 @@ private:
             PostCallback<T>(callback, result, t);
             return result;
         };
-        return SendRequest(type, req, c, param);
+        return SendRequest(std::move(request), c);
     }
 
-    template<typename T> using Applier = std::function<void(T const &)>;
-
-    template<typename T>
-    void InstallNotify(int type, Translator<T> const& translator, Applier<T> const& applier)
-    {
-        auto c = [translator, applier, this](int result, nlohmann::json const &resp, unsigned char const *data) -> int
-        {
-            T t;
-            if (result == 0 || result == CONTINUE) {
-                try {
-                    int n  = (translator != nullptr) ? translator(resp, t, data) : 0;
-                    result = n == 0 ? result : n;
-                }
-                catch (...) {
-                    result = ERROR_JSON;
-                }
-            }
-            if (result == 0 && applier) {
-                PostCallback<T>([applier](int, T const & t) {
-                    applier(t);
-                }, 0, t);
-            }
-            return result;
-        };
-        InstallNotify(type, c);
-    }
-
-    boost::uint32_t SendRequest(int type, nlohmann::json const &req, callback_t2 const &callback, const std::string &param = "");
-
-    void InstallNotify(int type, callback_t2 const &callback);
+    boost::uint32_t SendRequest(Slic3r::GUI::files::Request request, Handler callback);
 
     void CancelRequest(boost::uint32_t seq);
 
@@ -372,7 +351,7 @@ private:
 
     void RecvMessageThread();
 
-    void HandleResponse(boost::unique_lock<boost::mutex> &l, Bambu_Sample const &sample);
+    void HandleResponse(boost::unique_lock<boost::mutex> &l);
 
     void Reconnect(boost::unique_lock<boost::mutex> & l, int result);
 
@@ -384,7 +363,7 @@ private:
 
     void PostCallback(std::function<void(void)> const & callback);
 
-    int UploadFileTask(std::shared_ptr<UploadFile> upload_file, boost::uint64_t seq, std::string &msg);
+    int UploadFileTask(std::shared_ptr<UploadFile> upload_file, boost::uint64_t seq, Slic3r::GUI::files::Outgoing &outgoing);
 
 protected:
     FileType m_file_type = F_INVALID_TYPE;
@@ -405,21 +384,17 @@ private:
 
 
 private:
-    struct Session
-    {
-        Bambu_Tunnel tunnel = nullptr;
-        // The calls that opened `tunnel`: Bambu's library, or OpcpFileTunnel's for an OPCP printer.
-        BambuLib const * lib = nullptr;
-        PrinterFileSystem * owner;
-    };
-    Session m_session;
+    std::unique_ptr<Slic3r::GUI::IPrinterFileBackend> m_native_backend;
+    std::unique_ptr<Slic3r::GUI::IPrinterFileBackend> m_agent_backend;
+    std::atomic<Slic3r::GUI::IPrinterFileBackend*> m_active_backend{nullptr};
+    std::atomic_bool m_connected{false};
+    bool m_quit = false;
     boost::uint32_t m_sequence = 0;
     boost::uint32_t m_download_seq = 0;
     boost::uint32_t m_fetch_model_seq = 0;
     boost::uint32_t m_upload_seq = 0;
-    std::deque<std::string> m_messages;
-    std::deque<callback_t2> m_callbacks;
-    std::deque<callback_t2> m_notifies;
+    std::deque<QueuedMessage> m_messages;
+    std::deque<std::optional<Pending>> m_callbacks;
     bool m_stopped = true;
     boost::mutex m_mutex;
     boost::condition_variable m_cond;
@@ -431,7 +406,7 @@ private:
     std::string m_directory;
 
     MediaAbilityList m_media_ability_list;
-    std::map<boost::uint32_t, callback_t3>  m_produce_message_cb_map;
+    std::map<boost::uint32_t, std::function<int(Slic3r::GUI::files::Outgoing &)>> m_produce_message_cb_map;
 };
 
 #endif // !slic3r_GUI_PrinterFileSystem_h_
