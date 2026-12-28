@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "catch2/generators/catch_generators_range.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -3139,6 +3140,46 @@ TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round
         CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
         CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
     }
+}
+
+TEST_CASE("Layer codes keep their place before or inside the layer through a 3MF round trip", "[3mf]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("orca_layer_codes");
+    Model model;
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    CustomGCode::Info &codes = model.plates_custom_gcodes[0];
+    codes.mode   = CustomGCode::MultiAsSingle;
+    codes.gcodes = {
+        { 0.6, CustomGCode::PausePrint, 1, "", "" },
+        { 0.6, CustomGCode::Custom, 1, "", "M117 inside", CustomGCode::LayerPosition{ 1234.567, 10.125, -3.5 } },
+        { 1.2, CustomGCode::ToolChange, 2, "#00FF00", "", CustomGCode::LayerPosition{ 0., 0.1, 0.2 } },
+    };
+    DynamicPrintConfig source = DynamicPrintConfig::full_print_config();
+    const std::string path = (temporary_dir.path() / "layer_codes.3mf").string();
+    StoreParams params;
+    params.path = path;
+    params.model = &model;
+    params.config = &source;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(params));
+
+    Model reloaded_model;
+    DynamicPrintConfig reloaded_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool bbl = false, orca = false;
+    Semver version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &reloaded_config, &substitutions, &reloaded_model,
+        &plates, &presets, &bbl, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+    REQUIRE(loaded);
+    CHECK(reloaded_model.plates_custom_gcodes[0] == codes);
 }
 
 TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[3mf][Machine]")
