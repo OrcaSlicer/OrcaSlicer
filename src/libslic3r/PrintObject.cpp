@@ -5457,10 +5457,9 @@ void PrintObject::discover_extra_elements()
         // A top island that an erosion of this radius wipes out is too narrow to justify a sub-top band
         // underneath it. Eroding rather than measuring the area also rejects long thin slivers, whose area
         // can be large while no part of them is wide enough to matter.
-        const double nozzle_diameter = m_print->config().nozzle_diameter.get_at(0);
-        const coord_t line_width     = this->config().get_abs_value("line_width", nozzle_diameter);
-        const auto erosion           = float(scale_(line_width));
-        const coord_t min_extent     = coord_t(scale_(2. * line_width));
+        const coord_t line_width = upper->regions().front()->flow(frPerimeter).scaled_width();
+        const auto erosion       = float(line_width);
+        const coord_t min_extent = 2 * line_width;
         ExPolygons    large_tops;
         for (ExPolygon &top : union_ex(top_mask)) {
             // An island narrower than the erosion diameter cannot survive it, and its extents are a
