@@ -13,6 +13,7 @@
 #include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/BBLPrinterAgent.hpp"
 #include "slic3r/Utils/OrcaPrinterAgent.hpp"
+#include "slic3r/Utils/OPCPCommands.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -427,6 +428,60 @@ TEST_CASE("Outgoing calibration virtual trays reject missing or reset raw contex
     std::string reset_payload = original;
     CHECK(reset_agent.prepare_outgoing_payload("dev-a2l", reset_payload) < 0);
     CHECK(reset_payload == original);
+}
+
+TEST_CASE("Fan, nozzle and extrude commands reach each Bambu printer in the form it knows", "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    struct Printer
+    {
+        std::string report;
+        bool        one_tool;
+        bool        older;
+    };
+    const Printer printer = GENERATE(Printer{"bambu-p1s-ams", true, true}, Printer{"bambu-a1-ams-lite", true, true},
+                                     Printer{"bambu-x1c-three-ams-and-ht", true, false},
+                                     Printer{"bambu-a2l-ams-lite-and-ht", true, false},
+                                     Printer{"bambu-h2d-ams-and-ht", false, false});
+    INFO(printer.report);
+    BBLPrinterAgent bbl;
+    ingest_report(bbl, "dev", printer.report);
+    const auto sent = [&bbl](const json& request) {
+        std::string payload = request.dump();
+        REQUIRE(bbl.prepare_outgoing_payload("dev", payload) == 0);
+        return json::parse(payload);
+    };
+    const auto gcode = [](const std::string& line) {
+        return json{{"print", {{"command", "gcode_line"}, {"sequence_id", "7"}, {"param", line}}}};
+    };
+
+    const json nozzle = OPCP::print::set_nozzle_temp(7, 0, 220);
+    CHECK(sent(nozzle) == (printer.one_tool ? gcode("M104 S220\n") : nozzle));
+
+    const json extrude = OPCP::print::set_extrusion_length(7, 0, 10);
+    CHECK(sent(extrude) == (printer.older ? gcode("M83 \nG0 E10.0 F900\n") : extrude));
+    const json retract = OPCP::print::set_extrusion_length(7, 0, -10);
+    CHECK(sent(retract) == (printer.older ? gcode("M83 \nG0 E-10.0 F900\n") : retract));
+
+    // The panel sets a fan in steps of 10 %, G-code in steps of 1/255.
+    const std::map<int, std::string> fan_lines{{0, "M106 P2 S0 \n"}, {10, "M106 P2 S25 \n"}, {70, "M106 P2 S178 \n"},
+                                               {100, "M106 P2 S255 \n"}};
+    for (const auto& [speed, line] : fan_lines) {
+        const json fan{{"print", {{"command", "set_fan"}, {"sequence_id", "7"}, {"fan_index", 2}, {"speed", speed}}}};
+        CHECK(sent(fan) == (printer.older ? gcode(line) : fan));
+    }
+}
+
+TEST_CASE("Fan, nozzle and extrude commands are sent as they are until the printer has reported",
+          "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent bbl;
+    const json request = GENERATE(OPCP::print::set_nozzle_temp(7, 0, 220), OPCP::print::set_extrusion_length(7, 0, 10),
+                                  json{{"print", {{"command", "set_fan"}, {"fan_index", 2}, {"speed", 50}}}});
+    std::string payload = request.dump();
+    CHECK(bbl.prepare_outgoing_payload("dev-never-seen", payload) == 0);
+    CHECK(json::parse(payload) == request);
 }
 
 TEST_CASE("Outgoing calibration rows resolve rack unit model bits",

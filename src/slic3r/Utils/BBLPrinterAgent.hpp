@@ -3,6 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -36,6 +37,7 @@ public:
         bool                       per_tool_known           = false;
         bool                       per_tool_commands        = false;
         bool                       cooling_filter_supported = false;
+        std::size_t                tool_count               = 0;  // 0 until the printer has reported
         std::map<int, std::string> unit_models;               // ams_id -> manifest model
         std::map<int, int>         unit_lane_counts;          // ams_id -> manifest lane_count
     };
