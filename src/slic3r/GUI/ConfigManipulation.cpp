@@ -1308,27 +1308,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : {"first_layer_flow_ratio", "outer_wall_flow_ratio", "inner_wall_flow_ratio", "overhang_flow_ratio", "sparse_infill_flow_ratio", "internal_solid_infill_flow_ratio", "gap_fill_flow_ratio", "support_flow_ratio", "support_interface_flow_ratio"})
         toggle_line(el, has_set_other_flow_ratios, -1, _L("Enable setting other flow ratios to use this setting."));
 
-    bool has_overhang_speed = config->opt_bool_nullable("enable_overhang_speed", variant_index);
-    const wxString overhang_speed_reason = _L("Enable slowing down for overhangs to use this setting.");
-    // The speed model replaces the overhang speeds. They are hidden where the model shows (Expert mode), and
-    // shown disabled in the modes that do not show it.
-    const bool has_overhang_speed_model =
-        has_overhang_speed && config->opt_bool_nullable("enable_overhang_speed_model", variant_index);
-    const bool overhang_speed_model_shown = has_overhang_speed_model && wxGetApp().get_mode() >= comExpert;
-    const wxString overhang_speed_model_reason =
-        _L("Disable the overhang speed model, shown in Expert mode, to use this setting.");
-    for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed",
-                    "overhang_4_4_speed", "overhang_totally_speed"}) {
-        toggle_line(el, has_overhang_speed && !overhang_speed_model_shown, variant_index,
-                    has_overhang_speed ? overhang_speed_model_reason : overhang_speed_reason);
-        toggle_field(el, !has_overhang_speed_model, variant_index, overhang_speed_model_reason);
-    }
-    toggle_line("enable_overhang_speed_model", has_overhang_speed, variant_index, overhang_speed_reason);
-    toggle_line("overhang_speed_model", has_overhang_speed_model, variant_index,
-                has_overhang_speed ? _L("Enable the overhang speed model to edit it.") : overhang_speed_reason);
-
-    toggle_line("slowdown_for_curled_perimeters", has_overhang_speed, variant_index, overhang_speed_reason);
-    toggle_line("allow_overhang_speedup", has_overhang_speed, variant_index, overhang_speed_reason);
+    toggle_overhang_speed_options(config, variant_index);
 
     toggle_line("flush_into_objects", !is_global_config, -1, _L("This setting is available in object settings rather than global print settings."));
 
@@ -1494,6 +1474,27 @@ void ConfigManipulation::update_print_sla_config(DynamicPrintConfig* config, con
             apply(config, &new_conf);
         }
     }
+}
+
+void ConfigManipulation::toggle_overhang_speed_options(const DynamicPrintConfig* config, int variant_index)
+{
+    const bool has_overhang_speed = config->opt_bool_nullable("enable_overhang_speed", variant_index);
+    const bool has_model = config->opt_bool_nullable("enable_overhang_speed_model", variant_index);
+    const wxString overhang_speed_reason = _L("Enable slowing down for overhangs to use this setting.");
+    const wxString model_reason = _L("Disable the overhang speed model, shown in Expert mode, to use this setting.");
+
+    for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed",
+                    "overhang_4_4_speed", "overhang_totally_speed", "enable_overhang_speed_model",
+                    "overhang_speed_model", "slowdown_for_curled_perimeters", "allow_overhang_speedup"})
+        toggle_line(el, has_overhang_speed, variant_index, overhang_speed_reason);
+
+    // The separate speeds and the model's curve take turns: the ones not in use are disabled, not hidden, so that the
+    // rows stay in place when the model is turned on or off.
+    for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed",
+                    "overhang_4_4_speed", "overhang_totally_speed"})
+        toggle_field(el, !has_overhang_speed || !has_model, variant_index, model_reason);
+    toggle_field("overhang_speed_model", !has_overhang_speed || has_model, variant_index,
+                 _L("Enable the overhang speed model to edit it."));
 }
 
 void ConfigManipulation::toggle_print_sla_options(DynamicPrintConfig* config)

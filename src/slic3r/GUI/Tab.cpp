@@ -3747,11 +3747,6 @@ void TabPrint::build()
 
         optgroup->append_single_option_line("slowdown_for_curled_perimeters", "speed_settings_overhang_speed#slow-down-for-curled-perimeters", 0);
         optgroup->append_single_option_line("allow_overhang_speedup", "speed_settings_overhang_speed#allow-overhang-speeds-above-wall-speed", 0);
-        optgroup->append_single_option_line("enable_overhang_speed_model",
-                                            "speed_settings_overhang_speed#overhang-speed-model", 0);
-        optgroup->append_single_option_line("overhang_speed_model",
-                                            "speed_settings_overhang_speed#overhang-speed-model", 0);
-        optgroup->edit_curve = [this](const t_config_option_key&) { edit_overhang_speed_model(); };
         Line line = { L("Overhang speed"),
             // xgettext:no-c-format, no-boost-format
             L("Overhang is the unsupported fraction of the wall line width. "
@@ -3781,6 +3776,11 @@ void TabPrint::build()
         line.append_option(optgroup->get_option("internal_bridge_volumetric_flow", 0));
         optgroup->append_line(line);
         optgroup->append_single_option_line("wave_bridge_speed", "speed_settings_overhang_speed#bridge-speed", 0);
+        optgroup->append_single_option_line("enable_overhang_speed_model",
+                                            "speed_settings_overhang_speed#overhang-speed-model", 0);
+        optgroup->append_single_option_line("overhang_speed_model",
+                                            "speed_settings_overhang_speed#overhang-speed-model", 0);
+        optgroup->edit_curve = [this](const t_config_option_key&) { edit_overhang_speed_model(); };
 
         optgroup = page->new_optgroup(L("Travel speed"), L"param_travel_speed", 15);
         optgroup->append_single_option_line("travel_speed", "speed_settings_travel", 0);

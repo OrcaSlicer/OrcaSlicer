@@ -5,6 +5,8 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
 
+#include <algorithm>
+#include <set>
 #include <string>
 
 #include <wx/string.h>
@@ -161,4 +163,57 @@ TEST_CASE("SLA dependency rules explain restrictions and clear them when prerequ
     CHECK(registry.disabled_reason("support_object_elevation") == nullptr);
     REQUIRE(registry.disabled_reason("pad_object_gap") != nullptr);
     CHECK_FALSE(registry.disabled_reason("pad_object_gap")->empty());
+}
+
+TEST_CASE("The overhang speed model and the separate overhang speeds take turns without hiding", "[OptionStateRegistry][OverhangSpeedModel]")
+{
+    const std::set<std::string> speeds{"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed",
+                                       "overhang_3_4_speed", "overhang_4_4_speed", "overhang_totally_speed"};
+    const std::set<std::string> model{"enable_overhang_speed_model", "overhang_speed_model"};
+    std::set<std::string> hidden, disabled, seen;
+    std::set<int> indices;
+    const auto record = [&seen, &indices](std::set<std::string>& off) {
+        return [&seen, &indices, &off](const std::string& key, bool on, int index, const wxString& reason) {
+            INFO(key);
+            CHECK((on || !reason.empty()));
+            seen.insert(key);
+            indices.insert(index);
+            if (on)
+                off.erase(key);
+            else
+                off.insert(key);
+        };
+    };
+    Slic3r::GUI::ConfigManipulation manipulation(nullptr, record(disabled), record(hidden), nullptr);
+
+    // A column for each nozzle variant: the model off and on, then on and off without Slow down for overhang.
+    Slic3r::DynamicPrintConfig config;
+    config.set_key_value("enable_overhang_speed", new Slic3r::ConfigOptionBoolsNullable{true, true, false, false});
+    config.set_key_value("enable_overhang_speed_model",
+                         new Slic3r::ConfigOptionBoolsNullable{false, true, true, false});
+
+    const auto toggle = [&manipulation, &config, &indices](int column) {
+        INFO("column " << column);
+        indices.clear();
+        manipulation.toggle_overhang_speed_options(&config, column);
+        CHECK(indices == std::set<int>{column});
+    };
+
+    toggle(0);
+    CHECK(hidden.empty());
+    CHECK(disabled == std::set<std::string>{"overhang_speed_model"});
+
+    toggle(1);
+    CHECK(hidden.empty());
+    CHECK(disabled == speeds);
+
+    // Without the slowdown all of them are hidden for that reason alone.
+    for (const int column : {2, 3}) {
+        INFO("column " << column);
+        toggle(column);
+        CHECK(hidden == seen);
+        CHECK(disabled.empty());
+    }
+    CHECK(std::includes(seen.begin(), seen.end(), speeds.begin(), speeds.end()));
+    CHECK(std::includes(seen.begin(), seen.end(), model.begin(), model.end()));
 }
