@@ -33,9 +33,9 @@ The complete enum is `s_keys_map_ExtruderType` and `s_keys_map_NozzleVolumeType`
 | Part | Values |
 | --- | --- |
 | Extruder type | `Direct Drive`, `Bowden` |
-| Nozzle volume type | `Standard`, `High Flow`, `TPU High Flow`, `E3D High Flow`, `Extra High Flow` (`Hybrid` exists but is runtime-only) |
+| Nozzle volume type | `Standard`, `High Flow`, `TPU High Flow`, `TPU285`, `E3D High Flow`, `Extra High Flow` (`Hybrid` exists but is runtime-only) |
 
-So the ten legal variant strings are the two extruder types × the five writable nozzle volume types,
+So the twelve legal variant strings are the two extruder types × the six writable nozzle volume types,
 and this table is the whole test of legality: a string's presence in a shipped profile is no evidence
 for it. `Hybrid` (an extruder with several sub-nozzles) is never a variant: a filament on it reads the
 variant of its own nozzle volume type from the project's `filament_volume_map`, printer and process
@@ -70,7 +70,7 @@ reads the enum from `PrintConfig.cpp`. Existing arrays are unaffected
 | --- | --- |
 | One extruder, one nozzle type | Nothing. Without a variant list the printer has one variant ([variant length](#widths)) and no printer-key lookup takes place; a filament with several variants still gets the one for the printer's variant string. |
 | Bowden-only printer | Nothing either. A list-less printer matches no string, so every printer-key lookup reads variant index 0 whether that variant is called `"Bowden Standard"` or `"Direct Drive Standard"`; naming it is cosmetic while it is the printer's only variant. A multi-extruder Bowden printer that declares the layout writes `"Bowden Standard"` variants: `"Direct Drive Standard"` entries match none of its extruders, so every extruder reads variant index 0 (and `check` reports them under [Printer rule 3](#printer-machine)). A filament with a `"Bowden Standard"` variant does get that variant there. |
-| Nozzle types the user swaps (Standard / High Flow / TPU High Flow / E3D High Flow / Extra High Flow) | The printer lists them as variants; tune the keys that really differ per nozzle volume type. |
+| Nozzle types the user swaps (Standard / High Flow / TPU High Flow / TPU285 / E3D High Flow / Extra High Flow) | The printer lists them as variants; tune the keys that really differ per nozzle volume type. A `TPU285` hotend takes 2.85 mm filament and nothing else, so its filament presets set `filament_diameter` 2.85 and list only the `TPU285` variant. |
 | Extruders of different types on one machine | One `extruder_type` per extruder, each extruder listing its own variants. |
 | Several extruders that need different values in a variant key (retraction, z-hop, `nozzle_volume`, the `machine_max_*` limits) | Declare the layout even with a single nozzle volume type: `extruder_variant_list` with one `"<type> Standard"` per extruder, and the flattened pair. Without it the arrays still hold one value per extruder ([variant length](#widths)), but the loader keeps only extruder 1's value of a list-less printer's arrays, so every extruder prints with it. |
 

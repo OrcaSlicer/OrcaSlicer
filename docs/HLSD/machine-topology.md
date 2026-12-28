@@ -138,6 +138,13 @@ Neither rule counts a toolhead's lanes that name two or more of its nozzles betw
 `lane_feeds`: each of those lanes holds the filament of its own nozzle, which `lanes_feeding()` answers for. A lane that
 names no nozzle always counts, and so do a toolhead's lanes that all name the same nozzle.
 
+Which hotends a filament can go on at all is narrower than the count. 2.85 mm filament prints only on a TPU285 hotend,
+and a TPU285 hotend prints no other filament size (`filament_diameter_matches_nozzle_volume()` in `FilamentGroupUtils`).
+The grouping uses only the hotends of `build_usable_nozzle_list()` in `MultiNozzleUtils` (installed and, with multi
+nozzle diameter mode off, of the printer's nozzle diameter) and the flow types `grouping_filament_volume_map()` pins.
+On a printer whose extruder variant list offers TPU285, `Print::validate()` uses the same rules and stops the slice when
+a filament has no usable hotend of its size, or the filament map pins it to a flow type that can't take its size.
+
 ## Flushing per toolhead
 
 `Print::flushes_per_toolhead()` says whether a toolhead changes between filaments of its own. It does on a printer
