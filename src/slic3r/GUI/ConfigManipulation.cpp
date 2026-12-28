@@ -4,6 +4,7 @@
 #include "DeviceCore/DevConfigUtil.h"
 #include "format.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/MaterialType.hpp"
@@ -1288,6 +1289,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     const wxString cyclic_order_reason = _L("Select Cyclic tool change ordering to use this setting.");
     toggle_line("toolchange_cyclic_order", use_cyclic_ordering, -1, cyclic_order_reason);
     toggle_line("toolchange_cyclic_first_layer", use_cyclic_ordering, -1, cyclic_order_reason);
+    const std::vector<int> lane_toolheads = configured_lane_feeds(preset_bundle->printers.get_edited_preset().config);
+    const bool has_shared_toolhead = std::set<int>(lane_toolheads.begin(), lane_toolheads.end()).size() < lane_toolheads.size();
+    toggle_line("toolchange_cyclic_reduce_purge", use_cyclic_ordering && has_shared_toolhead, -1,
+                _L("Select Cyclic tool change ordering on a printer with a toolhead fed by several lanes to use this setting."));
 
     toggle_line("prime_volume",have_prime_tower && (!purge_in_primetower || !bSEMM), -1, _L("Enable the prime tower and either disable purging in the prime tower or disable single extruder multimaterial mode."));
     // Orca: the Type 1 tower takes the prime volume of each filament instead.
@@ -1305,7 +1310,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     bool has_overhang_speed = config->opt_bool_nullable("enable_overhang_speed", variant_index);
     const wxString overhang_speed_reason = _L("Enable slowing down for overhangs to use this setting.");
-    for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed"})
+    for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "overhang_totally_speed"})
         toggle_line(el, has_overhang_speed, variant_index, overhang_speed_reason);
 
     toggle_line("slowdown_for_curled_perimeters", has_overhang_speed, variant_index, overhang_speed_reason);

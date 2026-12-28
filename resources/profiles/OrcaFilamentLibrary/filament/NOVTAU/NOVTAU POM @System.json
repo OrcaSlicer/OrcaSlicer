@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU POM @System",
+	"inherits": "NOVTAU POM @base",
+	"from": "system",
+	"setting_id": "8OV87gHVFQogoAaf",
+	"instantiation": "true",
+	"compatible_printers": []
+}

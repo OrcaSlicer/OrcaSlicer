@@ -44,6 +44,7 @@
 #include "PresetCacheFormat.hpp"
 #include "Time.hpp"
 #include "Zipper.hpp"
+#include "MachineTopology.hpp"
 #include "PrintConfig.hpp"
 #include "PublishSettings.hpp"
 #include "FilamentMixer.hpp"
@@ -438,6 +439,10 @@ DynamicPrintConfig PresetBundle::construct_full_config(
     if (filament_maps.size() != num_filaments) {
         filament_maps.resize(num_filaments, 1);
     }
+
+    // A printer whose lanes each feed a fixed toolhead overrides the plate's filament map with that wiring, which then
+    // picks the extruder values of each filament.
+    apply_lane_feeds(out, filament_maps);
     if (filament_volume_maps.size() != num_filaments) {
         filament_volume_maps.resize(num_filaments, nvtStandard);
     }
@@ -5942,6 +5947,10 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     else {
         assert(filament_maps.size() == num_filaments);
     }
+
+    // A printer whose lanes each feed a fixed toolhead overrides the plate's filament map with that wiring, which then
+    // picks the extruder values of each filament.
+    apply_lane_feeds(out, filament_maps);
     if (filament_volume_maps.size() != num_filaments) {
         filament_volume_maps.resize(num_filaments, nvtStandard);
     }
@@ -9206,7 +9215,20 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
         to_delete_filament_id = num_filaments;
 
     // The flush matrix is used to deduce the number of extruders in the wipe tower generator.
-    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count(), to_delete_filament_id);
+    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count(), to_delete_filament_id,
+                                &this->printers.get_edited_preset().config);
+}
+
+void PresetBundle::update_flush_multipliers_on_lane_change(const std::vector<int> &previous_lane_feeds)
+{
+    const bool           lanes_pick_toolheads = !configured_lane_feeds(this->printers.get_edited_preset().config).empty();
+    std::vector<double> &multipliers          = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
+    if (lanes_pick_toolheads == !previous_lane_feeds.empty() || multipliers.empty())
+        return;
+    const double from = lanes_pick_toolheads ? 1. : multipliers.front();
+    const double to   = lanes_pick_toolheads ? multipliers.front() : 1.;
+    if (std::all_of(multipliers.begin() + 1, multipliers.end(), [from](double multiplier) { return multiplier == from; }))
+        std::fill(multipliers.begin() + 1, multipliers.end(), to);
 }
 
 // Rewrite a preset-name-list field (compatible_printers / compatible_prints) so references to a
