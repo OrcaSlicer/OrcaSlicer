@@ -37,6 +37,8 @@
 #include <boost/nowide/fstream.hpp>
 #include <boost/nowide/cstdio.hpp>
 #include <boost/filesystem/path.hpp>
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_reduce.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -3066,32 +3068,48 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
 
     struct GCodePosInfo
     {
-        Points pos;
-        Points pos_custom;
-        float  max_print_z;
-        float  max_print_z_custom;
+        BoundingBox extents;
+        float       max_print_z { 0.f };
     };
-    std::map<int, std::map<int, GCodePosInfo>> gcode_path_pos; // object_id, filament_id, pos
-    for (const GCodeProcessorResult::MoveVertex &move : m_result.moves) {
-        // sometimes, the start line extrude was outside the edge of plate a little, this is allowed, so do not include into the gcode_path_pos
-        if (move.type == EMoveType::Extrude /* && move.extrusion_role != ExtrusionRole::erFlush || move.type == EMoveType::Travel*/) {
-            const Vec3d cp = compare_pos(move);
-            // For belt printers we read Z from the inverse-transformed position
-            // (post-origin-snap, pre-machine-frame).  Otherwise keep the
-            // original print_z source (the slicer's layer-Z comment) so
-            // non-belt behaviour is bit-for-bit unchanged.
-            const float z_for_height = machine_frame_active ? float(cp.z()) : move.print_z;
-            if (move.extrusion_role == ExtrusionRole::erCustom) {
-                gcode_path_pos[move.object_label_id][int(move.extruder_id)].pos_custom.emplace_back(to_2d(cp));
-                gcode_path_pos[move.object_label_id][int(move.extruder_id)].max_print_z_custom =
-                    std::max(gcode_path_pos[move.object_label_id][int(move.extruder_id)].max_print_z_custom, z_for_height);
-            } else {
-                gcode_path_pos[move.object_label_id][int(move.extruder_id)].pos.emplace_back(to_2d(cp));
-                gcode_path_pos[move.object_label_id][int(move.extruder_id)].max_print_z = std::max(gcode_path_pos[move.object_label_id][int(move.extruder_id)].max_print_z,
-                                                                                                   z_for_height);
+    using GCodePathPos = std::map<int, std::map<int, GCodePosInfo>>; // object_id, filament_id, pos
+    const GCodePathPos gcode_path_pos = tbb::parallel_reduce(
+        tbb::blocked_range<size_t>(0, m_result.moves.size(), 1 << 15), GCodePathPos(),
+        [&](const tbb::blocked_range<size_t> &range, GCodePathPos path_pos) {
+            // Consecutive moves nearly always share the object and the filament.
+            GCodePosInfo *info        = nullptr;
+            int           object_id   = 0;
+            int           filament_id = 0;
+            auto          it          = m_result.moves.cbegin() + range.begin();
+            for (size_t i = range.begin(); i != range.end(); ++i, ++it) {
+                const GCodeProcessorResult::MoveVertex &move = *it;
+                // sometimes, the start line extrude was outside the edge of plate a little, this is allowed, so custom G-code is not checked
+                if (move.type != EMoveType::Extrude || move.extrusion_role == ExtrusionRole::erCustom)
+                    continue;
+                if (info == nullptr || object_id != move.object_label_id || filament_id != int(move.extruder_id)) {
+                    object_id   = move.object_label_id;
+                    filament_id = int(move.extruder_id);
+                    info        = &path_pos[object_id][filament_id];
+                }
+                const Vec3d cp = compare_pos(move);
+                // For belt printers we read Z from the inverse-transformed position
+                // (post-origin-snap, pre-machine-frame).  Otherwise keep the
+                // original print_z source (the slicer's layer-Z comment) so
+                // non-belt behaviour is bit-for-bit unchanged.
+                const float z_for_height = machine_frame_active ? float(cp.z()) : move.print_z;
+                info->extents.merge(to_2d(cp));
+                info->max_print_z = std::max(info->max_print_z, z_for_height);
             }
-        }
-    }
+            return path_pos;
+        },
+        [](GCodePathPos left, const GCodePathPos &right) {
+            for (const auto &[object_id, filaments] : right)
+                for (const auto &[filament_id, info] : filaments) {
+                    GCodePosInfo &merged = left[object_id][filament_id];
+                    merged.extents.merge(info.extents);
+                    merged.max_print_z = std::max(merged.max_print_z, info.max_print_z);
+                }
+            return left;
+        });
 
     bool valid = true;
     Point plate_offset = Point(scale_(m_x_offset), scale_(m_y_offset));
@@ -3131,11 +3149,8 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
             // filament's extruder, so leave that filament unchecked.
             if (extruder_id < 0)
                 continue;
-            Points iter_points;//temp points
-            iter_points.insert(iter_points.end(), iter->second.pos.begin(), iter->second.pos.end());// put object/wipetower extrude position in
-            Polygon     path_poly(iter_points);
-            if (path_poly.empty()) continue;
-            BoundingBox bbox = path_poly.bounding_box();
+            // Like the box of a polygon, the box of a straight path is left undefined.
+            const BoundingBox bbox(iter->second.extents.min, iter->second.extents.max);
             if (plate_printable_bbox.defined) {
                 if (!plate_printable_bbox.contains(bbox)) { // out of the bed area
                     m_result.gcode_check_result.error_code |= (1<<2);
@@ -3171,11 +3186,6 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
             // }
 
             if (extruder_size > 1) {// in multi extruder condition
-                /*//iter_points.insert(iter_points.end(), iter->second.pos_custom.begin(), iter->second.pos_custom.end()); // put custom extrude position in
-                //Polygon     path_poly_custom(iter_points);
-                //BoundingBox bbox_custom = path_poly_custom.bounding_box();
-                //bbox_custom.offset(-scale_(1.0)); // Narrow the range to provide a tolerance for the custom gcode
-                //bbox.merge(bbox_custom);          // merge the custom gcode pos with other pos*/
                 const uint64_t unprintable_mask = unprintable_extruders(bbox);
                 // check printable area
                 if ((extruder_id < unprintable_areas.size()) && (unprintable_mask & (uint64_t(1) << extruder_id))) {
