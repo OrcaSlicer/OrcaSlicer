@@ -135,6 +135,27 @@ vec3 apply_tone(vec3 color)
     return linear_to_srgb(c);
 }
 
+// Jimenez 2014 Interleaved Gradient Noise in [-0.5, 0.5] / 255 for 8-bit output debanding.
+float ign_dither(ivec2 p)
+{
+    float n = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
+    return (n - 0.5) / 255.0;
+}
+
+vec3 dither_rgb8(vec3 c, ivec2 p, bool preserve_mid)
+{
+    float d = ign_dither(p);
+    vec3 dithered = clamp(c + vec3(d), vec3(0.0), vec3(1.0));
+    bvec3 lo = lessThanEqual(c, vec3(1e-5));
+    bvec3 hi = greaterThanEqual(c, vec3(1.0 - 1e-5));
+    bvec3 exact = bvec3(lo.x || hi.x, lo.y || hi.y, lo.z || hi.z);
+    if (preserve_mid) {
+        bvec3 mid = lessThan(abs(c - vec3(128.0 / 255.0)), vec3(1e-4));
+        exact = bvec3(exact.x || mid.x, exact.y || mid.y, exact.z || mid.z);
+    }
+    return mix(dithered, c, exact);
+}
+
 void main()
 {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -156,7 +177,7 @@ void main()
             imageStore(bed_out_image, p, vec4(1.0, 1.0, 1.0, 0.0));
         } else {
             imageStore(display_image, p, vec4(0.0));
-            imageStore(bed_display_image, p, vec4(0.5, 0.5, 0.5, 1.0));
+            imageStore(bed_display_image, p, vec4(vec3(128.0 / 255.0), 1.0));
         }
         return;
     }
@@ -235,6 +256,8 @@ void main()
                 w *= exp(-abs(nd_p.w - nd_q.w) / depth_scale);
                 vec3 d_alb = alb_p.rgb - alb_q.rgb;
                 w *= exp(-dot(d_alb, d_alb) * 30.0);
+                float d_cov = color_p.a - color_q.a;
+                w *= exp(-d_cov * d_cov * 6.0);
 
                 float w_color = w * exp(-abs(lum_p - demod_luminance(color_q.rgb, alb_q)) / color_sigma);
                 color_sum += w_color * color_q;
@@ -271,10 +294,12 @@ void main()
     float out_alpha = clamp(max(avg.a, max(avg.r, max(avg.g, avg.b))), 0.0, 1.0);
     vec3 unpremul = out_alpha > 1e-4 ? avg.rgb / out_alpha : vec3(0.0);
     // Premultiplied: the composite samples it linearly, and a texel of the background has no color.
-    imageStore(display_image, p, vec4(apply_tone(unpremul) * out_alpha, out_alpha));
-    // The bed term, stored halved so that factors up to 2 fit RGBA8: the composite blends it with
-    // GL_DST_COLOR, GL_SRC_COLOR, which yields 2 * src * dst. The rasterized bed is in sRGB, the
-    // power maps the linear ratio close to the ratio of the encoded values.
+    vec3 display_rgb = min(dither_rgb8(apply_tone(unpremul) * out_alpha, p, false), vec3(out_alpha));
+    imageStore(display_image, p, vec4(display_rgb, out_alpha));
+    // The bed term, encoded so unit reflectance maps to exact byte 128/255: the composite scales
+    // by 255/256 and blends with GL_DST_COLOR, GL_SRC_COLOR (2 * src * dst), giving exact 1.0 for
+    // unoccluded bed and background pixels while fitting boosted ratios up to 2 in RGBA8.
     vec3 bed_encoded = pow(clamp(bed, vec3(0.0), vec3(2.0)), vec3(1.0 / 1.8));
-    imageStore(bed_display_image, p, vec4(clamp(0.5 * bed_encoded, vec3(0.0), vec3(1.0)), 1.0));
+    vec3 bed_out = dither_rgb8(clamp(bed_encoded * (128.0 / 255.0), vec3(0.0), vec3(1.0)), p, true);
+    imageStore(bed_display_image, p, vec4(bed_out, 1.0));
 }

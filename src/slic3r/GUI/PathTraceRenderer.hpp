@@ -140,19 +140,6 @@ private:
     unsigned int m_gpu_instance_buffer{0};
     unsigned int m_gpu_tlas_buffer{0};
     unsigned int m_gpu_display_image{0};
-    struct LazyShader {
-        std::unique_ptr<GLShaderProgram> program;
-        bool failed{false};
-    };
-    LazyShader m_filament_layers_shader;
-    LazyShader m_opaque_shader;
-    LazyShader m_opaque_filament_layers_shader;
-    LazyShader m_layer_cache_read_shader;
-    LazyShader m_opaque_layer_cache_read_shader;
-    LazyShader m_layer_cache_filter_shader;
-    LazyShader m_interactive_layer_walk_shader;
-    LazyShader m_interactive_layer_read_shader;
-    LazyShader m_opaque_interactive_layer_read_shader;
     bool m_layer_cache_filtered{false};
     // Path tracing is the shading model of this canvas, which waits for the path tracer's shaders to be
     // built, see poll_shaders().
@@ -221,6 +208,36 @@ private:
     std::array<uint32_t, GPU_TIMER_SLOTS> m_gpu_timer_tiles{};
     std::array<bool, GPU_TIMER_SLOTS> m_gpu_timer_short_tail{};
     float m_gpu_ms_per_tile{0.0f};
+    // 3-sample median filter for progressive ms/tile so isolated OS/compositor spikes do not collapse
+    // multi-sample packing, while 2 consecutive over-budget frames still cut back promptly.
+    class TileTimeFilter
+    {
+    public:
+        float add(float ms)
+        {
+            m_values[m_next] = ms;
+            m_next = (m_next + 1) % m_values.size();
+            m_count = std::min(m_count + 1, m_values.size());
+            if (m_count == 1)
+                return m_values[0];
+            if (m_count == 2)
+                return std::min(m_values[0], m_values[1]);
+            float a = m_values[0];
+            float b = m_values[1];
+            float c = m_values[2];
+            if (a > b) std::swap(a, b);
+            if (b > c) std::swap(b, c);
+            if (a > b) std::swap(a, b);
+            return b;
+        }
+        void clear() { m_count = m_next = 0; }
+
+    private:
+        std::array<float, 3> m_values{};
+        size_t m_count{0};
+        size_t m_next{0};
+    };
+    TileTimeFilter m_gpu_ms_per_tile_filter;
     // The mean of the last GPU times of the dispatches, for the overlay only: a single one follows the
     // tiles of its frame and changes too fast to read.
     class TimeMean
@@ -350,6 +367,9 @@ private:
     void free_cpu_scene();
     void reset_accumulation();
     bool has_gpu_resources() const;
+    // Frees scene buffers, display images, timer queries and working-pool ownership without tearing down
+    // context-shared lazy compute shaders (preserved across re-slices and scene clears).
+    void release_scene_gl_resources();
     void release_scene_only(bool gl_current);
     bool evict_other_scenes();
     bool give_up_on_scene(size_t geom_signature, const char* reason);
@@ -370,12 +390,6 @@ private:
     // Resolves the accumulation of the last pass into the interactive or the full resolution display
     // images, through the denoiser.
     void resolve_image(GLShaderProgram& shader, bool interactive, uint32_t width, uint32_t height, uint32_t samples, int input_set = 0);
-    std::array<LazyShader*, 9> all_lazy_shaders();
-    std::array<const LazyShader*, 9> all_lazy_shaders() const;
-    GLShaderProgram* poll_lazy_shader(LazyShader& slot, const char* name, const char* filename,
-                                      std::initializer_list<std::string_view> defines,
-                                      bool schedule_frame = true,
-                                      std::optional<NotificationType> building_notification = std::nullopt);
     // The path tracing program that walks the layers of opaque filaments, built when first needed;
     // nullptr if it failed to build.
     GLShaderProgram* filament_layers_shader();
@@ -394,7 +408,7 @@ private:
     GLShaderProgram* interactive_layer_read_shader(bool opaque_only);
     void filter_layer_albedo_cache(uint32_t width, uint32_t height);
     // Composites the path traced display images over the rasterized bed and what draw_under draws.
-    void render_composite(const std::function<void()>& draw_under);
+    void render_composite(const Size& canvas_size, const std::function<void()>& draw_under);
 };
 
 } // namespace GUI

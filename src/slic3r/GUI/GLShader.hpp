@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -40,6 +41,9 @@ private:
     std::vector<std::pair<std::string, int>> m_uniform_location_cache;
     // The shaders of a program whose build start_init_from_files() began and finish_init() has not checked.
     std::vector<std::pair<EShaderType, unsigned int>> m_pending_shaders;
+    // Disk cache target populated by start_init_from_files() when program binary caching is available.
+    std::string m_binary_cache_path;
+    uint64_t m_binary_cache_hash{ 0 };
 
     bool start_init_from_texts(const std::string& name, const ShaderSources& sources);
     // Checks the program start_init_from_texts() began, waiting for the driver if it is not done.

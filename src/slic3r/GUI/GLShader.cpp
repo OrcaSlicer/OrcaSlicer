@@ -1,13 +1,21 @@
 #include "GLShader.hpp"
 
 #include "3DScene.hpp"
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/format.hpp"
 #include "libslic3r/Color.hpp"
 
 #include <array>
 #include <algorithm>
+#include <atomic>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/nowide/fstream.hpp>
+#include <boost/system/error_code.hpp>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <cstddef>
 #include <glad/gl.h>
@@ -45,6 +53,186 @@ void release_shaders(std::vector<std::pair<GLShaderProgram::EShaderType, unsigne
         glsafe(::glDeleteShader(id));
     shaders.clear();
 }
+
+#if !SLIC3R_OPENGL_ES
+constexpr uint32_t PROGRAM_BINARY_CACHE_MAGIC   = 0x4F534243u; // "OSBC"
+constexpr uint32_t PROGRAM_BINARY_CACHE_VERSION = 1u;
+constexpr uint32_t PROGRAM_BINARY_MAX_BYTES     = 64u * 1024u * 1024u;
+
+struct ProgramBinaryHeader
+{
+    uint32_t magic;
+    uint32_t version;
+    uint64_t key_hash;
+    uint32_t format;
+    uint32_t length;
+};
+static_assert(sizeof(ProgramBinaryHeader) == 24, "ProgramBinaryHeader must be 24 bytes");
+
+bool program_binary_supported()
+{
+    if (glGetProgramBinary == nullptr || glProgramBinary == nullptr || glProgramParameteri == nullptr)
+        return false;
+    GLint num_formats = 0;
+    ::glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &num_formats);
+    while (::glGetError() != GL_NO_ERROR) {}
+    return num_formats > 0;
+}
+
+uint64_t fnv1a_64_update(uint64_t hash, const void* data, size_t size)
+{
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < size; ++i) {
+        hash ^= uint64_t(bytes[i]);
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+uint64_t fnv1a_64_str(uint64_t hash, std::string_view sv)
+{
+    hash = fnv1a_64_update(hash, sv.data(), sv.size());
+    const uint8_t sep = 0xFFu;
+    return fnv1a_64_update(hash, &sep, 1);
+}
+
+std::string gl_string_safe(GLenum name)
+{
+    const GLubyte* s = ::glGetString(name);
+    return s != nullptr ? std::string(reinterpret_cast<const char*>(s)) : std::string();
+}
+
+uint64_t compute_program_binary_hash(const std::string& name,
+                                     const std::initializer_list<std::string_view>& defines,
+                                     const GLShaderProgram::ShaderSources& sources)
+{
+    uint64_t h = 14695981039346656037ull;
+    h = fnv1a_64_str(h, "orca_program_binary_v1");
+    h = fnv1a_64_str(h, gl_string_safe(GL_VENDOR));
+    h = fnv1a_64_str(h, gl_string_safe(GL_RENDERER));
+    h = fnv1a_64_str(h, gl_string_safe(GL_VERSION));
+    h = fnv1a_64_str(h, name);
+    for (std::string_view def : defines)
+        h = fnv1a_64_str(h, def);
+    for (size_t i = 0; i < sources.size(); ++i) {
+        if (!sources[i].empty()) {
+            const uint8_t stage = uint8_t(i);
+            h = fnv1a_64_update(h, &stage, 1);
+            h = fnv1a_64_str(h, sources[i]);
+        }
+    }
+    return h;
+}
+
+std::string build_program_binary_cache_path(const std::string& name, uint64_t key_hash)
+{
+    const std::string& dir = data_dir();
+    if (dir.empty())
+        return {};
+    std::string safe_name;
+    safe_name.reserve(name.size());
+    for (char c : name) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if ((uc >= 'a' && uc <= 'z') || (uc >= 'A' && uc <= 'Z') || (uc >= '0' && uc <= '9') || c == '_' || c == '-')
+            safe_name.push_back(c);
+        else
+            safe_name.push_back('_');
+    }
+    char hex_buf[20];
+    std::snprintf(hex_buf, sizeof(hex_buf), "%016llx", static_cast<unsigned long long>(key_hash));
+    return (boost::filesystem::path(dir) / "cache" / "shaders" / (safe_name + "_" + hex_buf + ".bin")).string();
+}
+
+unsigned int try_load_program_binary(const std::string& cache_path, uint64_t expected_hash)
+{
+    if (cache_path.empty())
+        return 0;
+    boost::nowide::ifstream in(cache_path, boost::nowide::ifstream::binary);
+    if (!in.good())
+        return 0;
+    ProgramBinaryHeader hdr{};
+    in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr));
+    if (!in.good() || hdr.magic != PROGRAM_BINARY_CACHE_MAGIC || hdr.version != PROGRAM_BINARY_CACHE_VERSION ||
+        hdr.key_hash != expected_hash || hdr.length == 0 || hdr.length > PROGRAM_BINARY_MAX_BYTES)
+        return 0;
+    std::vector<char> binary(hdr.length);
+    in.read(binary.data(), std::streamsize(hdr.length));
+    if (!in.good())
+        return 0;
+    in.close();
+
+    const GLuint id = ::glCreateProgram();
+    if (id == 0)
+        return 0;
+    while (::glGetError() != GL_NO_ERROR) {}
+    ::glProgramBinary(id, GLenum(hdr.format), binary.data(), GLsizei(hdr.length));
+    const GLenum err = ::glGetError();
+    while (::glGetError() != GL_NO_ERROR) {}
+
+    GLint linked = GL_FALSE;
+    if (err == GL_NO_ERROR)
+        ::glGetProgramiv(id, GL_LINK_STATUS, &linked);
+    if (linked == GL_TRUE)
+        return id;
+
+    glsafe(::glDeleteProgram(id));
+    boost::system::error_code ec;
+    boost::filesystem::remove(boost::filesystem::path(cache_path), ec);
+    return 0;
+}
+
+void save_program_binary(unsigned int program_id, const std::string& cache_path, uint64_t key_hash)
+{
+    if (program_id == 0 || cache_path.empty())
+        return;
+    GLint bin_len = 0;
+    while (::glGetError() != GL_NO_ERROR) {}
+    ::glGetProgramiv(program_id, GL_PROGRAM_BINARY_LENGTH, &bin_len);
+    if (::glGetError() != GL_NO_ERROR || bin_len <= 0 || uint32_t(bin_len) > PROGRAM_BINARY_MAX_BYTES)
+        return;
+
+    std::vector<char> binary(static_cast<size_t>(bin_len));
+    GLsizei written_len = 0;
+    GLenum bin_format = 0;
+    ::glGetProgramBinary(program_id, bin_len, &written_len, &bin_format, binary.data());
+    if (::glGetError() != GL_NO_ERROR || written_len <= 0 || written_len > bin_len)
+        return;
+
+    const boost::filesystem::path target_path(cache_path);
+    boost::system::error_code ec;
+    boost::filesystem::create_directories(target_path.parent_path(), ec);
+    if (ec)
+        return;
+
+    static std::atomic<uint64_t> s_tmp_seq{0};
+    const uint64_t stamp = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string tmp_path = cache_path + ".tmp." + std::to_string(stamp) + "." +
+                                 std::to_string(s_tmp_seq.fetch_add(1, std::memory_order_relaxed));
+    {
+        boost::nowide::ofstream out(tmp_path, boost::nowide::ofstream::binary | boost::nowide::ofstream::trunc);
+        if (!out.good())
+            return;
+        const ProgramBinaryHeader hdr{
+            PROGRAM_BINARY_CACHE_MAGIC,
+            PROGRAM_BINARY_CACHE_VERSION,
+            key_hash,
+            uint32_t(bin_format),
+            uint32_t(written_len)
+        };
+        out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
+        out.write(binary.data(), std::streamsize(written_len));
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            boost::filesystem::remove(boost::filesystem::path(tmp_path), ec);
+            return;
+        }
+    }
+    if (rename_file(tmp_path, cache_path)) {
+        boost::filesystem::remove(boost::filesystem::path(tmp_path), ec);
+    }
+}
+#endif // !SLIC3R_OPENGL_ES
 
 // Reads the sources of a program from files, with a block of defines after the version line of each.
 bool load_sources(const GLShaderProgram::ShaderFilenames& filenames, const std::initializer_list<std::string_view>& defines,
@@ -124,6 +312,23 @@ bool GLShaderProgram::start_init_from_files(const std::string& name, const Shade
     ShaderSources sources = {};
     if (!load_sources(filenames, defines, sources))
         return false;
+#if !SLIC3R_OPENGL_ES
+    if (program_binary_supported()) {
+        const uint64_t key_hash = compute_program_binary_hash(name, defines, sources);
+        const std::string cache_path = build_program_binary_cache_path(name, key_hash);
+        if (const unsigned int cached_id = try_load_program_binary(cache_path, key_hash); cached_id != 0) {
+            assert(m_id == 0 && m_pending_shaders.empty());
+            m_name = name;
+            m_id = cached_id;
+            m_binary_cache_path.clear();
+            m_binary_cache_hash = 0;
+            BOOST_LOG_TRIVIAL(debug) << "Loaded cached GL shader binary for '" << name << "'";
+            return true;
+        }
+        m_binary_cache_path = cache_path;
+        m_binary_cache_hash = key_hash;
+    }
+#endif // !SLIC3R_OPENGL_ES
     // The driver's threads are at most this many by default, yet NVIDIA's only compile once the count is set:
     // the first status query would wait for the whole build otherwise. Setting it waits for the builds under
     // way, so it is set once, for the one context the app shares between its canvases.
@@ -196,6 +401,11 @@ bool GLShaderProgram::start_init_from_texts(const std::string& name, const Shade
     for (const auto& [type, id] : m_pending_shaders)
         glsafe(::glAttachShader(m_id, id));
 
+#if !SLIC3R_OPENGL_ES
+    if (!m_binary_cache_path.empty() && glProgramParameteri != nullptr)
+        glsafe(::glProgramParameteri(m_id, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE));
+#endif // !SLIC3R_OPENGL_ES
+
     glsafe(::glLinkProgram(m_id));
     return true;
 }
@@ -261,8 +471,17 @@ bool GLShaderProgram::finish_init()
         // release shader program
         glsafe(::glDeleteProgram(m_id));
         m_id = 0;
+        m_binary_cache_path.clear();
+        m_binary_cache_hash = 0;
         return false;
     }
+#if !SLIC3R_OPENGL_ES
+    if (!m_binary_cache_path.empty()) {
+        save_program_binary(m_id, m_binary_cache_path, m_binary_cache_hash);
+        m_binary_cache_path.clear();
+        m_binary_cache_hash = 0;
+    }
+#endif // !SLIC3R_OPENGL_ES
     return true;
 }
 

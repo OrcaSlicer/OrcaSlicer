@@ -3347,8 +3347,14 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // Whether the preview draws its reduced set is decided before the cached scene is consulted,
     // since switching changes what the scene pass draws.
     m_preview_interacting = false;
-    if (m_canvas_type == ECanvasType::CanvasPreview && m_render_preview && m_gcode_viewer.has_data() && _update_preview_interaction())
-        scene_dirty = true;
+    if (m_canvas_type == ECanvasType::CanvasPreview && m_render_preview && m_gcode_viewer.has_data()) {
+        if (m_path_tracer != nullptr && m_path_tracer->is_enabled()) {
+            m_gcode_viewer.set_interacting(false);
+            m_preview_settle_pending = false;
+        } else if (_update_preview_interaction()) {
+            scene_dirty = true;
+        }
+    }
 
     // An overlay-only frame reuses the last scene pass. The overlay is rebuilt either way, and drawn
     // below once it is known whether the frame differs from the one on screen.
@@ -3538,7 +3544,8 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
             m_render_stats.increment_fps_counter();
         m_presented_signature = signature;
         // A slider drag rebuilds the visible range on the CPU, which a cheaper drag mode does not speed up.
-        if (m_preview_interacting && !reuse_scene && !overlay_tick && !m_benchmarking && !m_gcode_viewer.is_slider_dragging())
+        if (m_preview_interacting && !reuse_scene && !overlay_tick && !m_benchmarking && !m_gcode_viewer.is_slider_dragging() &&
+            !(m_path_tracer != nullptr && m_path_tracer->is_enabled()))
             _track_preview_frame_time(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frame_start).count());
     }
     else {
@@ -4954,13 +4961,18 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
     // the render timer only wakes the idle loop; the frame that puts the preview's toolpaths back
     // after a wheel burst has to be asked for here, once the settle time is really up
     if (m_preview_settle_pending) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= m_preview_interaction_until) {
+        if (m_path_tracer != nullptr && m_path_tracer->is_enabled()) {
+            m_gcode_viewer.set_interacting(false);
             m_preview_settle_pending = false;
-            m_dirty = true;
+        } else {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= m_preview_interaction_until) {
+                m_preview_settle_pending = false;
+                m_dirty = true;
+            }
+            else // the timer fired early
+                schedule_extra_frame(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(m_preview_interaction_until - now).count()) + 1);
         }
-        else // the timer fired early
-            schedule_extra_frame(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(m_preview_interaction_until - now).count()) + 1);
     }
 
     if (m_pathtrace_frame_requested && !m_dirty && !m_overlay_dirty && !m_preview_settle_pending &&
@@ -5511,7 +5523,7 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 
     // only a wheel the panels did not take moves the camera; a wheel step is over before the next
     // frame, so it holds the preview's reduced set for a settle time
-    if (m_canvas_type == CanvasPreview)
+    if (m_canvas_type == CanvasPreview && !(m_path_tracer != nullptr && m_path_tracer->is_enabled()))
         m_preview_interaction_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
 
 #ifdef __WXMSW__

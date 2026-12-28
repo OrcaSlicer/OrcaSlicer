@@ -139,6 +139,7 @@ std::pair<bool, std::string> GLShadersManager::init()
         start_shader("pathtrace_compute_preview", compute_shader, { std::string_view("PT_PREVIEW") });
         compute_shader[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace_denoise.comp";
         start_shader("pathtrace_denoise", compute_shader);
+        start_shader("pathtrace_composite", { "430/pathtrace_composite.vs", "430/pathtrace_composite.fs" });
     }
 #endif // !SLIC3R_OPENGL_ES
 
