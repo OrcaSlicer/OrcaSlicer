@@ -1861,12 +1861,12 @@ void GLCanvas3D::CenterOfMass::render_details(GLCanvas3D& canvas)
             ImGuiWrapper::text(value);
         };
         row(_u8L("Weight"), (boost::format("%.2f g") % (sum.mass / 1000.)).str());
-        row(_u8L("Volume"), (boost::format(u8"%.2f cm³") % (sum.volume / 1000.)).str());
+        row(_u8L("Volume"), (boost::format("%.2f cm³") % (sum.volume / 1000.)).str());
         if (marker.box.defined) {
             row(_u8L("Center in bounding box"), xyz(center - marker.box.min, "X: %.2f, Y: %.2f, Z: %.2f", _u8L("mm")));
             row(_u8L("Bounding box size"), xyz(marker.box.size(), "X: %.2f, Y: %.2f, Z: %.2f", _u8L("mm")));
         }
-        row(_u8L("Moment of inertia"), xyz(inertia / 1000., "X: %.0f, Y: %.0f, Z: %.0f", u8"g·mm²"));
+        row(_u8L("Moment of inertia"), xyz(inertia / 1000., "X: %.0f, Y: %.0f, Z: %.0f", "g·mm²"));
         ImGui::EndTable();
     }
     imgui.end();

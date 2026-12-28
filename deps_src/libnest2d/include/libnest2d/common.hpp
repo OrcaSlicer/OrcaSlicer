@@ -154,6 +154,11 @@ public:
     inline double toRadians() { return Radians(*this);}
 };
 
+// Without this overload, comparing two Radians with != is ambiguous in C++20.
+inline bool operator==(const Radians& a, const Radians& b) {
+    return static_cast<double>(a) == static_cast<double>(b);
+}
+
 inline bool operator==(const Degrees& deg, const Radians& rads) {
     Degrees deg2 = rads;
     auto diff = std::abs(deg - deg2);

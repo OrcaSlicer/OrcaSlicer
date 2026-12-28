@@ -93,8 +93,7 @@ public:
 class IntersectionLine : public Line
 {
 public:
-    IntersectionLine() = default;
-
+    // No constructor may be declared here: C++20 would stop accepting the brace initializers below.
     bool skip() const { return (this->flags & SKIP) != 0; }
     void set_skip() { this->flags |= SKIP; }
 

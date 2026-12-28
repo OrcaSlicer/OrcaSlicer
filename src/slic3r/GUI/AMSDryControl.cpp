@@ -487,7 +487,7 @@ wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
 
     // part 3 time and temperature
     // Temperature part
-    m_temperature_box = new TextInput(parent, "", wxString::FromUTF8(u8"\u2103" /* °C */), "", wxDefaultPosition, wxSize(FromDIP(80), -1));
+    m_temperature_box = new TextInput(parent, "", wxString::FromUTF8("\u2103" /* °C */), "", wxDefaultPosition, wxSize(FromDIP(80), -1));
     m_temperature_input = m_temperature_box->GetTextCtrl();
     m_temperature_input->SetMaxLength(3); // Limit to 3 digits
 
@@ -1211,7 +1211,7 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
             auto limit_temperature = preset.value().filament_dev_ams_drying_heat_distortion_temperature;
             if (temp_val > limit_temperature) {
                 warning_text += _L("The temperature shall not exceed the filament's heat distortion temperature") + "(" +
-                    wxString::Format(wxT("%d"), static_cast<int>(limit_temperature)) + wxString::FromUTF8(u8"\u2103" /* °C */) + ")\n";
+                    wxString::Format(wxT("%d"), static_cast<int>(limit_temperature)) + wxString::FromUTF8("\u2103" /* °C */) + ")\n";
                 can_enable_button = false;
             }
         }
@@ -1427,9 +1427,9 @@ int AMSDryCtrWin::update_ams_change(DevAms* dev_ams)
 
     m_ams_info.m_ams_id = dev_ams->GetAmsId();
     if (dev_ams->GetAmsType() == DevAmsType::N3F) {
-        m_temperature_input->SetHint("45-65" + wxString::FromUTF8(u8"\u2103" /* °C */));
+        m_temperature_input->SetHint("45-65" + wxString::FromUTF8("\u2103" /* °C */));
     } else if (dev_ams->GetAmsType() == DevAmsType::N3S || dev_ams->GetAmsType() == DevAmsType::ZMULTI_A) {
-        m_temperature_input->SetHint("45-85" + wxString::FromUTF8(u8"\u2103" /* °C */));
+        m_temperature_input->SetHint("45-85" + wxString::FromUTF8("\u2103" /* °C */));
     }
 
     m_time_input->SetHint("1-24 h");
@@ -1450,7 +1450,7 @@ int AMSDryCtrWin::update_dryness_status(DevAms* dev_ams)
     if (m_ams_info.m_temperature != s_dry_current_temperature(dev_ams)) {
         updated += 1;
         m_ams_info.m_temperature = s_dry_current_temperature(dev_ams);
-        m_temperature_data_label->SetLabel(std::to_string(m_ams_info.m_temperature) + wxString::FromUTF8(u8"\u2103" /* °C */));
+        m_temperature_data_label->SetLabel(std::to_string(m_ams_info.m_temperature) + wxString::FromUTF8("\u2103" /* °C */));
     }
 
     if (is_dry_ctr_idle(dev_ams)) {

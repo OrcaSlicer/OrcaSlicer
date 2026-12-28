@@ -1979,6 +1979,15 @@ TEST_CASE("A static config applied onto a config of another type falls back to a
     CHECK(dynamic.opt_serialize("sparse_infill_pattern") == "gyroid");
 }
 
+TEST_CASE("Enum lists compare by value and refuse a plain integer list", "[Config]")
+{
+    const ConfigOptionEnumsGeneric list{0, 1};
+
+    CHECK(list == ConfigOptionEnumsGeneric{0, 1});
+    CHECK_FALSE(list == ConfigOptionEnumsGeneric{1, 0});
+    CHECK_THROWS_AS((list == ConfigOptionInts{0, 1}), ConfigurationError);
+}
+
 TEST_CASE("Default options of enum lists get their definition's keys map", "[Config]")
 {
     size_t enum_lists = 0;

@@ -11,6 +11,9 @@ using json = nlohmann::json;
 namespace Slic3r
 {
 
+// Out of line: constructing m_hms_list needs the complete DevHMSItem.
+DevHMS::DevHMS(MachineObject* obj) : m_object(obj) {}
+
 bool DevHMSItem::parse_hms_info(unsigned attr, unsigned code)
 {
     bool result = true;

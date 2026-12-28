@@ -405,7 +405,7 @@ TEST_CASE("G-code clicks cover both halves of the row gap across the text pane",
 
 TEST_CASE("Only truncated G-code rows show full source tooltips independently of selection", "[GCodeTextView][GCodeTextWidget]")
 {
-    const std::string suffix = GENERATE(std::string(), std::string(240, 'x') + u8"  100% original spacing  完整注释");
+    const std::string suffix = GENERATE(std::string(), std::string(240, 'x') + "  100% original spacing  完整注释");
     TextFrames f(100, suffix);
     const auto before = GCodeTextViewTestAccess::visible_lines(f.window);
     const auto has_tooltip = [] {

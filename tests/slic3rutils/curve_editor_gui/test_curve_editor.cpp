@@ -960,7 +960,7 @@ TEST_CASE("Alternative wheel modifiers do not navigate the graph", "[CurveEditor
 namespace {
 struct CsvFile
 {
-    wxString path = wxFileName::CreateTempFileName(wxString::FromUTF8(u8"orca-\u0442\u043e\u0447\u043a\u0438-"));
+    wxString path = wxFileName::CreateTempFileName(wxString::FromUTF8("orca-\u0442\u043e\u0447\u043a\u0438-"));
     ~CsvFile()
     {
         if (!path.empty())

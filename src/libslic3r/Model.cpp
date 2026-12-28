@@ -1456,6 +1456,14 @@ ModelObject& ModelObject::assign_copy(ModelObject &&rhs)
     return *this;
 }
 
+std::vector<ObjectID> ModelObject::current_volume_ids() const
+{
+    std::vector<ObjectID> ids;
+    ids.reserve(this->volumes.size());
+    std::transform(this->volumes.begin(), this->volumes.end(), std::back_inserter(ids), std::mem_fn(&ObjectBase::id));
+    return ids;
+}
+
 void ModelObject::assign_new_unique_ids_recursive()
 {
     this->set_new_unique_id();
