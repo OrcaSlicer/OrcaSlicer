@@ -23,7 +23,8 @@ the system pointer.
 `test_gui_tools.py` · Python
 
 **Tests:** The generic GUI tools on the app's own widgets, as an agent drives any of them: context menus and a
-button's menu listed and run by path without being shown, a person's own menu left open right after a call, the Edit
+button's menu listed and run by path without being shown, a person's own menu left open right after a call and drawn in
+the main window's screenshot, the Edit
 menu's items, the rows of the object list, of Compare presets and of the parameter table, the print button's popup, a
 drop-down list, and Orca's web dialogs (the preset bundle dialog with the Export dialog above it, the colour picker
 over the filament picker, the setup wizard and its pages' navigation, the Flushing volumes dialog), with the web view
@@ -126,8 +127,10 @@ space's.
 
 It runs only when named, `test_gui_tools.py --only "a person's menu"`, and a run without it, as the sweep's, prints
 SKIP with the reason: the system shows these menus over every window on the desktop, also those of other apps, so they
-would disturb whoever works there. Run it after a change to the app's idle handlers or to how the inspector takes
-menus, with no other test showing menus at the same time.
+would disturb whoever works there. Run it after a change to the app's idle handlers, to how the inspector takes menus
+or to how captures read popups, with no other test showing menus at the same time. An app on a desktop the
+screen does not show disturbs nobody; the test has to be started on that desktop too, since it finds and clicks only
+the windows of its own desktop.
 
 `P` is a person's right click at `E`'s pixel, sent through Windows and not by a call: `WM_RBUTTONDOWN` and
 `WM_RBUTTONUP` posted to the 3D view's window, the app's visible window whose class starts with `wxGLCanvas`. It moves
@@ -150,14 +153,29 @@ window is at another place than the first one's is shown less than 1 s after the
 after one more `app_state`. An attempt with no menu open first waits 1 s without a call and opens one with `P`.
 Attempts repeat as for `person(call)`.
 
+`no_menu.png` is the main window's screenshot, `window_screenshot {target: "main", include_image: false, save_path:
+OUT/no_menu.png, overwrite: true}`, taken before step 1 once `app_wait {for: "idle"}` returns. `pictured()` is whether
+the same call to `OUT/person_menu.png` draws the menu shown. An attempt with no menu shown opens one with `P` for the
+next, 0.5 s later. Else it reads the menu's rectangle (`GetWindowRect`) less the main window's client origin
+(`ClientToScreen`), scaled by the picture's width over the client area's and cut at the picture's edges, as a menu can
+reach past the window. It holds when the menu is still shown at that place after the picture, at least 90 % of the
+rectangle's pixels differ from `no_menu.png`'s, and no one colour fills 98 % of it, as a menu left undrawn would.
+Attempts repeat for up to 30 s, since another app that comes to the front closes the menu.
+
+Which way the capture reads the menu depends on the desktop: from the screen on the one the screen shows, and from the
+menu itself on another one, such as an app started out of sight with `CreateDesktop` runs on. The scenario prints which
+one it ran on, and a change to either way needs a run on its desktop. The harness starts the app only on the desktop
+shown.
+
 | # | Step | Checked after |
 |---|---|---|
 | 1 | `person(app_state)` | holds within 30 s: a call that only reads leaves the next menu to the person |
-| 2 | `elsewhere()` | holds within 30 s: a call made while a person's menu is open leaves the next menu to the person too |
-| 3 | `close()` | no menu is shown |
-| 4 | `E` | the reply's menu is `DEFAULT` with `Paste` disabled, and `shown()` is false: the click of a call still lists its menu unseen |
-| 5 | `person(E)`, `E` made without its wait for idle | holds within 30 s: a call that took a menu leaves the next one to the person |
-| 6 | `close()`, then `app_state` | no menu is shown; `dialogs` `[]` |
+| 2 | `pictured()` | holds within 30 s: a screenshot draws in a menu, a window of its own, where it shows |
+| 3 | `elsewhere()` | holds within 30 s: a call made while a person's menu is open leaves the next menu to the person too |
+| 4 | `close()` | no menu is shown |
+| 5 | `E` | the reply's menu is `DEFAULT` with `Paste` disabled, and `shown()` is false: the click of a call still lists its menu unseen |
+| 6 | `person(E)`, `E` made without its wait for idle | holds within 30 s: a call that took a menu leaves the next one to the person |
+| 7 | `close()`, then `app_state` | no menu is shown; `dialogs` `[]` |
 
 On other systems the scenario prints SKIP with the reason: the test has no way there to click in one app without
 moving the pointer the other tests share.
@@ -384,7 +402,10 @@ stored state (see **To settle**). The start is checked: the project's `curr_bed_
   is run throughout the objects tests).
 - A person's menu in the sweep, which leaves that scenario out, and on macOS and Linux, where it can't run. The same
   code decides it on every system: the app's idle handler, `UiInspector::on_idle()` and `UiInspector::on_menu()`.
-- Which menu `P` opens: only that one is shown. Step 4 lists the menu of the same pixel.
+- Which menu `P` opens: only that one is shown. Step 5 lists the menu of the same pixel.
+- What the picture of a person's menu shows: a menu drawn wrong but over its whole rectangle, or past it, passes. Nor
+  how a tooltip, a native combo box's list or a web page's drop-down list is drawn, nor a recording of any of them, nor what a
+  capture does when WebView2 hangs.
 - How often a person's menu is taken: one attempt that holds passes, so a menu that is taken now and then does too.
 - A menu that a call's queued work opens after the call has returned, which is closed unseen: the unit test "a menu
   opened while a call acts on the UI is listed, run by its path or closed unseen, never shown" covers it.
@@ -416,7 +437,7 @@ stored state (see **To settle**). The start is checked: the project's `curr_bed_
 - A script with no target and no modal while a plugin's page is shown: the Home tab is the one shown.
 - The colour the spectrum drag picks: the page works it out from the canvas's layout, so only "another valid colour"
   is checked.
-- How menus, rows and dialogs look: nothing is shown or captured.
+- How menus, rows and dialogs look, but for a person's menu (step 2 there): nothing else is shown and captured.
 
 **Strength:** Strong — every menu item, row and page element it runs is checked by its effect on the project, the
 selection, the camera or the settings, and every script by the page it ran in or the refusal's words; only the
