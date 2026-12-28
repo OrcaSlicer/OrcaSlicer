@@ -2167,7 +2167,6 @@ struct ModelFootprint {
 struct ModelFootprints {
     std::map<const Layer*, ModelFootprint> layers;
     const std::map<const Layer*, int> *nozzle_layers = nullptr;
-    const std::vector<Polygons> *emitted = nullptr;
     // The copy of the object whose tops the footprints resolved by the tool plan hold, see model_material().
     size_t copy = 0;
     // Without a tool plan, the index of all the layers is built at once, see model_material(), and then the map is
@@ -2644,8 +2643,6 @@ static bool model_slices_near(const PrintObject &object, const Polygons &support
 // build plate only.
 static Polygons model_footing(const PrintObject &object, const size_t i, ModelFootprints &model, const ToolOrdering *ordering)
 {
-    if (model.emitted != nullptr)
-        return union_((*model.emitted)[i]);
     const SupportLayer &layer  = *object.support_layers()[i];
     const double        bottom = layer.print_z - layer.height;
     const double        gap    = model_footing_gap(object);
@@ -3610,92 +3607,15 @@ void organic_update_shared_support_warning(PrintObject &object)
                 return warning.current && warning.message_id == PrintStateBase::SlicingOrganicSupportWarning;
             });
     };
-    // This object takes over the layers again on every slice, which clears its warning. The checks after generating the
-    // support, by the tool ordering and by the Scarf seams exported, may not run again, and may find for this object
-    // what they do not for the other one: a Scarf seam starts nearest to where the nozzle comes from to each instance.
-    // So it keeps the heights found for it while the support it shares stays as generated then, and takes those of the
-    // other object else.
+    // This object takes over the layers again on every slice, which clears its warning. The check by the tool ordering
+    // may not run again, and may find for this object what it does not for the other one: the tops of the two may print
+    // with different filaments. So it keeps the heights found for it while the support it shares stays as generated
+    // then, and takes those of the other object else.
     const PrintObject::OrganicSupportHeights &own = object.organic_support_heights();
     if (own.shared == shared && own.shared_support_timestamp == shared->step_state_with_timestamp(posSupportMaterial).timestamp)
         organic_update_support_warning(object, own.heights);
     else if (warns(*shared))
         organic_update_support_warning(object, shared->organic_support_heights().heights);
-}
-
-OrganicScarfFooting::OrganicScarfFooting(Print &print)
-{
-    for (PrintObject *object : print.objects()) {
-        const auto &config = object->config();
-        if (config.support_on_build_plate_only || object->support_layers().empty() || on_belt(*object) ||
-            !organic(config))
-            continue;
-        const auto regions = object->all_regions();
-        if (std::none_of(regions.begin(), regions.end(), [](const PrintRegion &region) {
-                return region.config().scarf_joint_flow_ratio == 0. && region.config().seam_slope_type != SeamScarfType::None;
-            }))
-            continue;
-        ObjectMaterial material{object, model_footing_gap(*object), {}, {}};
-        for (size_t i = 0; i < object->support_layers().size(); ++i) {
-            const SupportLayer &layer = *object->support_layers()[i];
-            material.planes.emplace(layer.bottom_z(), i);
-        }
-        m_objects.emplace(object, std::move(material));
-    }
-}
-
-void OrganicScarfFooting::record(const PrintObject &printed, const Point &origin, const ExtrusionPath &path,
-    const double z, const bool extruding)
-{
-    auto it = m_objects.find(&printed);
-    if (it == m_objects.end() || (!is_perimeter(path.role()) && !is_infill(path.role()) && path.role() != erGapFill))
-        return;
-    ObjectMaterial &object = it->second;
-    auto [instance, inserted] = object.instances.try_emplace({origin.x(), origin.y()});
-    if (inserted)
-        instance->second.resize(object.object->support_layers().size());
-    if (!extruding)
-        return;
-    double min_z = z, max_z = z;
-    if (path.z_contoured)
-        for (const Point3 &point : path.polyline.points) {
-            min_z = std::min(min_z, z + unscale<double>(point.z()));
-            max_z = std::max(max_z, z + unscale<double>(point.z()));
-        }
-    for (auto plane = object.planes.lower_bound(min_z - EPSILON);
-         plane != object.planes.end() && plane->first <= max_z + object.gap + EPSILON; ++plane) {
-        const double bottom = plane->first;
-        append(instance->second[plane->second], path.z_contoured ?
-            contoured_material(path, z, bottom - object.gap - EPSILON, bottom + EPSILON) :
-            organic_bead(path.as_polyline(), scale_(path.width)));
-    }
-}
-
-void OrganicScarfFooting::update_warnings()
-{
-    for (auto &[object, material] : m_objects) {
-        const auto    covered   = support_covered(*object);
-        GrazingIslands grazing{ organic_sliver_area(*object) };
-        const coord_t base_span = organic_base_span(*object);
-        std::vector<coordf_t> heights;
-        if (material.instances.empty())
-            material.instances[{0, 0}].resize(covered.size());
-        for (auto &[origin, footprints] : material.instances) {
-            for (Polygons &plane : footprints)
-                plane = union_(plane);
-            ModelFootprints model;
-            model.emitted = &footprints;
-            std::vector<coordf_t> of_instance;
-            for (size_t i = 0; i < covered.size(); ++i) {
-                throw_if_canceled(*object);
-                LayerFooting footing(*object, covered, i, model, nullptr);
-                ExPolygons   islands = floating_islands(*object, covered, i, model, nullptr, &grazing);
-                append_floating_heights(of_instance, *object, i, std::move(islands), grazing.islands, footing,
-                    base_span, grazing.sliver);
-            }
-            organic_add_copy_heights(heights, of_instance);
-        }
-        organic_update_support_warning(*material.object, std::move(heights));
-    }
 }
 
 // What the first layer of the support of an object covers on the bed.

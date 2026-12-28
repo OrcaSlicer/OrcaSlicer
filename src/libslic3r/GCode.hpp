@@ -881,7 +881,6 @@ protected:
     // Current layer processed. In sequential printing mode, only a single copy will be printed.
     // In non-sequential mode, all its copies will be printed.
     const Layer*                        m_layer;
-    std::unique_ptr<OrganicScarfFooting> m_organic_scarf_footing;
     OrganicJoinedFlanges                m_organic_joined_flanges;
     // m_layer is an object layer and it is being printed over raft surface.
     bool                                m_object_layer_over_raft;

@@ -1967,22 +1967,16 @@ bool PrintObject::invalidate_state_by_config_options(
             invalidated |= m_print->invalidate_step(psGCodeExport);
             // Organic footing excludes zero-flow model and support paths. Regenerate support as well
             // as export, so cleanup restores/removes crumbs and refreshes warnings on a re-slice.
-            // A ratio counts only when it reaches or leaves zero, the shape of a seam slope only where the slope starts at zero.
+            // A ratio counts only when it reaches or leaves zero, that of the Scarf seams never: their ramps
+            // count as footing whatever they deliver.
             const auto zero_changed = [&]() { return flow_ratio_zero_changed(old_config.option(opt_key), new_config.option(opt_key)); };
-            const auto slope_starts_at_zero = [](const ConfigOptionResolver &config) {
-                return config.option<ConfigOptionFloat>("scarf_joint_flow_ratio")->value == 0.;
-            };
             const bool support_flow_changed = (opt_key == "support_flow_ratio" || opt_key == "support_interface_flow_ratio" ||
                 opt_key == "first_layer_flow_ratio") && zero_changed();
             const bool model_flow_changed = !m_config.support_on_build_plate_only &&
-                (((opt_key == "top_solid_infill_flow_ratio" || opt_key == "bottom_solid_infill_flow_ratio" ||
-                   opt_key == "outer_wall_flow_ratio" || opt_key == "inner_wall_flow_ratio" || opt_key == "overhang_flow_ratio" ||
-                   opt_key == "sparse_infill_flow_ratio" || opt_key == "internal_solid_infill_flow_ratio" || opt_key == "gap_fill_flow_ratio" ||
-                   opt_key == "scarf_joint_flow_ratio") && zero_changed()) ||
-                 ((opt_key == "seam_slope_type" || opt_key == "seam_slope_conditional" ||
-                   opt_key == "scarf_angle_threshold" || opt_key == "scarf_overhang_threshold" || opt_key == "seam_slope_start_height" ||
-                   opt_key == "seam_slope_entire_loop" || opt_key == "seam_slope_min_length" || opt_key == "seam_slope_steps" ||
-                   opt_key == "seam_slope_inner_walls") && (slope_starts_at_zero(old_config) || slope_starts_at_zero(new_config))));
+                (opt_key == "top_solid_infill_flow_ratio" || opt_key == "bottom_solid_infill_flow_ratio" ||
+                 opt_key == "outer_wall_flow_ratio" || opt_key == "inner_wall_flow_ratio" ||
+                 opt_key == "overhang_flow_ratio" || opt_key == "sparse_infill_flow_ratio" ||
+                 opt_key == "internal_solid_infill_flow_ratio" || opt_key == "gap_fill_flow_ratio") && zero_changed();
             if ((support_flow_changed || model_flow_changed) && this->has_support_material() &&
                 is_tree_organic(m_config.support_type, m_config.support_style))
                 steps.emplace_back(posSupportMaterial);

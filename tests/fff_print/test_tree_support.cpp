@@ -25,7 +25,6 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Line.hpp"
-#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
 #include "test_helpers.hpp"
@@ -6783,7 +6782,7 @@ TEST_CASE("Organic support follows a flow ratio only across zero", "[TreeSupport
     // The footing of the trees asks only whether a path delivers material: calibrating a flow leaves the support as it is.
     const std::string key = GENERATE("top_solid_infill_flow_ratio", "bottom_solid_infill_flow_ratio", "outer_wall_flow_ratio",
         "inner_wall_flow_ratio", "overhang_flow_ratio", "sparse_infill_flow_ratio", "internal_solid_infill_flow_ratio",
-        "gap_fill_flow_ratio", "scarf_joint_flow_ratio", "support_flow_ratio", "support_interface_flow_ratio", "first_layer_flow_ratio");
+        "gap_fill_flow_ratio", "support_flow_ratio", "support_interface_flow_ratio", "first_layer_flow_ratio");
     CAPTURE(key);
     auto settings = organic_tdd::config("default");
     settings.set_deserialize_strict({{"support_on_build_plate_only", 0}, {"layer_height", .1}, {"initial_layer_print_height", .1}, {key, 1.}});
@@ -6803,23 +6802,24 @@ TEST_CASE("Organic support follows a flow ratio only across zero", "[TreeSupport
     CHECK_FALSE(kept_at(.5));
 }
 
-TEST_CASE("Organic support follows the shape of a seam slope only where the slope delivers nothing", "[TreeSupport][Organic][Material][Regression]")
+TEST_CASE("Organic support stays as it is when the Scarf seams change", "[TreeSupport][Organic][Material][Regression]")
 {
-    const double start_flow = GENERATE(0., 1.);
+    // Their ramps count as footing even where they deliver nothing, so the seams decide nothing about the support.
     const auto [key, value] = GENERATE(table<const char *, const char *>({{"seam_slope_min_length", "30"}, {"seam_slope_steps", "5"},
-        {"seam_slope_conditional", "0"}, {"scarf_angle_threshold", "100"}, {"seam_slope_type", "none"}}));
-    CAPTURE(start_flow, key);
+        {"seam_slope_conditional", "0"}, {"scarf_angle_threshold", "100"}, {"seam_slope_type", "none"},
+        {"scarf_joint_flow_ratio", "1"}}));
+    CAPTURE(key);
     auto settings = organic_tdd::config("default");
     settings.set_deserialize_strict({{"support_on_build_plate_only", 0}, {"layer_height", .1}, {"initial_layer_print_height", .1},
         {"seam_slope_type", "all"}, {"seam_slope_conditional", 1}, {"seam_slope_min_length", 20.}, {"seam_slope_steps", 10},
-        {"scarf_angle_threshold", 155}, {"scarf_joint_flow_ratio", start_flow}});
+        {"scarf_angle_threshold", 155}, {"scarf_joint_flow_ratio", 0.}});
     Model model;
     Print print;
     init_print(std::vector<TriangleMesh>{make_cube(8., 8., 1.)}, print, model, settings, nullptr, false);
     print.process();
     settings.set_deserialize_strict({{key, value}});
-    print.apply(model, settings);
-    CHECK(print.get_object(0)->is_step_done(posSupportMaterial) == (start_flow != 0.));
+    REQUIRE(print.apply(model, settings) != PrintBase::APPLY_STATUS_UNCHANGED);
+    CHECK(print.get_object(0)->is_step_done(posSupportMaterial));
 }
 
 TEST_CASE("Organic support ignores a custom G-code mode that moves no tool", "[TreeSupport][Organic][Material][Regression]")
@@ -8516,7 +8516,7 @@ TEST_CASE("Organic warning and cleanup passes stop when the slicing is cancelled
 {
     auto settings = organic_tdd::config("default");
     settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
-        {"support_on_build_plate_only", 0}, {"scarf_joint_flow_ratio", 0.}, {"seam_slope_type", "all"}});
+        {"support_on_build_plate_only", 0}});
     Model model;
     Print print;
     init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, settings, nullptr, false);
@@ -8527,12 +8527,9 @@ TEST_CASE("Organic warning and cleanup passes stop when the slicing is cancelled
     extrusion_entities_append_paths(object.add_support_layer(0, 0, .2, .2)->support_fills.entities,
         Polylines{Polyline({Point::new_scale(0., 0.), Point::new_scale(1., 0.)})}, erSupportMaterial,
         flow.mm3_per_mm(), flow.width(), flow.height());
-    OrganicScarfFooting footing(print);
-    REQUIRE_FALSE(footing.empty());
     print.cancel();
     CHECK_THROWS_AS(floating_support_islands(object, 0.), CanceledException);
     CHECK_THROWS_AS(remove_floating_support_crumbs(object, 0.), CanceledException);
-    CHECK_THROWS_AS(footing.update_warnings(), CanceledException);
 }
 
 TEST_CASE("Organic cleanup trims unloaded returning walls while retaining their rooted body and contacts", "[TreeSupport][Organic][Material][Regression]")
@@ -9246,163 +9243,25 @@ TEST_CASE("Organic interfaces on the model bridge no farther than the base where
     CHECK(floating_support_islands(object, 0.).size() == size_t(bottom_layers));
 }
 
-TEST_CASE("Organic Scarf footing diagnostics follow emitted material and cached setting changes", "[TreeSupport][Organic][Material][Regression]")
-{
-    auto settings = organic_tdd::config("default");
-    settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
-        {"support_on_build_plate_only", 0}, {"support_bottom_z_distance", .1}, {"support_top_z_distance", .1},
-        {"support_interface_bottom_layers", 2}, {"support_bottom_interface_spacing", 0.},
-        {"top_shell_layers", 0}, {"top_shell_thickness", 0.}, {"bottom_shell_layers", 1}, {"bottom_shell_thickness", 0.},
-        {"wall_loops", 1}, {"sparse_infill_density", 0}, {"tree_support_tip_diameter", .4},
-        {"tree_support_branch_diameter_organic", 1.}, {"tree_support_branch_diameter_angle", 0},
-        {"seam_slope_type", "all"}, {"seam_slope_entire_loop", 1}, {"seam_slope_conditional", 0},
-        {"seam_slope_inner_walls", 1}, {"set_other_flow_ratios", 1}, {"inner_wall_flow_ratio", 0.},
-        {"gap_fill_flow_ratio", 0.}, {"internal_solid_infill_flow_ratio", 0.},
-        {"printable_area", "-40x-40,40x-40,40x40,-40x40"}, {"use_relative_e_distances", 1}, {"layer_change_gcode", "G92 E0\n"}});
-    TriangleMesh mesh = make_cube(1., 1., 4.);
-    mesh.translate(-20.5, -.5, 0.);
-    TriangleMesh right = make_cube(1., 1., 4.);
-    right.translate(19.5, -.5, 0.);
-    mesh.merge(right);
-    // Columns of one wall and no top, 0.18 mm apart, whose insides, 0.36 mm across, the interface on them bridges.
-    for (int x = -4; x <= 4; ++x)
-        for (int y = -4; y <= 4; ++y) {
-            TriangleMesh column = make_cube(.8, .8, 1.);
-            column.translate(x * .98 - .4, y * .98 - .4, 0.);
-            mesh.merge(column);
-        }
-    TriangleMesh roof = make_cube(4., 4., .5);
-    roof.translate(-2., -2., 3.7);
-    mesh.merge(roof);
-    Model model;
-    Print print;
-    init_print(std::vector<TriangleMesh>{mesh}, print, model, settings, nullptr, false);
-    INFO(print.validate().string);
-    REQUIRE(print.validate().string.empty());
-    for (double ratio : {1., 0., 1.}) {
-        settings.set_deserialize_strict({{"scarf_joint_flow_ratio", ratio}});
-        print.apply(model, settings);
-        print.process();
-        GCodeProcessorResult output;
-        gcode(print, &output);
-        bool printed = false;
-        for (const auto &move : output.moves)
-            if (move.type == EMoveType::Extrude && move.delta_extruder > 0. &&
-                is_perimeter(move.extrusion_role) && std::abs(move.position.x()) < 12. && std::abs(move.position.y()) < 12. &&
-                move.position.z() >= 1. - EPSILON && move.position.z() <= 1.1 + EPSILON)
-                printed = true;
-        CHECK(printed == (ratio > 0.));
-        CHECK(organic_support_warning_statuses(print).empty() == printed);
-    }
-    settings.set_deserialize_strict({{"scarf_joint_flow_ratio", 0.}, {"seam_slope_type", "none"}});
-    print.apply(model, settings);
-    CHECK_FALSE(print.get_object(0)->is_step_done(posSupportMaterial));
-    print.process();
-    gcode(print);
-    CHECK(organic_support_warning_statuses(print).empty());
-}
-
-TEST_CASE("Organic Scarf footing diagnostics count the gap fill the trees stand on", "[TreeSupport][Organic][Material][Regression]")
-{
-    // Ribs under a roof, too narrow for a second wall inside the first, which leaves gap fill there instead, and too close
-    // together for a tree to pass. With zero Scarf flow over whole loops the walls deliver nothing: the trees stand on the
-    // gap fill. The walls leave 0.62 mm over nothing between two strips of it, so the support beads are wide enough to reach
-    // a strip from anywhere between them: a narrower bead ending there would hang.
-    const double gap_fill_flow = GENERATE(0., 1.);
-    CAPTURE(gap_fill_flow);
-    auto settings = organic_tdd::config("default");
-    settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
-        {"support_on_build_plate_only", 0}, {"support_bottom_z_distance", .1}, {"support_top_z_distance", .1},
-        {"support_interface_bottom_layers", 2}, {"support_bottom_interface_spacing", 0.},
-        {"top_shell_layers", 0}, {"top_shell_thickness", 0.}, {"bottom_shell_layers", 1}, {"bottom_shell_thickness", 0.},
-        {"wall_loops", 2}, {"wall_generator", "classic"}, {"sparse_infill_density", 0}, {"tree_support_tip_diameter", .7},
-        {"tree_support_branch_diameter_organic", 1.4}, {"tree_support_branch_diameter_angle", 0},
-        {"support_line_width", .7},
-        {"seam_slope_type", "all"}, {"seam_slope_entire_loop", 1}, {"seam_slope_conditional", 0},
-        {"seam_slope_inner_walls", 1}, {"scarf_joint_flow_ratio", 0.}, {"set_other_flow_ratios", 1},
-        {"gap_fill_flow_ratio", gap_fill_flow}, {"internal_solid_infill_flow_ratio", 0.},
-        {"printable_area", "-40x-40,40x-40,40x40,-40x40"}, {"use_relative_e_distances", 1}, {"layer_change_gcode", "G92 E0\n"}});
-    TriangleMesh mesh = make_cube(1., 1., 4.);
-    mesh.translate(-20.5, -.5, 0.);
-    TriangleMesh right = make_cube(1., 1., 4.);
-    right.translate(19.5, -.5, 0.);
-    mesh.merge(right);
-    for (int x = -6; x <= 6; ++x) {
-        TriangleMesh rib = make_cube(.6, 12., 1.);
-        rib.translate(x * .78 - .3, -6., 0.);
-        mesh.merge(rib);
-    }
-    TriangleMesh roof = make_cube(4., 4., .5);
-    roof.translate(-2., -2., 3.7);
-    mesh.merge(roof);
-    Model model;
-    Print print;
-    init_print(std::vector<TriangleMesh>{mesh}, print, model, settings, nullptr, false);
-    INFO(print.validate().string);
-    REQUIRE(print.validate().string.empty());
-    print.process();
-    GCodeProcessorResult output;
-    gcode(print, &output);
-    bool gap_fill = false;
-    for (const auto &move : output.moves)
-        if (move.type == EMoveType::Extrude && move.delta_extruder > 0. && move.extrusion_role == erGapFill &&
-            std::abs(move.position.x()) < 2. && std::abs(move.position.y()) < 6.5 &&
-            move.position.z() >= 1. - EPSILON && move.position.z() <= 1.1 + EPSILON)
-            gap_fill = true;
-    REQUIRE(gap_fill == (gap_fill_flow > 0.));
-    // Whether the layer over the ribs, at their 1 mm plus the 0.1 mm gap and the 0.1 mm layer, stands on them. Beads of the
-    // trees higher up may hang by themselves.
-    const auto lists_over_ribs = [](const std::string &text) {
-        const size_t from = text.find("Z (mm): ");
-        if (from == std::string::npos)
-            return false;
-        const std::string list = text.substr(from + 8, text.find(". ", from + 8) - from - 8);
-        return (", " + list + ", ").find(", " + float_to_string_decimal_point(1.2, 2) + ", ") != std::string::npos;
-    };
-    const auto warnings = organic_support_warning_statuses(print);
-    const bool floats_over_ribs = std::any_of(warnings.begin(), warnings.end(),
-        [&lists_over_ribs](const PrintBase::SlicingStatus &warning) { return lists_over_ribs(warning.text); });
-    CHECK(floats_over_ribs != gap_fill);
-}
-
 TEST_CASE("Organic support of a copy sharing the layers of its object warns as that of the object", "[TreeSupport][Organic][Material][Regression]")
 {
-    // The ribs and the roof of the test above, and a copy sharing the mesh, so that it takes over the layers of the object
-    // and generates no support of its own. A ledge on a post holds a support up from the bed, and the first layer prints
-    // nothing, so that support stands on nothing from the second layer up, whatever the trees. Over the ribs the trees of
-    // both stand on their own gap fill, or, with none printed, on nothing at 1.2 mm, which only the Scarf seams exported
-    // show.
-    const double gap_fill_flow = GENERATE(0., 1.);
-    CAPTURE(gap_fill_flow);
+    // A ledge on a post, and a copy sharing the mesh, so that it takes over the layers of the object and generates no
+    // support of its own. The ledge is supported from the bed, and the first layer prints nothing, so that support
+    // stands on nothing from the second layer up, whatever the trees.
     DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
     settings.apply(organic_tdd::config("default"));
     settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
         {"support_on_build_plate_only", 0}, {"support_bottom_z_distance", .1}, {"support_top_z_distance", .1},
-        {"support_interface_bottom_layers", 2}, {"support_bottom_interface_spacing", 0.},
-        {"top_shell_layers", 0}, {"top_shell_thickness", 0.}, {"bottom_shell_layers", 1}, {"bottom_shell_thickness", 0.},
-        {"wall_loops", 2}, {"wall_generator", "classic"}, {"sparse_infill_density", 0}, {"tree_support_tip_diameter", .7},
-        {"tree_support_branch_diameter_organic", 1.4}, {"tree_support_branch_diameter_angle", 0},
-        {"support_line_width", .7},
-        {"seam_slope_type", "all"}, {"seam_slope_entire_loop", 1}, {"seam_slope_conditional", 0},
-        {"seam_slope_inner_walls", 1}, {"scarf_joint_flow_ratio", 0.}, {"set_other_flow_ratios", 1},
-        {"gap_fill_flow_ratio", gap_fill_flow}, {"internal_solid_infill_flow_ratio", 0.}, {"first_layer_flow_ratio", 0.},
-        {"printable_area", "-40x-40,40x-40,40x40,-40x40"}, {"use_relative_e_distances", 1}, {"layer_change_gcode", "G92 E0\n"}});
+        {"support_interface_bottom_layers", 2}, {"support_bottom_interface_spacing", 0.}, {"support_line_width", .7},
+        {"tree_support_tip_diameter", .7}, {"tree_support_branch_diameter_organic", 1.4},
+        {"tree_support_branch_diameter_angle", 0}, {"set_other_flow_ratios", 1}, {"first_layer_flow_ratio", 0.},
+        {"printable_area", "-40x-40,40x-40,40x40,-40x40"}, {"use_relative_e_distances", 1},
+        {"layer_change_gcode", "G92 E0\n"}});
     TriangleMesh mesh = make_cube(1., 1., 4.);
     mesh.translate(-20.5, -.5, 0.);
-    TriangleMesh right = make_cube(1., 1., 4.);
-    right.translate(19.5, -.5, 0.);
-    mesh.merge(right);
     TriangleMesh ledge = make_cube(3., 1., .5);
     ledge.translate(-20.5, -.5, 3.5);
     mesh.merge(ledge);
-    for (int x = -6; x <= 6; ++x) {
-        TriangleMesh rib = make_cube(.6, 12., 1.);
-        rib.translate(x * .78 - .3, -6., 0.);
-        mesh.merge(rib);
-    }
-    TriangleMesh roof = make_cube(4., 4., .5);
-    roof.translate(-2., -2., 3.7);
-    mesh.merge(roof);
     Model model;
     ModelObject *source = model.add_object();
     source->name = "object";
@@ -9432,84 +9291,54 @@ TEST_CASE("Organic support of a copy sharing the layers of its object warns as t
     };
     REQUIRE_FALSE(heights(0).empty());
     CHECK(heights(1) == heights(0));
-    gcode(print);
-    REQUIRE_FALSE(heights(0).empty());
-    const bool over_ribs = (", " + heights(0) + ", ").find(", " + float_to_string_decimal_point(1.2, 2) + ", ") != std::string::npos;
-    REQUIRE(over_ribs == (gap_fill_flow == 0.));
-    CHECK(heights(1) == heights(0));
-    // Slicing again, with nothing changed, the copy takes over the layers again, and the warning as the export left it.
+    // Slicing again, with nothing changed, the copy takes over the layers again, and the warning with them.
     print.process();
     CHECK(heights(1) == heights(0));
 }
 
-namespace {
-class PrintInvalidating : public Print
-{
-public:
-    using Print::invalidate_step;
-};
-} // namespace
-
-TEST_CASE("Organic support of a copy sharing the layers of its object keeps the warning its own Scarf seams give",
+TEST_CASE("Organic support of a copy sharing the layers of its object keeps the warning found for it",
     "[TreeSupport][Organic][Material][Regression]")
 {
-    // Two cubes, one a copy sharing the mesh and so the layers of the other, printed layer by layer with seams nearest to
-    // the nozzle and partial Scarf seams of zero flow: the seams of the two cubes start where the nozzle comes from to
-    // each. A short support bead on the wall of the top layer, in the layers they share, stands on the wall of one cube
-    // and over the gap of the Scarf seam of the other, depending on where each cube lies.
-    const double object_y = GENERATE(25., -25.);
-    CAPTURE(object_y);
+    // Two cubes, one a copy sharing the mesh and so the layers of the other. The check by the tool plan may find a
+    // place over nothing for one of them only, as their tops may print with different filaments.
+    const size_t warned = GENERATE(size_t(0), size_t(1));
+    CAPTURE(warned);
     DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
-    settings.set_deserialize_strict({
-        {"enable_support", 1}, {"support_type", "tree(auto)"}, {"support_style", "organic"}, {"support_on_build_plate_only", 0},
-        {"support_bottom_z_distance", .1}, {"support_top_z_distance", .1}, {"print_sequence", "by layer"},
-        {"printable_area", "-100x-100,100x-100,100x100,-100x100"}, {"printable_height", 150},
-        {"layer_height", .1}, {"initial_layer_print_height", .1}, {"nozzle_diameter", "0.2"},
-        {"line_width", .22}, {"outer_wall_line_width", .22}, {"inner_wall_line_width", .22},
-        {"initial_layer_line_width", .22}, {"support_line_width", .22}, {"wall_generator", "classic"},
-        {"wall_loops", 1}, {"sparse_infill_density", 0}, {"top_shell_layers", 0}, {"top_shell_thickness", 0.},
-        {"bottom_shell_layers", 1}, {"bottom_shell_thickness", 0.}, {"seam_position", "nearest"},
-        {"seam_slope_type", "all"}, {"seam_slope_entire_loop", 0}, {"seam_slope_conditional", 0},
-        {"seam_slope_min_length", 4.}, {"scarf_joint_flow_ratio", 0.},
-        {"use_relative_e_distances", 1}, {"layer_change_gcode", "G92 E0\n"}, {"enable_arc_fitting", 0}});
+    settings.set_deserialize_strict({{"enable_support", 1}, {"support_type", "tree(auto)"},
+        {"support_style", "organic"}, {"support_top_z_distance", .1}, {"print_sequence", "by layer"},
+        {"layer_height", .1}, {"initial_layer_print_height", .1},
+        {"printable_area", "-100x-100,100x-100,100x100,-100x100"}, {"use_relative_e_distances", 1},
+        {"layer_change_gcode", "G92 E0\n"}});
     Model model;
     ModelObject *source = model.add_object();
     source->name = "object";
     source->add_volume(make_cube(10., 10., 1.));
     source->config.set_key_value("extruder", new ConfigOptionInt(1));
-    source->add_instance()->set_offset(Vec3d(0., object_y, 0.));
+    source->add_instance()->set_offset(Vec3d(0., 25., 0.));
     ModelObject *copy = model.add_object(*source);
     copy->name = "copy";
-    copy->instances.front()->set_offset(Vec3d(0., -object_y, 0.));
-    PrintInvalidating print;
+    copy->instances.front()->set_offset(Vec3d(0., -25., 0.));
+    Print print;
     print.apply(model, settings);
     print.set_status_silent();
     INFO(print.validate().string);
     REQUIRE(print.validate().string.empty());
     print.process();
     REQUIRE(print.get_object(1)->get_shared_object() == print.get_object(0));
-    const Flow flow(.22f, .1f, .2f);
-    SupportLayer *layer = print.get_object(0)->add_support_layer(11, 0, .1, 1.2);
-    extrusion_entities_append_paths(layer->support_fills.entities,
-        Polylines{ Polyline({ Point::new_scale(-2., -4.7), Point::new_scale(-1., -4.7) }) },
-        ExtrusionRole::erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height());
-    print.invalidate_step(psWipeTower);
-    print.process();
-    ScopedTemporaryFile file(".gcode");
-    print.export_gcode(file.string(), nullptr, nullptr);
+    for (const size_t i : {size_t(0), size_t(1)})
+        organic_update_support_warning(*print.get_object(i), std::vector<coordf_t>(size_t(i == warned), 1.2));
     const auto warns = [&print](size_t idx) {
         const auto statuses = organic_support_warning_statuses(print);
         return std::any_of(statuses.begin(), statuses.end(),
             [&](const PrintBase::SlicingStatus &status) { return status.warning_object_id == print.get_object(idx)->id(); });
     };
-    const bool object_warns = warns(0), copy_warns = warns(1);
-    // The bead hangs over one cube only.
-    REQUIRE(object_warns != copy_warns);
+    REQUIRE(warns(0) == (warned == 0));
+    REQUIRE(warns(1) == (warned == 1));
     // Slicing again, with nothing changed, each keeps its own warning.
     print.process();
-    CHECK(warns(0) == object_warns);
-    CHECK(warns(1) == copy_warns);
-    // Once the support of the object is generated again, here with no bead, the copy takes the warning of the object
+    CHECK(warns(0) == (warned == 0));
+    CHECK(warns(1) == (warned == 1));
+    // Once the support of the object is generated again, which finds nothing, the copy takes the warning of the object
     // rather than keep its own from before.
     settings.set_deserialize_strict({{"support_top_z_distance", .2}});
     print.apply(model, settings);
@@ -9519,48 +9348,14 @@ TEST_CASE("Organic support of a copy sharing the layers of its object keeps the 
     CHECK_FALSE(warns(1));
 }
 
-TEST_CASE("Organic Scarf footing update keeps the warning of a hanging run", "[TreeSupport][Organic][Material][Regression]")
-{
-    // A bead of the upper layer leaves the line below it, runs 2 mm over nothing and returns beside itself, so the layer
-    // stays one rooted island. Recomputing the warning from the footing recorded for the exported Scarf seams has to find
-    // the run as the check after slicing does, once for the two copies printed.
-    auto settings = organic_tdd::config("default");
-    settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
-        {"support_on_build_plate_only", 0}, {"scarf_joint_flow_ratio", 0.}, {"seam_slope_type", "all"}});
-    Model model;
-    Print print;
-    init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, settings, nullptr, false);
-    print.process();
-    PrintObject &object = *print.get_object(0);
-    object.clear_support_layers();
-    const auto point = [&](double x, double y) -> Point { return Point::new_scale(x, y) - object.center_offset(); };
-    const Flow flow(.4f, .2f, .2f);
-    const auto add = [&](SupportLayer &layer, const Polyline &axis) {
-        extrusion_entities_append_paths(layer.support_fills.entities, Polylines{axis}, erSupportMaterial,
-            flow.mm3_per_mm(), flow.width(), flow.height());
-    };
-    add(*object.add_support_layer(0, 0, .2, .2), Polyline({point(0., 0.), point(4., 0.)}));
-    add(*object.add_support_layer(1, 1, .2, .4),
-        Polyline({point(0., 0.), point(2., 0.), point(2., 2.), point(2.1, 2.), point(2.1, 0.), point(4., 0.)}));
-    const std::vector<coordf_t> floating = floating_support_islands(object, 0.);
-    REQUIRE_FALSE(floating.empty());
-    OrganicScarfFooting footing(print);
-    REQUIRE_FALSE(footing.empty());
-    for (const coord_t x : {coord_t(0), scaled<coord_t>(20.)})
-        footing.record(object, Point(x, coord_t(0)), ExtrusionPath(erExternalPerimeter), .1, false);
-    footing.update_warnings();
-    CHECK_FALSE(organic_support_warning_statuses(print).empty());
-    CHECK(object.organic_support_heights().heights == floating);
-}
-
-TEST_CASE("Organic Scarf footing update takes a sliver for no island", "[TreeSupport][Organic][Material][Regression]")
+TEST_CASE("A sliver of Organic support is no island, a short bead is", "[TreeSupport][Organic][Material][Regression]")
 {
     // Far narrower and shorter than a support line, the first is no bead but a piece the union of the beads leaves apart.
     const bool sliver = GENERATE(false, true);
     CAPTURE(sliver);
     auto settings = organic_tdd::config("default");
     settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
-        {"support_on_build_plate_only", 0}, {"scarf_joint_flow_ratio", 0.}, {"seam_slope_type", "all"}});
+        {"support_on_build_plate_only", 0}});
     Model model;
     Print print;
     init_print(std::vector<TriangleMesh>{make_cube(1., 1., .1)}, print, model, settings, nullptr, false);
@@ -9571,10 +9366,7 @@ TEST_CASE("Organic Scarf footing update takes a sliver for no island", "[TreeSup
     extrusion_entities_append_paths(object.add_support_layer(0, 0, .2, .4)->support_fills.entities,
         Polylines{Polyline({Point::new_scale(10., 10.), Point::new_scale(sliver ? 10.04 : 11., 10.)})}, erSupportMaterial,
         flow.mm3_per_mm(), flow.width(), flow.height());
-    OrganicScarfFooting footing(print);
-    REQUIRE_FALSE(footing.empty());
-    footing.update_warnings();
-    CHECK(organic_support_warning_statuses(print).empty() == sliver);
+    CHECK(floating_support_islands(object, organic_sliver_area(object)).empty() == sliver);
 }
 
 TEST_CASE("Organic support is generated again when another object changes the extruder of the tops", "[TreeSupport][Organic][Material][Regression]")

@@ -1399,22 +1399,19 @@ nozzle grouping. Contoured paths use their actual printed Z, including paths
 displaced out of their nominal layer's height band. Sloped segments are clipped
 to the root's Z gap before projecting their finite-width material onto XY.
 Actual height bounds and planar footprints are cached for each check; model
-material is inspected only for islands without footing on support below. When
-Scarf flow is zero, seam placement can suppress only part of a perimeter or
-conditionally leave it unchanged. Export records the finite-width model paths
-that actually extrude, clipped to each support root's permitted Z band. The
-warning is then refined separately for every instance using those footprints,
-after seam selection and flow multipliers are resolved. This preserves the first
-layer and unmodified portions of partial or disabled seams without using
-zero-delivery ramps as footing. The recorder is active only for Organic objects
-with model roots and a zero-flow Scarf region. Changing model perimeters,
-infill, ironing, Z contouring, a role flow ratio to or from zero, the shape of a
-Scarf seam whose flow starts at zero or, where they decide the top-surface flow
-as above, fixed nozzle/volume assignments invalidates Organic support with model
-roots so that cleanup and warnings are refreshed on a repeated slice. Changing
-perimeters, infill, ironing or Z contouring keeps the support when its cleanup
-looked for no model footing where the model's slices lie within a support line
-of it: model paths keep within the slices, so other ones cannot change it.
-Contoured paths leave their layer's height, fuzzy walls the slices, by as much
-as their noise adds up to, and the sacrificial layer over a counterbore fills a
-hole the slices leave open: with any of them on, any look at the model counts.
+material is inspected only for islands without footing on support below. The
+ramps of Scarf seams count as printed whatever the Scarf flow: which seams run
+sloped, and where, is settled only while the G-code is exported. So with a Scarf
+flow of zero, where a ramp prints nothing, the warning misses support standing
+over one. Nothing in the export changes the warning, so --strict on the command
+line rejects a plate for it before any G-code is written. Changing model
+perimeters, infill, ironing, Z contouring, a role flow ratio to or from zero or,
+where they decide the top-surface flow as above, fixed nozzle/volume assignments
+invalidates Organic support with model roots so that cleanup and warnings are
+refreshed on a repeated slice. Changing perimeters, infill, ironing or Z
+contouring keeps the support when its cleanup looked for no model footing where
+the model's slices lie within a support line of it: model paths keep within the
+slices, so other ones cannot change it. Contoured paths leave their layer's
+height, fuzzy walls the slices, by as much as their noise adds up to, and the
+sacrificial layer over a counterbore fills a hole the slices leave open: with
+any of them on, any look at the model counts.

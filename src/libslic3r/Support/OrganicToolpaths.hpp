@@ -232,26 +232,6 @@ void organic_update_loaded_support_warning(PrintObject &object);
 // and so generates no support of its own: found on the layers it shares where the other object has one.
 void organic_update_shared_support_warning(PrintObject &object);
 
-// Scarf selection happens during export. With zero Scarf flow, record only material actually
-// emitted by each instance, so conditional and partial seams cannot supply imaginary footing.
-class OrganicScarfFooting
-{
-public:
-    explicit OrganicScarfFooting(Print &print);
-    bool empty() const { return m_objects.empty(); }
-    // object is the object printed, which may share its layers with another, see PrintObject::copy_layers_from_shared_object().
-    void record(const PrintObject &object, const Point &origin, const ExtrusionPath &path, double z, bool extruding);
-    void update_warnings();
-private:
-    struct ObjectMaterial {
-        PrintObject *object;
-        double gap;
-        std::multimap<double, size_t> planes;
-        std::map<std::pair<coord_t, coord_t>, std::vector<Polygons>> instances;
-    };
-    std::map<const PrintObject*, ObjectMaterial> m_objects;
-};
-
 // What an instance of an object with Organic support prints of the fills of its first support layer, by these fills and
 // the instance, where it is not all of them, see organic_join_flanges().
 using OrganicJoinedFlanges =
