@@ -2016,6 +2016,7 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
                 assert(!edge_to_peak->prev->prev);
                 if(edge_to_peak->prev->prev)
                 {
+                    domain_valid = false;
                     BOOST_LOG_TRIVIAL(warning) << "The edge we're about to connect is already connected.";
                 }
             }
@@ -2031,6 +2032,7 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
                 assert(!edge_from_peak->next->next);
                 if(edge_from_peak->next->next)
                 {
+                    domain_valid = false;
                     BOOST_LOG_TRIVIAL(warning) << "The edge we're about to connect is already connected!";
                 }
             }
@@ -2076,25 +2078,12 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
                 addToolpathSegment(from, to, is_odd_segment, new_domain_start, from_is_3way, to_is_3way);
             }
 
-            const bool from_marker_is_rib_front = junction_delta == 1 && !from_junctions.empty()
-                && from_junctions.front().w == 0;
-            const bool to_marker_is_rib_front = junction_delta == -1 && !to_junctions.empty()
-                && to_junctions.front().w == 0;
-            const auto endpoint_is_on_rib = [](node_t* endpoint, edge_t* rib, bool walk_next) {
-                for (edge_t* edge = rib; edge; edge = walk_next ? edge->next : edge->prev)
-                {
-                    if (edge->from == endpoint || edge->to == endpoint)
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            };
-            if (from_marker_is_rib_front && endpoint_is_on_rib(quad_start->to, edge_to_peak, false))
+            // Where the walls fill the gap, join the unmatched zero-width marker to the skeleton to close the inner contour.
+            if (junction_delta == 1 && !from_junctions.empty() && from_junctions.front().w == 0)
             {
                 pending_caps.push_back({from_junctions.front(), ExtrusionJunction(quad_start->to->p, 0, from_junctions.front().perimeter_index)});
             }
-            else if (to_marker_is_rib_front && endpoint_is_on_rib(quad_end->from, edge_from_peak->twin, true))
+            else if (junction_delta == -1 && !to_junctions.empty() && to_junctions.front().w == 0)
             {
                 pending_caps.push_back({ExtrusionJunction(quad_end->from->p, 0, to_junctions.front().perimeter_index), to_junctions.front()});
             }
@@ -2102,11 +2091,12 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
         }
         while(quad_start = quad_start->getNextUnconnected(), quad_start != poly_domain_start);
 
+        // A warning in a later quad invalidates every cap in this domain.
         if (domain_valid)
         {
             for (const PendingCap& cap : pending_caps)
             {
-                addToolpathSegment(cap.from, cap.to, false, true, false, false);
+                addToolpathSegment(cap.from, cap.to, /*is_odd=*/false, /*force_new_path=*/true, /*from_is_3way=*/false, /*to_is_3way=*/false);
             }
         }
     }

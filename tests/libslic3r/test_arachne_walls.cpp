@@ -583,6 +583,7 @@ Polygons single_wall_inner_contour(const Polygons &outline, float angle)
 
 } // anonymous namespace
 
+// The walls fill the gap above the triangular hole, leaving room for infill below it.
 TEST_CASE("Arachne closes the inner contour where a pair of walls fills the gap", "[Arachne][Regression]")
 {
     const Polygons outline{
@@ -594,6 +595,7 @@ TEST_CASE("Arachne closes the inner contour where a pair of walls fills the gap"
     CHECK_FALSE(contains(inner, Point::new_scale(7.58, 7.43)));
 }
 
+// With the hole this close to the concave edge, the main body needs infill on both sides of the hole.
 TEST_CASE("Arachne preserves infill around a hole near a concave boundary", "[Arachne][Regression]")
 {
     const Polygon outer{
