@@ -64,6 +64,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
+#include "slic3r/GUI/DeviceCore/DevConfig.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/GUI/StatusPanel.hpp"
@@ -72,6 +73,7 @@
 #include "slic3r/Utils/CrealityPrint.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/QidiPrinterAgent.hpp"
 #include "slic3r/Utils/SnapmakerPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "test_utils.hpp"
@@ -387,6 +389,13 @@ public:
         m_initial_status = std::move(status);
     }
 
+    // The Klipper objects the printer lists. Null, the default, leaves the request unanswered.
+    void set_object_list(nlohmann::json objects)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_object_list = std::move(objects);
+    }
+
     void set_upload_reply(std::string reply)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -609,6 +618,12 @@ private:
             }
             response.result(http::status::ok);
             response.body() = nlohmann::json{{"result", result}}.dump();
+        } else if (request.target() == "/printer/objects/list") {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!m_object_list.is_null()) {
+                response.result(http::status::ok);
+                response.body() = nlohmann::json{{"result", {{"objects", m_object_list}}}}.dump();
+            }
         } else if (request.target().rfind("/printer/objects/query?", 0) == 0) {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (!m_initial_status.is_null()) {
@@ -767,6 +782,7 @@ private:
     bool m_stall_lane_data = false;
     bool m_fail_lane_data  = false;
     int m_lane_requests    = 0;
+    nlohmann::json m_object_list;
     std::string m_upload;
     std::string m_upload_reply = "{}";
     std::string m_script;
@@ -2133,6 +2149,152 @@ TEST_CASE("The Snapmaker agent switches the U1's cavity LED as the chamber light
               .at("mode") == "on");
 }
 
+// Sends G-code to a printer without connecting to it, with a Qidi printer's heaters.
+class QidiHeaterAgent : public MoonrakerPrinterAgent
+{
+public:
+    explicit QidiHeaterAgent(const FakePrinter& printer) : MoonrakerPrinterAgent("") { device_info.base_url = printer.base_url(); }
+    using MoonrakerPrinterAgent::start_status_stream;
+    using MoonrakerPrinterAgent::stop_status_stream;
+
+protected:
+    DeviceHeater              chamber_heater() const override { return QidiPrinterAgent::qidi_chamber_heater(); }
+    std::vector<DeviceHeater> filament_box_heaters() const override { return {QidiPrinterAgent::qidi_box_heater()}; }
+};
+
+TEST_CASE("The Device tab sets a Qidi printer's chamber and Box heaters up to 65 degrees", "[QidiPrinterAgent][Command]")
+{
+    // The chamber through Qidi's own macro, which does more than set the heater on some models
+    struct Heater { std::string command, field, script; };
+    const Heater heater = GENERATE(Heater{"set_ctt", "ctt_val", "M141 S"},
+                                   Heater{"set_filament_box_temp", "temp", "SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET="});
+    CAPTURE(heater.command);
+
+    FakePrinter printer(Behavior::AnswersPings);
+    const auto  set = [&](MoonrakerPrinterAgent& agent, const nlohmann::json& temp) {
+        // The chamber's command has no id, and ignores this one
+        return agent.send_message("printer", nlohmann::json{{"print", {{"command", heater.command}, {"id", 0}, {heater.field, temp}}}}.dump(), 0, 0);
+    };
+    const std::string& script = heater.script;
+
+    QidiHeaterAgent agent(printer);
+    CHECK(set(agent, 65) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script(script + "65"));
+    CHECK(set(agent, 0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script(script + "0"));
+
+    for (const nlohmann::json& invalid : {nlohmann::json(66), nlohmann::json(-1), nlohmann::json("50"), nlohmann::json()}) {
+        CAPTURE(invalid.dump());
+        CHECK(set(agent, invalid) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    }
+    // An agent without these heaters
+    CommandAgent no_heater(printer, "");
+    CHECK(set(no_heater, 50) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    // None of the refused requests reached the printer
+    CHECK(printer.script() == script + "0");
+}
+
+TEST_CASE("The Device tab sets only a filament box heater the agent has", "[QidiPrinterAgent][Command]")
+{
+    FakePrinter     printer(Behavior::AnswersPings);
+    QidiHeaterAgent agent(printer);
+    nlohmann::json  request = {{"print", {{"command", "set_filament_box_temp"}, {"temp", 50}}}};
+    CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    for (const nlohmann::json& id : {nlohmann::json(1), nlohmann::json(-1), nlohmann::json("0")}) {
+        CAPTURE(id.dump());
+        request["print"]["id"] = id;
+        CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    }
+    CHECK(printer.script().empty());
+}
+
+TEST_CASE("A chamber target below the printer's own minimum is refused", "[QidiPrinterAgent][Command]")
+{
+    // As on an X-Plus 4, whose Klipper takes 0 or 45 to 65
+    const std::string chamber = "heater_generic chamber";
+    FakePrinter       printer(Behavior::AnswersPings);
+    printer.set_object_list(nlohmann::json::array({chamber}));
+    printer.set_initial_status({{"configfile", {{"settings", {{chamber, {{"min_temp", -100.0}, {"target_min_temp", 45.0}}}}}}}});
+    QidiHeaterAgent agent(printer);
+    agent.start_status_stream("printer", printer.base_url(), "");
+    REQUIRE(printer.wait_for_ready_connections(1));
+
+    const auto set = [&](int temp) {
+        return agent.send_message("printer", nlohmann::json{{"print", {{"command", "set_ctt"}, {"ctt_val", temp}}}}.dump(), 0, 0);
+    };
+    CHECK(set(44) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(set(1) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(set(45) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("M141 S45"));
+    CHECK(set(0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("M141 S0"));
+    agent.stop_status_stream();
+}
+
+TEST_CASE("A heater's lowest target is read from Klipper's configuration", "[MoonrakerPrinterAgent][Status]")
+{
+    const auto lowest = [](const nlohmann::json& options) {
+        return MoonrakerPrinterAgent::heater_min_target({{"heater_generic chamber", options}}, "heater_generic chamber");
+    };
+    CHECK(lowest({{"min_temp", -100.0}, {"target_min_temp", 45.0}}) == 45);
+    CHECK(lowest({{"min_temp", 9.5}, {"target_min_temp", 0.0}}) == 10);
+    CHECK(lowest({{"min_temp", -100.0}}) == 0);
+    CHECK(lowest({{"target_min_temp", "45"}}) == 0);
+    CHECK(MoonrakerPrinterAgent::heater_min_target(nlohmann::json::object(), "heater_generic chamber") == 0);
+    CHECK(MoonrakerPrinterAgent::heater_min_target(nullptr, "heater_generic chamber") == 0);
+}
+
+TEST_CASE("Status reports show the Qidi Box's heater only while the printer has it", "[QidiPrinterAgent][Status]")
+{
+    const auto report = [](const nlohmann::json& status, const std::set<std::string>& objects) {
+        return MoonrakerPrinterAgent::filament_box_report(status, objects, {QidiPrinterAgent::qidi_box_heater()});
+    };
+    const std::string    box      = "heater_generic heater_box1";
+    const nlohmann::json status   = {{box, {{"temperature", 27.6}, {"target", 50.0}, {"power", 0.4}}}};
+    const nlohmann::json expected = nlohmann::json::array({{{"id", 0}, {"temp", 28}, {"target", 50}, {"max", 65}}});
+    CHECK(report(status, {"heater_bed", box}) == expected);
+    // The object list could not be read
+    CHECK(report(status, {}) == expected);
+    // The Box was unplugged: the status keeps its last temperatures, but the printer no longer lists it
+    CHECK(report(status, {"heater_bed"}).empty());
+
+    // Not reported yet
+    CHECK(report(nlohmann::json::object(), {box}).empty());
+    CHECK(report({{box, {{"temperature", nullptr}, {"target", 50.0}}}}, {box}).empty());
+    // An agent without a Box
+    CHECK(MoonrakerPrinterAgent::filament_box_report(status, {box}, {}).empty());
+
+    // A box keeps its id when the one before it is gone
+    const nlohmann::json second = MoonrakerPrinterAgent::filament_box_report(status, {box}, {{"heater_generic other", 60}, {box, 65}});
+    REQUIRE(second.size() == 1);
+    CHECK(second[0].at("id") == 1);
+}
+
+TEST_CASE("A Qidi printer's chamber temperature can be set only while the printer has its heater", "[QidiPrinterAgent][Status]")
+{
+    const std::string    chamber = "heater_generic chamber";
+    const nlohmann::json status  = {{chamber, {{"temperature", 31.2}, {"target", 55.0}}}};
+    DevConfig            config(nullptr);
+    const auto           apply = [&](const std::set<std::string>& objects) {
+        MoonrakerPrinterAgent::DeviceHeater heater = QidiPrinterAgent::qidi_chamber_heater();
+        heater.min_temp                            = 45;
+        const nlohmann::json report                = MoonrakerPrinterAgent::chamber_heater_report(status, objects, heater);
+        config.ParseConfig(report);
+        return report;
+    };
+    CHECK(apply({chamber}).at("ctt") == 55);
+    CHECK(config.SupportChamberEdit());
+    CHECK(config.GetChamberTempEditMin() == 45);
+    CHECK(config.GetChamberTempEditMax() == 65);
+
+    // The heater is gone after a reconnect, while the status keeps its last temperatures
+    CHECK_FALSE(apply({"temperature_sensor chamber"}).contains("ctt"));
+    CHECK_FALSE(config.SupportChamberEdit());
+
+    // An agent without a chamber heater says nothing about it
+    CHECK(MoonrakerPrinterAgent::chamber_heater_report(status, {chamber}, {}).empty());
+}
+
 TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",
           "[MoonrakerPrinterAgent][SavedIdentity][Regression]")
 {
@@ -2275,15 +2437,18 @@ TEST_CASE("Lanes keyed by name are numbered by their tool", "[MoonrakerPrinterAg
     CHECK(agent.lane_feeds(2) == "1,2");
 }
 
+TEST_CASE("Printers reached through Moonraker get no test upload before a LAN send", "[MoonrakerPrinterAgent][Upload]")
+{
+    CHECK_FALSE(MoonrakerPrinterAgent("").requires_upload_check());
+    CHECK_FALSE(QidiPrinterAgent("").requires_upload_check());
+    CHECK_FALSE(SnapmakerPrinterAgent("").requires_upload_check());
+    CHECK_FALSE(CrealityPrintAgent("").requires_upload_check());
+}
+
 TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
 {
     CrealityPrintAgent   creality("");
     MoonrakerPrinterAgent moonraker("");
-
-    // The K2 validates the access code on the real /upload transfer, so the dummy
-    // "verify_job" upload would only leave a file on the printer.
-    CHECK_FALSE(creality.requires_upload_check());
-    CHECK(moonraker.requires_upload_check());
 
     // Its status only exists once the agent asks for it.
     CHECK(creality.needs_status_pull_before_ready());
