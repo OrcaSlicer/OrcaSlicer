@@ -5547,6 +5547,8 @@ TEST_CASE("Organic support stubs hanging beside a wall and dots there are droppe
         bool        dot_first    = false;       // whether it prints before the stub
         double      post         = 0.;          // where a bead beside the wall starts on the first layer, 0 for none
         bool        closed       = false;       // whether the walls are closed, over the stub with the seam over it
+        double      gap_from     = 0.;          // where a gap of the wall of the second layer beside the stub starts
+        double      gap_to       = 0.;          // and where it ends, 0 for none
     };
     const auto with = [](Case c, auto set) { set(c); return c; };
     const std::vector<Case> cases{
@@ -5600,9 +5602,11 @@ TEST_CASE("Organic support stubs hanging beside a wall and dots there are droppe
         with({ "under the seam at a corner that would hang for longer than a line and a half", 1, 2.5 },
             [](Case &c) { c.corner = .9; c.closed = true; }),
         with({ "under the seam at a corner the wall goes round without it", 0, 2.5 },
-            [](Case &c) { c.corner = .7; c.closed = true; }) };
-    REQUIRE(cases.size() == 38);
-    const Case c = cases[GENERATE(range(size_t(0), size_t(38)))];
+            [](Case &c) { c.corner = .7; c.closed = true; }),
+        with({ "at the edge of a gap the wall over it bridges without it", 0, 2. },
+            [](Case &c) { c.gap_from = -.2; c.gap_to = 2.; }) };
+    REQUIRE(cases.size() == 39);
+    const Case c = cases[GENERATE(range(size_t(0), size_t(39)))];
     CAPTURE(c.name);
     DynamicPrintConfig settings = config("default");
     settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
@@ -5637,6 +5641,9 @@ TEST_CASE("Organic support stubs hanging beside a wall and dots there are droppe
         if (i == 1 && c.gap > 0.) {
             add(i, Polyline({ at(-5., 0.), at(-.5 * c.gap, 0.) }), erSupportMaterial);
             add(i, Polyline({ at(.5 * c.gap, 0.), at(5., 0.) }), erSupportMaterial);
+        } else if (i == 1 && c.gap_to > 0.) {
+            add(i, Polyline({ at(-5., 0.), at(c.gap_from, 0.) }), erSupportMaterial);
+            add(i, Polyline({ at(c.gap_to, 0.), at(5., 0.) }), erSupportMaterial);
         } else if (i == 2 && c.corner > 0.) {
             const double side = .5 * c.corner_width;
             if (c.closed)
@@ -11192,6 +11199,67 @@ TEST_CASE("Organic solid slivers no tree reaches are left out wherever the bodie
         CAPTURE(i, layers[i].z);
         CHECK(intersection_pl(strip, layers[i].material).empty());
         CHECK(contains(layers[i].material, Point::new_scale(.39, 0.)));
+    }
+}
+
+TEST_CASE("Organic walls shared with a dense interface print over none of its loops on many strips", "[TreeSupport][Organic][Material][Regression]")
+{
+    // A body prints the wall it shares with a dense interface only where the interface lays no beads. On each of the 40
+    // strips of a layer, all alike, the interface lays one loop where the wall would run.
+    using namespace organic_tdd;
+    DynamicPrintConfig settings = config("default");
+    settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
+        {"support_interface_spacing", 0.}, {"support_interface_pattern", "concentric"}, {"support_filament", 0},
+        {"support_interface_filament", 0}, {"tree_support_wall_count", 1}, {"layer_change_gcode", "G92 E0\n"},
+        {"printable_area", "-40x-40,40x-40,40x40,-40x40"}});
+    // Posts far from the bodies, to have an object to slice.
+    TriangleMesh mesh = make_cube(1., 1., 4.), other = mesh;
+    mesh.translate(-20.5f, -.5f, 0.f);
+    other.translate(19.5f, -.5f, 0.f);
+    mesh.merge(other);
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{std::move(mesh)}, print, model, settings, nullptr, false);
+    REQUIRE(print.validate().string.empty());
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    const auto &sp = object.slicing_parameters();
+    SupportParameters params(object);
+    TreeSupport3D::TreeSupportSettings tree{TreeSupport3D::TreeSupportMeshGroupSettings{object}, sp};
+    const Point        apart  = Point::new_scale(4., 4.);
+    const size_t       count  = 40, roof_layer = 3;
+    std::vector<Point> centers;
+    Polygons           strips;
+    for (size_t i = 0; i < count; ++ i) {
+        centers.emplace_back((coord_t(i % 8) - 4) * apart.x(), (coord_t(i / 8) - 2) * apart.y());
+        strips.push_back(Polygon({ Point::new_scale(-1.2, -.35), Point::new_scale(1.2, -.35),
+            Point::new_scale(1.2, .35), Point::new_scale(-1.2, .35) }));
+        strips.back().translate(centers.back());
+    }
+    SupportGeneratorLayerStorage storage;
+    SupportGeneratorLayersPtr    bases, tops;
+    for (size_t i = 0; i <= roof_layer; ++ i) {
+        auto &layer = TreeSupport3D::layer_allocate(storage, SupporLayerType::Base, sp, tree, i);
+        layer.polygons = strips;
+        bases.push_back(&layer);
+    }
+    auto &roof = TreeSupport3D::layer_allocate(storage, SupporLayerType::TopContact, sp, tree, roof_layer);
+    roof.polygons = strips;
+    tops.push_back(&roof);
+    const SupportGeneratorLayersPtr none;
+    generate_support_layers(object, none, none, tops, bases, none, none);
+    generate_support_toolpaths(object.support_layers(), object.config(), params, sp, none, none, tops, bases, none,
+        none);
+    std::vector<double> lengths(count, 0.);
+    for (const Bead &bead : path_beads(object))
+        if (std::abs(bead.z - roof.print_z) <= geometry_tolerance)
+            for (size_t i = 0; i < count; ++ i)
+                if ((bead.a - centers[i]).cast<double>().norm() < scale_(1.3))
+                    lengths[i] += unscaled((bead.b - bead.a).cast<double>().norm());
+    REQUIRE(lengths.front() > 1.);
+    for (size_t i = 1; i < count; ++ i) {
+        CAPTURE(i);
+        CHECK_THAT(lengths[i], Catch::Matchers::WithinAbs(lengths.front(), 0.05));
     }
 }
 

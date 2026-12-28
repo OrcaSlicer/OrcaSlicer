@@ -5196,6 +5196,19 @@ constexpr size_t count = 20, num_layers = 24, roof_layer = num_layers - 1;
 
 static coord_t branch_move() { return scaled<coord_t>(std::tan(40. * PI / 180.) * layer_height); }
 
+static Slic3r::TreeSupport3D::TreeSupportSettings tree_settings()
+{
+    Slic3r::TreeSupport3D::TreeSupportSettings settings;
+    settings.support_line_width               = scaled<coord_t>(line_width);
+    settings.layer_height                     = scaled<coord_t>(layer_height);
+    settings.min_radius                       = scaled<coord_t>(0.4);
+    settings.maximum_move_distance            = branch_move();
+    settings.maximum_move_distance_slow       = scaled<coord_t>(std::tan(25. * PI / 180.) * layer_height);
+    settings.branch_radius_increase_per_layer = scaled<double>(std::tan(5. * PI / 180.) * layer_height);
+    settings.support_rests_on_model           = false;
+    return settings;
+}
+
 static Vec2d place(const size_t k) { return Vec2d(14. * double(k % 5), 14. * double(k / 5)); }
 
 static Polygon rectangle(const size_t k, const double x, const double y, const double size_x, const double size_y)
@@ -5316,14 +5329,7 @@ TEST_CASE("Organic hollow bodies are limited and get their trees side by side as
 {
     using namespace Slic3r::TreeSupport3D;
     using namespace many_bodies;
-    TreeSupportSettings settings;
-    settings.support_line_width               = scaled<coord_t>(line_width);
-    settings.layer_height                     = scaled<coord_t>(layer_height);
-    settings.min_radius                       = scaled<coord_t>(0.4);
-    settings.maximum_move_distance            = branch_move();
-    settings.maximum_move_distance_slow       = scaled<coord_t>(std::tan(25. * PI / 180.) * layer_height);
-    settings.branch_radius_increase_per_layer = scaled<double>(std::tan(5. * PI / 180.) * layer_height);
-    settings.support_rests_on_model           = false;
+    const TreeSupportSettings settings = tree_settings();
     const std::vector<double> angles{ PI / 4. };
     // Not limited, a body stepping in leaves its walls over nothing.
     const bool limited = GENERATE(true, false);
@@ -5397,6 +5403,77 @@ TEST_CASE("Organic bodies under many roofs of a layer widen side by side as thos
         organic_widen_bodies_under_roofs(bodies, from.roofs, from.model, {}, true, scaled<coord_t>(line_width),
             scaled<coord_t>(0.4), branch_move(), scaled<coord_t>(0.8), angles);
     }, [](size_t) { return std::nullopt; }, true);
+}
+
+TEST_CASE("Organic trees grow round a solid part under a wider one in each of the hollow bodies side by side", "[TreeSupport][Solid][Regression]")
+{
+    using namespace Slic3r::TreeSupport3D;
+    using namespace many_bodies;
+    // The middle of the upper solid part of each body lies on the lower one, and nothing holds the rest of it.
+    const TreeSupportSettings settings = tree_settings();
+    const auto                layers   = run([](Layers &to, const size_t k) {
+        for (const double x : { 0., 9.6 }) {
+            for (Polygons &bodies : to.bodies)
+                bodies.push_back(rectangle(k, x, 0., 6., 6.));
+            to.solid[roof_layer - 1].push_back(rectangle(k, x + 1., 1., 4., 4.));
+            to.solid[roof_layer - 2].push_back(rectangle(k, x + 2.4, 2.4, 1.2, 1.2));
+        }
+    }, [&settings](SupportGeneratorLayersPtr &bodies, const Layers &from) {
+        organic_grow_trees_inside_hollow_bodies(bodies, from.roofs, from.model, settings, scaled<coord_t>(0.8),
+            settings.support_line_width);
+    }, 0, 1);
+    for (const double x : { 0., 9.6 }) {
+        CAPTURE(x);
+        CHECK_FALSE(intersection(layers[roof_layer - 2].inner_trees, Polygons{ rectangle(0, x, 0., 6., 6.) }).empty());
+    }
+}
+
+TEST_CASE("Organic inner trees tell the slivers of the solid parts beside the end of a body too", "[TreeSupport][Solid][Regression]")
+{
+    using namespace Slic3r::TreeSupport3D;
+    using namespace many_bodies;
+    // Solid strips 0.15 mm wide, too narrow for a line, in the middle of a body and two lines inside its end.
+    const double              size = 8., width = 0.15;
+    const std::vector<double> strips{ 4., size - 2. * line_width - width };
+    const TreeSupportSettings settings = tree_settings();
+    const auto                layers   = run([&](Layers &to, const size_t k) {
+        for (Polygons &bodies : to.bodies)
+            bodies.push_back(rectangle(k, 0., 0., size, size));
+        for (const double x : strips)
+            to.solid[roof_layer - 1].push_back(rectangle(k, x, 2., width, 4.));
+    }, [&settings](SupportGeneratorLayersPtr &bodies, const Layers &from) {
+        organic_grow_trees_inside_hollow_bodies(bodies, from.roofs, from.model, settings, scaled<coord_t>(0.8),
+            settings.support_line_width);
+    }, 0, 1);
+    REQUIRE(layers.back().solid_slivers.has_value());
+    for (const double x : strips) {
+        CAPTURE(x);
+        CHECK(contains(*layers.back().solid_slivers, Point::new_scale(x + 0.5 * width, 4.)));
+    }
+}
+
+TEST_CASE("Organic trees start nowhere that a tree moved off the model already stands inside a hollow body", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r::TreeSupport3D;
+    using namespace many_bodies;
+    // The solid part of the top layer hangs with two points of the lattice of tips under it, 1.04 mm apart, one of them
+    // over a slab of the model below. Moved off it, its tip starts 0.1 mm from the other point, which needs none then.
+    const TreeSupportSettings settings = tree_settings();
+    const auto                layers   = run([](Layers &to, const size_t k) {
+        for (Polygons &bodies : to.bodies)
+            bodies.push_back(rectangle(k, 0., 0., 8., 8.));
+        to.solid[roof_layer - 1].push_back(rectangle(k, 3.1, 3.35, 1.07, 0.5));
+        for (size_t i = 0; i < roof_layer - 2; ++ i)
+            to.model[i].push_back(rectangle(k, 1.5, 2., 2.3, 3.2));
+    }, [&settings](SupportGeneratorLayersPtr &bodies, const Layers &from) {
+        organic_grow_trees_inside_hollow_bodies(bodies, from.roofs, from.model, settings, scaled<coord_t>(0.8),
+            settings.support_line_width);
+    }, 0, 1);
+    const Polygons &trees = layers[roof_layer - 2].inner_trees;
+    REQUIRE_FALSE(trees.empty());
+    CAPTURE(unscaled(get_extents(trees).min).transpose(), unscaled(get_extents(trees).max).transpose());
+    // One tip is 0.8 mm across.
+    CHECK(unscaled(get_extents(trees).size().x()) < 0.85);
 }
 
 TEST_CASE("Organic trees lean into the walls of a hollow body beside a roof of the layer as they do without it", "[TreeSupport][Material][Regression]")
