@@ -1992,16 +1992,26 @@ void organic_mark_double_walls(const SupportGeneratorLayersPtr &base_layers, con
     }, tbb::simple_partitioner());
     // The beads of the second walls of the layer below. Going up, a second wall goes on wherever its axis lies on them
     // but for less than a line, however small the body gets, so as not to come and go with its area.
-    Polygons second_below;
+    NearPolygons second_below;
     for (size_t i = 0; i < base_layers.size(); ++ i) {
         SupportGeneratorLayer *layer = base_layers[i];
         layer->double_walls.clear();
-        Polygons               seconds;
-        for (Region &region : regions[i])
-            if (region.starts ? region.large :
-                                total_length(diff_pl(to_polylines(region.second), second_below)) < double(width)) {
-                append(layer->double_walls, std::move(region.polygons));
-                append(seconds, std::move(region.beads));
+        // A layer of a wide support has hundreds of regions: each looks only at the beads near its own axis.
+        std::vector<char>      goes_on(regions[i].size());
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, regions[i].size()),
+            [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t j = range.begin(); j < range.end(); ++ j) {
+                const Region     &region = regions[i][j];
+                const BoundingBox box    = get_extents(region.second).inflated(SCALED_EPSILON);
+                goes_on[j] = region.starts ? region.large : total_length(diff_pl(to_polylines(region.second),
+                    organic_outlines_into_box(second_below.around({ box }), box))) < double(width);
+            }
+        });
+        NearPolygons           seconds;
+        for (size_t j = 0; j < regions[i].size(); ++ j)
+            if (goes_on[j]) {
+                append(layer->double_walls, std::move(regions[i][j].polygons));
+                seconds.append(std::move(regions[i][j].beads));
             }
         regions[i]   = {};
         second_below = std::move(seconds);

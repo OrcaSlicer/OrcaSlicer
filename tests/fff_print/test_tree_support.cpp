@@ -4669,6 +4669,48 @@ TEST_CASE("Organic support trunks print two walls where they are wide and one wh
     }
 }
 
+TEST_CASE("Organic second walls go on over the second walls right below them only", "[TreeSupport][Organic][Regression]")
+{
+    using namespace organic_tdd;
+    DynamicPrintConfig settings = config("default");
+    settings.set_deserialize_strict({{"tree_support_wall_count", "0"}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., 4.)}, print, model, settings, nullptr, false);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    const SupportParameters parameters(object);
+    // Many bodies side by side, each growing or narrowing by a part of a line a layer. The axis of a second wall lies
+    // on the bead below, half a line wide to either side, or beside it. The first two layers stand on the bed and on
+    // the first layer, which prints all of a body, so each of them starts one.
+    const double              width  = unscaled<double>(parameters.support_material_flow.scaled_width());
+    const std::vector<double> growth = { 0.4, -0.4, 0.7, -0.7, 0. };
+    constexpr int             layers = 6, bodies = 35;
+    const auto at = [](const int k) { return Point::new_scale(-40. + 13. * (k % 7), -30. + 13. * (k / 7)); };
+    SupportGeneratorLayerStorage storage;
+    SupportGeneratorLayersPtr    bases;
+    for (int i = 0; i < layers; ++i) {
+        SupportGeneratorLayer &layer = storage.allocate(SupporLayerType::Base);
+        layer.bottom_z = i == 0 ? 0. : first_layer_height + (i - 1) * layer_height;
+        layer.print_z  = first_layer_height + i * layer_height;
+        layer.height   = layer.print_z - layer.bottom_z;
+        for (int k = 0; k < bodies; ++k) {
+            layer.polygons.push_back(make_circle_num_segments(scale_(4.5 + i * growth[k % growth.size()] * width), 97));
+            layer.polygons.back().translate(at(k));
+        }
+        bases.push_back(&layer);
+    }
+    organic_mark_double_walls(bases, parameters, {});
+    for (int i = 0; i < layers; ++i)
+        for (int k = 0; k < bodies; ++k) {
+            Polygon middle = make_circle_num_segments(scale_(1.), 16);
+            middle.translate(at(k));
+            const bool marked = ! intersection(bases[i]->double_walls, Polygons{ middle }).empty();
+            CAPTURE(i, k, growth[k % growth.size()]);
+            CHECK(marked == (i < 2 || std::abs(growth[k % growth.size()]) < 0.5));
+        }
+}
+
 TEST_CASE("Organic bodies beside the raft contact do not widen under it", "[TreeSupport][Organic][Regression]")
 {
     using namespace organic_tdd;
