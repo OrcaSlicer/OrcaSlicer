@@ -3985,6 +3985,7 @@ void GCodeProcessor::reset()
 
     m_seams_count = 0;
     m_g29_time_added = false;
+    m_measure_g29_time = false;
     m_preheat_time = 0.f;
     m_preheat_steps = 1;
 }
