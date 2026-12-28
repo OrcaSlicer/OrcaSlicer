@@ -72,6 +72,7 @@ class SupportLayer;
 class TreeSupportData;
 class TreeSupport;
 class ExtrusionLayers;
+class PurgeTower;
 namespace MultiNozzleUtils { class NozzleGroupResultBase; class LayeredNozzleGroupResult; }
 
 #define MAX_OUTER_NOZZLE_DIAMETER   4
@@ -1433,6 +1434,9 @@ public:
     bool is_BBL_printer() const { return m_machine.is_bambu(); }
     const Machine& machine() const { return m_machine; }
     void set_machine(const Machine& machine) { m_machine = machine; }
+    bool                has_tpu_filament() const;
+    // The tower design this print is built with.
+    const PurgeTower&   purge_tower() const;
     // Whether the custom G-codes of the plate switch the tool by layer for objects printing with one, as apply() found
     // them. The steps read this rather than the custom G-codes, which apply() replaces without stopping them unless the
     // tool changes change.
@@ -1594,7 +1598,6 @@ private:
     //BBS
     static StringObjectException check_multi_filament_valid(const Print &print);
 
-    bool                has_tpu_filament() const;
     bool                invalidate_state_by_config_options(const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys);
 
     void                _make_skirt();
