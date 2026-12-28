@@ -4623,6 +4623,52 @@ TEST_CASE("Organic support trunks on the model start a second wall as those on t
     }
 }
 
+TEST_CASE("Organic support trunks print two walls where they are wide and one where they are thin", "[TreeSupport][Organic]")
+{
+    using namespace organic_tdd;
+    DynamicPrintConfig settings = config("default");
+    settings.set_deserialize_strict({{"tree_support_wall_count", "0"}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., 4.)}, print, model, settings, nullptr, false);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    const SupportParameters      parameters(object);
+    SupportGeneratorLayerStorage storage;
+    SupportGeneratorLayersPtr    bases;
+    const SupportGeneratorLayersPtr none;
+    // Two trunks on the bed, one on each side of the model, wide enough for a second wall and too thin for one.
+    const int    layers = 6;
+    const double wide = 3., thin = 1.2;
+    for (int i = 0; i < layers; ++i) {
+        SupportGeneratorLayer &layer = storage.allocate(SupporLayerType::Base);
+        layer.bottom_z = i == 0 ? 0. : first_layer_height + (i - 1) * layer_height;
+        layer.print_z  = first_layer_height + i * layer_height;
+        layer.height   = layer.print_z - layer.bottom_z;
+        for (const double radius : { wide, thin }) {
+            layer.polygons.push_back(make_circle_num_segments(scale_(radius), 128));
+            layer.polygons.back().translate(Point::new_scale(radius == wide ? -8. : 8., 0.));
+        }
+        bases.push_back(&layer);
+    }
+    generate_support_layers(object, none, none, none, bases, none, none);
+    generate_support_toolpaths(object.support_layers(), object.config(), parameters, object.slicing_parameters(), none,
+                               none, none, bases, none, none);
+    REQUIRE(object.support_layers().size() == size_t(layers));
+    // The walls run half a line and a line and a half inside the outline. The first layer prints all of a trunk.
+    const double width = unscaled<double>(parameters.support_material_flow.scaled_width());
+    for (int i = 1; i < layers; ++i) {
+        double on_wide = 0., on_thin = 0.;
+        for (const ExtrusionEntity *entity : object.support_layers()[i]->support_fills.entities)
+            for_each_extrusion_path(*entity, [&on_wide, &on_thin](const ExtrusionPath &path) {
+                (path.first_point().x() < 0 ? on_wide : on_thin) += unscaled<double>(path.length());
+            });
+        CAPTURE(i, width);
+        CHECK_THAT(on_wide, Catch::Matchers::WithinRel(2. * PI * (2. * wide - 2. * width), 0.02));
+        CHECK_THAT(on_thin, Catch::Matchers::WithinRel(2. * PI * (thin - 0.5 * width), 0.02));
+    }
+}
+
 TEST_CASE("Organic bodies beside the raft contact do not widen under it", "[TreeSupport][Organic][Regression]")
 {
     using namespace organic_tdd;

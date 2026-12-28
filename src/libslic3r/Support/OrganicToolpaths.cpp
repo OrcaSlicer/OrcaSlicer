@@ -1817,7 +1817,8 @@ Polygons organic_islands_in_walls(const Polygons &islands, const ExtrusionEntity
     ExPolygons narrow = union_safety_offset_ex(islands);
     narrow.erase(std::remove_if(narrow.begin(), narrow.end(), [&keep, width](const ExPolygon &island) {
         return ! opening_ex({ island }, 0.75f * float(width)).empty() ||
-            (! keep.empty() && ! intersection(to_polygons(island), keep).empty());
+            (! keep.empty() && ! intersection(to_polygons(island),
+                organic_outlines_into_box(keep, get_extents(island.contour).inflated(SCALED_EPSILON))).empty());
     }), narrow.end());
     if (narrow.empty())
         return result;
@@ -5665,7 +5666,8 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
     // distance, which it may be the contact for. What lies over it by less than margin does not stand on it.
     const auto carries_nothing = [&](size_t i, const ExPolygon &part, const float margin = 0.f) {
         const Polygons shape = margin > 0.f ? offset(part, - margin) : to_polygons(part);
-        if (i + 1 < covered.size() && ! intersection(shape, covered[i + 1]).empty())
+        if (i + 1 < covered.size() && ! intersection(shape,
+                organic_outlines_into_box(covered[i + 1], get_extents(shape).inflated(SCALED_EPSILON))).empty())
             return false;
         return ! under_model(object, *object.support_layers()[i], shape, contact_margin);
     };
@@ -6025,14 +6027,11 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
 
 Polygons organic_solid_fill(const ExPolygon &island, const Polygons &solid, const coord_t width, bool &walled)
 {
-    // A layer may have many islands and solid parts, and most of the parts lie in other islands.
-    const BoundingBox box = get_extents(island.contour);
-    Polygons          near;
-    for (const Polygon &outline : solid)
-        if (box.overlap(get_extents(outline)))
-            near.push_back(outline);
+    // A layer may have many islands and solid parts. Most of the parts lie in other islands, and one part may reach
+    // over many of them.
     const Polygons island_polygons = to_polygons(island);
-    const Polygons island_solid    = intersection(island_polygons, near);
+    const Polygons island_solid    = intersection(island_polygons,
+        organic_outlines_into_box(solid, get_extents(island.contour).inflated(SCALED_EPSILON)));
     walled = island_solid.empty() || 2. * area(island_solid) <= island.area();
     if (island_solid.empty())
         return {};

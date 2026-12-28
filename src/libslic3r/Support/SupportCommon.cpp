@@ -837,7 +837,8 @@ void tree_supports_generate_paths(
         // Organic marks the bodies with a second wall going up, see organic_mark_double_walls(); else the area decides.
         if (support_params.tree_branch_diameter_double_wall_area_scaled > 0)
             if (double area = expoly.area(); double_walls != nullptr ?
-                    2. * Slic3r::area(intersection(to_polygons(expoly), *double_walls)) > area :
+                    2. * Slic3r::area(intersection(to_polygons(expoly), organic_outlines_into_box(*double_walls,
+                        get_extents(expoly.contour).inflated(SCALED_EPSILON)))) > area :
                     area > support_params.tree_branch_diameter_double_wall_area_scaled) {
                 BOOST_LOG_TRIVIAL(debug)<< "TreeSupports: double wall area: " << area<< " > " << support_params.tree_branch_diameter_double_wall_area_scaled;
                 eec = std::make_unique<ExtrusionEntityCollection>();

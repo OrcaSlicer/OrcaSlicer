@@ -324,6 +324,9 @@ TEST_CASE("Organic walls take the islands of a sparse interface they cover and r
     const Polygons two{ box(2., 0., 2.6, .42), box(2., 2., 4., 4.) };
     CHECK(organic_islands_in_walls(two, walls, {}, width).size() == 1);
     CHECK(organic_islands_in_walls(two, walls, { box(2.5, 0., 5., 1.) }, width).empty());
+    // What is to be kept may lie over the middle of the island alone, and beside the island it keeps nothing.
+    CHECK(organic_islands_in_walls(two, walls, { box(2.2, .1, 2.4, .3) }, width).empty());
+    CHECK(organic_islands_in_walls(two, walls, { box(2.7, 0., 5., 1.) }, width).size() == 1);
     // The tip of a branch hardly wider than a line, the whole of its wall in the island.
     const ExtrusionEntityCollection tip = wall_round(10., 10., 10.5, 10.5);
     CHECK(organic_islands_in_walls({ box(10., 10., 10.5, 10.5) }, tip, {}, width).empty());
@@ -1237,6 +1240,46 @@ TEST_CASE("Organic islands are printed solid where the solid parts of their laye
     CHECK_FALSE(walled);
     CHECK(fill(60., walled).empty());
     CHECK(walled);
+}
+
+TEST_CASE("The solid fill of an Organic island is that of the whole solid part reaching over many islands", "[TreeSupport][Solid]")
+{
+    using namespace Slic3r;
+    // A solid comb below a row of islands: a tooth goes up over a part of each second island and bends over the top of
+    // the next one, so that an island meets only a few of the many edges. Its zigzag side runs within a millimetre of
+    // the outline of the island: a cut that leaves out what lies so near the outline straightens it.
+    constexpr int teeth = 20;
+    Polygon       comb;
+    comb.points.emplace_back(Point::new_scale(-5., -8.));
+    comb.points.emplace_back(Point::new_scale(20. * teeth, -8.));
+    for (int i = teeth - 1; i >= 0; --i) {
+        const double x = 20. * i;
+        for (const Vec2d &p : { Vec2d(x + 3., -4.), Vec2d(x + 3., 7.), Vec2d(x + 14., 7.), Vec2d(x + 14., 13.) })
+            comb.points.emplace_back(Point::new_scale(p.x(), p.y()));
+        for (int y = 12; y > -4; --y)
+            comb.points.emplace_back(Point::new_scale(x + (y % 2 == 0 ? 0.85 : 0.95), double(y)));
+        comb.points.emplace_back(Point::new_scale(x + 0.85, -4.));
+    }
+    comb.points.emplace_back(Point::new_scale(-5., -4.));
+    REQUIRE(comb.is_counter_clockwise());
+    const Polygons solid{ comb };
+    const coord_t  width = scaled<coord_t>(0.4);
+    for (int i = 0; i < 2 * teeth; ++i) {
+        CAPTURE(i);
+        const Polygon   outline{ Point::new_scale(10. * i, 0.), Point::new_scale(10. * i + 8., 0.),
+            Point::new_scale(10. * i + 8., 10.), Point::new_scale(10. * i, 10.) };
+        const ExPolygon island(outline);
+        const Polygons  whole = intersection(Polygons{ outline }, solid);
+        REQUIRE(2. * area(whole) < island.area());
+        bool           walled = false;
+        const Polygons part   = organic_solid_fill(island, solid, width, walled);
+        CHECK(walled);
+        CHECK_FALSE(part.empty());
+        const Polygons expected = intersection(whole, offset(Polygons{ outline }, -2.f * float(width)));
+        CHECK_THAT(area(part) * SCALING_FACTOR * SCALING_FACTOR,
+            Catch::Matchers::WithinAbs(area(expected) * SCALING_FACTOR * SCALING_FACTOR, 1e-6));
+        CHECK(diff(part, offset(expected, float(SCALED_EPSILON))).empty());
+    }
 }
 
 TEST_CASE("Organic material near a part touches it as the whole of it grown does", "[TreeSupport][Regression]")
