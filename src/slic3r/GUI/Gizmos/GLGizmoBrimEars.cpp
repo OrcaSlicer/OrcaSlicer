@@ -183,7 +183,7 @@ void GLGizmoBrimEars::render_points(const Selection &selection)
         // First decide about the color of the point.
         // ORCA: colors from the color set
         if (hover) {
-            render_color = ui_colors().main_hover;
+            render_color = with_alpha(ui_colors().alternate, 0.5f);
         } else {
             if (size_t(m_hover_id) == i) // ignore hover state unless editing mode is active
                 render_color = ui_colors().main_hover;
