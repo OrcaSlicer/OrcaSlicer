@@ -402,7 +402,9 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
         return true;
     }
 
-    static bool pending_right_up = false;
+    static bool  pending_right_up   = false;
+    static bool  pending_part_click = false;
+    static Vec2d click_pos          = Vec2d::Zero();
     if (mouse_event.LeftDown()) {
         bool grabber_contains_mouse = (get_hover_id() != -1);
         const bool shift_down = mouse_event.ShiftDown();
@@ -439,22 +441,11 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
         return true;
     }
     else if (mouse_event.RightDown()) {
-        if (! m_connectors_editing && mouse_event.GetModifiers() == wxMOD_NONE &&
-            CutMode(m_mode) == CutMode::cutPlanar) {
-            // Check the internal part raycasters.
-            const bool had_part_selection = m_part_selection.valid();
-            if (!had_part_selection) {
-                if (!is_mouse_over_selected_object(mouse_pos))
-                    return true;
-                process_contours();
-            }
-            if (!m_part_selection.toggle_selection(mouse_pos)) {
-                // An empty-space click must not enter contour cutting mode.
-                if (!had_part_selection)
-                    reset_cut_by_contours();
-                return true;
-            }
-            check_and_update_connectors_state(); // after a contour is deactivated, its connectors are inside the object
+        pending_part_click = ! m_connectors_editing && mouse_event.GetModifiers() == wxMOD_NONE &&
+                             CutMode(m_mode) == CutMode::cutPlanar;
+        if (pending_part_click) {
+            // The part changes side on release, so a right-button camera drag leaves it alone.
+            click_pos = mouse_pos;
             return true;
         }
 
@@ -466,6 +457,27 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
             // event was taken care of by the SlaSupports gizmo
             return true;
         }
+    }
+    else if (pending_part_click && mouse_event.RightUp()) {
+        pending_part_click = false;
+        if ((click_pos - mouse_pos).norm() >= 5.)
+            return false; // a camera drag, not a click
+
+        // Check the internal part raycasters.
+        const bool had_part_selection = m_part_selection.valid();
+        if (!had_part_selection) {
+            if (!is_mouse_over_selected_object(mouse_pos))
+                return true;
+            process_contours();
+        }
+        if (!m_part_selection.toggle_selection(mouse_pos)) {
+            // An empty-space click must not enter contour cutting mode.
+            if (!had_part_selection)
+                reset_cut_by_contours();
+            return true;
+        }
+        check_and_update_connectors_state(); // after a contour is deactivated, its connectors are inside the object
+        return true;
     }
     else if (pending_right_up && mouse_event.RightUp()) {
         pending_right_up = false;
