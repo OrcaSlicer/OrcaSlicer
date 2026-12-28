@@ -6,7 +6,8 @@ uniform float emission_factor;
 
 // ORCA: a thumbnail is small and is shown over any background, so a translucent filament keeps at
 // least this opacity in it, or a clear one would leave it nearly empty. An opaque one stays opaque.
-const float MIN_OPACITY = 0.25;
+// thumbnail_opacity() in 3DScene.cpp is the same rule, keep the two in step.
+const float MIN_OPACITY = 0.2;
 
 // x = tainted, y = specular;
 in vec2 intensity;
