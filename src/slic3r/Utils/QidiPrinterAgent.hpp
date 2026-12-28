@@ -69,6 +69,7 @@ protected:
     // path uploads and starts a print; the cloud/record/sdcard variants are inherited and return
     // ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+    std::string chamber_light() const override { return "output_pin caselight"; }
     std::string ams_unit_name(int ams_id) const override { return "Qidi Box " + std::to_string(ams_id + 1); }
 
 private:

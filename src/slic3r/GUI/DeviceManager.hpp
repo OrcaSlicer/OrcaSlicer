@@ -34,6 +34,7 @@
 #include "DeviceCore/DevConfigUtil.h"
 #include "DeviceCore/DevConsole.h"
 #include "DeviceCore/DevFirmware.h"
+#include "DeviceCore/DevExtruderSystem.h" // DevAgentToolheads
 #include "DeviceCore/DevCalib.h" // Orca: adopt DeviceCore split (defines DevCalib, CalibStatus, ManualPaCaliMethod)
 #include "DeviceErrorDialog.hpp"
 
@@ -175,6 +176,7 @@ private:
     DevLamp*          m_lamp;
     std::shared_ptr<DevExtensionTool> m_extension_tool;
     DevExtderSystem*  m_extder_system = nullptr;
+    DevAgentToolheads m_agent_toolheads;
     DevNozzleSystem*  m_nozzle_system = nullptr;
     std::shared_ptr<DevFilaSystem> m_fila_system;
     DevFilaSwitch*    m_fila_switch;
@@ -299,6 +301,8 @@ public:
     // The model id the printer itself last reported, as reported, whether or not an installed vendor knows it (when
     // none does, printer_type stays empty); empty when it reported none. A sync can offer to install its vendor.
     std::string reported_printer_model;
+    // Firmware model code reported by /info at discovery ("F012"); see BBLocalMachine.
+    std::string model_code;
 
     // id of the IPrinterAgent that was used to discover or bind this device (IPrinterAgent::get_agent_info().id,
     // e.g. "bbl"), stamped at creation time — not derived from get_agent(), since m_agent is a single
@@ -458,9 +462,9 @@ public:
     // (support_fms) and the unit's topology entry has rfid true. No spool holder qualifies (OPCP 06,
     // print.ams_get_rfid).
     [[nodiscard]] bool          opcp_unit_reads_tags(int ams_id) const;
-    // The curr_temp and tar_temp hints of a load of the slot, each the midpoint of a slot's nozzle
-    // range: from a spool holder both its own, from a box slot the current tool's slot and the target;
-    // both -1 when a slot they come from has no range (OPCP 06, print.ams_change_filament).
+    // The curr_temp and tar_temp hints of a load of the slot (OPCP 06, print.ams_change_filament), each
+    // the midpoint of a slot's nozzle range: from a spool holder both its own, from a box slot the
+    // current tool's slot and the target; both -1, no hint, when a slot they come from has no range.
     [[nodiscard]] std::pair<int, int> opcp_load_temp_hints(int ams_id, int slot_id);
 
     /*online*/
@@ -487,6 +491,8 @@ public:
 
     /* parts */
     DevExtderSystem* GetExtderSystem() const { return m_extder_system; }
+    // Orca: every toolhead of a printer agent other than Bambu's that reports them; empty otherwise
+    const DevAgentToolheads& GetAgentToolheads() const { return m_agent_toolheads; }
     std::weak_ptr<DevExtensionTool> GetExtensionTool() const { return m_extension_tool; }
 
     DevNozzleSystem* GetNozzleSystem() const { return m_nozzle_system;}
@@ -937,7 +943,8 @@ public:
 
     bool any_loaded_filament_is_stringing_prone() const;
 
-    /* job attr */
+    // Bits 4-7 of job_attr: above 1 for a job such as laser, which resumes only at the printer. Not the
+    // print's state, which gcode_state gives.
     int jobState_ = 0;
 
     /* key: sequence id, value: callback */
@@ -980,10 +987,10 @@ public:
     int command_get_version(bool with_retry = true);
     int command_request_push_all(bool request_now = false);
     // A new session of the printer's transport starts its status stream anew. An OPCP printer's diffs
-    // merge only into a full snapshot of the same session, which the session's pushall brings, so the
-    // stored copy is dropped (OPCP 04, Full snapshots and diffs); another printer keeps it. The commands
-    // the printer answered "unsupported command" are offered again, since a new session may be
-    // another firmware's.
+    // merge into the full snapshot before them (OPCP 04, Full snapshots and diffs), and those sent between
+    // two sessions are lost, so the stored copy is dropped and the session's pushall brings a new one;
+    // another printer keeps it. The commands the printer answered "unsupported command" are offered
+    // again, since a new session may be another firmware's.
     void start_status_session();
     int command_clean_print_error(std::string task_id, uint32_t print_error);
     int command_clean_print_error_uiop(uint32_t print_error);
@@ -1129,6 +1136,8 @@ public:
     int check_resume_condition();
     bool printer_supports_command(const char* command) const;
     bool printer_supports_feature(const char* feature) const;
+    // Max filament color count for the send gate; returns 0 when there is no explicit upper bound.
+    int get_max_filament_color_count() const;
     bool printer_uses_filament_mapping() const;
     // Whether the slot dialog offers the entries of the printer's pressure-advance table and sends the
     // one picked for a slot: while the printer keeps a table (cali_version, OPCP 05 print.extrusion_cali_sel).
@@ -1412,7 +1421,7 @@ private:
     // fall through over the retained tools for the rest of that status.
     bool m_tools_block_rejected = false;
     // OPCP extensions: the latest manifest's entries, the live state merged from status, the
-    // replies to the Slicer's own system.ext_cmd requests, and those requests by sequence id.
+    // replies to this app's own system.ext_cmd requests, and those requests by sequence id.
     std::map<std::string, nlohmann::json> m_opcp_extension_capabilities;
     json_diff                              m_opcp_extension_state;
     std::map<int, OpcpExtensionRequest>    m_opcp_extension_requests;

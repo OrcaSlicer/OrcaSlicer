@@ -1,6 +1,7 @@
 #include "DevNozzleRack.h"
 #include "DevFilaSystem.h"
 
+#include <slic3r/GUI/DeviceCore/DevUtil.h>
 #include <wx/event.h>
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "slic3r/GUI/DeviceCore/DevFirmware.h"
@@ -31,6 +32,7 @@ void DevNozzleRack::ClearOpcpState()
     m_position = RACK_POS_UNKNOWN;
     m_status = RACK_STATUS_UNKNOWN;
     m_cali_status = Rack_CALI_UNKNOWN;
+    m_rack_cali_detail_bits = 0;
     m_primary_opcp_rack_id.clear();
     m_opcp_racks.clear();
     m_rack_nozzles.clear();
@@ -39,6 +41,25 @@ void DevNozzleRack::ClearOpcpState()
 void DevNozzleRack::Reset()
 {
     ClearOpcpState();
+}
+
+bool DevNozzleRack::IsHotendDockingCalibrated(int addr_id) const
+{
+    if (addr_id < 0) {
+        return false;
+    }
+    return DevUtil::get_flag_bits(m_rack_cali_detail_bits, 5 + addr_id, 1) == 1;
+}
+
+bool DevNozzleRack::HasHotendSlotDockingCalibrated() const
+{
+    const int slot_count = GetTotalRackNozzleCount();
+    for (int addr_id = 0; addr_id < slot_count; ++addr_id) {
+        if (IsHotendDockingCalibrated(addr_id)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void DevNozzleRack::SendReadingFinished()
@@ -225,6 +246,13 @@ void DevNozzleRack::ParseOpcp(const nlohmann::json& nozzle_json)
             m_position  = state.position;
             m_status    = state.status;
             m_cali_status = state.cali_status;
+            m_rack_cali_detail_bits = 0;
+            if (state.cali_status == Rack_CALI_OK) {
+                for (const auto& [position_id, position] : state.positions) {
+                    if (position_id >= 0 && position_id < 26)
+                        m_rack_cali_detail_bits |= (1 << (5 + position_id));
+                }
+            }
         }
         m_opcp_racks.emplace(state.id, std::move(state));
     }

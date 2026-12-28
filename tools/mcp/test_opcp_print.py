@@ -120,9 +120,9 @@ def send(orca):
 
 
 def exchange(since):
-    """What the printer got after the Mark `since`, in order, as OPCP's "A LAN print job" lists it: each request's
-    name, and each upload request as "METHOD path status" with the upload's id written <id>. The app's other HTTP
-    requests (its identity check, the job's picture) are left out."""
+    """What the printer got after the Mark `since`, in order: each request's name, and each upload request
+    as "METHOD path status" with the upload's id written <id>. The app's other HTTP requests (its identity check, the
+    job's picture) are left out."""
     out = []
     for entry in since.after():
         if entry["dir"] == "in":
@@ -137,9 +137,9 @@ UPLOAD = ["POST /files/uploads 200", "PUT /files/uploads/<id> 204", "POST /files
 
 
 def check_start(name, since, layers, storage_reply=None, deleted=False, options=None, records=True, stored=STORED):
-    """Checks the exchange of a send after the Mark `since` to the start, as OPCP's "A LAN print job" gives it; a
-    print that records no timelapse has its storage left unchecked. `options` are the start's job options, which it
-    carries exactly when given."""
+    """Checks the exchange of a send after the Mark `since` to the start: the app's own checks, then the upload and
+    the start of OPCP 07's "A LAN print job". A print that records no timelapse has its storage left unchecked.
+    `options` are the start's job options, which it carries exactly when given."""
     want = (["camera.ipcam_get_media_info"] if records else []) + \
         (["camera.ipcam_delete_oldest_timelapse"] if deleted else []) + UPLOAD + ["files.space"] + UPLOAD + \
         ["print.project_file"]

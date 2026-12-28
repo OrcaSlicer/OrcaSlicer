@@ -46,7 +46,6 @@ struct FocusToolWire
     bool            active{false};
     FocusWireStyle  style;
     int             x{-1};
-    bool            enter_left{false};
 };
 
 // One-row tool rail. Each cell has a toolhead icon and a tool label; clicking the cell selects
@@ -63,7 +62,7 @@ public:
     void SetToolCenters(std::vector<int> centers);
     void SetWireStubs(std::vector<FocusToolWire> wires);
     bool ToolCenterInClient(int tool, int& x) const;
-    bool ToolIconRectInClient(int tool, wxRect& rect) const;
+    int  ToolIconWidth() const { return m_toolhead_icon.GetBmpSize().x; }
     int  ContentWidth() const;
     int  CellHeight() const;
     int  cell_width() const { return FromDIP(128); }
@@ -106,7 +105,6 @@ struct FocusWire
     bool           active{false};
     FocusWireStyle style;
     int            tool{-1};
-    bool           enter_left{false};
 };
 
 // Wires from every lane group down to the tools it feeds.

@@ -29,7 +29,8 @@ wxDECLARE_EVENT(wxCUSTOMEVT_SET_TEMP_FINISH, wxCommandEvent);
 enum TempInputType {
     TEMP_OF_MAIN_NOZZLE_TYPE,
     TEMP_OF_DEPUTY_NOZZLE_TYPE,
-    TEMP_OF_NORMAL_TYPE
+    TEMP_OF_NORMAL_TYPE,
+    TEMP_OF_TOOLHEAD_NOZZLE_TYPE // one toolhead of several, with a badge naming it (SetBadgeText)
 };
 
 class TempInput : public wxNavigationEnabled<StaticBox>
@@ -58,6 +59,9 @@ class TempInput : public wxNavigationEnabled<StaticBox>
     bool warning_mode = false;
     TempInputType m_input_type = TEMP_OF_NORMAL_TYPE;
     wxString      m_display_id_text; // optional badge (T1, T2, ...) beside the icon
+    wxString      m_badge_text;        // TEMP_OF_TOOLHEAD_NOZZLE_TYPE only
+    bool          m_badge_active{false};
+    int           m_extruder_id{0};
 
     // Badge shown over the round icon: L/R for Bambu's main/deputy nozzle, or the explicit tool id.
     wxString badge_text() const;
@@ -116,6 +120,12 @@ public:
     void SetCurrTemp(wxString temp);
     void SetCurrType(TempInputType type);
 
+    // TEMP_OF_TOOLHEAD_NOZZLE_TYPE: the badge text ("T1"), and the toolhead's id, which wxCUSTOMEVT_SET_TEMP_FINISH carries
+    void SetBadgeText(const wxString& text);
+    void SetBadgeActive(bool active); // the active toolhead's badge is highlighted
+    void SetExtruderId(int id) { m_extruder_id = id; }
+    int  GetExtruderId() const { return m_extruder_id; }
+
     bool AllisNum(std::string str);
     void SetFinish();
     void Warning(bool warn, WarningType type = WARNING_UNKNOWN);
@@ -170,6 +180,7 @@ private:
 
 	void messureMiniSize();
     void messureSize();
+    // The width the badge or round icon takes before the current temperature, without the gap after it
 
     // some useful events
     void mouseMoved(wxMouseEvent &event);

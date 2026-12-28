@@ -209,7 +209,7 @@ json printer_status_reply(const std::optional<Ops::PrinterStatus>& status)
             {"state", status->state},
             {"stage", status->stage},
             {"percent", status->percent},
-            {"remaining_seconds", status->remaining_seconds},
+            {"remaining_seconds", status->remaining_seconds ? json(*status->remaining_seconds) : json()},
             {"layer", status->layer},
             {"total_layers", status->total_layers},
             {"file", status->file},

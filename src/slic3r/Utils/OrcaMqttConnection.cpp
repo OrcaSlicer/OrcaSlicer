@@ -95,8 +95,8 @@ std::atomic<int> g_live_sessions{0};
 // The longest stop() waits for queued requests to be sent.
 constexpr std::chrono::seconds kStopFlushTimeout{1};
 
-// The shortest wait between two connection attempts, also after retry_now(): OPCP spec 02
-// allows at most one attempt a second.
+// The shortest wait between two connection attempts, also after retry_now(): a printer that limits
+// attempts need not allow more than one a second (OPCP 02, Reconnection and backoff).
 constexpr std::chrono::milliseconds kMinRetryGap{1000};
 
 // A packet to write: the MQTT packet and the buffers that point into it. Never moved

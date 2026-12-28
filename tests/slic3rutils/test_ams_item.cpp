@@ -346,6 +346,25 @@ TEST_CASE("The topology overview lists shared, absent and external sources for a
 }
 
 
+TEST_CASE("A topology lane carries the hotend it feeds", "[AMSItem][OPCP]")
+{
+    MachineObject machine(nullptr, nullptr, "test", "topology-lane-nozzle-device", "127.0.0.1");
+    machine.printer_agent_id = "orca";
+    DevFilaSystemParser::ParseTopology(json::parse(R"({"material_units":[
+        {"ams_id":0,"model":"Rack Box","lane_count":3,"feeds":["T0"],
+         "lane_nozzles":[0,1,-1],"dryer":false,"rfid":false}]})"),
+                                       machine.GetFilaSystem().get());
+    machine.GetExtderSystem();
+
+    const AMSTopologyModel model = build_ams_topology(&machine);
+    const AMSTopologyUnit* unit = model.unit(0);
+    REQUIRE(unit != nullptr);
+    REQUIRE(unit->lanes.size() == 3);
+    CHECK(unit->lanes[0].nozzle == 0);
+    CHECK(unit->lanes[1].nozzle == 1);
+    CHECK(unit->lanes[2].nozzle == -1);
+}
+
 TEST_CASE("The topology overview shows a printer without topology units", "[AMSItem]")
 {
     MachineObject machine(nullptr, nullptr, "test", "bambu-topology-device", "127.0.0.1");

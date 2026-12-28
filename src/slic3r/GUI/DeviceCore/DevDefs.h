@@ -103,6 +103,7 @@ enum DevFilamentStep
 // see PartPlate::get_physical_extruder_by_logical_extruder
 #define LOGIC_L_EXTRUDER_ID       0
 #define LOGIC_R_EXTRUDER_ID       1
+#define LOGIC_UNIQUE_EXTRUDER_ID  0
 
 // <ams_id, slot_id>
 using DevAmsSlotId = std::pair<int, int>;

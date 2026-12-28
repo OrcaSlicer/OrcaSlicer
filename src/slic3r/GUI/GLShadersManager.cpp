@@ -79,6 +79,8 @@ std::pair<bool, std::string> GLShadersManager::init()
 #if !SLIC3R_OPENGL_ES
     // used to cast the object shadow map onto the build plate (realistic view)
     valid &= append_shader("printbed_shadow", { prefix + "printbed_shadow.vs", prefix + "printbed_shadow.fs" });
+    // used to draw the printable area as a textured build sheet (realistic view)
+    valid &= append_shader("printbed_surface", { prefix + "printbed_surface.vs", prefix + "printbed_surface.fs" });
 #endif // !SLIC3R_OPENGL_ES
     valid &= append_shader("hotbed", {prefix + "hotbed.vs", prefix + "hotbed.fs"});
     // used to render options in gcode preview

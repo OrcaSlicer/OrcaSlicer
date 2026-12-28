@@ -231,22 +231,20 @@ The device-control widgets follow the same device-reported counts.
   external holder's connector uses the holder's filament colour, solid while loaded and dotted
   otherwise; and `AMSFocusToolRail` shows one compact tile per tool in device display order, each
   with a large toolhead icon and tool label, the wire meeting the top of the icon. In a mixed
-  layout the row shows every external holder beside the AMS units, using the same full *Ext*
-  filament card and filament-colour dotted or solid connector; a holder sharing its tool with an
-  AMS unit sits left of that unit, while the unit stays the tool's aligned source. Units and
-  holders are ordered by the first and then the last tool each source feeds in
-  device display order, keeping shared multi-tool units beside the narrower feeders and avoiding
-  crossed connectors; holder cards reach the row bottom so wires meet their bottom edge, offset
-  below the unit header so their material tiles sit level with the unit lanes. An external holder
-  sharing a tool with an AMS unit routes down beside the toolhead and enters its left side, while
-  the unit keeps the top entry, so the two connectors never overlap; other wires feeding the same
-  tool enter separate points on its top edge. Unit and holder cards are drawn as rounded bordered
+  layout the row shows the AMS units first and every external holder to their right, using the same
+  full *Ext* filament card and filament-colour dotted or solid connector; a holder sharing its tool
+  with an AMS unit still leaves the unit as the tool's aligned source. Within each group, units and
+  holders are ordered by the first and then the last tool each source feeds in device display order,
+  keeping shared multi-tool units beside the narrower feeders; holder cards reach the row bottom so
+  wires meet their bottom edge, offset below the unit header so their material tiles sit level with
+  the unit lanes. Wires feeding the same tool enter separate points on its top edge, whether they
+  come from an AMS unit or an external holder. Unit and holder cards are drawn as rounded bordered
   panels; unit headers carry the AMS unit badge and external holders carry the spool badge
   (`ams_unit_badge`, `ams_single_badge`, `external_spool_badge`). The wire band grows
   with the number of source tracks, and its tracks are ordered to avoid crossings among the source
-  and target intervals. When every tool has a unique single-tool source and every wire drops
-  straight, the wire band shrinks to a short gap and each tool tile is placed directly under its
-  source card; otherwise the tool rail stays centered. The source row, wires and tool rail share
+  and target intervals. When every tool has a unique single-tool source in tool display order, the
+  wire band shrinks to a short gap and each tool tile is placed directly under its source card;
+  otherwise the tool rail stays centered. The source row, wires and tool rail share
   one fixed-width horizontally scrollable map with a visible scrollbar, so sources stay aligned
   with the single-row tool rail and a wire touches both ends at every scroll position. Extra units,
   holders and toolheads scroll sideways instead of shrinking their cards. When a printer has no AMS
@@ -273,25 +271,34 @@ The device-control widgets follow the same device-reported counts.
 - A **Topology** button in the AMS options row opens `AMSTopologyDialog` for every connected
   printer. `build_ams_topology` in `AMSTopology.cpp` builds its read-only snapshot from the shared
   device model: tools from `DevExtderSystem`, units from the manifest topology plus `GetAmsList()`,
-  per-lane reach from `DevAms`/`DevTopologyUnit`, rack nozzles from `DevNozzleSystem` (for a
-  direct-connected rack, one tile per dock with its diameter, flow type and mounted state), and
+  per-lane reach and hotend target from `DevAms`/`DevTopologyUnit`, rack nozzles from `DevNozzleSystem`
+  (for a direct-connected rack, one tile per dock with its diameter, flow type and mounted state), and
   external holders from `vt_slot`. Every reported holder keeps its own slot id, including extra
   holders such as the H3C's 247..255; a holder whose id names no tool feeds the printer's only tool,
   and one that cannot be tied to a tool is drawn below the tools without a wire. A printer whose
   manifest has no topology shows the same map with what its status reports, and a unit the topology
-  lists that status leaves out shows as absent. The dialog draws units above feeding tools below,
-  rack nozzles under the tools, and each external spool holder beside its tool with a dotted (solid
-  while loaded) connector and arrowhead into it, using the AMS panel's card language: rounded
-  bordered units with the AMS badge and a humidity/dryer pill, panel-sized material tiles with teal
-  selection and loaded-lane wire colour, spool-badge external holder cards, nozzle tiles with the
-  position number and mounted marker, and compact toolhead icon/label cells with the active-tool
-  dot. Icons are rasterized supersampled and drawn through the canvas graphics context at their
-  logical size, so zooming keeps them sharp. Opening the map selects the current tool's loaded lane
-  (or the tool itself when nothing is loaded), and routes feeding other tools are dimmed while a
-  tool is selected. Each source group gets its own horizontal wiring track and wires meeting the
-  same tool enter at separate points, so routes stay readable when several sources feed one tool.
-  The canvas opens at a larger default size and supports wheel zoom around the pointer, drag
-  panning, and zoom in/out and reset view controls. Selecting a lane, tool or holder and choosing
+  lists that status leaves out shows as absent. The dialog draws units and connected external spool
+  holders in the source row above the feeding tools below, with a rack's hotend tiles beside its
+  toolhead instead of in a separate row. Units are ordered by the first and then the last tool they
+  feed in device display order, matching the AMS panel, and external holders follow them. An
+  external holder connects down to its tool with the same dotted (solid while loaded) wire style as
+  the AMS panel. It uses the AMS panel's card language:
+  rounded bordered units with the AMS badge and a humidity/dryer pill, panel-sized material tiles
+  with teal selection and loaded-lane wire colour, spool-badge external holder cards, nozzle tiles
+  with the position number and mounted marker, and compact vertical toolhead cards with the
+  connected-lane count and the active-tool dot. Icons keep their aspect ratio and are rasterized
+  supersampled and drawn through the canvas graphics context at their logical size, so zooming keeps
+  them sharp. Opening the map selects the current tool's loaded lane (or the tool itself when nothing
+  is loaded), and routes feeding other tools are dimmed while a tool is selected; selecting a tool
+  highlights its connected routes, and a lane also emphasises sibling routes to the same tool. Wires
+  use `ConnectionLines`: a lane naming a hotend ends on that hotend's tile, a lane for any hotend
+  ends on its toolhead card, and wires meeting the same target enter at separate points so routes
+  stay readable when several sources feed one tool. A fixed legend in the top-left corner explains
+  the solid, dotted and selected wire styles and the current-tool dot; it stays in place and keeps
+  its size while zooming and panning. The map reserves the legend's height at the top so it does not
+  cover the cards at the default zoom. The selection summary sits in the top bar. The canvas opens at a larger
+  default size and supports wheel zoom around the pointer,
+  drag panning, and zoom in/out and reset view controls. Selecting a lane, tool or holder and choosing
   *Show in panel* focuses the matching unit or holder and selects that lane and target tool in the
   compact focus map.
 - The status panel builds external-spool entries from `MachineObject::vt_slot`; slot synthesis keeps one

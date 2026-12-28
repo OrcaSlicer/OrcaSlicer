@@ -13,6 +13,7 @@
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "slic3r/GUI/DeviceCore/DevConfig.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/Utils/NetworkAgent.hpp"
 
 #include <set>
 #include <wx/anybutton.h>
@@ -254,15 +255,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
                     info.material_state = AMSCanType::AMS_CAN_TYPE_THIRDBRAND;
                 }
 
-                if (!DevFilaSystem::IsBBL_Filament(it->second->tag_uid) || !remain_flag) {
-                    info.material_remain = 100;
-                } else {
-                    if(it->second->remain < 0 || it->second->remain > 100) {
-                        info.material_remain = 100;/*ignore the invalid data*/
-                    } else {
-                        info.material_remain = it->second->remain;
-                    }
-                }
+                info.material_remain = remain_flag && it->second->is_remain_known() ? it->second->remain : 100;
 
 
             } else {
@@ -289,6 +282,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
         }
         if (i >= 0 && i < static_cast<int>(lane_tools.size()))
             info.tool_ids = lane_tools[static_cast<size_t>(i)];
+        info.can_refresh = !obj->get_agent() || obj->get_agent()->supports_ams_slot_refresh();
         cans.push_back(info);
     }
     return true;
@@ -408,6 +402,12 @@ int AMSinfo::get_humidity_display_idx() const
         if (ams_humidity > 0 && ams_humidity < 6)
         {
             return ams_humidity;
+        }
+
+        // A printer with no humidity reading sends -1, which draws no badge
+        if (ams_humidity < 0)
+        {
+            return -1;
         }
     }
     else if (ams_type == AMSModel::N3F_AMS || ams_type == AMSModel::N3S_AMS || is_rack_ams_model(ams_type))
@@ -629,7 +629,7 @@ void AMSrefresh::on_timer(wxTimerEvent &event)
 
 void AMSrefresh::PlayLoading()
 {
-    if (m_play_loading || m_disable_mode)  return;
+    if (m_play_loading || !m_info.can_refresh)  return;
 
     m_play_loading = true;
     m_playing_timer->Start(AMS_REFRESH_PLAY_LOADING_TIMER);
@@ -638,7 +638,7 @@ void AMSrefresh::PlayLoading()
 
 void AMSrefresh::StopLoading()
 {
-    if (!m_play_loading || m_disable_mode) return;
+    if (!m_play_loading) return;
 
     m_playing_timer->Stop();
     m_play_loading = false;
@@ -665,7 +665,7 @@ void AMSrefresh::post_event(wxCommandEvent &&event)
 {
     if (m_play_loading) { return;}
 
-    if (m_disable_mode)
+    if (!m_info.can_refresh)
         return;
     event.SetString(m_info.can_id);
     event.SetInt(atoi(m_ams_id.c_str()));
@@ -684,7 +684,7 @@ void AMSrefresh::paintEvent(wxPaintEvent &evt)
 
     auto pot = wxPoint((size.x - m_bitmap_selected.GetBmpSize().x) / 2, (size.y - m_bitmap_selected.GetBmpSize().y) / 2);
 
-    if (!m_disable_mode) {
+    if (m_info.can_refresh) {
         if (!m_play_loading) {
             dc.DrawBitmap(m_selected ? m_bitmap_selected.bmp() : m_bitmap_normal.bmp(), pot);
         }
@@ -735,12 +735,21 @@ void AMSrefresh::UpdateInfo(std::string ams_id, Caninfo info)
     m_info   = info;
 
     if (!m_ams_id.empty() && !m_can_id.empty()) {
+        DeviceManager* dev = wxGetApp().getDeviceManager();
+        MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+        const DevAms*  ams = obj ? obj->GetFilaSystem()->GetAmsById(m_ams_id) : nullptr;
         auto aid = atoi(m_ams_id.c_str());
         auto tid = atoi(m_can_id.c_str());
         // A unit may have more than 4 lanes, so its slots are named by the unit's position,
         // as the sidebar and the mapping popup name them.
         const wxString position_label = printer ? printer->GetFilaSystem()->GetSlotLabelByPosition(aid, tid) : wxString();
-        m_refresh_id = !position_label.empty() ? position_label : wxGetApp().transition_tridid(aid * 4 + tid);
+        if (!position_label.empty()) {
+            m_refresh_id = position_label;
+        } else {
+            // A rack AMS has tray ids of its own.
+            auto tray_id = ams && ams->IsRackAms() ? ams->GetTrayId(tid) : aid * 4 + tid;
+            m_refresh_id = wxGetApp().transition_tridid(tray_id, obj);
+        }
     }
 
     Refresh();
@@ -4243,7 +4252,7 @@ wxString FeedDirectionDialog::calcTrayName(MachineObject* obj, const std::string
         return wxString();
     }
 
-    return wxGetApp().transition_tridid(tray_id);
+    return wxGetApp().transition_tridid(tray_id, obj);
 }
 
 void FeedDirectionDialog::SetExtruderMapping(MachineObject* obj,

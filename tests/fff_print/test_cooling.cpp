@@ -1,20 +1,24 @@
 #include <catch2/catch_all.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "catch2/catch_message.hpp"
 #include "test_helpers.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/libslic3r.h"
@@ -120,6 +124,58 @@ TEST_CASE("Arc fitting remains active with overhang fan control", "[Cooling][Reg
     CHECK(has_arc_with_overhang_fan(uniform_overhang_gcode));
 }
 
+// The fan stays on along the whole wall here, so it is no reason to print the wall in separate moves instead of arcs.
+TEST_CASE("An overhanging wall that ends on a support keeps its arcs", "[Cooling][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_arc_fitting",          "enabled" },
+        { "enable_overhang_bridge_fan",  true },
+        { "enable_overhang_speed",       false },
+        { "initial_layer_print_height",  0.2 },
+        { "layer_height",                0.2 },
+        { "outer_wall_line_width",       0.42 },
+        { "overhang_fan_threshold",      "25%" },
+        { "seam_gap",                    "0.3" },
+        { "seam_position",               "back" },
+        { "slow_down_for_layer_cooling", false },
+        { "sparse_infill_density",       "0%" },
+        { "wall_direction",              "ccw" },
+        { "wall_generator",              "classic" },
+        { "wall_loops",                  1 },
+    });
+
+    // A disc that overhangs the disc below it by most of a line width all around. Only a nub at the back, where the
+    // seam is, supports it. The tab on the right has nothing below it, so the wall after it is a path of its own, from
+    // the tab to the nub.
+    TriangleMesh discs = make_cylinder(10., 1., 2. * PI / 72.);
+    TriangleMesh nub   = make_cube(1.5, 5.35, 1.);
+    nub.translate(-0.75f, 5.f, 0.f);
+    discs.merge(nub);
+    TriangleMesh upper = make_cylinder(10.35, 1., 2. * PI / 72.);
+    TriangleMesh tab = make_cube(5., 3., 1.);
+    tab.translate(8.f, -3.f, 0.f);
+    upper.merge(tab);
+    upper.translate(0.f, 0.f, 1.f);
+    discs.merge(upper);
+
+    std::istringstream input(slice({ discs }, config));
+    std::string        line;
+    while (std::getline(input, line) && line.rfind(";TYPE:Overhang wall", 0) != 0) {}
+    while (std::getline(input, line) && line.rfind(";TYPE:Outer wall", 0) != 0) {}
+    REQUIRE(input);
+    size_t arcs = 0, lines = 0;
+    while (std::getline(input, line) && line.rfind(";TYPE:", 0) != 0 && line.rfind(";LAYER_CHANGE", 0) != 0) {
+        const bool extrudes = line.find(" X") != std::string::npos && line.find(" E") != std::string::npos;
+        if (extrudes && line.rfind("G1 ", 0) == 0)
+            ++lines;
+        else if (extrudes && (line.rfind("G2 ", 0) == 0 || line.rfind("G3 ", 0) == 0))
+            ++arcs;
+    }
+    CAPTURE(lines);
+    CHECK(arcs > 0);
+}
+
 TEST_CASE("Overhang fan transitions do not depend on overhang speed", "[Cooling][Regression]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -183,6 +239,112 @@ TEST_CASE("Overhang fan transitions do not depend on overhang speed", "[Cooling]
                         [](const auto &command) { return command.second.find("S255") != std::string::npos; }));
     REQUIRE(with_speed_feedrates != without_speed_feedrates);
     CHECK(with_speed_fan == without_speed_fan);
+}
+
+// The part cooling fan speed, in percent, at each of `positions` along the front outer wall of `mesh` on the layer at
+// `print_z`. Positions are in mm from the left side of the mesh. Not found is -1.
+static std::vector<float> front_wall_fan(const TriangleMesh &mesh, const DynamicPrintConfig &config, double print_z,
+                                         const std::vector<double> &positions)
+{
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config);
+    GCodeProcessorResult result;
+    gcode(print, &result);
+
+    struct Span
+    {
+        Vec2d from;
+        Vec2d to;
+        float fan;
+    };
+    std::vector<Span> spans;
+    Vec2d             min_corner = Vec2d::Constant(std::numeric_limits<double>::max());
+    for (size_t i = 1; i < result.moves.size(); ++i) {
+        const GCodeProcessorResult::MoveVertex &move = result.moves[i];
+        if (move.type != EMoveType::Extrude || move.extrusion_role != erExternalPerimeter ||
+            std::abs(move.position.z() - print_z) > 0.01)
+            continue;
+        spans.push_back({ result.moves[i - 1].position.head<2>().cast<double>(), move.position.head<2>().cast<double>(),
+                          move.fan_speed });
+        min_corner = min_corner.cwiseMin(spans.back().to);
+    }
+
+    const double       left = min_corner.x() - 0.5 * config.get_abs_value("outer_wall_line_width");
+    std::vector<float> fan(positions.size(), -1.f);
+    for (const Span &span : spans) {
+        if (std::max(span.from.y(), span.to.y()) > min_corner.y() + 0.01)
+            continue;
+        const auto [from, to] = std::minmax({ span.from.x() - left, span.to.x() - left });
+        for (size_t i = 0; i < positions.size(); ++i)
+            if (positions[i] > from && positions[i] < to)
+                fan[i] = span.fan;
+    }
+    return fan;
+}
+
+// The fan of a stretch of wall depends on that stretch alone, not on the one printed after it.
+TEST_CASE("The overhang fan cools an overhang whichever way its wall is printed", "[Cooling][Regression]")
+{
+    constexpr float normal_fan   = 20.f;
+    constexpr float overhang_fan = 100.f;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "bottom_shell_layers",            0 },
+        { "close_fan_the_first_x_layers",   0 },
+        { "enable_arc_fitting",             "disabled" },
+        { "enable_overhang_bridge_fan",     true },
+        { "enable_overhang_speed",          true },
+        { "fan_max_speed",                  normal_fan },
+        { "fan_min_speed",                  normal_fan },
+        { "full_fan_speed_layer",           0 },
+        { "initial_layer_print_height",     0.2 },
+        { "layer_height",                   0.2 },
+        { "outer_wall_line_width",          0.4 },
+        { "overhang_fan_speed",             int(overhang_fan) },
+        { "overhang_fan_threshold",         "25%" },
+        { "reduce_fan_stop_start_freq",     true },
+        { "seam_position",                  "back" },
+        { "slow_down_for_layer_cooling",    false },
+        { "slowdown_for_curled_perimeters", false },
+        { "sparse_infill_density",          "0%" },
+        { "top_shell_layers",               0 },
+        { "wall_generator",                 "classic" },
+        { "wall_loops",                     1 },
+    });
+
+    // A block 16mm wide whose front face is set back by half the wall's width from x = 5.5 to 9mm, up to z = 1mm. The
+    // front wall of the layer above overhangs there.
+    TriangleMesh block = make_cube(16., 7.8, 1.);
+    block.translate(0.f, 0.2f, 0.f);
+    block.merge(make_cube(5.5, 1., 1.));
+    TriangleMesh right = make_cube(7., 1., 1.);
+    right.translate(9.f, 0.f, 0.f);
+    block.merge(right);
+    TriangleMesh top = make_cube(16., 8., 1.);
+    top.translate(0.f, 0.f, 1.f);
+    block.merge(top);
+
+    // Clear of the cuts in the wall, which lie 1.95mm apart from its end at 0.2mm.
+    std::vector<double> positions;
+    for (int i = 1; i < 32; ++i)
+        positions.push_back(0.5 * i + 0.25);
+    config.set_deserialize_strict({ { "wall_direction", "ccw" } });
+    const std::vector<float> ccw = front_wall_fan(block, config, 1.2, positions);
+    config.set_deserialize_strict({ { "wall_direction", "cw" } });
+    const std::vector<float> cw = front_wall_fan(block, config, 1.2, positions);
+
+    CHECK(ccw == cw);
+    for (size_t i = 0; i < positions.size(); ++i) {
+        // Between the overhang and the ends of the wall, the fan may switch anywhere.
+        const bool overhang  = positions[i] > 5.5 && positions[i] < 9.;
+        const bool supported = positions[i] < 2. || positions[i] > 14.;
+        if (!overhang && !supported)
+            continue;
+        CAPTURE(positions[i]);
+        CHECK_THAT(ccw[i], Catch::Matchers::WithinAbs(overhang ? overhang_fan : normal_fan, 0.5));
+        CHECK_THAT(cw[i], Catch::Matchers::WithinAbs(overhang ? overhang_fan : normal_fan, 0.5));
+    }
 }
 
 // Speeds of the extruding moves, in mm/s, in print order.
@@ -413,4 +575,31 @@ TEST_CASE("Layer cooling slowdown keeps outer walls out of the resonance avoidan
     REQUIRE(with.size() == without.size());
     for (size_t i = 0; i < with.size(); ++i)
         CHECK(with[i].time > 0.99 * std::min(without[i].time, minimum_layer_time));
+}
+
+// Some printers, such as the P3C, have a second auxiliary fan (P10) that has to run with the auxiliary fan (P2).
+// sync_auxiliary_fan_to_second_fan gives it the auxiliary fan's speed.
+TEST_CASE("The second auxiliary fan follows the auxiliary fan when synchronised", "[Cooling]")
+{
+    const bool sync = GENERATE(false, true);
+    CAPTURE(sync);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "auxiliary_fan", 1 },
+        { "additional_cooling_fan_speed", "70" },
+        { "sync_auxiliary_fan_to_second_fan", sync },
+    });
+    std::istringstream gcode(slice({ cube(10) }, config));
+    std::vector<std::string> auxiliary, second;
+    for (std::string line; std::getline(gcode, line);) {
+        if (line.rfind("M106 P2 S", 0) == 0)
+            auxiliary.push_back(line.substr(8, line.find_first_of(" ;", 9) - 8));
+        else if (line.rfind("M106 P10 S", 0) == 0)
+            second.push_back(line.substr(9, line.find_first_of(" ;", 10) - 9));
+    }
+    REQUIRE_FALSE(auxiliary.empty());
+    if (sync)
+        CHECK(second == auxiliary);
+    else
+        CHECK(second.empty());
 }

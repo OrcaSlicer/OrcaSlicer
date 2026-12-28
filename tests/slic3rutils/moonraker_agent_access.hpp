@@ -33,6 +33,13 @@ struct MoonrakerPrinterAgentTestAccess
         agent.dispatch_status(dev_id);
     }
 
+    // The OPCP status report the agent would push for its state.
+    static nlohmann::json opcp_status(const MoonrakerPrinterAgent& agent)
+    {
+        std::lock_guard<std::recursive_mutex> lock(agent.payload_mutex);
+        return MoonrakerOpcp::status(agent.m_printer)["print"];
+    }
+
     // The agent reads the spools `reads` tells of, for the reports to come. Returns false when it tells of none.
     static bool store_spools(MoonrakerPrinterAgent& agent, const nlohmann::json& reads)
     {

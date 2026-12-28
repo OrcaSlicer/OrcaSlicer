@@ -1858,6 +1858,36 @@ TEST_CASE("Resume is refused where the job resumes only at the printer, and noth
     CHECK(p.agent->published_message.is_null());
 }
 
+TEST_CASE("Only job_attr marks a paused job as one to resume at the printer", "[DeviceManager][Printer]")
+{
+    using GUI::Ops::JobCommand;
+    ConnectedPrinter p("");
+    const auto report = [&p](const std::string& fields) {
+        REQUIRE(p.printer.parse_json("lan", R"({"print":{"command":"push_status",)" + fields + "}}") == 0);
+    };
+
+    // A paused print is no reason by itself. Bits 4-7 are 1 for a Bambu printer's ordinary print.
+    const std::string job_attr = GENERATE("", R"(,"job_attr":3)", R"(,"job_attr":17)");
+    INFO(job_attr);
+    report(R"("msg":0,"gcode_state":"PAUSE")" + job_attr);
+    CHECK(refusal_code(&p.printer, JobCommand::Resume) == "");
+    REQUIRE(GUI::Ops::send_job_command(&p.printer, JobCommand::Resume));
+    CHECK(p.agent->published_message.at("print").at("command") == "resume");
+
+    // A laser job is refused, also after a diff that leaves job_attr out.
+    p.agent->published_message = nullptr;
+    report(R"("msg":0,"gcode_state":"PAUSE","job_attr":32)");
+    CHECK(refusal_code(&p.printer, JobCommand::Resume) == "resume_at_printer");
+    report(R"("msg":1,"layer_num":4)");
+    CHECK(refusal_code(&p.printer, JobCommand::Resume) == "resume_at_printer");
+    CHECK_FALSE(GUI::Ops::send_job_command(&p.printer, JobCommand::Resume));
+    CHECK(p.agent->published_message.is_null());
+
+    // The next job's snapshot ends it.
+    report(R"("msg":0,"gcode_state":"PAUSE")" + job_attr);
+    CHECK(refusal_code(&p.printer, JobCommand::Resume) == "");
+}
+
 TEST_CASE("Pause, resume and stop publish the printer's command", "[DeviceManager][Printer]")
 {
     using GUI::Ops::JobCommand;
@@ -1928,6 +1958,10 @@ TEST_CASE("The printer's status is read from the machine, publishes nothing and 
     CHECK(reply.at("temperatures").contains("chamber"));
     CHECK(reply.dump().find("SERIAL-0123") == std::string::npos);
     CHECK(p.agent->published_message.is_null());
+
+    // A time left the printer does not know yet (-1 minute, shown as N/A) is null, not a negative time
+    p.printer.mc_left_time = -60;
+    CHECK(GUI::Mcp::printer_status_reply(GUI::Ops::printer_status(&p.printer)).at("remaining_seconds").is_null());
 
     // A model the tab names without a bundle.
     p.printer.printer_type = "orcasonar";
@@ -4201,8 +4235,7 @@ TEST_CASE("A lane that reaches no reported tool is neither loaded nor synced", "
     StatusRig rig;
     MachineObject& object = *rig.object;
     // A printer with 17 tools reports tool 0 alone; unit 0's lane 1 reaches tool 16 only, which takes
-    // no load from the Slicer, unit 1 names no tool at all, and unit 2, behind a switch, reaches tools
-    // 16 and 0.
+    // no load, unit 1 names no tool at all, and unit 2, behind a switch, reaches tools 16 and 0.
     json topology = opcp_topology({{0, 2, {"T0", "T16"}}, {1, 2, {}}, {2, 2, {"T16", "T0"}}}, 17);
     topology["material_units"][0]["lane_feeds"] = json::array({"T0", "T16"});
     json tools = opcp_tools(1);
@@ -4335,7 +4368,7 @@ TEST_CASE("An empty tool's 65535 does not hold tool 0's spool holder", "[DeviceM
 
 TEST_CASE("An OPCP printer keeps its access code when a get_access_code reply passes by", "[DeviceManager][OPCP]")
 {
-    // OPCP has no system.get_access_code, and the Slicer never asks for it: a reply on the report
+    // OPCP has no system.get_access_code, and the app never asks for it: a reply on the report
     // topic answers another client.
     StatusRig rig;
     REQUIRE(rig.object->parse_json("lan", R"({"system":{"command":"get_access_code","sequence_id":"7","access_code":"other-code"}})") == 0);
