@@ -23,6 +23,7 @@
 #include "GCode/WipeTower.hpp"
 #include "GCode/SeamPlacer.hpp"
 #include "GCode/GCodeProcessor.hpp"
+#include "GCodeReader.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "GCode/ExtrusionProcessor.hpp"
@@ -455,6 +456,7 @@ protected:
         // Write a string into a file.
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
+        void write(const GCodeReader::ParsedBuffer& what);
 
         // Write a string into a file.
         // Add a newline, if the string does not end with a newline already.
@@ -465,6 +467,8 @@ protected:
         void write_format(const char* format, ...);
 
     private:
+        void write_to_file(const char* what);
+
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
         int m_write_errno = 0;

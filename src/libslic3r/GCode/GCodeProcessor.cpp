@@ -4098,6 +4098,11 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     });
 }
 
+void GCodeProcessor::process_buffer(const GCodeReader::ParsedBuffer& buffer)
+{
+    buffer.for_each_line([this](const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
+}
+
 void GCodeProcessor::configure_exclusion_volume_path_check(const PrintConfig &config)
 {
     m_exclusion_volume_path_checker.configure(config);

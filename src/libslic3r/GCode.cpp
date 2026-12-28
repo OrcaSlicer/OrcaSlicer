@@ -5426,6 +5426,17 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                });
 }
 
+// Parses the G-code of the layers in parallel, then writes them and estimates their time in order.
+template<typename OutputStream>
+static auto layers_output(OutputStream &output_stream)
+{
+    using Parsed = GCodeReader::ParsedBuffer;
+    return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
+               [](std::string gcode) { return Parsed(std::move(gcode)); }) &
+           tbb::make_filter<Parsed, void>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream](const Parsed &gcode) { output_stream.write(gcode); });
+}
+
 // Whether the overhang fan can switch on for any filament.
 static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
 {
@@ -5497,9 +5508,7 @@ void GCode::process_layers(
             }
         );
     
-    const auto output = tbb::make_filter<std::string, void>(slic3r_tbb_filtermode::serial_in_order,
-        [&output_stream](std::string s) { output_stream.write(s); }
-    );
+    const auto output = layers_output(output_stream);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
             [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -5593,9 +5602,7 @@ void GCode::process_layers(
         }
     );
     
-    const auto output = tbb::make_filter<std::string, void>(slic3r_tbb_filtermode::serial_in_order,
-        [&output_stream](std::string s) { output_stream.write(s); }
-    );
+    const auto output = layers_output(output_stream);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
         [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -9639,15 +9646,24 @@ void GCode::GCodeOutputStream::close()
 void GCode::GCodeOutputStream::write(const char *what)
 {
     if (what != nullptr) {
-        const char* gcode = what;
-        // writes string to file
-        const size_t len = ::strlen(gcode);
-        errno = 0;
-        if (::fwrite(gcode, 1, len, this->f) != len && m_write_errno == 0)
-            m_write_errno = errno;
+        this->write_to_file(what);
         //FIXME don't allocate a string, maybe process a batch of lines?
-        m_processor.process_buffer(std::string(gcode));
+        m_processor.process_buffer(std::string(what));
     }
+}
+
+void GCode::GCodeOutputStream::write(const GCodeReader::ParsedBuffer &what)
+{
+    this->write_to_file(what.text().c_str());
+    m_processor.process_buffer(what);
+}
+
+void GCode::GCodeOutputStream::write_to_file(const char *what)
+{
+    const size_t len = ::strlen(what);
+    errno = 0;
+    if (::fwrite(what, 1, len, this->f) != len && m_write_errno == 0)
+        m_write_errno = errno;
 }
 
 void GCode::GCodeOutputStream::writeln(const std::string &what)
