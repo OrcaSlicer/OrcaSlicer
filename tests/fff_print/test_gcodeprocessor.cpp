@@ -1309,3 +1309,47 @@ TEST_CASE("Retraction-aware filament tracking stays disabled for Bambu printers"
     REQUIRE(result.print_statistics.model_volumes_per_extruder.count(0) == 1);
     CHECK_THAT(result.print_statistics.model_volumes_per_extruder.at(0), Catch::Matchers::WithinRel(area * 5.0, 1e-4));
 }
+
+TEST_CASE("Remaining time runs down to the end when arcs follow a move that is not a G1 line", "[GCodeProcessor][ArcFitting][Regression]")
+{
+    // The M73 lines are placed by counting moves, and an arc counts once per chord. A move the estimate makes
+    // up for another command has no G1 line, so counting it would shift every arc after it.
+    const auto [flavor, not_g1] = GENERATE(table<GCodeFlavor, std::string>({
+        { gcfMarlinLegacy, "" },
+        { gcfMarlinLegacy, ";VG1 E4 F200\n" },
+        { gcfMarlinLegacy, "G10\nG11\n" },
+        { gcfKlipper, "SAVE_GCODE_STATE NAME=park\nG1 X50 Y50 F3000\nRESTORE_GCODE_STATE NAME=park MOVE=1\n" },
+    }));
+    CAPTURE(not_g1);
+
+    // Half circles with a varying number of straight moves between them, ending with an arc.
+    const std::string arc   = "G2 X20 Y0 I10 J0 E1 F1200\n";
+    std::string       gcode = "G90\nM83\nG1 X10 Y10 Z0.2 F3000\n" + not_g1 + "G91\n";
+    for (int i = 0; i < 60; ++i) {
+        gcode += arc;
+        for (int line = 0; line < i % 7; ++line)
+            gcode += "G1 X-10 E0.5\n";
+    }
+    gcode += arc;
+
+    ScopedTemporaryFile file(".gcode");
+    std::ofstream(file.string(), std::ios::binary) << gcode;
+    FullPrintConfig config;
+    config.gcode_flavor.value = flavor;
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = flavor != gcfKlipper;
+    GCodeProcessor processor;
+    processor.apply_config(config);
+    processor.initialize(file.string());
+    processor.initialize_result_moves();
+    processor.process_buffer(gcode);
+    processor.finalize(true);
+
+    std::ifstream     in(file.string(), std::ios::binary);
+    const std::string out(std::istreambuf_iterator<char>(in), {});
+    const size_t      last = out.rfind("M73 P");
+    REQUIRE(last != std::string::npos);
+    // The last arc ends the print. The percentage is rounded down.
+    CHECK(std::stoi(out.substr(last + 5)) >= 99);
+}
