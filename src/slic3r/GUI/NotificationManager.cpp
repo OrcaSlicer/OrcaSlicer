@@ -4,6 +4,7 @@
 #include "SlicingProgressNotification.hpp"
 #include "GUI.hpp"
 #include "ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "wxExtensions.hpp"
 #include "ObjectDataViewModel.hpp"
 #include "GUI_ObjectList.hpp"
@@ -194,15 +195,17 @@ NotificationManager::PopNotification::PopNotification(const NotificationData &n,
 	, m_evt_handler         (evt_handler)
 	, m_notification_start  (GLCanvas3D::timestamp_now())
 {
-    m_ErrorColor  = ImGuiWrapper::to_ImVec4(decode_color_to_float_array("#E14747")); // ORCA
-    m_WarnColor   = ImGuiWrapper::to_ImVec4(decode_color_to_float_array("#F59B16")); // ORCA
-    m_NormalColor = ImVec4(0, 0.588, 0.533, 1);
+    const UICanvasColors& colors = ui_colors().canvas;
+
+    m_ErrorColor  = colors.alert; // ORCA
+    m_WarnColor   = colors.warn;  // ORCA
+    m_NormalColor = colors.main_fixed;
 
 	m_CurrentColor = m_NormalColor;   //Default
 
-	m_WindowBkgColor = ImVec4(1, 1, 1, 1);
-    m_TextColor      = ImVec4(.2f, .2f, .2f, 1.0f);
-    m_HyperTextColor = ImVec4(0, 0.588, 0.533, 1);
+	m_WindowBkgColor = colors.bg;
+    m_TextColor      = colors.text;
+    m_HyperTextColor = colors.main_fixed;
 }
 
 // We cannot call plater()->get_current_canvas3D() from constructor, so we do it here
@@ -238,6 +241,8 @@ bool NotificationManager::PopNotification::is_valid_delete_callback()
 
 void NotificationManager::PopNotification::use_bbl_theme()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ensure_ui_inited();
 
     ImGuiStyle &OldStyle         = ImGui::GetStyle();
@@ -267,12 +272,12 @@ void NotificationManager::PopNotification::use_bbl_theme()
  //   OldStyle.Colors[ImGuiCol_WindowBg] = m_WindowBkgColor;
  //   OldStyle.Colors[ImGuiCol_Text]     = m_TextColor;
 
-	m_WindowBkgColor = m_is_dark ? ImVec4(45 / 255.f, 45 / 255.f, 49 / 255.f, 1.f) : ImVec4(1, 1, 1, 1);
-	m_TextColor = m_is_dark ? ImVec4(224 / 255.f, 224 / 255.f, 224 / 255.f, 1.f) : ImVec4(.2f, .2f, .2f, 1.0f);
-	m_HyperTextColor = m_is_dark ? ImVec4(0, 0.588, 0.533, 1) : ImVec4(0, 0.588, 0.533, 1);
-	m_HyperTextColorHover = m_is_dark ? ImVec4(38.f / 255.f, 166.f / 255.f, 154.f / 255.f, 1) : ImVec4(0.f, 129.f / 255.f, 114.f / 255.f, 1); //#26A69A / #008172;
+	m_WindowBkgColor      = colors.bg;
+	m_TextColor           = colors.text;
+	m_HyperTextColor      = colors.main_fixed;
+	m_HyperTextColorHover = colors.main_fixed_hover;
 
-	m_is_dark ? push_style_color(ImGuiCol_Border, {62 / 255.f, 62 / 255.f, 69 / 255.f, 1.f}, true, m_current_fade_opacity) : push_style_color(ImGuiCol_Border, m_CurrentColor, true, m_current_fade_opacity);
+	push_style_color(ImGuiCol_Border, m_is_dark ? colors.button_regular.bg : m_CurrentColor, true, m_current_fade_opacity);
     push_style_color(ImGuiCol_WindowBg, m_WindowBkgColor, true, m_current_fade_opacity);
     push_style_color(ImGuiCol_Text, m_TextColor, true, m_current_fade_opacity);
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, m_WindowRadius / 4);
@@ -781,6 +786,8 @@ void NotificationManager::PopNotification::render_text(ImGuiWrapper& imgui, cons
 
 void NotificationManager::PopNotification::render_hypertext(ImGuiWrapper& imgui, const float text_x, const float text_y, const std::string text, bool more)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	//invisible button
 	ImVec2 part_size = ImGui::CalcTextSize(text.c_str());
 	ImGui::SetCursorPosX(text_x -4);
@@ -806,7 +813,7 @@ void NotificationManager::PopNotification::render_hypertext(ImGuiWrapper& imgui,
     if (m_data.level == NotificationLevel::SeriousWarningNotificationLevel) 
 		HyperColor = ImVec4(0.f, 0.f, 0.f, 0.4f); 
 	if (m_data.level == NotificationLevel::ErrorNotificationLevel) 
-		HyperColor = ImVec4(135.f / 255.f, 43 / 255.f, 43 / 255.f, 1); 
+		HyperColor = ImGuiWrapper::with_alpha(colors.black, 0.4f);
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_RectOnly)) 
 	{ 
 		if (m_data.level == NotificationLevel::SeriousWarningNotificationLevel){
@@ -1252,6 +1259,8 @@ void NotificationManager::ExportFinishedNotification::render_close_button(ImGuiW
 
 void NotificationManager::ExportFinishedNotification::render_eject_button(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y, const float win_pos_x, const float win_pos_y)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	auto scale = wxGetApp().plater()->get_current_canvas3D()->get_scale();
 	ImVec2 win_size(win_size_x, win_size_y);
 	ImVec2 win_pos(win_pos_x, win_pos_y);
@@ -1270,7 +1279,7 @@ void NotificationManager::ExportFinishedNotification::render_eject_button(ImGuiW
 	{
 		button_text = ImGui::EjectHoverButton;
 		//tooltip
-		ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BACKGROUND);
+		ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
 		ImGui::PushStyleColor(ImGuiCol_Border, { 0,0,0,0 });
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8 * scale, 1 * scale });
 		ImGui::BeginTooltip();
@@ -1376,10 +1385,12 @@ void NotificationManager::ProgressBarNotification::render_text(ImGuiWrapper& img
 }
 void NotificationManager::ProgressBarNotification::render_bar(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y, const float win_pos_x, const float win_pos_y)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	//ImVec4 orange_color			= ImVec4(.99f, .313f, .0f, 1.0f);
 	//ImVec4 gray_color			= ImVec4(.34f, .34f, .34f, 1.0f);
     ImVec4 orange_color         = m_NormalColor;
-    ImVec4 gray_color           = ImVec4(.7f, .7f, .7f, 1.0f);
+    ImVec4 gray_color           = colors.bg_track;
 	ImVec2 lineEnd				= ImVec2(win_pos_x - m_window_width_offset, win_pos_y + win_size_y / 2 + (m_multiline ? m_line_height / 2 : 0));
 	ImVec2 lineStart			= ImVec2(win_pos_x - win_size_x + m_left_indentation, win_pos_y + win_size_y / 2 + (m_multiline ? m_line_height / 2 : 0));
 	ImVec2 midPoint				= ImVec2(lineStart.x + (lineEnd.x - lineStart.x) * m_percentage, lineStart.y);
@@ -1748,6 +1759,8 @@ void NotificationManager::PrintHostUploadNotification::render_left_sign(ImGuiWra
 }
 void NotificationManager::PrintHostUploadNotification::render_cancel_button(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y, const float win_pos_x, const float win_pos_y)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	ImVec2 win_size(win_size_x, win_size_y);
 	ImVec2 win_pos(win_pos_x, win_pos_y);
 	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.0f, .0f, .0f, .0f));
@@ -1767,7 +1780,7 @@ void NotificationManager::PrintHostUploadNotification::render_cancel_button(ImGu
 		// tooltip
 		long time_now = wxGetLocalTime();
 		if (m_hover_time > 0 && m_hover_time < time_now) {
-			ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BACKGROUND);
+			ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
 			ImGui::BeginTooltip();
 			imgui.text(_u8L("Cancel upload") + " " + GUI::shortkey_ctrl_prefix() + "T");
 			ImGui::EndTooltip();

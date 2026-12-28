@@ -7,6 +7,7 @@
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include <cstdint>
 #include <cstddef>
 #include <memory>
@@ -176,9 +177,11 @@ bool has_cjk(const std::string &text)
 
 void DailyTipsDataRenderer::render_text(const ImVec2& start_pos, const ImVec2& size) const
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
-    ImGui::PushStyleColor(ImGuiCol_Text, m_is_dark ? ImVec4(1.0f, 1.0f, 1.0f, 0.88f * m_fade_opacity) : ImVec4(38 / 255.0f, 46 / 255.0f, 48 / 255.0f, m_fade_opacity));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::with_alpha(colors.text, m_fade_opacity));
     // main text
     // first line is headline (for hint notification it must be divided by \n)
     std::string title_line;
@@ -191,6 +194,8 @@ void DailyTipsDataRenderer::render_text(const ImVec2& start_pos, const ImVec2& s
     }
 
     ImGui::SetCursorPos(start_pos);
+    // ImGui draws text between color markers (the title and marked words of the content) in the ButtonHovered color
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGuiWrapper::with_alpha(colors.main_fixed, m_fade_opacity));
     imgui.text(title_line);
     
     bool is_zh = has_cjk(content_lines);
@@ -213,6 +218,7 @@ void DailyTipsDataRenderer::render_text(const ImVec2& start_pos, const ImVec2& s
         ImGui::SetCursorPosX(start_pos.x);
         imgui.text(wrapped_content_lines);
     }
+    ImGui::PopStyleColor();
 
     // wiki
     if (!m_data.wiki_url.empty()) {
@@ -227,7 +233,7 @@ void DailyTipsDataRenderer::render_text(const ImVec2& start_pos, const ImVec2& s
         ImVec2 link_start_pos = ImGui::GetCursorScreenPos();
         imgui.text(first_part_text);
 
-        ImColor HyperColor = ImColor(0, 150, 136, (int)(255 * m_fade_opacity)).Value; // ORCA match color of hyperlinks
+        ImColor HyperColor = ImGuiWrapper::with_alpha(colors.main_fixed, m_fade_opacity); // ORCA match color of hyperlinks
         ImVec2 wiki_part_rect_min = ImVec2(link_start_pos.x + first_part_size.x, link_start_pos.y);
         ImVec2 wiki_part_rect_max = wiki_part_rect_min + wiki_part_size;
         ImGui::PushStyleColor(ImGuiCol_Text, HyperColor.Value);
@@ -413,6 +419,8 @@ void DailyTipsPanel::set_fade_opacity(float opacity)
 
 void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& size)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     float scale = imgui.get_font_size() / 15.0f;
     ImGuiWindow* parent_window = ImGui::GetCurrentWindow();
@@ -432,7 +440,7 @@ void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& 
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.0f, .0f, .0f, .0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.0f, .0f, .0f, .0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.0f, .0f, .0f, .0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImColor(144, 144, 144, (int)(255 * m_fade_opacity)).Value);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::with_alpha(colors.text, m_fade_opacity));
 
                 button_text = ImGui::CollapseArrowIcon;
                 imgui.button((_L("Collapse") + button_text));
@@ -446,7 +454,7 @@ void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& 
                     lineEnd.y -= 2;
                     ImVec2 lineStart = lineEnd;
                     lineStart.x = ImGui::GetItemRectMin().x;
-                    ImGui::GetWindowDrawList()->AddLine(lineStart, lineEnd, ImColor(144, 144, 144));
+                    ImGui::GetWindowDrawList()->AddLine(lineStart, lineEnd, ImColor(ImGuiWrapper::with_alpha(colors.text, m_fade_opacity)));
 
                     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                         collapse();
@@ -458,7 +466,7 @@ void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& 
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.0f, .0f, .0f, .0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.0f, .0f, .0f, .0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.0f, .0f, .0f, .0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, m_is_dark ? ImColor(230, 230, 230, (int)(255 * m_fade_opacity)).Value : ImColor(38, 46, 48, (int)(255 * m_fade_opacity)).Value);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::with_alpha(colors.text, m_fade_opacity));
 
                 // for bold font text, split text and icon-font button
                 imgui.push_bold_font();
@@ -477,7 +485,7 @@ void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& 
                     lineEnd.y -= 2;
                     ImVec2 lineStart = lineEnd;
                     lineStart.x = ImGui::GetItemRectMin().x - expand_btn_size.x;
-                    ImGui::GetWindowDrawList()->AddLine(lineStart, lineEnd, m_is_dark ? ImColor(230, 230, 230, (int)(255 * m_fade_opacity)) : ImColor(38, 46, 48, (int)(255 * m_fade_opacity)));
+                    ImGui::GetWindowDrawList()->AddLine(lineStart, lineEnd, ImColor(ImGuiWrapper::with_alpha(colors.text, m_fade_opacity)));
 
                     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                         expand();
@@ -499,7 +507,7 @@ void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& 
         float text_pos_x = (pos + size).x - button_margin_x * 2 - button_size.x * 2 - text_item_width;
         float text_pos_y = pos.y + (size.y - ImGui::CalcTextSize("A").y) / 2;
         ImGui::SetCursorScreenPos(ImVec2(text_pos_x, text_pos_y));
-        ImGui::PushStyleColor(ImGuiCol_Text, m_is_dark ? ImColor(230, 230, 230, (int)(255 * m_fade_opacity)).Value : ImColor(38, 46, 48, (int)(255 * m_fade_opacity)).Value);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::with_alpha(colors.text, m_fade_opacity));
         imgui.text(text_str);
         ImGui::PopStyleColor();
         ImGui::PopItemWidth();
@@ -510,13 +518,13 @@ void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& 
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(.0f, .0f, .0f, .0f));
 
         // prev button
-        ImColor button_text_color = m_is_dark ? ImColor(228, 228, 228, (int)(255 * m_fade_opacity)) : ImColor(38, 46, 48, (int)(255 * m_fade_opacity));
+        ImColor button_text_color = ImGuiWrapper::with_alpha(colors.text, m_fade_opacity);
         ImVec2 prev_button_pos = pos + size + ImVec2(-button_margin_x - button_size.x * 2, -size.y + (size.y - button_size.y) / 2);
         ImGui::SetCursorScreenPos(prev_button_pos);
         button_text = ImGui::PrevArrowBtnIcon;
         if (ImGui::IsMouseHoveringRect(prev_button_pos, prev_button_pos + button_size, true))
         {
-            button_text_color = ImColor(0, 150, 136, (int)(255 * m_fade_opacity));
+            button_text_color = ImGuiWrapper::with_alpha(colors.main_fixed, m_fade_opacity);
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 retrieve_data_from_hint_database(HintDataNavigation::Prev);
         }
@@ -525,13 +533,13 @@ void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& 
         ImGui::PopStyleColor();
 
         // next button
-        button_text_color = m_is_dark ? ImColor(228, 228, 228, (int)(255 * m_fade_opacity)) : ImColor(38, 46, 48, (int)(255 * m_fade_opacity));
+        button_text_color = ImGuiWrapper::with_alpha(colors.text, m_fade_opacity);
         ImVec2 next_button_pos = pos + size + ImVec2(-button_size.x, -size.y + (size.y - button_size.y) / 2);
         ImGui::SetCursorScreenPos(next_button_pos);
         button_text = ImGui::NextArrowBtnIcon;
         if (ImGui::IsMouseHoveringRect(next_button_pos, next_button_pos + button_size, true))
         {
-            button_text_color = ImColor(0, 150, 136, (int)(255 * m_fade_opacity));
+            button_text_color = ImGuiWrapper::with_alpha(colors.main_fixed, m_fade_opacity);
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 retrieve_data_from_hint_database(HintDataNavigation::Next);
         }
@@ -546,6 +554,8 @@ void DailyTipsPanel::render_controller_buttons(const ImVec2& pos, const ImVec2& 
 
 void DailyTipsPanel::push_styles()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     float scale = imgui.get_font_size() / 15.0f;
     imgui.push_common_window_style(scale);
@@ -556,10 +566,10 @@ void DailyTipsPanel::push_styles()
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 4.0f * scale);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, m_is_dark ? ImGuiWrapper::COL_WINDOW_BG_DARK : ImGuiWrapper::COL_WINDOW_BG);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.42f, 0.42f, 0.42f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.93f, 0.93f, 0.93f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(0.93f, 0.93f, 0.93f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, colors.bg);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, colors.button_regular.bg_hover);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, colors.main_fixed);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, colors.main_fixed_hover);
 }
 
 void DailyTipsPanel::pop_styles()
@@ -589,6 +599,8 @@ void DailyTipsWindow::close()
 
 void DailyTipsWindow::render()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_show)
         return;
     //if (m_show)
@@ -607,7 +619,7 @@ void DailyTipsWindow::render()
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 3) * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10, 7) * scale);
-    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, m_is_dark ? ImVec4(54 / 255.0f, 54 / 255.0f, 60 / 255.0f, 1.00f) : ImVec4(245 / 255.0f, 245 / 255.0f, 245 / 255.0f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, colors.bg_sec);
     ImGui::GetCurrentContext()->DimBgRatio = 1.0f;
     int windows_flag =
         ImGuiWindowFlags_NoCollapse

@@ -53,14 +53,11 @@
 #include "slic3r/GUI/GLShader.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/ObjectDataViewModel.hpp"
 
 namespace Slic3r { namespace GUI {
 
-static const ColorRGBA DEF_COLOR   = {0.7f, 0.7f, 0.7f, 1.f};
-static const ColorRGBA SELECTED_COLOR = {0.0f, 0.5f, 0.5f, 1.0f};
-static const ColorRGBA ERR_COLOR = {1.0f, 0.3f, 0.3f, 0.5f};
-static const ColorRGBA HOVER_COLOR = {0.7f, 0.7f, 0.7f, 0.5f};
 
 static ModelVolume *get_model_volume(const Selection &selection, Model &model)
 {
@@ -184,19 +181,20 @@ void GLGizmoBrimEars::render_points(const Selection &selection)
         //     continue;
 
         // First decide about the color of the point.
+        // ORCA: colors from the color set
         if (hover) {
-            render_color = HOVER_COLOR;
+            render_color = with_alpha(ui_colors().alternate, 0.5f);
         } else {
             if (size_t(m_hover_id) == i) // ignore hover state unless editing mode is active
-                render_color = {0.f, 1.f, 1.f, 1.f};
+                render_color = ui_colors().main_hover;
             else { // neigher hover nor picking
                 if (point_selected)
-                    render_color = SELECTED_COLOR;
+                    render_color = ui_colors().main;
                 else {
                     if (error)
-                        render_color = ERR_COLOR;
+                        render_color = with_alpha(ui_colors().alert, 0.5f);
                     else
-                        render_color = DEF_COLOR;
+                        render_color = ui_colors().alternate;
                 }
             }
         }
@@ -224,7 +222,11 @@ void GLGizmoBrimEars::render_points(const Selection &selection)
         if (i < m_grabbers.size()) {
             m_grabbers[i].raycasters[0]->set_transform(center_matrix);
         }
-        shader->set_uniform("view_model_matrix", view_matrix * center_matrix);
+        const Transform3d view_model_matrix = view_matrix * center_matrix;
+        shader->set_uniform("view_model_matrix", view_model_matrix);
+        // ORCA: the lighting needs the matrix of the normals too. Without it the shader keeps the one of whatever used it last
+        const Matrix3d view_normal_matrix = view_model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
+        shader->set_uniform("view_normal_matrix", view_normal_matrix);
         m_cylinder.model.render();
 
         if (vol->is_left_handed()) glFrontFace(GL_CCW);
@@ -656,6 +658,8 @@ void GLGizmoBrimEars::apply_radius_change()
 
 void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limit)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     static float last_y = 0.0f;
     static float last_h = 0.0f;
 
@@ -783,7 +787,7 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
 
     if (brim_not_painted || has_invalid_ears) {
         ImGui::Separator();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WARNING);
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.text_warning);
 
         float parent_width = ImGui::GetContentRegionAvail().x;
         float font_size    = ImGui::GetFontSize();
@@ -791,7 +795,7 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
         if (brim_not_painted) {
             m_imgui->text_wrapped(_L("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!"), parent_width);
 
-            ImColor HyperColor = ImGuiWrapper::COL_ORCA;
+            ImColor HyperColor = colors.main_fixed;
             ImGui::PushStyleColor(ImGuiCol_Text, HyperColor.Value);
 
             ImGui::Dummy(ImVec2(font_size * 1.8f, 0.0f)); // Horizontal indent

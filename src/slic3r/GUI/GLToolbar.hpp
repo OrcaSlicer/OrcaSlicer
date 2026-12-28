@@ -317,7 +317,7 @@ struct GroupPopupIcon
 };
 
 // Three dots under a group's button, clear of the icon itself; accent-coloured while its list is open.
-void render_group_dots(float icon_left, float y, float icon_size, bool open, bool dark);
+void render_group_dots(float icon_left, float y, float icon_size, bool open);
 
 // Draws the open group's list below a bar: the group's name, then its icons in a grid, kept on the canvas
 // using its width from the last frame. Updates state.rect. Returns the index of the enabled icon clicked, or -1.

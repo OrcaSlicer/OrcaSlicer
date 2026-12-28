@@ -80,25 +80,20 @@
 namespace Slic3r {
 namespace GUI {
 
-static const ColorRGBA GRABBER_COLOR = ColorRGBA::YELLOW();
-// ORCA: part colors follow the color set
+// ORCA: grabber and part colors follow the color set
+static const ColorRGBA& grabber_color()    { return ui_colors().alternate; }
 static const ColorRGBA& upper_part_color() { return ui_colors().cut_pair[0]; }
 static const ColorRGBA& lower_part_color() { return ui_colors().cut_pair[1]; }
 static const ColorRGBA MODIFIER_COLOR   = ColorRGBA(0.75f, 0.75f, 0.75f, 0.5f);
 
 // connector colors
-static const ColorRGBA PLAG_COLOR           = ColorRGBA::YELLOW();
-static const ColorRGBA DOWEL_COLOR          = ColorRGBA::DARK_YELLOW();
-static const ColorRGBA HOVERED_PLAG_COLOR   = ColorRGBA::CYAN();
-static const ColorRGBA HOVERED_DOWEL_COLOR  = ColorRGBA(0.0f, 0.5f, 0.5f, 1.0f);
-static const ColorRGBA SELECTED_PLAG_COLOR  = ColorRGBA::GRAY();
-static const ColorRGBA SELECTED_DOWEL_COLOR = ColorRGBA::DARK_GRAY();
+// ORCA: plug and dowel colors follow the color set
+static const ColorRGBA& connector_color()          { return ui_colors().alternate; }
+static const ColorRGBA& hovered_connector_color()  { return ui_colors().main_hover; }
+static const ColorRGBA& selected_connector_color() { return ui_colors().main; }
 static const ColorRGBA CONNECTOR_DEF_COLOR  = ColorRGBA(1.0f, 1.0f, 1.0f, 0.5f);
-static const ColorRGBA CONNECTOR_ERR_COLOR  = ColorRGBA(1.0f, 0.3f, 0.3f, 0.5f);
-static const ColorRGBA HOVERED_ERR_COLOR    = ColorRGBA(1.0f, 0.3f, 0.3f, 1.0f);
 
 static const ColorRGBA CUT_PLANE_DEF_COLOR  = ColorRGBA(0.9f, 0.9f, 0.9f, 0.5f);
-static const ColorRGBA CUT_PLANE_ERR_COLOR  = ColorRGBA(1.0f, 0.3f, 0.3f, 0.5f); // ORCA: darker red, also visible with red-green colorblindness
 
 const unsigned int AngleResolution = 64;
 const unsigned int ScaleStepsCount = 72;
@@ -1145,7 +1140,7 @@ void GLGizmoCut3D::render_cut_plane()
 
     shader->set_uniform("projection_matrix", camera.get_projection_matrix());
 
-    ColorRGBA cp_clr = can_perform_cut() && has_valid_groove() ? CUT_PLANE_DEF_COLOR : CUT_PLANE_ERR_COLOR;
+    ColorRGBA cp_clr = can_perform_cut() && has_valid_groove() ? CUT_PLANE_DEF_COLOR : with_alpha(ui_colors().alert, 0.5f);
     if (m_mode == size_t(CutMode::cutTongueAndGroove))
         cp_clr.a(cp_clr.a() - 0.1f);
     m_plane.model.set_color(cp_clr);
@@ -1177,6 +1172,9 @@ void GLGizmoCut3D::render_model(GLModel& model, const ColorRGBA& color, Transfor
         shader->start_using();
 
         shader->set_uniform("view_model_matrix", view_model_matrix);
+        // ORCA: the lighting needs the matrix of the normals too. Without it the shader keeps the one of whatever used it last, and the model gets dark and flat
+        const Matrix3d view_normal_matrix = view_model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
+        shader->set_uniform("view_normal_matrix", view_normal_matrix);
         shader->set_uniform("emission_factor", 0.2f);
         shader->set_uniform("projection_matrix", wxGetApp().plater()->get_camera().get_projection_matrix());
 
@@ -1259,13 +1257,13 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
     const bool no_xy_dragging = m_dragging && m_hover_id == CutPlane;
 
     if (!no_xy_dragging && m_hover_id != CutPlaneZRotation && m_hover_id != CutPlaneXMove && m_hover_id != CutPlaneYMove) {
-        render_grabber_connection(GRABBER_COLOR, view_matrix);
+        render_grabber_connection(grabber_color(), view_matrix);
 
         // render sphere grabber
         size = m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size);
         color = m_hover_id == Y ? ui_colors().axes[Y] : // ORCA match axis colors
                 m_hover_id == X ? ui_colors().axes[X] : // ORCA match axis colors
-                m_hover_id == Z ? GRABBER_COLOR                     :   ColorRGBA::GRAY();
+                m_hover_id == Z ? grabber_color()        :   ColorRGBA::GRAY();
         render_model(m_sphere.model, color, view_matrix * translation_transform(m_grabber_connection_len * Vec3d::UnitZ()) * scale_transform(size));
     }
 
@@ -1329,7 +1327,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
                 const Vec3d cone_scale = Vec3d(0.75 * size, 0.75 * size, 1.8 * size);
 
                 render_rotation_snapping(CutPlaneZRotation, color);
-                render_grabber_connection(GRABBER_COLOR, view_matrix * rotation_transform(0.5 * PI * Vec3d::UnitX()), 1.75);
+                render_grabber_connection(grabber_color(), view_matrix * rotation_transform(0.5 * PI * Vec3d::UnitX()), 1.75);
 
                 Vec3d offset = Vec3d(1.25 * size, grabber_shift, 0.0);
                 render_model(m_cone.model, color, view_matrix * translation_transform(offset) * rotation_transform(0.5 * PI * Vec3d::UnitY()) * scale_transform(cone_scale));
@@ -1347,7 +1345,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
             size = (m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size));
             color = m_hover_id == CutPlaneXMove ? ui_colors().axes[X] : m_plane.model.get_color(); // ORCA match axis colors
 
-            render_grabber_connection(GRABBER_COLOR, view_matrix * rotation_transform(0.5 * PI * Vec3d::UnitY()), 0.75);
+            render_grabber_connection(grabber_color(), view_matrix * rotation_transform(0.5 * PI * Vec3d::UnitY()), 0.75);
 
             Vec3d offset = xy_connection_len * Vec3d::UnitX() - 0.5 * size * Vec3d::Ones();
             render_model(m_cube.model, color, view_matrix * translation_transform(offset) * scale_transform(size));
@@ -1365,7 +1363,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
             size = (m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size));
             color = m_hover_id == CutPlaneYMove ? ui_colors().axes[Y] : m_plane.model.get_color(); // ORCA match axis colors
 
-            render_grabber_connection(GRABBER_COLOR, view_matrix * rotation_transform(-0.5 * PI * Vec3d::UnitX()), 0.75);
+            render_grabber_connection(grabber_color(), view_matrix * rotation_transform(-0.5 * PI * Vec3d::UnitX()), 0.75);
 
             Vec3d offset = xy_connection_len * Vec3d::UnitY() - 0.5 * size * Vec3d::Ones();
             render_model(m_cube.model, color, view_matrix * translation_transform(offset) * scale_transform(size));
@@ -1389,7 +1387,7 @@ void GLGizmoCut3D::render_cut_line()
     m_cut_line.reset();
     m_cut_line.init_from(its_make_line((Vec3f)m_line_beg.cast<float>(), (Vec3f)m_line_end.cast<float>()));
 
-    render_line(m_cut_line, GRABBER_COLOR, wxGetApp().plater()->get_camera().get_view_matrix(), 0.25f);
+    render_line(m_cut_line, grabber_color(), wxGetApp().plater()->get_camera().get_view_matrix(), 0.25f);
 }
 
 bool GLGizmoCut3D::on_init()
@@ -2239,7 +2237,11 @@ void GLGizmoCut3D::PartSelection::render(const Vec3d* normal, GLModel& sphere_mo
             if (!m_parts[id].is_modifier && normal && ((is_looking_forward && m_parts[id].selected) ||
                                                       (!is_looking_forward && !m_parts[id].selected)   ) )
                 continue;
-            shader->set_uniform("view_model_matrix", view_inst_matrix * model_object()->volumes[id]->get_matrix());
+            const Transform3d view_model_matrix = view_inst_matrix * model_object()->volumes[id]->get_matrix();
+            shader->set_uniform("view_model_matrix", view_model_matrix);
+            // ORCA: the lighting needs the matrix of the normals too, see render_model()
+            const Matrix3d view_normal_matrix = view_model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
+            shader->set_uniform("view_normal_matrix", view_normal_matrix);
             if (m_parts[id].is_modifier) {
                 glsafe(::glEnable(GL_BLEND));
                 glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
@@ -2481,7 +2483,7 @@ void GLGizmoCut3D::render_connectors_input_window(CutConnectors &connectors, flo
     // render_connect_mode_radio_button(CutConnectorMode::Manual);
 
     ImGui::AlignTextToFramePadding();
-    m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, m_labels_map["Connectors"]);
+    m_imgui->bold_text(m_labels_map["Connectors"]);
 
     m_imgui->disabled_begin(connectors.empty());
     ImGui::SameLine(m_label_width);
@@ -3001,14 +3003,14 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
         else if (mode == CutMode::cutTongueAndGroove) {
             m_is_slider_editing_done = false;
             ImGui::Separator();
-            m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, m_labels_map["Groove"] + ": ");
+            m_imgui->bold_text(m_labels_map["Groove"] + ": ");
             render_groove_two_float_input(m_labels_map["Depth"], m_groove.depth, m_groove.depth_init, m_groove.depth_tolerance);
             render_groove_two_float_input(m_labels_map["Width"], m_groove.width, m_groove.width_init, m_groove.width_tolerance);
             render_groove_angle_input(m_labels_map["Flap Angle"], m_groove.flaps_angle, m_groove.flaps_angle_init, 30.f, 120.f);
             render_groove_angle_input(m_labels_map["Groove Angle"], m_groove.angle, m_groove.angle_init, 0.f, 15.f);
 
             ImGui::Spacing();
-            m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, m_labels_map["Multiple"] + ": ");
+            m_imgui->bold_text(m_labels_map["Multiple"] + ": ");
             render_groove_int_input(m_labels_map["Count"], m_groove_count, m_groove_count_init , 1, 100);
             render_groove_float_input(m_labels_map["Gap"], m_groove_gap, m_groove_gap_init, m_groove_count == 1);
 
@@ -3440,17 +3442,17 @@ void GLGizmoCut3D::render_connectors()
         assert(std::is_sorted(m_invalid_connectors_idxs.begin(), m_invalid_connectors_idxs.end()));
         const bool conflict_connector = std::binary_search(m_invalid_connectors_idxs.begin(), m_invalid_connectors_idxs.end(), i);
         if (conflict_connector)
-            render_color = CONNECTOR_ERR_COLOR;
+            render_color = with_alpha(ui_colors().alert, 0.5f);
         else // default connector color
-            render_color = connector.attribs.type == CutConnectorType::Dowel ? DOWEL_COLOR          : PLAG_COLOR;
+            render_color = connector_color();
 
         if (!m_connectors_editing)
-            render_color = CONNECTOR_ERR_COLOR;
+            render_color = with_alpha(ui_colors().alert, 0.5f);
         else if (size_t(m_hover_id - m_connectors_group_id) == i)
-            render_color = conflict_connector ? HOVERED_ERR_COLOR :
-                           connector.attribs.type == CutConnectorType::Dowel ? HOVERED_DOWEL_COLOR  : HOVERED_PLAG_COLOR;
+            render_color = conflict_connector ? ui_colors().alert :
+                           hovered_connector_color();
         else if (m_selected[i])
-            render_color = connector.attribs.type == CutConnectorType::Dowel ? SELECTED_DOWEL_COLOR : SELECTED_PLAG_COLOR;
+            render_color = selected_connector_color();
 
         const Camera& camera = wxGetApp().plater()->get_camera();
         if (connector.attribs.type  == CutConnectorType::Dowel &&
@@ -3481,7 +3483,8 @@ void GLGizmoCut3D::render_connectors()
 
 bool GLGizmoCut3D::can_perform_cut() const
 {
-    if (! m_invalid_connectors_idxs.empty() || (!m_keep_upper && !m_keep_lower) || m_connectors_editing)
+    // ORCA: a plane placed out of the object cuts nothing, as the warning says
+    if (! m_invalid_connectors_idxs.empty() || (!m_keep_upper && !m_keep_lower) || m_connectors_editing || !has_valid_contour())
         return false;
 
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove)

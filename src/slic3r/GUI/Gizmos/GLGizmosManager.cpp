@@ -1562,7 +1562,7 @@ void GLGizmosManager::do_render_overlay(bool draw_icons) const
             const float left   = 0.5f * cnv_w + 0.5f * top_x * cnv_w;
             const float size   = m_layout.scaled_icons_size();
             const float border = m_layout.scaled_border();
-            render_group_dots(left, border + size + 0.5f * border, size, m_group_popup.open == group, m_is_dark);
+            render_group_dots(left, border + size + 0.5f * border, size, m_group_popup.open == group);
             if (m_group_popup.open == group)
                 render_group_list(group, left, get_scaled_total_height());
         }

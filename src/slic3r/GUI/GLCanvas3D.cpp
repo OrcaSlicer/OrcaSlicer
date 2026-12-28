@@ -389,8 +389,10 @@ float GLCanvas3D::LayersEditing::s_overlay_window_width;
 static float render_object_top_mark(const std::string& label, float bar_left, float bar_right, float y, float min_label_top, float canvas_height,
                                     const ImVec2& toolbar_end)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImDrawList*  draw_list = ImGui::GetBackgroundDrawList();
-    const ImU32  color     = ImGui::GetColorU32(ImGuiWrapper::COL_ORCA);
+    const ImU32  color     = ImGuiWrapper::to_ImU32(colors.main_fixed);
     const float  arrow     = 0.6f * ImGui::GetFontSize();
     const float  tip       = bar_left - 2.0f;
     draw_list->AddLine({ bar_left, y }, { bar_right, y }, color, 2.0f);
@@ -406,7 +408,7 @@ static float render_object_top_mark(const std::string& label, float bar_left, fl
     const ImVec2 text_pos  = { text_x, label_y - 0.5f * text_size.y };
     draw_list->AddRectFilled({ text_pos.x - padding.x, text_pos.y - padding.y }, { text_pos.x + text_size.x + padding.x, text_pos.y + text_size.y + padding.y },
         color, padding.y);
-    draw_list->AddText(text_pos, IM_COL32_WHITE, label.c_str());
+    draw_list->AddText(text_pos, ImGuiWrapper::to_ImU32(colors.white), label.c_str());
     return label_y + half_box;
 }
 
@@ -436,6 +438,8 @@ static std::string object_top_mark_label(const std::vector<std::pair<std::string
 }
 
 void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& canvas) {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_enabled)
         return;
 
@@ -507,8 +511,8 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 0.00f));
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 0.00f));
-    ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0.81f, 0.81f, 0.81f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, colors.border);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, colors.main_fixed);
     if(ImGui::BBLSliderScalar("##radius_slider", ImGuiDataType_S32, &radius, &v_min, &v_max)){
         radius = std::clamp(radius, 1, 10);
         m_smooth_params.radius = (unsigned int)radius;
@@ -519,7 +523,7 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
     input_align = std::max(input_align, ImGui::GetCursorPosX());
     ImGui::SetCursorPosX(input_align);
     ImGui::PushItemWidth(input_box_width);
-    ImGui::PushStyleColor(ImGuiCol_BorderActive, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_BorderActive, colors.main_fixed);
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.00f, 0.59f, 0.53f, 0.00f));
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.00f, 0.59f, 0.53f, 0.00f));
     ImGui::BBLDragScalar("##radius_input", ImGuiDataType_S32, &radius, 1, &v_min, &v_max);
@@ -1412,6 +1416,8 @@ const int GLCanvas3D::Mouse::Drag::MoveThresholdPx = 5;
 
 void GLCanvas3D::Labels::render(const std::vector<const ModelInstance*>& sorted_instances) const
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_enabled || !is_shown() || m_canvas.get_gizmos_manager().is_running())
         return;
 
@@ -1519,20 +1525,20 @@ void GLCanvas3D::Labels::render(const std::vector<const ModelInstance*>& sorted_
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, owner.selected ? 3.0f : 1.5f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_Border, owner.selected ? ImVec4(0.757f, 0.404f, 0.216f, 1.0f) : ImVec4(0.75f, 0.75f, 0.75f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, owner.selected ? colors.orange : colors.overlay_text);
         imgui.set_next_window_pos(x, y, ImGuiCond_Always, 0.5f, 0.5f);
         imgui.begin(owner.title, ImGuiWindowFlags_NoMouseInputs | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         float win_w = ImGui::GetWindowWidth();
         ImGui::AlignTextToFramePadding();
-        imgui.text(owner.label);
+        imgui.text_colored(colors.overlay_text, owner.label);
 
         if (!owner.print_order.empty()) {
             ImGui::Separator();
             float po_len = imgui.calc_text_size(owner.print_order).x;
             ImGui::SetCursorPosX(0.5f * (win_w - po_len));
             ImGui::AlignTextToFramePadding();
-            imgui.text(owner.print_order);
+            imgui.text_colored(colors.overlay_text, owner.print_order);
         }
 
         // force re-render while the windows gets to its final size (it takes several frames)
@@ -1816,6 +1822,8 @@ bool GLCanvas3D::CenterOfMass::on_left_down(GLCanvas3D& canvas, const Vec2d& mou
 
 void GLCanvas3D::CenterOfMass::render_details(GLCanvas3D& canvas)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_picked)
         return;
     const Pick&                pick    = *m_picked;
@@ -1853,10 +1861,10 @@ void GLCanvas3D::CenterOfMass::render_details(GLCanvas3D& canvas)
         return (boost::format(format) % v.x() % v.y() % v.z()).str() + " " + unit;
     };
     if (ImGui::BeginTable("##center_of_mass_details", 2)) {
-        const auto row = [](const std::string& label, const std::string& value) {
+        const auto row = [&colors](const std::string& label, const std::string& value) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORCA, label);
+            ImGuiWrapper::text_colored(colors.main_fixed, label);
             ImGui::TableSetColumnIndex(1);
             ImGuiWrapper::text(value);
         };
@@ -2345,8 +2353,9 @@ bool GLCanvas3D::init()
 
     BOOST_LOG_TRIVIAL(info) <<__FUNCTION__<< ": finish m_selection";
 
-    // ORCA: the color set of the preferences
+    // ORCA: the color set and preview color scheme of the preferences
     set_ui_color_set(wxGetApp().app_config->get("ui_color_set"));
+    set_preview_color_scheme(wxGetApp().app_config->get("preview_color_scheme"));
 
 #if ENABLE_IMGUI_STYLE_EDITOR
     //BBS load render color for style editor
@@ -9097,6 +9106,7 @@ void GLCanvas3D::_picking_pass()
     _picking_pass_imex_ghosts();
 
 #if ENABLE_RAYCAST_PICKING_DEBUG
+    const UICanvasColors& colors = ui_colors().canvas;
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     imgui.begin(std::string("Hit result"), ImGuiWindowFlags_AlwaysAutoResize);
     std::string object_type = "None";
@@ -9138,12 +9148,12 @@ void GLCanvas3D::_picking_pass()
     char buf[1024];
     if (hit.type != SceneRaycaster::EType::None) {
         if (ImGui::BeginTable("Hit", 2)) {
-            add_strings_row_to_table("Object ID", ImGuiWrapper::COL_ORANGE_LIGHT, std::to_string(hit.raycaster_id), ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            add_strings_row_to_table("Type", ImGuiWrapper::COL_ORANGE_LIGHT, object_type, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            add_strings_row_to_table("Object ID", colors.orange, std::to_string(hit.raycaster_id), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            add_strings_row_to_table("Type", colors.orange, object_type, ImGui::GetStyleColorVec4(ImGuiCol_Text));
             sprintf(buf, "%.3f, %.3f, %.3f", hit.position.x(), hit.position.y(), hit.position.z());
-            add_strings_row_to_table("Position", ImGuiWrapper::COL_ORANGE_LIGHT, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            add_strings_row_to_table("Position", colors.orange, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
             sprintf(buf, "%.3f, %.3f, %.3f", hit.normal.x(), hit.normal.y(), hit.normal.z());
-            add_strings_row_to_table("Normal", ImGuiWrapper::COL_ORANGE_LIGHT, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            add_strings_row_to_table("Normal", colors.orange, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
             ImGui::EndTable();
         }
     }
@@ -9154,13 +9164,13 @@ void GLCanvas3D::_picking_pass()
     imgui.text("Registered for picking:");
     if (ImGui::BeginTable("Raycasters", 2)) {
         sprintf(buf, "%d (%d)", (int)m_scene_raycaster.beds_count(), (int)m_scene_raycaster.active_beds_count());
-        add_strings_row_to_table("Beds", ImGuiWrapper::COL_ORANGE_LIGHT, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        add_strings_row_to_table("Beds", colors.orange, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
         sprintf(buf, "%d (%d)", (int)m_scene_raycaster.volumes_count(), (int)m_scene_raycaster.active_volumes_count());
-        add_strings_row_to_table("Volumes", ImGuiWrapper::COL_ORANGE_LIGHT, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        add_strings_row_to_table("Volumes", colors.orange, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
         sprintf(buf, "%d (%d)", (int)m_scene_raycaster.gizmos_count(), (int)m_scene_raycaster.active_gizmos_count());
-        add_strings_row_to_table("Gizmo elements", ImGuiWrapper::COL_ORANGE_LIGHT, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        add_strings_row_to_table("Gizmo elements", colors.orange, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
         sprintf(buf, "%d (%d)", (int)m_scene_raycaster.fallback_gizmos_count(), (int)m_scene_raycaster.active_fallback_gizmos_count());
-        add_strings_row_to_table("Gizmo2 elements", ImGuiWrapper::COL_ORANGE_LIGHT, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        add_strings_row_to_table("Gizmo2 elements", colors.orange, std::string(buf), ImGui::GetStyleColorVec4(ImGuiCol_Text));
         ImGui::EndTable();
     }
 
@@ -9170,7 +9180,7 @@ void GLCanvas3D::_picking_pass()
         imgui.text("Gizmo raycasters IDs:");
         if (ImGui::BeginTable("GizmoRaycasters", 3)) {
             for (size_t i = 0; i < gizmo_raycasters->size(); ++i) {
-                add_strings_row_to_table(std::to_string(i), ImGuiWrapper::COL_ORANGE_LIGHT,
+                add_strings_row_to_table(std::to_string(i), colors.orange,
                     std::to_string(SceneRaycaster::decode_id(SceneRaycaster::EType::Gizmo, (*gizmo_raycasters)[i]->get_id())), ImGui::GetStyleColorVec4(ImGuiCol_Text),
                     to_string(Geometry::Transformation((*gizmo_raycasters)[i]->get_transform()).get_offset()), ImGui::GetStyleColorVec4(ImGuiCol_Text));
             }
@@ -9184,7 +9194,7 @@ void GLCanvas3D::_picking_pass()
         imgui.text("Gizmo2 raycasters IDs:");
         if (ImGui::BeginTable("Gizmo2Raycasters", 3)) {
             for (size_t i = 0; i < gizmo2_raycasters->size(); ++i) {
-                add_strings_row_to_table(std::to_string(i), ImGuiWrapper::COL_ORANGE_LIGHT,
+                add_strings_row_to_table(std::to_string(i), colors.orange,
                     std::to_string(SceneRaycaster::decode_id(SceneRaycaster::EType::FallbackGizmo, (*gizmo2_raycasters)[i]->get_id())), ImGui::GetStyleColorVec4(ImGuiCol_Text),
                     to_string(Geometry::Transformation((*gizmo2_raycasters)[i]->get_transform()).get_offset()), ImGui::GetStyleColorVec4(ImGuiCol_Text));
             }
@@ -11607,22 +11617,18 @@ void GLCanvas3D::_render_main_toolbar()
 static constexpr float PLATE_TOOLBAR_SCROLLBAR = 14.f;
 
 // Pushes 4 colors and 1 style var.
-static void push_plate_toolbar_scrollbar_style(bool is_dark, float scrollbar_size)
+static void push_plate_toolbar_scrollbar_style(float scrollbar_size)
 {
-    const ImVec4 grab(0.77f, 0.77f, 0.77f, is_dark ? .6f : 1.f);
+    const UICanvasColors& colors = ui_colors().canvas;
+
     // A background with opacity over the window's would make a second color.
     ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.f, 0.f, 0.f, 0.f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, grab);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, grab);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, grab);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, colors.button_regular.bg_hover);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, colors.main_fixed);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, colors.main_fixed_hover);
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, scrollbar_size);
 }
 
-// The border of a hovered plate in the plate toolbars, when it is not the current one.
-static ImVec4 plate_toolbar_hover_color(bool is_dark)
-{
-    return ImVec4(0.67f, 0.67f, 0.67f, is_dark ? .6f : 1.f);
-}
 
 // Not IsWindowHovered(), which is false while a button is held down and would drop the bar.
 static bool plate_toolbar_keeps_scrollbar(bool shown, float scrollbar_size)
@@ -11636,6 +11642,8 @@ static bool plate_toolbar_keeps_scrollbar(bool shown, float scrollbar_size)
 //when rendering, {0, 0} is at the center, {-0.5, 0.5} at the left-up
 void GLCanvas3D::_render_imgui_select_plate_toolbar()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_sel_plate_toolbar.is_enabled()) {
         if (!m_render_preview)
             m_render_preview = true;
@@ -11766,21 +11774,21 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     float window_height      = std::min(window_height_calc, window_height_max);
     float window_width       = button_width + (margin_size + button_margin + ImGui::GetStyle().WindowPadding.x) * 2 + (show_scroll ? scrollbar_size : 0);
 
-    ImVec4 window_bg     = m_is_dark ? ImVec4(.13f, .13f, .15f, .5f) : ImVec4(1.f, 1.f, 1.f, .7f);
-    ImVec4 button_active = ImGuiWrapper::COL_ORCA; // ORCA: Use orca color for selected sliced plate border
-    ImVec4 button_hover  = plate_toolbar_hover_color(m_is_dark);
-    ImVec4 orca_active   = m_is_dark ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA;
-    ImVec4 orca_hover    = m_is_dark ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER;
+    ImVec4 window_bg     = ImGuiWrapper::with_alpha(colors.bg_alt, m_is_dark ? .5f : .7f);
+    ImVec4 button_active = colors.main_fixed; // ORCA: Use orca color for selected sliced plate border
+    ImVec4 button_hover  = ImGuiWrapper::with_alpha(colors.main_fixed, .5f); // border of a hovered plate that is not the current one
+    ImVec4 orca_active   = colors.main;
+    ImVec4 orca_hover    = colors.main_hover;
     ImU32  plate_bg      = m_is_dark ? IM_COL32(255, 255, 255, 10) : IM_COL32(0, 0, 0, 10);
-    ImU32  plate_dim     = m_is_dark ? IM_COL32(30, 30, 30, 100) : IM_COL32(0, 0, 0, 50);
+    ImU32  plate_dim     = ImGuiWrapper::to_ImU32(colors.black, (m_is_dark ? 60 : 50) / 255.f);
     float  button_radius = 1.0f * f_scale;
     //ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.f, 0.f, 0.f, 1.0f));
     //use white text as the background switch to black
-    ImGui::PushStyleColor(ImGuiCol_Text, m_is_dark ? ImVec4(.9f, .9f, .9f, 1) : ImVec4(.3f, .3f, .3f, 1)); // ORCA Plate number text > Add support for dark mode
+    ImGui::PushStyleColor(ImGuiCol_Text, colors.text); // ORCA Plate number text
     ImGui::PushStyleColor(ImGuiCol_WindowBg, window_bg);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, button_active);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, button_hover);
-    push_plate_toolbar_scrollbar_style(m_is_dark, scrollbar_size);
+    push_plate_toolbar_scrollbar_style(scrollbar_size);
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, show_scroll ? (6.f * f_scale) : (button_radius + margin_size + frame_padding + ImGui::GetStyle().WindowPadding.x));
@@ -11811,7 +11819,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         bool is_stats_hovered = ImGui::IsMouseHoveringRect(stats_hover_rect, stats_hover_rect + size);
 
         if (all_plates_stats_item->selected) {
-            auto border_color = is_stats_hovered ? ImGuiWrapper::COL_ORCA_HOVER : ImGuiWrapper::COL_ORCA;
+            auto border_color = is_stats_hovered ? colors.main_fixed_hover : colors.main_fixed;
             ImGui::PushStyleColor(ImGuiCol_Button       , border_color);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, border_color);
             ImGui::PushStyleColor(ImGuiCol_ButtonActive , border_color);
@@ -11828,7 +11836,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
             }
         }
 
-        ImVec4 text_clr = m_is_dark ? ImVec4(.9f, .9f, .9f, 1) : ImVec4(.3f, .3f, .3f, 1);;
+        ImVec4 text_clr = colors.text;
         ImTextureID btn_texture_id;
         if (all_plates_stats_item->slice_state == IMToolbarItem::SliceState::UNSLICED || all_plates_stats_item->slice_state == IMToolbarItem::SliceState::SLICING){
             btn_texture_id = (ImTextureID)(intptr_t)(m_process->running() ? all_plates_stats_item->image_slicing.get_id() : all_plates_stats_item->image_idle.get_id());
@@ -11882,13 +11890,13 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
             }
             text_bottom = std::to_string(sliced_plates_cnt) + " / " + std::to_string(total_plates_cnt);
             ImVec2 bar_fg_end = ImVec2(bar_bg_bgn.x + bar_total_perc_pos + bar_current_perc_pos, bar_bg_end.y);
-            ImGui::GetWindowDrawList()->AddRectFilled(bar_bg_bgn, bar_bg_end, IM_COL32(128, 128, 128, 255), bar_size.y); // BAR BACKGROUND
-            ImGui::GetWindowDrawList()->AddRectFilled(bar_bg_bgn, bar_fg_end, IM_COL32(0, 150, 136, 255),   bar_size.y); // BAR PROGRESS
+            ImGui::GetWindowDrawList()->AddRectFilled(bar_bg_bgn, bar_bg_end, ImGuiWrapper::to_ImU32(colors.bg_track), bar_size.y); // BAR BACKGROUND
+            ImGui::GetWindowDrawList()->AddRectFilled(bar_bg_bgn, bar_fg_end, ImGuiWrapper::to_ImU32(colors.main_fixed), bar_size.y); // BAR PROGRESS
         }
         else if (all_plates_stats_item->slice_state == IMToolbarItem::SliceState::SLICE_FAILED) {
             text_top    = _u8L("Failed");
             text_bottom = std::to_string(sliced_plates_cnt) + " / " + std::to_string(total_plates_cnt);
-            ImGui::GetWindowDrawList()->AddRectFilled(bar_bg_bgn, bar_bg_end, IM_COL32(225, 74, 74, 255),   bar_size.y);
+            ImGui::GetWindowDrawList()->AddRectFilled(bar_bg_bgn, bar_bg_end, ImGuiWrapper::to_ImU32(colors.alert), bar_size.y);
         }
         else if (all_plates_stats_item->slice_state == IMToolbarItem::SliceState::SLICED) {
             text_top    = _u8L("All Plates");
@@ -11939,7 +11947,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         bool is_plate_hovered = ImGui::IsMouseHoveringRect(hover_rect, hover_rect + button_size);
 
         if (item->selected)
-            ImGui::PushStyleColor(ImGuiCol_Border, is_plate_hovered ? ImGuiWrapper::COL_ORCA_HOVER : ImGuiWrapper::COL_ORCA);
+            ImGui::PushStyleColor(ImGuiCol_Border, is_plate_hovered ? colors.main_fixed_hover : colors.main_fixed);
         else
             ImGui::PushStyleColor(ImGuiCol_Border, is_plate_hovered ? button_hover : ImVec4(.0f, .0f, .0f, .0f));
 
@@ -12009,7 +12017,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
             bool is_processing = m_process && m_process->running() ;
             draw_info_btn(_u8L("Slice"),
                 is_processing ? window_bg : (is_plate_hovered ? orca_hover : orca_active),
-                m_is_dark ? ImVec4(.9f, .9f, .9f, 1) : (is_processing ? ImVec4(.3f, .3f, .3f, 1) : ImVec4(1, 1, 1, 1))
+                is_processing ? colors.text : colors.button_confirm.fg
             );
         } else if (item->slice_state == IMToolbarItem::SliceState::SLICING) {
             // ORCA use bottom to top for shade animation that matches with printing / slicing orientation
@@ -12021,20 +12029,20 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
             // ORCA show percentage as text
             draw_info_btn(std::to_string(int(item->percent)) + "%", 
                 window_bg,
-                m_is_dark ? ImVec4(.9f, .9f, .9f, 1) : ImVec4(.3f, .3f, .3f, 1)
+                colors.text
             );
         } else if (!is_empty && (!can_slice || item->slice_state == IMToolbarItem::SliceState::SLICE_FAILED)) {
             // Draw exclamation mark that matches with icon
             ImVec2 center  = ImVec2(start_pos.x + button_width/2, start_pos.y + button_height/2 - ImGui::GetTextLineHeight() * .5f);
             auto draw_list =ImGui::GetWindowDrawList();
-            auto clr = m_is_dark ? IM_COL32(60, 44, 48, 255) : IM_COL32(202, 186, 186, 255);
-            draw_list->AddRectFilled(start_pos, end_pos, IM_COL32(64, 1, 1, 64), button_radius);
-            draw_list->AddCircleFilled(center, 14.f * f_scale,IM_COL32(225, 74, 74, 255));
+            auto clr = ImGuiWrapper::to_ImU32(colors.white);
+            draw_list->AddRectFilled(start_pos, end_pos, ImGuiWrapper::to_ImU32(colors.alert, .25f), button_radius);
+            draw_list->AddCircleFilled(center, 14.f * f_scale, ImGuiWrapper::to_ImU32(colors.alert));
             draw_list->AddRectFilled(center - ImVec2(2.f, 10.f) * f_scale, center + ImVec2(2.f, 4.f) * f_scale, clr, 2.f * f_scale);
             draw_list->AddCircleFilled(center + ImVec2(0, 8.f * f_scale),2.f * f_scale, clr);
             draw_info_btn(_u8L("Review"),
-                ImGui::ColorConvertU32ToFloat4(is_plate_hovered ? IM_COL32(239, 88, 88, 255) : IM_COL32(225, 74, 74, 255)),
-                m_is_dark ? ImVec4(.9f, .9f, .9f, 1) : ImVec4(1, 1, 1, 1)
+                is_plate_hovered ? colors.alert_hover : colors.alert,
+                colors.white
             );
         } else if (item->slice_state == IMToolbarItem::SliceState::SLICED) {
             ImGui::GetWindowDrawList()->AddRectFilled(start_pos, end_pos, plate_bg, button_radius);
@@ -12059,6 +12067,8 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
 
 void GLCanvas3D::_render_plate_switcher()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     Plater*        plater      = wxGetApp().plater();
     PartPlateList& plate_list  = plater->get_partplate_list();
     const int      plate_count = plate_list.get_plate_count();
@@ -12097,16 +12107,16 @@ void GLCanvas3D::_render_plate_switcher()
     // As in the Preview plate toolbar, the scrollbar shows only while the mouse is over the column.
     const bool    scroll    = m_plate_switcher_scrollbar && content_h > max_h;
 
-    const ImVec4 text_color  = m_is_dark ? ImVec4(.9f, .9f, .9f, 1.f) : ImVec4(.3f, .3f, .3f, 1.f);
-    const ImVec4 empty_color = ImVec4(text_color.x, text_color.y, text_color.z, .45f);
-    const ImVec4 hover       = plate_toolbar_hover_color(m_is_dark);
+    const ImVec4 text_color  = colors.text;
+    const ImVec4 empty_color = colors.text_disabled;
+    const ImVec4 hover       = ImGuiWrapper::with_alpha(colors.main_fixed, .5f); // border of a hovered plate that is not the current one
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, spacing));
     // Concentric with the thumbnails; tighter around the scrollbar, as in the Preview plate toolbar.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, scroll ? 6.f * sc : rounding + padding.x);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, m_is_dark ? ImVec4(.13f, .13f, .15f, .5f) : ImVec4(1.f, 1.f, 1.f, .7f));
-    push_plate_toolbar_scrollbar_style(m_is_dark, scrollbar);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGuiWrapper::with_alpha(colors.bg_alt, m_is_dark ? .5f : .7f));
+    push_plate_toolbar_scrollbar_style(scrollbar);
 
     imgui.set_next_window_pos(CANVAS_TOOLBAR_MARGIN * sc, top, ImGuiCond_Always, 0.f, 0.f);
     imgui.set_next_window_size(btn_size.x + 2.f * padding.x + (scroll ? scrollbar : 0.f), std::min(content_h, max_h), ImGuiCond_Always);
@@ -12116,7 +12126,7 @@ void GLCanvas3D::_render_plate_switcher()
     const int curr_plate = plate_list.get_curr_plate_index();
     ImDrawList*  draw_list = ImGui::GetWindowDrawList();
     const ImU32  plate_bg  = m_is_dark ? IM_COL32(255, 255, 255, 10) : IM_COL32(0, 0, 0, 10);
-    const ImU32  plate_dim = m_is_dark ? IM_COL32(30, 30, 30, 100) : IM_COL32(0, 0, 0, 50);
+    const ImU32  plate_dim = ImGuiWrapper::to_ImU32(colors.black, (m_is_dark ? 60 : 50) / 255.f);
     for (int i = 0; i < plate_count; ++i) {
         PartPlate* plate   = plate_list.get_plate(i);
         const bool current = i == curr_plate;
@@ -12134,7 +12144,7 @@ void GLCanvas3D::_render_plate_switcher()
         if (current || hovered) {
             const float border = 2.f * sc;
             draw_list->AddRect(pos - ImVec2(border, border) * .5f, pos + btn_size + ImVec2(border, border) * .5f,
-                               ImGui::GetColorU32(current ? (hovered ? ImGuiWrapper::COL_ORCA_HOVER : ImGuiWrapper::COL_ORCA) : hover),
+                               ImGuiWrapper::to_ImU32(current ? (hovered ? colors.main_fixed_hover : colors.main_fixed) : hover),
                                rounding + border * .5f, 0, border);
         }
         draw_list->AddText(pos + ImVec2(4.f, 2.f) * sc, ImGui::GetColorU32(plate->empty() ? empty_color : text_color), std::to_string(i + 1).c_str());
@@ -12174,6 +12184,8 @@ void GLCanvas3D::_render_assemble_view_toolbar() const
 
 void GLCanvas3D::_render_return_toolbar() const
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_return_toolbar.is_enabled())
         return;
 
@@ -12195,9 +12207,9 @@ void GLCanvas3D::_render_return_toolbar() const
     imgui.set_next_window_size(window_width, window_height, ImGuiCond_Always);
 #endif
 
-    ImVec4 fg_color = m_is_dark ? ImVec4(1.f, 1.f, 1.f, 0.88f) : ImVec4(50 / 255.f, 58 / 255.f, 61 / 255.f, 1.f);
-    ImVec4 bg_color = m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG;
-    ImVec4 bg_color_hover = bg_color +  (m_is_dark ? ImVec4(.03f, .03f, .03f, 0) : ImVec4(-.02f, -.02f, -.02f, 0));
+    ImVec4 fg_color = colors.text;
+    ImVec4 bg_color = colors.toolbar_bg;
+    ImVec4 bg_color_hover = colors.toolbar_bg_hover;
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 18.0f);
     ImGui::PushStyleColor(ImGuiCol_Button,        bg_color); // ORCA Toolbar color
@@ -12250,14 +12262,16 @@ void GLCanvas3D::_render_return_toolbar() const
 }
 
 // Popup style shared by the canvas menu and the preview menu. Pair with pop_canvas_menu_style().
-static void push_canvas_menu_style(float sc, bool is_dark)
+static void push_canvas_menu_style(float sc)
 {
-    ImGui::PushStyleColor(ImGuiCol_PopupBg           , is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG);
-    ImGui::PushStyleColor(ImGuiCol_Separator         , is_dark ? ImVec4(1, 1, 1, .20f) : ImVec4(0, 0, 0, .2f));
-    ImGui::PushStyleColor(ImGuiCol_Text              , is_dark ? ImVec4(1, 1, 1, .88f) : ImVec4(50 / 255.f, 58 / 255.f, 61 / 255.f, 1.f));
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled      , is_dark ? ImVec4(1, 1, 1, .44f) : ImVec4(50 / 255.f, 58 / 255.f, 61 / 255.f, .5f));
+    const UICanvasColors& colors = ui_colors().canvas;
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg           , colors.bg);
+    ImGui::PushStyleColor(ImGuiCol_Separator         , colors.separator);
+    ImGui::PushStyleColor(ImGuiCol_Text              , colors.text);
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled      , colors.text_disabled);
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered     , ImVec4(0, 0, 0, 0.f)); // bg color for menu item
-    ImGui::PushStyleColor(ImGuiCol_BorderActive      , ImGuiWrapper::COL_ORCA);
+    ImGui::PushStyleColor(ImGuiCol_BorderActive      , colors.main_fixed);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f     );
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding  , 8.f * sc);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f * sc);
@@ -12401,7 +12415,7 @@ void GLCanvas3D::_render_canvas_toolbar()
 
     ImGui::PopStyleVar(4); // Window
 
-    push_canvas_menu_style(sc, m_is_dark);
+    push_canvas_menu_style(sc);
 
     // Drawn after the popup's style is popped, so the tooltip does not take the popup's colors.
     std::string hovered_tip;
@@ -12549,6 +12563,8 @@ void GLCanvas3D::_render_canvas_toolbar()
 // ORCA: one layer mode and preview menu buttons on the bottom-right corner of the sliced preview
 void GLCanvas3D::_render_preview_toolbar()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
     float sc = get_scale();
@@ -12607,7 +12623,7 @@ void GLCanvas3D::_render_preview_toolbar()
 
     ImGui::PopStyleVar(4); // Window
 
-    push_canvas_menu_style(sc, m_is_dark);
+    push_canvas_menu_style(sc);
 
     // Drawn after the popup's style is popped, so the tooltip does not take the popup's colors.
     std::string hovered_tip;
@@ -12725,14 +12741,16 @@ void GLCanvas3D::_render_preview_toolbar()
         const float  top    = std::max(0.f, std::min(hovered_tip_pos.y, pos.y - padding.y - height));
         ImGui::SetNextWindowPos(ImVec2(hovered_tip_pos.x - spacing, top), ImGuiCond_Always, ImVec2(1, 0)); // pivot top-right
         // Same as ImGuiWrapper::tooltip() but brought to front, otherwise it can stay behind notifications
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
         ImGui::BeginTooltip();
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         ImGui::PushTextWrapPos(wrap);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 1.f));
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.overlay_text);
         ImGui::TextUnformatted(hovered_tip.c_str());
         ImGui::PopStyleColor(1);
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
+        ImGui::PopStyleColor(1);
     }
 
     imgui.end();
@@ -12740,6 +12758,8 @@ void GLCanvas3D::_render_preview_toolbar()
 
 void GLCanvas3D::_render_section_view_panel(const ImVec2& bottom_left)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_section_view->panel_open)
         return;
 
@@ -12747,7 +12767,7 @@ void GLCanvas3D::_render_section_view_panel(const ImVec2& bottom_left)
     const float   sc    = get_scale();
 
     ImGuiWrapper::push_toolbar_style(sc);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, colors.bg);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f * sc);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f) * sc);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f, 4.f) * sc);
@@ -12892,6 +12912,8 @@ void GLCanvas3D::_render_collapse_toolbar() const
 //BBS reander assemble toolbar
 void GLCanvas3D::_render_paint_toolbar() const
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (m_canvas_type != ECanvasType::CanvasAssembleView)
         return;
 #if ENABLE_RETINA_GL
@@ -12903,8 +12925,8 @@ void GLCanvas3D::_render_paint_toolbar() const
     f_scale *= (float) get_dpi_for_window(wxGetApp().GetTopWindow()) / (float) DPI_DEFAULT; // ORCA scale with the screen
 #endif
 
-    std::vector<std::string> colors = wxGetApp().plater()->get_extruder_colors_from_plater_config();
-    int extruder_num = colors.size();
+    std::vector<std::string> filament_colors = wxGetApp().plater()->get_extruder_colors_from_plater_config();
+    int extruder_num = filament_colors.size();
     std::vector<std::string> filament_text_first_line;
     std::vector<std::string> filament_text_second_line;
     {
@@ -12945,7 +12967,7 @@ void GLCanvas3D::_render_paint_toolbar() const
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(spacing, spacing));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, 0));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG); // ORCA Toolbar color
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, colors.toolbar_bg); // ORCA Toolbar color
 
     // ORCA center it between the return button and the gizmo bar
     const float max_pos_x = get_assemble_view_gizmos_left() - get_assemble_view_toolbar_margin();
@@ -12967,20 +12989,20 @@ void GLCanvas3D::_render_paint_toolbar() const
     bool& right_arrow_held = m_paint_toolbar_arrow_held[1];
     left_arrow_held  = ImGui::IsMouseHoveringRect(left_arrow_button.Min, left_arrow_button.Max) && (show_left_arrow || left_arrow_held);
     right_arrow_held = ImGui::IsMouseHoveringRect(right_arrow_button.Min, right_arrow_button.Max) && (show_right_arrow || right_arrow_held);
-    ImU32 arrow_color = ImGui::GetColorU32(m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG : ImGuiWrapper::COL_TOOLBAR_BG_DARK); // ORCA
+    ImU32 arrow_color = ImGuiWrapper::to_ImU32(colors.text); // ORCA
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     ImGuiContext& context = *GImGui;
     bool disabled = !wxGetApp().plater()->can_fillcolor();
     ColorRGBA rgba;
 
     // Gradient mixed filaments fade over Z, so their swatch is drawn as that fade rather than
-    // the single blended colour in `colors`. Every other slot's ramp is empty.
+    // the single blended colour in `filament_colors`. Every other slot's ramp is empty.
     const auto& gradient_ramps = wxGetApp().plater()->get_filament_gradient_ramps();
 
     for (int i = 0; i < extruder_num; i++) {
         if (i > 0)
             ImGui::SameLine();
-        decode_color(colors[i], rgba);
+        decode_color(filament_colors[i], rgba);
         ImGui::PushStyleColor(ImGuiCol_Button, ImGuiWrapper::to_ImVec4(rgba));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGuiWrapper::to_ImVec4(rgba));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGuiWrapper::to_ImVec4(rgba));
@@ -13007,13 +13029,13 @@ void GLCanvas3D::_render_paint_toolbar() const
 
     const float text_offset_y = 2.f * f_scale;
     for (int i = 0; i < extruder_num; i++) {
-        // A gradient slot's swatch shows its fade instead of the blended colour in `colors`, so the
+        // A gradient slot's swatch shows its fade instead of the blended colour in `filament_colors`, so the
         // labels take their contrast from the colour printed at the middle of the fade they sit on.
         if (i < (int) gradient_ramps.size() && !gradient_ramps[i].empty()) {
             const wxColour& c = gradient_ramps[i][gradient_ramps[i].size() / 2];
             rgba = ColorRGBA(c.Red(), c.Green(), c.Blue(), c.Alpha());
         } else
-            decode_color(colors[i], rgba);
+            decode_color(filament_colors[i], rgba);
         float  gray       = 0.299 * rgba.r_uchar() + 0.587 * rgba.g_uchar() + 0.114 * rgba.b_uchar();
         ImVec4 text_color = gray < 80 ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0, 0, 0, 1.0f);
 
@@ -13060,6 +13082,8 @@ void GLCanvas3D::_render_paint_toolbar() const
 
 float GLCanvas3D::_render_assembly_tooltip_button(ImGuiWrapper* imgui_wrapper) const
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     const float text_height = imgui_wrapper->calc_text_size(_L("Part selection")).y;
     ImVec2      windowPos   = ImGui::GetWindowPos();
     float       x           = windowPos.x;
@@ -13080,7 +13104,7 @@ float GLCanvas3D::_render_assembly_tooltip_button(ImGuiWrapper* imgui_wrapper) c
     float same_line_width = button_size.x * 1.8; // with an space size
     ImGui::SameLine(same_line_width);
     same_line_width = imgui_wrapper->calc_text_size("|"sv).x + same_line_width + imgui_wrapper->calc_text_size("  "sv).x;
-    imgui_wrapper->text_colored(ImGuiWrapper::COL_ACTIVE, "|");
+    imgui_wrapper->text_colored(colors.separator, "|");
     ImGui::SameLine(same_line_width);
 
     return same_line_width; // return the width of the space taken by the tooltip button and the separator

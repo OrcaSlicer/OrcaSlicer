@@ -4324,6 +4324,8 @@ Vec3d PartPlate::get_center_origin()
 
 void PartPlate::generate_plate_name_texture()
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	auto canvas = this->m_partplate_list->m_plater->get_view3D_canvas3D();
 	if (canvas == nullptr)
 		return;
@@ -4339,7 +4341,7 @@ void PartPlate::generate_plate_name_texture()
     auto l = Label::sysFont(size, true);
     wxFont* font = &l;
 
-	wxColour foreground(0xf2, 0x75, 0x4e, 0xff);
+	wxColour foreground(int(colors.plate_text.x * 255.f + .5f), int(colors.plate_text.y * 255.f + .5f), int(colors.plate_text.z * 255.f + .5f), 0xff);
 	if (!m_name_texture.generate_from_text_string(text.ToUTF8().data(), *font, *wxBLACK, foreground)) {
 		BOOST_LOG_TRIVIAL(error) << "PartPlate::generate_plate_name_texture(): generate_from_text_string() failed";
 		return;
@@ -6108,6 +6110,8 @@ Vec2d PartPlateList::compute_shape_position(int index, int cols)
 //generate icon textures
 void PartPlateList::generate_icon_textures()
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	m_icon_textures_dark = m_is_dark;
 	// use higher resolution images if graphic card and opengl version allow
 	GLint max_tex_size = OpenGLManager::get_gl_info().get_max_tex_size(), icon_size = max_tex_size / 8;
@@ -6309,7 +6313,7 @@ void PartPlateList::generate_icon_textures()
 			else
 				file_name = std::to_string(i+1);
 
-			wxColour foreground(0xf2, 0x75, 0x4e, 0xff);
+			wxColour foreground(int(colors.plate_text.x * 255.f + .5f), int(colors.plate_text.y * 255.f + .5f), int(colors.plate_text.z * 255.f + .5f), 0xff);
 			if (!m_idx_textures[i].generate_from_text_string(file_name, *font, *wxBLACK, foreground)) {
 				BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 			}
@@ -8093,15 +8097,17 @@ void PartPlateList::render(const Transform3d& view_matrix, const Transform3d& pr
 
 void PartPlateList::render_hover_tooltip() const
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (m_hover_tooltip.empty())
         return;
 
     const auto scale = m_plater->get_current_canvas3D()->get_scale();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {6 * scale, 3 * scale});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3 * scale);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BACKGROUND);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
     ImGui::PushStyleColor(ImGuiCol_Border, {0, 0, 0, 0});
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Text, colors.overlay_text);
     ImGui::BeginTooltip();
     ImGui::TextUnformatted(m_hover_tooltip.c_str());
     ImGui::EndTooltip();
@@ -9236,6 +9242,18 @@ bool PartPlateList::load_logo_texture()
 		return false;
 	}
 	return true;
+}
+
+void PartPlateList::on_change_color_mode(bool is_dark)
+{
+    if (m_is_dark == is_dark)
+        return;
+    m_is_dark = is_dark;
+    // ORCA: plate numbers and names are drawn in colors.plate_text, which follows the mode. Numbers come back with the icons, names on their next render
+    for (GLTexture& texture : m_idx_textures)
+        texture.reset();
+    for (PartPlate* plate : m_plate_list)
+        plate->invalidate_plate_name_texture();
 }
 
 void PartPlateList::load_icon_textures()

@@ -7,6 +7,7 @@
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/ToolbarLayout.hpp"
 
 #include <boost/container_hash/hash.hpp>
@@ -1868,7 +1869,7 @@ void GLToolbar::render_group_marks(const GLCanvas3D& parent)
         if (item == nullptr || !item->is_visible())
             continue;
         const float left = 0.5f * (1.0f + item->render_left_pos) * cnv_w;
-        render_group_dots(left, top + border + icon + 0.5f * border, icon, m_group_popup.open == slot.group, wxGetApp().dark_mode());
+        render_group_dots(left, top + border + icon + 0.5f * border, icon, m_group_popup.open == slot.group);
         if (m_group_popup.open == slot.group)
             render_group_list(slot.group, left, top + get_height_horizontal(), parent);
     }
@@ -1908,10 +1909,12 @@ void GLToolbar::render_group_list(int group, float left, float top, const GLCanv
     }
 }
 
-void render_group_dots(float icon_left, float y, float icon_size, bool open, bool dark)
+void render_group_dots(float icon_left, float y, float icon_size, bool open)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     const float r      = std::max(1.5f, 0.04f * icon_size);
-    const ImU32 colour = open ? IM_COL32(0, 150, 136, 255) : dark ? IM_COL32(220, 220, 220, 255) : IM_COL32(80, 80, 80, 255);
+    const ImU32 colour = ImGuiWrapper::to_ImU32(open ? colors.main_fixed : colors.icon);
     for (int dot = -1; dot <= 1; ++dot)
         ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(icon_left + 0.5f * icon_size + static_cast<float>(dot) * 3.0f * r, y), r,
                                                         colour);
@@ -1921,6 +1924,8 @@ int render_group_popup(const char* window_id, const std::string& name, const std
                        const GroupPopupSprites& sprites, float icon_size, float style_scale, float rounding, float left, float top,
                        float canvas_width, GroupPopupState& state)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (icons.empty() || sprites.tex_id == 0 || sprites.tex_width <= 1 || sprites.tex_height <= 1)
         return -1;
 
@@ -1936,7 +1941,7 @@ int render_group_popup(const char* window_id, const std::string& name, const std
     // An accent border, as on the open group's dots.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, rounding);
-    ImGui::PushStyleColor(ImGuiCol_Border, ImGuiWrapper::COL_ORCA);
+    ImGui::PushStyleColor(ImGuiCol_Border, colors.main_fixed);
     // A fixed id: the group's name is user text and may repeat or contain "##".
     imgui.begin(std::string(window_id), ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
                                             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);

@@ -7,6 +7,7 @@
 
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 
 #include <imgui/imgui.h>
 
@@ -101,6 +102,7 @@ Rect place_text(ImDrawList* dl, const std::string& text, ImVec2 at, std::vector<
 
 void DesignQuoteOverlay::render(ImGuiWrapper& imgui, const Camera& camera, float scale)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
     (void) scale;
     m_hovered = false;
     if (!quotes) return;
@@ -115,7 +117,7 @@ void DesignQuoteOverlay::render(ImGuiWrapper& imgui, const Camera& camera, float
     Style st;
     st.em       = em;
     st.thin     = std::max(1.f, 1.1f * em);
-    const ImVec4 accent = ImGuiWrapper::COL_ORCA;
+    const ImVec4 accent = colors.main_fixed;
     st.line     = ImGui::ColorConvertFloat4ToU32(accent);
     st.text     = ImGui::GetColorU32(ImGuiCol_Text);
     ImVec4 bg   = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);

@@ -10,6 +10,7 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/PartPlate.hpp"   // the current plate's origin: the first view's offset
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/GLToolbar.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include "libslic3r/Model.hpp"
@@ -1242,6 +1243,7 @@ void DesignCanvas::set_status_text(const wxString& text, const wxColour& colour)
 
 void DesignCanvas::render_hud()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
     if (m_quotes_on) m_quotes.render(*wxGetApp().imgui(), wxGetApp().plater()->get_camera(), m_canvas->get_scale());
     if (m_hud_last.empty() && m_status_hud_last.IsEmpty()) return;
     ImGuiWrapper& imgui  = *wxGetApp().imgui();
@@ -1280,7 +1282,7 @@ void DesignCanvas::render_hud()
              std::max(ds.x * 0.6f - left, 120.f * em), m_status_hud_colour.IsOk() ? &col : nullptr);
     }
     if (!m_hud_last.empty())
-        chip("##design_readout", m_hud_last, ds.x - margin, 1.f, 0.f, &ImGuiWrapper::COL_ORCA);
+        chip("##design_readout", m_hud_last, ds.x - margin, 1.f, 0.f, &colors.main_fixed);
 }
 
 void DesignCanvas::set_highlight_faces(const std::vector<std::pair<int, int>>& faces)

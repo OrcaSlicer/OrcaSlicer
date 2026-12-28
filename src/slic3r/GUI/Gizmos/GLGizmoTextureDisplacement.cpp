@@ -106,15 +106,16 @@ constexpr float ImGuiLogSlider = float(ImGuiSliderFlags_Logarithmic);
 // scrollbar is a wide, square-cornered slab in a tinted track - against the flat panel it reads as a raw
 // widget bolted onto the edge - so it is slimmed to a rounded thumb over an invisible track. The child
 // background goes transparent with it, so the area reads as part of the panel.
-void push_slim_scrollbar_style(float width, bool dark)
+void push_slim_scrollbar_style(float width)
 {
-    const ImVec4 grab = dark ? ImVec4(1.f, 1.f, 1.f, 0.26f) : ImVec4(0.f, 0.f, 0.f, 0.26f);
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, width);
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.5f * width);
     ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.f, 0.f, 0.f, 0.f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, grab);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(grab.x, grab.y, grab.z, 0.45f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(grab.x, grab.y, grab.z, 0.65f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, colors.button_regular.bg_hover);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, colors.main_fixed);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, colors.main_fixed_hover);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.f, 0.f, 0.f, 0.f));
 }
 
@@ -3665,7 +3666,7 @@ void GLGizmoTextureDisplacement::render_adjust_texture_gizmo()
         Geometry::assemble_transform(Vec3d::Zero(), Vec3d::Zero(), Vec3d(panel_half, panel_half, panel_half));
     shader->set_uniform("view_model_matrix", view_model_matrix);
     shader->set_uniform("projection_matrix", camera.get_projection_matrix());
-    ColorRGBA panel_color = m_adjust_drag_handle == AdjustHandle::Pan ? ColorRGBA::YELLOW() : ColorRGBA::ORANGE();
+    ColorRGBA panel_color = m_adjust_drag_handle == AdjustHandle::Pan ? ui_colors().alternate : ui_colors().orange; // ORCA colors from the color set
     panel_color.a(0.45f);
     m_adjust_panel_glmodel.set_color(panel_color);
     m_adjust_panel_glmodel.render();
@@ -3702,7 +3703,7 @@ void GLGizmoTextureDisplacement::render_adjust_texture_gizmo()
             Geometry::assemble_transform(Vec3d::Zero(), Vec3d::Zero(), Vec3d(arrow_length, arrow_length, arrow_length));
         shader->set_uniform("view_model_matrix", vmm);
         shader->set_uniform("projection_matrix", camera.get_projection_matrix());
-        m_adjust_arrow_glmodel.set_color(is_active ? ColorRGBA::YELLOW() : ColorRGBA::ORANGE());
+        m_adjust_arrow_glmodel.set_color(is_active ? ui_colors().alternate : ui_colors().orange); // ORCA colors from the color set
         m_adjust_arrow_glmodel.render();
     };
     render_arrow(u_axis, v_axis, m_adjust_drag_handle == AdjustHandle::AxisU);
@@ -4135,6 +4136,8 @@ void GLGizmoTextureDisplacement::panel_tooltip(const wxString &text, const std::
 
 void GLGizmoTextureDisplacement::panel_tooltip(const std::string &text, const std::vector<TipMedia> &media)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     // Nothing explains a control while the control is being used: dragging a slider, typing a value
     // into one, picking from a combo, dragging a layer card. The pointer sits on the very thing being
     // edited, so without this the tooltip covers the model exactly while the user is watching it change.
@@ -4199,18 +4202,22 @@ void GLGizmoTextureDisplacement::panel_tooltip(const std::string &text, const st
     ImGui::SetNextWindowPos(ImVec2(x, ImGui::GetItemRectMin().y)); // level with the control it explains
     ImGui::SetNextWindowSize(ImVec2(width, 0.f));                  // height still follows the content
 
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
     ImGui::BeginTooltip();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Text, colors.overlay_text);
     ImGui::PushTextWrapPos(0.f); // the window's own edge, which is what the fixed width above sets
     ImGui::TextUnformatted(text.c_str());
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     render_tip_media(media, width - 2.f * style.WindowPadding.x);
     ImGui::EndTooltip();
+    ImGui::PopStyleColor();
 }
 
 void GLGizmoTextureDisplacement::render_tip_media(const std::vector<TipMedia> &media, float width)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     // Collect what is actually there first: the layout divides the width between the illustrations, so
     // one that is missing has to drop out of the count rather than leave a gap.
     std::vector<std::pair<const AnimatedTexture *, const TipMedia *>> shown;
@@ -4242,7 +4249,7 @@ void GLGizmoTextureDisplacement::render_tip_media(const std::vector<TipMedia> &m
     const ImGuiStyle &style   = ImGui::GetStyle();
     const float       spacing = style.ItemSpacing.x;
     const float       cell_w  = (width - spacing * float(shown.size() - 1)) / float(shown.size());
-    const ImU32       frame   = ImGui::GetColorU32(ImGuiCol_Text, 0.25f);
+    const ImU32       frame   = ImGuiWrapper::to_ImU32(colors.border);
 
     // A single illustration would otherwise be drawn at the tooltip's full width, and a square one at
     // full width is a picture as tall as the text beside it is long. Capped and centred in its column.
@@ -4454,6 +4461,8 @@ void GLGizmoTextureDisplacement::ease_wheel_scroll(float &target, float &applied
 
 void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &panel_min, const ImVec2 &panel_max)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ModelVolume              *mv    = texture_volume();
     TextureDisplacementLayer *layer = nullptr;
     if (mv != nullptr)
@@ -4475,7 +4484,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
     const float       scrollbar_w = m_imgui->scaled(0.5f);
     const float       ring_w      = std::max(2.f, std::round(m_imgui->scaled(0.1f))); // the current texture's ring
     const float       frame_h     = ImGui::GetFrameHeight();
-    const ImVec4      orca        = ImGuiWrapper::COL_ORCA;
+    const ImVec4      orca        = colors.main_fixed;
     const ImGuiStyle &style       = ImGui::GetStyle();
 
     // A fixed size rather than a fit-to-content one. The width is the four-column grid, a gutter and the
@@ -4509,7 +4518,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
     // PopupBg, which the panel's toolbar style leaves at ImGui's translucent near-black - a dark window
     // beside a light panel, with whatever it covers showing through. Only Begin reads these, so they are
     // popped at once and the tooltips shown from inside keep their own look.
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.bg);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, style.WindowRounding);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
     // The window itself never scrolls; the grid child below does.
@@ -4566,7 +4575,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
 
     // The grid scrolls as the panel body does: the same slim scrollbar, and the wheel eased by
     // ease_wheel_scroll() instead of ImGui's five-line jumps (hence NoScrollWithMouse).
-    push_slim_scrollbar_style(scrollbar_w, wxGetApp().dark_mode());
+    push_slim_scrollbar_style(scrollbar_w);
     ImGui::BeginChild("##texture_grid", ImVec2(0.f, 0.f), false, ImGuiWindowFlags_NoScrollWithMouse);
     ease_wheel_scroll(m_picker_scroll_target, m_picker_scroll_applied);
 
@@ -4647,7 +4656,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
             if (current || hovered) {
                 const float w = current ? ring_w : std::round(0.5f * ring_w);
                 dl->AddRect(ImVec2(a.x + 0.5f * w, a.y + 0.5f * w), ImVec2(b.x - 0.5f * w, b.y - 0.5f * w),
-                            ImGui::GetColorU32(current ? orca : ImVec4(orca.x, orca.y, orca.z, 0.6f)), 0.f, 0, w);
+                            ImGuiWrapper::to_ImU32(colors.main_fixed, current ? 1.f : 0.6f), 0.f, 0, w);
             }
             if (hovered)
                 panel_tooltip(entry->name);
@@ -4661,10 +4670,10 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
                 const bool remove_clicked = ImGui::InvisibleButton("##remove", ImVec2(2.f * r, 2.f * r));
                 m_imgui->record_named_item("Remove " + entry->name);
                 const bool hot            = ImGui::IsItemHovered();
-                dl->AddCircleFilled(c, r, hot ? IM_COL32(214, 72, 64, 235) : IM_COL32(0, 0, 0, 170));
+                dl->AddCircleFilled(c, r, ImGuiWrapper::to_ImU32(hot ? colors.alert : colors.button_regular.bg));
                 const float k = 0.42f * r;
-                dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), IM_COL32_WHITE, 1.5f);
-                dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), IM_COL32_WHITE, 1.5f);
+                dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), ImGuiWrapper::to_ImU32(colors.text), 1.5f);
+                dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), ImGuiWrapper::to_ImU32(colors.text), 1.5f);
                 if (hot)
                     panel_tooltip(_u8L("Remove from My textures"));
                 if (remove_clicked)
@@ -4722,7 +4731,7 @@ void GLGizmoTextureDisplacement::render_texture_library_popup(const ImVec2 &pane
             collapsed = !collapsed;
         const bool hovered = ImGui::IsItemHovered();
         if (hovered)
-            dl->AddRectFilled(row, row_max, ImGui::GetColorU32(ImGuiCol_Text, 0.05f), style.FrameRounding);
+            dl->AddRectFilled(row, row_max, ImGui::GetColorU32(colors.button_regular.bg_hover), style.FrameRounding);
 
         const float inset = std::round(0.25f * frame_h);
         const float arrow = std::round(ImGui::GetFontSize() * 0.55f);
@@ -7069,7 +7078,7 @@ void GLGizmoTextureDisplacement::render_paint_cursor_hint()
 
     // Shift erases (see handle_snapshot_action_name()), and so does a plain stroke in Erase mode.
     const bool  removing = io.KeyShift || m_erase_mode;
-    const ImU32 color    = removing ? IM_COL32(235, 70, 60, 255) : IM_COL32(90, 210, 110, 255);
+    const ImU32 color    = ImGuiWrapper::to_ImU32(removing ? ui_colors().blocker : ui_colors().enforcer);
     const char *glyph    = removing ? "-" : "+";
 
     ImDrawList  *dl = ImGui::GetForegroundDrawList();
@@ -7082,6 +7091,8 @@ void GLGizmoTextureDisplacement::render_paint_cursor_hint()
 
 void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float bottom_limit)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ModelObject *mo = m_c->selection_info()->model_object();
     if (!mo)
         return;
@@ -7147,7 +7158,6 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     // scrolls as one, and a footer with Bake pinned at the bottom. Rows are laid out against panel_w and
     // against the body child's own fixed width - never against this window's width, which under
     // AlwaysAutoResize is derived from its content and would feed back into it.
-    const bool        dark     = wxGetApp().dark_mode();
     const bool        busy     = m_bake_in_progress || m_prepare_in_progress;
     const ImGuiStyle &style    = ImGui::GetStyle();
     const float       panel_w  = m_imgui->scaled(21.5f);
@@ -7157,11 +7167,10 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
     const float       gap_s    = std::round(m_imgui->scaled(0.4f));
     const float       label_w  = m_imgui->scaled(4.8f); // label column of a label + slider row
     const float       card_pad = std::round(m_imgui->scaled(0.55f));
-    const ImVec4      orca     = ImGuiWrapper::COL_ORCA;
-    const ImVec4      col_link = ImGuiWrapper::COL_ORCA;
+    const ImVec4      orca     = colors.main_fixed;
     const ImVec4      col_frame = ImGui::GetStyleColorVec4(ImGuiCol_Separator);
-    const ImU32       col_card = ImGui::GetColorU32(ImGuiCol_Text, dark ? 0.045f : 0.047f);
-    const ImU32       col_line = ImGui::GetColorU32(ImGuiCol_Text, dark ? 0.08f : 0.09f);
+    const ImU32       col_card = ImGui::GetColorU32(colors.bg_sec);
+    const ImU32       col_line = ImGui::GetColorU32(colors.separator);
     const ImU32       col_sep  = ImGui::GetColorU32(ImGuiCol_Separator);
 
     const auto   scoped_combo   = [&](const char *id, int *v, const char *const items[], int n) {
@@ -7190,7 +7199,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         ImGui::PushID(uid);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, na ? style.Alpha * 0.32f : style.Alpha);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
-        ImGui::PushStyleColor(ImGuiCol_Button, active ? ImVec4(orca.x, orca.y, orca.z, 0.22f) : ImVec4(0.f, 0.f, 0.f, 0.f));
+        ImGui::PushStyleColor(ImGuiCol_Button, active ? colors.checked_bg : colors.transparent);
         if (na) {
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.f, 0.f, 0.f, 0.f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.f, 0.f, 0.f, 0.f));
@@ -7393,10 +7402,10 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             if (m > 0)
                 ImGui::SameLine();
             const bool on = m_panel_mode == m;
-            ImGui::PushStyleColor(ImGuiCol_Button, on ? orca : ImVec4(0.f, 0.f, 0.f, 0.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? orca : ImVec4(orca.x, orca.y, orca.z, 0.25f));
+            ImGui::PushStyleColor(ImGuiCol_Button, on ? colors.main : ImVec4(0.f, 0.f, 0.f, 0.f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? colors.main_hover : colors.checked_bg);
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, orca);
-            ImGui::PushStyleColor(ImGuiCol_Text, on ? ImVec4(1.f, 1.f, 1.f, 1.f) : style.Colors[ImGuiCol_TextDisabled]);
+            ImGui::PushStyleColor(ImGuiCol_Text, on ? colors.white : style.Colors[ImGuiCol_TextDisabled]);
             const bool clicked = ImGui::Button((labels[m] + "##panel_mode").c_str(), ImVec2(seg_w[m], frame_h));
             ImGui::PopStyleColor(4);
             hover_tip(m == 0 ? _u8L("Standard - pick a texture, paint where it goes, press Bake. Everything the "
@@ -7441,7 +7450,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                                                                  style.WindowPadding.y - style.ItemSpacing.y);
     const float body_h     = m_panel_body_h > 0.f ? std::min(m_panel_body_h + 1.f, max_body_h) : max_body_h;
 
-    push_slim_scrollbar_style(m_imgui->scaled(0.5f), dark);
+    push_slim_scrollbar_style(m_imgui->scaled(0.5f));
     // NoScrollWithMouse: ease_wheel_scroll() eases the scroll instead of teleporting five text lines per
     // notch, which on blocks this tall lost the reader's place.
     ImGui::BeginChild("##td_body", ImVec2(panel_w, body_h), false, ImGuiWindowFlags_NoScrollWithMouse);
@@ -7600,7 +7609,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 
         const float x0 = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", _u8L("View").c_str());
+        ImGui::Text("%s", _u8L("View").c_str());
         ImGui::SameLine();
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + m_imgui->scaled(2.6f)));
         if (icon_toggle(701, "texture_displacement_real_preview.svg", cur_mode == 0, icon_md, _L("Normal"),
@@ -7721,7 +7730,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                     list->AddCircleFilled(ImVec2(x + w * (0.3f + 0.4f * col), y + h * 0.5f + float(row - 1) * 4.f * r), r, tint);
         }
     };
-    const auto drag_tint = [dark](int alpha) { return dark ? IM_COL32(255, 255, 255, alpha) : IM_COL32(90, 90, 90, alpha); };
+    const auto drag_tint = [&colors](int alpha) { return ImGuiWrapper::to_ImU32(colors.text, alpha / 255.f); };
 
     const float grip_w = std::round(m_imgui->scaled(0.7f));
     // Six-dot handle that drags a layer onto another one to reorder the stack.
@@ -7819,8 +7828,8 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                 const std::string not_painted = _u8L("not painted");
                 const float right_w = (painted ? 0.f : ImGui::CalcTextSize(not_painted.c_str()).x + gap_s) + 4.f * frame_h + 3.f * gap_s;
                 const float name_w  = std::max(frame_h, ImGui::GetWindowContentRegionMax().x - card_pad - ImGui::GetCursorPosX() - gap_s - right_w);
-                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(orca.x, orca.y, orca.z, 0.2f));
-                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(orca.x, orca.y, orca.z, 0.35f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGuiWrapper::with_alpha(colors.main_fixed, 0.2f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImGuiWrapper::with_alpha(colors.main_fixed, 0.35f));
                 ImGui::AlignTextToFramePadding();
                 const std::string shown = ellipsize(layer_name(layer), name_w - 2.f * style.FramePadding.x);
                 if (ImGui::Selectable((shown + "##name").c_str(), false, 0, ImVec2(name_w, frame_h)))
@@ -8007,7 +8016,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                 {
                     const float x0 = ImGui::GetCursorPosX();
                     ImGui::AlignTextToFramePadding();
-                    ImGui::TextDisabled("%s", _u8L_CONTEXT("Mapping", "Texture Displacement").c_str());
+                    ImGui::Text("%s", _u8L_CONTEXT("Mapping", "Texture Displacement").c_str());
                     ImGui::SameLine();
                     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + label_w));
                     struct MappingIcon
@@ -8188,7 +8197,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                 {
                     const float x0 = ImGui::GetCursorPosX();
                     ImGui::AlignTextToFramePadding();
-                    ImGui::TextDisabled("%s", _u8L("Blend").c_str());
+                    ImGui::Text("%s", _u8L("Blend").c_str());
                     ImGui::SameLine();
                     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + label_w));
                     const std::string blend_add      = _u8L_CONTEXT("Add", "Texture Displacement");
@@ -8267,7 +8276,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                         m_adjust_drag_handle  = AdjustHandle::None;
                     }
                 }
-                const ImU32 c  = ImGui::GetColorU32(col_link);
+                const ImU32 c  = ImGuiWrapper::to_ImU32(colors.main_fixed);
                 const float cx = p.x + 0.5f * arrow, cy = p.y + 0.5f * ts.y, hs = 0.3f * arrow;
                 if (expanded)
                     dl->AddTriangleFilled(ImVec2(cx - hs, cy + 0.5f * hs), ImVec2(cx + hs, cy + 0.5f * hs), ImVec2(cx, cy - 0.5f * hs), c);

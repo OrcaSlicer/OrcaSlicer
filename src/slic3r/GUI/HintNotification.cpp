@@ -1,5 +1,6 @@
 #include "HintNotification.hpp"
 #include "ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "format.hpp"
 #include "I18N.hpp"
 #include "GLCanvas3D.hpp"
@@ -1023,6 +1024,8 @@ void NotificationManager::HintNotification::render_close_button(ImGuiWrapper& im
 
 void NotificationManager::HintNotification::render_preferences_button(ImGuiWrapper& imgui, const float win_pos_x, const float win_pos_y)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	auto scale = wxGetApp().plater()->get_current_canvas3D()->get_scale();
 	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.0f, .0f, .0f, .0f));
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.0f, .0f, .0f, .0f));
@@ -1038,7 +1041,7 @@ void NotificationManager::HintNotification::render_preferences_button(ImGuiWrapp
 		true)) {
 		button_text = m_is_dark ? ImGui::PreferencesHoverDarkButton : ImGui::PreferencesHoverButton;
 		// tooltip
-		ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BACKGROUND);
+		ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
 		ImGui::PushStyleColor(ImGuiCol_Border, { 0,0,0,0 });
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8 * scale, 1 * scale });
 		ImGui::BeginTooltip();
@@ -1063,6 +1066,8 @@ void NotificationManager::HintNotification::render_preferences_button(ImGuiWrapp
 }
 void NotificationManager::HintNotification::render_right_arrow_button(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y, const float win_pos_x, const float win_pos_y)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	// Used for debuging
 	auto scale = wxGetApp().plater()->get_current_canvas3D()->get_scale();
 	ImVec2 win_size(win_size_x, win_size_y);
@@ -1084,7 +1089,7 @@ void NotificationManager::HintNotification::render_right_arrow_button(ImGuiWrapp
 	{
 		button_text = m_is_dark ? ImGui::RightArrowHoverDarkButton : ImGui::RightArrowHoverButton;
 		// tooltip
-		ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BACKGROUND);
+		ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
 		ImGui::PushStyleColor(ImGuiCol_Border, { 0,0,0,0 });
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8 * scale, 1 * scale });
 		ImGui::BeginTooltip();
@@ -1115,6 +1120,8 @@ void NotificationManager::HintNotification::render_logo(ImGuiWrapper& imgui, con
 }
 void NotificationManager::HintNotification::render_documentation_button(ImGuiWrapper& imgui, const float win_size_x, const float win_size_y, const float win_pos_x, const float win_pos_y)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	auto scale = wxGetApp().plater()->get_current_canvas3D()->get_scale();
 	ImVec2 win_size(win_size_x, win_size_y);
 	ImVec2 win_pos(win_pos_x, win_pos_y);
@@ -1137,7 +1144,7 @@ void NotificationManager::HintNotification::render_documentation_button(ImGuiWra
 	{
 		button_text = m_is_dark ? ImGui::DocumentationHoverDarkButton : ImGui::DocumentationHoverButton;
 		// tooltip
-		ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BACKGROUND);
+		ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
 		ImGui::PushStyleColor(ImGuiCol_Border, { 0,0,0,0 });
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8 * scale, 1 * scale });
 		ImGui::BeginTooltip();

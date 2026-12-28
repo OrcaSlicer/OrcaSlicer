@@ -3,6 +3,7 @@
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
@@ -944,12 +945,14 @@ static void draw_place_to_add_text()
 #ifdef SHOW_OFFSET_DURING_DRAGGING
 static void draw_mouse_offset(const std::optional<Vec2d> &offset)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!offset.has_value()) return;
     // debug draw
     auto   draw_list = ImGui::GetOverlayDrawList();
     ImVec2 p1        = ImGui::GetMousePos();
     ImVec2 p2(p1.x + offset->x(), p1.y + offset->y());
-    ImU32  color     = ImGui::GetColorU32(ImGuiWrapper::COL_ORANGE_LIGHT);
+    ImU32  color     = ImGuiWrapper::to_ImU32(colors.orange);
     float  thickness = 3.f;
     draw_list->AddLine(p1, p2, color, thickness);
 }
@@ -957,6 +960,8 @@ static void draw_mouse_offset(const std::optional<Vec2d> &offset)
 
 void GLGizmoEmboss::on_render_input_window(float x, float y, float bottom_limit)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     assert(m_volume != nullptr);
     // Do not render window for not selected text volume
     if (m_volume == nullptr ||
@@ -1004,11 +1009,7 @@ void GLGizmoEmboss::on_render_input_window(float x, float y, float bottom_limit)
         ImVec2 center(
             mouse_pos.x + m_surface_drag->mouse_offset.x(),
             mouse_pos.y + m_surface_drag->mouse_offset.y());
-        ImU32 color = ImGui::GetColorU32(
-            m_surface_drag->exist_hit ? 
-                ImVec4(1.f, 1.f, 1.f, .75f) : // transparent white
-                ImVec4(1.f, .3f, .3f, .75f)
-        ); // Warning color
+        ImU32 color = ImGuiWrapper::to_ImU32(m_surface_drag->exist_hit ? colors.white : colors.alert, .75f);
         const float radius = 16.f;
         ImGuiWrapper::draw_cross_hair(center, radius, color);
     }
@@ -1520,6 +1521,8 @@ void GLGizmoEmboss::close()
 
 void GLGizmoEmboss::draw_window(float x, float y)
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
 #ifdef ALLOW_DEBUG_MODE
     if (ImGui::Button("re-process")) process();
 #endif //  ALLOW_DEBUG_MODE
@@ -1604,7 +1607,7 @@ void GLGizmoEmboss::draw_window(float x, float y)
        
 #ifdef SHOW_WX_FONT_DESCRIPTOR
     if (is_selected_style)
-        m_imgui->text_colored(ImGuiWrapper::COL_GREY_DARK, m_style_manager.get_style().path);
+        m_imgui->text_colored(colors.text_dimmed, m_style_manager.get_style().path);
 #endif // SHOW_WX_FONT_DESCRIPTOR
 
 #ifdef SHOW_CONTAIN_3MF_FIX
@@ -1612,7 +1615,7 @@ void GLGizmoEmboss::draw_window(float x, float y)
         m_volume->text_configuration.has_value() &&
         m_volume->text_configuration->fix_3mf_tr.has_value()) {
         ImGui::SameLine();
-        m_imgui->text_colored(ImGuiWrapper::COL_GREY_DARK, ".3mf");
+        m_imgui->text_colored(colors.text_dimmed, ".3mf");
         if (ImGui::IsItemHovered()) {
             Transform3d &fix = *m_volume->text_configuration->fix_3mf_tr;
             std::stringstream ss;
@@ -1816,53 +1819,17 @@ bool GLGizmoEmboss::select_facename(const wxString &facename)
     return true;
 }
 
-void GLGizmoEmboss::push_button_style(bool pressed)
-{
-    if (m_is_dark_mode) {
-        if (pressed) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(43 / 255.f, 64 / 255.f, 54 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(43 / 255.f, 64 / 255.f, 54 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(43 / 255.f, 64 / 255.f, 54 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.f, 174 / 255.f, 66 / 255.f, 1.f));
-        }
-        else {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(45.f / 255.f, 45.f / 255.f, 49.f / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(84 / 255.f, 84 / 255.f, 90 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(84 / 255.f, 84 / 255.f, 90 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(45.f / 255.f, 45.f / 255.f, 49.f / 255.f, 1.f));
-        }
-    }
-    else {
-        if (pressed) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(219 / 255.f, 253 / 255.f, 231 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(219 / 255.f, 253 / 255.f, 231 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(219 / 255.f, 253 / 255.f, 231 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.f, 174 / 255.f, 66 / 255.f, 1.f));
-        }
-        else {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.f, 1.f, 1.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(238 / 255.f, 238 / 255.f, 238 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(238 / 255.f, 238 / 255.f, 238 / 255.f, 1.f));
-            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.f, 1.f, 1.f, 1.f));
-        }
-    
-    }
-}
-
-void GLGizmoEmboss::pop_button_style()
-{
-    ImGui::PopStyleColor(4);
-}
-
 void GLGizmoEmboss::draw_font_list_line()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGui::AlignTextToFramePadding();
 
     bool exist_stored_style   = m_style_manager.exist_stored_style();
     bool exist_change_in_font = m_style_manager.is_font_changed();
     const std::string& font_text = m_gui_cfg->translations.font;
     if (exist_change_in_font || !exist_stored_style)
-        ImGuiWrapper::text_colored(ImGuiWrapper::COL_MODIFIED, font_text); // ORCA match color
+        ImGuiWrapper::text_colored(colors.text_modified, font_text); // ORCA match color
     else
         ImGuiWrapper::text(font_text);
 
@@ -2141,6 +2108,8 @@ void GLGizmoEmboss::draw_model_type()
 }
 
 void GLGizmoEmboss::draw_style_rename_popup() {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     std::string& new_name = m_style_manager.get_style().name;
     const std::string &old_name = m_style_manager.get_stored_style()->name;
     std::string text_in_popup = GUI::format(_L("Rename style (%1%) for embossing text"), old_name) + ": ";
@@ -2151,9 +2120,9 @@ void GLGizmoEmboss::draw_style_rename_popup() {
 
     bool allow_change = false;
     if (new_name.empty()) {
-        ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_DARK, _u8L("Name can't be empty."));
+        ImGuiWrapper::text_colored(colors.text_warning, _u8L("Name can't be empty."));
     }else if (!is_unique) { 
-        ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_DARK, _u8L("Name has to be unique."));
+        ImGuiWrapper::text_colored(colors.text_warning, _u8L("Name has to be unique."));
     } else {
         ImGui::NewLine();
         allow_change = true;
@@ -2225,6 +2194,8 @@ void GLGizmoEmboss::draw_style_save_button(bool is_modified)
 }
 
 void GLGizmoEmboss::draw_style_save_as_popup() {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGui::Text("%s", (_u8L("New name of style") +": ").c_str());
 
     // use name inside of volume configuration as temporary new name
@@ -2232,9 +2203,9 @@ void GLGizmoEmboss::draw_style_save_as_popup() {
     bool is_unique = m_style_manager.is_unique_style_name(new_name);        
     bool allow_change = false;
     if (new_name.empty()) {
-        ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_DARK, _u8L("Name can't be empty."));
+        ImGuiWrapper::text_colored(colors.text_warning, _u8L("Name can't be empty."));
     }else if (!is_unique) { 
-        ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_DARK, _u8L("Name has to be unique."));
+        ImGuiWrapper::text_colored(colors.text_warning, _u8L("Name has to be unique."));
     } else {
         ImGui::NewLine();
         allow_change = true;
@@ -2356,6 +2327,8 @@ void GLGizmoEmboss::draw_delete_style_button() {
 }
 
 void GLGizmoEmboss::draw_style_list() {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     if (!m_style_manager.is_active_font()) return;
 
     const StyleManager::Style *stored_style = nullptr;
@@ -2381,7 +2354,7 @@ void GLGizmoEmboss::draw_style_list() {
     if (m_style_manager.exist_stored_style())
         ImGui::Text("%s", title.c_str());
     else
-        ImGui::TextColored(ImGuiWrapper::COL_ORCA, "%s", title.c_str());
+        ImGui::TextColored(colors.main_fixed, "%s", title.c_str());
         
     ImGui::SameLine(m_gui_cfg->input_offset);
 
@@ -2621,10 +2594,12 @@ bool GLGizmoEmboss::revertible(const std::string &name,
                                float              undo_offset,
                                Draw               draw) const
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     ImGui::AlignTextToFramePadding();
     bool changed_from_default = exist_change(value, default_value);
     if (changed_from_default || default_value == nullptr)
-        ImGuiWrapper::text_colored(ImGuiWrapper::COL_MODIFIED, name); // ORCA Match color
+        ImGuiWrapper::text_colored(colors.text_modified, name); // ORCA Match color
     else
         ImGuiWrapper::text(name);
 
@@ -2877,6 +2852,8 @@ bool GLGizmoEmboss::rev_slider(const std::string &name,
 
 void GLGizmoEmboss::draw_advanced()
 {
+    const UICanvasColors& colors = ui_colors().canvas;
+
     const auto &ff = m_style_manager.get_font_file_with_cache();
     if (!ff.has_value()) { 
         ImGui::Text("%s", _u8L("Advanced options cannot be changed for the selected font.\n"
@@ -2899,7 +2876,7 @@ void GLGizmoEmboss::draw_advanced()
         unsigned int collection = current_prop.collection_number.value_or(0);
         ff_property += ", collect=" + std::to_string(collection+1) + "/" + std::to_string(font_file->infos.size());
     }
-    m_imgui->text_colored(ImGuiWrapper::COL_GREY_DARK, ff_property);
+    m_imgui->text_colored(colors.text_dimmed, ff_property);
 #endif // SHOW_FONT_FILE_PROPERTY
 
     ImGui::Spacing();
@@ -3174,7 +3151,7 @@ void GLGizmoEmboss::draw_advanced()
         if (std::abs(radius) <= fit_min) {
             char value[32];
             snprintf(value, sizeof(value), use_inch ? "%.2f in" : "%.1f mm", work_min(radius > 0.f) * shown_per_mm);
-            ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_DARK,
+            ImGuiWrapper::text_colored(colors.text_warning,
                                        // TRN - %1% is a length with its unit, as "12.4 mm" or "0.49 in"
                                        GUI::format(_u8L("The text does not fit on this circle. The smallest radius is %1%."), value));
         }

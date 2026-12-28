@@ -8,6 +8,7 @@
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include <cstdint>
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include <sstream>
 #include <ios>
@@ -204,6 +205,8 @@ bool  NotificationManager::SlicingProgressNotification::update_state(bool paused
 
 void NotificationManager::SlicingProgressNotification::render(GLCanvas3D& canvas, float initial_y, bool move_from_overlay, float overlay_width, float right_margin)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	if (m_state == EState::Unknown || m_state == PopNotification::EState::Hovered)
 		init();
 
@@ -306,7 +309,7 @@ void NotificationManager::SlicingProgressNotification::render(GLCanvas3D& canvas
 			// Separator Line
 			ImVec2 separator_min = ImVec2(ImGui::GetCursorScreenPos().x + progress_child_window_padding.x, ImGui::GetCursorScreenPos().y);
 			ImVec2 separator_max = ImVec2(ImGui::GetCursorScreenPos().x + progress_child_window_padding.x + progress_panel_width, ImGui::GetCursorScreenPos().y);
-			ImGui::GetCurrentWindow()->DrawList->AddLine(separator_min, separator_max, ImColor(238, 238, 238, (int)(255 * m_current_fade_opacity)));
+			ImGui::GetCurrentWindow()->DrawList->AddLine(separator_min, separator_max, ImColor(ImGuiWrapper::with_alpha(colors.separator, m_current_fade_opacity)));
 
 			child_name = "##DailyTipsPanel" + std::to_string(parent_window->ID);
 			ImVec2 dailytips_pos = ImGui::GetCursorScreenPos() + dailytips_child_window_padding;
@@ -379,13 +382,15 @@ void Slic3r::GUI::NotificationManager::SlicingProgressNotification::render_progr
 
 void Slic3r::GUI::NotificationManager::SlicingProgressNotification::render_bar(const ImVec2& pos, const ImVec2& size)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	if (m_sp_state != SlicingProgressState::SP_PROGRESS)
 		return;
 
 	ImGuiWrapper& imgui = *wxGetApp().imgui();
 
-	ImColor progress_color = ImColor(0, 150, 136, (int)(255 * m_current_fade_opacity));
-	ImColor bg_color = ImColor(217, 217, 217, (int)(255 * m_current_fade_opacity));
+	ImColor progress_color = ImGuiWrapper::with_alpha(colors.main_fixed, m_current_fade_opacity);
+	ImColor bg_color       = ImGuiWrapper::with_alpha(colors.bg_track, m_current_fade_opacity);
 
 	ImVec2 lineStart = pos;
 	ImVec2 lineEnd = lineStart + size;
@@ -410,6 +415,8 @@ void NotificationManager::SlicingProgressNotification::render_dailytips_panel(co
 
 void NotificationManager::SlicingProgressNotification::render_show_dailytips(const ImVec2& pos)
 {
+	const UICanvasColors& colors = ui_colors().canvas;
+
 	if (m_sp_state != SlicingProgressState::SP_COMPLETED && m_sp_state != SlicingProgressState::SP_CANCELLED)
 		return;
 
@@ -418,7 +425,7 @@ void NotificationManager::SlicingProgressNotification::render_show_dailytips(con
 	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.0f, .0f, .0f, .0f));
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.0f, .0f, .0f, .0f));
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.0f, .0f, .0f, .0f));
-	ImGui::PushStyleColor(ImGuiCol_Text, ImColor(31, 142, 234).Value);
+	ImGui::PushStyleColor(ImGuiCol_Text, colors.main_fixed);
 
 	ImGui::SetCursorScreenPos(pos);
 	std::wstring button_text;
@@ -433,7 +440,7 @@ void NotificationManager::SlicingProgressNotification::render_show_dailytips(con
 		lineEnd.y -= 2;
 		ImVec2 lineStart = lineEnd;
 		lineStart.x = ImGui::GetItemRectMin().x;
-		ImGui::GetWindowDrawList()->AddLine(lineStart, lineEnd, ImColor(31, 142, 234));
+		ImGui::GetWindowDrawList()->AddLine(lineStart, lineEnd, ImColor(colors.main_fixed));
 
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 			on_show_dailytips();

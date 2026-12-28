@@ -1,5 +1,6 @@
 #include "GLGizmoUtils.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "GLGizmosManager.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -48,6 +49,8 @@ namespace Slic3r::GUI::GLGizmoUtils {
     void render_tooltip_button(
         ImGuiWrapper* imgui_wrapper, const GLCanvas3D& canvas, const std::vector<std::pair<wxString, wxString>>& shortcuts, float x, float y)
     {
+        const UICanvasColors& colors = ui_colors().canvas;
+
         float caption_y = ImGui::GetContentRegionMax().y + ImGui::GetFrameHeight() + y;
         float caption_x_max = 0.f;
         for (const auto& item : shortcuts) {
@@ -66,13 +69,15 @@ namespace Slic3r::GUI::GLGizmoUtils {
 
         toolbar_circular_button(normal_id, "##tooltip_btn", scale);
         if (ImGui::IsItemHovered()) {
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, colors.overlay_bg_opaque);
             ImGui::BeginTooltip2(ImVec2(x, caption_y));
             for (const auto& item : shortcuts) {
-                imgui_wrapper->text_colored(ImGuiWrapper::COL_ACTIVE, item.first + ": ");
+                imgui_wrapper->text_colored(colors.overlay_text_dimmed, item.first + ": ");
                 ImGui::SameLine(caption_x_max);
-                imgui_wrapper->text_colored(ImGuiWrapper::COL_WINDOW_BG, item.second);
+                imgui_wrapper->text_colored(colors.overlay_text, item.second);
             }
             ImGui::EndTooltip();
+            ImGui::PopStyleColor(1);
         }
     }
 
@@ -112,6 +117,8 @@ namespace Slic3r::GUI::GLGizmoUtils {
 
     bool toolbar_circular_button(ImTextureID textureID, const char* id, float scale)
     {
+        const UICanvasColors& colors = ui_colors().canvas;
+
         ImVec2 btn_sz  = ImVec2(21 * scale, 21 * scale);
         ImVec2 icon_sz = ImVec2(15 * scale, 15 * scale);
         float  btn_pad = (btn_sz.x - icon_sz.x) * .5f;
@@ -119,13 +126,10 @@ namespace Slic3r::GUI::GLGizmoUtils {
         ImVec2      p       = ImGui::GetCursorScreenPos();
         bool        clicked = ImGui::InvisibleButton(id, btn_sz);
         ImDrawList* dl      = ImGui::GetWindowDrawList();
-        bool        is_dark = ImGuiWrapper::is_dark_mode();
-        ImVec4      col     = is_dark ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA;
-        ImVec4      col_hvr = is_dark ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER;
         dl->AddCircleFilled(
             ImVec2(p.x + btn_sz.x * .5f, p.y + btn_sz.y * .5f),
             btn_sz.x * .5f,
-            ImGui::ColorConvertFloat4ToU32((ImGui::IsItemActive()||ImGui::IsItemHovered()) ? col_hvr : col)
+            ImGuiWrapper::to_ImU32((ImGui::IsItemActive()||ImGui::IsItemHovered()) ? colors.main_hover : colors.main)
         );
         dl->AddImage(textureID, ImVec2(p.x + btn_pad, p.y + btn_pad), ImVec2(p.x + btn_sz.x - btn_pad, p.y + btn_sz.y - btn_pad));
 
@@ -160,15 +164,13 @@ namespace Slic3r::GUI::GLGizmoUtils {
 
     void push_orca_button_style()
     {
-        bool   is_dark = ImGuiWrapper::is_dark_mode();
-        ImVec4 col     = is_dark ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA;
-        ImVec4 col_hvr = is_dark ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER;
+        const UICanvasColors& colors = ui_colors().canvas;
 
-        ImGui::PushStyleColor(ImGuiCol_Button       , col);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col_hvr);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive , col);
+        ImGui::PushStyleColor(ImGuiCol_Button       , colors.button_confirm.bg);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colors.button_confirm.bg_hover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive , colors.button_confirm.bg);
 
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WINDOW_BG);
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.button_confirm.fg);
 
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     }

@@ -1,5 +1,6 @@
 #include "ImGuiWrapper.hpp"
 #include "slic3r/GUI/SyntheticInput.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -187,36 +188,8 @@ static const std::map<const wchar_t, std::string> font_icons_extra_large = {
     //{ImGui::ClippyMarker            , "notification_clippy"             },
 };
 
-const ImVec4 ImGuiWrapper::COL_GREY_DARK         = { 0.333f, 0.333f, 0.333f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_GREY_LIGHT        = { 0.4f, 0.4f, 0.4f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_ORANGE_DARK       = { 0.757f, 0.404f, 0.216f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_ORANGE_LIGHT      = to_ImVec4(ColorRGBA::ORANGE());
-const ImVec4 ImGuiWrapper::COL_WINDOW_BACKGROUND = { 0.1f, 0.1f, 0.1f, 0.8f };
-const ImVec4 ImGuiWrapper::COL_BUTTON_BACKGROUND = COL_ORANGE_DARK;
-const ImVec4 ImGuiWrapper::COL_BUTTON_HOVERED    = COL_ORANGE_LIGHT;
-const ImVec4 ImGuiWrapper::COL_BUTTON_ACTIVE     = COL_BUTTON_HOVERED;
 
 //BBS
-const ImVec4 ImGuiWrapper::COL_RED               = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
-const ImVec4 ImGuiWrapper::COL_GREEN             = ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
-const ImVec4 ImGuiWrapper::COL_BLUE              = ImVec4(0.0f, 0.0f, 1.0f, 1.0f);
-const ImVec4 ImGuiWrapper::COL_BLUE_LIGHT        = ImVec4(0.122f, 0.557f, 0.918f, 1.0f);
-const ImVec4 ImGuiWrapper::COL_GREEN_LIGHT       = { 0.f, 156 / 255.f, 136 / 255.f, 0.25f }; // ORCA used on various places like text selection bg. Replaced with orca color
-const ImVec4 ImGuiWrapper::COL_HOVER             = { 0.933f, 0.933f, 0.933f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_ACTIVE            = { 0.675f, 0.675f, 0.675f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_SEPARATOR         = { 0.93f, 0.93f, 0.93f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_SEPARATOR_DARK    = { 0.24f, 0.24f, 0.27f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_TITLE_BG          = { 0.745f, 0.745f, 0.745f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_WINDOW_BG         = { 1.000f, 1.000f, 1.000f, 1.0f };
-const ImVec4 ImGuiWrapper::COL_WINDOW_BG_DARK    = { 45 / 255.f, 45 / 255.f, 49 / 255.f, 1.f };
-const ImVec4 ImGuiWrapper::COL_TOOLBAR_BG        = { 250 / 255.f, 250 / 255.f, 250 / 255.f, 1.f }; // ORCA color matches with toolbar_background.png
-const ImVec4 ImGuiWrapper::COL_TOOLBAR_BG_DARK   = { 57  / 255.f, 60  / 255.f, 66  / 255.f, 1.f }; // ORCA color matches with toolbar_background_dark.png
-const ImVec4 ImGuiWrapper::COL_ORCA              = to_ImVec4(ColorRGBA::ORCA());
-const ImVec4 ImGuiWrapper::COL_ORCA_DARK         = { 0.f       , 103 / 255.f, 91  / 255.f, 1.f };
-const ImVec4 ImGuiWrapper::COL_ORCA_HOVER        = { 38 / 255.f, 166 / 255.f, 154 / 255.f, 1.f };
-const ImVec4 ImGuiWrapper::COL_ORCA_HOVER_DARK   = { 0.f       , 129 / 255.f, 114  / 255.f, 1.f };
-const ImVec4 ImGuiWrapper::COL_MODIFIED          = { 253.f / 255.f, 111.f / 255.f, 40.f / 255.f, 1}; // ORCA same color with m_color_label_modified
-const ImVec4 ImGuiWrapper::COL_WARNING           = to_ImVec4(ColorRGB::WARNING());
 
 int ImGuiWrapper::TOOLBAR_WINDOW_FLAGS = ImGuiWindowFlags_AlwaysAutoResize
                                  | ImGuiWindowFlags_NoMove
@@ -956,6 +929,9 @@ bool ImGuiWrapper::bbl_combo_with_filter(const char* label, const std::string& p
         ImGui::OpenPopup(label);
         is_new_open = true;
     }
+    // ORCA highlight the border while hovered or pressed, as BBLBeginCombo does for the other combos
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+        window->DrawList->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetColorU32(ImGuiCol_BorderActive), style.FrameRounding, 0, style.FrameBorderSize);
     // A combo to automation, which picks its options in the popup; the button shows the value.
     record_named_item(label + std::strspn(label, "#"), "combo");
     g.Style.ButtonTextAlign.x = ButtonTextAlignX;
@@ -1051,11 +1027,13 @@ bool ImGuiWrapper::bbl_input_double(const wxString& label, const double& value, 
 
 bool ImGuiWrapper::bbl_slider_float_style(const std::string &label, float *v, float v_min, float v_max, const char *format, float power, bool clamp, const wxString &tooltip)
 {
+    const UICanvasColors& c = ui_colors().canvas;
+
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 0.00f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 0.00f));
-    ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0.81f, 0.81f, 0.81f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, c.transparent);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, c.transparent);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, c.border); // its thin for bg_track
+    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, c.main_fixed);
 
     bool ret = bbl_slider_float(label, v, v_min,v_max, format, power, clamp,tooltip);
 
@@ -1276,12 +1254,14 @@ bool ImGuiWrapper::checkbox(const wxString &label, bool &value)
 
 bool ImGuiWrapper::bbl_checkbox(const wxString &label, bool &value)
 {
+    const UICanvasColors& c = ui_colors().canvas;
+
     bool result;
     bool b_value = value;
     if (b_value) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, c.main_fixed);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, c.main_fixed_hover);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, c.main_fixed_hover);
     }
     auto label_utf8 = into_u8(label);
     result          = ImGui::BBLCheckbox(label_utf8.c_str(), &value);
@@ -1292,12 +1272,14 @@ bool ImGuiWrapper::bbl_checkbox(const wxString &label, bool &value)
 
 bool ImGuiWrapper::bbl_radio_button(const char *label, bool active)
 {
+    const UICanvasColors& c = ui_colors().canvas;
+
     bool result;
     bool b_value = active;
     if (b_value) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, c.main_fixed);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, c.main_fixed_hover);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, c.main_fixed_hover);
     }
     result = ImGui::BBLRadioButton(label,active);
     if (b_value) { ImGui::PopStyleColor(3); }
@@ -1327,7 +1309,9 @@ void ImGuiWrapper::text(const wxString &label)
 
 void ImGuiWrapper::warning_text(const char *label)
 {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WARNING);
+    const UICanvasColors& c = ui_colors().canvas;
+
+    ImGui::PushStyleColor(ImGuiCol_Text, c.text_warning);
     this->text(label);
     ImGui::PopStyleColor();
 }
@@ -1374,13 +1358,16 @@ void ImGuiWrapper::text_wrapped(const wxString &label, float wrap_width)
 
 void ImGuiWrapper::tooltip(const char *label, float wrap_width)
 {
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, c.overlay_bg_opaque);
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(wrap_width);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Text, c.overlay_text);
     ImGui::TextUnformatted(label);
     ImGui::PopStyleColor(1);
     ImGui::PopTextWrapPos();
     ImGui::EndTooltip();
+    ImGui::PopStyleColor(1);
 }
 
 void ImGuiWrapper::tooltip(const std::string &label, float wrap_width) {
@@ -1389,13 +1376,16 @@ void ImGuiWrapper::tooltip(const std::string &label, float wrap_width) {
 
 void ImGuiWrapper::tooltip(const wxString &label, float wrap_width)
 {
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, c.overlay_bg_opaque);
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(wrap_width);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Text, c.overlay_text);
     ImGui::TextUnformatted(label.ToUTF8().data());
     ImGui::PopStyleColor(1);
     ImGui::PopTextWrapPos();
     ImGui::EndTooltip();
+    ImGui::PopStyleColor(1);
 }
 
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
@@ -1543,6 +1533,7 @@ bool ImGuiWrapper::image_button(ImTextureID user_texture_id, const ImVec2& size,
 
 bool ImGuiWrapper::image_button(const wchar_t icon, const wxString& tooltip, const std::string& name)
 {
+    const UICanvasColors& c = ui_colors().canvas;
     const ImGuiIO& io = ImGui::GetIO();
     const ImTextureID tex_id = io.Fonts->TexID;
     assert(io.Fonts->TexWidth > 0 && io.Fonts->TexHeight > 0);
@@ -1553,8 +1544,8 @@ bool ImGuiWrapper::image_button(const wchar_t icon, const wxString& tooltip, con
     const ImVec2 uv0 = ImVec2(float(rect->X) * inv_tex_w, float(rect->Y) * inv_tex_h);
     const ImVec2 uv1 = ImVec2(float(rect->X + rect->Width) * inv_tex_w, float(rect->Y + rect->Height) * inv_tex_h);
     ImGui::PushStyleColor(ImGuiCol_Button, { 0.25f, 0.25f, 0.25f, 0.0f });
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, { 0.4f, 0.4f, 0.4f, 1.0f });
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, { 0.25f, 0.25f, 0.25f, 1.0f });
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c.button_regular.bg_hover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, c.button_regular.bg);
     const bool res = image_button(tex_id, size, uv0, uv1);
     record_named_item(name);
     ImGui::PopStyleColor(3);
@@ -1668,6 +1659,8 @@ bool ImGuiWrapper::undo_redo_list(const ImVec2& size, const bool is_undo, bool (
 // see imgui_draw.cpp, void ImFont::RenderText()
 static bool selectable(const char* label, bool selected, ImGuiSelectableFlags flags = 0, const ImVec2& size_arg = ImVec2(0, 0), bool* out_hovered = nullptr)
 {
+    const UICanvasColors& c = ui_colors().canvas;
+
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems)
         return false;
@@ -1802,7 +1795,7 @@ static bool selectable(const char* label, bool selected, ImGuiSelectableFlags fl
     char marked_label[512]; //255 symbols is not enough for translated string (e.t. to Russian)
     if (hovered || selected) {
         sprintf(marked_label, "%c%s", ImGui::ColorMarkerHovered, label);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, c.white);
     }
     else
         strcpy(marked_label, label);
@@ -2216,6 +2209,8 @@ void ImGuiWrapper::search_list(const ImVec2& size_, bool (*items_getter)(int, co
 // ORCA: Row of labeled segments in one rounded track, exactly one of them selected.
 bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& labels, int& selected, const float min_btn_width)
 {
+    const UICanvasColors& c = ui_colors().canvas;
+
     if (labels.empty())
         return false;
 
@@ -2256,7 +2251,7 @@ bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& 
         if (i == shown)
             draw->AddRectFilled(pos, pos + size, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button), item_h * 0.5f);
         // Drawn as styled text, the white label takes the style alpha too, and dims with the rest of a disabled switch.
-        ImGui::PushStyleColor(ImGuiCol_Text, i == shown ? ImVec4(1.f, 1.f, 1.f, 1.f) : style.Colors[ImGuiCol_Text]);
+        ImGui::PushStyleColor(ImGuiCol_Text, i == shown ? c.white : style.Colors[ImGuiCol_Text]);
         ImGui::RenderTextClipped(pos, pos + size, labels[i].c_str(), nullptr, nullptr, ImVec2(0.5f, 0.5f));
         ImGui::PopStyleColor();
 
@@ -2482,6 +2477,21 @@ void ImGuiWrapper::disable_background_fadeout_animation()
 ImU32 ImGuiWrapper::to_ImU32(const ColorRGBA& color)
 {
     return ImGui::GetColorU32({ color.r(), color.g(), color.b(), color.a() });
+}
+
+ImU32 ImGuiWrapper::to_ImU32(const ImVec4& color)
+{
+    return ImGui::GetColorU32(color);
+}
+
+ImU32 ImGuiWrapper::to_ImU32(const ImVec4& color, const float alpha)
+{
+    return ImGui::GetColorU32(with_alpha(color, alpha));
+}
+
+ImVec4 ImGuiWrapper::with_alpha(const ImVec4& color, const float alpha)
+{
+    return ImVec4(color.x, color.y, color.z, alpha);
 }
 
 ImVec4 ImGuiWrapper::to_ImVec4(const ColorRGBA& color)
@@ -2791,9 +2801,11 @@ ImVec2 ImGuiWrapper::suggest_location(const ImVec2 &dialog_size,
 void ImGuiWrapper::draw(
     const Polygon &polygon,
     ImDrawList *   draw_list /* = ImGui::GetOverlayDrawList()*/,
-    ImU32          color     /* = ImGui::GetColorU32(COL_ORANGE_LIGHT)*/,
+    ImU32          color     /* = 0*/,
     float          thickness /* = 3.f*/)
 {
+    if (color == 0)
+        color = to_ImU32(ui_colors().canvas.orange);
     // minimal one line consist of 2 points
     if (polygon.size() < 2) return;
     // need a place to draw
@@ -2947,87 +2959,56 @@ void ImGuiWrapper::on_change_color_mode(bool is_dark)
 
 bool ImGuiWrapper::is_dark_mode() { return m_is_dark_mode; }
 
+// ORCA: the styles below take their colors from ui_colors().canvas, set_ui_dark_mode() picks the ones of the mode
 void ImGuiWrapper::push_toolbar_style(const float scale)
 {
-    if (m_is_dark_mode) {
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 10.0f) * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f) * scale);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 0.88f));                                        // 1
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGuiWrapper::COL_WINDOW_BG_DARK);                                   // 2
-        ImGui::PushStyleColor(ImGuiCol_TitleBg, ImGuiWrapper::COL_TITLE_BG);                                          // 3
-        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImGuiWrapper::COL_TITLE_BG);                                    // 4
-        ImGui::PushStyleColor(ImGuiCol_Separator, ImGuiWrapper::COL_SEPARATOR_DARK);                                  // 5
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(62 / 255.0f, 62 / 255.0f, 69 / 255.0f, 1.00f));                 // 6
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(73 / 255.0f, 73 / 255.0f, 78 / 255.0f, 1.00f));          // 7
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(73 / 255.0f, 73 / 255.0f, 78 / 255.0f, 1.00f));           // 8
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(84 / 255.0f, 84 / 255.0f, 90 / 255.0f, 1.00f));         // 9
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(62 / 255.0f, 62 / 255.0f, 69 / 255.0f, 1.00f));          // 10
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 0.00f));             // 11
-        ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ImVec4(43 / 255.0f, 64 / 255.0f, 54 / 255.0f, 1.00f));         // 12
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));                                // 13
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.42f, 0.42f, 0.42f, 1.00f));                            // 14
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.93f, 0.93f, 0.93f, 1.00f));                     // 15
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(0.93f, 0.93f, 0.93f, 1.00f));                      // 16
-    }
-    else {
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 10.0f) * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f) * scale);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(50 / 255.0f, 58 / 255.0f, 61 / 255.0f, 1.00f));       // 1
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGuiWrapper::COL_WINDOW_BG);          // 2
-        ImGui::PushStyleColor(ImGuiCol_TitleBg, ImGuiWrapper::COL_TITLE_BG);            // 3
-        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImGuiWrapper::COL_TITLE_BG);      // 4
-        ImGui::PushStyleColor(ImGuiCol_Separator, ImGuiWrapper::COL_SEPARATOR);         // 5
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));     // 6
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGuiWrapper::COL_HOVER);         // 7
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 1.00f)); // 8
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(172 / 255.0f, 172 / 255.0f, 172 / 255.0f, 1.00f));                        // 9
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 1.00f));  // 10
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 0.00f));        // 11
-        ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, COL_GREEN_LIGHT);                                     // 12
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));//13
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.42f, 0.42f, 0.42f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.93f, 0.93f, 0.93f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(0.93f, 0.93f, 0.93f, 1.00f));
-    }
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 10.0f) * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f) * scale);
+
+    ImGui::PushStyleColor(ImGuiCol_WindowBg            , c.bg);                      // 1
+    ImGui::PushStyleColor(ImGuiCol_TitleBg             , c.bg_sec);                  // 2
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive       , c.bg_sec);                  // 3
+    ImGui::PushStyleColor(ImGuiCol_FrameBg             , c.transparent);             // 4
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered      , c.focus_bg);                // 5
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive       , c.checked_bg);              // 6
+    ImGui::PushStyleColor(ImGuiCol_Separator           , c.separator);               // 7
+    ImGui::PushStyleColor(ImGuiCol_Text                , c.text);                    // 8
+    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg      , c.checked_bg);              // 9
+    ImGui::PushStyleColor(ImGuiCol_Button              , c.button_regular.bg);       // 10
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered       , c.button_regular.bg_hover); // 11
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive        , c.button_regular.bg);       // 12
+    ImGui::PushStyleColor(ImGuiCol_CheckMark           , c.white);                   // 13
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab       , c.button_regular.bg_hover); // 14
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, c.main_fixed);              // 15
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive , c.main_fixed_hover);        // 16
+    ImGui::PushStyleColor(ImGuiCol_Header              , c.button_regular.bg);       // 17 tree headers and selectables
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered       , c.button_regular.bg_hover); // 18
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive        , c.button_regular.bg);       // 19
 }
 
 void ImGuiWrapper::pop_toolbar_style()
 {
     // size in push toolbar style
-    ImGui::PopStyleColor(16);
+    ImGui::PopStyleColor(19);
     ImGui::PopStyleVar(6);
 }
 
 void ImGuiWrapper::push_menu_style(const float scale)
 {
-    if (m_is_dark_mode) {
-        ImGuiWrapper::push_toolbar_style(scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 10.0f) * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 4.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BG_DARK);
-        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.00f, 0.59f, 0.53f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.00f, 0.59f, 0.53f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.00f, 0.59f, 0.53f, 1.0f));
-    }
-    else {
-        ImGuiWrapper::push_toolbar_style(scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 10.0f) * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 4.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BG);
-        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.00f, 0.59f, 0.53f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.00f, 0.59f, 0.53f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.00f, 0.59f, 0.53f, 1.0f));
-    }
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGuiWrapper::push_toolbar_style(scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 10.0f) * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 4.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg      , c.bg);
+    ImGui::PushStyleColor(ImGuiCol_Header       , c.main_fixed);
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, c.main_fixed);
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive , c.main_fixed);
 }
 void ImGuiWrapper::pop_menu_style()
 {
@@ -3037,72 +3018,47 @@ void ImGuiWrapper::pop_menu_style()
 }
 
 void ImGuiWrapper::push_common_window_style(const float scale) {
-    if (m_is_dark_mode) {
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 10.0f) * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.05f, 0.50f) * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 0.88f));                                   // 1
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGuiWrapper::COL_WINDOW_BG_DARK);                              // 2
-        ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(54 / 255.0f, 54 / 255.0f, 60 / 255.0f, 1.00f));           // 3
-        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(54 / 255.0f, 54 / 255.0f, 60 / 255.0f, 1.00f));     // 4
-        ImGui::PushStyleColor(ImGuiCol_Separator, ImGuiWrapper::COL_SEPARATOR_DARK);                             // 5
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));                              // 6
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));                       // 7
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));                        // 8
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(84 / 255.0f, 84 / 255.0f, 90 / 255.0f, 1.00f));    // 9
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(62 / 255.0f, 62 / 255.0f, 69 / 255.0f, 1.00f));     // 10
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 0.00f));        // 11
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));                           // 12
-        ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ImVec4(43 / 255.0f, 64 / 255.0f, 54 / 255.0f, 1.00f));    // 13
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));                       // 14
-    }
-    else {
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 10.0f) * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.05f, 0.50f) * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(38 / 255.0f, 46 / 255.0f, 48 / 255.0f, 1.00f));              // 1
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));                            // 2
-        ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(245 / 255.0f, 245 / 255.0f, 245 / 255.0f, 1.00f));        // 3
-        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(245 / 255.0f, 245 / 255.0f, 245 / 255.0f, 1.00f));  // 4
-        ImGui::PushStyleColor(ImGuiCol_Separator, ImGuiWrapper::COL_SEPARATOR);                                  // 5
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));                              // 6
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));                       // 7
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));                        // 8
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 1.00f)); // 9
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 1.00f));  // 10
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(238 / 255.0f, 238 / 255.0f, 238 / 255.0f, 0.00f));        // 11
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));                           // 12
-        ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ImGuiWrapper::COL_GREEN_LIGHT);                           // 13
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.00f, 0.59f, 0.53f, 1.00f));                       // 14
-    }
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 10.0f) * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.05f, 0.50f) * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg            , c.bg);                      // 1
+    ImGui::PushStyleColor(ImGuiCol_TitleBg             , c.bg_sec);                  // 2
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive       , c.bg_sec);                  // 3
+    ImGui::PushStyleColor(ImGuiCol_Text                , c.text);                    // 4
+    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg      , c.checked_bg);              // 5
+    ImGui::PushStyleColor(ImGuiCol_Separator           , c.separator);               // 6
+    ImGui::PushStyleColor(ImGuiCol_Button              , c.button_regular.bg);       // 7
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered       , c.button_regular.bg_hover); // 8
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive        , c.button_regular.bg);       // 9
+    ImGui::PushStyleColor(ImGuiCol_FrameBg             , c.transparent);             // 10
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered      , c.focus_bg);                // 11
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive       , c.checked_bg);              // 12
+    ImGui::PushStyleColor(ImGuiCol_CheckMark           , c.white);                   // 13
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram       , c.main_fixed);              // 14
+    ImGui::PushStyleColor(ImGuiCol_Header              , c.checked_bg);              // 15 tree headers and selectables
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered       , c.focus_bg);                // 16
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive        , c.checked_bg);              // 17
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab       , c.button_regular.bg_hover); // 18
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, c.main_fixed);              // 19
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive , c.main_fixed_hover);        // 20
 }
 
 void ImGuiWrapper::pop_common_window_style() {
-    ImGui::PopStyleColor(14);
+    ImGui::PopStyleColor(20);
     ImGui::PopStyleVar(5);
 }
 
 void ImGuiWrapper::push_confirm_button_style() {
-    if (m_is_dark_mode) {
-        ImGui::PushStyleColor(ImGuiCol_Button,        to_ImVec4(decode_color_to_float_array("#00675b")));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.f / 255.f, 150.f / 255.f, 136.f / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, to_ImVec4(decode_color_to_float_array("#008172")));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  to_ImVec4(decode_color_to_float_array("#00675b")));
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.f, 1.f, 1.f, 0.88f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 0.88f));
-    }
-    else {
-        ImGui::PushStyleColor(ImGuiCol_Button,        to_ImVec4(decode_color_to_float_array("#009688")));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.f / 255.f, 150.f / 255.f, 136.f / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, to_ImVec4(decode_color_to_float_array("#26A69A")));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  to_ImVec4(decode_color_to_float_array("#009688")));
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.f, 1.f, 1.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 1.f));
-    }
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleColor(ImGuiCol_Button       , c.button_confirm.bg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c.button_confirm.bg_hover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive , c.button_confirm.bg);
+    ImGui::PushStyleColor(ImGuiCol_Border       , c.border);
+    ImGui::PushStyleColor(ImGuiCol_CheckMark    , c.white);
+    ImGui::PushStyleColor(ImGuiCol_Text         , c.button_confirm.fg);
 }
 
 void ImGuiWrapper::pop_confirm_button_style() {
@@ -3110,22 +3066,13 @@ void ImGuiWrapper::pop_confirm_button_style() {
 }
 
 void ImGuiWrapper::push_cancel_button_style() {
-    if (m_is_dark_mode) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.f, 0.f, 0.f, 0.f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.f, 1.f, 1.f, 0.64f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(73 / 255.f, 73 / 255.f, 78 / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(129 / 255.f, 129 / 255.f, 131 / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.f, 1.f, 1.f, 0.64f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 0.64f));
-    }
-    else {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.f, 1.f, 1.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(38 / 255.f, 46 / 255.f, 48 / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(238.f / 255.f, 238.f / 255.f, 238.f / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(206.f / 255.f, 206.f / 255.f, 206.f / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0.f, 0.f, 0.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(38.f / 255.0f, 46.f / 255.0f, 48.f / 255.0f, 1.00f));
-    }
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleColor(ImGuiCol_Button       , c.button_regular.bg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c.button_regular.bg_hover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive , c.button_regular.bg);
+    ImGui::PushStyleColor(ImGuiCol_Border       , c.border);
+    ImGui::PushStyleColor(ImGuiCol_CheckMark    , c.text);
+    ImGui::PushStyleColor(ImGuiCol_Text         , c.button_regular.fg);
 }
 
 void ImGuiWrapper::pop_cancel_button_style() {
@@ -3133,16 +3080,10 @@ void ImGuiWrapper::pop_cancel_button_style() {
 }
 
 void ImGuiWrapper::push_button_disable_style() {
-    if (m_is_dark_mode) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(54 / 255.f, 54 / 255.f, 60 / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(54 / 255.f, 54 / 255.f, 60 / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 0.4f));
-    }
-    else {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(206.f / 255.f, 206.f / 255.f, 206.f / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(206.f / 255.f, 206.f / 255.f, 206.f / 255.f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 1.f));
-    }
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleColor(ImGuiCol_Button, c.button_disabled.bg);
+    ImGui::PushStyleColor(ImGuiCol_Border, c.border);
+    ImGui::PushStyleColor(ImGuiCol_Text  , c.button_disabled.fg);
 }
 
 void ImGuiWrapper::pop_button_disable_style() {
@@ -3151,45 +3092,34 @@ void ImGuiWrapper::pop_button_disable_style() {
 
 void ImGuiWrapper::push_combo_style(const float scale)
 {
-    if (m_is_dark_mode) {
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 1.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BG_DARK);
-        ImGui::PushStyleColor(ImGuiCol_BorderActive, ImVec4(0.f, 150.f / 255.f, 136.f / 255.f, 0.6f));  // ORCA hovered item border color
-        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, {0.f, 0.f, 0.f, 0.f});                            // ORCA hovered item background color
-        ImGui::PushStyleColor(ImGuiCol_HeaderActive, COL_ORCA);
-        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.f, 150.f / 255.f, 136.f / 255.f, 0.25f));       // ORCA active item background color
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImGuiWrapper::COL_WINDOW_BG_DARK);
-        ImGui::PushStyleColor(ImGuiCol_Button, {1.00f, 1.00f, 1.00f, 0.0f});
-    } else {
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 1.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGuiWrapper::COL_WINDOW_BG);
-        ImGui::PushStyleColor(ImGuiCol_BorderActive, ImVec4(0.f, 150.f / 255.f, 136.f / 255.f, 0.6f));  // ORCA hovered item border color
-        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, {0.f, 0.f, 0.f, 0.f});                            // ORCA hovered item background color
-        ImGui::PushStyleColor(ImGuiCol_HeaderActive, COL_ORCA);
-        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.f, 150.f / 255.f, 136.f / 255.f, 0.25f));       // ORCA active item background color
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImGuiWrapper::COL_WINDOW_BG);
-        ImGui::PushStyleColor(ImGuiCol_Button, {1.00f, 1.00f, 1.00f, 0.0f});
-    }
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 1.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg      , c.bg);
+    ImGui::PushStyleColor(ImGuiCol_BorderActive , c.main);        // ORCA hovered item border color
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, c.transparent); // ORCA hovered item background color
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive , c.main_fixed);
+    // ORCA match arrow background with box background on all states
+    const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId); // arrow stays hovered while popup is open, box doesn't
+    ImGui::PushStyleColor(ImGuiCol_Button       , ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(popup_open ? ImGuiCol_FrameBg : ImGuiCol_FrameBgHovered));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive , ImGui::GetStyleColorVec4(ImGuiCol_FrameBgActive));
+    ImGui::PushStyleColor(ImGuiCol_Header       , c.checked_bg);  // ORCA active item background color
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg  , c.bg);
 }
 
 void ImGuiWrapper::pop_combo_style()
 {
     ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(7);
+    ImGui::PopStyleColor(9);
 }
 
 void ImGuiWrapper::push_radio_style(const float scale)
 {
+    const UICanvasColors& c = ui_colors().canvas;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1.5f, 1.5f) * scale); // ORCA ensure icon size stays consistent
-    if (m_is_dark_mode) {
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, to_ImVec4(decode_color_to_float_array("#009688"))); // ORCA use orca color for radio buttons
-        ImGui::PushStyleColor(ImGuiCol_Border   , to_ImVec4(decode_color_to_float_array("#949494"))); // ORCA match border color
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, to_ImVec4(decode_color_to_float_array("#009688"))); // ORCA use orca color for radio buttons
-        ImGui::PushStyleColor(ImGuiCol_Border   , to_ImVec4(decode_color_to_float_array("#7C8282"))); // ORCA match border color
-    }
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, c.main_fixed); // ORCA use orca color for radio buttons
+    ImGui::PushStyleColor(ImGuiCol_Border   , c.icon);       // ORCA match border color
 }
 
 void ImGuiWrapper::pop_radio_style()
@@ -3200,10 +3130,11 @@ void ImGuiWrapper::pop_radio_style()
 
 void ImGuiWrapper::push_multi_switch_style(float scale)
 {
-    ImGui::PushStyleColor(ImGuiCol_FrameBg      , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
-    ImGui::PushStyleColor(ImGuiCol_Button       , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
-    ImGui::PushStyleColor(ImGuiCol_Text         , m_is_dark_mode ? ImVec4(1.f, 1.f, 1.f, .55f)       : ImVec4(0.f, 0.f, 0.f, .55f));
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleColor(ImGuiCol_FrameBg      , c.bg_track);
+    ImGui::PushStyleColor(ImGuiCol_Button       , c.main);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c.main_hover);
+    ImGui::PushStyleColor(ImGuiCol_Text         , c.text_disabled);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
 }
 
@@ -3211,6 +3142,26 @@ void ImGuiWrapper::pop_multi_switch_style()
 {
     ImGui::PopStyleVar(1);
     ImGui::PopStyleColor(4);
+}
+
+void ImGuiWrapper::push_selector_button_style(bool is_active, float scale)
+{
+    const UICanvasColors& c = ui_colors().canvas;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding  , 3.f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding   , ImVec2(4.f * scale, 4.f * scale));
+    ImGui::PushStyleColor(ImGuiCol_Text         , c.white); // ORCA Fixes icon rendered without colors while using Light theme
+    ImGui::PushStyleColor(ImGuiCol_Button       , is_active ? c.checked_bg : c.transparent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, is_active ? c.checked_bg : c.button_regular.bg_hover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive , is_active ? c.checked_bg : c.transparent);
+    ImGui::PushStyleColor(ImGuiCol_Border       , is_active ? c.main_fixed : c.transparent);
+    ImGui::PushStyleColor(ImGuiCol_BorderActive , is_active ? c.main_fixed : c.transparent); // ORCA matched color for fixing flicker on click
+}
+
+void ImGuiWrapper::pop_selector_button_style()
+{
+    ImGui::PopStyleColor(6);
+    ImGui::PopStyleVar(3);
 }
 
 void ImGuiWrapper::init_font(bool compress)
@@ -3517,6 +3468,9 @@ void ImGuiWrapper::init_input()
 void ImGuiWrapper::init_style()
 {
     ImGuiStyle &style = ImGui::GetStyle();
+    // ORCA: the windows that take the base style (legend, notifications, tool position) are dark in both modes,
+    // so it is made from the canvas colors of the dark mode
+    const UICanvasColors& c = ui_canvas_colors(true);
 
     auto set_color = [&](ImGuiCol_ entity, ImVec4 color) {
         style.Colors[entity] = color;
@@ -3525,48 +3479,48 @@ void ImGuiWrapper::init_style()
     //BBS modify style
     // Window
     style.WindowRounding = 0.0f;
-    set_color(ImGuiCol_WindowBg, COL_WINDOW_BACKGROUND);
-    set_color(ImGuiCol_TitleBgActive, COL_WINDOW_BACKGROUND);
+    set_color(ImGuiCol_WindowBg, c.overlay_bg_transparent);
+    set_color(ImGuiCol_TitleBgActive, c.overlay_bg_transparent);
 
     // Generics
-    set_color(ImGuiCol_FrameBg, COL_GREY_DARK);
-    set_color(ImGuiCol_FrameBgHovered, COL_GREY_LIGHT);
-    set_color(ImGuiCol_FrameBgActive, COL_GREY_LIGHT);
+    set_color(ImGuiCol_FrameBg, c.bg_sec);
+    set_color(ImGuiCol_FrameBgHovered, c.focus_bg);
+    set_color(ImGuiCol_FrameBgActive, c.checked_bg);
 
     // Text selection
-    set_color(ImGuiCol_TextSelectedBg, COL_ORANGE_DARK);
+    set_color(ImGuiCol_TextSelectedBg, c.checked_bg);
 
     // Buttons
-    set_color(ImGuiCol_Button, COL_BUTTON_BACKGROUND);
-    set_color(ImGuiCol_ButtonHovered, COL_HOVER);
-    set_color(ImGuiCol_ButtonActive, COL_ACTIVE);
+    set_color(ImGuiCol_Button, c.button_regular.bg);
+    set_color(ImGuiCol_ButtonHovered, c.button_regular.bg_hover);
+    set_color(ImGuiCol_ButtonActive, c.button_regular.bg);
 
     // Checkbox
-    set_color(ImGuiCol_CheckMark, COL_BLUE_LIGHT);
+    set_color(ImGuiCol_CheckMark, c.white);
 
     // ComboBox items
-    set_color(ImGuiCol_Header, COL_ORANGE_DARK);
-    set_color(ImGuiCol_HeaderHovered,	to_ImVec4(to_rgba(ColorRGB::ORCA(), 0.50f))); // ORCA Use orca color for headers
-    set_color(ImGuiCol_HeaderActive,	to_ImVec4(to_rgba(ColorRGB::ORCA(), 0.75f)));  // ORCA Use orca color for headers
+    set_color(ImGuiCol_Header, c.checked_bg);
+    set_color(ImGuiCol_HeaderHovered, c.focus_bg);
+    set_color(ImGuiCol_HeaderActive, c.main_fixed);
 
     // Slider
-    set_color(ImGuiCol_SliderGrab,			to_ImVec4(to_rgba(ColorRGB::ORCA(), 0.50f))); // ORCA Use orca color for slider thumbs 
-    set_color(ImGuiCol_SliderGrabActive,	to_ImVec4(to_rgba(ColorRGB::ORCA(), 0.75f))); // ORCA Use orca color for slider thumbs 
+    set_color(ImGuiCol_SliderGrab, c.main_fixed);
+    set_color(ImGuiCol_SliderGrabActive, c.main_fixed_hover);
 
     // Separator
-    set_color(ImGuiCol_Separator, COL_BLUE_LIGHT);
+    set_color(ImGuiCol_Separator, c.separator);
 
     // Tabs
-    set_color(ImGuiCol_Tab, COL_ORANGE_DARK);
-    set_color(ImGuiCol_TabHovered, COL_BLUE_LIGHT);
-    set_color(ImGuiCol_TabActive, COL_BLUE_LIGHT);
-    set_color(ImGuiCol_TabUnfocused, COL_GREY_DARK);
-    set_color(ImGuiCol_TabUnfocusedActive, COL_GREY_LIGHT);
+    set_color(ImGuiCol_Tab, c.button_regular.bg);
+    set_color(ImGuiCol_TabHovered, c.button_regular.bg_hover);
+    set_color(ImGuiCol_TabActive, c.main_fixed);
+    set_color(ImGuiCol_TabUnfocused, c.button_regular.bg);
+    set_color(ImGuiCol_TabUnfocusedActive, c.checked_bg);
 
     // Scrollbars
-    set_color(ImGuiCol_ScrollbarGrab, COL_ORANGE_DARK);
-    set_color(ImGuiCol_ScrollbarGrabHovered, COL_ORANGE_LIGHT);
-    set_color(ImGuiCol_ScrollbarGrabActive, COL_ORANGE_LIGHT);
+    set_color(ImGuiCol_ScrollbarGrab, c.button_regular.bg_hover);
+    set_color(ImGuiCol_ScrollbarGrabHovered, c.main_fixed);
+    set_color(ImGuiCol_ScrollbarGrabActive, c.main_fixed_hover);
 }
 
 void ImGuiWrapper::render_draw_data(ImDrawData *draw_data)
@@ -3903,12 +3857,13 @@ void ImGuiWrapper::filament_group(const std::string& filament_type, const char* 
 
 void ImGuiWrapper::sub_title(const std::string &label)
 {
+    const UICanvasColors& c = ui_colors().canvas;
     ImDrawList *draw_list = ImGui::GetWindowDrawList();
-    text_colored(ImVec4(1.0f, 1.0f, 1.0f, 0.5f), label);
+    text_colored(c.overlay_text_dimmed, label);
     ImGui::SameLine();
     ImVec2 cursor_pos = ImGui::GetCursorScreenPos();
     float available_width = ImGui::GetContentRegionAvail().x;
-    draw_list->AddLine(ImVec2(cursor_pos.x, cursor_pos.y + 8.0f), ImVec2(cursor_pos.x + available_width, cursor_pos.y + 8.0f), IM_COL32(255, 255, 255, 100));
+    draw_list->AddLine(ImVec2(cursor_pos.x, cursor_pos.y + 8.0f), ImVec2(cursor_pos.x + available_width, cursor_pos.y + 8.0f), to_ImU32(c.overlay_separator));
     ImGui::NewLine();
 }
 

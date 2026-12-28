@@ -9,6 +9,7 @@
 #include "slic3r/GUI/Gizmos/GLGizmosCommon.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/Jobs/Job.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/MeshUtils.hpp"
@@ -52,9 +53,6 @@ namespace Slic3r {
 namespace GUI {
 
 namespace {
-
-const ColorRGBA LIST_A_COLOR{0.0f, 150.0f / 255.0f, 136.0f / 255.0f, 1.0f};
-const ColorRGBA LIST_B_COLOR{1.0f, 0.55f, 0.0f, 1.0f};
 
 bool contains(const std::vector<ObjectID> &list, const ObjectID &id) { return std::find(list.begin(), list.end(), id) != list.end(); }
 
@@ -347,9 +345,9 @@ void GLGizmoMeshBoolean::update_highlights()
             else if (obj_idx == selection.get_object_idx() && v->instance_idx() == selection.get_instance_idx())
                 id = mo->volumes[v->volume_idx()]->id();
             if (id.valid() && contains(m_list_a, id))
-                color = LIST_A_COLOR;
+                color = ui_colors().boolean_pair[0]; // ORCA color from the color set
             else if (id.valid() && contains(m_list_b, id))
-                color = LIST_B_COLOR;
+                color = ui_colors().boolean_pair[1]; // ORCA color from the color set
         }
         if (v->color_override != color) {
             v->color_override = color;
