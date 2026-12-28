@@ -1140,8 +1140,7 @@ void GLGizmoCut3D::render_cut_plane()
 
     shader->set_uniform("projection_matrix", camera.get_projection_matrix());
 
-    // ORCA: also invalid while the plane is out of the object, as the warning says
-    ColorRGBA cp_clr = can_perform_cut() && has_valid_groove() && has_valid_contour() ? CUT_PLANE_DEF_COLOR : with_alpha(ui_colors().alert, 0.5f);
+    ColorRGBA cp_clr = can_perform_cut() && has_valid_groove() ? CUT_PLANE_DEF_COLOR : with_alpha(ui_colors().alert, 0.5f);
     if (m_mode == size_t(CutMode::cutTongueAndGroove))
         cp_clr.a(cp_clr.a() - 0.1f);
     m_plane.model.set_color(cp_clr);
@@ -3477,7 +3476,8 @@ void GLGizmoCut3D::render_connectors()
 
 bool GLGizmoCut3D::can_perform_cut() const
 {
-    if (! m_invalid_connectors_idxs.empty() || (!m_keep_upper && !m_keep_lower) || m_connectors_editing)
+    // ORCA: a plane placed out of the object cuts nothing, as the warning says
+    if (! m_invalid_connectors_idxs.empty() || (!m_keep_upper && !m_keep_lower) || m_connectors_editing || !has_valid_contour())
         return false;
 
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
