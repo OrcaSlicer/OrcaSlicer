@@ -536,11 +536,12 @@ EmbossShape read_emboss(Reader& in)
     shape.final_shape.is_healed = read_flag(in);
     shape.final_shape.expolygons = read_expolygons(in);
     if (read_flag(in)) {
-        auto& file = shape.svg_file.emplace();
+        EmbossShape::SvgFile file{};
         file.path = in.string();
         file.path_in_3mf = in.string();
         if (read_flag(in))
             file.file_data = std::make_shared<std::string>(in.string());
+        shape.svg_file = std::move(file);
     }
     return shape;
 }

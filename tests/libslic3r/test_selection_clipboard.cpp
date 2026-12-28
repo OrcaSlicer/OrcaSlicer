@@ -6,9 +6,10 @@
 #include <initializer_list>
 #include <memory>
 #include <string>
-#include <vector>
 #include <string_view>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Config.hpp"
@@ -113,9 +114,11 @@ TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted h
     auto* text = object.add_volume(TriangleMesh(its_make_cube(1., 2., 1.)));
     text->text_configuration.emplace().text = "Editable label";
     text->text_configuration->style.prop.arc_radius = 32.f;
-    auto& shape = text->emboss_shape.emplace();
+    EmbossShape shape{};
     shape.final_shape.is_healed = true;
-    shape.svg_file.emplace().file_data = std::make_shared<std::string>("<svg/>");
+    shape.svg_file = EmbossShape::SvgFile{"label.svg", "Metadata/label.svg", nullptr,
+                                        std::make_shared<std::string>("<svg/>")};
+    text->emboss_shape = std::move(shape);
 
     const auto encoded = encode_selection_clipboard(source);
     REQUIRE(encoded);
@@ -151,6 +154,9 @@ TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted h
     CHECK(placed_text.text_configuration->style.prop.arc_radius.has_value());
     REQUIRE(placed_text.emboss_shape);
     REQUIRE(placed_text.emboss_shape->svg_file);
+    CHECK(placed_text.emboss_shape->svg_file->path == "label.svg");
+    CHECK(placed_text.emboss_shape->svg_file->path_in_3mf == "Metadata/label.svg");
+    REQUIRE(placed_text.emboss_shape->svg_file->file_data);
     CHECK(*placed_text.emboss_shape->svg_file->file_data == "<svg/>");
     CHECK_FALSE(decode_selection_clipboard(std::string_view(*encoded).substr(0, encoded->size() - 1)));
 }
