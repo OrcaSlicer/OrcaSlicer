@@ -34,6 +34,8 @@
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Format/bbs_3mf.hpp>
 #include <string>
+#include <wx/app.h>
+#include <wx/thread.h>
 #include <wx/dvrenderers.h>
 #include <optional>
 #include <slic3r/GUI/PrePrintChecker.hpp>
@@ -69,7 +71,6 @@
 #include <wx/string.h>
 #include <wx/utils.h>
 #include <wx/filename.h>
-#include <wx/weakref.h>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "DeviceCore/DevStorage.h"
 
@@ -1110,26 +1111,42 @@ void MediaFilePanel::printStoredFile(size_t index)
     if (m_print_plates_pending)
         return;
     m_print_plates_pending = true;
-    wxWeakRef<MediaFilePanel> self(this);
-    const std::string machine = m_machine;
-    // The agent answers on the main thread, by when the panel may have gone or moved to another printer. A request
-    // it cannot send it answers at once, or only by its result.
-    const int sent = agent->get_printer_file_metadata(machine, path, [self, machine, path, name](int result, PrinterFileMetadata meta) {
-        if (!self)
+    const std::string      machine   = m_machine;
+    const std::string      name_utf8 = into_u8(name);
+    // Keep only plain-data lifetime handles in the agent callback: raw `this` is dereferenced
+    // exclusively on the GUI thread and only after m_token confirms the panel still lives. No
+    // wxWeakRef or other wx object is copied or destroyed on the worker thread.
+    const std::weak_ptr<int> token(m_token);
+    auto answer = [this, token, machine, path, name_utf8](int result, PrinterFileMetadata meta) {
+        if (token.expired())
             return;
-        self->m_print_plates_pending = false;
-        if (self->m_machine != machine)
+        m_print_plates_pending = false;
+        if (m_machine != machine)
             return;
         if (result != BAMBU_NETWORK_SUCCESS) {
-            MessageDialog(self.get(), _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
+            MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
             return;
         }
         if (meta.plates.empty()) {
-            MessageDialog(self.get(), _L("This project holds no sliced plate to print."), _L("Print file"), wxOK | wxICON_WARNING).ShowModal();
+            MessageDialog(this, _L("This project holds no sliced plate to print."), _L("Print file"), wxOK | wxICON_WARNING).ShowModal();
             return;
         }
-        self->confirmStoredPrint(path, name, meta.plates.front(), meta.plates);
-    });
+        confirmStoredPrint(path, from_u8(name_utf8), meta.plates.front(), meta.plates);
+    };
+    // The agent answers on the main thread, by when the panel may have gone or moved to another printer. A request
+    // it cannot send it answers at once, or only by its result.
+    const int sent = agent->get_printer_file_metadata(machine, path,
+        [answer = std::move(answer)](int result, PrinterFileMetadata meta) mutable {
+            if (wxIsMainThread()) {
+                answer(result, std::move(meta));
+                return;
+            }
+            if (wxTheApp == nullptr)
+                return;
+            wxGetApp().CallAfter([answer = std::move(answer), result, meta = std::move(meta)]() mutable {
+                answer(result, std::move(meta));
+            });
+        });
     if (sent != BAMBU_NETWORK_SUCCESS && m_print_plates_pending) {
         m_print_plates_pending = false;
         MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();

@@ -92,7 +92,7 @@ load      ->  install dependencies, add sys.path, import module
           ->  instantiate each capability class (no arguments)
           ->  on_load() on each capability
 run       ->  execute() / get_ui() / on_message() / on_lifecycle_event() ...
-unload    ->  cancel_and_wait_for_capabilities(): on_cancelled(), cancel async runs, drain
+unload    ->  cancel_and_wait_for_capabilities(): on_cancelled(), cancel async runs and file jobs, drain
           ->  on_unload() on each capability
           ->  drop capabilities, remove module and sys.path entries
 ```

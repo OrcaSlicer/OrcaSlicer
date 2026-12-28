@@ -2,6 +2,7 @@
 #define slic3r_PrinterAgentPluginCapabilityTrampoline_hpp_
 
 #include "PrinterAgentPluginCapability.hpp"
+#include "PrinterAgentFileRuntime.hpp"
 #include "../../PyPluginTrampoline.hpp"
 
 #include "IPrinterAgent.hpp"
@@ -92,6 +93,11 @@ public:
         ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::optional<PrinterErrorInfo>, lookup_error, query);
     }
 
+    bool supports_feature(const std::string& dev_id, const std::string& feature) const override
+    {
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(bool, supports_feature, dev_id, feature);
+    }
+
     std::vector<int> tool_display_order(const std::string& dev_id, int tool_count) const override
     {
         ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::vector<int>, tool_display_order, dev_id, tool_count);
@@ -104,6 +110,9 @@ public:
 
     int disconnect_printer() override
     {
+        // Cancel cooperative file transfers, but never join the worker from disconnect.
+        ::Slic3r::PrinterAgentFileRuntime::instance().cancel(static_cast<::Slic3r::PluginCapabilityInterface*>(this),
+                                                             BAMBU_NETWORK_ERR_CANCELED);
         // While the app closes, the UI thread waits here; a plugin that never returns would keep it
         // open, so the call gets a deadline and is left running past it.
         if (!PluginManager::instance().is_shutting_down())
@@ -334,6 +343,11 @@ public:
 
     int set_queue_on_main_fn(QueueOnMainFn fn) override
     {
+        // Capture the native dispatcher before forwarding to Python, so the file bridge has it even
+        // when this optional override is missing or raises. Passing null invalidates the generation
+        // and cancels outstanding file work.
+        ::Slic3r::PrinterAgentFileRuntime::instance().set_main_dispatcher(
+            static_cast<::Slic3r::PluginCapabilityInterface*>(this), fn);
         ORCA_PY_AGENT_OVERRIDE(int, set_queue_on_main_fn, fn);
     }
 

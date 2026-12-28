@@ -3,11 +3,16 @@
 
 #include "../../PythonPluginInterface.hpp"
 
-#include "IPrinterAgent.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/IPrinterFileOperations.hpp"
 #include <pybind11/pybind11.h>
 #include "slic3r/Utils/bambu_networking.hpp"
 
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace Slic3r {
@@ -20,6 +25,8 @@ namespace Slic3r {
 class PrinterAgentPluginCapability : public PluginCapabilityInterface, public IPrinterAgent
 {
 public:
+    ~PrinterAgentPluginCapability() override;
+
     static void RegisterBindings(pybind11::module_& module);
 
     PluginCapabilityType get_type() const override { return PluginCapabilityType::PrinterConnection; }
@@ -28,6 +35,38 @@ public:
     // capability its ICloudServiceAgent — so it is the one operation kept native here. Optional
     // operations inherit IPrinterAgent's defaults; the remaining operations are plugin-defined.
     void set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud) final override { (void) cloud; }
+
+    bool supports_feature(const std::string& dev_id, const std::string& feature) const override
+    {
+        (void) dev_id;
+        (void) feature;
+        return false;
+    }
+
+    // File bridge overrides. Batch operations stay inherited (unsupported/false), so the typed
+    // AgentFileBackend uses its sequential fallback for this capability.
+    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                           PrinterFileListFn callback) final override;
+    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                   PrinterFileThumbnailFn callback) final override;
+    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                          PrinterFileChunkFn chunk, PrinterFileReadFn done) final override;
+    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                            PrinterFileDeleteFn callback) final override;
+    int get_printer_file_metadata(const std::string& dev_id, const std::string& path,
+                                  PrinterFileMetadataFn callback) final override;
+    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) final override;
+    int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
+                          PrinterFileChangeFn callback) final override;
+    int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) final override;
+    int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) final override;
+
+    // Host wiring, used by PluginLoader and the file bridge.
+    void set_file_runtime_self(const std::shared_ptr<PrinterAgentPluginCapability>& self);
+    std::shared_ptr<PrinterAgentPluginCapability> file_runtime_self() const;
+    void initialize_file_hooks();
+    std::uint32_t file_hook_mask() const noexcept { return m_file_hook_mask.load(std::memory_order_acquire); }
+    bool file_hooks_initialized() const noexcept { return m_file_hooks_initialized.load(std::memory_order_acquire); }
 
     AgentInfo get_agent_info() override = 0;
 
@@ -58,6 +97,11 @@ public:
     int set_on_local_message_fn(OnMessageFn fn) override               = 0;
     int set_queue_on_main_fn(QueueOnMainFn fn) override                = 0;
 
+private:
+    mutable std::mutex                          m_file_self_mutex;
+    std::weak_ptr<PrinterAgentPluginCapability> m_file_self;
+    std::atomic<std::uint32_t>                  m_file_hook_mask{0};
+    std::atomic<bool>                           m_file_hooks_initialized{false};
 };
 
 } // namespace Slic3r

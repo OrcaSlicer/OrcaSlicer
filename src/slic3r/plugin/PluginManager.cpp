@@ -14,6 +14,7 @@
 
 #include "PluginFsUtils.hpp"
 #include "PluginHooks.hpp"
+#include "slic3r/Utils/bambu_networking.hpp"
 #include "PluginAuditManager.hpp"
 #include "PluginOperations.hpp"
 #include "host/PluginHostTools.hpp"
@@ -43,6 +44,7 @@
 #include <slic3r/plugin/PluginLoader.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <slic3r/plugin/pluginTypes/script/ScriptPluginCapability.hpp>
+#include <slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -109,9 +111,10 @@ PluginManager& PluginManager::instance()
 {
     // Touch the interpreter first so its static outlives this one: ~Plugin needs it alive to
     // release module, sys.modules, and sys.path ownership safely. Touch the async Script runtime
-    // next, so ~PluginManager can still drain it during its own shutdown().
+    // and printer file runtime next, so ~PluginManager can still drain them during its shutdown().
     PythonInterpreter::instance();
     ScriptAsyncRuntime::instance();
+    PrinterAgentFileRuntime::instance();
     static PluginManager inst;
     return inst;
 }
@@ -147,8 +150,9 @@ bool PluginManager::initialize()
         m_initialized = true;
     }
 
-    // Re-arm the async Script runtime in case shutdown() ran earlier in this process.
+    // Re-arm the async Script and printer file runtimes in case shutdown() ran earlier in this process.
     ScriptAsyncRuntime::instance().reset();
+    PrinterAgentFileRuntime::instance().reset();
 
     // Bring every capability's stored config into memory. Deliberately unconditional and
     // independent of which plugins are installed: an entry outlives uninstall/unsubscribe, so a
@@ -206,9 +210,10 @@ void PluginManager::shutdown()
     unload_all_plugins();
     PythonPluginBridge::instance().clear_pending_captures();
 
-    // Every async Script run has been drained by unload_all_plugins above; wait for every
-    // invocation worker before the interpreter is allowed to finalize.
+    // Every async Script run and printer file job has been drained by unload_all_plugins above;
+    // wait for every worker before the interpreter is allowed to finalize.
     ScriptAsyncRuntime::instance().shutdown();
+    PrinterAgentFileRuntime::instance().shutdown();
 
     // Every config write already goes to disk as it happens (store_capability_config), so this
     // only catches an in-memory-only mutation. Note we flush rather than clear: unloading the
@@ -881,7 +886,15 @@ void PluginManager::cancel_and_wait_for_capabilities(
     // cancelled. Draining of capability references still follows, so the module is not unloaded
     // until the run has settled.
     for (const auto& capability : capabilities) {
-        if (!capability || !capability->is_enabled())
+        if (!capability)
+            continue;
+
+        // Disabled capabilities normally skip lifecycle hooks on unload, but an active Script or
+        // printer-agent file job may be waiting on plugin state that only on_cancelled() releases.
+        // The drain below waits for that active work, so notify it before cancelling.
+        const bool has_active_work = ScriptAsyncRuntime::instance().has_active_run(capability.get()) ||
+                                     PrinterAgentFileRuntime::instance().has_active_work(capability.get());
+        if (!capability->is_enabled() && !has_active_work)
             continue;
 
         try {
@@ -896,8 +909,11 @@ void PluginManager::cancel_and_wait_for_capabilities(
     }
 
     for (const auto& capability : capabilities) {
-        if (capability)
+        if (capability) {
             ScriptAsyncRuntime::instance().cancel_plugin(capability->audit_plugin_key());
+            PrinterAgentFileRuntime::instance().cancel(static_cast<PluginCapabilityInterface*>(capability.get()),
+                                                       BAMBU_NETWORK_ERR_CANCELED);
+        }
     }
 
     // Script rows are bounded only by their own worker: a cancelled or stalled invocation of another
@@ -915,7 +931,9 @@ void PluginManager::cancel_and_wait_for_capabilities(
         // A cancellation that arrived before the invocation ran skips the ref counter, so an active
         // worker must also be gone: never unload the module while any Script thread is still live.
         const bool invocation_active = std::any_of(capabilities.begin(), capabilities.end(), [](const auto& capability) {
-            return capability != nullptr && ScriptAsyncRuntime::instance().has_active_run(capability.get());
+            return capability != nullptr &&
+                   (ScriptAsyncRuntime::instance().has_active_run(capability.get()) ||
+                    PrinterAgentFileRuntime::instance().has_active_work(capability.get()));
         });
         if (all_released && !invocation_active)
             return;
@@ -1334,6 +1352,7 @@ void PluginManager::unload_cloud_plugins()
 void PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool enabled)
 {
     PluginCapabilityId changed;
+    std::shared_ptr<PluginCapabilityInterface> changed_capability;
     bool did_change = false;
 
     {
@@ -1350,14 +1369,31 @@ void PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool en
                 continue;
 
             capability->set_enabled(enabled);
-            changed    = capability->identity();
-            did_change = true;
+            changed            = capability->identity();
+            changed_capability = capability;
+            did_change         = true;
             break;
         }
     }
 
     if (!did_change)
         return;
+
+    if (!enabled && changed_capability) {
+        auto* capability = static_cast<PluginCapabilityInterface*>(changed_capability.get());
+        if (PrinterAgentFileRuntime::instance().has_active_work(capability)) {
+            try {
+                changed_capability->on_cancelled();
+            } catch (const std::exception& ex) {
+                BOOST_LOG_TRIVIAL(warning) << "Plugin on_cancelled failed for '" << capability->audit_plugin_key() << "/"
+                                           << capability->name() << "': " << ex.what();
+            } catch (...) {
+                BOOST_LOG_TRIVIAL(warning) << "Plugin on_cancelled failed for '" << capability->audit_plugin_key() << "/"
+                                           << capability->name() << "'";
+            }
+        }
+        PrinterAgentFileRuntime::instance().cancel(capability, BAMBU_NETWORK_ERR_CANCELED);
+    }
 
     write_loaded_plugin_install_state(id.plugin_key);
 

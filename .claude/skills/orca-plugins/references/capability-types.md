@@ -172,6 +172,68 @@ class MyAgent(orca.printer_agent.PrinterAgentBase):
 - Read the docstrings in `src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp`
   before implementing; they define each method's contract and every field of the parameter types.
 
+### Printer storage hooks
+
+Override `supports_feature(dev_id, feature)` to return `True` for `"printer_files"` on the devices
+whose storage this agent serves. The host may call it from the UI refresh path, so answer from memory:
+no network I/O, blocking, locks or slow work. The default is `False`.
+
+The optional synchronous hooks are called on the dedicated native file worker (not with asyncio; see
+[concurrency.md](concurrency.md)). The default for each hook is unsupported (`-7010`):
+
+| Hook | Return |
+| --- | --- |
+| `files_list(dev_id, root, path, offset)` | `(result, entries, truncated)`; `entries` is a list of `PrinterFileEntry` under `path` |
+| `files_thumbnail(dev_id, root, path)` | `(result, bytes)`; empty bytes mean no picture |
+| `files_read(dev_id, root, path, offset, length)` | `(result, bytes)` for one range of at most 2 MiB |
+| `files_delete(dev_id, root, path)` | int result (`0` or negative) |
+| `files_metadata(dev_id, path)` | `(result, PrinterFileMetadata \| None)`; `None` is invalid on success |
+| `files_read_project(dev_id, rel_path)` | `(result, bytes)` from the running job's project |
+| `files_move(dev_id, path, to)` | `PrinterFileChange` |
+| `files_mkdir(dev_id, path)` | `PrinterFileChange` |
+| `files_rmdir(dev_id, path)` | `PrinterFileChange` |
+
+`root` is `orca.printer_agent.PrinterFileRoot.GCodes` or `Timelapse`. The DTOs are
+`PrinterFileEntry(path, size, modified=0, is_dir=False)` (with read-only `name`),
+`PrinterFileMetadata(estimated_time=0, filament_total=0.0, filament_weight=0.0, plates=[])`, and
+`PrinterFileChange(answered, result, reason="")`. Constructors and mutable properties use strict types:
+no bool-as-int, paths/reasons must be str (not bytes), bool fields require bool, and
+`PrinterFileChange(answered=False, result=0)` raises `ValueError`.
+
+```python
+class MyAgent(orca.printer_agent.PrinterAgentBase):
+    def get_name(self):
+        return "My printer agent"
+
+    def get_agent_info(self):
+        return orca.printer_agent.AgentInfo("my-agent", "My Printer", "1.0.0", "HTTP storage")
+
+    def supports_feature(self, dev_id, feature):
+        return feature == "printer_files"
+
+    def files_list(self, dev_id, root, path, offset):
+        E = orca.printer_agent.PrinterFileEntry
+        return (0, [E(f"{path}/cube.gcode".lstrip("/"), 1024, 1700000000)], False)
+
+    def files_read(self, dev_id, root, path, offset, length):
+        data = b"G28\n" * 256
+        return (0, data[offset:offset + length])
+
+    def files_move(self, dev_id, path, to):
+        return orca.printer_agent.PrinterFileChange(True, 0)
+```
+
+Hooks are validated by the host: listing entries must be safe paths belonging to the requested
+directory with int32 timestamps and sizes at most `INT64_MAX`; metadata needs finite nonnegative
+filament and ascending positive plates. Paths passed to `files_move`, `files_mkdir` and `files_rmdir`
+must also be safe nonempty relative paths before the hook is called. Return a nonempty range only
+before the listed end; for a listed size of 0 the host requests 1 byte and expects success with empty
+bytes, otherwise it reports a stale listing. Map failures with negative codes; Python exceptions map
+`FileNotFoundError` to `-14`, `TimeoutError` to `-17`, `ConnectionError` to `-6020`,
+`NotImplementedError` to `-7010`,
+`InterruptedError`/`CancelledError` to `-18`, other exceptions to `-1`, and malformed returns to `-19`.
+Do not return a coroutine: hooks are synchronous methods, not `async def`.
+
 ## Config UI (all types)
 
 Every capability is configurable. By default the Plugins dialog shows a JSON editor over the

@@ -10,8 +10,12 @@ thread, and returns only when the selection settles.
 
 This document describes the Script capability's background execution path, including the optional
 per-invocation asyncio loop for an `async def execute`, and the blocking UI marshalling that host calls
-use from that worker. The bridge is deliberately narrow: only the Script capability gains a
-background/async execution path. Every other capability — including the SlicingPipeline hooks — stays
+use from that worker. The bridge is deliberately narrow: only the Script capability gains this
+asyncio-based execution path. Printer-agent filesystem hooks (`PrinterAgentBase.files_*`) are also
+synchronous Python methods run off the caller thread, but on the separate native
+`PrinterAgentFileRuntime` serial worker described in
+[Printer agents](printer-agent.md#printer-storage-hooks), with no asyncio loop and no
+`ScriptAsyncRuntime` job. Every other capability — including the SlicingPipeline hooks — stays
 synchronous on its caller's thread.
 
 ## Execution baseline
@@ -91,6 +95,24 @@ be blocked waiting on the slicing worker (`BackgroundSlicingProcess::stop()` par
 marshalled UI call from a hook can deadlock; `PluginHostSlicing.cpp`, `SlicingPipelinePluginCapability.hpp`
 and `PluginHostUi.hpp` all document this.
 
+## Printer-agent filesystem worker
+
+`PrinterAgentFileRuntime` (`src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.cpp`) owns
+one lazy serial worker for `PrinterAgentBase.files_*` hooks. Host file calls enqueue native jobs into a
+bounded FIFO (32 outstanding) rather than calling Python on the caller or UI thread. A job holds a strong
+aliasing capability reference and a `RefCounter`, but no Python object crosses the queue; the worker
+acquires the GIL and audit scope for each synchronous hook invocation. The hooks have no asyncio loop.
+
+Non-read completions are delivered through the capability's captured main-thread dispatcher, while
+`files_read` chunks and `done` run on that worker thread. Each job's terminal completion is settled
+through a one-shot native completion object tracked by the runtime. Dispatcher replacement, clear and
+runtime reset advance the generation and claim still-pending completions as cancelled, rescheduling
+delivery through a valid dispatcher or the main-thread fallback. Queued cancellation removes the job from
+the execution FIFO, releases its capability/RefCounter ownership immediately, and runs its native
+cancelled completion on the worker's retired-completion queue. Unload waits for active Python work and
+live capability references; `PluginManager::shutdown()` drains the worker and retired completions before
+interpreter finalization.
+
 ## Script-only async execution
 
 ### Per-invocation worker and loop
@@ -146,8 +168,8 @@ for the GUI thread and denies the current event. For permissions with persistent
 the prompt saves a grant for a later attempt, so a Script sees a denial on the first attempt and can
 succeed on a later one. Create and delete approvals save the target's parent folder in the same way.
 Recursive-delete consent is instead a one-time approval for the next matching attempt within one
-minute, bound to the plugin and canonical target. It is never saved. The plugin-load worker and the
-slicing worker follow the same behavior.
+minute, bound to the plugin and canonical target. It is never saved. The plugin-load worker, the
+printer-agent file worker and the slicing worker follow the same behavior.
 
 `AuditPromptQueue` serializes runtime prompts, recursive-delete consent and load-time declared-permission
 prompts. Only one is shown at a time, including during a modal dialog's nested event loop. A load
@@ -217,20 +239,25 @@ Unloading or shutting down must guarantee that no plugin Python code runs after 
 unloaded, and that a blocking UI selection cannot mutate presets after teardown.
 
 - `PluginManager::cancel_and_wait_for_capabilities` calls `on_cancelled()` first (so the plugin can
-  observe state while the run is intact), then `ScriptAsyncRuntime::cancel_plugin`, then drains.
-  The drain is **unbounded while a Script invocation worker is outstanding** — its loop-exit
-  condition is `all_released && !invocation_active`. `has_active_run()` distinguishes a run that was
-  cancelled before it started from one whose worker is still live, and a worker blocked in
-  `begin_update()` keeps the run active until its UI callback returns. On the GUI thread the drain
-  pumps `wxYield()` so a modal selection can settle instead of being starved by the blocking wait.
-  Only the non-Script path keeps the historical bounded 2-second grace: when no invocation is active,
-  the drain stops waiting for capability references at the grace deadline and logs any remaining
-  ones.
+  observe state while the run is intact), then `ScriptAsyncRuntime::cancel_plugin` and
+  `PrinterAgentFileRuntime::cancel`, then drains. Disabled capabilities that still have active
+  printer-agent file work are included in that `on_cancelled()`/cancel pass. The drain is
+  **unbounded while a Script invocation worker or printer-agent file worker is outstanding** — its
+  loop-exit condition is `all_released && !invocation_active`, where `invocation_active` includes
+  `has_active_run()` and `PrinterAgentFileRuntime::has_active_work()`. `has_active_run()`
+  distinguishes a run that was cancelled before it started from one whose worker is still live, and
+  a worker blocked in `begin_update()` keeps the run active until its UI callback returns. On the
+  GUI thread the drain pumps `wxYield()` so a modal selection can settle instead of being starved by
+  the blocking wait. Only synchronous capability calls with no active Script or file invocation keep
+  the historical bounded 2-second grace: when no invocation is active, the drain stops waiting for
+  capability references at the grace deadline and logs any remaining ones.
 - `PluginManager::shutdown` detaches the libslic3r hooks (`plugin_hooks::uninstall`), stops new
-  loads, waits for in-flight loads, unloads every plugin (draining the async runs above), then calls
-  `ScriptAsyncRuntime::instance().shutdown()`, which refuses new runs and waits without a deadline
-  for every invocation worker to finish — nothing is torn down by force. `ScriptAsyncRuntime::reset()`
-  re-arms the runtime so a later `initialize()` in the same process can start runs again.
+  loads, waits for in-flight loads, unloads every plugin (draining the async and file workers above),
+  then calls `ScriptAsyncRuntime::instance().shutdown()` and
+  `PrinterAgentFileRuntime::instance().shutdown()`, which refuse new work and wait without a deadline
+  for every worker to finish — nothing is torn down by force. `ScriptAsyncRuntime::reset()` and
+  `PrinterAgentFileRuntime::reset()` re-arm the runtimes so a later `initialize()` in the same process
+  can start work again.
 
 Cancellation triggered by unload or shutdown is a separate, expected completion, not a plugin
 failure. `run_invocation` marks a run whose `cancel_requested` was set as `completion.cancelled` and
@@ -247,7 +274,8 @@ self-cancelled plugin still records its failure.
 | --- | --- | --- |
 | Script | `def execute` and `async def execute` both run on the per-invocation worker | The runtime owns the worker and, for a coroutine, a per-invocation loop; nothing about a Script invocation borrows C++ state. |
 | SlicingPipeline | Synchronous only | `execute(ctx)` borrows `Print`/`PrintObject` for the callback's duration, and the UI thread can be blocked on the slicing worker. `PluginHooks.cpp` rejects an async override: `cap->execute()` casts its Python result to `ExecutionResult`, and a coroutine object cannot be cast, so it surfaces as a `SlicingError` rather than being scheduled. |
-| PrinterConnection, Pages, Analysis, Importer, Exporter, Visualization, ResourceTexture | Unchanged | Not part of this bridge; they keep their existing synchronous contract. |
+| PrinterConnection | File hooks run synchronously on the dedicated `PrinterAgentFileRuntime` serial worker (no asyncio loop); other methods stay synchronous on the caller | The file worker owns its own bounded queue, dispatcher hand-off and unload drain; it is not a `ScriptAsyncRuntime` invocation. |
+| Pages, Analysis, Importer, Exporter, Visualization, ResourceTexture | Unchanged | Not part of this bridge; they keep their existing synchronous contract. |
 
 ## Deadlock constraints
 
@@ -269,6 +297,10 @@ Script execution runtime:
 - `src/slic3r/plugin/PluginManager.hpp` / `.cpp` — `ScriptAsyncRuntime` (`instance`, `start`,
   `cancel_plugin`, `has_active_run`, `shutdown`, `reset`, `current_loop`), `ScriptCompletion`,
   `ScriptCompletionFn`, `ScriptLaunchResult`, `launch_script_capability`, `run_script_capability`.
+- `src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp` / `.cpp` — native printer
+  filesystem worker, queue, cancellation, dispatcher generations and pending completion registry.
+- `src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileBridge.cpp` — `IPrinterFileOperations`
+  bridge for `PrinterAgentBase.files_*` hooks.
 - `src/slic3r/plugin/PyPluginTrampoline.hpp` — `invoke_script_execute`, `ScriptExecuteInvocation`,
   `py_is_coroutine`.
 - `src/slic3r/plugin/pluginTypes/script/ScriptPluginCapability.hpp` / `ScriptPluginCapabilityTrampoline.hpp`

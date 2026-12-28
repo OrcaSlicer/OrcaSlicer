@@ -655,7 +655,10 @@ session, unbinds a printer, or changes the Cloud selection or transport. Until t
 command is refused and `print.set_bed_temp` is sent.
 
 The agent reports the `printer_files` feature through `supports_feature` for every printer, so the
-*Storage* tab always uses its file requests ([Message and command flow](printer-agent.md#message-and-command-flow)).
+*Storage* tab uses its agent-backed file requests instead of the native Bambu tunnel
+([Message and command flow](printer-agent.md#message-and-command-flow)). Python printer-agent plugins
+can report the same feature per device and implement the same `IPrinterFileOperations` contract
+through their `PrinterAgentBase.files_*` hooks.
 
 ### Capability flags
 
@@ -1083,17 +1086,20 @@ other command's.
 
 ### The Storage tab
 
-The *Storage* tab is Bambu's file browser for every printer. `MediaFilePanel` holds its views and
+The *Storage* tab is the file browser for every printer. `MediaFilePanel` holds its views and
 `PrinterFileSystem` owns the browser's model and scheduling: listing, grouping, selection, thumbnails,
 download and upload queues, and *Play* and *Open Folder*. The filesystem sends typed requests to an
 `IPrinterFileBackend`. A native printer uses `BambuFileBackend`, which drives Bambu's tunnel library
-directly. An OPCP printer, one whose live printer agent reports the `printer_files` feature through
-`supports_feature`, uses `AgentFileBackend`, which answers the same typed requests from the live printer
-agent's `IPrinterFileOperations` (`files` commands and file transfers) without Bambu's tunnel.
+directly. Any device whose live printer agent reports the `printer_files` feature through
+`supports_feature` uses `AgentFileBackend`, which answers the same typed requests from the live agent's
+`IPrinterFileOperations` without Bambu's tunnel. This is general agent-backed storage: `OrcaPrinterAgent`
+implements `IPrinterFileOperations` over OPCP, and a Python printer-agent plugin can implement the same
+interface through its `PrinterAgentBase.files_*` hooks on the native file worker.
 `MediaFilePanel` selects that route when it creates
 the filesystem and calls `PrinterFileSystem::SetAgentTarget` with the device id and an agent resolver; the
-resolver runs on each open on the filesystem's receive thread. Those calls send the `files` commands on the
-session the printer is selected by, its LAN session or the account's Cloud session. The bytes go over HTTP
+resolver runs on each open on the filesystem's receive thread. For `OrcaPrinterAgent`, those calls send the
+`files` commands on the session the printer is selected by, its LAN session or the account's Cloud session.
+The bytes go over HTTP
 at the LAN session's origin with the access code as `X-Api-Key` ([File commands and
 transfers](../OPCP/opcp/07-files-and-print-jobs.md#file-commands-and-transfers)), or, through the Cloud, on
 the WebRTC connection to the printer, with the same requests and answers ([The connection to a Cloud
@@ -1469,4 +1475,8 @@ entry is removed when the behaviour is fixed. OPCP states only the rules; these 
 - [`IPrinterFileBackend`](../../src/slic3r/GUI/Printer/IPrinterFileBackend.hpp),
   [`BambuFileBackend`](../../src/slic3r/GUI/Printer/BambuFileBackend.cpp) and
   [`AgentFileBackend`](../../src/slic3r/GUI/Printer/AgentFileBackend.cpp) — the typed file backends behind
-  the *Storage* tab: native Bambu tunnel and OPCP agent file operations
+  the *Storage* tab: native Bambu tunnel and agent-backed file operations
+- [`PrinterAgentFileRuntime`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.cpp)
+  and [`PrinterAgentFileBridge`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileBridge.cpp)
+  — the native file worker and Python `PrinterAgentBase.files_*` hook bridge used by plugin-backed
+  storage

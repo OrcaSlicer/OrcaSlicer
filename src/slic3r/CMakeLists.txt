@@ -872,6 +872,9 @@ set(SLIC3R_GUI_SOURCES
     plugin/PluginAuditManager.hpp
     plugin/PluginResolver.cpp
     plugin/PluginResolver.hpp
+    plugin/pluginTypes/printerAgent/PrinterAgentFileBridge.cpp
+    plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.cpp
+    plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapabilityTrampoline.hpp
