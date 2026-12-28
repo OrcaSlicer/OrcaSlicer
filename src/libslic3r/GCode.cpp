@@ -9010,7 +9010,9 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     float seam_overhang = std::numeric_limits<float>::lowest();
     if (!m_config.spiral_mode && !m_spiral_vase_layer && description == "perimeter") {
         assert(m_layer != nullptr);
-        m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang);
+        const auto wall = std::find(region_perimeters.begin(), region_perimeters.end(), &loop_ref);
+        const auto *next_loop = region_perimeters.end() - wall > 1 ? dynamic_cast<const ExtrusionLoop *>(*(wall + 1)) : nullptr;
+        m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang, m_placed_outer_walls, next_loop);
     } else
         loop.split_at(last_pos, false);
 
@@ -9418,6 +9420,7 @@ static bool is_outer_wall(const ExtrusionEntity &wall)
 // Extrude perimeters: Decide where to put seams (hide or align seams).
 std::string GCode::extrude_perimeters(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only)
 {
+    m_placed_outer_walls.clear();
     std::string gcode;
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.perimeters.empty()) {
