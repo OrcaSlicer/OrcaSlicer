@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <catch2/catch_all.hpp>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Exception.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -258,6 +261,137 @@ static std::string sliced_wipe_tower(const DynamicPrintConfig &config)
     return tower;
 }
 
+// Two filaments on a rack of two hotends on one toolhead, changing filament on every layer.
+static DynamicPrintConfig one_toolhead_rack_config()
+{
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({
+        { "extruder_max_nozzle_count", "2" },
+        { "handle_hotend_as_extruder", true },
+    });
+    return config;
+}
+
+TEST_CASE("A one-toolhead hotend rack writes every nozzle change the tower plans", "[WipeTower]")
+{
+    // nozzle_diameter has one entry per toolhead, so a rack on one toolhead has one entry and its nozzle changes
+    // must not depend on that count.
+    const DynamicPrintConfig config = one_toolhead_rack_config();
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    init_print({ cube(10) }, print, model, config);
+    print.apply(model, config);
+    const std::string output = gcode(print);
+
+    size_t planned = 0;
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            if (!tcr.nozzle_change_result.gcode.empty())
+                ++planned;
+    REQUIRE(planned > 1);
+
+    const std::string start_tag = ";" + GCodeProcessor::Nozzle_Change_Start_Tag;
+    size_t written = 0;
+    std::istringstream lines(output);
+    for (std::string line; std::getline(lines, line);)
+        if (line.rfind(start_tag, 0) == 0)
+            ++written;
+    CHECK(written == planned);
+}
+
+// From #18241. The limits fit this tower's prime volume and line width.
+TEST_CASE("Rack hotends use their normal prime volume and configured tower geometry", "[WipeTower][Regression]")
+{
+    const bool line_ironing = GENERATE(false, true);
+    CAPTURE(line_ironing);
+    constexpr double filament_area = PI * 1.75 * 1.75 / 4.;
+    constexpr double layer_height = 0.2;
+    constexpr double line_width = 0.8;
+    constexpr double filament_flow = 15.;
+    constexpr double feedrate_factor = 0.8;
+    constexpr double line_area = layer_height * (line_width - layer_height * (1. - PI / 4.));
+    constexpr double target_feedrate = filament_flow * feedrate_factor * 60. / line_area;
+
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({
+        { "layer_height", layer_height },
+        { "initial_layer_print_height", layer_height },
+        { "extruder_max_nozzle_count", "2" },
+        { "handle_hotend_as_extruder", true },
+        { "filament_prime_volume", "30,30" },
+        { "filament_prime_volume_nc", "60,60" },
+        { "filament_max_volumetric_speed", "15,15" },
+        { "filament_prime_tower_speed_factor_curve", "0.50, 1;0.50, 1" },
+        { "machine_max_speed_x", "200,200" },
+        { "machine_max_speed_y", "200,200" },
+        { "prime_tower_width", 60. },
+        { "prime_tower_skip_points", true },
+        { "prime_tower_line_width", line_width },
+        { "prime_tower_feedrate_factor", feedrate_factor },
+        { "prime_tower_line_ironing", line_ironing },
+        { "use_relative_e_distances", true },
+    });
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    init_print({ cube(10) }, print, model, config);
+    print.apply(model, config);
+    const std::string output = gcode(print);
+
+    const std::string wipe_tag = ";" + GCodeProcessor::Toolchange_Wipe_Tag + " CT0 FL0";
+    const std::string wipe_end = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, true);
+    GCodeReader parser;
+    parser.apply_config(config);
+    bool in_wipe = false;
+    bool uses_configured_width = false;
+    bool has_ironing_move = false;
+    double filament_length = 0.;
+    size_t ordinary_wipes = 0;
+    size_t wipe_lines = 0;
+    parser.parse_buffer(output, [&](GCodeReader &reader, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw == wipe_tag) {
+            in_wipe = true;
+            filament_length = 0.;
+            wipe_lines = 0;
+        } else if (in_wipe && raw == wipe_end) {
+            const double volume = filament_length * filament_area;
+            CHECK(volume > 25.);
+            CHECK(volume < 45.); // Room for the full wipe strokes without using the 60 mm³ carousel prime.
+            CHECK(wipe_lines > 1);
+            in_wipe = false;
+            ++ordinary_wipes;
+        } else if (in_wipe && line.cmd_is("G1") && (line.has_x() || line.has_y())) {
+            if (line.extruding(reader)) {
+                const double length = line.dist_E(reader);
+                const double distance = line.dist_XY(reader);
+                filament_length += length;
+                if (distance > 10.) {
+                    const double width = length * filament_area / (distance * layer_height) + layer_height * (1. - PI / 4.);
+                    uses_configured_width |= std::abs(width - line_width) < 0.005;
+                }
+                // Every stroke moves in X and the steps between them only in Y. The first stroke starts where the
+                // hotend swap left the nozzle, so it is told by its X word rather than by its length.
+                if (line.has_x()) {
+                    // Ironing can split the first stroke into multiple moves. With ironing off,
+                    // each X move is a full stroke and can be matched to the configured ramp.
+                    if (!line_ironing) {
+                        const double expected_feedrate = wipe_lines == 0 ? 0.5 * target_feedrate : target_feedrate;
+                        CHECK_THAT(line.new_F(reader), Catch::Matchers::WithinAbs(expected_feedrate, 1.));
+                    }
+                    ++wipe_lines;
+                }
+            } else if (!line.has_e() && raw.find(" F600") != std::string_view::npos)
+                has_ironing_move = true;
+        }
+    });
+    CHECK(ordinary_wipes > 1);
+    CHECK_FALSE(in_wipe);
+    CHECK(uses_configured_width);
+    CHECK(has_ironing_move == line_ironing);
+}
+
 TEST_CASE("Tower consumption is classified separately for each printer kind", "[WipeTower][Regression]")
 {
     const auto [is_bbl, tower_type] = GENERATE(table<bool, std::string>({
@@ -332,6 +466,46 @@ TEST_CASE("A Type1 tower wipes the same way after a toolchange on every plate", 
     }
 }
 
+static std::vector<double> lowest_purge_y_per_toolchange(const std::string &gcode)
+{
+    const std::string purge_start = ";" + GCodeProcessor::Toolchange_Wipe_Tag;
+    const std::string purge_end   = "; CP TOOLCHANGE END";
+    std::vector<double> rows;
+    for (size_t pos = gcode.find(purge_start); pos != std::string::npos; pos = gcode.find(purge_start, pos + 1)) {
+        const size_t end = gcode.find(purge_end, pos);
+        REQUIRE(end != std::string::npos);
+        double lowest = std::numeric_limits<double>::max();
+        GCodeReader reader;
+        reader.parse_buffer(gcode.substr(pos, end - pos), [&lowest](GCodeReader &parser, const GCodeReader::GCodeLine &line) {
+            if (line.has_e() && line.e() > 0.f)
+                lowest = std::min(lowest, double(line.new_Y(parser)));
+        });
+        rows.push_back(lowest);
+    }
+    return rows;
+}
+
+TEST_CASE("A Type 1 tower without sparse layers purges its first layer from the front of the tower", "[WipeTower][Regression]")
+{
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" },
+                                    { "wipe_tower_no_sparse_layers", "1" },
+                                    { "layer_height", "0.2" },
+                                    { "enable_support", "1" },
+                                    { "raft_layers", "2" },
+                                    { "support_filament", "1" },
+                                    { "support_interface_filament", "1" } });
+    const std::vector<double> rows = lowest_purge_y_per_toolchange(slice_with_prime_tower(config));
+    REQUIRE(rows.size() > 2);
+    // With one tool change per layer, every purge's lowest row is the front of the tower.
+    const double front = *std::min_element(rows.begin(), rows.end());
+    const double line_width = 0.5;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(rows[i], Catch::Matchers::WithinAbs(front, line_width));
+    }
+}
+
 TEST_CASE("The wipe tower's toolchange planner flush follows the gcode flavor", "[WipeTower]")
 {
     SECTION("klipper") {
@@ -369,6 +543,24 @@ TEST_CASE("The wipe tower's toolchange planner flush follows the gcode flavor", 
         CHECK(m400_only_where_needed(tower, true));
         CHECK(unsynced_interface_cooldowns(tower) > 0);
     }
+}
+
+TEST_CASE("A Type 1 tower reheats for the purge without stopping the toolhead", "[WipeTower][Regression]")
+{
+    const std::string flavor = GENERATE("marlin", "klipper");
+    CAPTURE(flavor);
+    DynamicPrintConfig config = wipe_tower_toolchange_config(flavor);
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "filament_cooling_before_tower", "10,10" } });
+    const std::string tower = sliced_wipe_tower(config);
+    const std::string reheat = ";Wipe tower reheat before wipe";
+    size_t reheats = 0;
+    for (size_t pos = tower.find(reheat); pos != std::string::npos; pos = tower.find(reheat, pos + 1), ++reheats) {
+        const size_t line_start = tower.rfind('\n', pos);
+        REQUIRE(line_start != std::string::npos);
+        CHECK(tower.compare(line_start + 1, 4, "M104") == 0);
+        CHECK(tower.compare(line_start >= 4 ? line_start - 4 : 0, 4, "M400") != 0);
+    }
+    CHECK(reheats > 0);
 }
 
 TEST_CASE("The wipe tower sets Klipper's acceleration and accel_to_decel on one line", "[WipeTower]")
@@ -449,6 +641,64 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
     }
     CHECK(heights > 0);
     CHECK(widths > 0);
+}
+
+// Wipe-tower output bypasses model-path metadata generation, so returning to a model must
+// repeat its percentage even when the value is unchanged. This cube's vertical walls stay at 0%,
+// while infill can overhang the gaps between lower-layer extrusion paths.
+TEST_CASE("Overhang metadata resets across wipe tower toolchanges", "[WipeTower][Overhang][Regression]")
+{
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({
+        {"gcode_overhangs", "1"},
+        {"enable_overhang_speed", "0"},
+        {"enable_overhang_bridge_fan", "0"},
+    });
+    const std::string exported = slice_with_prime_tower(config);
+
+    // Every first model extrusion after a tower needs a fresh scalar tag. Only the vertical walls
+    // are guaranteed to stay at 0%; infill has its own support reference and may report nonzero values.
+    // slice_with_prime_tower() prints for a printer that is not a Bambu one.
+    const std::string &tower_end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
+    const std::string &overhang_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, false);
+    const std::string &role_tag      = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    bool awaiting_model_extrusion = false;
+    bool saw_fresh_percentage = false;
+    float percentage = 0.0f;
+    size_t checked_returns = 0;
+    size_t checked_wall_returns = 0;
+    std::string lines_after_tower;
+    ExtrusionRole role = erNone;
+    GCodeReader reader;
+    reader.parse_buffer(exported, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (line.comment().find(tower_end_tag) != std::string_view::npos) {
+            awaiting_model_extrusion = true;
+            saw_fresh_percentage = false;
+            lines_after_tower.clear();
+            return;
+        }
+        if (!awaiting_model_extrusion)
+            return;
+        lines_after_tower += line.raw() + "\n";
+        if (line.comment().find(overhang_tag) == 0) {
+            saw_fresh_percentage = true;
+            percentage = std::stof(std::string(line.comment().substr(overhang_tag.size())));
+        }
+        if (GCodeProcessor::measures_overhang(role) && line.extruding(self) && (line.has_x() || line.has_y())) {
+            CAPTURE(lines_after_tower);
+            CHECK(saw_fresh_percentage);
+            if (is_perimeter(role)) {
+                CHECK_THAT(percentage, Catch::Matchers::WithinAbs(0.0, 1e-6));
+                ++checked_wall_returns;
+            }
+            ++checked_returns;
+            awaiting_model_extrusion = false;
+        }
+    });
+    REQUIRE(checked_returns > 0);
+    REQUIRE(checked_wall_returns > 0);
 }
 
 // What Print feeds the shared estimate. The libslic3r WipeTowerEstimate cases cannot see this:
@@ -2121,4 +2371,330 @@ TEST_CASE("Retracting for the Type 2 tower's crossing travel leaves every extrus
             CHECK_THAT(retracting[i][axis], Catch::Matchers::WithinAbs(primed[i][axis], 1e-3));
         CHECK_THAT(retracting[i][3], Catch::Matchers::WithinAbs(primed[i][3], 1e-4));
     }
+}
+
+TEST_CASE("A Type 1 toolchange with no change G-code travels to the tower before it extrudes", "[WipeTower][Regression]")
+{
+    // Neither change_filament_gcode nor a nozzle change moves the head, so the toolchange itself has
+    // to travel from the part to the tower. Without that travel the tower's first wipe line extrudes
+    // all the way from the part.
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",        true        },
+        { "wipe_tower_type",           "type1"     },
+        { "wipe_tower_wall_type",      "rectangle" },
+        { "prime_tower_width",         40          },
+        { "prime_volume",              45          },
+        { "wipe_tower_x",              120         },
+        { "wipe_tower_y",              60          },
+        { "layer_height",              0.2         },
+        { "change_filament_gcode",     ""          },
+        { "skirt_loops",               0           },
+        { "enable_arc_fitting",        false       },
+        { "timelapse_type",            "0"         },
+        { "enable_wrapping_detection", false       },
+        { "raft_layers",               "0"         } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> filaments = { { { "extruder", "1" } }, { { "extruder", "2" } } };
+
+    // Both cubes are left of x = 60, the tower right of x = 120. No skirt, which would join them.
+    TriangleMesh cube_1 = make_cube(10., 10., 2.);
+    cube_1.translate(20.f, 60.f, 0.f);
+    TriangleMesh cube_2 = make_cube(10., 10., 2.);
+    cube_2.translate(40.f, 60.f, 0.f);
+
+    Print print;
+    Model model;
+    init_print({ std::move(cube_1), std::move(cube_2) }, print, model, config, &filaments, false);
+    print.apply(model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    size_t      tower_extrusions = 0;
+    size_t      crossings        = 0;
+    std::string first_crossing;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (!line.extruding(self) || !(line.has_x() || line.has_y()))
+            return;
+        const double from_x = self.x();
+        const double to_x   = line.has_x() ? line.x() : from_x;
+        if (to_x > 100.)
+            ++tower_extrusions;
+        if ((from_x < 60.) != (to_x < 60.) && crossings++ == 0)
+            first_crossing = std::string(line.raw());
+    });
+    REQUIRE(tower_extrusions > 0);
+    INFO("first extrusion between the parts and the tower: " << first_crossing);
+    CHECK(crossings == 0);
+}
+
+TEST_CASE("A Type 1 switch to another extruder with no change G-code travels back to the tower", "[WipeTower][Regression]")
+{
+    // A tool changer's firmware Tn docks the old head and leaves the new one beside the tower. With no
+    // change G-code the slicer must travel back to the tower before it unretracts and wipes, or the
+    // first wipe line extrudes a string from wherever Tn left the head.
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_num_extruders(2);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",           "type1" },
+        { "change_filament_gcode",     "" },
+        { "nozzle_diameter",           "0.4,0.4" },
+        { "printer_extruder_id",       "1,2" },
+        { "printer_extruder_variant",  "Direct Drive Standard,Direct Drive Standard" },
+        { "extruder_printable_height", "0,0" },
+        { "filament_map_mode",         "Manual" },
+        { "filament_map",              "1,2" },
+        { "wipe_tower_x",              "120" },
+        { "wipe_tower_y",              "120" } });
+    size_flush_to_nozzles(config);
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    TriangleMesh second = cube(20);
+    second.translate(30.f, 0.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ cube(20), std::move(second) }, print, model, config, &overrides, false);
+    print.apply(model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    size_t      toolchanges      = 0;
+    size_t      wipes_from_dock  = 0;
+    bool        after_toolchange = false;
+    std::string first_bad;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.size() >= 2 && raw[0] == 'T' && std::isdigit(static_cast<unsigned char>(raw[1]))) {
+            ++toolchanges;
+            after_toolchange = true;
+            return;
+        }
+        if (!after_toolchange || !(line.has_x() || line.has_y()))
+            return;
+        after_toolchange = false;
+        if (line.extruding(self) && wipes_from_dock++ == 0)
+            first_bad = std::string(raw);
+    });
+    REQUIRE(toolchanges > 0);
+    INFO("first extruding move straight after a toolchange: " << first_bad);
+    CHECK(wipes_from_dock == 0);
+}
+
+// A two-filament print of two 10 mm cubes on a generic machine under the given tower type, with the filament
+// its tower extrudes.
+struct TowerQuestionRun {
+    std::string gcode;
+    double      tower_filament = 0.;
+};
+
+static TowerQuestionRun slice_tower_question(const char *type, bool purge_in_prime_tower, bool semm,
+                                             const char *prime_volume, const char *flush_matrix)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                        type },
+        { "wipe_tower_x",                           "120" },
+        { "wipe_tower_y",                           "120" },
+        { "purge_in_prime_tower",                   purge_in_prime_tower ? "1" : "0" },
+        { "single_extruder_multi_material",         semm ? "1" : "0" },
+        { "prime_volume",                           prime_volume },
+        { "filament_prime_volume",                  std::string(prime_volume) + "," + prime_volume },
+        { "flush_volumes_matrix",                   flush_matrix } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    Print print;
+    Model model;
+    init_print({ cube(10), cube(10) }, print, model, config, &overrides);
+
+    TowerQuestionRun run;
+    run.gcode = Slic3r::Test::gcode(print);
+    bool        in_tower = false;
+    GCodeReader parser;
+    parser.apply_config(print.config());
+    parser.parse_buffer(run.gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
+            in_tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (in_tower && line.extruding(self))
+            run.tower_filament += line.dist_E(self);
+    });
+    return run;
+}
+
+// The start G-code line the slice printed.
+static std::string tower_question_line(const std::string &gcode)
+{
+    const size_t start = gcode.find("; QUESTIONS");
+    REQUIRE(start != std::string::npos);
+    return gcode.substr(start, gcode.find('\n', start) - start);
+}
+
+// Only a Type 2 tower writes its final purge after the last object: nothing but the end G-code follows the
+// last tool change.
+static bool prints_final_purge(const std::string &gcode)
+{
+    const size_t last_tool_change = gcode.rfind("; CP TOOLCHANGE END");
+    REQUIRE(last_tool_change != std::string::npos);
+    return gcode.substr(last_tool_change, gcode.find("; EXECUTABLE_BLOCK_END") - last_tool_change).find("; stop printing object") == std::string::npos;
+}
+
+// Whether a 40 mm object `y` mm up the bed is refused by "No sparse layers", on a rib tower turned half a
+// circle and so printed with its rib offset on the far side. The object only reaches the rod clearance band
+// of the tower, which stands at (150, 150), when its Y span touches the band. The two types add that offset
+// before and after the rotation, which moves the band's edge.
+static bool rib_clearance_refuses_object_at(const char *type, double y)
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",                1 },
+        { "printable_area",                    "0x0,200x0,200x200,0x200" },
+        { "wipe_tower_x",                      150 },
+        { "wipe_tower_y",                      150 },
+        { "prime_tower_width",                 20 },
+        { "layer_height",                      0.2 },
+        { "initial_layer_print_height",        0.2 },
+        { "skirt_loops",                       0 },
+        { "brim_type",                         "no_brim" },
+        { "layer_change_gcode",                "G92 E0\n" },
+        { "wipe_tower_no_sparse_layers",       1 },
+        { "extruder_clearance_height_to_lid",  100 },
+        { "extruder_clearance_height_to_rod",  20 } });
+    config.set_deserialize_strict({ { "wipe_tower_type", type }, { "wipe_tower_wall_type", "rib" }, { "wipe_tower_rotation_angle", "180" } });
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 40.));
+    object->add_instance()->set_offset(Vec3d(20., y, 0.));
+    object->ensure_on_bed();
+    // The filament changes only from 30 mm up, so the compacted tower is short when the object is tall.
+    DynamicPrintConfig range;
+    range.set_key_value("extruder", new ConfigOptionInt(2));
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    object->layer_config_ranges[{ 30., 40. }].assign_config(std::move(range));
+
+    Print print;
+    print.apply(model, config);
+    try {
+        print.process();
+    } catch (const Slic3r::SlicingError &e) {
+        CAPTURE(e.what());
+        REQUIRE_THAT(e.what(), Catch::Matchers::ContainsSubstring("No sparse layers"));
+        return true;
+    }
+    return false;
+}
+
+// The start G-code line and the G-code of a print whose first layer is on filament 1 alone and whose upper layers
+// change to filament 3, so the filament it starts on says whether the tower primes every filament.
+static std::string slice_start_filament(const char *type, bool priming)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle", 3);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                        type },
+        { "wipe_tower_x",                           "120" },
+        { "wipe_tower_y",                           "120" },
+        { "single_extruder_multi_material_priming", priming ? "1" : "0" },
+        { "machine_start_gcode", "; QUESTIONS initial={initial_extruder} priming={if has_single_extruder_multi_material_priming}1{else}0{endif}\n" } });
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance()->set_offset(Vec3d(50., 50., 0.));
+    object->ensure_on_bed();
+    DynamicPrintConfig range;
+    range.set_key_value("extruder", new ConfigOptionInt(3));
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    object->layer_config_ranges[{ 5., 10. }].assign_config(std::move(range));
+
+    Print print;
+    print.apply(model, config);
+    return Slic3r::Test::gcode(print);
+}
+
+// The filaments a print of three tall cubes changes to, in order, under a matrix of the flush volumes between
+// filaments and the same prime volume for every pair.
+static std::vector<int> slice_tool_order(const char *type, bool purge_in_prime_tower, bool semm, const char *flush_matrix)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle", 3);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                type },
+        { "wipe_tower_x",                   "120" },
+        { "wipe_tower_y",                   "120" },
+        { "purge_in_prime_tower",           purge_in_prime_tower ? "1" : "0" },
+        { "single_extruder_multi_material", semm ? "1" : "0" },
+        { "flush_volumes_matrix",           flush_matrix },
+        { "change_filament_gcode",          "; TOOL_ORDER {next_filament_id}\n" } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } }, { { "extruder", "3" } } };
+    Print print;
+    Model model;
+    init_print({ cube(10), cube(10), cube(10) }, print, model, config, &overrides);
+
+    std::vector<int> order;
+    std::istringstream lines(Slic3r::Test::gcode(print));
+    for (std::string line; std::getline(lines, line);)
+        if (line.rfind("; TOOL_ORDER ", 0) == 0)
+            order.push_back(std::stoi(line.substr(13)));
+    return order;
+}
+
+TEST_CASE("Only a Type 2 tower primes every filament and prints a final purge", "[WipeTower]")
+{
+    const std::string type  = GENERATE("type1", "type2");
+    const bool priming      = GENERATE(false, true);
+    const bool type2        = type == "type2";
+    CAPTURE(type, priming);
+
+    // The first layer prints filament 1 and the upper layers filament 3. A Type 2 tower primes every filament in
+    // an order that begins on filament 3 and ends on the first layer's filament 1: it starts on the end of
+    // that order when its priming towers are skipped, and on the beginning of it when it primes, and tells
+    // the start G-code which. A Type 1 tower primes nothing and starts on the first layer's filament.
+    const std::string gcode = slice_start_filament(type.c_str(), priming);
+    const std::string initial = type2 && priming ? "2" : "0";
+    CHECK(tower_question_line(gcode) == "; QUESTIONS initial=" + initial + " priming=" + (type2 && priming ? "1" : "0"));
+    CHECK(prints_final_purge(gcode) == type2);
+}
+
+TEST_CASE("Only a Type 2 tower that purges in the tower of a single-extruder print purges the flush volumes", "[WipeTower]")
+{
+    const std::string type  = GENERATE("type1", "type2");
+    const bool purge_in_tower = GENERATE(false, true);
+    const bool semm         = GENERATE(false, true);
+    const bool type2        = type == "type2";
+    CAPTURE(type, purge_in_tower, semm);
+
+    // The tower purges the flush volumes of the matrix only on a Type 2 tower of a single-extruder
+    // multi-material print that purges in the tower, whose build rewrites them to the prime volume
+    // otherwise. A Type 1 tower never purges the matrix volume in the tower and always purges the prime volume,
+    // which it reads per filament.
+    const double purge          = slice_tower_question(type.c_str(), purge_in_tower, semm, "100", "0,100,100,0").tower_filament;
+    const double matrix_changed = slice_tower_question(type.c_str(), purge_in_tower, semm, "100", "0,400,400,0").tower_filament;
+    const double prime_changed  = slice_tower_question(type.c_str(), purge_in_tower, semm, "400", "0,100,100,0").tower_filament;
+    REQUIRE(purge > 0.);
+    const auto same_purge = [purge](double filament) { return Catch::Matchers::WithinRel(purge, 1e-5).match(filament); };
+    const bool matrix_purge = type2 && purge_in_tower && semm;
+    CHECK(same_purge(matrix_changed) == ! matrix_purge);
+    CHECK(same_purge(prime_changed) == matrix_purge);
+}
+
+TEST_CASE("The tool order follows the flush volumes on a Type 1 tower and on a single-extruder print", "[WipeTower]")
+{
+    const std::string type  = GENERATE("type1", "type2");
+    const bool purge_in_tower = GENERATE(false, true);
+    const bool semm         = GENERATE(false, true);
+    CAPTURE(type, purge_in_tower, semm);
+
+    // The tool ordering picks the cheapest order of the filaments of a layer from the flush volumes of the
+    // matrix on a Type 1 tower and on any single-extruder multi-material print, whose firmware purges them
+    // when the tower does not, and sees the same prime volume for every pair otherwise. Matrices that make
+    // the ascending and the descending cycle of the three filaments cheap give different orders in the
+    // first case and the same order in the second.
+    const std::vector<int> ascending  = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,10,400,400,0,10,10,400,0");
+    const std::vector<int> descending = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,400,10,10,0,400,400,10,0");
+    REQUIRE(ascending.size() > 3);
+    CHECK((ascending != descending) == (type == "type1" || semm));
+}
+
+TEST_CASE("Each tower type refuses an object at its own rib offset clearance", "[WipeTower]")
+{
+    // The first Y at which the object is refused, within half a millimetre.
+    const auto [type, y, refused] = GENERATE(table<std::string, double, bool>({
+        { "type1", 66.0, false }, { "type1", 67.5, true },
+        { "type2", 65.0, false }, { "type2", 66.5, true } }));
+    CAPTURE(type, y);
+    CHECK(rib_clearance_refuses_object_at(type.c_str(), y) == refused);
 }

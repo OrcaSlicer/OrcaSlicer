@@ -212,6 +212,7 @@ struct Caninfo
     float           k = 0.0f;
     float           n = 0.0f;
     std::vector<wxColour> material_cols;
+    bool            can_refresh = true; // Orca: the printer can re-read this slot on request
 
 public:
     bool operator==(const Caninfo& other) const
@@ -226,7 +227,8 @@ public:
             filament_id == other.filament_id &&
             k == other.k &&
             n == other.n &&
-            material_cols == other.material_cols)
+            material_cols == other.material_cols &&
+            can_refresh == other.can_refresh)
         {
             return true;
         }
@@ -378,8 +380,6 @@ protected:
     wxString         m_refresh_id;
     wxBoxSizer *     m_size_body;
     virtual void     DoSetSize(int x, int y, int width, int height, int sizeFlags = wxSIZE_AUTO);
-
-    bool m_disable_mode{ false };
 };
 
 /*************************************************

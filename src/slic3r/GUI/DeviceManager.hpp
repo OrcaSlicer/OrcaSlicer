@@ -29,6 +29,7 @@
 #include "DeviceCore/DevDefs.h"
 #include "DeviceCore/DevConfigUtil.h"
 #include "DeviceCore/DevFirmware.h"
+#include "DeviceCore/DevExtruderSystem.h" // DevAgentToolheads
 #include "DeviceCore/DevCalib.h" // Orca: adopt DeviceCore split (defines DevCalib, CalibStatus, ManualPaCaliMethod)
 #include "DeviceErrorDialog.hpp"
 
@@ -129,6 +130,7 @@ private:
     DevLamp*          m_lamp;
     std::shared_ptr<DevExtensionTool> m_extension_tool;
     DevExtderSystem*  m_extder_system;
+    DevAgentToolheads m_agent_toolheads;
     DevNozzleSystem*  m_nozzle_system;
     std::shared_ptr<DevFilaSystem> m_fila_system;
     DevFilaSwitch*    m_fila_switch;
@@ -243,6 +245,8 @@ public:
 
     //PRINTER_TYPE printer_type = PRINTER_3DPrinter_UKNOWN;
     std::string printer_type;       /* model_id */
+    // Firmware model code reported by /info at discovery ("F012"); see BBLocalMachine.
+    std::string model_code;
 
     // id of the IPrinterAgent that was used to discover or bind this device (IPrinterAgent::get_agent_info().id,
     // e.g. "bbl"), stamped at creation time — not derived from get_agent(), since m_agent is a single
@@ -384,6 +388,8 @@ public:
 
     /* parts */
     DevExtderSystem* GetExtderSystem() const { return m_extder_system; }
+    // Orca: every toolhead of a printer agent other than Bambu's that reports them; empty otherwise
+    const DevAgentToolheads& GetAgentToolheads() const { return m_agent_toolheads; }
     std::weak_ptr<DevExtensionTool> GetExtensionTool() const { return m_extension_tool; }
 
     DevNozzleSystem* GetNozzleSystem() const { return m_nozzle_system;}

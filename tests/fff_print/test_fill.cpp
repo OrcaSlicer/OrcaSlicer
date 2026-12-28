@@ -2637,7 +2637,8 @@ TEST_CASE("Sparse plane-path anchors match the printed infill", "[Fill][Internal
 
 // Orca: Slices the meshes as the parts of one object, where they are, with modifiers of their own config.
 static Print &slice_parts(Print &print, DynamicPrintConfig config, const std::vector<TriangleMesh> &parts,
-                          const std::vector<std::pair<TriangleMesh, DynamicPrintConfig>> &modifiers = {})
+                          const std::vector<std::pair<TriangleMesh, DynamicPrintConfig>> &modifiers = {},
+                          const std::function<void(ModelObject &)> &configure_object = {})
 {
     config.set_deserialize_strict({{"layer_height", 0.2},
                                    {"initial_layer_print_height", 0.2},
@@ -2650,6 +2651,8 @@ static Print &slice_parts(Print &print, DynamicPrintConfig config, const std::ve
         model.objects.front()->add_volume(TriangleMesh(parts[i]), ModelVolumeType::MODEL_PART, false);
     for (const auto &[mesh, modifier_config] : modifiers)
         model.objects.front()->add_volume(TriangleMesh(mesh), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(modifier_config);
+    if (configure_object)
+        configure_object(*model.objects.front());
     print.apply(model, config);
     print.process();
     return print;
@@ -2923,6 +2926,216 @@ TEST_CASE("Adaptive infill fills each body like the body sliced alone", "[Fill][
     const std::pair<double, double> unmatched = frame_and_pillar_unmatched(config);
     CHECK(unmatched.first < 0.02);
     CHECK(unmatched.second < 0.02);
+}
+
+static const Layer &layer_at_print_z(const Print &print, double z)
+{
+    const Layer *layer = print.objects().front()->get_layer_at_printz(z, EPSILON);
+    REQUIRE(layer != nullptr);
+    return *layer;
+}
+
+static ExPolygons top_mask(const Layer &layer, bool from_slices = false)
+{
+    ExPolygons top;
+    for (const LayerRegion *region : layer.regions())
+        append(top, to_expolygons((from_slices ? region->slices : region->fill_surfaces).filter_by_type(stTop)));
+    translate(top, layer.object()->instances().front().shift);
+    return union_ex(top);
+}
+
+static double mask_difference_area(const ExPolygons &a, const ExPolygons &b)
+{
+    return (area(diff_ex(a, b)) + area(diff_ex(b, a))) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+TEST_CASE("Top surface settings stay within their modifier region", "[Fill][Regression]")
+{
+    const std::string setting = GENERATE("top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction");
+    CAPTURE(setting);
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"top_surface_expansion", 2.}, {"top_shell_layers", 3},
+                                   {"bottom_shell_layers", 3}, {"wall_loops", 2},
+                                   {"top_surface_pattern", "monotonicline"}});
+    TriangleMesh body = make_cube(40, 40, 3);
+    // Put the same feature in each half, away from the modifier boundary.
+    // The direction case needs enclosed holes; the margin case needs features
+    // reaching the physical walls.
+    const bool margin = setting == "top_surface_expansion_margin";
+    TriangleMesh feature = make_cube(8, margin ? 40 : 16, 3);
+    feature.translate(8, margin ? 0 : 12, 3);
+    body.merge(feature);
+    feature.translate(16, 0, 0);
+    body.merge(feature);
+    TriangleMesh modifier = make_cube(20, 40, 6);
+    DynamicPrintConfig override_config;
+    if (setting == "top_surface_expansion")
+        override_config.set_deserialize_strict({{setting, 0.}});
+    else if (setting == "top_surface_expansion_margin")
+        override_config.set_deserialize_strict({{setting, 2.}});
+    else
+        override_config.set_deserialize_strict(setting, "outward");
+    Print baseline, modified, control;
+    slice_parts(baseline, config, {body});
+    slice_parts(modified, config, {body}, {{modifier, override_config}});
+    DynamicPrintConfig control_config = config;
+    control_config.apply(override_config);
+    slice_parts(control, control_config, {body});
+    // Sample the covered features and include the wall-adjacent band.
+    const Polygon left = rectangle(7, 0, 10, 40).contour;
+    const Polygon right = rectangle(23, 0, 10, 40).contour;
+    auto top = [](const Print &print, const Polygon &clip) {
+        return intersection_ex(top_mask(layer_at_print_z(print, 3.)), Polygons{clip});
+    };
+    // Verify that both samples respond to the setting before checking isolation.
+    const ExPolygons baseline_left = top(baseline, left), control_left = top(control, left);
+    const ExPolygons baseline_right = top(baseline, right), control_right = top(control, right);
+    REQUIRE(mask_difference_area(baseline_left, control_left) > 0.1);
+    REQUIRE(mask_difference_area(baseline_right, control_right) > 0.1);
+    CHECK(mask_difference_area(top(modified, left), control_left) < 0.01);
+    CHECK(mask_difference_area(top(modified, right), baseline_right) < 0.01);
+}
+
+TEST_CASE("Top fill stays out of a thin modifier with no top shells", "[Fill][Regression]")
+{
+    const std::string walls = GENERATE("classic", "arachne");
+    const bool raised_feature = GENERATE(false, true);
+    CAPTURE(walls, raised_feature);
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"wall_generator", walls}, {"wall_loops", 2},
+                                   {"top_shell_layers", 3}, {"top_surface_density", "100%"},
+                                   {"bottom_shell_layers", 3}, {"minimum_sparse_infill_area", 0.},
+                                   {"sparse_infill_density", "15%"}, {"top_surface_expansion", 0.},
+                                   {"top_surface_pattern", "monotonicline"}});
+    constexpr double width = 0.15;
+    TriangleMesh modifier = make_cube(width, 32, 4);
+    modifier.translate(15 - width / 2, -1, -0.5);
+    DynamicPrintConfig no_top;
+    no_top.set_deserialize_strict({{"top_shell_layers", 0}, {"top_shell_thickness", 0.}});
+    TriangleMesh body = make_cube(30, 30, 3);
+    if (raised_feature) {
+        TriangleMesh feature = make_cube(4, 4, 2);
+        feature.translate(4, 4, 3);
+        body.merge(feature);
+    }
+    Print print;
+    slice_parts(print, config, {body}, {{modifier, no_top}});
+    const Layer &layer = layer_at_print_z(print, 3.);
+    const Polygon strip = rectangle(15 - width / 2 + EPSILON, 3, width - 2 * EPSILON, 24).contour;
+    const ExPolygons top = top_mask(layer);
+    REQUIRE_FALSE(top.empty());
+    CHECK(intersection_ex(top, Polygons{strip}).empty());
+    Polylines paths = layer_paths(layer, erTopSolidInfill);
+    REQUIRE_FALSE(paths.empty());
+    for (Polyline &path : paths)
+        path.translate(layer.object()->instances().front().shift);
+    CHECK(intersection_pl(paths, Polygons{strip}).empty());
+}
+
+TEST_CASE("Disjoint top surfaces use their own narrow feature filtering width", "[Fill][Regression]")
+{
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"outer_wall_line_width", 0.4}, {"top_surface_expansion", 0.}});
+    // The raised feature leaves a 0.1 mm exposed strip, wider than twice the
+    // narrow region's filtering radius but narrower than twice the wide one's.
+    TriangleMesh narrow = make_cube(20, 20, 3);
+    TriangleMesh feature = make_cube(19.9, 16, 3);
+    feature.translate(0.1, 2, 3);
+    narrow.merge(feature);
+    TriangleMesh wide = narrow;
+    wide.translate(25, 0, 0);
+    TriangleMesh modifier = make_cube(22, 22, 7);
+    modifier.translate(24, -1, -0.5);
+    DynamicPrintConfig wide_config;
+    wide_config.set_deserialize_strict({{"outer_wall_line_width", 0.6}});
+    Print print;
+    slice_parts(print, config, {narrow, wide}, {{modifier, wide_config}});
+
+    const ExPolygons top = top_mask(layer_at_print_z(print, 3.), true);
+    Polygon strip = rectangle(0.03, 4, 0.04, 12).contour;
+    CHECK(area(intersection_ex(top, Polygons{strip})) * SCALING_FACTOR * SCALING_FACTOR > 0.4);
+    strip.translate(Point::new_scale(25, 0));
+    CHECK(intersection_ex(top, Polygons{strip}).empty());
+}
+
+TEST_CASE("An inactive modifier leaves the top fill of active regions unchanged", "[Fill][Regression]")
+{
+    const bool change_solid_speed = GENERATE(false, true);
+    const bool spiral_band = GENERATE(false, true);
+    CAPTURE(change_solid_speed, spiral_band);
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"top_shell_layers", 3}, {"bottom_shell_layers", 3},
+                                   {"top_surface_expansion", 0.}, {"top_surface_pattern", "monotonicline"},
+                                   {"top_layer_direction", 0.}, {"top_surface_density", "100%"},
+                                   {"top_surface_line_width", 0.4},
+                                   {"sparse_infill_density", "20%"}});
+    TriangleMesh body = make_cube(40, 40, 3);
+    TriangleMesh feature = make_cylinder(3.25, 3);
+    feature.translate(20, 20, 3);
+    body.merge(feature);
+    // A curved shared boundary exposes the independent-offset rounding defect.
+    TriangleMesh active = make_cylinder(7, 4);
+    active.translate(20, 20, 0);
+    TriangleMesh second_active = make_cylinder(4, 4);
+    second_active.translate(30, 10, 0);
+    TriangleMesh inactive = make_cube(10, 10, 1);
+    inactive.translate(25, 25, 0);
+    DynamicPrintConfig dense, lower;
+    dense.set_deserialize_strict({{"sparse_infill_density", "60%"}});
+    if (change_solid_speed)
+        dense.set_deserialize_strict({{"internal_solid_infill_speed", 42.}});
+    lower.set_deserialize_strict({{"top_surface_expansion", 1.}});
+    // A spiral band farther up the feature must not affect the ordinary top below it.
+    auto configure = [spiral_band](ModelObject &object) {
+        if (spiral_band) {
+            DynamicPrintConfig range;
+            range.set_deserialize_strict({{"range_spiral_mode", true}, {"layer_height", 0.2}});
+            object.layer_config_ranges[{4.2, 5.4}].assign_config(range);
+        }
+    };
+    Print unmodified, baseline, modified;
+    slice_parts(unmodified, config, {body}, {}, configure);
+    slice_parts(baseline, config, {body}, {{active, dense}, {second_active, dense}}, configure);
+    slice_parts(modified, config, {body}, {{active, dense}, {second_active, dense}, {inactive, lower}}, configure);
+    std::vector<ExPolygons> masks;
+    std::array<size_t, 2> reference_line_counts{};
+    for (const Print *print : {&unmodified, &baseline, &modified}) {
+        CHECK(print->has_spiral_mode() == spiral_band);
+        const Layer &layer = layer_at_print_z(*print, 3.);
+        ExPolygons top = top_mask(layer);
+        REQUIRE(top.size() == 1);
+        // Physical classification has only the raised feature's hole. Fill grouping
+        // uses the standard safety offset to join independently rounded region edges.
+        const ExPolygons classified = top_mask(layer, true);
+        REQUIRE(classified.size() == 1);
+        CHECK(classified.front().holes.size() == 1);
+        const ExPolygons grouped = union_safety_offset_ex(top);
+        REQUIRE(grouped.size() == 1);
+        CHECK(grouped.front().holes.size() == 1);
+
+        // Horizontal top lines cross the circular modifier edge in this window,
+        // clear of the raised feature and all physical walls.
+        Polylines paths = layer_paths(layer, erTopSolidInfill);
+        for (Polyline &path : paths)
+            path.translate(layer.object()->instances().front().shift);
+        size_t window_id = 0;
+        for (const Polygon &window : {rectangle(10, 24, 8, 2).contour, rectangle(24, 4, 12, 12).contour}) {
+            const Polylines clipped = intersection_pl(paths, Polygons{window});
+            REQUIRE(clipped.size() >= 3);
+            if (print == &unmodified)
+                reference_line_counts[window_id] = clipped.size();
+            CHECK(clipped.size() == reference_line_counts[window_id++]);
+            const double width = unscale<double>(get_extents(window).size().x());
+            for (const Polyline &path : clipped)
+                CHECK(std::abs(path.points.front().x() - path.points.back().x()) >= scale_(width - 0.02));
+        }
+        masks.push_back(std::move(top));
+    }
+    // Both modifier configurations must retain the physical top of the original.
+    for (size_t i = 1; i < masks.size(); ++i)
+        CHECK(mask_difference_area(masks.front(), masks[i]) < 0.01);
+    CHECK(diff_ex(masks[1], masks[2], ApplySafetyOffset::Yes).empty());
+    CHECK(diff_ex(masks[2], masks[1], ApplySafetyOffset::Yes).empty());
 }
 
 TEST_CASE("Adaptive infill of a modifier leaves the density of the other regions", "[Fill][Regression]")
