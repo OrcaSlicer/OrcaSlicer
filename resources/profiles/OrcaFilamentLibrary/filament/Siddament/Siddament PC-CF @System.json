@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "Siddament PC-CF @System",
+	"inherits": "Siddament PC-CF @base",
+	"from": "system",
+	"setting_id": "hJL7F2Rf7GMVhtOI",
+	"instantiation": "true",
+	"compatible_printers": []
+}
