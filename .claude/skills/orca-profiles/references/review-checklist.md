@@ -19,6 +19,7 @@ affected preset types. The table lists the gaps CI cannot see, so only a reviewe
 | A renamed printer model, or one moved to another bundle, which changes its derived `model_id` ([rules](machine-profiles.md#model_id)) | Printers already added with the old id show as incompatible with the preset when sending, and OPCP printers that report it stop matching |
 | A preset differentiated only by colour, or an all-printer library preset without `@System` | Per-colour presets split one product across several ids and the selector fills with near-duplicates; CI stays green |
 | Plate temperatures for plates the printer has | The user's plate reads an unset or inherited temperature |
+| A `machine_model`'s `default_bed_type` that its filaments set no temperature for | The printer starts on that plate and its bed is too cold |
 | Per-extruder vector length on a multi-extruder printer | Silently padded (with the **first** value) or truncated |
 | A new variant appended instead of inserted at its variant index, a variant array widened on a base with a shorter list, or a variant a filament/process lacks | Values shift onto the wrong extruder, are cut before any child inherits them, or resolve to the first variant: High Flow silently gets Standard values |
 | A name that ignores its type's convention: a printer model in a `process` quality position, or an unrelated target label or base name left in a copied preset | The selector misrepresents the preset's quality or intended printer |
@@ -173,6 +174,10 @@ numbers nobody measured.
 A filament sets the plate temperature for every plate the printer plausibly has, as its siblings do;
 `textured_cool_plate_temp` is the one most often forgotten
 ([twelve keys](filament-profiles.md#bed-temperature-is-twelve-keys-not-one)).
+
+A `machine_model`'s `default_bed_type`, often copied in with an import, picks the plate the printer starts
+on. Check that the filaments compatible with the printer set that plate's temperatures: an unset one is
+45 °C or less, and 0 means the filament does not support the plate.
 
 ## 12. Asset references (not checked anywhere)
 
