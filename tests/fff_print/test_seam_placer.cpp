@@ -1591,7 +1591,7 @@ TEST_CASE("Staggered inner seam stays next to a seam on a hairpin corner", "[Sea
     CHECK_THAT((unscale(placed.first_point()) - unscale(tip)).norm(), Catch::Matchers::WithinAbs(0.0, 1.0));
 }
 
-TEST_CASE("Staggered inner seams advance in the direction of the previous wall for every wall order", "[SeamPlacer][Regression]")
+TEST_CASE("Staggered inner seams advance in the print direction for every wall order", "[SeamPlacer][Regression]")
 {
     const std::string wall_generator = GENERATE("classic", "arachne");
     const std::string wall_sequence = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
@@ -1623,23 +1623,29 @@ TEST_CASE("Staggered inner seams advance in the direction of the previous wall f
         SeamPlacer::PlacedOuterWalls placed_outer_walls;
         Vec2d previous_start = Vec2d::Zero();
         double previous_direction = 0.;
+        bool previous_is_outer = false;
         for (size_t i = 0; i < walls.entities.size(); ++i) {
             const auto *loop = dynamic_cast<const ExtrusionLoop *>(walls.entities[i]);
             REQUIRE(loop != nullptr);
             ExtrusionLoop placed = *loop;
             float overhang = 0.0f;
-            placer.place_seam(layer, placed, Point(0, 0), overhang, placed_outer_walls);
+            const auto *next = i + 1 < walls.entities.size() ? dynamic_cast<const ExtrusionLoop *>(walls.entities[i + 1]) : nullptr;
+            placer.place_seam(layer, placed, Point(0, 0), overhang, placed_outer_walls, next);
             const Vec2d start = unscale(Point(placed.first_point() - center));
             const double direction = placed.is_counter_clockwise() ? 1. : -1.;
+            const bool is_outer = loop->inset_idx == 0;
             if (i > 0) {
-                const double advance = previous_direction * std::atan2(cross2(previous_start, start), previous_start.dot(start)) * 10.;
+                // Moves into and out of the outer wall go its way, so the nozzle turns around on the inner walls.
+                const double advance = (is_outer ? direction : previous_direction) * std::atan2(cross2(previous_start, start), previous_start.dot(start)) * 10.;
                 CAPTURE(layer_idx, i, advance);
                 CHECK(advance > 0.1);
-                CHECK(advance < 2.);
+                CHECK(advance < 3.);
+                CHECK((direction == previous_direction || is_outer || previous_is_outer));
                 opposite_walls += direction != previous_direction;
             }
             previous_start = start;
             previous_direction = direction;
+            previous_is_outer = is_outer;
         }
     }
     CHECK((opposite_walls > 0) == (reverse_internal == "1"));

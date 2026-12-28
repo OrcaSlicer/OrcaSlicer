@@ -2550,7 +2550,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
 
 void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
                             const Point &last_pos, float& overhang,
-                            PlacedOuterWalls &placed_outer_walls) const {
+                            PlacedOuterWalls &placed_outer_walls, const ExtrusionLoop *next_loop) const {
   using namespace SeamPlacerImpl;
   const PrintObject *po = layer->object();
   // Must not be called with supprot layer.
@@ -2668,9 +2668,11 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
       // Whole laps end where they started; dropping them keeps the walk below one lap. The walk measures in XY.
       const float lap = static_cast<float>(unscale<double>(loop.polygon().length()));
       depth = std::fmod(depth, lap);
-      // Each wall has to start ahead of the previous one, in the direction that one was printed. So walls printed
-      // before their outer wall, or right after a wall of the opposite direction, shift backwards.
-      if (!follows_direction)
+      // Each wall starts ahead of the previous one, in the direction that one was printed. The exception is an outer
+      // wall printed the other way: the nozzle turns at the end of the inner wall, where a blob stays hidden.
+      const bool turns_before_outer_wall = placed_outer_wall == placed_outer_walls.end() && next_loop != nullptr &&
+                                           is_outer_wall(*next_loop) && next_loop->polygon().is_counter_clockwise() != is_ccw;
+      if (!follows_direction && !turns_before_outer_wall)
         depth = lap - depth;
 
       while (depth > 0.0f) {

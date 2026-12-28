@@ -171,8 +171,9 @@ public:
   // Outer walls whose seam was already placed, and whether the last wall printed on each runs counter-clockwise.
   using PlacedOuterWalls = std::unordered_map<const SeamPlacerImpl::Perimeter*, bool>;
 
+  // next_loop is the wall printed after this one, if it is a loop.
   void place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos, float& overhang,
-                  PlacedOuterWalls &placed_outer_walls) const;
+                  PlacedOuterWalls &placed_outer_walls, const ExtrusionLoop *next_loop = nullptr) const;
 private:
   std::string m_precise_seam_warning;
 
