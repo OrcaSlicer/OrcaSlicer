@@ -458,7 +458,8 @@ protected:
         void write(const char* what);
         // The two halves of write(), which can run on different threads: the first one collects the masses of the extrusions,
         // the second one writes the string into a file and adds up these masses.
-        void estimate(const GCodeReader::ParsedBuffer& what, std::vector<GCodeProcessor::ExtrusionMass>& masses) { m_processor.process_buffer(what, masses); }
+        void estimate(const GCodeReader::ParsedBuffer& what, std::vector<GCodeProcessor::ExtrusionMass>& masses, SpareBlocks& spare_blocks)
+            { m_processor.process_buffer(what, masses, &spare_blocks); }
         void write_estimated(const GCodeReader::ParsedBuffer& what, const std::vector<GCodeProcessor::ExtrusionMass>& masses);
 
         // Write a string into a file.

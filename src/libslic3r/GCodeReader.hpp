@@ -113,6 +113,7 @@ public:
         explicit ParsedBuffer(std::string buffer);
 
         const std::string& text() const { return m_text; }
+        size_t             lines_count() const { return m_lines.size(); }
 
         template<typename Callback>
         void for_each_line(Callback callback) const

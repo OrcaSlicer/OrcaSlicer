@@ -4109,11 +4109,12 @@ void GCodeProcessor::process_buffer(const std::string &buffer)
     });
 }
 
-void GCodeProcessor::process_buffer(const GCodeReader::ParsedBuffer& buffer, std::vector<ExtrusionMass>& masses)
+void GCodeProcessor::process_buffer(const GCodeReader::ParsedBuffer& buffer, std::vector<ExtrusionMass>& masses, SpareBlocks* spare_blocks)
 {
     masses.clear();
-    const ScopeGuard direct_masses([this]() { m_pending_masses = nullptr; });
-    m_pending_masses = &masses;
+    const ScopeGuard restore([this]() { m_pending_masses = nullptr; SpareBlocks::current = nullptr; });
+    m_pending_masses     = &masses;
+    SpareBlocks::current = spare_blocks;
     buffer.for_each_line([this](const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
 }
 

@@ -15,6 +15,8 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/SpareBlocks.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -2356,4 +2358,36 @@ TEST_CASE("Line overhang profiles stop at the first move that does not continue 
     REQUIRE(result.moves.back().type == EMoveType::Extrude);
     CHECK(result.moves.back().overhang_profile_id == 0);
     CHECK_THAT(result.moves.back().overhang_percentage, Catch::Matchers::WithinAbs(100.0, 1e-6));
+}
+
+TEST_CASE("Parsed G-code gives the same moves with and without prepared memory", "[GCodeProcessor]")
+{
+    std::string gcode = "G90\nM83\nG1 X0 Y0 Z0.2 F6000\n";
+    for (int i = 0; i < 10000; ++i)
+        gcode += "G1 X" + std::to_string(i % 2 * 20) + " Y" + std::to_string(i % 100) + " E1\n";
+
+    GCodeProcessor plain;
+    plain.apply_config(FullPrintConfig());
+    plain.initialize_result_moves();
+    plain.process_buffer(gcode);
+
+    // Fewer blocks than the moves need, so some are allocated the usual way.
+    SpareBlocks spare(GCodeProcessorResult::MOVES_PER_BLOCK * sizeof(GCodeProcessorResult::MoveVertex));
+    spare.prepare(2);
+    REQUIRE(spare.size() == 2);
+    GCodeProcessor prepared;
+    prepared.apply_config(FullPrintConfig());
+    prepared.initialize_result_moves();
+    std::vector<GCodeProcessor::ExtrusionMass> masses;
+    prepared.process_buffer(GCodeReader::ParsedBuffer(gcode), masses, &spare);
+    CHECK(spare.size() == 0);
+    CHECK(SpareBlocks::current == nullptr);
+
+    const GCodeProcessorResult::Moves &expected = plain.get_result().moves;
+    const GCodeProcessorResult::Moves &moves    = prepared.get_result().moves;
+    REQUIRE(expected.size() > 2 * GCodeProcessorResult::MOVES_PER_BLOCK);
+    REQUIRE(moves.size() == expected.size());
+    CHECK(std::equal(moves.begin(), moves.end(), expected.begin(), [](const auto &l, const auto &r) {
+        return l.type == r.type && l.position == r.position && l.actual_feedrate == r.actual_feedrate && l.time == r.time;
+    }));
 }

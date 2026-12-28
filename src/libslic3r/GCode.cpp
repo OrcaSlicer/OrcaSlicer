@@ -62,6 +62,7 @@
 #include <Eigen/Geometry>
 #include <Shiny/ShinyMacros.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstddef>
 #include <boost/algorithm/string/predicate.hpp>
@@ -5461,22 +5462,34 @@ static auto layers_output(OutputStream &output_stream)
         Parsed gcode;
         Masses masses;
     };
-    // The masses of a layer take megabytes. Reusing the memory of the layers already written spares the estimate, the slowest
-    // stage, from growing and touching new memory for each layer.
-    auto spare_masses = std::make_shared<tbb::concurrent_queue<Masses>>();
+    // The masses and the preview moves of a layer take megabytes. This spares the estimate, the slowest stage, from waiting for
+    // new memory: it reuses the memory of the masses already added up, and the parallel stage prepares the memory of the moves.
+    struct SpareMemory
+    {
+        tbb::concurrent_queue<Masses> masses;
+        SpareBlocks                   moves{GCodeProcessorResult::MOVES_PER_BLOCK * sizeof(GCodeProcessorResult::MoveVertex)};
+        std::atomic<size_t>           lines_ahead{0};
+    };
+    auto spare = std::make_shared<SpareMemory>();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
-               [](std::string gcode) { return Parsed(std::move(gcode)); }) &
+               [spare](std::string gcode) {
+                   Parsed parsed(std::move(gcode));
+                   // A line adds up to three moves: its own, and one at each change of its actual speed.
+                   spare->moves.prepare((spare->lines_ahead += parsed.lines_count()) * 3 / GCodeProcessorResult::MOVES_PER_BLOCK);
+                   return parsed;
+               }) &
            tbb::make_filter<Parsed, Estimated>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream, spare_masses](Parsed gcode) {
+               [&output_stream, spare](Parsed gcode) {
                    Masses masses;
-                   spare_masses->try_pop(masses);
-                   output_stream.estimate(gcode, masses);
+                   spare->masses.try_pop(masses);
+                   output_stream.estimate(gcode, masses, spare->moves);
+                   spare->lines_ahead -= gcode.lines_count();
                    return Estimated{std::move(gcode), std::move(masses)};
                }) &
            tbb::make_filter<Estimated, void>(slic3r_tbb_filtermode::serial_in_order,
-               [&output_stream, spare_masses](Estimated layer) {
+               [&output_stream, spare](Estimated layer) {
                    output_stream.write_estimated(layer.gcode, layer.masses);
-                   spare_masses->push(std::move(layer.masses));
+                   spare->masses.push(std::move(layer.masses));
                });
 }
 

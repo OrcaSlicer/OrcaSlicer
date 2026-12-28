@@ -18,6 +18,7 @@
 #include "libslic3r/GCode/ExclusionVolumePathCheck.hpp"
 #include "libslic3r/GCode/MachineFrameTransform.hpp"
 #include "libslic3r/GCode/OverhangMetadata.hpp"
+#include "libslic3r/GCode/SpareBlocks.hpp"
 #include <boost/container/deque.hpp>
 #include <boost/container/options.hpp>
 
@@ -291,7 +292,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         // Orca: kept in blocks, as a large print has tens of millions of moves. A vector would copy all of them each time
         // it grows, and hold both copies while it does. std::deque has no block size to set, and MSVC's holds one move per block.
-        using Moves = boost::container::deque<MoveVertex, void, boost::container::deque_options_t<boost::container::block_size<4096>>>;
+        static constexpr size_t MOVES_PER_BLOCK = 4096;
+        using Moves = boost::container::deque<MoveVertex, SpareBlocksAllocator<MoveVertex>,
+                                              boost::container::deque_options_t<boost::container::block_size<MOVES_PER_BLOCK>>>;
 
         struct SliceWarning {
             int         level;                  // 0: normal tips, 1: warning; 2: error
@@ -1698,7 +1701,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void process_buffer(const std::string& buffer);
         // Replaces masses by those of the extrusions, for add_masses() to add up in the same order. It may run on another thread
         // than this one, as only it, reset() and finalize() use the summed masses.
-        void process_buffer(const GCodeReader::ParsedBuffer& buffer, std::vector<ExtrusionMass>& masses);
+        // The moves take their memory from spare_blocks first.
+        void process_buffer(const GCodeReader::ParsedBuffer& buffer, std::vector<ExtrusionMass>& masses, SpareBlocks* spare_blocks = nullptr);
         void add_masses(const std::vector<ExtrusionMass>& masses);
         void finalize(bool post_process);
 
