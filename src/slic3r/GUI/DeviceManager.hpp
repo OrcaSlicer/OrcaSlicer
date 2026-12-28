@@ -1041,8 +1041,8 @@ public:
     // command", for the rest of the session (start_status_session()).
     [[nodiscard]] bool offers_command(const std::string& command) const;
     // Records that the printer answered `command` ("print.motors_off") -19 "unsupported command", which
-    // offers_command() then refuses. True when the app hides that command's control instead of telling
-    // the refusal.
+    // offers_command() then refuses. True when that command's control goes instead of telling the
+    // refusal.
     bool opcp_note_unsupported(const std::string& command, int failure, const std::string& reason);
 
     // The OPCP extensions of the printer (OPCP 12, The extensions object): the latest capability

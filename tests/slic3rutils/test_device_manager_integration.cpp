@@ -6011,7 +6011,7 @@ TEST_CASE("An OPCP printer's motors go off only while no job is preparing, print
     }
 }
 
-TEST_CASE("A control the printer answers \"unsupported command\" hides for the session; another refusal tells why", "[DeviceManager][OPCP]")
+TEST_CASE("A control the printer answers \"unsupported command\" is off for the session, and a refused press tells why", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
@@ -6027,14 +6027,22 @@ TEST_CASE("A control the printer answers \"unsupported command\" hides for the s
     CHECK(object.offers_command("print.motors_off"));
     CHECK(object.last_command_refusal == opcp_refusal_notice("print.motors_off", "a job is printing"));
 
-    // "unsupported command" hides the control without a notice, whichever client asked.
+    // "unsupported command" takes the command away for the session and tells the person who pressed it.
     object.last_command_refusal.clear();
     reply("motors_off", "20042", R"("result":-19,"reason":"unsupported command")");
     CHECK_FALSE(object.offers_command("print.motors_off"));
     CHECK(object.offers_command("print.emergency_stop"));
-    CHECK(object.last_command_refusal.empty());
+    CHECK(object.last_command_refusal == "This printer does not support Motors off.");
+    // Another client's press takes it away here too, without a notice.
+    object.last_command_refusal.clear();
     reply("emergency_stop", "7", R"("result":-19,"reason":"unsupported command")");
     CHECK_FALSE(object.offers_command("print.emergency_stop"));
+    CHECK(object.last_command_refusal.empty());
+    reply("emergency_stop", "20044", R"("result":-19,"reason":"unsupported command")");
+    CHECK(object.last_command_refusal == "This printer does not support Emergency stop. The printer has not been stopped.");
+    // The agent still takes both, so the Device tab keeps the buttons, greyed out.
+    CHECK(object.printer_supports_command("print.emergency_stop"));
+    CHECK(object.printer_supports_command("print.motors_off"));
 
     // An existing control's refusal still tells the reason.
     reply("xyz_ctrl", "20043", R"("result":-19,"reason":"unsupported command")");
@@ -6044,6 +6052,13 @@ TEST_CASE("A control the printer answers \"unsupported command\" hides for the s
     object.start_status_session();
     CHECK(object.offers_command("print.motors_off"));
     CHECK(object.offers_command("print.emergency_stop"));
+}
+
+TEST_CASE("A failed emergency stop says that the printer may still be running", "[DeviceManager][OPCP]")
+{
+    CHECK(opcp_refusal_notice("print.emergency_stop", "ERROR STATE") ==
+          "The emergency stop failed: ERROR STATE\nThe printer may still be running.");
+    CHECK(opcp_refusal_notice("print.emergency_stop", "") == "The emergency stop failed. The printer may still be running.");
 }
 
 TEST_CASE("The Device tab offers Emergency stop and Motors off only where the printer's agent takes them", "[DeviceManager][OPCP]")
