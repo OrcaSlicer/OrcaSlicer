@@ -2352,31 +2352,70 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     }
 
     // A TPU285 hotend has a 2.85 mm filament path and no other hotend takes 2.85 mm filament. On a printer that offers
-    // one, a filament with no installed hotend of its size would fail grouping, or be grouped onto a hotend of the other
-    // size and extruded for the wrong diameter. A filament the manual map pins to a flow type only counts that type.
+    // one, a filament with no hotend of its size that the grouping can use would fail grouping, or be grouped onto a
+    // hotend of the other size and extruded for the wrong diameter. The hotends counted are the ones the grouping
+    // would allow the filament in this filament map mode.
     bool offers_tpu285 = false;
     for (int extruder = 0; extruder < int(nozzles) && !offers_tpu285; ++extruder)
         offers_tpu285 = get_extruder_supported_nozzle_volume_types(m_full_print_config, extruder).count(nvtTPU285) != 0;
     if (offers_tpu285) {
-        std::set<NozzleVolumeType> installed;
-        for (const MachineTopology::Nozzle &nozzle : this->topology()->nozzles)
-            if (nozzle.installed)
-                installed.insert(nozzle.flow_type);
-        const bool pinned_flow = m_config.filament_map_mode == fmmManual || m_config.filament_map_mode == fmmNozzleManual;
-        for (unsigned int filament : used_filaments()) {
-            const NozzleVolumeType pinned = pinned_flow && filament < m_config.filament_volume_map.size() ?
-                                                NozzleVolumeType(m_config.filament_volume_map.values[filament]) :
-                                                nvtHybrid;
+        const std::vector<unsigned int> used                = used_filaments();
+        const FilamentMapMode           map_mode            = m_config.filament_map_mode.value;
+        const bool                      multi_diameter_mode = multi_nozzle_diameter_mode_enabled(m_full_print_config);
+        const std::vector<MultiNozzleUtils::NozzleInfo> usable =
+            MultiNozzleUtils::build_usable_nozzle_list(*this->topology(), m_config.nozzle_diameter.values, multi_diameter_mode);
+        const std::vector<std::string> selected_diameters =
+            multi_diameter_mode ? MultiNozzleUtils::nozzle_diameter_keys_for_filaments(m_config.filament_diameter_map.values) :
+                                  std::vector<std::string>();
+        const std::vector<int> volume_pins =
+            MultiNozzleUtils::grouping_filament_volume_map(map_mode, m_config.filament_volume_map.values, m_config.filament_colour.size());
+        // Nozzle Manual puts each filament on the hotend its map names, of any size.
+        std::optional<MultiNozzleUtils::LayeredNozzleGroupResult> nozzle_manual;
+        if (map_mode == fmmNozzleManual)
+            nozzle_manual = ToolOrdering::get_nozzle_manual_filament_maps(*this, used);
+        for (unsigned int filament : used) {
             const float diameter = float(m_config.filament_diameter.get_at(filament));
-            if (!installed.empty() && std::none_of(installed.begin(), installed.end(), [pinned, diameter](NozzleVolumeType type) {
-                    return (pinned == nvtHybrid || pinned == type) && FilamentGroupUtils::filament_diameter_matches_nozzle_volume(diameter, type);
-                })) {
+            NozzleVolumeType pinned = nvtHybrid;
+            if (map_mode == fmmNozzleManual) {
+                // Maps the grouping can't honour fail there.
+                const std::optional<MultiNozzleUtils::NozzleInfo> nozzle =
+                    nozzle_manual ? nozzle_manual->get_nozzle_for_filament(int(filament)) : std::nullopt;
+                if (!nozzle)
+                    continue;
+                pinned = nozzle->volume_type;
+            } else {
+                bool any_usable = false;
+                bool fits       = false;
+                for (const MultiNozzleUtils::NozzleInfo &nozzle : usable) {
+                    if (!nozzle.installed || (filament < selected_diameters.size() &&
+                                              !FilamentGroupUtils::nozzle_diameter_matches_selection(selected_diameters[filament], nozzle.diameter)))
+                        continue;
+                    any_usable = true;
+                    fits       = fits || FilamentGroupUtils::filament_diameter_matches_nozzle_volume(diameter, nozzle.volume_type);
+                }
+                // With no hotend the grouping can use at all, the filament size isn't what stops the print.
+                if (!any_usable)
+                    continue;
+                if (!fits) {
+                    StringObjectException err;
+                    // TRN %1% is the filament number as shown in the filament list, starting from 1. TPU285 is the name of a hotend type.
+                    err.string  = Slic3r::format(L("Filament %1% has no hotend it can print on, because 2.85 mm filament prints only on a "
+                                                   "TPU285 hotend and a TPU285 hotend prints no other filament size."),
+                                                 filament + 1);
+                    err.opt_key = "filament_diameter";
+                    return err;
+                }
+                if (filament < volume_pins.size())
+                    pinned = NozzleVolumeType(volume_pins[filament]);
+            }
+            if (pinned != nvtHybrid && !FilamentGroupUtils::filament_diameter_matches_nozzle_volume(diameter, pinned)) {
                 StringObjectException err;
-                // TRN %1% is the filament number as shown in the filament list, starting from 1. TPU285 is the name of a hotend type.
-                err.string  = Slic3r::format(L("Filament %1% has no hotend it can print on, because 2.85 mm filament prints only on a "
-                                               "TPU285 hotend and a TPU285 hotend prints no other filament size."),
-                                             filament + 1);
-                err.opt_key = "filament_diameter";
+                // TRN %1% is the filament number as shown in the filament list, starting from 1. %2% is a hotend type, such
+                // as Standard, High Flow or TPU285. %3% is the filament diameter in mm, such as 1.75 or 2.85.
+                err.string  = Slic3r::format(L("The filament map sets filament %1% to a %2% hotend, which can't print %3% mm filament."),
+                                             filament + 1, L(get_nozzle_volume_type_string(pinned).c_str()),
+                                             float_to_string_decimal_point(diameter, 2));
+                err.opt_key = map_mode == fmmNozzleManual ? "filament_nozzle_map" : "filament_volume_map";
                 return err;
             }
         }

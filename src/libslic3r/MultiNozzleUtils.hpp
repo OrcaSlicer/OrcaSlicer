@@ -292,6 +292,14 @@ std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> info);
 // Lists a topology's nozzles in topology order up to each tool's last installed one, so group_id is the index and
 // extruder_id the tool, with installed false for an empty position.
 std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology);
+// The nozzle list of build_nozzle_list(topology) with the nozzles the grouping can't use marked not installed. With
+// multi nozzle diameter mode off the slice is for each extruder's nozzle_diameter, so a nozzle of another diameter
+// can't print it.
+std::vector<NozzleInfo> build_usable_nozzle_list(const MachineTopology &topology, const std::vector<double> &extruder_diameters,
+                                                 bool multi_diameter_mode);
+// The flow type each filament has to print on, nvtHybrid where any will do. Only the manual mode pins filaments, and
+// only with a filament_volume_map of one entry per filament; otherwise the map may be stale and is not used.
+std::vector<int> grouping_filament_volume_map(FilamentMapMode mode, const std::vector<int> &filament_volume_map, size_t filament_count);
 // The nozzle sizes the given filaments (0-based) were set to that no installed nozzle of the topology has, smallest
 // first.
 std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topology, const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids);

@@ -51,6 +51,10 @@ namespace Slic3r
         // else. Unknown diameters (0) are not restricted.
         bool filament_diameter_matches_nozzle_volume(float filament_diameter, NozzleVolumeType volume_type);
 
+        // A filament given a nozzle diameter (multi nozzle diameter mode) prints only on nozzles of that diameter, since
+        // its settings are for that size. selected is in the format of NozzleInfo::diameter; empty means any size.
+        bool nozzle_diameter_matches_selection(const std::string &selected, const std::string &nozzle_diameter);
+
         struct MachineFilamentInfo: public FilamentInfo {
             int extruder_id;
             bool is_extended;

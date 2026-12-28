@@ -400,5 +400,10 @@ namespace FilamentGroupUtils
         const bool uses_285_path     = volume_type == NozzleVolumeType::nvtTPU285;
         return uses_285_filament == uses_285_path;
     }
+
+    bool nozzle_diameter_matches_selection(const std::string &selected, const std::string &nozzle_diameter)
+    {
+        return selected.empty() || selected == nozzle_diameter;
+    }
 }
 }

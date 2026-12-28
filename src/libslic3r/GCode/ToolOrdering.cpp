@@ -1675,27 +1675,13 @@ static FilamentGroupContext build_filament_group_context(
     // it; a mis-sized map (stale project value, CLI runs until the per-filament synthesis lands
     // there) must not displace the hybrid fallback rebuild_nozzle_unprintables relies on, nor be
     // indexed out of bounds.
-    if (mode == FilamentMapMode::fmmManual &&
-        print_config.filament_volume_map.values.size() == filament_nums)
-        context.group_info.filament_volume_map = print_config.filament_volume_map.values;
-    else
-        context.group_info.filament_volume_map = std::vector<int>(filament_nums, (int)(NozzleVolumeType::nvtHybrid));
-
-    context.nozzle_info.nozzle_list = MultiNozzleUtils::build_nozzle_list(topology);
+    context.group_info.filament_volume_map =
+        MultiNozzleUtils::grouping_filament_volume_map(mode, print_config.filament_volume_map.values, filament_nums);
 
     // Multi nozzle diameter mode keeps every nozzle and restricts each filament to its chosen
     // diameter in the solver. With the mode off only nozzles of the printer's diameter are usable.
     const bool multi_diameter_mode = multi_nozzle_diameter_mode_enabled(print->full_print_config());
-    {
-        const std::vector<double>& extruder_diameters = print_config.nozzle_diameter.values;
-        for (MultiNozzleUtils::NozzleInfo& nozzle : context.nozzle_info.nozzle_list) {
-            if (multi_diameter_mode)
-                continue;
-            const int ext = nozzle.extruder_id >= 0 && nozzle.extruder_id < (int)extruder_diameters.size() ? nozzle.extruder_id : 0;
-            if (!extruder_diameters.empty() && nozzle.diameter != format_diameter_to_str(extruder_diameters[ext]))
-                nozzle.installed = false;
-        }
-    }
+    context.nozzle_info.nozzle_list = MultiNozzleUtils::build_usable_nozzle_list(topology, print_config.nozzle_diameter.values, multi_diameter_mode);
     // Compared with NozzleInfo::diameter in the solver, so in its format ("0.60" from the filament list becomes "0.6").
     if (multi_diameter_mode)
         context.model_info.selected_nozzle_diameters = MultiNozzleUtils::nozzle_diameter_keys_for_filaments(print_config.filament_diameter_map.values);
@@ -1895,6 +1881,29 @@ static std::optional<MultiNozzleUtils::LayeredNozzleGroupResult> group_result_fr
     return MultiNozzleUtils::LayeredNozzleGroupResult::create(filament_nozzle_map, nozzle_list, used_filaments);
 }
 
+std::optional<MultiNozzleUtils::LayeredNozzleGroupResult> ToolOrdering::get_nozzle_manual_filament_maps(const Print& print, const std::vector<unsigned int>& used_filaments)
+{
+    using namespace MultiNozzleUtils;
+    const auto& print_config  = print.config();
+    const size_t filament_nums = print_config.filament_colour.values.size();
+    auto manual_filament_map = print_config.filament_map.values;
+    std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
+    float diameter = print_config.nozzle_diameter.values.empty() ? 0.4f : (float)print_config.nozzle_diameter.values.front();
+    // Orca: create() indexes the volume/nozzle maps per used filament with no bounds check, so
+    // pass them only when a producer sized them to the filament count (mis-sized maps can
+    // arrive from stale projects or CLI runs until the per-filament synthesis lands there).
+    // Without valid maps the fully-manual request cannot be honoured; return nothing, the same
+    // failure an unsatisfiable create() yields.
+    std::optional<LayeredNozzleGroupResult> nozzle_result;
+    if (print_config.filament_volume_map.values.size() == filament_nums &&
+        print_config.filament_nozzle_map.values.size() == filament_nums) {
+        nozzle_result = group_result_from_rack_positions(*print.topology(), manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, used_filaments);
+        if (!nozzle_result)
+            nozzle_result = LayeredNozzleGroupResult::create(used_filaments, manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values), diameter);
+    }
+    return nozzle_result;
+}
+
 // Nozzle-centric grouping. Dispatches by FilamentMapMode and returns a nozzle-aware
 // LayeredNozzleGroupResult. For single-extruder printers (X1/P1/A1/H2S) the grouping engine is not
 // invoked — the trivial all-master map is wrapped in a single-nozzle result, so their g-code is
@@ -1926,21 +1935,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
 
     // Fully-manual mode: build the nozzle-granular result from the config nozzle map.
     if (mode == FilamentMapMode::fmmNozzleManual) {
-        auto manual_filament_map = print_config.filament_map.values;
-        std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
-        float diameter = print_config.nozzle_diameter.values.empty() ? 0.4f : (float)print_config.nozzle_diameter.values.front();
-        // Orca: create() indexes the volume/nozzle maps per used filament with no bounds check, so
-        // pass them only when a producer sized them to the filament count (mis-sized maps can
-        // arrive from stale projects or CLI runs until the per-filament synthesis lands there).
-        // Without valid maps the fully-manual request cannot be honoured; return the empty result,
-        // the same failure an unsatisfiable create() yields.
-        std::optional<LayeredNozzleGroupResult> nozzle_result;
-        if (print_config.filament_volume_map.values.size() == filament_nums &&
-            print_config.filament_nozzle_map.values.size() == filament_nums) {
-            nozzle_result = group_result_from_rack_positions(*print->topology(), manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, used_filaments);
-            if (!nozzle_result)
-                nozzle_result = LayeredNozzleGroupResult::create(used_filaments, manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values), diameter);
-        }
+        std::optional<LayeredNozzleGroupResult> nozzle_result = get_nozzle_manual_filament_maps(*print, used_filaments);
         if (!nozzle_result)
             BOOST_LOG_TRIVIAL(error) << "Failed to build nozzle group result from filament nozzle map!";
         return nozzle_result ? *nozzle_result : LayeredNozzleGroupResult();

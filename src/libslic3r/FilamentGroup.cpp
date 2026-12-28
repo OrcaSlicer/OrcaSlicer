@@ -1449,8 +1449,7 @@ namespace Slic3r
                    !filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[used_filaments[fidx]].diameter, nozzle_info.volume_type)) ||
                   !nozzle_info.installed ||
                   (used_filaments[fidx] < ctx.model_info.selected_nozzle_diameters.size() &&
-                   !ctx.model_info.selected_nozzle_diameters[used_filaments[fidx]].empty() &&
-                   ctx.model_info.selected_nozzle_diameters[used_filaments[fidx]] != nozzle_info.diameter) ||
+                   !nozzle_diameter_matches_selection(ctx.model_info.selected_nozzle_diameters[used_filaments[fidx]], nozzle_info.diameter)) ||
                   (unprintable_volumes.count(nozzle_info.volume_type) != 0))
                     unprintable_nozzles.push_back(nozzle_idx);
             }
@@ -1679,8 +1678,7 @@ namespace Slic3r
         auto diameter_matches = [&ctx](int filament_id, const MultiNozzleUtils::NozzleInfo &nozzle) {
             if (filament_id < 0 || filament_id >= static_cast<int>(ctx.model_info.selected_nozzle_diameters.size()))
                 return true;
-            const std::string &selected = ctx.model_info.selected_nozzle_diameters[filament_id];
-            return selected.empty() || selected == nozzle.diameter;
+            return nozzle_diameter_matches_selection(ctx.model_info.selected_nozzle_diameters[filament_id], nozzle.diameter);
         };
 
         // 3. Whether a nozzle can print a filament at all: the nozzle diameter its preset works at, the filament

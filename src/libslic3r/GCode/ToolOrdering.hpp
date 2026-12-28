@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <optional>
 #include <tuple>
 #include <set>
 #include <unordered_map>
@@ -348,6 +349,10 @@ public:
     // object's plan continues from the nozzle state the previous object ended with.
     const MultiNozzleUtils::NozzleStatusRecorder &get_nozzle_status() const { return m_nozzle_status; }
     void set_nozzle_status(const MultiNozzleUtils::NozzleStatusRecorder &status) { m_initial_nozzle_status = status; m_nozzle_status = status; }
+
+    // The grouping of the Nozzle Manual mode: each used filament (0-based) on the nozzle filament_nozzle_map names.
+    // Nothing when the maps can't be honoured.
+    static std::optional<MultiNozzleUtils::LayeredNozzleGroupResult> get_nozzle_manual_filament_maps(const Print& print, const std::vector<unsigned int>& used_filaments);
     /*
     * called in single extruder mode, the value in map are all 0
     * called in dual extruder mode, the value in map will be 0 or 1
