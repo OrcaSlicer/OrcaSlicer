@@ -320,7 +320,7 @@ private:
 
 // Filament view for a direct-connected rack (H3C). Ported from Bambu Studio's Device
 // page Filament tab: positions in two tiers, Ext tags on virtual trays, dryer box and humidity
-// chips, feed lines into the hotends. Drawn with wx primitives; read-only (controls come later).
+// chips, feed lines into the hotends. The selected card targets the controls below the rack.
 class wgtDeviceRackFilament : public wxPanel
 {
 public:
@@ -329,7 +329,7 @@ public:
 public:
     void UpdateByObj(MachineObject* obj);
     void Rescale();
-    // the clicked position is the target of Load / Unload
+    // The clicked position is the target of Edit, Load and Unload.
     bool GetSelection(std::string& ams_id, std::string& slot_id) const;
     void SetSelectionChanged(std::function<void()> fn) { m_on_selection = std::move(fn); }
     // a click on a dryer box (outside the cards) asks to open the dryer dialog for that AMS
@@ -342,6 +342,7 @@ private:
         bool     mounted = false; // that hotend is on the toolhead
         bool     bound   = false; // a filament slot is bound to this hotend
         bool     ext     = false; // the bound slot is a virtual tray (Studio "Ext")
+        int      remain  = -1;    // percentage, only when reported for this spool
         bool     tray    = false; // filament present in the bound slot
         bool     feed    = false; // filament at the hotend inlet
         int      dryer   = -1;    // key of the dryer zone holding the bound slot, -1 none

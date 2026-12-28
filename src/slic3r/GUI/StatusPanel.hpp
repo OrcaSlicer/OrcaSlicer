@@ -617,7 +617,8 @@ protected:
     StaticBox*      m_ams_control_box;
     wgtDeviceRackFilament* m_h3c_fila_panel{ nullptr }; // native Filament view (H3C)
     bool            m_h3c_direct_rack{ false };
-    wxPanel*        m_h3c_fila_btns{ nullptr };        // Load / Unload row under the Filament view
+    wxPanel*        m_h3c_fila_btns{ nullptr };        // Actions for the selected rack position
+    Button*         m_h3c_btn_edit{ nullptr };
     Button*         m_h3c_btn_load{ nullptr };
     Button*         m_h3c_btn_unload{ nullptr };
     wxStaticBitmap *m_ams_extruder_img;

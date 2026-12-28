@@ -2502,20 +2502,37 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     bool support_multi_nozzle = extruder_max_nozzle_count != nullptr &&
                                 std::any_of(extruder_max_nozzle_count->values.begin(), extruder_max_nozzle_count->values.end(),
                                             [](int val) { return val > 1 && val != ConfigOptionIntsNullable::nil_value(); });
-    // Mixed nozzle sizes: slice for the hotends the rack actually holds. A one-extruder hotend rack (H3C) syncs
-    // its rack in every mode, so the sliced file names the printer's real rack slots, as Bambu Studio's does: the
-    // printer rejects a file that names hotends its rack does not hold (0502-4010). This runs before
-    // get_nozzle_options(), which has no option for a one-extruder printer and ends the sync there.
+    // Keep the physical slot numbers used by the printer as well as the counts shown in Prepare.
     const bool single_ext_rack = is_single_ext_multi_nozzle(preset_bundle->printers.get_edited_preset().config);
+    std::optional<NozzleOption> nozzle_option;
     if (preset_bundle->supports_multi_nozzle_diameter_mode() || single_ext_rack) {
         const int slot_count = extruder_max_nozzle_count != nullptr && !extruder_max_nozzle_count->values.empty() &&
                                        !extruder_max_nozzle_count->is_nil(0) ? extruder_max_nozzle_count->values.front() : 0;
-        preset_bundle->set_synced_multi_nozzle_rack(collect_multi_nozzle_rack_from_machine(obj, slot_count));
+        MultiNozzleRackSlots rack = collect_multi_nozzle_rack_from_machine(obj, slot_count);
+        if (single_ext_rack) {
+            // The two-tool picker has no left/right choice to make here. Count the usable hotends
+            // at the most common supported diameter, including the one currently on the toolhead.
+            std::map<double, int> counts;
+            for (double diameter : rack.diameters)
+                if (single_extruder->combo_diameter->FindString(get_diameter_string(diameter)) != wxNOT_FOUND)
+                    ++counts[diameter];
+            if (!counts.empty()) {
+                const auto most_common = std::max_element(counts.begin(), counts.end(), [](const auto &a, const auto &b) { return a.second < b.second; });
+                nozzle_option.emplace();
+                nozzle_option->diameter = get_diameter_string(most_common->first);
+                auto &stats = nozzle_option->extruder_nozzle_stats[MAIN_EXTRUDER_ID];
+                for (size_t i = 0; i < rack.diameters.size(); ++i)
+                    if (rack.diameters[i] == most_common->first)
+                        ++stats[static_cast<NozzleVolumeType>(rack.volume_types[i])];
+            }
+        }
+        preset_bundle->set_synced_multi_nozzle_rack(std::move(rack));
         if (preset_bundle->multi_nozzle_diameter_mode() || single_ext_rack)
             wxGetApp().plater()->update(false, true);
     }
 
-    auto nozzle_option = get_nozzle_options(obj, extruder_nums, support_multi_nozzle, is_manual);
+    if (!single_ext_rack)
+        nozzle_option = get_nozzle_options(obj, extruder_nums, support_multi_nozzle, is_manual);
     if (!nozzle_option && support_multi_nozzle)
         return false;
 
@@ -2535,7 +2552,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
             else
                 select_type = stats.begin()->first;
         }
-        if (obj->is_nozzle_flow_type_supported()) {
+        if (!single_ext_rack && obj->is_nozzle_flow_type_supported()) {
             if (obj->GetExtderSystem()->GetNozzleFlowType(index) == NozzleFlowType::NONE_FLOWTYPE) {
                 MessageDialog dlg(this->plater, _L("There are unset nozzle types. Please set the nozzle types of all extruders before synchronizing."),
                                   _L("Sync extruder infomation"), wxICON_WARNING | wxOK);
@@ -2606,6 +2623,14 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     }
 
     // set nozzle volume type after switching prset, so this value can override the old value stored in conf
+    if (single_ext_rack && nozzle_option) {
+        bool clear = true;
+        for (const auto &[flow, count] : nozzle_option->extruder_nozzle_stats.at(MAIN_EXTRUDER_ID)) {
+            setExtruderNozzleCount(preset_bundle, MAIN_EXTRUDER_ID, flow, count, clear);
+            clear = false;
+        }
+        setNozzleStatsFromMachine(true);
+    }
     auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
     for (size_t idx = 0; idx < target_types.size(); ++idx) {
         printer_tab->set_extruder_volume_type(idx, target_types[idx]);
@@ -3329,6 +3354,7 @@ Sidebar::Sidebar(Plater *parent)
         // enable_nozzle_count_edit).
         p->left_extruder->SetOnHoverClick([]() { GUI::manuallySetNozzleCount(0); });
         p->right_extruder->SetOnHoverClick([]() { GUI::manuallySetNozzleCount(1); });
+        p->single_extruder->SetOnHoverClick([]() { GUI::manuallySetNozzleCount(0); });
         p->single_extruder->SetEditEnabled(false);
         // Orca: keep the floating switcher icon aligned with the left extruder's AMS row when the
         // extruder card is resized (the overlay is absolutely positioned, not managed by a sizer).
@@ -4174,6 +4200,9 @@ void Sidebar::update_presets(Preset::Type preset_type)
             if (select == -1)
                 select = combo_flow->GetCount() - 1;
             combo_flow->SetSelection(select);
+            combo_flow->SetToolTip(is_single_ext_multi_nozzle(printer_preset.config)
+                ? _L("Choose Hybrid for a rack with different flow types. Click the nozzle count to set the mix, or sync it from the printer. Convenience Mode matches filaments to loaded spools.")
+                : _L_CONTEXT("Flow", "Nozzle Flow"));
             // No flow variant for this printer or extruder: the diameter keeps the whole row.
             combo_flow->Show(has_flow_variant && combo_flow->GetCount() > 0);
         };
@@ -6987,6 +7016,7 @@ void Sidebar::enable_nozzle_count_edit(bool enable)
         return;
     p->left_extruder->SetEditEnabled(enable);
     p->right_extruder->SetEditEnabled(enable);
+    p->single_extruder->SetEditEnabled(enable);
 }
 
 void Sidebar::update_dynamic_filament_list()

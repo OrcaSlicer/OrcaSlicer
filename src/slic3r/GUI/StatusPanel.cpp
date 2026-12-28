@@ -2467,11 +2467,14 @@ wxBoxSizer *StatusBasePanel::create_ams_group(wxWindow *parent)
     m_h3c_fila_panel = new wgtDeviceRackFilament(m_ams_control_box);
     m_h3c_fila_panel->Hide();
     sizer_box->Add(m_h3c_fila_panel, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, FromDIP(10));
-    // Load / Unload for the position picked in the Filament view (same rules as AMSControl's buttons)
+    // Actions for the position picked in the Filament view.
     m_h3c_fila_btns = new wxPanel(m_ams_control_box);
     m_h3c_fila_btns->SetBackgroundColour(*wxWHITE);
     {
         auto h3c_btn_sizer = new wxBoxSizer(wxHORIZONTAL);
+        m_h3c_btn_edit = new Button(m_h3c_fila_btns, _L("Edit"));
+        m_h3c_btn_edit->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+        m_h3c_btn_edit->Enable(false);
         m_h3c_btn_unload   = new Button(m_h3c_fila_btns, _L("Unload"));
         m_h3c_btn_unload->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
         m_h3c_btn_unload->EnableTooltipEvenDisabled();
@@ -2481,6 +2484,7 @@ wxBoxSizer *StatusBasePanel::create_ams_group(wxWindow *parent)
         m_h3c_btn_load->Enable(false);
         m_h3c_btn_unload->Enable(false);
         h3c_btn_sizer->AddStretchSpacer(1);
+        h3c_btn_sizer->Add(m_h3c_btn_edit, 0, wxRIGHT, FromDIP(8));
         h3c_btn_sizer->Add(m_h3c_btn_unload, 0, wxRIGHT, FromDIP(8));
         h3c_btn_sizer->Add(m_h3c_btn_load, 0, 0, 0);
         m_h3c_fila_btns->SetSizer(h3c_btn_sizer);
@@ -3058,6 +3062,20 @@ void StatusPanel::wire_controls()
     Bind(EVT_AMS_LOAD, &StatusPanel::on_ams_load, this);
     Bind(EVT_AMS_UNLOAD, &StatusPanel::on_ams_unload, this);
     // Filament view buttons; they act only when pressed
+    if (m_h3c_btn_edit) {
+        m_h3c_btn_edit->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            std::string ams_id, slot_id;
+            if (!obj || !m_h3c_direct_rack || !m_h3c_fila_panel->GetSelection(ams_id, slot_id))
+                return;
+            const bool external = obj->is_vt_slot_id(ams_id);
+            if (external ? !obj->get_vt_slot(ams_id) : !obj->GetFilaSystem()->GetAmsTray(ams_id, slot_id))
+                return;
+            wxCommandEvent edit(external ? EVT_VAMS_ON_FILAMENT_EDIT : EVT_AMS_ON_FILAMENT_EDIT);
+            edit.SetInt(std::stoi(ams_id));
+            edit.SetString(wxString::FromUTF8(slot_id));
+            ProcessWindowEvent(edit);
+        });
+    }
     if (m_h3c_btn_load) { m_h3c_btn_load->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { h3c_run_with_selection(true); }); }
     if (m_h3c_btn_unload) { m_h3c_btn_unload->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { h3c_run_with_selection(false); }); }
     if (m_h3c_fila_panel) { m_h3c_fila_panel->SetSelectionChanged([this]() { h3c_update_fila_buttons(); }); }
@@ -4438,7 +4456,9 @@ void StatusPanel::h3c_update_fila_buttons()
 {
     if (!obj || !m_h3c_direct_rack || !m_h3c_fila_panel || !m_h3c_btn_load || !m_h3c_btn_unload) return;
     std::string ams_id, slot_id;
-    m_h3c_fila_panel->GetSelection(ams_id, slot_id);
+    const bool selected = m_h3c_fila_panel->GetSelection(ams_id, slot_id);
+    if (m_h3c_btn_edit->IsEnabled() != selected)
+        m_h3c_btn_edit->Enable(selected);
     wxString load_err, unload_err;
     h3c_compute_load_errors(ams_id, slot_id, load_err, unload_err);
     if (m_h3c_btn_load->IsEnabled() != load_err.empty()) { m_h3c_btn_load->Enable(load_err.empty()); }
@@ -5424,8 +5444,9 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
     // update params
     if (!m_filament_setting_dlg) m_filament_setting_dlg = new AMSMaterialsSetting((wxWindow *) this, wxID_ANY);
 
-    int current_position_x = m_ams_control->GetScreenPosition().x;
-    int current_position_y = m_ams_control->GetScreenPosition().y - FromDIP(40);
+    const wxPoint anchor = m_h3c_direct_rack ? m_h3c_fila_panel->GetScreenPosition() : m_ams_control->GetScreenPosition();
+    int current_position_x = anchor.x;
+    int current_position_y = anchor.y - FromDIP(40);
     auto drect = wxDisplay(GetParent()).GetGeometry().GetHeight() - FromDIP(50);
     current_position_y = current_position_y + m_filament_setting_dlg->GetSize().GetHeight() > drect ? drect - m_filament_setting_dlg->GetSize().GetHeight() : current_position_y;
 
@@ -5494,8 +5515,9 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
     // update params
     if (!m_filament_setting_dlg) m_filament_setting_dlg = new AMSMaterialsSetting((wxWindow*)this, wxID_ANY);
 
-    int current_position_x = m_ams_control->GetScreenPosition().x;
-    int current_position_y = m_ams_control->GetScreenPosition().y - FromDIP(40);
+    const wxPoint anchor = m_h3c_direct_rack ? m_h3c_fila_panel->GetScreenPosition() : m_ams_control->GetScreenPosition();
+    int current_position_x = anchor.x;
+    int current_position_y = anchor.y - FromDIP(40);
     auto drect = wxDisplay(GetParent()).GetGeometry().GetHeight() - FromDIP(50);
     current_position_y = current_position_y + m_filament_setting_dlg->GetSize().GetHeight() > drect ? drect - m_filament_setting_dlg->GetSize().GetHeight() : current_position_y;
 
