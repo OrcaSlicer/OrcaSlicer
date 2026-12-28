@@ -119,6 +119,7 @@
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 #include "slic3r/Utils/MacDarkMode.hpp"
+#include "slic3r/GUI/TouchpadInput.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 
 #include <slic3r/GUI/GUI_Utils.hpp>
@@ -4753,12 +4754,21 @@ void GLCanvas3D::bind_event_handlers()
         initGestures(m_canvas->GetHandle(), m_canvas); // for UIPanGestureRecognizer allowedScrollTypesMask
 #endif
         update_navigation_preferences();
+        m_touchpad_input_acquired = acquire_touchpad_input();
+#ifdef __WXMSW__
+        m_touchpad_gestures = std::make_unique<TouchpadGestures>(*m_canvas);
+#endif
     }
 }
 
 void GLCanvas3D::unbind_event_handlers()
 {
     if (m_canvas != nullptr && m_event_handlers_bound) {
+#ifdef __WXMSW__
+        m_touchpad_gestures.reset();
+#endif
+        if (std::exchange(m_touchpad_input_acquired, false))
+            release_touchpad_input();
         m_canvas->Unbind(wxEVT_SIZE, &GLCanvas3D::on_size, this);
         m_canvas->Unbind(wxEVT_IDLE, &GLCanvas3D::on_idle, this);
         m_canvas->Unbind(wxEVT_CHAR, &GLCanvas3D::on_char, this);
@@ -5404,10 +5414,8 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
         }
         return;
     }
-#ifdef __APPLE__
     if (navigate_by_touchpad_slide(evt))
         return;
-#endif
 
     // Calculate the zoom delta and apply it to the current zoom factor
     double direction_factor = wxGetApp().app_config->get_bool("reverse_mouse_wheel_zoom") ? -1.0 : 1.0;
@@ -5555,17 +5563,20 @@ bool GLCanvas3D::has_native_touchpad_slides() const
 {
     return m_touchpad_slide_action == ETouchpadSlide::Zoom && m_touchpad_shift_slide_action == ETouchpadSlide::Pan;
 }
+#endif
 
 bool GLCanvas3D::navigate_by_touchpad_slide(const wxMouseEvent& evt)
 {
+#ifdef __APPLE__
     if (has_native_touchpad_slides())
         return false;
-    const std::optional<MacTrackpadScroll> scroll = mac_trackpad_scroll(m_canvas->GetHandle());
+#endif
+    const std::optional<TouchpadScroll> scroll = touchpad_scroll(*m_canvas, evt);
     if (!scroll.has_value())
         return false;
 
     // The momentum that follows the fingers' release continues what they did, whether or not Shift is still held.
-    if (!scroll->momentum)
+    if (!scroll->keeps_action)
         m_touchpad_slide = evt.ShiftDown() ? m_touchpad_shift_slide_action : m_touchpad_slide_action;
     if (scroll->began || m_touchpad_slide != ETouchpadSlide::Pan)
         m_gesture_pan_anchor.reset();
@@ -5574,8 +5585,7 @@ bool GLCanvas3D::navigate_by_touchpad_slide(const wxMouseEvent& evt)
     if (m_touchpad_slide == ETouchpadSlide::None)
         return true;
 
-    // wx sends a diagonal scroll as one event per axis, and both come from the same native event.
-    Vec2d screen_delta = evt.GetWheelAxis() == wxMOUSE_WHEEL_HORIZONTAL ? Vec2d(scroll->delta_x, 0.0) : Vec2d(0.0, scroll->delta_y);
+    Vec2d screen_delta(scroll->delta_x, scroll->delta_y);
     if (screen_delta.isZero())
         return true;
     apply_retina_scale(screen_delta);
@@ -5593,7 +5603,6 @@ bool GLCanvas3D::navigate_by_touchpad_slide(const wxMouseEvent& evt)
     }
     return true;
 }
-#endif
 
 void GLCanvas3D::on_gesture(wxGestureEvent &evt)
 {
@@ -6269,7 +6278,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 m_mouse.is_start_position_3D_defined()) {
                 const Vec2d screen_delta = pos.cast<double>() - m_mouse.drag.start_position_3D.head<2>();
                 // A drag on a touchpad turns as fast as a two-finger slide, whichever button it presses.
-                orbit_camera(screen_delta, is_touchpad_drag() ? touchpad_degrees_per_pixel() : TRACKBALLSIZE,
+                orbit_camera(screen_delta, is_touchpad_drag(*m_canvas) ? touchpad_degrees_per_pixel() : TRACKBALLSIZE,
                     evt.ControlDown() || evt.CmdDown());
                 // Only a real drag cancels the right click context menu, not a few pixels of jitter (#10268).
                 if (m_mouse.is_camera_drag_threshold_met(pos))
@@ -6536,7 +6545,6 @@ void GLCanvas3D::on_set_focus(wxFocusEvent& evt)
 void GLCanvas3D::update_navigation_preferences()
 {
     m_is_touchpad_navigation = wxGetApp().app_config->get_bool("camera_navigation_style");
-#ifdef __APPLE__
     const auto slide_action = [](const char* preference, ETouchpadSlide default_action) {
         const std::string action = wxGetApp().app_config->get(preference);
         return action == "0" ? ETouchpadSlide::None : action == "1" ? ETouchpadSlide::Pan : action == "2" ? ETouchpadSlide::Rotate :
@@ -6544,6 +6552,7 @@ void GLCanvas3D::update_navigation_preferences()
     };
     m_touchpad_slide_action       = slide_action("touchpad_slide_action", ETouchpadSlide::Pan);
     m_touchpad_shift_slide_action = slide_action("touchpad_shift_slide_action", ETouchpadSlide::Rotate);
+#ifdef __APPLE__
     // Without a handler the view leaves Shift + scroll to on_mouse_wheel() instead of panning by itself.
     if (m_canvas != nullptr)
         initGestures(m_canvas->GetHandle(), has_native_touchpad_slides() ? m_canvas : nullptr);
@@ -13716,21 +13725,13 @@ bool GLCanvas3D::is_bed_visible() const
     return !_is_below_plate_view_active();
 }
 
-bool GLCanvas3D::is_touchpad_drag() const
-{
-#ifdef __APPLE__
-    return mac_is_trackpad_drag(m_canvas->GetHandle());
-#else
-    // Not detected on this platform: the drag turns at the speed of a mouse.
-    return false;
-#endif
-}
-
 double GLCanvas3D::touchpad_degrees_per_pixel() const
 {
     // By points, so that a stroke turns as far on any display, at a speed that suits its short length.
     static constexpr double degrees_per_point = 0.4;
-    return degrees_per_point / get_canvas_size().get_scale_factor();
+    // A wx pixel is a point already where the canvas has a scale factor; on Windows FromDIP() scales it.
+    const double pixels_per_point = get_canvas_size().get_scale_factor() * m_canvas->FromDIP(100) / 100.0;
+    return degrees_per_point / pixels_per_point;
 }
 
 void GLCanvas3D::orbit_camera(const Vec2d& screen_delta, double degrees_per_pixel, bool around_view_center)

@@ -24,6 +24,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/UpdateChannel.hpp"
 #include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/TouchpadInput.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/directory.hpp>
@@ -473,14 +474,14 @@ std::vector<Preference> build_table()
              {L("Set the action that dragging the middle mouse button should perform.")});
     t.choice("right_mouse_drag_action", L("Right Mouse Drag"), drag_actions,
              {L("Set the action that dragging the right mouse button should perform.")});
-#ifdef __APPLE__
-    t.section(kControl, L("Touchpad gestures"));
-    const Choices slide_actions = {{"0", L("None")}, {"1", L("Pan")}, {"2", L("Rotate")}, {"3", L("Zoom")}};
-    t.choice("touchpad_slide_action", L("Two-finger slide"), slide_actions,
-             {L("Set the action that sliding two fingers on a touchpad should perform. A mouse wheel always zooms.")});
-    t.choice("touchpad_shift_slide_action", L("Shift + two-finger slide"), slide_actions,
-             {L("Set the action that sliding two fingers on a touchpad with Shift held should perform.")});
-#endif
+    if (can_detect_touchpad()) {
+        t.section(kControl, L("Touchpad gestures"));
+        const Choices slide_actions = {{"0", L("None")}, {"1", L("Pan")}, {"2", L("Rotate")}, {"3", L("Zoom")}};
+        t.choice("touchpad_slide_action", L("Two-finger slide"), slide_actions,
+                 {L("Set the action that sliding two fingers on a touchpad should perform. A mouse wheel always zooms.")});
+        t.choice("touchpad_shift_slide_action", L("Shift + two-finger slide"), slide_actions,
+                 {L("Set the action that sliding two fingers on a touchpad with Shift held should perform.")});
+    }
 
     //// CONTROL > Infill rotation template
     t.section(kControl, L("Infill rotation template"));

@@ -883,13 +883,15 @@ private:
     std::array<unsigned int, 2> m_old_size{ 0, 0 };
 
     bool m_is_touchpad_navigation{ false };
-#ifdef __APPLE__
     enum class ETouchpadSlide : unsigned char { None, Zoom, Pan, Rotate };
     // What a two-finger slide does, without and with Shift.
     ETouchpadSlide m_touchpad_slide_action{ ETouchpadSlide::Pan };
     ETouchpadSlide m_touchpad_shift_slide_action{ ETouchpadSlide::Rotate };
     // What the current slide does, which its momentum continues.
     ETouchpadSlide m_touchpad_slide{ ETouchpadSlide::Zoom };
+    bool m_touchpad_input_acquired{ false };
+#ifdef __WXMSW__
+    std::unique_ptr<TouchpadGestures> m_touchpad_gestures;
 #endif
     // Screen is only refreshed from the OnIdle handler if it is dirty.
     bool m_dirty;
@@ -1871,11 +1873,9 @@ private:
 #ifdef __APPLE__
     // Whether slides zoom, and pan with Shift, which the view and on_mouse_wheel() do by themselves.
     bool has_native_touchpad_slides() const;
+#endif
     // Does what the preferences set for a two-finger slide. False if the event is left to zoom.
     bool navigate_by_touchpad_slide(const wxMouseEvent& evt);
-#endif
-    // Whether the mouse drag being handled is made on a touchpad.
-    bool is_touchpad_drag() const;
     // The orbit speed of touchpad drags and slides.
     double touchpad_degrees_per_pixel() const;
     // Orbits by a pointer movement in framebuffer pixels, around the usual pivot or what is at the center of the view.
