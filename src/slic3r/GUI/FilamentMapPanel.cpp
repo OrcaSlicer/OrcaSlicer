@@ -73,11 +73,6 @@ static bool printer_has_multi_nozzle_extruder()
     return has_multi_nozzle_extruder(max_nozzle_counts(*wxGetApp().preset_bundle));
 }
 
-static bool groups_filaments_onto_nozzles(const PresetBundle &preset_bundle)
-{
-    return Machine::resolve(preset_bundle.printers.get_edited_preset().config).groups_filaments_onto_nozzles();
-}
-
 static bool takes_filament_mapping()
 {
     Plater *plater = wxGetApp().plater();
@@ -88,20 +83,20 @@ bool selected_printer_assigns_tools()
 {
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     return preset_bundle != nullptr &&
-           filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, groups_filaments_onto_nozzles(*preset_bundle), takes_filament_mapping());
+           filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, preset_bundle->machine().groups_filaments_onto_nozzles(), takes_filament_mapping());
 }
 
 std::vector<LaneFeed> selected_printer_default_lane_feeds()
 {
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
-    return default_lane_feeds(preset_bundle.printers.get_edited_preset().config, groups_filaments_onto_nozzles(preset_bundle), takes_filament_mapping());
+    return default_lane_feeds(preset_bundle.printers.get_edited_preset().config, preset_bundle.machine().groups_filaments_onto_nozzles(), takes_filament_mapping());
 }
 
 bool selected_printer_groups_filaments()
 {
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     return preset_bundle != nullptr &&
-           groups_filaments(preset_bundle->printers.get_edited_preset().config, groups_filaments_onto_nozzles(*preset_bundle), takes_filament_mapping());
+           groups_filaments(preset_bundle->printers.get_edited_preset().config, preset_bundle->machine().groups_filaments_onto_nozzles(), takes_filament_mapping());
 }
 
 bool selected_printer_has_one_tool_rack()
@@ -251,7 +246,7 @@ bool selected_printer_shows_filament_map()
 {
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     return preset_bundle != nullptr &&
-           shows_filament_map(preset_bundle->printers.get_edited_preset().config, groups_filaments_onto_nozzles(*preset_bundle), takes_filament_mapping());
+           shows_filament_map(preset_bundle->printers.get_edited_preset().config, preset_bundle->machine().groups_filaments_onto_nozzles(), takes_filament_mapping());
 }
 
 FilamentMapMode selected_printer_custom_map_mode() { return selected_printer_has_one_tool_rack() ? fmmNozzleManual : fmmManual; }
