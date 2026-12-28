@@ -159,9 +159,11 @@ On a printer whose extruder variant list offers TPU285, two places check it:
   `MultiNozzleUtils`), and its auto fit moves a filament to a hotend it can print on (`place_filaments_on_rack()`). Both
   get the size rule from `filament_unprintable_flow()` in `Print.hpp`, which lists, besides the flow types a filament
   has no settings for, the printer's flow types of the other filament size. A filament on a hotend of the other size
-  is refused as one with no settings for that hotend. `Print::validate()` leaves Nozzle Manual out so that the plate
-  stays sliceable and Slice can open the dialog to fix the map. The command line doesn't check a Nozzle Manual map
-  against the rack.
+  is refused as one with no settings for that hotend. The grouping reads the same list
+  (`Print::get_filament_unprintable_flow()`), so the steps of it that don't check the size themselves, such as
+  `FilamentGroup::rebuild_unprintables()`, keep a filament off a hotend of the other size too. `Print::validate()`
+  leaves Nozzle Manual out so that the plate stays sliceable and Slice can open the dialog to fix the map. The command
+  line doesn't check a Nozzle Manual map against the rack.
 
 ## Flushing per toolhead
 
