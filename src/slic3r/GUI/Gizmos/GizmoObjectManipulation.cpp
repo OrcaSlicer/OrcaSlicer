@@ -747,8 +747,8 @@ bool GizmoObjectManipulation::reset_zero_button(ImGuiWrapper *imgui_wrapper,  bo
      bool b_value = value;
      if (b_value) {
          ImGui::PushStyleColor(ImGuiCol_FrameBg, colors.main_fixed);
-         ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, colors.main_fixed);
-         ImGui::PushStyleColor(ImGuiCol_FrameBgActive, colors.main_fixed);
+         ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, colors.main_fixed_hover);
+         ImGui::PushStyleColor(ImGuiCol_FrameBgActive, colors.main_fixed_hover);
      }
      auto label_utf8 = into_u8(label);
      result          = ImGui::BBLCheckbox(label_utf8.c_str(), &value);

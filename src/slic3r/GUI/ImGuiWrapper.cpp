@@ -1259,9 +1259,9 @@ bool ImGuiWrapper::bbl_checkbox(const wxString &label, bool &value)
     bool result;
     bool b_value = value;
     if (b_value) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, c.main);
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, c.main);
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, c.main);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, c.main_fixed);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, c.main_fixed_hover);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, c.main_fixed_hover);
     }
     auto label_utf8 = into_u8(label);
     result          = ImGui::BBLCheckbox(label_utf8.c_str(), &value);
@@ -1277,9 +1277,9 @@ bool ImGuiWrapper::bbl_radio_button(const char *label, bool active)
     bool result;
     bool b_value = active;
     if (b_value) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, c.main);
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, c.main);
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, c.main);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, c.main_fixed);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, c.main_fixed_hover);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, c.main_fixed_hover);
     }
     result = ImGui::BBLRadioButton(label,active);
     if (b_value) { ImGui::PopStyleColor(3); }
