@@ -45,7 +45,6 @@
 extern float                          FullyTransparentMaterialThreshold;
 extern float                          FullTransparentModdifiedToFixAlpha;
 extern Slic3r::ColorRGBA              adjust_color_for_rendering(const Slic3r::ColorRGBA &colors);
-extern float                          thumbnail_opacity(float alpha);
 
 
 namespace Slic3r {
