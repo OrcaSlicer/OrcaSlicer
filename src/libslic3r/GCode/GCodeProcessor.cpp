@@ -1001,9 +1001,9 @@ private:
     // gcode lines cache, used only when writing by time
     std::deque<LineData> m_lines;
     size_t               m_added_lines_counter{0};
-    // map of gcode line ids from original to final
+    // final id of each original gcode line; line ids count from 1, so line n is at n - 1
     // used to update m_result.moves[].gcode_id
-    std::vector<std::pair<size_t, size_t>> m_gcode_lines_map;
+    std::vector<unsigned int> m_gcode_lines_map;
 
     size_t m_times_cache_id{0};
 
@@ -1020,10 +1020,10 @@ public:
 #endif // NDEBUG
 
         // return: number of internal G1 lines (from G2/G3 splitting) processed
-        unsigned int update(const std::string& line, size_t lines_counter, size_t g1_lines_counter)
+        unsigned int update(const std::string& line, size_t g1_lines_counter)
     {
         unsigned int ret = 0;
-        m_gcode_lines_map.push_back({lines_counter, 0});
+        m_gcode_lines_map.push_back(0);
 
         if (GCodeReader::GCodeLine::cmd_is(line, "G0") || GCodeReader::GCodeLine::cmd_is(line, "G1") ||
             GCodeReader::GCodeLine::cmd_is(line, "G2") || GCodeReader::GCodeLine::cmd_is(line, "G3") ||
@@ -1080,8 +1080,20 @@ public:
         ++m_added_lines_counter;
         if (!ignore_from_move) {
             assert(!m_gcode_lines_map.empty());
-            m_gcode_lines_map.back().second = m_added_lines_counter;
+            m_gcode_lines_map.back() = static_cast<unsigned int>(m_added_lines_counter);
         }
+    }
+
+    // Lines are written as they are added, so append_unchanged_line() can be used.
+    bool writes_directly() const { return m_write_type == EWriteType::BySize; }
+
+    // Same as update() and append_line() for a G0 or G1 line written as it was read. The time that update() keeps for
+    // each line is only used when writing by time.
+    void append_unchanged_line(std::string_view line)
+    {
+        assert(writes_directly());
+        m_writer.append(line);
+        m_gcode_lines_map.push_back(static_cast<unsigned int>(++m_added_lines_counter));
     }
 
     // Insert the gcode lines required by the command cmd by backtracing into the cache
@@ -1134,7 +1146,7 @@ public:
                 m_size += out_line.length();
                 // synchronize gcode lines map
                 for (auto map_it = m_gcode_lines_map.rbegin(); map_it != m_gcode_lines_map.rbegin() + rev_it_dist - 1; ++map_it) {
-                    ++map_it->second;
+                    ++*map_it;
                 }
 
                 ++m_added_lines_counter;
@@ -1175,30 +1187,17 @@ public:
 
     void synchronize_moves(GCodeProcessorResult& result) const
     {
-        auto it = m_gcode_lines_map.begin();
-        for (GCodeProcessorResult::MoveVertex& move : result.moves) {
-            while (it != m_gcode_lines_map.end() && it->first < move.gcode_id) {
-                ++it;
-            }
-            if (it != m_gcode_lines_map.end() && it->first == move.gcode_id)
-                move.gcode_id = it->second;
-        }
+        for (GCodeProcessorResult::MoveVertex& move : result.moves)
+            move.gcode_id = remap_gcode_id(move.gcode_id);
     }
 
-    // Map a single first-pass (input) line id to its final output line id, using the same
-    // original->final table synchronize_moves() applies to the moves. The pre-heat injector's
+    // Map a single first-pass (input) line id to its final output line id. The pre-heat injector's
     // usage/skippable blocks are keyed on the pre-M73 input line id; this rebases them into the
     // output-line-id space the moves and the second pass both use. Sentinel (unsigned)-1 and any
-    // id with no exact table entry are returned unchanged, matching synchronize_moves' exact-match rule.
+    // id that is not of a line of the file are returned unchanged.
     unsigned int remap_gcode_id(unsigned int gcode_id) const
     {
-        if (gcode_id == static_cast<unsigned int>(-1))
-            return gcode_id;
-        auto it = std::lower_bound(m_gcode_lines_map.begin(), m_gcode_lines_map.end(), static_cast<size_t>(gcode_id),
-            [](const std::pair<size_t, size_t>& e, size_t v) { return e.first < v; });
-        if (it != m_gcode_lines_map.end() && it->first == static_cast<size_t>(gcode_id))
-            return static_cast<unsigned int>(it->second);
-        return gcode_id;
+        return gcode_id > 0 && gcode_id <= m_gcode_lines_map.size() ? m_gcode_lines_map[gcode_id - 1] : gcode_id;
     }
 
     size_t get_size() const { return m_size; }
@@ -1826,7 +1825,23 @@ void GCodeProcessor::run_post_process()
             bool eof       = cnt_read == 0;
             auto it        = buffer.begin();
             auto it_bufend = buffer.begin() + cnt_read;
+            // Every inline placeholder contains '@'.
+            const bool copy_moves = export_line.writes_directly() && ::memchr(buffer.data(), '@', cnt_read) == nullptr &&
+                                    ::memchr(buffer.data(), '\r', cnt_read) == nullptr;
             while (it != it_bufend || (eof && ! gcode_line.empty())) {
+                // Orca: most lines are moves that stay as they are, so they skip the line buffer and the checks below.
+                if (copy_moves && gcode_line.empty() && it_bufend - it > 3 && it[0] == 'G' && (it[1] == '0' || it[1] == '1') && it[2] == ' ') {
+                    const char* line = &*it;
+                    if (const void* eol = ::memchr(line, '\n', it_bufend - it); eol != nullptr) {
+                        const size_t length = static_cast<const char*>(eol) - line + 1;
+                        ++line_id;
+                        export_line.append_unchanged_line({line, length});
+                        // add lines M73 where needed
+                        process_line_move(g1_lines_counter++);
+                        it += length;
+                        continue;
+                    }
+                }
                 // Find end of line.
                 bool eol    = false;
                 auto it_end = it;
@@ -1846,7 +1861,7 @@ void GCodeProcessor::run_post_process()
 
                 if (eol) {
                     ++line_id;
-                    const unsigned int internal_g1_lines_counter = export_line.update(gcode_line, line_id, g1_lines_counter);
+                    const unsigned int internal_g1_lines_counter = export_line.update(gcode_line, g1_lines_counter);
                     // Orca: track the current layer for preheat temperature selection.
                     // The line is ";" + reserved_tag(Layer_Change) + EOL; match it independent of
                     // BBL vs. compatible flavor (which differ in the tag text).
