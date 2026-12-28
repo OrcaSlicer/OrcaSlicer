@@ -20,6 +20,12 @@
 	"filament_max_volumetric_speed": [
 		"6"
 	],
+	"filament_retract_length_toolchange": [
+		"nil"
+	],
+	"filament_retract_restart_extra_toolchange": [
+		"nil"
+	],
 	"filament_retraction_length": [
 		"2"
 	],
@@ -37,6 +43,9 @@
 	],
 	"nozzle_temperature_initial_layer": [
 		"240"
+	],
+	"retraction_distances_when_ec": [
+		"10"
 	],
 	"slow_down_min_speed": [
 		"70"

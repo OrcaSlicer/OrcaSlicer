@@ -48,9 +48,6 @@
 	"filament_wipe": [
 		"1"
 	],
-	"retraction_distances_when_ec": [
-		"10"
-	],
 	"slow_down_layer_time": [
 		"14"
 	],
@@ -102,11 +99,5 @@
 	],
 	"filament_preheat_temperature_delta": [
 		"10"
-	],
-	"filament_retract_length_toolchange": [
-		"nil"
-	],
-	"filament_retract_restart_extra_toolchange": [
-		"nil"
 	]
 }
