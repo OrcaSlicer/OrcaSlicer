@@ -5070,11 +5070,152 @@ void PrintObject::clip_fill_surfaces()
     }
 }
 
+// Projects the top / bottom area of a layer to one of its neighbor layers, where it turns internal infill into solid infill.
+// Trims the area for the next neighbor. Returns false if the search of further neighbors shall stop here.
+static bool project_horizontal_shell(const LayerRegion &layerm, LayerRegion &neighbor_layerm, Polygons &solid)
+{
+    const PrintRegionConfig &region_config = layerm.region().config();
+
+    // find intersection between neighbor and current layer's surfaces
+    // intersections have contours and holes
+    // we update $solid so that we limit the next neighbor layer to the areas that were
+    // found on this one - in other words, solid shells on one layer (for a given external surface)
+    // are always a subset of the shells found on the previous shell layer
+    // this approach allows for DWIM in hollow sloping vases, where we want bottom
+    // shells to be generated in the base but not in the walls (where there are many
+    // narrow bottom surfaces): reassigning $solid will consider the 'shadow' of the
+    // upper perimeter as an obstacle and shell will not be propagated to more upper layers
+    //FIXME How does it work for stInternalBRIDGE? This is set for sparse infill. Likely this does not work.
+    Polygons new_internal_solid;
+    {
+        Polygons internal;
+        for (const Surface &surface : neighbor_layerm.fill_surfaces.surfaces)
+            if (surface.surface_type == stInternal || surface.surface_type == stInternalSolid)
+                polygons_append(internal, to_polygons(surface.expolygon));
+        new_internal_solid = intersection(solid, internal, ApplySafetyOffset::Yes);
+    }
+    if (new_internal_solid.empty()) {
+        // No internal solid needed on this layer. In order to decide whether to continue
+        // searching on the next neighbor (thus enforcing the configured number of solid
+        // layers, use different strategies according to configured infill density:
+
+        // Orca: Also use the same strategy if the user has selected to further reduce
+        // the amount of solid infill on walls.
+        if (region_config.sparse_infill_density.value == 0 || region_config.ensure_vertical_shell_thickness.value == evstCriticalOnly || region_config.ensure_vertical_shell_thickness.value == evstNone) {
+            // If user expects the object to be void (for example a hollow sloping vase),
+            // don't continue the search. In this case, we only generate the external solid
+            // shell if the object would otherwise show a hole (gap between perimeters of
+            // the two layers), and internal solid shells are a subset of the shells found
+            // on each previous layer.
+            return false;
+        } else {
+            // If we have internal infill, we can generate internal solid shells freely.
+            return true;
+        }
+    }
+
+    float factor = 0.0f;
+    if (region_config.sparse_infill_density.value == 0)
+        factor = 1.0f;
+    else if (region_config.ensure_vertical_shell_thickness.value == evstNone)
+        factor = 0.5f;
+    else if (region_config.ensure_vertical_shell_thickness.value == evstCriticalOnly)
+        factor = 0.2f;
+    if (factor > 0.0f) {
+        // if we're printing a hollow object we discard any solid shell thinner
+        // than a perimeter width, since it's probably just crossing a sloping wall
+        // and it's not wanted in a hollow print even if it would make sense when
+        // obeying the solid shell count option strictly (DWIM!)
+
+        // Orca: Also use the same strategy if the user has selected to reduce
+        // the amount of solid infill on walls. However reduce the margin to 20% overhang
+        // as we want to generate infill on sloped vertical surfaces but still keep a small amount of
+        // filtering. This is an arbitrary value to make this option safe
+        // by ensuring that top surfaces, especially slanted ones dont go **completely** unsupported
+        // especially when using single perimeter top layers.
+        float    margin     = float(neighbor_layerm.flow(frExternalPerimeter).scaled_width()) * factor;
+        Polygons too_narrow = diff(new_internal_solid,
+                                   opening(new_internal_solid, margin, margin + ClipperSafetyOffset, jtMiter, 5));
+        // Trim the regularized region by the original region.
+        if (!too_narrow.empty())
+            new_internal_solid = solid = diff(new_internal_solid, too_narrow);
+    }
+
+    // make sure the new internal solid is wide enough, as it might get collapsed
+    // when spacing is added in Fill.pm
+    {
+        //FIXME Vojtech: Disable this and you will be sorry.
+        float margin = (region_config.ensure_vertical_shell_thickness.value != evstNone ? 3.f : 1.0f) * layerm.flow(frSolidInfill).scaled_width(); // require at least this size
+        // we use a higher miterLimit here to handle areas with acute angles
+        // in those cases, the default miterLimit would cut the corner and we'd
+        // get a triangle in $too_narrow; if we grow it below then the shell
+        // would have a different shape from the external surface and we'd still
+        // have the same angle, so the next shell would be grown even more and so on.
+        Polygons too_narrow = diff(
+            new_internal_solid,
+            opening(new_internal_solid, margin, margin + ClipperSafetyOffset, jtMiter, 5));
+        if (! too_narrow.empty()) {
+            // grow the collapsing parts and add the extra area to  the neighbor layer
+            // as well as to our original surfaces so that we support this
+            // additional area in the next shell too
+            // make sure our grown surfaces don't exceed the fill area
+            Polygons internal;
+            for (const Surface &surface : neighbor_layerm.fill_surfaces.surfaces)
+                if (surface.is_internal() && !surface.is_bridge())
+                    polygons_append(internal, to_polygons(surface.expolygon));
+            polygons_append(new_internal_solid,
+                intersection(
+                    expand(too_narrow, +margin),
+                    // Discard bridges as they are grown for anchoring and we can't
+                    // remove such anchors. (This may happen when a bridge is being
+                    // anchored onto a wall where little space remains after the bridge
+                    // is grown, and that little space is an internal solid shell so
+                    // it triggers this too_narrow logic.)
+                    internal));
+            // solid = new_internal_solid;
+        }
+    }
+
+    // internal-solid are the union of the existing internal-solid surfaces
+    // and new ones
+    SurfaceCollection backup = std::move(neighbor_layerm.fill_surfaces);
+    polygons_append(new_internal_solid, to_polygons(backup.filter_by_type(stInternalSolid)));
+    ExPolygons internal_solid = union_ex(new_internal_solid);
+    // assign new internal-solid surfaces to layer
+    neighbor_layerm.fill_surfaces.set(internal_solid, stInternalSolid);
+    // subtract intersections from layer surfaces to get resulting internal surfaces
+    Polygons polygons_internal = to_polygons(std::move(internal_solid));
+    ExPolygons internal = diff_ex(backup.filter_by_type(stInternal), polygons_internal, ApplySafetyOffset::Yes);
+    // assign resulting internal surfaces to layer
+    neighbor_layerm.fill_surfaces.append(internal, stInternal);
+    polygons_append(polygons_internal, to_polygons(std::move(internal)));
+    // assign top and bottom surfaces to layer
+    backup.keep_types({ stTop, stBottom, stBottomBridge });
+    std::vector<SurfacesPtr> top_bottom_groups;
+    backup.group(&top_bottom_groups);
+    for (SurfacesPtr &group : top_bottom_groups)
+        neighbor_layerm.fill_surfaces.append(
+            diff_ex(group, polygons_internal),
+            // Use an existing surface as a template, it carries the bridge angle etc.
+            *group.front());
+    return true;
+}
+
 void PrintObject::discover_horizontal_shells()
 {
     BOOST_LOG_TRIVIAL(trace) << "discover_horizontal_shells()";
 
-    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+    // The regions do not see each other here.
+    tbb::parallel_for(size_t(0), this->num_printing_regions(), [this](size_t region_id) {
+        // Top areas to project to the layers below.
+        struct TopShell
+        {
+            size_t   layer_id;
+            Polygons solid;
+        };
+        std::vector<TopShell> top_shells;
+
+        // The bottom areas change the layers above before these are visited, thus the layers go one after another.
         for (size_t i = 0; i < m_layers.size(); ++ i) {
             m_print->throw_if_canceled();
             Layer 					*layer  = m_layers[i];
@@ -5093,7 +5234,6 @@ void PrintObject::discover_horizontal_shells()
             if (region_config.ensure_vertical_shell_thickness.value == evstAll)
                 continue;
 
-            coordf_t print_z  = layer->print_z;
             coordf_t bottom_z = layer->bottom_z();
             for (size_t idx_surface_type = 0; idx_surface_type < 3; ++ idx_surface_type) {
                 m_print->throw_if_canceled();
@@ -5126,146 +5266,36 @@ void PrintObject::discover_horizontal_shells()
                     continue;
 //                Slic3r::debugf "Layer %d has %s surfaces\n", $i, ($type == stTop) ? 'top' : 'bottom';
 
-                // Scatter top / bottom regions to other layers. Scattering process is inherently serial, it is difficult to parallelize without locking.
-                for (int n = (type == stTop) ? int(i) - 1 : int(i) + 1;
-                	(type == stTop) ?
-                		(n >= 0                   && (int(i) - n < num_solid_layers ||
-                								 	  print_z - m_layers[n]->print_z < region_config.top_shell_thickness.value - EPSILON)) :
-                		(n < int(m_layers.size()) && (n - int(i) < num_solid_layers ||
-                									  m_layers[n]->bottom_z() - bottom_z < region_config.bottom_shell_thickness.value - EPSILON));
-                	(type == stTop) ? -- n : ++ n)
-                {
-//                    Slic3r::debugf "  looking for neighbors on layer %d...\n", $n;
-                    // Reference to the lower layer of a TOP surface, or an upper layer of a BOTTOM surface.
-                    LayerRegion *neighbor_layerm = m_layers[n]->regions()[region_id];
-
-                    // find intersection between neighbor and current layer's surfaces
-                    // intersections have contours and holes
-                    // we update $solid so that we limit the next neighbor layer to the areas that were
-                    // found on this one - in other words, solid shells on one layer (for a given external surface)
-                    // are always a subset of the shells found on the previous shell layer
-                    // this approach allows for DWIM in hollow sloping vases, where we want bottom
-                    // shells to be generated in the base but not in the walls (where there are many
-                    // narrow bottom surfaces): reassigning $solid will consider the 'shadow' of the
-                    // upper perimeter as an obstacle and shell will not be propagated to more upper layers
-                    //FIXME How does it work for stInternalBRIDGE? This is set for sparse infill. Likely this does not work.
-                    Polygons new_internal_solid;
-                    {
-                        Polygons internal;
-                        for (const Surface &surface : neighbor_layerm->fill_surfaces.surfaces)
-                            if (surface.surface_type == stInternal || surface.surface_type == stInternalSolid)
-                                polygons_append(internal, to_polygons(surface.expolygon));
-                        new_internal_solid = intersection(solid, internal, ApplySafetyOffset::Yes);
-                    }
-                    if (new_internal_solid.empty()) {
-                        // No internal solid needed on this layer. In order to decide whether to continue
-                        // searching on the next neighbor (thus enforcing the configured number of solid
-                        // layers, use different strategies according to configured infill density:
-                        
-                        // Orca: Also use the same strategy if the user has selected to further reduce
-                        // the amount of solid infill on walls.
-                        if (region_config.sparse_infill_density.value == 0 || region_config.ensure_vertical_shell_thickness.value == evstCriticalOnly || region_config.ensure_vertical_shell_thickness.value == evstNone) {
-                            // If user expects the object to be void (for example a hollow sloping vase),
-                            // don't continue the search. In this case, we only generate the external solid
-                            // shell if the object would otherwise show a hole (gap between perimeters of
-                            // the two layers), and internal solid shells are a subset of the shells found
-                            // on each previous layer.
-                            goto EXTERNAL;
-                        } else {
-                            // If we have internal infill, we can generate internal solid shells freely.
-                            continue;
-                        }
-                    }
-
-                    float factor = 0.0f;
-                    if (region_config.sparse_infill_density.value == 0)
-                        factor = 1.0f;
-                    else if (region_config.ensure_vertical_shell_thickness.value == evstNone)
-                        factor = 0.5f;
-                    else if (region_config.ensure_vertical_shell_thickness.value == evstCriticalOnly)
-                        factor = 0.2f;
-                    if (factor > 0.0f) {
-                        // if we're printing a hollow object we discard any solid shell thinner
-                        // than a perimeter width, since it's probably just crossing a sloping wall
-                        // and it's not wanted in a hollow print even if it would make sense when
-                        // obeying the solid shell count option strictly (DWIM!)
-
-                        // Orca: Also use the same strategy if the user has selected to reduce
-                        // the amount of solid infill on walls. However reduce the margin to 20% overhang
-                        // as we want to generate infill on sloped vertical surfaces but still keep a small amount of
-                        // filtering. This is an arbitrary value to make this option safe
-                        // by ensuring that top surfaces, especially slanted ones dont go **completely** unsupported
-                        // especially when using single perimeter top layers.
-                        float    margin     = float(neighbor_layerm->flow(frExternalPerimeter).scaled_width()) * factor;
-                        Polygons too_narrow = diff(new_internal_solid,
-                                                   opening(new_internal_solid, margin, margin + ClipperSafetyOffset, jtMiter, 5));
-                        // Trim the regularized region by the original region.
-                        if (!too_narrow.empty())
-                            new_internal_solid = solid = diff(new_internal_solid, too_narrow);
-                    }
-
-                    // make sure the new internal solid is wide enough, as it might get collapsed
-                    // when spacing is added in Fill.pm
-                    {
-                        //FIXME Vojtech: Disable this and you will be sorry.
-                        float margin = (region_config.ensure_vertical_shell_thickness.value != evstNone ? 3.f : 1.0f) * layerm->flow(frSolidInfill).scaled_width(); // require at least this size
-                        // we use a higher miterLimit here to handle areas with acute angles
-                        // in those cases, the default miterLimit would cut the corner and we'd
-                        // get a triangle in $too_narrow; if we grow it below then the shell
-                        // would have a different shape from the external surface and we'd still
-                        // have the same angle, so the next shell would be grown even more and so on.
-                        Polygons too_narrow = diff(
-                            new_internal_solid,
-                            opening(new_internal_solid, margin, margin + ClipperSafetyOffset, jtMiter, 5));
-                        if (! too_narrow.empty()) {
-                            // grow the collapsing parts and add the extra area to  the neighbor layer
-                            // as well as to our original surfaces so that we support this
-                            // additional area in the next shell too
-                            // make sure our grown surfaces don't exceed the fill area
-                            Polygons internal;
-                            for (const Surface &surface : neighbor_layerm->fill_surfaces.surfaces)
-                                if (surface.is_internal() && !surface.is_bridge())
-                                    polygons_append(internal, to_polygons(surface.expolygon));
-                            polygons_append(new_internal_solid,
-                                intersection(
-                                    expand(too_narrow, +margin),
-                                    // Discard bridges as they are grown for anchoring and we can't
-                                    // remove such anchors. (This may happen when a bridge is being
-                                    // anchored onto a wall where little space remains after the bridge
-                                    // is grown, and that little space is an internal solid shell so
-                                    // it triggers this too_narrow logic.)
-                                    internal));
-                            // solid = new_internal_solid;
-                        }
-                    }
-
-                    // internal-solid are the union of the existing internal-solid surfaces
-                    // and new ones
-                    SurfaceCollection backup = std::move(neighbor_layerm->fill_surfaces);
-                    polygons_append(new_internal_solid, to_polygons(backup.filter_by_type(stInternalSolid)));
-                    ExPolygons internal_solid = union_ex(new_internal_solid);
-                    // assign new internal-solid surfaces to layer
-                    neighbor_layerm->fill_surfaces.set(internal_solid, stInternalSolid);
-                    // subtract intersections from layer surfaces to get resulting internal surfaces
-                    Polygons polygons_internal = to_polygons(std::move(internal_solid));
-                    ExPolygons internal = diff_ex(backup.filter_by_type(stInternal), polygons_internal, ApplySafetyOffset::Yes);
-                    // assign resulting internal surfaces to layer
-                    neighbor_layerm->fill_surfaces.append(internal, stInternal);
-                    polygons_append(polygons_internal, to_polygons(std::move(internal)));
-                    // assign top and bottom surfaces to layer
-                    backup.keep_types({ stTop, stBottom, stBottomBridge });
-                    std::vector<SurfacesPtr> top_bottom_groups;
-                    backup.group(&top_bottom_groups);
-                    for (SurfacesPtr &group : top_bottom_groups)
-                        neighbor_layerm->fill_surfaces.append(
-                            diff_ex(group, polygons_internal),
-                            // Use an existing surface as a template, it carries the bridge angle etc.
-                            *group.front());
+                if (type == stTop) {
+                    top_shells.push_back({ i, std::move(solid) });
+                    continue;
                 }
-		EXTERNAL:;
+
+                // Scatter the bottom regions to the layers above.
+                for (int n = int(i) + 1; n < int(m_layers.size()) && (n - int(i) < num_solid_layers ||
+                         m_layers[n]->bottom_z() - bottom_z < region_config.bottom_shell_thickness.value - EPSILON); ++ n)
+                    if (! project_horizontal_shell(*layerm, *m_layers[n]->regions()[region_id], solid))
+                        break;
             } // foreach type (stTop, stBottom, stBottomBridge)
         } // for each layer
-    }     // for each region
+
+        // Scatter the top regions to the layers below. A layer takes them from the nearest layer above first, and nothing changes
+        // the area of a layer but its own projections, so all projections over the same distance are independent.
+        for (size_t distance = 1; ! top_shells.empty(); ++ distance) {
+            tbb::parallel_for(size_t(0), top_shells.size(), [this, region_id, distance, &top_shells](size_t idx) {
+                m_print->throw_if_canceled();
+                auto &[layer_id, solid] = top_shells[idx];
+                const LayerRegion       *layerm        = m_layers[layer_id]->regions()[region_id];
+                const PrintRegionConfig &region_config = layerm->region().config();
+                if (distance > layer_id ||
+                    (int(distance) >= region_config.top_shell_layers.value &&
+                     m_layers[layer_id]->print_z - m_layers[layer_id - distance]->print_z >= region_config.top_shell_thickness.value - EPSILON) ||
+                    ! project_horizontal_shell(*layerm, *m_layers[layer_id - distance]->regions()[region_id], solid))
+                    solid.clear();
+            });
+            top_shells.erase(std::remove_if(top_shells.begin(), top_shells.end(), [](const TopShell &shell) { return shell.solid.empty(); }), top_shells.end());
+        }
+    }); // for each region
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id) {
