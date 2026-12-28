@@ -417,10 +417,6 @@
 			"sub_path": "filament/NOVTAU/NOVTAU PA6-CF @base.json"
 		},
 		{
-			"name": "NOVTAU POM @base",
-			"sub_path": "filament/NOVTAU/NOVTAU POM @base.json"
-		},
-		{
 			"name": "Bambu PC @base",
 			"sub_path": "filament/Bambu/Bambu PC @base.json"
 		},
@@ -1437,6 +1433,10 @@
 			"sub_path": "filament/Generic POM @System.json"
 		},
 		{
+			"name": "NOVTAU POM @base",
+			"sub_path": "filament/NOVTAU/NOVTAU POM @base.json"
+		},
+		{
 			"name": "FILL3D PP @base",
 			"sub_path": "filament/FILL3D/FILL3D PP @base.json"
 		},
@@ -2095,10 +2095,6 @@
 		{
 			"name": "NOVTAU PA6-CF @System",
 			"sub_path": "filament/NOVTAU/NOVTAU PA6-CF @System.json"
-		},
-		{
-			"name": "NOVTAU POM @System",
-			"sub_path": "filament/NOVTAU/NOVTAU POM @System.json"
 		},
 		{
 			"name": "Bambu PC @System",
@@ -4827,6 +4823,10 @@
 		{
 			"name": "Generic PLA Silk @System",
 			"sub_path": "filament/Generic PLA Silk @System.json"
+		},
+		{
+			"name": "NOVTAU POM @System",
+			"sub_path": "filament/NOVTAU/NOVTAU POM @System.json"
 		},
 		{
 			"name": "FILL3D PP @System",

@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "NOVTAU POM @base",
-	"inherits": "fdm_filament_pa",
+	"inherits": "fdm_filament_pom",
 	"from": "system",
 	"filament_id": "OFgUI12A",
 	"instantiation": "false",
@@ -22,9 +22,6 @@
 	],
 	"nozzle_temperature_range_high": [
 		"240"
-	],
-	"required_nozzle_HRC": [
-		"3"
 	],
 	"hot_plate_temp": [
 		"110"
