@@ -655,7 +655,8 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
     } else {
         ConfigOptionFloats rotate_angles;
         // use multichar separators
-        std::string str = template_string;
+        const size_t first = template_string.find_first_not_of(' ');
+        std::string str = first == std::string::npos ? "0" : template_string.substr(first);
         std::replace(str.begin(), str.end(), ' ', ',');
         auto last = std::unique(str.begin(), str.end(), [](char a, char b) { return a == ',' && b == ','; });
         str.erase(last, str.end());
@@ -1983,7 +1984,6 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         f->angle 	= surface_fill.params.angle;
         f->shift    = surface_fill.params.shift;
         f->fixed_angle = surface_fill.params.fixed_angle;
-        f->separated_infills = surface_fill.params.separated_infills;
         const FillAdaptive::Octrees *octrees = fill_octrees ? fill_octrees->region(surface_fill.region_id) : nullptr;
         f->adaptive_infill_field   = this->object()->adaptive_infill_field(surface_fill.params.adaptive_infill_mode);
         f->print_config        = &this->object()->print()->config();

@@ -763,6 +763,7 @@ TEST_CASE("Infill rotation template without operators cycles through its angles"
 {
     const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
         {"0,90", {0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90}},
+        {" 0, 90", {0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90}},
         {"0,45,90", {0, 45, 90, 0, 45, 90, 0, 45, 90, 0, 45, 90, 0, 45, 90, 0, 45, 90, 0, 45}},
     }));
     check_rotate_template(rotate_template, expected);

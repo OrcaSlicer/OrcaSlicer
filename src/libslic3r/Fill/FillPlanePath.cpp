@@ -88,63 +88,6 @@ void FillPlanePath::_fill_surface_single(
     ExPolygon                        expolygon,
     Polylines                       &polylines_out)
 {
-
-//#define DEBUG_PATH
-#ifdef DEBUG_PATH
-
-//#define DEBUG_PATH_IO
-#define DEBUG_PATH_SHIFTED
-
-    coord_t r(std::max(bounding_box.center().norm() + bounding_box.radius(),
-                        expolygon.contour.bounding_box().center().norm() + expolygon.contour.bounding_box().radius()));
-    coord_t w(scaled(0.4));
-    coord_t w2(w / 2);
-    BoundingBox bbox(Point(-r, -r), Point(r, r));
-    bbox.offset(scale_(1.1));
-    std::string infill_type;
-    switch (params.extrusion_role) {
-    case ExtrusionRole::erInternalInfill: infill_type = "_sparse"; break;
-    case ExtrusionRole::erSolidInfill: infill_type = "_solid"; break;
-    case ExtrusionRole::erTopSolidInfill: infill_type = "_top"; break;
-    case ExtrusionRole::erBottomSurface: infill_type = "_bottom"; break;
-    }
-    std::string filename = format("infill_path_L%d%s_", layer_id + 1, infill_type);
-    const char* nullchar = "";
-    std::string path = debug_out_path(nullchar);
-
-    static std::mutex debug_infill_path_mtx;
-    debug_infill_path_mtx.lock();
-    namespace fs = boost::filesystem;
-    int index_ = 0;
-    static time_t time_;
-    time_t now = time(NULL);
-    if (time_ + 15 < now) { // take 15 seconds pause for detect new batch
-        fs::path directory_path = path;
-
-        auto matches_template = [](const fs::path& path) {
-            return path.extension() == ".svg" && path.string().find("infill_path_") != std::string::npos;
-        };
-        for (const auto& entry : fs::directory_iterator(directory_path))
-            if (entry.is_regular_file() && matches_template(entry.path()))
-                fs::remove(entry.path());
-    }
-    time_ = now;
-    while (fs::exists(path + filename + std::to_string(index_) + ".svg")) // give last indexed file with similar name
-        index_++;
-
-    ::Slic3r::SVG svg(path + filename + std::to_string(index_) + ".svg", bbox);
-    debug_infill_path_mtx.unlock();
-    svg.draw(BoundingBox(Point(-w, -w), Point(w, w)).polygon().lines(), "black", w); // center point
-
-#ifdef DEBUG_PATH_IO
-    svg.draw(extended_object_bounding_box().polygon().lines(), "darkgmagenta", w2); // assembly bounding
-    svg.draw(this->bounding_box.polygon().lines(), "darkcyan", w2);                 // model bounding
-    svg.draw(get_extents(expolygon).polygon().lines(), "green", w2);                // expolygon bounding
-    svg.draw(expolygon, "grey", 0.5);                                               // initial area for infill
-    svg.draw_outline(expolygon, "darkgreen", "darkgrey", w2);
-#endif
-#endif
-
     //FIXME Vojtech: We are not sure whether the user expects the fill patterns on visible surfaces to be aligned across all the islands of a single layer.
     // One may align for this->centered() to align the patterns for Archimedean Chords and Octagram Spiral patterns.
     // Orca: the old implementation became obsolete when it became possible to change the density of the top and bottom surfaces
@@ -179,12 +122,6 @@ void FillPlanePath::_fill_surface_single(
         is_solid     = true;
     }
 
-#ifdef DEBUG_PATH
-#ifdef DEBUG_PATH_IO
-    svg.draw(bounding_box.polygon().lines(), "orangered", w2); // exactly island filling bounding
-#endif
-#endif
-
     expolygon.translate(-shift2);
     expolygon.rotate(-angle);
     bounding_box.rotate(-angle);
@@ -195,10 +132,6 @@ void FillPlanePath::_fill_surface_single(
 
     expolygon.translate(-shift);
 
-#ifdef DEBUG_PATH
-    svg.draw(bounding_box.polygon().lines(), "firebrick", w2); // filling bounding after rotate and shift
-#endif
-    
     if (is_centered || (is_hilbert && is_top_or_bottom))
         bounding_box = get_extents(expolygon);
     else { // crop/extend bounding_box for minimum required space if the fill pattern has starting point outside the expolygon
@@ -208,13 +141,6 @@ void FillPlanePath::_fill_surface_single(
 
     // Expand the bounding box to avoid artifacts at the edges
     bounding_box.offset(SCALED_EPSILON);
-
-#ifdef DEBUG_PATH
-    svg.draw(bounding_box.polygon().lines(), "darkred", w2);        // finish filling bounding
-    svg.draw(Line(Point(0, 0), shift2), "lime", w);                 // first translate
-    svg.draw(Line(shift2, shift), "lawngreen", w);                  // second translate
-    svg.draw(Line(Point(0, 0), bounding_box.center()), "black", w); // result shift
-#endif
 
     Polyline polyline;
     {
@@ -227,18 +153,6 @@ void FillPlanePath::_fill_surface_single(
         InfillPolylineClipper output(bounding_box, distance_between_lines);
         this->generate(min_x, min_y, max_x, max_y, resolution, params, output);
         polyline.points = std::move(output.result());
-
-#ifdef DEBUG_PATH
-        svg.draw(BoundingBox(Point(min_x, min_y), Point(max_x, max_y)).polygon().lines(), "fuchsia", w2); // calculating bounds
-        svg.draw(expolygon, "cyan", 0.5); // exactly filling polygon
-        Polyline polyline2;
-        InfillPolylineOutput output2(distance_between_lines);  // slow method without clipping
-        this->generate(min_x, min_y, max_x, max_y, resolution, params, output2);
-        polyline2.points = std::move(output2.result());
-        svg.draw(polyline2, "gold", w2);                       // infill area not cropped
-        svg.draw(polyline, "blue", w2);                        // infill area
-        svg.draw(bounding_box.polygon().lines(), "orange", w); // exactly filling bounding
-#endif
     }
 
     Polylines polylines = {polyline};
@@ -307,12 +221,6 @@ void FillPlanePath::_fill_surface_single(
             append(polylines_out, std::move(chained));
         }
     }
-#ifdef DEBUG_PATH
-#ifdef DEBUG_PATH_IO
-    svg.draw(polylines_out, "red", w / 2); // result infill
-#endif
-    svg.Close();
-#endif
 }
 
 // Follow an Archimedean spiral, in polar coordinates: r=a+b\theta

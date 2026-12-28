@@ -702,37 +702,37 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                             // It works best with Cyrillic, Greek, and Armenian layouts.
                             // For other world-wide layouts that do not support capitals letters, there may be limitations in the definition.
                             static std::wstring const in_keyboard_layout[]{
-                                L"ФΑԱㅁちაשฤओش", L"фаաฟो", // A a
-                                L"ИΒԻㅠلاこბנฺऑبذ", L"иβիิॉ", // B b
+                                L"ФΑԱㅁちაשฤओش", L"фαաฟो", // A a
+                                L"ИΒԲㅠこბנฺऑذ", L"иβբิॉ", // B b
                                 L"СΨՑㅊそცבฉणزؤ", L"сψցแ", // C c
                                 L"ВΔԴㅇしდגฏअي", L"вδդก", // D d
                                 L"УΕԵㄸいეקฎआث", L"уεำ", // E e
-                                L"АΦՖㄹはფכโइب", L"аφֆดइ", // F f
+                                L"АΦՖㄹはფכโइب", L"аφֆด", // F f
                                 L"ПΓԳㅎきგעฌउل", L"пγգเ", // G g
                                 L"РΗՀㅗくჰי็ا", L"рηհ้", // H h
-                                L"ШΙԻㅑにიןณईه", L"шιիร", // I i
+                                L"ШΙԻㅑにიןณه", L"шιիร", // I i
                                 L"ОΞՃㅓまჯח๋ت", L"оξճ่", // J j
                                 L"ЛΚԿㅏのკלษकن", L"лκկา", // K k
                                 L"ДΛԼㅣりლךศतमم", L"дλլส", // L l
                                 L"ЬΜՄㅡもმצ؟सپة", L"ьμմท", // M m
-                                L"ТΝՆㅜみնמ์लدى", L"тνնื", // N n
+                                L"ТΝՆㅜみמ์लدى", L"тνնื", // N n
                                 L"ЩЎΟՈㅒらოםฯऐخ", L"щўοոน", // O o
                                 L"ЗΠՉㅖせპפญएح", L"зπչㅔย", // P p
                                 L"ЙՔㅃたქ๐औض", L"йքㅂๆ", // Q q
                                 L"КΡՐㄲすრרฑईق", L"кρրㄱพ", // R r
-                                L"ЫІΣՍㄴとსדฆس", L"ыіσսดห", // S s
+                                L"ЫІΣՍㄴとსדฆس", L"ыіσսห", // S s
                                 L"ЕΤՏㅆかאธऊف", L"еτտㅅะ", // T t
                                 L"ГΘՒㅕなუו๊ع", L"гθւี", // U u
                                 L"МΩՎㅍひვהฮر", L"мωվอ", // V v
-                                L"ЦΣԾㅉてწص", L"цςծㅈไ", // W w
+                                L"ЦԾㅉてწص", L"цςծㅈไ", // W w
                                 L"ЧΧԽㅌさხסطء", L"чχխป", // X x
                                 L"НΥՅㅛんყטํغ", L"нυյั", // Y y
                                 L"ЯΖՁㅋつზזظئ", L"яζձผ", // Z z
-                                L"ЁҐّろ՜×", L"ёґ÷ذ", // ~ `
+                                L"ЁҐّろ՜×", L"ёґ÷", // ~ `
                                 L"Хほฐढ", L"хบडج", // { [
-                                L"ЪЇへฅञ", L"ъїลणدچ", // } ]
+                                L"ЪЇへฅञ", L"ъїลچ", // } ]
                                 L"Жれซछ", L"жวचکك", // : ;
-                                L"ЭЄけठط", L"эєงटگ", // " ' 
+                                L"ЭЄけठ", L"эєงटگ", // " '
                                 L"Бねฒषو", L"бม", // < ,
                                 L"Юるฬ", L"юใ", // > .
                                 L"№" // #
@@ -792,7 +792,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                 std::string const d_zone    = u8"[Dd](?:[+\\-]?[\\d.]+[<>]?[:=][+\\-]?[\\d.]*%?;?|(?:(?:[+\\-]?[\\d.]+)?[<>]?[:=])?[+\\-]?[\\d.]+%?);?";
                 std::string const xy_zone   = u8"(?:X[_\\-]?Y?|x[_\\-]?y?|[Yy])[+\\-_]?[\\d.]+(?::[\\d.]+)?(?:[&@%\'\"]|cm?|mm?)?;?";
                 std::string const z_joint   = u8"[\\\\^~/NnZz$LlUuQq#COoM|]";
-                std::string const z_zone    = u8"[BT]|" + z_joint + u8"+(?:[+\\-]?[\\d.]*(?::?[\\d.]+)(?:[@&%#\'\"]|cm?|mm?)?|B[#-]?|T[#-_]?)?";
+                std::string const z_zone    = u8"[BT]|" + z_joint + u8"+(?:[+\\-]?[\\d.]*(?::?[\\d.]+)(?:[@&%#\'\"]|cm?|mm?)?|B[#-]?|T[#_-]?)?";
                 std::string const r_zone    = u8"\\*?\\d*";
                 std::string const rz_zone   = u8"(?:(?:" + z_zone + u8");?(?:" + r_zone + u8")?|(?:" + r_zone + u8");?(?:" + z_zone + u8")|" + r_zone + u8")?!?";
                 std::string const ps_sparse = u8"[BT]!?|#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")*|(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
