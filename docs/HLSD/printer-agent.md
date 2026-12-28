@@ -17,7 +17,10 @@ translates deterministic fields (AMS load/unload and slot edit fields, calibrati
 top-level flow calibration slot, and Orca filament ids) to Bambu wire form, and resolves BBL
 calibration tray ids from the addressed printer's session topology where a canonical command omits
 them. It translates `print.set_airflow` to `set_airduct`; the send path rejects a filter selection that
-is not boolean, is outside cooling mode, or is unsupported by the printer's manifest. Explicit wire
+is not boolean, is outside cooling mode, or is unsupported by the printer's manifest.
+`print.set_nozzle_temp` goes out as a `gcode_line` to a printer with one tool. `print.set_fan` and
+`print.set_extrusion_length` go out as one to a printer without per-tool commands (P1, A1), which does not
+know them. Until the printer has reported, all three go out as they are. Explicit wire
 values, including -1 sentinels, are preserved; a calibration payload whose
 required context or topology is missing is rejected rather than sent partially translated. Stateless
 translation still removes negative table-row `cali_idx` values and rewrites filament ids even when

@@ -911,6 +911,30 @@ bool resolve_missing_tray_id(json& object, const BambuToOpcpAdapter::OutgoingCon
     return true;
 }
 
+// The G-code line for a nozzle, fan or extrude command the printer has no command of its own for:
+// a printer with one nozzle takes its temperature as G-code, and one without per-tool commands
+// (P1, A1) its fans and extrusion too. Empty when the command goes out as it is, which includes a
+// printer that has not reported yet.
+std::string gcode_for_older_printer(const json& print, const std::string& command, const BambuToOpcpAdapter::OutgoingContext& ctx)
+{
+    if (command == "set_nozzle_temp") {
+        const auto temp = read_int_field(print, "target_temp", 0, 1000);
+        return ctx.tool_count == 1 && temp ? "M104 S" + std::to_string(*temp) + "\n" : std::string();
+    }
+    if (!ctx.per_tool_known || ctx.per_tool_commands)
+        return {};
+    if (command == "set_fan") {
+        const auto fan     = read_int_field(print, "fan_index", 1, 255);
+        const auto percent = read_int_field(print, "speed", 0, 100);
+        return fan && percent ? "M106 P" + std::to_string(*fan) + " S" + std::to_string(*percent * 255 / 100) + " \n" : std::string();
+    }
+    if (command == "set_extrusion_length") {
+        const auto length = read_int_field(print, "length", -1000, 1000);
+        return length ? "M83 \nG0 E" + std::to_string(*length) + ".0 F900\n" : std::string();
+    }
+    return {};
+}
+
 // Translates the deterministic OPCP fields of an outgoing print command to Bambu wire form.
 // Calibration rows with a slot pair but no tray_id use the printer's session topology when ctx
 // is provided; stateless callers skip those additions. In strict mode, a pair that cannot be
@@ -924,6 +948,17 @@ OutgoingTranslationResult translate_outgoing_print(json& print, const BambuToOpc
     if (command_it == print.end() || !command_it->is_string())
         return result;
     const std::string command = command_it->get<std::string>();
+
+    if (ctx) {
+        if (const std::string gcode = gcode_for_older_printer(print, command, *ctx); !gcode.empty()) {
+            for (const char* field : {"extruder_index", "target_temp", "fan_index", "speed", "length"})
+                print.erase(field);
+            print["command"] = "gcode_line";
+            print["param"]   = gcode;
+            result.changed   = true;
+            return result;
+        }
+    }
 
     if (command == "ams_change_filament") {
         if (print.find("target") == print.end()) {
@@ -6709,6 +6744,8 @@ BambuToOpcpAdapter::OutgoingContext BambuToOpcpAdapter::outgoing_context(const s
     const auto topology_it = capabilities_it->find("topology");
     if (topology_it == capabilities_it->end() || !topology_it->is_object())
         return out;
+    if (const auto tools_it = topology_it->find("tools"); tools_it != topology_it->end() && tools_it->is_array())
+        out.tool_count = tools_it->size();
     const auto units_it = topology_it->find("material_units");
     if (units_it == topology_it->end() || !units_it->is_array())
         return out;
@@ -7211,8 +7248,9 @@ int BBLPrinterAgent::prepare_outgoing_payload(const std::string& dev_id, std::st
     const bool calibration = command == "extrusion_cali" || command == "extrusion_cali_set" ||
                              command == "extrusion_cali_sel" || command == "flowrate_cali";
     const bool airflow = command == "set_airflow";
+    const bool control = command == "set_nozzle_temp" || command == "set_fan" || command == "set_extrusion_length";
     OutgoingTranslationResult result;
-    if (calibration || airflow) {
+    if (calibration || airflow || control) {
         BambuToOpcpAdapter::OutgoingContext ctx;
         if (m_opcp_adapter)
             ctx = m_opcp_adapter->outgoing_context(dev_id);
