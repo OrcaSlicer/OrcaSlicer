@@ -356,6 +356,53 @@ TEST_CASE("Internal bridge angles follow a ranged rotation template of the infil
     REQUIRE(bridges > 0);
 }
 
+TEST_CASE("Internal bridge angles follow a rotation template range in infill steps", "[PrintObject][InternalBridge][RotateTemplate]")
+{
+    auto config = internal_bridge_config("hilbertcurve", 1);
+    // One step of 0.45mm lines at 15% is 3mm, or 15 layers. 112.5% of the 0.4mm nozzle is 0.45mm.
+    config.set_deserialize_strict({{"sparse_infill_rotate_template", "+90/1@"},
+                                   {"nozzle_diameter", "0.4"},
+                                   {"sparse_infill_line_width", "112.5%"}});
+    Print print;
+    init_and_process_print({internal_bridge_step()}, print, config);
+    const PrintObject &object = *print.objects().front();
+    size_t bridges = 0;
+    for (size_t i = 1; i < object.layer_count(); ++i) {
+        // The template puts layer i - 1 at 6 * i degrees, and the bridge crosses it.
+        const double expected = 6. * double(i) + 90.;
+        for (const LayerRegion *region : object.get_layer(i)->regions())
+            for (const Surface *surface : region->fill_surfaces.filter_by_type(stInternalBridge)) {
+                const double bridge_angle = Geometry::rad2deg(surface->bridge_angle);
+                CAPTURE(i, bridge_angle, expected);
+                CHECK_THAT(std::remainder(bridge_angle - expected, 180.), Catch::Matchers::WithinAbs(0., 0.001));
+                ++bridges;
+            }
+    }
+    REQUIRE(bridges > 0);
+}
+
+TEST_CASE("Sparse infill at 100% that a rotation template thins still gets internal bridges", "[PrintObject][InternalBridge][RotateTemplate]")
+{
+    // The area of the internal bridges, in mm2.
+    auto bridge_area = [](const std::string &density, const std::string &rotate_template) {
+        auto config = internal_bridge_config("alignedrectilinear", 1);
+        config.set_deserialize_strict({{"sparse_infill_density", density}, {"sparse_infill_rotate_template", rotate_template}});
+        Print print;
+        init_and_process_print({internal_bridge_step()}, print, config);
+        double area = 0.;
+        for (const Layer *layer : print.objects().front()->layers())
+            for (const LayerRegion *region : layer->regions())
+                for (const Surface *surface : region->fill_surfaces.filter_by_type(stInternalBridge))
+                    area += surface->area() * SCALING_FACTOR * SCALING_FACTOR;
+        return area;
+    };
+    const double expected = bridge_area("99%", "0D10%");
+    REQUIRE(expected > 0.);
+    CHECK_THAT(bridge_area("100%", "0D10%"), Catch::Matchers::WithinRel(expected, 0.01));
+    // Without a density in the template, 100% is solid and needs no bridge.
+    CHECK(bridge_area("100%", "0") == 0.);
+}
+
 TEST_CASE("Turning infill does not replace the anchors of another region", "[PrintObject][InternalBridge][Regression]")
 {
     // Orca: Keep the right-hand region fixed while changing the left-hand pattern in the
@@ -625,6 +672,53 @@ TEST_CASE("Enabling separated infill recomputes body origins", "[PrintObject][In
     REQUIRE_FALSE(fresh.empty());
     CHECK(area(diff(fresh, resliced)) < scaled<double>(1.) * scaled<double>(1.) * 1e-6);
     CHECK(area(diff(resliced, fresh)) < scaled<double>(1.) * scaled<double>(1.) * 1e-6);
+}
+
+TEST_CASE("Switching a surface pattern to Hilbert curve recomputes body origins", "[PrintObject][SurfaceInfill][Regression]")
+{
+    const std::string key = GENERATE("top_surface_pattern", "bottom_surface_pattern", "internal_solid_infill_pattern");
+    CAPTURE(key);
+    auto footprint = [&](bool reslice) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"top_surface_pattern", "rectilinear"},
+                                       {"bottom_surface_pattern", "rectilinear"},
+                                       {"internal_solid_infill_pattern", "rectilinear"},
+                                       {"sparse_infill_pattern", "rectilinear"},
+                                       {"top_shell_layers", 2},
+                                       {"bottom_shell_layers", 2},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        if (!reslice)
+            config.set_deserialize_strict(key, "hilbertcurve");
+        TriangleMesh mesh = make_cube(20, 20, 2);
+        TriangleMesh second = make_cube(13, 13, 2);
+        second.translate(33.3f, 0, 0);
+        mesh.merge(second);
+        Print print;
+        Model model;
+        init_print({mesh}, print, model, config, nullptr, false);
+        print.process();
+        if (reslice) {
+            config.set_deserialize_strict(key, "hilbertcurve");
+            print.apply(model, config);
+            print.process();
+        }
+        std::vector<Polygons> layers;
+        for (const Layer *layer : print.objects().front()->layers()) {
+            Polygons covered;
+            for (const LayerRegion *region : layer->regions())
+                region->fills.polygons_covered_by_width(covered, 0.f);
+            layers.push_back(union_(covered));
+        }
+        return layers;
+    };
+    const std::vector<Polygons> fresh = footprint(false);
+    const std::vector<Polygons> resliced = footprint(true);
+    REQUIRE(fresh.size() == resliced.size());
+    double difference = 0.;
+    for (size_t i = 0; i < fresh.size(); ++i)
+        difference += area(diff(fresh[i], resliced[i])) + area(diff(resliced[i], fresh[i]));
+    CHECK(difference * SCALING_FACTOR * SCALING_FACTOR < 1e-3);
 }
 
 TEST_CASE("Surface centering survives changes to separated infill settings", "[PrintObject][SurfaceInfill][Regression]")
